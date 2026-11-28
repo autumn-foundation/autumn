@@ -443,12 +443,14 @@ impl IrohNode {
         allow: Option<Arc<BTreeSet<EndpointId>>>,
     ) -> mpsc::Receiver<Connection> {
         let (queue, accepted) = mpsc::channel(HANDLER_QUEUE);
-        let alpns = {
-            let mut handlers = self.lock_handlers();
-            handlers.insert(alpn.to_vec(), Handler { queue, allow });
-            handlers.keys().cloned().collect()
-        };
-        self.inner.endpoint.set_alpns(alpns);
+        let mut handlers = self.lock_handlers();
+        handlers.insert(alpn.to_vec(), Handler { queue, allow });
+        // Under the lock: two registrations at once must not install an older
+        // list over a newer one.
+        self.inner
+            .endpoint
+            .set_alpns(handlers.keys().cloned().collect());
+        drop(handlers);
         accepted
     }
 
