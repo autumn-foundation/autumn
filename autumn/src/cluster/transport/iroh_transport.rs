@@ -535,8 +535,12 @@ async fn read_frames(
             () = readers.shutdown.cancelled() => break,
         };
         let mut stream = match stream {
-            // 0-RTT data can be replayed. A cluster peer never sends it.
-            Ok(Ok(stream)) if stream.is_0rtt() => continue,
+            // 0-RTT data can be replayed. A cluster peer never sends it, so it
+            // counts against the peer's budget, as a frame that fails the MAC.
+            Ok(Ok(stream)) if stream.is_0rtt() => {
+                readers.budget.note_unauthenticated(&peer);
+                continue;
+            }
             Ok(Ok(stream)) => stream,
             Ok(Err(_)) => break,
             Err(_elapsed) => {
@@ -563,8 +567,13 @@ async fn read_frames(
                 tracing::warn!(peer = %peer, "cluster: iroh stream larger than a frame; closing");
                 break;
             }
-            // A reset stream drops one frame. The connection stays.
-            Ok(Err(_)) => continue,
+            // A reset stream drops one frame. It counts against the peer's
+            // budget: else a stream opened and reset before each idle deadline
+            // holds the connection open with no frame to judge.
+            Ok(Err(_)) => {
+                readers.budget.note_unauthenticated(&peer);
+                continue;
+            }
             Err(_elapsed) => break,
         };
         let handed_up = tokio::select! {
@@ -1015,6 +1024,44 @@ mod tests {
                 .expect("no error");
         assert!(node.is_none());
         assert!(state.extension::<IrohNode>().is_none());
+    }
+
+    /// A peer without the secret opens and resets streams, so no frame ever
+    /// reaches the verifier. The resets spend its budget, and the connection
+    /// closes; else it could hold an inbound slot for as long as it liked.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reset_streams_spend_the_budget_and_close_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = start(
+            iroh_node(dir.path(), "a").await,
+            "node-a",
+            SECRET,
+            vec![],
+            None,
+        );
+        let x = iroh_node(dir.path(), "x").await;
+        let conn = x
+            .connect(&a.node.dial_addr(), CLUSTER_ALPN)
+            .await
+            .expect("x connects");
+        // Keep resetting, faster than the idle deadline. Only the budget can
+        // close the connection before that deadline.
+        let budget = DEFAULT_INBOUND_IDLE_TIMEOUT / 2;
+        let attack = async {
+            while conn.close_reason().is_none() {
+                if let Ok(mut stream) = conn.open_uni().await {
+                    let _ = stream.write_all(b"\0\0").await;
+                    let _ = stream.reset(VarInt::from_u32(0));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        assert!(
+            tokio::time::timeout(budget, attack).await.is_ok(),
+            "the node closes a connection that only resets streams, before the idle deadline"
+        );
+        stop(vec![a]).await;
+        x.close().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
