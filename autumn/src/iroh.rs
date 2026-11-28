@@ -1,12 +1,13 @@
 //! One iroh endpoint per process.
 //!
 //! iroh gives the process a QUIC endpoint whose address is an ed25519 public
-//! key (an [`EndpointId`]). Peers dial the key. The TLS handshake proves that
-//! the peer holds the key. With a relay, iroh also goes through NAT.
+//! key (an [`EndpointId`](crate::iroh::EndpointId)). Peers dial the key. The
+//! TLS handshake proves that the peer holds the key. With a relay, iroh also
+//! goes through NAT.
 //!
-//! [`IrohNode`] owns the endpoint and gives each incoming connection to the
-//! handler for its ALPN. The cluster transport is one handler. An ALPN that no
-//! handler registered fails the handshake.
+//! [`IrohNode`](crate::iroh::IrohNode) owns the endpoint and gives each
+//! incoming connection to the handler for its ALPN. The cluster transport is
+//! one handler. An ALPN that no handler registered fails the handshake.
 //!
 //! The default config talks to no third party: no relay and no address
 //! lookup. Peers dial `<endpoint-id>@<ip:port>`. See `[iroh]` in the

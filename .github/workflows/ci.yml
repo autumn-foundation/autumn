@@ -1723,10 +1723,6 @@ jobs:
           assert_ran "${RUNNER_TEMP}/http3-serving.log" "http3_serving"
       - name: Run iroh tests
         if: matrix.lane == 'iroh'
-        # `iroh` is not a default feature, so no other lane compiles the
-        # endpoint or the iroh cluster transport. The suite binds in-process
-        # endpoints on loopback, with the relay and address lookup off: no
-        # network beyond 127.0.0.1.
         run: |
           set -euo pipefail
           assert_ran() {

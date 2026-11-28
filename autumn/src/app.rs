@@ -5769,7 +5769,7 @@ impl AppBuilder {
         // The token is not a child of `server_shutdown`: requests still drain after
         // that fires and may increment a cluster counter, which would be lost if
         // the push loop had already left. It is cancelled after the drain instead.
-        // The iroh endpoint (#3818). It closes after the cluster departs: the
+        // The iroh endpoint. It closes after the cluster departs: the
         // farewell travels on it.
         #[cfg(feature = "iroh")]
         let iroh_shutdown = tokio_util::sync::CancellationToken::new();
