@@ -47,8 +47,8 @@ use crate::config::{IrohAddressLookup, IrohConfig, IrohRelayMode, parse_iroh_pee
 mod quic;
 mod serve;
 
+pub(crate) use serve::spawn_app;
 pub use serve::{APP_ALPN, IrohPeer, OptionalIrohPeer, peer_socket_addr};
-pub(crate) use serve::{conn_settings, serve_app};
 
 pub use ::iroh::EndpointId;
 

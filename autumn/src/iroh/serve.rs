@@ -221,6 +221,37 @@ pub async fn serve_app<S, B>(
     }
 }
 
+/// Start [`serve_app`] when `[iroh] serve_app` is on and the endpoint is up.
+///
+/// The app's HTTP limits apply. After `shutdown`, in-flight requests get
+/// `drain_grace` to finish. Returns `None` when the app is not served.
+pub fn spawn_app<S, B>(
+    node: Option<&IrohNode>,
+    config: &crate::config::IrohConfig,
+    service: S,
+    limits: &crate::http_server::HttpLimits,
+    drain_grace: Duration,
+    shutdown: CancellationToken,
+) -> Option<tokio::task::JoinHandle<()>>
+where
+    S: tower::Service<Request<axum::body::Body>, Response = Response<B>, Error = Infallible>
+        + Clone
+        + Send
+        + 'static,
+    S::Future: Send + 'static,
+    B: http_body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<axum::BoxError>,
+{
+    let node = node.filter(|_| config.serve_app)?;
+    Some(tokio::spawn(serve_app(
+        node.clone(),
+        service,
+        conn_settings(limits, drain_grace),
+        limits.max_connections,
+        shutdown,
+    )))
+}
+
 /// The connection limits for the app over iroh, from `[server.http]`.
 #[must_use]
 pub fn conn_settings(
@@ -347,6 +378,70 @@ mod tests {
             body, expected,
             "the proven id, its address, no forwarded header"
         );
+
+        shutdown.cancel();
+        tokio::time::timeout(DEADLINE, serving)
+            .await
+            .expect("the server drains in time")
+            .expect("no panic");
+        server.close().await;
+        client.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn spawn_app_serves_only_when_serve_app_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = IrohNode::bind(&config(dir.path(), "client.key"))
+            .await
+            .unwrap();
+        let server_config = config(dir.path(), "server.key");
+        let server = IrohNode::bind(&server_config).await.unwrap();
+        let limits = crate::http_server::HttpLimits::default();
+        let grace = Duration::from_secs(2);
+        let shutdown = CancellationToken::new();
+        let on = crate::config::IrohConfig {
+            serve_app: true,
+            serve_app_to_any_peer: true,
+            ..server_config.clone()
+        };
+
+        let off = spawn_app(
+            Some(&server),
+            &server_config,
+            app().into_service(),
+            &limits,
+            grace,
+            shutdown.clone(),
+        );
+        assert!(off.is_none(), "serve_app is off");
+        let no_node = spawn_app(
+            None,
+            &on,
+            app().into_service(),
+            &limits,
+            grace,
+            shutdown.clone(),
+        );
+        assert!(no_node.is_none(), "no endpoint");
+
+        tokio::spawn(server.clone().run(shutdown.clone()));
+        let serving = spawn_app(
+            Some(&server),
+            &on,
+            app().into_service(),
+            &limits,
+            grace,
+            shutdown.clone(),
+        )
+        .expect("serve_app is on");
+        let conn = tokio::time::timeout(DEADLINE, client.connect(&server.dial_addr(), APP_ALPN))
+            .await
+            .expect("in time")
+            .expect("connects");
+        let (status, _) = tokio::time::timeout(DEADLINE, get(conn, "/whoami"))
+            .await
+            .expect("in time");
+        assert_eq!(status, axum::http::StatusCode::OK);
 
         shutdown.cancel();
         tokio::time::timeout(DEADLINE, serving)

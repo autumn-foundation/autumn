@@ -6182,21 +6182,14 @@ impl AppBuilder {
         // The app over iroh: the same service, for iroh peers. The drain waits
         // for its requests too.
         #[cfg(feature = "iroh")]
-        let iroh_app_task = iroh_node
-            .as_ref()
-            .filter(|_| config.iroh.serve_app)
-            .map(|node| {
-                tokio::spawn(crate::iroh::serve_app(
-                    node.clone(),
-                    service.clone(),
-                    crate::iroh::conn_settings(
-                        &http_limits,
-                        std::time::Duration::from_secs(shutdown_timeout),
-                    ),
-                    http_limits.max_connections,
-                    server_shutdown_wait.clone(),
-                ))
-            });
+        let iroh_app_task = crate::iroh::spawn_app(
+            iroh_node.as_ref(),
+            &config.iroh,
+            service.clone(),
+            &http_limits,
+            std::time::Duration::from_secs(shutdown_timeout),
+            server_shutdown_wait.clone(),
+        );
         let server_future: std::pin::Pin<
             Box<dyn std::future::Future<Output = std::io::Result<()>> + Send + 'static>,
         > = match bound_listener {

@@ -423,6 +423,360 @@ impl<B: Buf> quic::SendStream<B> for SendStream<B> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::future::poll_fn;
+    use std::time::Duration;
+
+    use ::iroh::endpoint::ApplicationClose;
+    use h3::quic::{RecvStream as _, SendStream as _};
+    use tokio_util::sync::CancellationToken;
+
+    use crate::config::IrohConfig;
+    use crate::iroh::IrohNode;
+
+    const ALPN: &[u8] = b"autumn-test/quic";
+    const DEADLINE: Duration = Duration::from_secs(10);
+
+    /// Two nodes and one connection between them. `raw` is the near end
+    /// unwrapped: it writes the data the far end reads through the shim.
+    struct Pair {
+        raw: ::iroh::endpoint::Connection,
+        near: Connection,
+        far: Connection,
+        nodes: [IrohNode; 2],
+        shutdown: CancellationToken,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Pair {
+        async fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let config = |name: &str| IrohConfig {
+                enabled: true,
+                secret_key_path: dir.path().join(name),
+                bind_addr: "127.0.0.1:0".to_owned(),
+                ..IrohConfig::default()
+            };
+            let client = IrohNode::bind(&config("client.key")).await.unwrap();
+            let server = IrohNode::bind(&config("server.key")).await.unwrap();
+            let mut accepted = server.register(ALPN);
+            let shutdown = CancellationToken::new();
+            tokio::spawn(server.clone().run(shutdown.clone()));
+            let raw = within(client.connect(&server.dial_addr(), ALPN))
+                .await
+                .unwrap();
+            let far = within(accepted.recv()).await.unwrap();
+            Self {
+                near: Connection::new(raw.clone()),
+                raw,
+                far: Connection::new(far),
+                nodes: [client, server],
+                shutdown,
+                _dir: dir,
+            }
+        }
+
+        async fn close(self) {
+            self.shutdown.cancel();
+            for node in &self.nodes {
+                node.close().await;
+            }
+        }
+    }
+
+    async fn within<F: Future>(future: F) -> F::Output {
+        tokio::time::timeout(DEADLINE, future)
+            .await
+            .expect("in time")
+    }
+
+    async fn accept_bidi(conn: &mut Connection) -> BidiStream<Bytes> {
+        within(poll_fn(|cx| {
+            quic::Connection::<Bytes>::poll_accept_bidi(conn, cx)
+        }))
+        .await
+        .unwrap()
+    }
+
+    async fn read<R: quic::RecvStream<Buf = Bytes>>(
+        stream: &mut R,
+    ) -> Result<Option<Bytes>, StreamErrorIncoming> {
+        within(poll_fn(|cx| stream.poll_data(cx))).await
+    }
+
+    /// Read to the end of the stream.
+    async fn read_all<R: quic::RecvStream<Buf = Bytes>>(stream: &mut R) -> Vec<u8> {
+        let mut out = Vec::new();
+        while let Some(chunk) = read(stream).await.unwrap() {
+            out.extend_from_slice(&chunk);
+        }
+        out
+    }
+
+    /// Write until the peer's stop reaches this end. Returns its code.
+    async fn stopped_with(stream: &mut ::iroh::endpoint::SendStream) -> VarInt {
+        within(async {
+            loop {
+                if let Err(WriteError::Stopped(code)) = stream.write_all(&[0; 1024]).await {
+                    return code;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_far_end_reads_what_the_near_end_wrote_on_each_kind_of_stream() {
+        let mut pair = Pair::new().await;
+
+        let (mut send, _recv) = pair.raw.open_bi().await.unwrap();
+        send.write_all(b"ping").await.unwrap();
+        send.finish().unwrap();
+        let mut far = accept_bidi(&mut pair.far).await;
+        assert_eq!(read_all(&mut far).await, b"ping");
+        assert_eq!(far.recv_id(), stream_id(send.id()));
+        assert_eq!(far.send_id(), stream_id(send.id()));
+        assert_eq!(read(&mut far).await.unwrap(), None, "the end stays the end");
+
+        let mut uni = pair.raw.open_uni().await.unwrap();
+        uni.write_all(b"one way").await.unwrap();
+        uni.finish().unwrap();
+        let mut far_uni = within(poll_fn(|cx| {
+            quic::Connection::<Bytes>::poll_accept_recv(&mut pair.far, cx)
+        }))
+        .await
+        .unwrap();
+        assert_eq!(read_all(&mut far_uni).await, b"one way");
+        assert_eq!(far_uni.recv_id(), stream_id(uni.id()));
+        pair.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_near_end_opens_finishes_and_resets_streams() {
+        let mut pair = Pair::new().await;
+
+        // A reset stream reaches the peer, which reads the reset code.
+        let mut near = within(poll_fn(|cx| {
+            quic::OpenStreams::<Bytes>::poll_open_bidi(&mut pair.near, cx)
+        }))
+        .await
+        .unwrap();
+        within(poll_fn(|cx| near.poll_ready(cx))).await.unwrap();
+        near.reset(7);
+        let mut far = accept_bidi(&mut pair.far).await;
+        assert_eq!(far.recv_id(), near.send_id());
+        assert!(matches!(
+            read(&mut far).await,
+            Err(StreamErrorIncoming::StreamTerminated { error_code: 7 })
+        ));
+
+        // A stream finishes once.
+        let mut near = within(poll_fn(|cx| {
+            quic::OpenStreams::<Bytes>::poll_open_send(&mut pair.near, cx)
+        }))
+        .await
+        .unwrap();
+        within(poll_fn(|cx| near.poll_finish(cx))).await.unwrap();
+        assert!(matches!(
+            within(poll_fn(|cx| near.poll_finish(cx))).await,
+            Err(StreamErrorIncoming::Unknown(_))
+        ));
+        pair.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stop_sending_reaches_the_writer_with_its_code() {
+        let mut pair = Pair::new().await;
+
+        // No read in flight: the stop goes out at once.
+        let (mut send, _recv) = pair.raw.open_bi().await.unwrap();
+        send.write_all(b"a").await.unwrap();
+        let mut far = accept_bidi(&mut pair.far).await;
+        far.stop_sending(5);
+        assert_eq!(stopped_with(&mut send).await, VarInt::from_u32(5));
+
+        // A read waits: the stop goes out when the read returns.
+        let (mut send, _recv) = pair.raw.open_bi().await.unwrap();
+        send.write_all(b"a").await.unwrap();
+        let mut far = accept_bidi(&mut pair.far).await;
+        assert_eq!(read(&mut far).await.unwrap().as_deref(), Some(&b"a"[..]));
+        let waker = futures::task::noop_waker();
+        assert!(
+            far.poll_data(&mut Context::from_waker(&waker)).is_pending(),
+            "no more data yet"
+        );
+        far.stop_sending(9);
+        send.write_all(b"b").await.unwrap();
+        let _ = read(&mut far).await;
+        assert_eq!(stopped_with(&mut send).await, VarInt::from_u32(9));
+        pair.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_close_reaches_the_peer_with_its_code() {
+        let mut pair = Pair::new().await;
+        let mut streams = quic::Connection::<Bytes>::opener(&pair.near);
+        quic::OpenStreams::<Bytes>::close(&mut pair.near, Code::H3_NO_ERROR, b"bye");
+
+        let accepted = within(poll_fn(|cx| {
+            quic::Connection::<Bytes>::poll_accept_bidi(&mut pair.far, cx)
+        }))
+        .await;
+        assert!(matches!(
+            accepted,
+            Err(ConnectionErrorIncoming::ApplicationClose { error_code: 0x100 })
+        ));
+        let accepted = within(poll_fn(|cx| {
+            quic::Connection::<Bytes>::poll_accept_recv(&mut pair.far, cx)
+        }))
+        .await;
+        assert!(matches!(
+            accepted,
+            Err(ConnectionErrorIncoming::ApplicationClose { error_code: 0x100 })
+        ));
+
+        // The closed end can open nothing.
+        let bidi = within(poll_fn(|cx| {
+            quic::OpenStreams::<Bytes>::poll_open_bidi(&mut streams, cx)
+        }))
+        .await;
+        assert!(matches!(
+            bidi,
+            Err(StreamErrorIncoming::ConnectionErrorIncoming {
+                connection_error: ConnectionErrorIncoming::Undefined(_)
+            })
+        ));
+        let uni = within(poll_fn(|cx| {
+            quic::OpenStreams::<Bytes>::poll_open_send(&mut streams, cx)
+        }))
+        .await;
+        assert!(uni.is_err());
+        quic::OpenStreams::<Bytes>::close(&mut streams.clone(), Code::H3_NO_ERROR, b"");
+        pair.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_limited_connection_opens_and_closes_through_the_shim() {
+        let mut pair = Pair::new().await;
+        let mut near =
+            crate::h3_server::LimitedConnection::new(Connection::new(pair.raw.clone()), 1024);
+
+        let mut bidi = within(poll_fn(|cx| {
+            quic::OpenStreams::<Bytes>::poll_open_bidi(&mut near, cx)
+        }))
+        .await
+        .unwrap();
+        within(poll_fn(|cx| bidi.poll_ready(cx))).await.unwrap();
+        bidi.reset(3);
+        let mut far = accept_bidi(&mut pair.far).await;
+        assert!(matches!(
+            read(&mut far).await,
+            Err(StreamErrorIncoming::StreamTerminated { error_code: 3 })
+        ));
+
+        let mut uni = within(poll_fn(|cx| {
+            quic::OpenStreams::<Bytes>::poll_open_send(&mut near, cx)
+        }))
+        .await
+        .unwrap();
+        within(poll_fn(|cx| uni.poll_finish(cx))).await.unwrap();
+
+        let mut opener = quic::Connection::<Bytes>::opener(&near);
+        let mut bidi = within(poll_fn(|cx| {
+            quic::OpenStreams::<Bytes>::poll_open_bidi(&mut opener, cx)
+        }))
+        .await
+        .unwrap();
+        bidi.reset(4);
+        let mut far = accept_bidi(&mut pair.far).await;
+        assert!(matches!(
+            read(&mut far).await,
+            Err(StreamErrorIncoming::StreamTerminated { error_code: 4 })
+        ));
+        let mut uni = within(poll_fn(|cx| {
+            quic::OpenStreams::<Bytes>::poll_open_send(&mut opener, cx)
+        }))
+        .await
+        .unwrap();
+        within(poll_fn(|cx| uni.poll_finish(cx))).await.unwrap();
+
+        quic::OpenStreams::<Bytes>::close(&mut opener, Code::H3_NO_ERROR, b"bye");
+        let accepted = within(poll_fn(|cx| {
+            quic::Connection::<Bytes>::poll_accept_bidi(&mut pair.far, cx)
+        }))
+        .await;
+        assert!(matches!(
+            accepted,
+            Err(ConnectionErrorIncoming::ApplicationClose { error_code: 0x100 })
+        ));
+        quic::OpenStreams::<Bytes>::close(&mut near, Code::H3_NO_ERROR, b"");
+        pair.close().await;
+    }
+
+    #[test]
+    fn a_code_too_large_for_a_varint_becomes_the_largest() {
+        assert_eq!(varint(7), VarInt::from_u32(7));
+        assert_eq!(varint(u64::MAX), VarInt::MAX);
+    }
+
+    #[test]
+    fn connection_errors_map_to_h3_errors() {
+        let closed = ConnectionError::ApplicationClosed(ApplicationClose {
+            error_code: VarInt::from_u32(0x101),
+            reason: Bytes::new(),
+        });
+        assert!(matches!(
+            convert_connection_error(closed),
+            ConnectionErrorIncoming::ApplicationClose { error_code: 0x101 }
+        ));
+        assert!(matches!(
+            convert_connection_error(ConnectionError::TimedOut),
+            ConnectionErrorIncoming::Timeout
+        ));
+        assert!(matches!(
+            convert_connection_error(ConnectionError::LocallyClosed),
+            ConnectionErrorIncoming::Undefined(_)
+        ));
+        assert!(matches!(ended(), ConnectionErrorIncoming::InternalError(_)));
+    }
+
+    #[test]
+    fn stream_errors_map_to_h3_errors() {
+        assert!(matches!(
+            convert_read_error(ReadError::Reset(VarInt::from_u32(3))),
+            StreamErrorIncoming::StreamTerminated { error_code: 3 }
+        ));
+        assert!(matches!(
+            convert_read_error(ReadError::ConnectionLost(ConnectionError::TimedOut)),
+            StreamErrorIncoming::ConnectionErrorIncoming {
+                connection_error: ConnectionErrorIncoming::Timeout
+            }
+        ));
+        assert!(matches!(
+            convert_read_error(ReadError::ClosedStream),
+            StreamErrorIncoming::Unknown(_)
+        ));
+        assert!(matches!(
+            convert_write_error(WriteError::Stopped(VarInt::from_u32(4))),
+            StreamErrorIncoming::StreamTerminated { error_code: 4 }
+        ));
+        assert!(matches!(
+            convert_write_error(WriteError::ConnectionLost(ConnectionError::TimedOut)),
+            StreamErrorIncoming::ConnectionErrorIncoming {
+                connection_error: ConnectionErrorIncoming::Timeout
+            }
+        ));
+        assert!(matches!(
+            convert_write_error(WriteError::ClosedStream),
+            StreamErrorIncoming::Unknown(_)
+        ));
+    }
+}
+
 // The notice of `iroh-h3` 0.4.0, whose code this file adapts:
 //
 // MIT License
