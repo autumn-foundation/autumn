@@ -6599,16 +6599,18 @@ impl AppBuilder {
             exit_stop_managed_pg();
             std::process::exit(1);
         });
+        // Inside the watchdog's deadline, as the TCP drain: an iroh request that
+        // outlives `shutdown_timeout_secs` is counted as aborted.
+        #[cfg(feature = "iroh")]
+        if let Some(task) = iroh_app_task {
+            let _ = task.await;
+        }
         shutdown_task.abort();
         server_result.unwrap_or_else(|e| {
             tracing::error!("Server error: {e}");
             exit_stop_managed_pg();
             std::process::exit(1);
         });
-        #[cfg(feature = "iroh")]
-        if let Some(task) = iroh_app_task {
-            let _ = task.await;
-        }
 
         // Time spent since phase 5. Every phase after the drain shares the one
         // `shutdown_timeout_secs` budget.
