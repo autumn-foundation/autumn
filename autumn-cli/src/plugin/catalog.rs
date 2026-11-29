@@ -328,6 +328,8 @@ mod tests {
         "autumn-cli",
         "autumn-schema-core",
         "autumn-edge",
+        // A plain library of stream sketches; it registers no plugin.
+        "autumn-sketch",
         "autumn-plugin-reference",
         // The maintainer task runner (`cargo xtask`); `publish = false`.
         "xtask",
@@ -344,6 +346,7 @@ mod tests {
         "autumn-cli",
         "autumn-schema-core",
         "autumn-edge",
+        "autumn-sketch",
     ];
 
     /// The exclusion list above is the one way a genuinely installable
