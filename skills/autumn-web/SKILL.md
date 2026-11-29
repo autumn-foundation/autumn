@@ -3019,6 +3019,23 @@ for removed in removed_sketches.iter().filter_map(|b| MinHash::from_bytes(b)) {
 }
 ```
 
+### Which stored sets look like this one? — `minhash_index` (unreleased)
+
+The loop above compares against every stored sketch. For thousands of them,
+file the sketches in `autumn_web::minhash_index::MinHashIndex` (no feature,
+std only), which compares a lookup only against entries that share a band
+(locality-sensitive hashing). `for_threshold(slots, t)` picks the bands so
+pairs above similarity `t` become candidates and pairs below mostly do not;
+`probability(s)` reads that curve. `candidates` returns the raw band hits,
+`similar` checks them with `jaccard` and returns the matches, best first:
+
+```rust
+let mut removed = MinHashIndex::for_threshold(128, 0.5); // keep it in app state
+removed.insert(post.id, MinHash::of_text(&post.body, 3, 128))?;
+let hits = removed.similar(&MinHash::of_text(&incoming.body, 3, 128), 0.8)?;
+if let Some((id, score)) = hits.first() { return Err(flag_as_duplicate(**id, *score)); }
+```
+
 ### Runtime log levels (0.6.0)
 
 `PUT /actuator/loggers/{name}` now changes the **live** `tracing` subscriber,

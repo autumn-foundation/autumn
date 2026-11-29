@@ -413,6 +413,7 @@ pub mod bloom;
 pub mod derivation;
 pub mod distinct;
 pub mod minhash;
+pub mod minhash_index;
 pub mod quantiles;
 pub mod reservoir;
 

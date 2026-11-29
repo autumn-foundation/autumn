@@ -144,6 +144,11 @@ impl MinHash {
         self.mins.len()
     }
 
+    /// The slots, in order: slot `i` is the smallest `i`-th hash of any key.
+    pub(crate) fn values(&self) -> &[u64] {
+        &self.mins
+    }
+
     /// `true` when nothing was inserted.
     #[must_use]
     pub fn is_empty(&self) -> bool {
