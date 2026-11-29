@@ -146,7 +146,9 @@ vendor_in_tree_autumn_web() {
   # reason: autumn-web declares `autumn-macros-model` and
   # `autumn-macros-repository` as optional path dependencies, and each of those
   # (and autumn-macros itself) path-depends on autumn-macros-support, so cargo
-  # reads all three manifests whatever the feature state. The shared target/
+  # reads all three manifests whatever the feature state. autumn-ui is a
+  # required path dependency of autumn-web, at `crates/autumn-ui`, so it keeps
+  # that relative path under vendor/. The shared target/
   # lives at the workspace root, so these crate dirs are source-only and cheap
   # to copy.
   local vendored=(
@@ -158,9 +160,11 @@ vendor_in_tree_autumn_web() {
     autumn-cli
     autumn-schema-core
     autumn-edge
+    crates/autumn-ui
   )
   local crate
   for crate in "${vendored[@]}"; do
+    mkdir -p "$(dirname "${vendor_dir}/${crate}")"
     cp -R "${REPO_ROOT}/${crate}" "${vendor_dir}/${crate}"
     # Drop any stray build artifacts so the context stays small and deterministic.
     rm -rf "${vendor_dir}/${crate}/target"
