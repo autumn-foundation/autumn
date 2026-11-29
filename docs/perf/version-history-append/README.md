@@ -142,8 +142,8 @@ rebuilt by `ANALYZE`.
 
 * **Reads.** `read.sql` prints every COUNT and page row. Its md5 is identical
   across all four configurations, and lagged against frozen, at each size:
-  `7802485e` (300k), `8a734e09` (1M), `28b6c3d9` (3M). That covers 12,876 to
-  13,000 lines, including NULL-tenant reads on unscoped tables and
+  `7802485e` (300k), `8a734e09` (1M), `28b6c3d9` (3M). That covers 12,174 to
+  12,876 lines, including NULL-tenant reads on unscoped tables and
   `between`-window boundaries.
 * **Writes.** The content md5 of the table after the 10,000 appends (every
   column but `recorded_at`, which is `NOW()`) is identical across
