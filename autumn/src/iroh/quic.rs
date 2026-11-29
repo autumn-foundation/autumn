@@ -28,7 +28,7 @@ type BoxStreamSync<'a, T> = Pin<Box<dyn Stream<Item = T> + Sync + Send + 'a>>;
 type Accepted<F> = BoxStreamSync<'static, <F as Future>::Output>;
 
 /// An iroh connection, as an `h3::quic` connection.
-pub(crate) struct Connection {
+pub struct Connection {
     conn: ::iroh::endpoint::Connection,
     incoming_bi: Accepted<AcceptBi<'static>>,
     incoming_uni: Accepted<AcceptUni<'static>>,
@@ -37,7 +37,7 @@ pub(crate) struct Connection {
 
 impl Connection {
     /// Wrap `conn`.
-    pub(crate) fn new(conn: ::iroh::endpoint::Connection) -> Self {
+    pub fn new(conn: ::iroh::endpoint::Connection) -> Self {
         Self {
             incoming_bi: Box::pin(stream::unfold(conn.clone(), |conn| async {
                 Some((conn.accept_bi().await, conn))
@@ -142,7 +142,7 @@ fn convert_connection_error(e: ConnectionError) -> ConnectionErrorIncoming {
 }
 
 /// Opens streams on an iroh connection.
-pub(crate) struct OpenStreams {
+pub struct OpenStreams {
     conn: ::iroh::endpoint::Connection,
     opening_bi: Option<Accepted<OpenBi<'static>>>,
     opening_uni: Option<Accepted<OpenUni<'static>>>,
@@ -219,7 +219,7 @@ impl<B: Buf> quic::OpenStreams<B> for OpenStreams {
 }
 
 /// A bidirectional stream: a send half and a receive half.
-pub(crate) struct BidiStream<B: Buf> {
+pub struct BidiStream<B: Buf> {
     send: SendStream<B>,
     recv: RecvStream,
 }
@@ -283,7 +283,7 @@ type ReadChunk = ReusableBoxFuture<
 >;
 
 /// The receive half of a stream.
-pub(crate) struct RecvStream {
+pub struct RecvStream {
     /// `None` while a read owns the stream.
     stream: Option<::iroh::endpoint::RecvStream>,
     read: ReadChunk,
@@ -365,7 +365,7 @@ fn convert_write_error(error: WriteError) -> StreamErrorIncoming {
 }
 
 /// The send half of a stream.
-pub(crate) struct SendStream<B: Buf> {
+pub struct SendStream<B: Buf> {
     stream: ::iroh::endpoint::SendStream,
     id: StreamId,
     writing: Option<WriteBuf<B>>,

@@ -26,19 +26,19 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) use limited::LimitedConnection;
+pub use limited::LimitedConnection;
 
 /// After the last response of a drained connection, wait this long for the
 /// client to close. A server close drops stream data that is not sent yet.
 /// The wait stays inside the drain grace.
-pub(crate) const DRAIN_LINGER: Duration = Duration::from_secs(2);
+pub const DRAIN_LINGER: Duration = Duration::from_secs(2);
 
 /// Request-head time limit when `[server.http]` sets none. Without a limit,
 /// a stream that never sends its head would hold the drain open.
-pub(crate) const DEFAULT_HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+pub const DEFAULT_HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Request-head size limit when `[server.http]` sets none.
-pub(crate) const DEFAULT_MAX_HEAD_BYTES: u64 = 64 * 1024;
+pub const DEFAULT_MAX_HEAD_BYTES: u64 = 64 * 1024;
 
 /// Request streams on one connection that may fail before their head is
 /// parsed. `h3` keeps the ID of each such stream until the connection
@@ -56,19 +56,19 @@ const CONNECTION_HEADERS: [header::HeaderName; 5] = [
 
 /// The limits of one connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ConnSettings {
+pub struct ConnSettings {
     /// Close a connection with no request in flight after this long.
-    pub(crate) keep_alive_timeout: Option<Duration>,
+    pub keep_alive_timeout: Option<Duration>,
     /// After shutdown starts, the time in-flight requests get to finish.
-    pub(crate) drain_grace: Duration,
+    pub drain_grace: Duration,
     /// The largest frame, other than DATA, that a request stream may declare.
-    pub(crate) max_head_bytes: u64,
+    pub max_head_bytes: u64,
     /// The time a request stream gets to send its head.
-    pub(crate) head_timeout: Duration,
+    pub head_timeout: Duration,
 }
 
 /// What a transport adds to each request: its connect info.
-pub(crate) trait Stamp: Clone + Send + Sync + 'static {
+pub trait Stamp: Clone + Send + Sync + 'static {
     /// Add this connection's extensions to a request.
     fn stamp(&self, parts: &mut axum::http::request::Parts);
 
@@ -101,7 +101,11 @@ async fn sleep_until(deadline: Option<Instant>) {
     clippy::too_many_lines,
     reason = "one connection's life: requests, idle close and drain share its state"
 )]
-pub(crate) async fn serve_h3<C, S, B, T, F>(
+#[allow(
+    clippy::future_not_send,
+    reason = "Send for each transport's connection type; both spawn it on a JoinSet"
+)]
+pub async fn serve_h3<C, S, B, T, F>(
     conn: C,
     closed: F,
     stamp: T,

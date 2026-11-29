@@ -3595,6 +3595,10 @@ impl ClusterConfig {
 /// relay_urls = ["https://relay.example.com"]
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent TOML switch"
+)]
 pub struct IrohConfig {
     /// Master switch. When `false` (the default), nothing binds.
     #[serde(default)]

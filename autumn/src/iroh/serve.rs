@@ -132,7 +132,7 @@ impl crate::h3_server::Stamp for IrohStamp {
 ///
 /// On shutdown, each connection sends GOAWAY and its in-flight requests get
 /// `settings.drain_grace` to finish, as on the TLS listener.
-pub(crate) async fn serve_app<S, B>(
+pub async fn serve_app<S, B>(
     node: IrohNode,
     service: S,
     settings: ConnSettings,
@@ -194,7 +194,7 @@ pub(crate) async fn serve_app<S, B>(
 
 /// The connection limits for the app over iroh, from `[server.http]`.
 #[must_use]
-pub(crate) fn conn_settings(
+pub fn conn_settings(
     limits: &crate::http_server::HttpLimits,
     drain_grace: Duration,
 ) -> ConnSettings {
@@ -286,7 +286,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_iroh_peer_calls_the_app_and_the_app_knows_who_it_is() {
         let dir = tempfile::tempdir().unwrap();
-        let client = IrohNode::bind(&config(dir.path(), "client.key")).await.unwrap();
+        let client = IrohNode::bind(&config(dir.path(), "client.key"))
+            .await
+            .unwrap();
         let server = IrohNode::bind(&crate::config::IrohConfig {
             allowed_peers: vec![client.id().to_string()],
             ..config(dir.path(), "server.key")
@@ -310,12 +312,11 @@ mod tests {
             .await
             .expect("in time");
         assert_eq!(status, axum::http::StatusCode::OK);
-        let expected = format!(
-            "{}|{}|false",
-            client.id(),
-            peer_socket_addr(&client.id())
+        let expected = format!("{}|{}|false", client.id(), peer_socket_addr(&client.id()));
+        assert_eq!(
+            body, expected,
+            "the proven id, its address, no forwarded header"
         );
-        assert_eq!(body, expected, "the proven id, its address, no forwarded header");
 
         shutdown.cancel();
         tokio::time::timeout(DEADLINE, serving)
@@ -329,8 +330,12 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_peer_not_on_the_allow_list_gets_no_response() {
         let dir = tempfile::tempdir().unwrap();
-        let friend = IrohNode::bind(&config(dir.path(), "friend.key")).await.unwrap();
-        let stranger = IrohNode::bind(&config(dir.path(), "stranger.key")).await.unwrap();
+        let friend = IrohNode::bind(&config(dir.path(), "friend.key"))
+            .await
+            .unwrap();
+        let stranger = IrohNode::bind(&config(dir.path(), "stranger.key"))
+            .await
+            .unwrap();
         let server = IrohNode::bind(&crate::config::IrohConfig {
             allowed_peers: vec![friend.id().to_string()],
             ..config(dir.path(), "server.key")
@@ -381,11 +386,12 @@ mod tests {
             <IrohPeer as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &())
                 .await;
         assert!(rejected.is_err());
-        let optional = <OptionalIrohPeer as axum::extract::FromRequestParts<()>>::from_request_parts(
-            &mut parts,
-            &(),
-        )
-        .await;
+        let optional =
+            <OptionalIrohPeer as axum::extract::FromRequestParts<()>>::from_request_parts(
+                &mut parts,
+                &(),
+            )
+            .await;
         assert_eq!(optional, Ok(OptionalIrohPeer(None)));
     }
 }

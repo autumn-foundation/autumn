@@ -20,7 +20,7 @@ use bytes::{Buf, Bytes};
 use h3::quic::{self, ConnectionErrorIncoming, StreamErrorIncoming, StreamId, WriteBuf};
 
 /// The byte limit on a unidirectional stream.
-pub(crate) const UNI_STREAM_LIMIT: u64 = 64 * 1024;
+pub const UNI_STREAM_LIMIT: u64 = 64 * 1024;
 
 /// The HTTP/3 DATA frame type.
 const DATA_FRAME: u64 = 0x00;
@@ -181,7 +181,7 @@ fn poll_limited<S: quic::RecvStream<Buf = Bytes>>(
 }
 
 /// A receive stream with a byte limit.
-pub(crate) struct LimitedRecv<S> {
+pub struct LimitedRecv<S> {
     inner: S,
     gate: Gate,
 }
@@ -207,7 +207,7 @@ impl<S: quic::RecvStream<Buf = Bytes>> quic::RecvStream for LimitedRecv<S> {
 
 /// A request stream whose receive side has a byte limit. Generic over the
 /// inner stream so that tests can drive it with a fake.
-pub(crate) struct LimitedBidi<S> {
+pub struct LimitedBidi<S> {
     inner: S,
     gate: Gate,
 }
@@ -275,7 +275,7 @@ where
 }
 
 /// Opens server-side streams on the inner connection `O`.
-pub(crate) struct LimitedOpenStreams<O> {
+pub struct LimitedOpenStreams<O> {
     inner: O,
     limit: u64,
 }
@@ -317,7 +317,7 @@ where
 ///
 /// `C` is the `h3::quic` connection of a transport: `h3_quinn` for the TLS
 /// listener, the iroh shim for the iroh endpoint.
-pub(crate) struct LimitedConnection<C> {
+pub struct LimitedConnection<C> {
     inner: C,
     limit: u64,
 }
@@ -325,7 +325,7 @@ pub(crate) struct LimitedConnection<C> {
 impl<C> LimitedConnection<C> {
     /// Wrap `inner`. `limit` is the largest frame, other than DATA, that a
     /// request stream may declare.
-    pub(crate) const fn new(inner: C, limit: u64) -> Self {
+    pub const fn new(inner: C, limit: u64) -> Self {
         Self { inner, limit }
     }
 }
