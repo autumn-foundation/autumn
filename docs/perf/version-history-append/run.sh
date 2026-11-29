@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: [VM_LAG=0.1] run.sh <variant: all|tenant|covering> <rows>   (PGHOST/PGPORT/PGUSER/PGDATABASE from env)
+# usage: [VM_LAG=0.1] run.sh <variant: all|tenant|covering|covering_stats> <rows>   (PGHOST/PGPORT/PGUSER/PGDATABASE from env)
 # Seeds the fixture, then measures the version_history() read path (index
 # use, buffers) and the #[versioned] append path (buffers, WAL, FPIs, per-index
 # block touches). Counters only. The server needs pg_stat_statements preloaded.
@@ -7,6 +7,9 @@
 #   all:      the shipped migration's four secondary indexes
 #   tenant:   drops _time and _actor (idx_scan = 0)
 #   covering: _record INCLUDE (tenant_id) as the only secondary index
+#   covering_stats: covering, plus dependencies statistics on
+#             (table_name, record_id, tenant_id) so the planner knows a record
+#             has one tenant and keeps the ordered scan on hot chains
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 variant=${1:-all}; n=${2:-1000000}; lag=${VM_LAG:-0.1}
@@ -14,6 +17,7 @@ case $variant in
   all) ddl='' ;;
   tenant) ddl='DROP INDEX idx_autumn_version_history_time, idx_autumn_version_history_actor;' ;;
   covering) ddl='DROP INDEX idx_autumn_version_history_record, idx_autumn_version_history_tenant_record, idx_autumn_version_history_time, idx_autumn_version_history_actor; CREATE INDEX idx_autumn_version_history_record ON _autumn_version_history (table_name, record_id, recorded_at ASC) INCLUDE (tenant_id);' ;;
+  covering_stats) ddl='DROP INDEX idx_autumn_version_history_record, idx_autumn_version_history_tenant_record, idx_autumn_version_history_time, idx_autumn_version_history_actor; CREATE INDEX idx_autumn_version_history_record ON _autumn_version_history (table_name, record_id, recorded_at ASC) INCLUDE (tenant_id); CREATE STATISTICS _autumn_version_history_record_tenant (dependencies) ON table_name, record_id, tenant_id FROM _autumn_version_history; ANALYZE _autumn_version_history;' ;;
   *) echo "unknown variant $variant" >&2; exit 2 ;;
 esac
 q() { PGOPTIONS="-c client_min_messages=warning" psql -X -q -v ON_ERROR_STOP=1 "$@"; }
