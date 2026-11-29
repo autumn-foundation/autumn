@@ -75,5 +75,5 @@ q -P pager=off -c "SELECT calls, rows, shared_blks_hit + shared_blks_read AS tot
              COALESCE(toast_blks_hit,0) + COALESCE(toast_blks_read,0) AS toast_blocks_touched
       FROM pg_statio_user_tables WHERE relname = '_autumn_version_history'" \
   -c "SELECT count(*) AS rows_after,
-       md5(string_agg(concat_ws('|', id, table_name, tenant_id, record_id, op, actor, request_id, changes::text), ',' ORDER BY id)) AS content_md5
+       md5(string_agg(md5(concat_ws('|', id, table_name, tenant_id, record_id, op, actor, request_id, changes::text)), ',' ORDER BY id)) AS content_md5
      FROM _autumn_version_history"
