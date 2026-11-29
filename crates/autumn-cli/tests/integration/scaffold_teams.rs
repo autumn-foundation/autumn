@@ -35,6 +35,7 @@ fn patch_to_workspace(project: &Path) {
         .expect("workspace root");
     let path = |crate_dir: &str| {
         workspace
+            .join("crates")
             .join(crate_dir)
             .display()
             .to_string()
@@ -43,7 +44,7 @@ fn patch_to_workspace(project: &Path) {
     let _ = write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\nautumn-macros = {{ path = \"{}\" }}\n",
-        path("autumn"),
+        path("autumn-web"),
         path("autumn-macros"),
     );
     fs::write(&cargo_toml, content).unwrap();

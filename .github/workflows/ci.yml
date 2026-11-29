@@ -3970,7 +3970,7 @@ jobs:
           # published crate, mirroring the workspace [patch.crates-io] override
           # the generator-conformance suite uses. Without it this job would gate
           # the last release instead of the pull request.
-          $webPath = ("$env:GITHUB_WORKSPACE\autumn" -replace '\\', '/')
+          $webPath = ("$env:GITHUB_WORKSPACE\crates\autumn-web" -replace '\\', '/')
           Add-Content -Path "tier1_app\Cargo.toml" -Value "`n[patch.crates-io]`nautumn-web = { path = `"$webPath`" }`n"
 
           # The scaffold sets [profile.dev] debug = "line-tables-only" (issue

@@ -8992,18 +8992,13 @@ fn patch_generated_cargo_toml_for_plugins(project_dir: &Path) {
         .expect("workspace root");
     content.push_str("\n[patch.crates-io]\n");
     for crate_name in std::iter::once("autumn-web").chain(FIRST_PARTY_PLUGINS) {
-        // `autumn-web` lives in `autumn/`; the plugin crates are named after
-        // their own directories.
-        let dir = if crate_name == "autumn-web" {
-            "autumn"
-        } else {
-            crate_name
-        };
+        // Each crate lives in `crates/<name>`.
         writeln!(
             content,
             "{crate_name} = {{ path = \"{}\" }}",
             workspace_root
-                .join(dir)
+                .join("crates")
+                .join(crate_name)
                 .display()
                 .to_string()
                 .replace('\\', "/")
@@ -9534,12 +9529,12 @@ fn patch_first_party(project_dir: &Path, names: &[&str]) {
         .expect("workspace root");
     content.push_str("\n[patch.crates-io]\n");
     for name in std::iter::once("autumn-web").chain(names.iter().copied()) {
-        let dir = if name == "autumn-web" { "autumn" } else { name };
         writeln!(
             content,
             "{name} = {{ path = \"{}\" }}",
             workspace_root
-                .join(dir)
+                .join("crates")
+                .join(name)
                 .display()
                 .to_string()
                 .replace('\\', "/")

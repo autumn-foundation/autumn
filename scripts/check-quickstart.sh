@@ -469,9 +469,9 @@ inject_prerelease_patch() {
   # PRE-RELEASE MODE: point the generated app's autumn-web dependency at the
   # in-tree source so it builds without needing crates.io for any autumn crate.
   # We patch ONLY autumn-web — mirroring the root Cargo.toml's
-  # `[patch.crates-io] autumn-web = { path = "autumn" }`. autumn-web's sole
+  # `[patch.crates-io] autumn-web = { path = "crates/autumn-web" }`. autumn-web's sole
   # in-tree dependency, autumn-macros, is referenced in autumn-web's OWN manifest
-  # by `path = "../crates/autumn-macros"`, so patching autumn-web transitively resolves
+  # by `path = "../autumn-macros"`, so patching autumn-web transitively resolves
   # autumn-macros from source too (a `path` dep is always resolved by path,
   # regardless of the patch). Adding a redundant `[patch] autumn-macros` here
   # would be an UNUSED patch (cargo would warn), because nothing in the graph
@@ -495,7 +495,7 @@ inject_prerelease_patch() {
     printf '# so redirect it (and, via autumn-web'"'"'s own path dep, autumn-macros) to\n'
     printf '# the in-tree workspace source, mirroring the root Cargo.toml.\n'
     printf '[patch.crates-io]\n'
-    printf 'autumn-web = { path = "%s/autumn" }\n' "$repo_root"
+    printf 'autumn-web = { path = "%s/crates/autumn-web" }\n' "$repo_root"
     printf '%s\n' "$endmarker"
   } >>"$toml"
   echo "PRE-RELEASE MODE: injected [patch.crates-io] autumn-web -> ${repo_root}/crates/autumn-web into ${toml}"

@@ -81,7 +81,7 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// A byte that continues a path or a name, so a crate name right after it is
 /// not the start of a root path (`crates/autumn-cli/`, `target/autumn/`).
-fn continues_path(b: u8) -> bool {
+const fn continues_path(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/' | b'@' | b'~' | b'$' | b'%')
 }
 
@@ -179,7 +179,10 @@ fn tooling_names_crates_by_their_crates_path() {
             .to_string();
         for (n, line) in text.lines().enumerate() {
             for (old, new, entries) in &crate_entries {
-                for hit in stale_uses(line, old, entries) {
+                for hit in stale_uses(line, old, entries)
+                    .into_iter()
+                    .chain(stale_workspace_uses(line, old))
+                {
                     stale.push(format!("{shown}:{}: `{hit}` is now under `{new}/`", n + 1));
                 }
             }
@@ -190,6 +193,39 @@ fn tooling_names_crates_by_their_crates_path() {
         "these lines name a framework crate by its old root path:\n{}",
         stale.join("\n")
     );
+}
+
+/// Every place in `line` where a workflow builds `<old>` straight under the
+/// checkout root, as in `$env:GITHUB_WORKSPACE\autumn` or
+/// `${{ github.workspace }}/autumn`.
+fn stale_workspace_uses(line: &str, old: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    for root in ["GITHUB_WORKSPACE", "github.workspace }}"] {
+        for sep in ['\\', '/'] {
+            let needle = format!("{root}{sep}{old}");
+            for (at, _) in line.match_indices(&needle) {
+                let next = line.as_bytes().get(at + needle.len()).copied();
+                if !next.is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+                    hits.push(needle.clone());
+                }
+            }
+        }
+    }
+    hits
+}
+
+#[test]
+fn stale_workspace_uses_finds_a_checkout_root_crate() {
+    assert_eq!(
+        stale_workspace_uses(r#"$w = "$env:GITHUB_WORKSPACE\autumn""#, "autumn"),
+        [r"GITHUB_WORKSPACE\autumn"]
+    );
+    assert_eq!(
+        stale_workspace_uses("cd ${{ github.workspace }}/autumn-cli", "autumn-cli"),
+        ["github.workspace }}/autumn-cli"]
+    );
+    assert!(stale_workspace_uses(r"$env:GITHUB_WORKSPACE\crates\autumn-web", "autumn").is_empty());
+    assert!(stale_workspace_uses(r"$env:GITHUB_WORKSPACE\autumn-web", "autumn").is_empty());
 }
 
 #[test]
