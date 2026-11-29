@@ -1,5 +1,5 @@
 //! Ledger findings/fix harness for the generated `ledger_as_of`/`ledger_diff`
-//! read path (`autumn-macros/src/repository.rs`), driven through the real
+//! read path (`crates/autumn-macros/src/repository.rs`), driven through the real
 //! public API a compliance/support audit calls: "what did this record look
 //! like at instant X".
 //!

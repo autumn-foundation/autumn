@@ -6,7 +6,7 @@
 //! executing worker's?" A plausible failure mode: `#[job(...)]::enqueue(...)`
 //! is called from inside a request that `tenancy_middleware` has already
 //! scoped with `CURRENT_TENANT.scope(Some(tenant_id), ...)`
-//! (`autumn/src/tenancy.rs`), and if the job runtime dispatched the handler
+//! (`crates/autumn-web/src/tenancy.rs`), and if the job runtime dispatched the handler
 //! from *within* that same future tree (e.g. `tokio::spawn`ing the handler
 //! directly off the request's task), the handler would inherit the
 //! enqueuing tenant as ambient state — and, worse, a *worker* draining a
@@ -49,7 +49,7 @@
 //! `#[repository(tenant_scoped)]` derived query run with no tenant context
 //! fails closed with "no tenant context was established," rather than
 //! silently reading unscoped or across tenants — is already proven by
-//! `autumn/tests/integration/tenancy.rs::test_unscoped_query_without_context_fails`.
+//! `crates/autumn-web/tests/integration/tenancy.rs::test_unscoped_query_without_context_fails`.
 //! Together the two tests close the loop this file's hypothesis opened: a job
 //! handler that touches a tenant-scoped repository without itself calling
 //! `autumn_web::tenancy::with_tenant(..)` on a tenant id it threaded through
@@ -134,7 +134,7 @@ fn tenancy_config() -> AutumnConfig {
 }
 
 /// Checks `CURRENT_TENANT` itself, not the `Tenant` extractor: `Tenant::
-/// from_request_parts` (`autumn/src/tenancy.rs`) falls back to re-resolving
+/// from_request_parts` (`crates/autumn-web/src/tenancy.rs`) falls back to re-resolving
 /// the tenant straight from request headers when the task-local is absent,
 /// so it would still return `tenant-a-sentinel` even if `tenancy_middleware`
 /// never ran for this route — which would make the extractor useless as a

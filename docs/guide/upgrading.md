@@ -604,7 +604,7 @@ to migrate it against what is now on disk.
 
 ## Adding a codemod (contributors)
 
-The registry is `autumn-cli/src/upgrade/migrations.rs`, one `AppMigration` per
+The registry is `crates/autumn-cli/src/upgrade/migrations.rs`, one `AppMigration` per
 documented breaking change — including the ones with no mechanical form, whose
 entries are what make the summary link the guide section. See
 [`docs/migrations/README.md`](../migrations/README.md), *Classifying a breaking

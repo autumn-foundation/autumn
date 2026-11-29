@@ -1,5 +1,5 @@
 -- Durable repository commit-hook queue, SQLite variant. Backend-forked from
--- the control-plane Postgres migration in `autumn/migrations/`.
+-- the control-plane Postgres migration in `crates/autumn-web/migrations/`.
 --
 -- Note: `repository_commit_hook_migrations/`'s own Postgres copy has since
 -- drifted from this control-plane one — its `idx_..._pending_recovery` index

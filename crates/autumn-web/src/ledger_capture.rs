@@ -44,7 +44,7 @@
 //! test harness call it. The workspace forbids `unsafe`, so nothing can run
 //! before `main`. The consolidated integration binary therefore carries a
 //! test that sorts first and installs the capture, see
-//! `autumn/tests/integration/mod.rs`.
+//! `crates/autumn-web/tests/integration/mod.rs`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -59,7 +59,7 @@ use diesel::connection::{Instrumentation, InstrumentationEvent};
 pub const CAPTURE_DIR_ENV: &str = "AUTUMN_LEDGER_CAPTURE_DIR";
 
 /// The workspace root, from this crate's manifest directory.
-const WORKSPACE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+const WORKSPACE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// How often the capture retries the plan of one fingerprint.
 ///
@@ -1167,20 +1167,23 @@ mod tests {
     #[test]
     fn test_code_is_recognized() {
         assert!(is_test_code(
-            "autumn/tests/integration/x.rs",
+            "crates/autumn-web/tests/integration/x.rs",
             "integration_tests::x::run"
         ));
         assert!(is_test_code(
-            "autumn/src/job.rs",
+            "crates/autumn-web/src/job.rs",
             "autumn_web::job::tests::claim"
         ));
         assert!(is_test_code(
-            "autumn/src/test.rs",
+            "crates/autumn-web/src/test.rs",
             "autumn_web::test::TestApp::build"
         ));
-        assert!(!is_test_code("autumn/src/job.rs", "autumn_web::job::claim"));
+        assert!(!is_test_code(
+            "crates/autumn-web/src/job.rs",
+            "autumn_web::job::claim"
+        ));
         assert!(is_test_code(
-            "autumn/benches/repository_crud.rs",
+            "crates/autumn-web/benches/repository_crud.rs",
             "repository_crud::main"
         ));
     }

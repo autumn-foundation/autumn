@@ -137,17 +137,18 @@ fn richtext_scaffold_cargo_checks() {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let _ = write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\nautumn-macros = {{ path = \"{}\" }}\n",
         workspace_root
-            .join("autumn")
+            .join("crates/autumn-web")
             .display()
             .to_string()
             .replace('\\', "/"),
         workspace_root
-            .join("autumn-macros")
+            .join("crates/autumn-macros")
             .display()
             .to_string()
             .replace('\\', "/"),

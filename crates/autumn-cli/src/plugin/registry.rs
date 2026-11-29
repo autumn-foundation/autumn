@@ -39,7 +39,7 @@ pub fn search_url() -> String {
 /// The `User-Agent` crates.io asks API clients to identify themselves with.
 fn user_agent() -> String {
     format!(
-        "autumn-cli/{} (https://github.com/autumn-foundation/autumn)",
+        "crates/autumn-cli/{} (https://github.com/autumn-foundation/autumn)",
         env!("CARGO_PKG_VERSION")
     )
 }

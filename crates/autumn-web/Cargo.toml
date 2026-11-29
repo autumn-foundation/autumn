@@ -7,7 +7,7 @@ version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage = "https://github.com/autumn-foundation/autumn"
-readme = "../README.md"
+readme = "../../README.md"
 keywords = ["web", "composable", "axum", "htmx", "fullstack"]
 categories = ["web-programming", "web-programming::http-server"]
 autotests = false
@@ -236,7 +236,7 @@ sim-testing = ["dep:proptest"]
 # Ledger profiling harnesses (`docs/perf/`). Off by default and not part of any
 # CI feature set, so the harness module is only compiled when asked for.
 ledger-profile = ["db"]
-# Ledger capture (`autumn/src/ledger_capture.rs`): records every statement the
+# Ledger capture (`crates/autumn-web/src/ledger_capture.rs`): records every statement the
 # framework issues, with its call site and generic plan, when
 # `AUTUMN_LEDGER_CAPTURE_DIR` is set. CI's Docker sweep enables it, and
 # `scripts/check-perf-profiles.py ledger` gates the capture against
@@ -1321,7 +1321,7 @@ name = "confidential_repository_bidx"
 path = "tests/confidential_repository_bidx.rs"
 
 # FRAMEWORK_MIGRATIONS applies on SQLite (issue #2699). Proves the SQLite fork
-# (autumn/migrations_sqlite) through the real MigrationHarness: api_tokens,
+# (crates/autumn-web/migrations_sqlite) through the real MigrationHarness: api_tokens,
 # commit-hook queue, version history, runtime config, feature flags,
 # experiments, migration checksums and the ledger tables are created; tables
 # another module self-manages (jobs, job tracking, shard directory/map) are

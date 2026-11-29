@@ -40,7 +40,7 @@
 //!
 //! Wall-clock figures here are indicative. The load-bearing, deterministic
 //! measurement of the same change is the allocation gate,
-//! `autumn/tests/version_history_alloc_gate.rs`.
+//! `crates/autumn-web/tests/version_history_alloc_gate.rs`.
 //!
 //! # Profiling one side at a time
 //!
@@ -278,7 +278,7 @@ fn main() {
         println!();
         println!(
             "Allocation blocks, deterministic, are gated in \
-             autumn/tests/version_history_alloc_gate.rs."
+             crates/autumn-web/tests/version_history_alloc_gate.rs."
         );
         println!();
     }

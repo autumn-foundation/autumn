@@ -5,7 +5,7 @@
 Any `#[repository(..., dependent(ChildRepo, fk = "...", on_delete = destroy))]`
 declaration wires its cascade into the generated `delete_by_id`/`delete_many`
 methods — the same methods every `DELETE /api/{resource}/{id}` handler and
-bulk-delete action call. `autumn-macros/src/repository.rs`'s
+bulk-delete action call. `crates/autumn-macros/src/repository.rs`'s
 `__autumn_apply_dependent_on_conn` (the shared helper every repository gets)
 implements the `Destroy` action as:
 
@@ -23,7 +23,7 @@ for id in __ids {
 
 Reachable from every generated single-record and bulk delete path. Read
 the existing `dependent`/`has_many` test suite
-(`autumn/tests/integration/repository_dependent_destroy.rs`, 3,519 lines,
+(`crates/autumn-web/tests/integration/repository_dependent_destroy.rs`, 3,519 lines,
 29 tests) and the CI Docker sweep description in `CLAUDE.md`: this cascade
 is exercised heavily and is one of the most structurally central pieces of
 generated repository code in the framework — a blog post's comments, a
@@ -56,7 +56,7 @@ cargo test -p autumn-web --features "test-support" \
   --nocapture --test-threads=1
 ```
 Requires Docker (`postgres:16-alpine` testcontainer, `pg_stat_statements`
-preloaded). Lives in `autumn/tests/integration/`, gated
+preloaded). Lives in `crates/autumn-web/tests/integration/`, gated
 `#[cfg(feature = "db")]` and `#[ignore = "requires Docker
 (testcontainers)"]` — CI's "Run Docker-dependent tests" step sweeps it
 automatically (CLAUDE.md), no workflow edit needed.
@@ -134,7 +134,7 @@ database effects, so the leaf case can use the same runtime helper."
 
 ## 🔧 Change
 
-`autumn-macros/src/repository.rs`: `__autumn_apply_dependent_on_conn`'s
+`crates/autumn-macros/src/repository.rs`: `__autumn_apply_dependent_on_conn`'s
 `Destroy` arm now branches at **macro-expansion time** (all four
 conditions are known from the child's own `#[repository(...)]` attributes,
 not the caller's):
@@ -193,7 +193,7 @@ No migration: no schema or index change.
 ### 🔒 Concurrency hardening (review round)
 
 Three issues surfaced by review, all in `dependent_delete_all` itself
-(`autumn/src/repository.rs`) rather than the macro-side eligibility gate,
+(`crates/autumn-web/src/repository.rs`) rather than the macro-side eligibility gate,
 so they apply equally to the pre-existing `on_delete = delete_all` caller:
 
 1. **Stale reparent race.** The original fix's id snapshot (for the

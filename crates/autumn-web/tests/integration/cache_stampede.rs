@@ -4,7 +4,7 @@
 //! `get_or_compute_with`) against the in-process `MokaCache` backend, proving
 //! the single-flight, failure-semantics, and stale-while-revalidate
 //! acceptance criteria. Redis-specific (cross-replica) coverage lives in
-//! `autumn-cache-redis/src/lib.rs`.
+//! `crates/autumn-cache-redis/src/lib.rs`.
 
 #![cfg(feature = "cache-moka")]
 

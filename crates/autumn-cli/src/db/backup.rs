@@ -3414,7 +3414,7 @@ mod tests {
     /// `#[confidential]` column must produce an artifact with no plaintext in
     /// it.
     ///
-    /// `autumn/tests/integration/confidential_red_team.rs` sweeps the same sink
+    /// `crates/autumn-web/tests/integration/confidential_red_team.rs` sweeps the same sink
     /// with the `VACUUM INTO` statement this path runs. This test closes the
     /// gap between "the statement" and "the command", through `backup_into`
     /// itself — artifact naming, verification and manifest included.

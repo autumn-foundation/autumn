@@ -1,7 +1,7 @@
 //! Ledger harness for `PostgresSearchStore::write_documents`
-//! (`autumn-search/src/postgres.rs`) — the single write path behind both
+//! (`crates/autumn-search/src/postgres.rs`) — the single write path behind both
 //! `SearchBackend::index` and `SearchBackend::index_unless_newer`, and so the
-//! statement `SearchClient::backfill` (`autumn-search/src/client.rs`) issues
+//! statement `SearchClient::backfill` (`crates/autumn-search/src/client.rs`) issues
 //! for every batch of up to `DEFAULT_BACKFILL_BATCH` (500) documents.
 //!
 //! Before this fix, `write_documents` looped over its `documents` slice and

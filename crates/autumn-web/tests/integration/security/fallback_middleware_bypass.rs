@@ -12,7 +12,7 @@ async fn eris_fallback_middleware_bypass_poc() {
     // represents an "escape hatch" for the user.
     let raw_router = Router::new().route("/private", get(|| async { "Secret Data" }));
 
-    // In autumn/src/router.rs, `apply_middleware` applies `router = router.fallback(...)`
+    // In crates/autumn-web/src/router.rs, `apply_middleware` applies `router = router.fallback(...)`
     // but nested `raw_router`s do not inherit this fallback by default in Axum.
     // To ensure they are protected by global middleware (like CSRF), we explicitly
     // assign a fallback to them before nesting them!

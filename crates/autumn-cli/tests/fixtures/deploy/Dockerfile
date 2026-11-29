@@ -1,5 +1,5 @@
 # Fixture image for the AC-7 deploy end-to-end test
-# (`autumn-cli/tests/deploy_e2e.rs`).
+# (`crates/autumn-cli/tests/deploy_e2e.rs`).
 #
 # A privileged systemd container that stands in for a freshly-provisioned VPS: it
 # boots real systemd (PID 1), runs a real sshd the `autumn deploy` child connects

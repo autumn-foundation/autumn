@@ -123,7 +123,7 @@ log "Scaffolding a fresh project with \`autumn new\`"
 # crates.io can't compile the generated project until the next release ships.
 #
 # Mirror what the Generator Conformance gates already do for plain `cargo` builds
-# (see autumn-cli/tests/generate.rs::patch_generated_cargo_toml): vendor the
+# (see crates/autumn-cli/tests/generate.rs::patch_generated_cargo_toml): vendor the
 # in-tree autumn-web — and its proc-macro path dependency autumn-macros — into
 # the Docker build context and `[patch.crates-io]` the scaffold at it. The gate
 # then exercises *this* tree's framework through the real Docker plumbing
@@ -136,11 +136,11 @@ vendor_in_tree_autumn_web() {
   # autumn (= autumn-web) and its path-dep autumn-macros are the only crates the
   # scaffold's framework dependency needs. autumn-cli is vendored so it can be
   # installed from source (see inject_local_autumn_binary), and autumn-schema-core
-  # is vendored because autumn-cli now carries a `path = "../autumn-schema-core"`
+  # is vendored because autumn-cli now carries a `path = "../crates/autumn-schema-core"`
   # dependency on it — without the crate on disk `cargo install --path
   # ./vendor/autumn-cli` fails to read `vendor/autumn-schema-core/Cargo.toml`.
   # autumn-edge is vendored for the same manifest-resolution reason: autumn-web's
-  # `edge` feature declares `autumn-edge = { path = "../autumn-edge", optional =
+  # `edge` feature declares `autumn-edge = { path = "../crates/autumn-edge", optional =
   # true }`, and cargo reads every path dependency's manifest even when the
   # feature is off. The macro crate split (#2809) adds three more for that same
   # reason: autumn-web declares `autumn-macros-model` and

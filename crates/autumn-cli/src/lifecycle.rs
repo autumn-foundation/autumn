@@ -79,7 +79,7 @@ pub enum DiagramFormat {
     Mermaid,
 }
 
-// ── Attribute grammar parser (mirrors autumn-macros/src/lifecycle.rs) ─────────
+// ── Attribute grammar parser (mirrors crates/autumn-macros/src/lifecycle.rs) ─────────
 
 /// A single `From -> To` transition edge from the `transitions(...)` list.
 struct Transition {
@@ -888,7 +888,7 @@ fn is_state_machine_attr(attr: &syn::Attribute) -> bool {
 /// caller via [`resolve_lifecycle_id`]) and its declared `effects(...)` edges.
 /// Returns `Ok(None)` for the inline `transitions(...)` form (out of scope — no
 /// `#[lifecycle]` enum, no diagram surface). Mirrors the macro grammar in
-/// `autumn-macros/src/model.rs` (`parse_state_machine_source`).
+/// `crates/autumn-macros/src/model.rs` (`parse_state_machine_source`).
 fn parse_state_machine_effects(
     input: ParseStream,
 ) -> syn::Result<Option<(syn::Path, Vec<EffectEdge>)>> {

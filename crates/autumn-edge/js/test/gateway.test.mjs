@@ -2,7 +2,7 @@
 //
 // The capsules here are assembled byte by byte (see `respond`), so this file
 // needs no wasm toolchain. `cargo test -p autumn-edge --features host --test
-// js_host` runs it; so does `node --test autumn-edge/js/test/`.
+// js_host` runs it; so does `node --test crates/autumn-edge/js/test/`.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";

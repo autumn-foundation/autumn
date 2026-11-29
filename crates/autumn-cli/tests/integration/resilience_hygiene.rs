@@ -9,6 +9,7 @@ use std::process::Command;
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("autumn-cli should live under the workspace root")
         .to_path_buf()
 }
@@ -56,7 +57,7 @@ fn markdown_section<'a>(markdown: &'a str, heading: &str) -> &'a str {
 
 #[test]
 fn request_timeout_docs_name_503_not_408() {
-    let config = read("autumn/src/config.rs");
+    let config = read("crates/autumn-web/src/config.rs");
     let doc = struct_doc(&config, "RequestTimeoutsConfig");
     assert!(
         doc.starts_with("Per-request timeout configuration."),
@@ -76,7 +77,7 @@ fn request_timeout_docs_name_503_not_408() {
 
 #[test]
 fn server_config_keeps_its_own_doc() {
-    let config = read("autumn/src/config.rs");
+    let config = read("crates/autumn-web/src/config.rs");
     let doc = struct_doc(&config, "ServerConfig");
     assert!(
         doc.starts_with("HTTP server configuration."),
@@ -107,9 +108,9 @@ fn postgres_job_runtime_is_not_described_as_listen_notify() {
     // The Postgres workers poll. Nothing in the job runtime uses
     // LISTEN/NOTIFY, so a line that names it may only deny it.
     for file in [
-        "autumn/src/job.rs",
-        "autumn/src/job/sqlite.rs",
-        "autumn/src/sim/substrate.rs",
+        "crates/autumn-web/src/job.rs",
+        "crates/autumn-web/src/job/sqlite.rs",
+        "crates/autumn-web/src/sim/substrate.rs",
     ] {
         let source = read(file);
         for (index, line) in source.lines().enumerate() {
@@ -124,7 +125,7 @@ fn postgres_job_runtime_is_not_described_as_listen_notify() {
 
 #[test]
 fn jobs_guide_documents_the_postgres_poll_interval() {
-    let poll_ms = pg_worker_idle_sleep_ms(&read("autumn/src/job.rs"));
+    let poll_ms = pg_worker_idle_sleep_ms(&read("crates/autumn-web/src/job.rs"));
     let guide = read("docs/guide/jobs.md");
     let section = markdown_section(&guide, "Postgres delivery semantics");
     assert!(
@@ -350,11 +351,14 @@ fn kani_workflow_runs_when_a_proven_file_changes() {
             "{KANI_WORKFLOW} must trigger on `{trigger}`"
         );
     }
-    let proven: Vec<String> = rust_files("autumn/src")
+    let proven: Vec<String> = rust_files("crates/autumn-web/src")
         .into_iter()
         .filter(|file| read(file).contains("#[kani::proof]"))
         .collect();
-    assert!(!proven.is_empty(), "autumn/src must hold Kani harnesses");
+    assert!(
+        !proven.is_empty(),
+        "crates/autumn-web/src must hold Kani harnesses"
+    );
     for file in &proven {
         assert_eq!(
             workflow.matches(&format!("\"{file}\"")).count(),
@@ -392,11 +396,11 @@ fn model_check_jobs_set_their_cfg() {
             "the `{test}` step must set RUSTFLAGS to `{cfg}`:\n{step}"
         );
     }
-    let shim = read("autumn/src/sync_shim.rs");
+    let shim = read("crates/autumn-web/src/sync_shim.rs");
     for cfg in ["loom_models", "shuttle_models"] {
         assert!(
             shim.contains(cfg),
-            "autumn/src/sync_shim.rs must swap the primitives under `{cfg}`"
+            "crates/autumn-web/src/sync_shim.rs must swap the primitives under `{cfg}`"
         );
     }
 }

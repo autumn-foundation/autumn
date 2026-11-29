@@ -1,6 +1,6 @@
 # promtool unit test for the golden SLO rules (issue #3069).
 # CI runs it in scripts/check-k8s-manifests.sh:
-#   promtool test rules autumn-cli/tests/fixtures/slo/burn-rate.test.yaml
+#   promtool test rules crates/autumn-cli/tests/fixtures/slo/burn-rate.test.yaml
 #
 # Test 1 and 2: the "availability" SLO (99.9 %). Traffic is 1000 good
 # responses per minute. From minute 60, 100 more responses per minute are 5xx

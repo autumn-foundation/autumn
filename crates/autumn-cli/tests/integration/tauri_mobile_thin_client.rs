@@ -414,6 +414,7 @@ fn thin_client_docs_page_covers_required_topics() {
     // the generator so they cannot drift apart silently.
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("autumn-cli should live under the workspace root")
         .to_path_buf();
     let doc_path = workspace_root.join("docs/guide/tauri-mobile-thin-client.md");

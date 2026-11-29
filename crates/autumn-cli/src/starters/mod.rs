@@ -650,7 +650,7 @@ mod tests {
         scaffold(&contents, &vars, &dest, Flags::default()).unwrap();
 
         let example_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../examples")
+            .join("../../examples")
             .join(project_name);
 
         // Every rendered file matches the committed example. Compare against
@@ -790,7 +790,7 @@ mod tests {
     }
 
     /// Every Tailwind-using example's `build.rs` must watch the CLI's own
-    /// install path, resolved the same way `autumn-cli/src/templates/build.rs.tmpl`
+    /// install path, resolved the same way `crates/autumn-cli/src/templates/build.rs.tmpl`
     /// resolves it, plus `PATH` (`PATHEXT` on Windows).
     ///
     /// Without watching the install path, a build that runs before `autumn
@@ -829,7 +829,7 @@ mod tests {
     ///    `find_tailwind_cli` actually resolved the binary from `PATH` —
     ///    leaving the expected-but-wrong local path watched forever.
     ///
-    /// Each of these is exactly what `autumn-cli/src/templates/build.rs.tmpl`
+    /// Each of these is exactly what `crates/autumn-cli/src/templates/build.rs.tmpl`
     /// already solved: `candidate_target_dirs()` tries `CARGO_TARGET_DIR`
     /// directly, then `OUT_DIR`'s ancestors at *both* offset 4 and 5, and
     /// `main` watches whichever path `find_tailwind_cli()` actually resolved
@@ -838,7 +838,7 @@ mod tests {
     /// verbatim rather than re-derived — across all nine example crates.
     ///
     /// Issue #2694 (a duplication sweep) found the (then-literal,
-    /// unconditional) fix landed in `autumn-cli/src/templates/build.rs.tmpl`
+    /// unconditional) fix landed in `crates/autumn-cli/src/templates/build.rs.tmpl`
     /// (commit `bf0417d3`) and, five months later, `examples/cms/build.rs`
     /// (commit `27a419e9`, by an author who explicitly cited the earlier
     /// fix) — but was never backported to the other eight example crates
@@ -856,7 +856,7 @@ mod tests {
             "todo-app",
             "wiki",
         ];
-        let examples_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let examples_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         for name in examples_with_tailwind_build {
             let build_rs = examples_root.join(name).join("build.rs");
             let contents = fs::read_to_string(&build_rs)
@@ -876,7 +876,7 @@ mod tests {
                 assert!(
                     contents.contains(needle),
                     "examples/{name}/build.rs is missing `{needle}` — it should \
-                     mirror autumn-cli/src/templates/build.rs.tmpl's Tailwind \
+                     mirror crates/autumn-cli/src/templates/build.rs.tmpl's Tailwind \
                      install-path resolution (see issue #2694)"
                 );
             }

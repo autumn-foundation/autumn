@@ -49,8 +49,8 @@ const fn class_for(shape: ColdStartShape) -> ChangeClass {
 /// a possibly-unpublished crates.io version.
 ///
 /// Honours the `AUTUMN_BENCH_AUTUMN_WEB_PATH` override, otherwise walks up from
-/// the current directory looking for an `autumn/Cargo.toml` whose package is
-/// `autumn-web`.
+/// the current directory looking for `crates/autumn-web/Cargo.toml` (or an
+/// older `crates/autumn-web/Cargo.toml`) whose package is `autumn-web`.
 pub fn locate_autumn_web() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("AUTUMN_BENCH_AUTUMN_WEB_PATH") {
         let pb = PathBuf::from(p);
@@ -60,13 +60,19 @@ pub fn locate_autumn_web() -> Option<PathBuf> {
     }
     let cwd = std::env::current_dir().ok()?;
     for ancestor in cwd.ancestors() {
-        let candidate = ancestor.join("autumn");
-        let manifest = candidate.join("Cargo.toml");
-        if manifest.is_file()
-            && let Ok(s) = std::fs::read_to_string(&manifest)
-            && s.contains("name = \"autumn-web\"")
-        {
-            return Some(candidate);
+        // `crates/autumn-web` is this repo's layout; `autumn` is the layout
+        // before the crates moved into `crates/`.
+        for candidate in [
+            ancestor.join("crates").join("autumn-web"),
+            ancestor.join("autumn"),
+        ] {
+            let manifest = candidate.join("Cargo.toml");
+            if manifest.is_file()
+                && let Ok(s) = std::fs::read_to_string(&manifest)
+                && s.contains("name = \"autumn-web\"")
+            {
+                return Some(candidate);
+            }
         }
     }
     None

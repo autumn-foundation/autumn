@@ -993,7 +993,7 @@ fn temp_sibling_path(path: &std::path::Path) -> std::path::PathBuf {
 ///
 /// **Caveat**: a blob whose key happens to end in `.meta` and aliases
 /// the sidecar of a sibling key would collide. Document the constraint
-/// in [`docs/guide/storage.md`](../../../docs/guide/storage.md) — in
+/// in [`docs/guide/storage.md`](../../../../docs/guide/storage.md) — in
 /// practice keys come from app code (`avatars/{user_id}.png`,
 /// `attachments/{uuid}.pdf`) so the chance is vanishing. The S3
 /// backend has no equivalent issue because S3 stores `Content-Type` as

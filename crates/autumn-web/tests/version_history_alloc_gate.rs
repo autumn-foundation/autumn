@@ -18,7 +18,7 @@
 //! the value it is given — `&Value` clones every retained column name and value
 //! out of it, the owned variant moves them.
 //!
-//! The pointer-identity tests in `autumn/src/version_history.rs` prove *that*
+//! The pointer-identity tests in `crates/autumn-web/src/version_history.rs` prove *that*
 //! the owned path moves rather than clones, for one column. This gate is the
 //! aggregate: it pins the whole-record cost so a future refactor back toward
 //! cloning fails a test instead of only showing up in a profiler.
@@ -55,7 +55,7 @@ const INSERT_OWNED_CEILING: u64 = 1_500;
 const DELETE_OWNED_CEILING: u64 = 1_500;
 
 /// A realistic 7-column record (title/body/published/author/timestamps),
-/// matching `autumn/benches/version_history.rs`.
+/// matching `crates/autumn-web/benches/version_history.rs`.
 fn before_record() -> serde_json::Value {
     serde_json::json!({
         "id": 1,

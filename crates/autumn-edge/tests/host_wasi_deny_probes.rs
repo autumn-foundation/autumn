@@ -1,6 +1,6 @@
 //! Adversarial WAT probes against `autumn-edge`'s reference wasmi host.
 //!
-//! `autumn-edge/src/host.rs`'s module doc claims a specific WASI-deny
+//! `crates/autumn-edge/src/host.rs`'s module doc claims a specific WASI-deny
 //! contract ("no `path_open`, ... no socket import ... `environ_*`/`args_*`
 //! answer empty"), but until this file, nothing exercised that contract with
 //! a hostile guest — the crate's own `#[cfg(test)]` suite covers fuel,

@@ -3428,7 +3428,7 @@ pub fn check_alert_transports_impl(
 /// (issue #1610).
 ///
 /// The runtime compares the threshold against a rate computed as
-/// `err_delta / req_delta` (`autumn/src/alerts.rs`'s `evaluate_error_rate`), i.e.
+/// `err_delta / req_delta` (`crates/autumn-web/src/alerts.rs`'s `evaluate_error_rate`), i.e.
 /// a **fraction in `[0, 1]`**, so the only meaningful thresholds are in `(0, 1]`.
 /// A non-finite value (`nan`/`inf`) or one `> 1` makes `rate >= threshold` false
 /// for every possible rate — the 5xx alert would NEVER fire; a value `<= 0` makes
@@ -3801,7 +3801,7 @@ fn is_valid_mailto_address_doctor(value: &str) -> bool {
 
 /// Whether `value` parses as the SAME lettre `Mailbox` (`lettre::message::Mailbox`)
 /// the alert mail send path requires of every recipient — EXACT parity with the
-/// runtime's `is_valid_alert_mailbox` (`autumn/src/alerts.rs`), which validates
+/// runtime's `is_valid_alert_mailbox` (`crates/autumn-web/src/alerts.rs`), which validates
 /// `[alerts] email` with `email.parse::<lettre::message::Mailbox>()`.
 ///
 /// The runtime hands `[alerts] email` verbatim to `Mail::builder().to(...)`, and
@@ -4882,7 +4882,7 @@ fn read_autumn_web_version() -> Option<String> {
 /// How a manifest declares `autumn-web`, if it does.
 ///
 /// `autumn upgrade` needs the middle case told apart from the absent one: a
-/// `{ path = "../autumn" }` or `{ git = "..." }` dependency *is* a declaration,
+/// `{ path = "../autumn-web" }` or `{ git = "..." }` dependency *is* a declaration,
 /// it just carries no version to compare. Treating it as "not declared" lets a
 /// sibling manifest pick the floor for a crate whose version is unknown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5276,7 +5276,7 @@ fn role_label(role: &Role) -> String {
 /// effective schedule and drains), so any hard-fail it asserts false-positives
 /// on valid deployments. The authoritative zero-coverage guard is instead the
 /// runtime startup warning (`warn_pinned_uncovered_queues` in
-/// `autumn/src/job.rs`), which has the job registry and the real effective
+/// `crates/autumn-web/src/job.rs`), which has the job registry and the real effective
 /// schedule. This check only reports, for operator awareness, what this process
 /// claims and which queues it does not.
 ///
@@ -20552,9 +20552,9 @@ foo = "bar"
     /// the same resolvers and the same check `autumn doctor` uses.
     #[test]
     fn documented_fleet_topology_examples_pass_the_coverage_check() {
-        const GUIDE: &str = include_str!("../../docs/guide/jobs.md");
+        const GUIDE: &str = include_str!("../../../docs/guide/jobs.md");
         // The `JobFleetConfig` rustdoc mirrors the example; scan both so they cannot drift.
-        const CONFIG_RS: &str = include_str!("../../autumn/src/config.rs");
+        const CONFIG_RS: &str = include_str!("../../autumn-web/src/config.rs");
 
         // Check only the blocks that declare a topology. Rustdoc fences carry a `/// ` prefix
         // on every line, so strip it.

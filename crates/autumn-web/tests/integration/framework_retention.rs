@@ -414,7 +414,7 @@ fn the_docs_page_enumerates_every_registered_dataset() {
     // table is hand-written prose, so without this guard adding a dataset
     // silently leaves the page — the thing an operator actually reads to
     // answer "how long do you keep this?" — incomplete.
-    let guide = include_str!("../../../docs/guide/data-retention.md");
+    let guide = include_str!("../../../../docs/guide/data-retention.md");
     for dataset in RETENTION_DATASETS {
         assert!(
             guide.contains(dataset.key()),

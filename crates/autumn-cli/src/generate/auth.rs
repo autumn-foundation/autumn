@@ -155,7 +155,7 @@ fn split_unquoted_commas(s: &str) -> Vec<&str> {
 /// isn't syntax at all: a feature name mentioned in a comment, a stray
 /// `]`/`}` inside one, or (the reverse mistake) a `#` that is itself inside
 /// a quoted value rather than starting a comment — a git-fork path/URL
-/// fragment like `"../autumn#fork"` is valid TOML, not a comment marker.
+/// fragment like `"../autumn-web#fork"` is valid TOML, not a comment marker.
 fn strip_line_comment(s: &str) -> &str {
     find_unquoted(s, '#').map_or(s, |i| &s[..i])
 }

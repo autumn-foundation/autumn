@@ -11,7 +11,7 @@
 //!     must report zero findings and exit 0.
 //!
 //! The fixtures live under `tests/fixtures/` (NOT `src/`) on purpose: CI's a11y
-//! gate scans only `autumn/src` + `autumn-cli/src`, so the deliberately-broken
+//! gate scans only `crates/autumn-web/src` + `crates/autumn-cli/src`, so the deliberately-broken
 //! RED half never trips the workspace's own accessibility check. The fixture
 //! `.rs` files are only ever *tokenized* by the scanner, so they need to be
 //! valid Rust that parses but need not compile or link.

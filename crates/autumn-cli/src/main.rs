@@ -1116,7 +1116,7 @@ pub enum PluginSubcommands {
     ///
     /// `check` is the gate a listing must pass. `record` writes an
     /// `autumn plugin-check --format json` report into a listing. See
-    /// autumn-cli/plugin-index/README.md.
+    /// crates/autumn-cli/plugin-index/README.md.
     Index {
         /// The index subcommand to run.
         #[command(subcommand)]
@@ -1131,7 +1131,7 @@ pub enum IndexSubcommands {
     /// release. Exits 1 on any finding.
     ///
     /// Examples:
-    ///   autumn plugin index check --index autumn-cli/plugin-index/index.toml
+    ///   autumn plugin index check --index crates/autumn-cli/plugin-index/index.toml
     ///   autumn plugin index check --against 0.8.0 --format json
     #[command(verbatim_doc_comment)]
     Check {
@@ -1152,7 +1152,7 @@ pub enum IndexSubcommands {
     /// on a later release delists it. Writes nothing if any step fails.
     ///
     /// Examples:
-    ///   autumn plugin index record --index autumn-cli/plugin-index/index.toml \
+    ///   autumn plugin index record --index crates/autumn-cli/plugin-index/index.toml \
     ///       --report admin.json --report search.json --exempt autumn-storage-s3
     #[command(verbatim_doc_comment)]
     Record {

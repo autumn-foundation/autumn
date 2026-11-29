@@ -2501,7 +2501,7 @@ pub(super) fn render_repository_for_pull(
 /// auto-generated `api = "..."` CRUD routes at all — only `policy = Type`
 /// does (`GET`/`PUT`/`DELETE <api>/{id}` have no `scope`/`owner`-driven
 /// check; only `has_policy` gates them). `#[repository]` now refuses this
-/// exact combination at compile time (`autumn-macros/src/repository.rs`).
+/// exact combination at compile time (`crates/autumn-macros/src/repository.rs`).
 ///
 /// The scaffold's call site only ever passes `owner_column: Some(..)` when
 /// `authorize_wiring` held, which itself requires `policy_on` — i.e. a
@@ -12152,7 +12152,7 @@ async fn __PLURAL___csv_import_previews_then_commits() {
 /// emitted `WHERE lock_version = ...` guard is removed. Two other tests cover
 /// that: `lock_version_update_guards_the_write_and_bumps_the_version` in the
 /// generator's own suite asserts the emitted statement, and
-/// `autumn-cli/tests/integration/generate_lock_version_postgres.rs` runs the
+/// `crates/autumn-cli/tests/integration/generate_lock_version_postgres.rs` runs the
 /// generated migration and statement against real Postgres — including two
 /// concurrent transactions — to prove the semantics.
 fn render_optimistic_lock_smoke_test(plural: &str) -> String {
@@ -24395,7 +24395,7 @@ exempt_paths = [
     /// caller's own expression verbatim when the flag is off, so there is no
     /// second code path that could drift in the first place.
     /// A nullable `bool` renders a tri-state select whose three options the
-    /// DERIVE fills with hardcoded English (`autumn-macros/src/model.rs`'s
+    /// DERIVE fills with hardcoded English (`crates/autumn-macros/src/model.rs`'s
     /// `form_control_tokens`). Translating the field label and leaving
     /// `— Unset —`/`Yes`/`No` beside it is exactly the half-done state this
     /// flag exists to remove, so the scaffold overrides the control.

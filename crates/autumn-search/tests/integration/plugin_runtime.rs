@@ -16,7 +16,7 @@
 //! `job::global_job_runtime_test_lock()` and clears the client first —
 //! including the ones that never enqueue, because otherwise *their* `build()`
 //! would swap the client out from under a test that is mid-assertion. Same
-//! convention as `autumn/tests/integration/job_recorder_integration.rs`.
+//! convention as `crates/autumn-web/tests/integration/job_recorder_integration.rs`.
 
 use std::sync::Arc;
 

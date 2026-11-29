@@ -1,5 +1,5 @@
 //! Ledger findings harness for `WebhookOutboundManager::dispatch`
-//! (`autumn/src/webhook_outbound.rs`), the public fan-out entry point an app
+//! (`crates/autumn-web/src/webhook_outbound.rs`), the public fan-out entry point an app
 //! calls once per business event to notify every subscriber interested in a
 //! topic (the "tell every registered consumer that `order.created`" shape).
 //!

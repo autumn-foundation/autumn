@@ -2759,7 +2759,7 @@ fn authority_endpoints(authority: &str) -> Option<Vec<(String, Option<u16>)>> {
         .collect()
 }
 
-/// Parse libpq `key = value` pairs the way `autumn/src/pg_conn_str.rs` does:
+/// Parse libpq `key = value` pairs the way `crates/autumn-web/src/pg_conn_str.rs` does:
 /// whitespace around `=`, single-quoted values, and `\` escaping the next
 /// character inside and outside quotes. `None` for a string it rejects.
 fn conninfo_pairs(s: &str) -> Option<Vec<(String, String)>> {

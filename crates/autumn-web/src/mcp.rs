@@ -3952,7 +3952,7 @@ mod tests {
             rate: None,
             spend: None,
             reversibility,
-            location: "autumn/src/mcp.rs",
+            location: "crates/autumn-web/src/mcp.rs",
         }
     }
 
@@ -3964,7 +3964,7 @@ mod tests {
         crate::agent_authority::AgentAuthority {
             action,
             module_path: "autumn_web::mcp::tests",
-            location: "autumn/src/mcp.rs",
+            location: "crates/autumn-web/src/mcp.rs",
             grant,
             effects: &[],
             asserted_effect_free_sites: 0,

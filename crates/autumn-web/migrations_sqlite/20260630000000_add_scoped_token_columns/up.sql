@@ -1,5 +1,5 @@
 -- Scoped service tokens (#1158), SQLite variant. Backend-forked from the
--- Postgres migration in `autumn/migrations/`. Differences from the Postgres
+-- Postgres migration in `crates/autumn-web/migrations/`. Differences from the Postgres
 -- DDL:
 --   * no `IF NOT EXISTS` on `ADD COLUMN` — SQLite's `ADD COLUMN` has no such
 --     clause; a version only ever runs once, so it is not needed for

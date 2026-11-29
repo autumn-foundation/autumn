@@ -2817,13 +2817,13 @@ mod tests {
         );
         let sets = [
             (
-                "autumn/migrations (FRAMEWORK_MIGRATIONS)",
+                "crates/autumn-web/migrations (FRAMEWORK_MIGRATIONS)",
                 include_str!(
                     "../migrations/20261115143207_add_commit_hooks_after_hook_recovery_index/up.sql"
                 ),
             ),
             (
-                "autumn/repository_commit_hook_migrations",
+                "crates/autumn-web/repository_commit_hook_migrations",
                 include_str!(
                     "../repository_commit_hook_migrations/20260515000000_create_repository_commit_hook_queue/up.sql"
                 ),

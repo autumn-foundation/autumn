@@ -2423,7 +2423,7 @@ fn vh_insert_ts(
     // and value straight into the `ColumnChange`, where the `&Value` variants had
     // to clone and then drop each one — two allocations and two drops per retained
     // field on the audit-trail write path of every versioned repository. Output is
-    // identical (`autumn/src/version_history.rs` holds the owned and borrowed
+    // identical (`crates/autumn-web/src/version_history.rs` holds the owned and borrowed
     // functions to an exact parity matrix); do not reintroduce a borrow here.
     let changes_ts = vh_changes_ts(op, record_expr, before_expr, model_ident);
 
@@ -14045,7 +14045,7 @@ fn emit_plain_mutate_many(
                             // order are identical to the per-id loop this
                             // replaces — same technique as `pg_next_versions`'s
                             // `generate_series ... WITH ORDINALITY ... ORDER BY`
-                            // batching in `autumn/src/sync/server.rs`.
+                            // batching in `crates/autumn-web/src/sync/server.rs`.
                             ::autumn_web::reexports::diesel::sql_query(
                                 "SELECT pg_advisory_xact_lock(t.key) \
                                      FROM unnest($1::bigint[]) WITH ORDINALITY AS t(key, ord) \

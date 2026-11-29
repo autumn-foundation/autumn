@@ -3,7 +3,7 @@
 # `autumn plugin list` and `autumn plugin add` read this file first.
 # To add a listing, read README.md in this directory.
 #
-# Gate: `autumn plugin index check --index autumn-cli/plugin-index/index.toml`.
+# Gate: `autumn plugin index check --index crates/autumn-cli/plugin-index/index.toml`.
 # The CLI unit tests run the same gate against this release.
 
 schema = 1

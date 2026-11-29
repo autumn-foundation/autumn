@@ -9,7 +9,7 @@ use autumn_web::config::{FleetOwnershipConfig, ReplicationConfig};
 
 use super::guide_text;
 
-const GUIDE: &str = include_str!("../../../docs/guide/sqlite-fleet.md");
+const GUIDE: &str = include_str!("../../../../docs/guide/sqlite-fleet.md");
 
 fn section(heading: &str) -> String {
     guide_text::section(GUIDE, heading)

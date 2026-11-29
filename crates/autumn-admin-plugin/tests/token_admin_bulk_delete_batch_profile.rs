@@ -1,10 +1,10 @@
 //! Ledger findings/fix harness for `TokenAdminModel::execute_action`'s bulk
-//! `"delete"` action (`autumn-admin-plugin/src/tokens.rs`), the default
+//! `"delete"` action (`crates/autumn-admin-plugin/src/tokens.rs`), the default
 //! [`AdminModel::execute_action`] trait method (`traits.rs`) drives when a
 //! model doesn't override it.
 //!
 //! Drives the REAL production path: `POST /admin/{slug}/actions`
-//! (`autumn-admin-plugin/src/routes.rs`, `model_action`) parses an
+//! (`crates/autumn-admin-plugin/src/routes.rs`, `model_action`) parses an
 //! uncapped, repeated `ids=` form field and calls
 //! `model.execute_action(&pool, "delete", ids)` directly — this harness
 //! calls `TokenAdminModel::execute_action` the same way, skipping only the
@@ -39,7 +39,7 @@
 //! ## Fixture
 //!
 //! A 50,000-row `api_tokens` table (the real schema from
-//! `autumn-admin-plugin/tests/token_admin_db.rs`'s `CREATE_TABLE_SQL`,
+//! `crates/autumn-admin-plugin/tests/token_admin_db.rs`'s `CREATE_TABLE_SQL`,
 //! included verbatim so the fixture can't drift from what the admin UI
 //! actually manages): skewed `principal_id` cardinality (80% of rows land on
 //! 400 repeat principals — services with many issued tokens — 20% are

@@ -4,7 +4,7 @@
 
 use super::guide_text;
 
-const GUIDE: &str = include_str!("../../../docs/guide/sqlite-fleet.md");
+const GUIDE: &str = include_str!("../../../../docs/guide/sqlite-fleet.md");
 
 fn assert_says(heading: &str, terms: &[&str]) {
     guide_text::assert_says(heading, &guide_text::section(GUIDE, heading), terms);

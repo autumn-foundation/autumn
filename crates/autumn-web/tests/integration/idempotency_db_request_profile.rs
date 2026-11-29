@@ -1,5 +1,5 @@
 //! Ledger harness for the database idempotency store on its request path
-//! (`autumn/src/idempotency/db_store.rs`, `backend = "database"`).
+//! (`crates/autumn-web/src/idempotency/db_store.rs`, `backend = "database"`).
 //!
 //! It drives real `POST` requests with an `Idempotency-Key` header through
 //! the idempotency middleware of a `TestApp`, against an

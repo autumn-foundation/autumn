@@ -4,8 +4,8 @@ A **nested form** binds a parent record *and* a repeating collection of child
 records in a single HTML `<form>`, then decodes, validates, and saves them
 together — the classic "master–detail" edit page (an order with its line items,
 a survey with its questions, a collection with its links). Autumn's
-[`NestedChangesetForm<P, C>`](../../autumn/src/nested_form.rs) is the
-`has_many` counterpart of [`ChangesetForm<T>`](../../autumn/src/form.rs): one
+[`NestedChangesetForm<P, C>`](../../crates/autumn-web/src/nested_form.rs) is the
+`has_many` counterpart of [`ChangesetForm<T>`](../../crates/autumn-web/src/form.rs): one
 extractor decodes the whole submission, runs `validator::Validate` on the parent
 and on every non-empty child row, and — when anything fails — hands the whole
 changeset back so you can re-render the form with each field preserved and its
@@ -24,7 +24,7 @@ progressive enhancement layered on top.
 
 You need a parent type and a child type. Both derive `serde::Deserialize` and
 `validator::Validate`; the child additionally implements
-[`NestedChild`](../../autumn/src/nested_form.rs), whose `COLLECTION` constant
+[`NestedChild`](../../crates/autumn-web/src/nested_form.rs), whose `COLLECTION` constant
 names the field group.
 
 ```rust
@@ -80,7 +80,7 @@ with combined keys of the shape `links[1].url`.
 
 ## Rendering the form
 
-With the `maud` feature, [`inputs_for`](../../autumn/src/nested_form.rs) renders
+With the `maud` feature, [`inputs_for`](../../crates/autumn-web/src/nested_form.rs) renders
 the repeating child block and the row-scoped input helpers produce the correct
 nested `name`s and per-row-unique ids. The surrounding `<form>` is emitted by
 `form.form_tag`, which injects the CSRF (and one-time submit-token) hidden fields
@@ -115,7 +115,7 @@ fn collection_form(
 }
 ```
 
-The closure receives a [`RowScope`](../../autumn/src/nested_form.rs) with
+The closure receives a [`RowScope`](../../crates/autumn-web/src/nested_form.rs) with
 row-scoped builders — `text_input`, `required_text_input`, `number_input`,
 `textarea_input`, `hidden_input`, and `destroy_checkbox` — each emitting a
 `links[{i}][{sub}]` name and a unique id so repeated rows never collide.
@@ -136,9 +136,9 @@ still enforced **server-side** for any row the user actually fills.
 
 ### Optional: an htmx "Add row" button
 
-Set [`InputsForOptions::add_row_url`](../../autumn/src/nested_form.rs) to an
+Set [`InputsForOptions::add_row_url`](../../crates/autumn-web/src/nested_form.rs) to an
 endpoint that returns a single row via
-[`nested_row_fragment`](../../autumn/src/nested_form.rs), and `inputs_for` also
+[`nested_row_fragment`](../../crates/autumn-web/src/nested_form.rs), and `inputs_for` also
 renders an "Add row" button (`hx-get` + `hx-swap="beforeend"`). This is a
 progressive enhancement — the no-JS blank-row path keeps working unchanged.
 
@@ -182,7 +182,7 @@ response. (A malformed parent value is still a hard `400`, matching
 
 A parent and its children must be persisted **atomically** — a half-saved
 collection with only some of its links is never acceptable. Do it inside a
-single [`Db::tx`](../../autumn/src/db.rs): insert the parent, read back its
+single [`Db::tx`](../../crates/autumn-web/src/db.rs): insert the parent, read back its
 generated `id`, stamp each child's foreign key, and insert the children — all on
 the one `conn` the closure is handed. Returning `Err` from anywhere in the
 closure rolls the **whole** transaction back.
@@ -222,7 +222,7 @@ async fn save_collection(
 ```
 
 > **Use raw diesel inserts on `conn`, not a generated
-> [`#[repository]`](../../autumn/src/lib.rs) `create`.** That `create` opens its
+> [`#[repository]`](../../crates/autumn-web/src/lib.rs) `create`.** That `create` opens its
 > *own* `Db::tx`, and `Db::tx` cannot be re-entered on the same connection — the
 > nested call trips the nested-transaction guard and returns a `400`. Keep the
 > whole parent-plus-children unit of work in the one outer `tx`.
@@ -230,7 +230,7 @@ async fn save_collection(
 ## Editing
 
 For an **edit** page, build the form with
-[`seeded`](../../autumn/src/nested_form.rs) instead of `blank`, passing the
+[`seeded`](../../crates/autumn-web/src/nested_form.rs) instead of `blank`, passing the
 existing children as child-form values. `seeded` pre-renders one row per existing
 child (pre-filling its inputs) so the page shows and preserves current rows, and
 the no-JS `_destroy` removal works before the first submit:
@@ -276,7 +276,7 @@ enhancement on top; this checkbox is the required mechanism.
 `security.csrf.form_field` name automatically on the re-render (POST) path. On
 the initial GET render, pass the token into `blank` / `seeded` (its third
 argument) so the field is present, and call `.with_submit_token(Some(token))` if
-you also use one-time [submit tokens](../../autumn/src/security/submit_token.rs)
+you also use one-time [submit tokens](../../crates/autumn-web/src/security/submit_token.rs)
 to protect the first submission against double-submit. Prefer `form.form_tag`
 over the standalone `form_tag` helper for nested re-renders: it emits the CSRF
 field under the captured field name, so a customized `form_field` survives the
@@ -301,5 +301,5 @@ round-trip.
 - [Forms, validation and normalization](./forms.md) — the single-record
   `ChangesetForm<T>` this builds on, plus `Valid<T>`, model-level
   `#[validate(...)]`, and `#[normalize(...)]`.
-- [One-time submit tokens](../../autumn/src/security/submit_token.rs) — protect
+- [One-time submit tokens](../../crates/autumn-web/src/security/submit_token.rs) — protect
   the first submit against double-submit.

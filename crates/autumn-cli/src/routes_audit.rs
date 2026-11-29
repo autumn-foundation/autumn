@@ -375,9 +375,9 @@ pub struct ExcludedDimension {
 /// mounts and dispatches on.
 ///
 /// `#[ws]` routes are listed with the synthetic method `WS`, but the macro mounts
-/// them via `axum::routing::get` (see `autumn-macros/src/ws.rs`), so at runtime
+/// them via `axum::routing::get` (see `crates/autumn-macros/src/ws.rs`), so at runtime
 /// `CsrfService` sees a real `GET` and checks *that* against the configured
-/// `safe_methods` (`autumn/src/security/csrf.rs`). Deciding CSRF safety on the
+/// `safe_methods` (`crates/autumn-web/src/security/csrf.rs`). Deciding CSRF safety on the
 /// normalized `GET` keeps the manifest faithful to runtime in both the common
 /// case (default config: `GET` is safe → WS never CSRF-validated) and the
 /// customized case (an app removing `GET` from `safe_methods` → the WS upgrade,
@@ -399,7 +399,7 @@ fn method_is_safe(method: &str, safe_methods: &[String]) -> bool {
 ///
 /// Mirrors the runtime `CsrfLayer`/`BotProtectionLayer`/`SubmitTokenLayer`
 /// exemption predicate, which lives once, shared, as
-/// `autumn::security::path::is_exempt_path` (`autumn/src/security/path.rs`): a
+/// `autumn::security::path::is_exempt_path` (`crates/autumn-web/src/security/path.rs`): a
 /// prefix matches on an exact equality, or a prefix match whose boundary is a
 /// `/` (either the prefix ends with `/`, or the remainder starts with `/`).
 /// This copy exists because `security::path` is `pub(crate)` inside

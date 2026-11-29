@@ -96,7 +96,7 @@ fn the_release_1_avro_export_matches_its_golden_tree() {
 #[test]
 fn the_example_avro_export_is_the_release_1_events() {
     let example =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/mesh-storefront/contracts/avro");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mesh-storefront/contracts/avro");
     let scratch = tempfile::tempdir().expect("tempdir");
     let out = scratch.path().join("avro");
     let (code, stderr) = export_avro(&release_1(), &out, &[]);

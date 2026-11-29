@@ -71,7 +71,7 @@ const fn test_grant(name: &'static str, reversibility: Reversibility) -> Grant {
         rate: None,
         spend: None,
         reversibility,
-        location: "autumn/tests/integration/agent_authority.rs",
+        location: "crates/autumn-web/tests/integration/agent_authority.rs",
     }
 }
 
@@ -80,12 +80,12 @@ const fn test_authority(action: &'static str, grant: &'static Grant) -> AgentAut
     AgentAuthority {
         action,
         module_path: "integration_tests::agent_authority",
-        location: "autumn/tests/integration/agent_authority.rs",
+        location: "crates/autumn-web/tests/integration/agent_authority.rs",
         grant,
         effects: &[Effect {
             kind: EffectKind::Write,
             subject: "Refund",
-            location: "autumn/tests/integration/agent_authority.rs",
+            location: "crates/autumn-web/tests/integration/agent_authority.rs",
             provenance: EffectProvenance::TypeResolved,
         }],
         asserted_effect_free_sites: 0,

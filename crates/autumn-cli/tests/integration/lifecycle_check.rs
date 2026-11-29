@@ -94,6 +94,7 @@ fn guide_sample_output_matches_the_real_cli() {
     let guide = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
+            .and_then(std::path::Path::parent)
             .expect("workspace root")
             .join("docs/guide/lifecycle.md"),
     )

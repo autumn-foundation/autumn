@@ -1,11 +1,11 @@
 //! `FRAMEWORK_MIGRATIONS` applies on `SQLite` (issue #2699).
 //!
-//! `autumn/migrations` backed `api_tokens`, the job queue, feature flags,
+//! `crates/autumn-web/migrations` backed `api_tokens`, the job queue, feature flags,
 //! experiments, the shard directory, and the ledger — but only for Postgres.
 //! A `SQLite` app that registered `FRAMEWORK_MIGRATIONS` could not apply it.
 //! The embedded set held Postgres-only DDL (`BIGSERIAL`, `JSONB`,
 //! `TIMESTAMPTZ`, `NOW()`, `pg_notify` triggers). This is the CI-backed proof
-//! that the `SQLite` fork (`autumn/migrations_sqlite`) now applies cleanly
+//! that the `SQLite` fork (`crates/autumn-web/migrations_sqlite`) now applies cleanly
 //! through the real `MigrationHarness`, not a hand-copied DDL string.
 //!
 //! Only meaningful under `--features sqlite`. The file is
@@ -33,7 +33,7 @@ struct TableName {
 /// Every table the control-plane schema creates on `SQLite`. Tables owned by
 /// another self-managed bootstrap (jobs, job tracking) or moot under
 /// `sqlite_sharding_unsupported_guard` (shard directory, shard map) are
-/// deliberately absent: see `autumn/migrations_sqlite`'s shimmed migrations.
+/// deliberately absent: see `crates/autumn-web/migrations_sqlite`'s shimmed migrations.
 const EXPECTED_TABLES: &[&str] = &[
     "api_tokens",
     "autumn_repository_commit_hooks",

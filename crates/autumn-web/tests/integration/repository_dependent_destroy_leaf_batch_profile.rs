@@ -1,5 +1,5 @@
 //! Ledger findings/fix harness for the `dependent(..., on_delete = destroy)`
-//! cascade's per-row loop (`autumn-macros/src/repository.rs`,
+//! cascade's per-row loop (`crates/autumn-macros/src/repository.rs`,
 //! `__autumn_apply_dependent_on_conn`'s `Destroy` arm), driven through the
 //! REAL production path: `LedgerDdPostRepository::delete_by_id`, the same
 //! generated method any `DELETE /api/{resource}/{id}` handler calls.

@@ -573,7 +573,8 @@ mod tests {
     /// must stay the same as the generator output.
     #[test]
     fn sqlite_ddl_matches_the_store_test_copy() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../autumn/src/mail.rs");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../autumn-web/src/mail.rs");
         let Ok(src) = fs::read_to_string(path) else {
             return; // Packaged crate: the sibling source is absent.
         };
@@ -584,7 +585,7 @@ mod tests {
         {
             assert!(
                 src.contains(line.trim_end_matches(';')),
-                "autumn/src/mail.rs test DDL lacks generator line: {line}"
+                "crates/autumn-web/src/mail.rs test DDL lacks generator line: {line}"
             );
         }
     }

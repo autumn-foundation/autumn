@@ -76,7 +76,7 @@ use crate::error::AutumnError;
 /// end application (or an explicit `--features sqlite` build). If any workspace
 /// crate or dev-dependency enables it, cargo feature unification flips this
 /// alias for every consumer in the graph and breaks the Postgres default. See
-/// the doc comment above `sqlite = []` in `autumn/Cargo.toml`.
+/// the doc comment above `sqlite = []` in `crates/autumn-web/Cargo.toml`.
 #[cfg(not(feature = "sqlite"))]
 pub type RuntimeConnection = diesel_async::AsyncPgConnection;
 /// See [`RuntimeConnection`] (Postgres variant) for the full contract. Under
@@ -7144,12 +7144,15 @@ mod tests {
     #[test]
     fn no_source_doc_still_calls_the_sqlite_runtime_unwired() {
         let sources = [
-            ("autumn/src/db.rs", include_str!("db.rs")),
-            ("autumn/src/config.rs", include_str!("config.rs")),
-            ("autumn/Cargo.toml", include_str!("../Cargo.toml")),
+            ("crates/autumn-web/src/db.rs", include_str!("db.rs")),
+            ("crates/autumn-web/src/config.rs", include_str!("config.rs")),
+            (
+                "crates/autumn-web/Cargo.toml",
+                include_str!("../Cargo.toml"),
+            ),
             (
                 "docs/guide/sqlite-in-production.md",
-                include_str!("../../docs/guide/sqlite-in-production.md"),
+                include_str!("../../../docs/guide/sqlite-in-production.md"),
             ),
         ];
         // Split, because this file is one of the files scanned: a phrase

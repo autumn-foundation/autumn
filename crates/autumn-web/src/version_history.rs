@@ -1576,7 +1576,7 @@ mod tests {
 
     // These check that the owned path moves buffers: the heap buffer that comes out is the one
     // that went in. An `_owned` function that delegated to its borrowed twin would pass the parity
-    // tests but fail here. `autumn/tests/version_history_alloc_gate.rs` counts allocations per
+    // tests but fail here. `crates/autumn-web/tests/version_history_alloc_gate.rs` counts allocations per
     // mutation; it needs its own binary for its global allocator.
 
     /// Heap address of a column name inside a JSON object.

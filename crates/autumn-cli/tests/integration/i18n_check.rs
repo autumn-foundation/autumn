@@ -932,7 +932,7 @@ fn override_file_alias_precedence_matches_runtime_first_existing_wins() {
     // Runtime config loading merges only the FIRST existing profile override
     // file (`autumn-prod.toml` before `autumn-production.toml` under
     // `AUTUMN_ENV=prod`; see `profile_override_file_lookup_names` + the `break`
-    // in `autumn/src/config.rs`). Here `autumn-prod.toml` — the one the runtime
+    // in `crates/autumn-web/src/config.rs`). Here `autumn-prod.toml` — the one the runtime
     // would actually load — has NO `[i18n]`, while the never-loaded
     // `autumn-production.toml` DOES. With no `i18n/` directory, the project has
     // no active i18n config in scope, so the check must take the no-op skip

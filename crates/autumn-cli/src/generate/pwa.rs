@@ -137,7 +137,7 @@ pub fn plan_pwa(project_root: &Path) -> Result<Plan, GenerateError> {
         return Err(GenerateError::Config(format!(
             "{}'s layout() takes fewer than 4 parameters — the current \
              nav_bar-based scaffold needs layout(title: &str, current_path: &str, \
-             flash: Markup, content: Markup) (see autumn-cli/src/templates/main.rs.tmpl \
+             flash: Markup, content: Markup) (see crates/autumn-cli/src/templates/main.rs.tmpl \
              for the current shape; the path parameter's name doesn't matter) \
              before running `autumn generate pwa`",
             main_path.display()
@@ -2614,7 +2614,7 @@ async fn main() {
     ///
     /// The two live in different crates — `autumn-web`'s tests cannot depend
     /// on `autumn-cli` — so this assertion and the `CREATE_PUSH_SUBSCRIPTIONS_SQL`
-    /// constant in `autumn/tests/integration/push_end_to_end.rs` are the only
+    /// constant in `crates/autumn-web/tests/integration/push_end_to_end.rs` are the only
     /// thing binding them. A column renamed, retyped, or dropped on either
     /// side fails here.
     #[test]

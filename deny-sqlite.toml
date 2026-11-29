@@ -43,8 +43,8 @@ ignore = [
     # (the `inbound-ses` SNS check) doesn't dedup onto it either (rehearsed
     # 2026-11-09: Cargo fails to unify the two `rsa` requirements).
     # Reachability: every RSA use in this codebase is public-key *verify*
-    # only — autumn/src/inbound_mail.rs's SNS signing-cert check
-    # (`inbound-ses`, opt-in) and autumn/src/auth.rs's JWKS RS*/PS*
+    # only — crates/autumn-web/src/inbound_mail.rs's SNS signing-cert check
+    # (`inbound-ses`, opt-in) and crates/autumn-web/src/auth.rs's JWKS RS*/PS*
     # verification (`jwt`, default-on). No `EncodingKey::from_rsa*` exists
     # outside one test fixture. The Marvin Attack leaks a private key
     # through its own timing; with no RSA private key ever in use here, it

@@ -2,7 +2,7 @@
 //!
 //! **Requires Docker.** CI's `--ignored` sweep over the consolidated binary runs
 //! these tests. The Docker-free `SQLite` twin of the crash test is
-//! `autumn/tests/sim_idempotency_db.rs`.
+//! `crates/autumn-web/tests/sim_idempotency_db.rs`.
 //!
 //! | Test | Proves |
 //! |---|---|

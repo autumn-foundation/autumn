@@ -1,7 +1,7 @@
 //! The published platform-support policy must match the shipped one (#1616).
 //!
 //! `docs/guide/platform-support.md` is the artifact a Windows developer reads
-//! before adopting autumn, and `autumn-cli/src/platform.rs` is what the CLI
+//! before adopting autumn, and `crates/autumn-cli/src/platform.rs` is what the CLI
 //! actually enforces. A policy that says one thing and behaves another way is
 //! worse than no policy — it is the Rails failure mode the issue cites. These
 //! tests bind the two together, so adding a Tier 2 command without documenting
@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("autumn-cli lives under the workspace root")
         .to_path_buf()
 }
@@ -28,7 +29,7 @@ fn read(relative: &str) -> String {
 }
 
 fn policy_source() -> String {
-    read("autumn-cli/src/platform.rs")
+    read("crates/autumn-cli/src/platform.rs")
 }
 
 fn policy_doc() -> String {
@@ -125,7 +126,7 @@ fn every_policy_command_appears_in_the_published_guide() {
     for command in policy_commands() {
         assert!(
             doc.contains(&command),
-            "`{command}` is enforced by autumn-cli/src/platform.rs but is not \
+            "`{command}` is enforced by crates/autumn-cli/src/platform.rs but is not \
              listed in docs/guide/platform-support.md"
         );
     }
@@ -138,7 +139,7 @@ fn the_guide_and_the_code_agree_on_tier_1_exactly() {
     assert_eq!(
         code, guide,
         "the Tier 1 table in docs/guide/platform-support.md must list exactly \
-         the SupportTier::Native rows of autumn-cli/src/platform.rs, in order"
+         the SupportTier::Native rows of crates/autumn-cli/src/platform.rs, in order"
     );
 }
 
@@ -149,7 +150,7 @@ fn the_guide_and_the_code_agree_on_tier_2_exactly() {
     assert_eq!(
         code, guide,
         "the Tier 2 table in docs/guide/platform-support.md must list exactly \
-         the SupportTier::Wsl2 rows of autumn-cli/src/platform.rs, in order"
+         the SupportTier::Wsl2 rows of crates/autumn-cli/src/platform.rs, in order"
     );
 }
 

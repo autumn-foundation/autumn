@@ -799,7 +799,7 @@ async fn main() {
     #[test]
     fn framework_integration_ddl_has_every_generated_postgres_index() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../autumn/tests/integration/notifications.rs");
+            .join("../autumn-web/tests/integration/notifications.rs");
         let test_ddl =
             fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let up = migration_up_sql(DatabaseBackend::Postgres);

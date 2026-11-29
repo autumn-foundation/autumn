@@ -438,12 +438,12 @@ fn query_budget_compile_fail_tests() {
     t.compile_fail("tests/compile-fail/query_budget_real_scheduled_accessor_n_plus_one.rs");
     // A handle obtained through an async/fallible accessor (PR #2546 review,
     // round 2): `self.conn().await?`, the real shape in
-    // `autumn-search/src/postgres.rs`'s `write_documents`.
+    // `crates/autumn-search/src/postgres.rs`'s `write_documents`.
     t.compile_fail("tests/compile-fail/query_budget_await_try_accessor_n_plus_one.rs");
     // `LazyDb::checkout` (PR #2762 review, #2264): `let mut db =
     // lazy_db.checkout().await?;`, the documented public idiom.
     t.compile_fail("tests/compile-fail/query_budget_lazy_db_checkout_n_plus_one.rs");
-    // The `.expect(...)`/`.unwrap()` idiom `autumn/src/seed.rs` documents as
+    // The `.expect(...)`/`.unwrap()` idiom `crates/autumn-web/src/seed.rs` documents as
     // its own canonical usage (PR #2546 review, round 5) — the same
     // accessor-tracking gap as the `?` shape above, for a different
     // unwrapping spelling.
@@ -933,6 +933,7 @@ fn compile_repository_hooks_not_default(t: &trybuild::TestCases) {
 fn query_budget_guide_matches_the_real_diagnostics() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let guide = std::fs::read_to_string(root.join("docs/guide/query-budgets.md"))
         .expect("docs/guide/query-budgets.md exists");
@@ -965,8 +966,8 @@ fn query_budget_guide_matches_the_real_diagnostics() {
 
     // Every fixture the guide points at must exist.
     for fixture in [
-        "autumn/tests/compile-fail/query_budget_n_plus_one.rs",
-        "autumn/tests/compile-pass/query_budget_valid.rs",
+        "crates/autumn-web/tests/compile-fail/query_budget_n_plus_one.rs",
+        "crates/autumn-web/tests/compile-pass/query_budget_valid.rs",
     ] {
         assert!(
             guide.contains(fixture),
@@ -996,6 +997,7 @@ const A11Y_GUIDE_FIXTURES: [&str; 5] = [
 fn a11y_guide_matches_the_real_diagnostics() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let guide = std::fs::read_to_string(root.join("docs/guide/accessibility.md"))
         .expect("docs/guide/accessibility.md exists");
@@ -1006,16 +1008,16 @@ fn a11y_guide_matches_the_real_diagnostics() {
     let mut quotes: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
 
     for fixture in A11Y_GUIDE_FIXTURES {
-        let path = format!("autumn/tests/compile-fail/{fixture}.rs");
+        let path = format!("crates/autumn-web/tests/compile-fail/{fixture}.rs");
         assert!(guide.contains(&path), "the guide does not name {path}");
         assert!(
             root.join(&path).exists(),
             "the guide names a missing fixture: {path}"
         );
 
-        let golden = std::fs::read_to_string(
-            root.join(format!("autumn/tests/compile-fail/{fixture}.stderr")),
-        )
+        let golden = std::fs::read_to_string(root.join(format!(
+            "crates/autumn-web/tests/compile-fail/{fixture}.stderr"
+        )))
         .unwrap_or_else(|_| panic!("{fixture} has a golden"));
         let header = golden
             .lines()
@@ -1057,6 +1059,7 @@ fn a11y_guide_matches_the_real_diagnostics() {
 fn lifecycle_guide_matches_the_real_diagnostics() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let guide = std::fs::read_to_string(root.join("docs/guide/lifecycle.md"))
         .expect("docs/guide/lifecycle.md exists");
@@ -1097,9 +1100,9 @@ fn lifecycle_guide_matches_the_real_diagnostics() {
     // number has to reach the page.
     let fixtures = LIFECYCLE_GRAPH_FIXTURES
         .iter()
-        .map(|(fixture, _)| format!("autumn/tests/compile-fail/{fixture}.rs"))
+        .map(|(fixture, _)| format!("crates/autumn-web/tests/compile-fail/{fixture}.rs"))
         .chain(std::iter::once(
-            "autumn/tests/compile-pass/lifecycle_valid.rs".to_owned(),
+            "crates/autumn-web/tests/compile-pass/lifecycle_valid.rs".to_owned(),
         ));
     for fixture in fixtures {
         assert!(
@@ -1138,6 +1141,7 @@ fn lifecycle_guide_matches_the_real_diagnostics() {
 fn agent_authority_guide_matches_the_real_diagnostics() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let guide = std::fs::read_to_string(root.join("docs/guide/agent-authority.md"))
         .expect("docs/guide/agent-authority.md exists");
@@ -1187,16 +1191,16 @@ fn agent_authority_guide_matches_the_real_diagnostics() {
             "the guide's violation matrix has no row for {fixture}"
         );
         assert!(
-            root.join(format!("autumn/tests/compile-fail/{fixture}.rs"))
+            root.join(format!("crates/autumn-web/tests/compile-fail/{fixture}.rs"))
                 .exists(),
             "the fixture registry names a fixture that does not exist: {fixture}"
         );
         if *needs_db && !cfg!(feature = "db") {
             continue;
         }
-        let golden = std::fs::read_to_string(
-            root.join(format!("autumn/tests/compile-fail/{fixture}.stderr")),
-        )
+        let golden = std::fs::read_to_string(root.join(format!(
+            "crates/autumn-web/tests/compile-fail/{fixture}.stderr"
+        )))
         .unwrap_or_else(|_| panic!("{fixture} has a committed golden"));
         let first_error = golden
             .lines()
@@ -1221,8 +1225,8 @@ fn agent_authority_guide_matches_the_real_diagnostics() {
 
     // Every fixture the guide points at must exist.
     for fixture in [
-        "autumn/tests/compile-fail/agent_authority_unlisted_write.rs",
-        "autumn/tests/compile-pass/agent_authority_valid.rs",
+        "crates/autumn-web/tests/compile-fail/agent_authority_unlisted_write.rs",
+        "crates/autumn-web/tests/compile-pass/agent_authority_valid.rs",
     ] {
         assert!(
             guide.contains(fixture),
@@ -1283,6 +1287,7 @@ fn agent_authority_guide_matches_the_real_diagnostics() {
 fn doc_getting_started_snippets_compile() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
 
     let mut fixtures = Vec::new();
@@ -1332,7 +1337,7 @@ fn doc_getting_started_snippets_compile() {
     std::fs::create_dir_all(&src_bin).expect("scratch crate directories");
 
     // Dependencies mirror what `autumn new` actually writes
-    // (`autumn-cli/src/templates/Cargo.toml.tmpl`), not a guess at what a
+    // (`crates/autumn-cli/src/templates/Cargo.toml.tmpl`), not a guess at what a
     // fence might need: a generated app has no *direct* `axum` dependency
     // (Codex review, PR #2707) — one snippet used bare `axum::Router` and
     // only compiled here because an earlier version of this scratch crate
@@ -1353,15 +1358,15 @@ fn doc_getting_started_snippets_compile() {
     // dependency's exact declaration line and using it verbatim removes the
     // hand-typed copy entirely, so there is nothing left to drift.
     let template_manifest =
-        std::fs::read_to_string(root.join("autumn-cli/src/templates/Cargo.toml.tmpl"))
-            .expect("read autumn-cli/src/templates/Cargo.toml.tmpl");
+        std::fs::read_to_string(root.join("crates/autumn-cli/src/templates/Cargo.toml.tmpl"))
+            .expect("read crates/autumn-cli/src/templates/Cargo.toml.tmpl");
     let template_dep_line = |name: &str| -> String {
         template_manifest
             .lines()
             .find(|line| line.trim_start().starts_with(&format!("{name} =")))
             .unwrap_or_else(|| {
                 panic!(
-                    "autumn-cli/src/templates/Cargo.toml.tmpl has no `{name} = ...` \
+                    "crates/autumn-cli/src/templates/Cargo.toml.tmpl has no `{name} = ...` \
                      dependency line for doc_getting_started_snippets_compile to mirror \
                      — update it to match what `autumn new` actually writes."
                 )
@@ -1386,10 +1391,10 @@ fn doc_getting_started_snippets_compile() {
         template_manifest
             .lines()
             .any(|line| line.trim_start().starts_with("autumn-web =")),
-        "autumn-cli/src/templates/Cargo.toml.tmpl no longer declares an active `autumn-web` dependency"
+        "crates/autumn-cli/src/templates/Cargo.toml.tmpl no longer declares an active `autumn-web` dependency"
     );
 
-    let autumn_web_path = root.join("autumn");
+    let autumn_web_path = root.join("crates/autumn-web");
     std::fs::write(
         scratch.join("Cargo.toml"),
         format!(

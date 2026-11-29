@@ -15,7 +15,7 @@ use syn::{Attribute, Ident, ItemFn, LitStr, Token};
 /// `SeoRouteDefaults::with_<key>` still compiles this crate and only fails in
 /// a user's crate ("no method named `with_…`"). The
 /// `every_supported_key_round_trips` integration test in
-/// `autumn/tests/integration/seo.rs` exercises all of them and is what catches
+/// `crates/autumn-web/tests/integration/seo.rs` exercises all of them and is what catches
 /// that mismatch; extend it when extending this list.
 const SEO_KEYS: &[&str] = &[
     "title",

@@ -1256,7 +1256,7 @@ async fn duplicated_retried_and_killed_charges_post_exactly_once() {
 // ── Real concurrency ─────────────────────────────────────────────────────────
 
 /// Whether `err` looks like the `SQLite` write contention
-/// `autumn/src/money/ledger.rs` documents (`SQLITE_BUSY_SNAPSHOT`, or
+/// `crates/autumn-web/src/money/ledger.rs` documents (`SQLITE_BUSY_SNAPSHOT`, or
 /// `Db::tx`'s deferred transaction leaving a racing writer with "database is
 /// locked") rather than an application-level `LedgerError`.
 ///
@@ -1425,7 +1425,7 @@ async fn fund_wallet_and_race_withdrawals(
 /// `pool`, by distinct `tokio::spawn` tasks each with their own checked-out
 /// connection.
 ///
-/// The oracle is the module's own doc (`autumn/src/money/ledger.rs`, the
+/// The oracle is the module's own doc (`crates/autumn-web/src/money/ledger.rs`, the
 /// `check_resulting_balances` rustdoc): a disallow-negative account "gets the
 /// balance this transaction *would* leave, not the one it has", and the
 /// figure it checks is "exact" — under concurrency, not only sequentially.
@@ -1539,7 +1539,7 @@ async fn race_withdrawals_against_disallow_negative_wallet(
 /// The `cache=shared` + `mode=memory` path: table-level `SQLITE_LOCKED`
 /// contention, no busy-handler retry (#2881). A framework-supported,
 /// deliberately shareable-across-a-pool configuration
-/// (`sqlite_target_is_memory`'s doc in `autumn/src/db.rs`), not merely a test
+/// (`sqlite_target_is_memory`'s doc in `crates/autumn-web/src/db.rs`), not merely a test
 /// convenience.
 ///
 /// Retries with a freshly funded wallet (a fresh pool, so there is no stale
@@ -1576,8 +1576,8 @@ async fn concurrent_withdrawals_cannot_double_spend_a_disallow_negative_wallet()
 
 /// The tempfile-backed path: a real file, so `journal_mode = WAL` actually
 /// takes effect (it is a no-op for a pure in-memory database — see
-/// `sqlite_connection_pragmas`'s doc in `autumn/src/db.rs`), giving the
-/// page/WAL-level `SQLITE_BUSY_SNAPSHOT` contention `autumn/src/money/ledger.rs`
+/// `sqlite_connection_pragmas`'s doc in `crates/autumn-web/src/db.rs`), giving the
+/// page/WAL-level `SQLITE_BUSY_SNAPSHOT` contention `crates/autumn-web/src/money/ledger.rs`
 /// and `docs/guide/money.md` actually describe, and the configuration
 /// "normal" `SQLite` deployments use. The `cache=shared` test above never
 /// exercises this path, so a regression specific to it (e.g. a double-spend

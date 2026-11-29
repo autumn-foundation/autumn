@@ -83,7 +83,7 @@ fn manifest() -> toml::Table {
 
 /// A file of the repository, by its path from the repository root.
 fn repo_file(path: &str) -> String {
-    let full = format!("{}/../{path}", env!("CARGO_MANIFEST_DIR"));
+    let full = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("read {full}: {e}"))
 }
 
@@ -340,9 +340,9 @@ fn axum_ws_is_owned_by_its_feature() {
 /// `autumn plugin-check` uses the conformance module.
 #[test]
 fn the_cli_names_the_plugin_conformance_feature() {
-    let cli: toml::Table = repo_file("autumn-cli/Cargo.toml")
+    let cli: toml::Table = repo_file("crates/autumn-cli/Cargo.toml")
         .parse()
-        .expect("parse autumn-cli/Cargo.toml");
+        .expect("parse crates/autumn-cli/Cargo.toml");
     let autumn_web = &cli["dependencies"]["autumn-web"];
     assert_eq!(
         autumn_web

@@ -216,7 +216,7 @@ fn builtin_slugs_unique_groups_and_names_nonempty() {
 // ── T10 (AC9): coverage gate part 1 — inventory diffed both directions ───
 
 /// Expected slugs: one story per gallery-visible widget in
-/// `autumn/src/widgets/` (plan D7). Adding a widget without a story fails
+/// `crates/autumn-web/src/widgets/` (plan D7). Adding a widget without a story fails
 /// this gate; removing a widget without pruning its story fails the reverse
 /// direction.
 const EXPECTED_STORY_SLUGS: &[&str] = &[
@@ -307,14 +307,14 @@ fn story_coverage_inventory_matches_registry() {
         assert!(
             actual.contains(expected),
             "widget `{expected}` has no builtin story — add a story! for it in \
-             autumn/src/stories/builtin.rs"
+             crates/autumn-web/src/stories/builtin.rs"
         );
     }
     for slug in &actual {
         assert!(
             expected_slugs.contains(slug),
             "builtin story `{slug}` is missing from EXPECTED_STORY_SLUGS — add it to the \
-             inventory in autumn/tests/integration/stories.rs (or remove the stale story)"
+             inventory in crates/autumn-web/tests/integration/stories.rs (or remove the stale story)"
         );
     }
 }
@@ -495,9 +495,9 @@ fn every_public_widget_fn_is_exercised_by_a_story() {
         assert!(
             missing.is_empty(),
             "{file}: fn(s) with no story mentioning them in the {place}: {missing:?}\n\
-             Add a story!{{}} block that calls them in autumn/src/stories/builtin.rs and, for a \
+             Add a story!{{}} block that calls them in crates/autumn-web/src/stories/builtin.rs and, for a \
              new top-level widget, add its slug to EXPECTED_STORY_SLUGS in \
-             autumn/tests/integration/stories.rs."
+             crates/autumn-web/tests/integration/stories.rs."
         );
     }
     // 79 widget fns when the split landed (#3408).
@@ -528,7 +528,7 @@ fn every_a11y_primitive_is_exercised_by_a_story() {
     assert!(
         missing.is_empty(),
         "a11y primitive(s) with no story: {missing:?}. Use them in the \
-         \"Accessible primitives\" story in autumn/src/stories/builtin.rs."
+         \"Accessible primitives\" story in crates/autumn-web/src/stories/builtin.rs."
     );
 }
 
@@ -602,7 +602,7 @@ fn every_interactive_story_has_a_keyboard_test() {
             assert!(
                 KEYBOARD_STORY_SLUGS.contains(&story.slug()),
                 "story `{}` is interactive (`{marker}`) but has no keyboard test. Add \
-                 `async fn {}()` to autumn/tests/integration/stories_browser.rs and the slug \
+                 `async fn {}()` to crates/autumn-web/tests/integration/stories_browser.rs and the slug \
                  to KEYBOARD_STORY_SLUGS.",
                 story.slug(),
                 keyboard_test_name(story.slug()),
@@ -633,25 +633,25 @@ fn every_interactive_story_has_a_keyboard_test() {
 
 /// Paths that must start the widget browser workflow (issue #3398).
 const BROWSER_GATE_PATHS: &[&str] = &[
-    "autumn/src/widgets/**",
-    "autumn/src/ui/**",
-    "autumn/vendor/autumn-widgets.js",
-    "autumn/vendor/autumn-widgets-search.js",
-    "autumn/src/stories/**",
-    "autumn/src/htmx.rs",
-    "autumn/vendor/htmx.min.js",
-    "autumn/tests/integration/widgets_toast_browser.rs",
-    "autumn/tests/integration/widgets_popover_browser.rs",
-    "autumn/tests/integration/widgets_tooltip_browser.rs",
-    "autumn/tests/integration/widgets_drawer_browser.rs",
-    "autumn/src/widget_pack.rs",
-    "autumn/src/plugin_conformance/**",
-    "autumn-plugin-reference/src/**",
+    "crates/autumn-web/src/widgets/**",
+    "crates/autumn-web/src/ui/**",
+    "crates/autumn-web/vendor/autumn-widgets.js",
+    "crates/autumn-web/vendor/autumn-widgets-search.js",
+    "crates/autumn-web/src/stories/**",
+    "crates/autumn-web/src/htmx.rs",
+    "crates/autumn-web/vendor/htmx.min.js",
+    "crates/autumn-web/tests/integration/widgets_toast_browser.rs",
+    "crates/autumn-web/tests/integration/widgets_popover_browser.rs",
+    "crates/autumn-web/tests/integration/widgets_tooltip_browser.rs",
+    "crates/autumn-web/tests/integration/widgets_drawer_browser.rs",
+    "crates/autumn-web/src/widget_pack.rs",
+    "crates/autumn-web/src/plugin_conformance/**",
+    "crates/autumn-plugin-reference/src/**",
 ];
 
 #[test]
 fn widget_browser_workflow_runs_on_widget_changes() {
-    let workflow = read_crate_file("../.github/workflows/widgets-browser.yml");
+    let workflow = read_crate_file("../../.github/workflows/widgets-browser.yml");
     for trigger in ["pull_request:", "push:"] {
         assert!(
             workflow.contains(trigger),
@@ -681,7 +681,7 @@ fn widget_browser_workflow_runs_on_widget_changes() {
             "widgets-browser.yml does not run the `{suite}` browser suite"
         );
     }
-    let publish = read_crate_file("../.github/workflows/publish-gate.yml");
+    let publish = read_crate_file("../../.github/workflows/publish-gate.yml");
     assert!(
         publish.contains("widgets_popover_browser -- --include-ignored"),
         "publish-gate.yml does not run the popover browser suite (#3402)"
@@ -699,7 +699,7 @@ fn widget_browser_workflow_runs_on_widget_changes() {
 
 #[test]
 fn widget_browser_gate_is_documented() {
-    for doc in ["../CONTRIBUTING.md", "../CLAUDE.md"] {
+    for doc in ["../../CONTRIBUTING.md", "../../CLAUDE.md"] {
         let text = read_crate_file(doc);
         assert!(
             text.contains("widgets-browser"),

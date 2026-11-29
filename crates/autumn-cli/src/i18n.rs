@@ -919,7 +919,7 @@ fn profile_lookup_names(profile: &str) -> Vec<&str> {
 }
 
 /// Ordered `autumn-<name>.toml` override-file lookup names, mirroring the
-/// runtime `profile_override_file_lookup_names` in `autumn/src/config.rs`
+/// runtime `profile_override_file_lookup_names` in `crates/autumn-web/src/config.rs`
 /// exactly. The runtime loads only the FIRST existing file in this order (then
 /// `break`s), and the order prefers the explicitly-selected spelling — so under
 /// `AUTUMN_ENV=prod` an `autumn-prod.toml` wins over `autumn-production.toml`,

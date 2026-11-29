@@ -1,5 +1,5 @@
 $ cargo test -p autumn-web --test warden_scratch_cached_tenant --features "db,cache-moka,test-support" -- --nocapture
-(same scratch harness as trunk-failure.txt, `autumn-macros/src/cached.rs` fix restored)
+(same scratch harness as trunk-failure.txt, `crates/autumn-macros/src/cached.rs` fix restored)
 
     Compiling autumn-macros v0.7.0 (/home/user/autumn/autumn-macros)
     Compiling autumn-web v0.7.0 (/home/user/autumn/autumn)
@@ -71,6 +71,6 @@ test integration::compile_fail::cache_coherence_compile_fail_tests ... ok
 test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 1918 filtered out; finished in 268.46s
 
 (this run also confirms the new `cached_tenant_scope` module — registered in
-`autumn/tests/integration/mod.rs` — compiles cleanly into the full 1934-test
+`crates/autumn-web/tests/integration/mod.rs` — compiles cleanly into the full 1934-test
 consolidated `integration_tests` binary alongside the pre-existing
 cache-coherence suite, unaffected by the fix.)

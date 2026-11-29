@@ -408,6 +408,7 @@ fn every_registry_guide_link_resolves_to_a_real_guide_section() {
     // anchor turns the `manual` list into a dead end.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
         .to_path_buf();
     let output = run_upgrade(&root, &["--list-migrations", "--json"]);
@@ -455,6 +456,7 @@ fn every_breaking_change_in_every_guide_carries_a_confidence_label() {
     // reads the guides as a set and holds the whole repository to it.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
         .join("docs/migrations");
 
@@ -1058,7 +1060,7 @@ fn a_target_specific_dependency_declaration_is_a_declaration() {
 
 #[test]
 fn a_path_dependency_without_a_version_fails_detection() {
-    // `autumn-web = { path = "../autumn" }` is a declaration with no version
+    // `autumn-web = { path = "../autumn-web" }` is a declaration with no version
     // to read — and a vendored checkout is exactly the population the 0.6.0
     // rename affects. Letting the sibling's 0.6.0 decide the floor would
     // migrate this crate's source against a version nobody checked.

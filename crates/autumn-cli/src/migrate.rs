@@ -44,7 +44,7 @@ const DEFAULT_MIGRATIONS_DIR: &str = "migrations";
 /// Seam message shown when a `sqlite://` database URL is resolved but this CLI
 /// build targets Postgres only. The `sqlite` backend-flip is a separate,
 /// non-default cargo feature that must never be co-built with the default
-/// Postgres backend (see `autumn-cli/Cargo.toml`).
+/// Postgres backend (see `crates/autumn-cli/Cargo.toml`).
 ///
 /// Only referenced by the `#[cfg(not(feature = "sqlite"))]` seams, so it is gated
 /// off the `sqlite` build to avoid a dead-code warning there.
@@ -77,7 +77,7 @@ fn target_backend(database_url: &str) -> autumn_web::config::DatabaseBackend {
 /// Reject a `database_url` this CLI build's embedded `FRAMEWORK_MIGRATIONS`
 /// would apply wrong DDL to.
 ///
-/// `FRAMEWORK_MIGRATIONS` (`autumn/src/migrate.rs`) is chosen once, at
+/// `FRAMEWORK_MIGRATIONS` (`crates/autumn-web/src/migrate.rs`) is chosen once, at
 /// COMPILE time, by the `sqlite` cargo feature — never per target at
 /// runtime. A `sqlite`-feature build therefore embeds the `SQLite` fork for
 /// the WHOLE binary: several of its migrations are no-op shims (tables a
@@ -85,7 +85,7 @@ fn target_backend(database_url: &str) -> autumn_web::config::DatabaseBackend {
 /// against a non-`SQLite` target, Diesel would record a shim or
 /// incompatible version as "applied" over the real `PostgreSQL` schema
 /// instead of running it — silently, since the version names match.
-/// `autumn-cli/Cargo.toml` already documents `sqlite` as mutually exclusive
+/// `crates/autumn-cli/Cargo.toml` already documents `sqlite` as mutually exclusive
 /// with the default `PostgreSQL` build; this rejects the mismatch at runtime
 /// too, instead of trusting the operator to never point one build at the
 /// other backend's database.
@@ -1424,7 +1424,7 @@ fn profile_file_lookup_names(profile: &str) -> Vec<String> {
 }
 
 /// Read `autumn.toml`, layering profile overrides the same way the runtime
-/// loader does (see `autumn/src/config.rs`):
+/// loader does (see `crates/autumn-web/src/config.rs`):
 ///
 ///   `autumn.toml` ← `[profile.{name}]` (inline) ← `autumn-{profile}.toml`
 ///
@@ -1557,7 +1557,7 @@ pub fn read_autumn_toml_table_with_profile_in_using(
 /// Deep-merge `overlay` into `base`: nested tables are merged recursively,
 /// every other value (scalars, arrays) in `overlay` replaces the matching key
 /// in `base`. Keys present only in `base` are preserved. This matches the
-/// framework's profile-overlay merge semantics (`autumn/src/config.rs`).
+/// framework's profile-overlay merge semantics (`crates/autumn-web/src/config.rs`).
 fn deep_merge_toml(base: &mut toml::Table, overlay: toml::Table) {
     for (key, overlay_val) in overlay {
         match (base.get_mut(&key), overlay_val) {

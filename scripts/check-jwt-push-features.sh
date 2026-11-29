@@ -27,7 +27,7 @@ set -euo pipefail
 export CARGO_TERM_COLOR=never
 
 # Files that the two gates touch. A warning in one of these fails the run.
-WATCHED='--> autumn/src/(app\.rs|config\.rs|tenancy\.rs|error\.rs|lib\.rs|prelude\.rs|test\.rs|auth\.rs|push/)'
+WATCHED='--> crates/autumn-web/src/(app\.rs|config\.rs|tenancy\.rs|error\.rs|lib\.rs|prelude\.rs|test\.rs|auth\.rs|push/)'
 
 LOG=$(mktemp)
 TREE=$(mktemp)
@@ -95,9 +95,9 @@ echo "Every jwt/push combination compiles and links only what it names."
 # ── Phase 2: the specs pass with both features off ──────────────────────────
 
 # The `default` list of autumn-web, without `jwt` and `push`.
-defaults=$(grep -E '^default = \[' autumn/Cargo.toml | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g')
+defaults=$(grep -E '^default = \[' crates/autumn-web/Cargo.toml | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g')
 if [[ -z "$defaults" ]]; then
-  echo "::error::could not read the default feature list from autumn/Cargo.toml"
+  echo "::error::could not read the default feature list from crates/autumn-web/Cargo.toml"
   exit 1
 fi
 features=$(tr ',' '\n' <<<"$defaults" | grep -vxE 'jwt|push' | paste -sd, -)

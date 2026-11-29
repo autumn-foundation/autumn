@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn is_workspace_file_relative() {
         assert!(is_workspace_file("src/lib.rs"));
-        assert!(is_workspace_file("autumn/src/error.rs"));
+        assert!(is_workspace_file("crates/autumn-web/src/error.rs"));
     }
 
     #[test]

@@ -125,7 +125,7 @@ impl std::fmt::Display for BusinessDuration {
 /// Parse a list of `<count> [business] <unit>` parts. A comma, `and`, or
 /// both join two parts.
 ///
-/// Keep in step with `parse_duration` in `autumn-macros/src/obligation.rs`.
+/// Keep in step with `parse_duration` in `crates/autumn-macros/src/obligation.rs`.
 fn parse(text: &str) -> Option<BusinessDuration> {
     let lower = text.to_ascii_lowercase().replace(',', " , ");
     let mut words = lower.split_whitespace().peekable();

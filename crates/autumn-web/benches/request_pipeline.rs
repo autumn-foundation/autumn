@@ -29,7 +29,7 @@
 //! levels down to that pointer, and vendored `http`/`axum`/`sha2` internals.
 //! A shared pointer at the start of the merged tuple saves 3 more blocks, but
 //! it adds 223 MB of debug info to each app binary (#2830). Profile another
-//! `autumn/benches/*` target instead (`collab_edit`, `ledger_post`,
+//! `crates/autumn-web/benches/*` target instead (`collab_edit`, `ledger_post`,
 //! `markdown_render`, `pdf_render`, …).
 //!
 //! ```sh

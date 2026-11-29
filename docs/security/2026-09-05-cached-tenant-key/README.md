@@ -8,7 +8,7 @@ framework cache key missing the tenant
 function that memoizes a `tenant_scoped` repository read
 **Affected:** `autumn-web` 0.7.0 and every earlier release that shipped
 `#[cached]`
-**Status:** fixed — `autumn-macros/src/cached.rs`
+**Status:** fixed — `crates/autumn-macros/src/cached.rs`
 
 ## 🕵️ Threat model
 
@@ -39,7 +39,7 @@ composition.
 
 ## 🧪 Reproduction
 
-Test: `autumn/tests/integration/cached_tenant_scope.rs::cached_tenant_scoped_read_leaks_across_tenants`
+Test: `crates/autumn-web/tests/integration/cached_tenant_scope.rs::cached_tenant_scoped_read_leaks_across_tenants`
 
 Seeds two tenants' sentinel rows (`tenant-a-sentinel`, `tenant-b-sentinel`)
 in a `tenant_scoped` `#[repository]` model, defines `cached_widget_labels` —
@@ -53,10 +53,10 @@ Committed as `#[ignore = "requires Docker (testcontainers)"]` per
 `CLAUDE.md`'s Integration Test Layout Guidelines — CI's Docker sweep picks it
 up automatically, no workflow edit needed. This sandbox had no Docker daemon,
 so the red/green runs below were captured with an identical scratch harness
-(`autumn/tests/warden_scratch_cached_tenant.rs`, not committed) pointed at a
+(`crates/autumn-web/tests/warden_scratch_cached_tenant.rs`, not committed) pointed at a
 natively-installed PostgreSQL 16 service instead of a testcontainer — only
 the pool's connection source differs, and the fix commit
-(`autumn-macros/src/cached.rs`) was reverted via `git stash` and restored
+(`crates/autumn-macros/src/cached.rs`) was reverted via `git stash` and restored
 against the *same* running Postgres, so the two runs differ by exactly that
 one file.
 
@@ -66,7 +66,7 @@ cache-coherence integration suite, both unaffected).
 
 ## 🔎 Root cause
 
-`autumn-macros/src/cached.rs::generate_cache_body` built the key as:
+`crates/autumn-macros/src/cached.rs::generate_cache_body` built the key as:
 
 ```rust
 let __autumn_key = ::autumn_web::cache::make_cache_key(#id_expr, #key_args);
@@ -76,10 +76,10 @@ where `#key_args` (from `key_tuple`, ~line 489) is exclusively the
 function's own explicit parameters — every parameter by default, or exactly
 the parameters named in `key(...)`. It never read
 `autumn_web::tenancy::CURRENT_TENANT`, the task-local every `tenant_scoped`
-repository finder filters by (`autumn-macros/src/repository.rs` ~line 1913,
+repository finder filters by (`crates/autumn-macros/src/repository.rs` ~line 1913,
 `::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone())`).
 
-The build-time cache-coherence gate (`autumn-cli/src/cache_audit.rs`,
+The build-time cache-coherence gate (`crates/autumn-cli/src/cache_audit.rs`,
 `autumn cache audit`) proves only *staleness* — that a cached read's declared
 or derived model dependencies are covered by a repository's
 `invalidates(...)` clause. It has no notion of tenant-key correctness, so a
@@ -134,7 +134,7 @@ unchanged.
   — it proves a different property (staleness, not tenant isolation); the
   macro-level fix is strictly stronger since it protects apps that never run
   the audit at all.
-- Checked and out of scope: `autumn/src/cache/fragment.rs` and
+- Checked and out of scope: `crates/autumn-web/src/cache/fragment.rs` and
   `cache/read_through.rs` build keys from caller-supplied strings, not
   macro-generated argument hashing — an app misusing those directly by hand
   is the "held it wrong, no gate" shape, not this one.

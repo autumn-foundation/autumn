@@ -26,14 +26,14 @@
 //! tenant B's first post can both resolve to `cache_fragment_global`'s exact
 //! same `(identity, version)` pair the instant both exist, purely from
 //! following the framework's own two guides. `cache_fragment_global`'s key
-//! (`autumn/src/cache/fragment.rs`) is built *only* from the caller-supplied
+//! (`crates/autumn-web/src/cache/fragment.rs`) is built *only* from the caller-supplied
 //! `identity`/`version` against the **process-global** cache backend
 //! (`cache-coherence.md`'s own words: "shared across replicas") — it never
 //! consults the ambient `CURRENT_TENANT` task-local the way every other
 //! tenant-scoped Autumn primitive does (`tenant_scoped` repository finders,
 //! `save()`, preload, retention sweeps, and — after Warden's 2026-09-05 fix —
 //! `#[cached]` itself, which now folds `CURRENT_TENANT` into its key
-//! unconditionally; see `autumn-macros/src/cached.rs` and
+//! unconditionally; see `crates/autumn-macros/src/cached.rs` and
 //! `docs/security/2026-09-05-cached-tenant-key/`). `cache_fragment_global` is
 //! the one place left where that ambient-scoping idiom silently does not
 //! apply, and nothing in the docs warns that a record's own primary key is

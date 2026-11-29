@@ -12,8 +12,8 @@
 //! field by field.
 //!
 //! This module is the job-effect half of the acceptance criteria; the database
-//! half lives in `autumn/tests/sim_fault_plan_db.rs` (sqlite substrate,
-//! Docker-free) and `autumn/tests/integration/sim_fault_plan_pg.rs` (Postgres).
+//! half lives in `crates/autumn-web/tests/sim_fault_plan_db.rs` (sqlite substrate,
+//! Docker-free) and `crates/autumn-web/tests/integration/sim_fault_plan_pg.rs` (Postgres).
 //! What each test here proves:
 //!
 //! | Test | Criterion |
@@ -78,7 +78,7 @@ const SEED: u64 = 0x5EED;
 /// orders of magnitude: the point is to release the timer, not to measure it.
 const RETRY_WINDOW: Duration = Duration::from_millis(100);
 
-/// The fixed simulation epoch every `Sim` clock starts at (`autumn/src/sim.rs`,
+/// The fixed simulation epoch every `Sim` clock starts at (`crates/autumn-web/src/sim.rs`,
 /// `SIM_EPOCH_UNIX_SECS`). `FiredFault::at` is read from that injected clock,
 /// so a fault fired before any [`Sim::advance`] is stamped exactly here.
 fn sim_epoch() -> Timestamp {

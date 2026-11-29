@@ -14,7 +14,7 @@ publish = false
 # Default features (which include `db`, `maud`, …) so this crate shares the
 # same autumn-web build as the rest of the workspace: the `plugin-contract` CI
 # job then reuses cached artifacts instead of compiling a second feature set.
-autumn-web = { path = "../autumn" }
+autumn-web = { path = "../autumn-web" }
 # `maud::html!` expands to ABSOLUTE `::maud::…` paths, so — unlike
 # `diesel_migrations`, which autumn re-exports for exactly this reason — a
 # re-export cannot satisfy it. A plugin installing an error-page renderer

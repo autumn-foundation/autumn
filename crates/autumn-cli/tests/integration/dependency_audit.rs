@@ -27,6 +27,7 @@ const fn autumn_bin() -> &'static str {
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("autumn-cli should live under the workspace root")
         .to_path_buf()
 }
@@ -172,7 +173,7 @@ fn scaffolded_ci_audits_dependencies_by_default() {
 
 #[test]
 fn scaffolded_audit_is_not_an_opt_in_comment() {
-    let template = read_repo_file("autumn-cli/src/templates/.github/workflows/ci.yml.tmpl");
+    let template = read_repo_file("crates/autumn-cli/src/templates/.github/workflows/ci.yml.tmpl");
     assert!(
         !template.contains("cargo install cargo-audit"),
         "the opt-in `cargo install cargo-audit` note must be replaced by a real gate:\n{template}"
@@ -489,7 +490,7 @@ fn the_scaffold_audits_with_the_same_pinned_auditor_as_the_framework() {
             .collect()
     }
     let scaffold_pin = pin(&code_only(&read_repo_file(
-        "autumn-cli/src/templates/.github/workflows/ci.yml.tmpl",
+        "crates/autumn-cli/src/templates/.github/workflows/ci.yml.tmpl",
     )));
     for framework in [
         ".github/workflows/ci.yml",

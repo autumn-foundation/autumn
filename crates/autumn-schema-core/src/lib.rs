@@ -16,7 +16,7 @@
 //! `schema.rs`, and the SQL migration) with no shared, inspectable
 //! representation. This crate holds that shape as a canonical, serializable IR
 //! plus the bidirectional PG/`SQLite` type mappings mirrored from
-//! `autumn-cli/src/generate/dsl.rs`. Later slices (a `syn`-backed parser and a
+//! `crates/autumn-cli/src/generate/dsl.rs`. Later slices (a `syn`-backed parser and a
 //! checked-in schema snapshot) build on it.
 //!
 //! # Fidelity contract

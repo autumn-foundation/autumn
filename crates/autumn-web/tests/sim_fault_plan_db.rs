@@ -5,9 +5,9 @@
 //! over the in-memory `SQLite` sim substrate
 //! ([`SqliteSubstrate`](autumn_web::sim::substrate::SqliteSubstrate)) so it
 //! needs no container and runs on every push. Its Postgres twin —
-//! `autumn/tests/integration/sim_fault_plan_pg.rs` — proves the same plan
+//! `crates/autumn-web/tests/integration/sim_fault_plan_pg.rs` — proves the same plan
 //! composes under transactional test isolation; the job-effect half lives in
-//! `autumn/tests/integration/sim_fault_plan.rs`.
+//! `crates/autumn-web/tests/integration/sim_fault_plan.rs`.
 //!
 //! | Test | Criterion |
 //! |---|---|

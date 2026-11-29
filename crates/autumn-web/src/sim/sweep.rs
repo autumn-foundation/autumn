@@ -8,7 +8,7 @@
 //! not prescribe a replay command, since it has no idea what test or binary
 //! is calling it with what strategy; a caller that knows its own invocation
 //! context appends its own replay suggestion when it reports the failure
-//! (see `autumn/src/bin/sim_sweep.rs`, the CI-facing driver, for a worked
+//! (see `crates/autumn-web/src/bin/sim_sweep.rs`, the CI-facing driver, for a worked
 //! example).
 //!
 //! # Design: sequential, not parallel — and why that's not a regression

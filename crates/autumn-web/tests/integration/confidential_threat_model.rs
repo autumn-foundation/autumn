@@ -13,7 +13,7 @@
 
 use autumn_web::confidential::{self, BlindIndex, OPERATOR_BLIND_SINKS, OPERATOR_VISIBLE, Sealed};
 
-const GUIDE: &str = include_str!("../../../docs/guide/confidential-fields.md");
+const GUIDE: &str = include_str!("../../../../docs/guide/confidential-fields.md");
 
 diesel::table! {
     threat_model_notes (id) {

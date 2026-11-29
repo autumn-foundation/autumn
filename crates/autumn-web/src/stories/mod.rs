@@ -307,7 +307,7 @@ impl StoryRegistry {
 
 /// Registry of every built-in widget story: >=1 story per gallery-visible
 /// widget in [`crate::widgets`], enforced by the CI coverage gate
-/// (`autumn/tests/integration/stories.rs`).
+/// (`crates/autumn-web/tests/integration/stories.rs`).
 #[must_use]
 pub fn builtin() -> StoryRegistry {
     StoryRegistry::new(builtin::all_stories())

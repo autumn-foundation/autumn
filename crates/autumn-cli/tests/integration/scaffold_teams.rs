@@ -31,6 +31,7 @@ fn patch_to_workspace(project: &Path) {
     let mut content = fs::read_to_string(&cargo_toml).unwrap();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let path = |crate_dir: &str| {
         workspace

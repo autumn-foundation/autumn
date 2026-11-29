@@ -1,6 +1,6 @@
 //! The curated plugin index (issue #1625).
 //!
-//! The index is a TOML file in this repository (`autumn-cli/plugin-index/`).
+//! The index is a TOML file in this repository (`crates/autumn-cli/plugin-index/`).
 //! A maintainer reviews each listing in a pull request. The CLI embeds the
 //! file, so `autumn plugin list` works offline and shows only listings that
 //! were reviewed for this release.

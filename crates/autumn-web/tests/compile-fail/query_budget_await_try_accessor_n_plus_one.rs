@@ -2,7 +2,7 @@
 //! accessor-tracking fixtures added earlier all obtain their handle through
 //! a synchronous, infallible accessor call (`state.db()`). The review
 //! correctly pointed out a real, named production shape this misses:
-//! `autumn-search/src/postgres.rs`'s `PostgresSearchStore::write_documents`
+//! `crates/autumn-search/src/postgres.rs`'s `PostgresSearchStore::write_documents`
 //! binds its handle as `let mut conn = self.conn().await?;` — an async,
 //! fallible accessor — and neither `Analyzer::expr_is_handle` nor
 //! `chain_root_is_handle` peeled `Expr::Await`/`Expr::Try` before this fix,
@@ -24,7 +24,7 @@ struct Query;
 
 impl Query {
     // Diesel-async style: the connection is an *argument* to `execute`, not
-    // the receiver — the real shape at `autumn-search/src/postgres.rs:575`
+    // the receiver — the real shape at `crates/autumn-search/src/postgres.rs:575`
     // (`bind_all(...).execute(&mut conn)`).
     async fn execute(&self, _conn: &mut Conn) -> Result<(), ()> {
         Ok(())

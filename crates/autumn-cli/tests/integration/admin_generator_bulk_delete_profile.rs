@@ -1,6 +1,6 @@
 //! Ledger findings/fix harness for `autumn generate admin`'s generated
 //! `{Model}Admin::execute_action` bulk `"delete"` action
-//! (`autumn-cli/src/generate/admin.rs`, `render_admin_file`).
+//! (`crates/autumn-cli/src/generate/admin.rs`, `render_admin_file`).
 //!
 //! Every model an app scaffolds with `autumn generate admin` gets an
 //! `AdminModel` impl that (before this fix) did NOT override
@@ -25,7 +25,7 @@
 //! proves compiles) -> a tiny injected test-only probe module that calls
 //! the generated `PostAdmin::execute_action(&pool, "delete", ids)` --
 //! exactly what `POST /admin/posts/actions`
-//! (`autumn-admin-plugin/src/routes.rs`, `model_action`) calls, skipping
+//! (`crates/autumn-admin-plugin/src/routes.rs`, `model_action`) calls, skipping
 //! only the HTTP form-decoding step, same as the three precedent
 //! harnesses -- against a production-shaped `posts` table in real
 //! Postgres.
@@ -81,14 +81,15 @@ fn wire_admin_plugin_and_patch_autumn_web(project: &Path) {
 
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let autumn_web = workspace_root
-        .join("autumn")
+        .join("crates/autumn-web")
         .display()
         .to_string()
         .replace('\\', "/");
     let admin_plugin = workspace_root
-        .join("autumn-admin-plugin")
+        .join("crates/autumn-admin-plugin")
         .display()
         .to_string()
         .replace('\\', "/");

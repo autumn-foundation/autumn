@@ -4446,7 +4446,7 @@ esac
             "{main_tf}"
         );
         let docs = fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/guide/deployment.md"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/deployment.md"),
         )
         .unwrap();
         let docs = docs.split_whitespace().collect::<Vec<_>>().join(" ");

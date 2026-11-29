@@ -91,7 +91,7 @@ pub struct RtPlain {
 // Opt-in (issue #1342 AC): no `retention(...)` attribute means no sweep is
 // generated or registered — proven at the macro level by
 // `repository_macro_without_retention_generates_no_sweep` in
-// `autumn-macros/src/repository.rs`, since a runtime test cannot observe the
+// `crates/autumn-macros/src/repository.rs`, since a runtime test cannot observe the
 // *absence* of a method without a compile error. This repository exists here
 // purely so the fixture table list below stays honest about what's under
 // test; it participates in no retention-specific assertions.

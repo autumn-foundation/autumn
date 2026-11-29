@@ -10,7 +10,7 @@ The code snippets are **illustrative**, not compiled doctests: the "what it
 expands to" blocks are hand-written conceptual expansions (the real output has
 more fully-qualified paths and hidden spans). To see the byte-for-byte truth,
 run `cargo expand` (see below). The macros themselves are covered by unit tests
-in `autumn-macros/src/*.rs` and by trybuild/integration tests.
+in `crates/autumn-macros/src/*.rs` and by trybuild/integration tests.
 
 ---
 

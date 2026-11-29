@@ -11,7 +11,7 @@
 //! insert reached the blanket `500` instead of the mapped message, even
 //! though the mapping itself was correct and already worked on Postgres.
 //!
-//! `autumn/src/error.rs`'s unit tests cover the fallback with a fake
+//! `crates/autumn-web/src/error.rs`'s unit tests cover the fallback with a fake
 //! `DatabaseErrorInformation` (diesel's own `String` box can't be constructed
 //! outside diesel's `SQLite` backend code). This file is the real-engine
 //! proof: boot an in-memory `SQLite` pool through the same

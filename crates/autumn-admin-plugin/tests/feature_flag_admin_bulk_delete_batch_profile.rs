@@ -1,10 +1,10 @@
 //! Ledger findings/fix harness for `FeatureFlagAdminModel::execute_action`'s
-//! bulk `"delete"` action (`autumn-admin-plugin/src/feature_flags.rs`), the
+//! bulk `"delete"` action (`crates/autumn-admin-plugin/src/feature_flags.rs`), the
 //! default [`AdminModel::execute_action`] trait method (`traits.rs`) drives
 //! when a model doesn't override it.
 //!
 //! Drives the REAL production path: `POST /admin/{slug}/actions`
-//! (`autumn-admin-plugin/src/routes.rs`, `model_action`) parses an
+//! (`crates/autumn-admin-plugin/src/routes.rs`, `model_action`) parses an
 //! uncapped, repeated `ids=` form field and calls
 //! `model.execute_action(&pool, "delete", ids)` directly — this harness
 //! calls `FeatureFlagAdminModel::execute_action` the same way, skipping
@@ -40,7 +40,7 @@
 //! ## Fixture
 //!
 //! A 4,000-row `autumn_feature_flags` table (the real schema from
-//! `autumn/migrations/20260530200000_create_feature_flags/up.sql`, included
+//! `crates/autumn-web/migrations/20260530200000_create_feature_flags/up.sql`, included
 //! verbatim via `include_str!` so the fixture can't drift from what the
 //! admin UI actually manages) — a plausible size for a long-lived,
 //! many-team app that never prunes retired experiment flags. Keys are
@@ -81,7 +81,7 @@ use testcontainers_modules::postgres::Postgres;
 /// `pg_notify` trigger every write already fires), so this fixture can't
 /// drift from what `FeatureFlagAdminModel` actually reads/writes.
 const CREATE_TABLES_SQL: &str =
-    include_str!("../../autumn/migrations/20260530200000_create_feature_flags/up.sql");
+    include_str!("../../autumn-web/migrations/20260530200000_create_feature_flags/up.sql");
 
 const TOTAL_ROWS: i64 = 4_000;
 /// Every 5th id, `1..=4_000` -> 800 ids selected.

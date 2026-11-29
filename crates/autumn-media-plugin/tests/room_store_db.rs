@@ -6,7 +6,7 @@
 //! member-gating, cross-instance sharing (the multi-process property), the
 //! heartbeat's persisted liveness/expiry renewal, and the last-write-wins
 //! `reap_stale` sweep — exactly mirroring
-//! `autumn-admin-plugin/tests/token_admin_db.rs`.
+//! `crates/autumn-admin-plugin/tests/token_admin_db.rs`.
 //!
 //! **Requires Docker.** These tests are `#[ignore]`d so a default `cargo test`
 //! never needs a daemon; run them with `cargo test -p autumn-media-plugin --

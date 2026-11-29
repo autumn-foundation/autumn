@@ -66,7 +66,7 @@ fn build_scripts_skip_relative_cargo_target_dir() {
         "todo-app",
         "wiki",
     ] {
-        files.push(root.join("../examples").join(name).join("build.rs"));
+        files.push(root.join("../../examples").join(name).join("build.rs"));
     }
     files.push(root.join("src/starters/cms/build.rs"));
     files.push(root.join("src/starters/saas/build.rs"));

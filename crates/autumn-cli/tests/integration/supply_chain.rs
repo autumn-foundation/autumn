@@ -20,6 +20,7 @@ use std::process::Command;
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("autumn-cli should live under the workspace root")
         .to_path_buf()
 }
@@ -177,7 +178,7 @@ fn new_app_dockerfile_verifies_its_tailwind_download() {
 /// two surfaces from silently compiling assets with different Tailwind builds.
 #[test]
 fn both_tailwind_pins_agree() {
-    let setup = read_repo_file("autumn-cli/src/setup.rs");
+    let setup = read_repo_file("crates/autumn-cli/src/setup.rs");
     let setup_pin = setup
         .lines()
         .find_map(|l| {
@@ -187,7 +188,7 @@ fn both_tailwind_pins_agree() {
         })
         .expect("setup.rs must pin a Tailwind version");
 
-    let dockerfile = read_repo_file("autumn-cli/src/templates/Dockerfile.tmpl");
+    let dockerfile = read_repo_file("crates/autumn-cli/src/templates/Dockerfile.tmpl");
     let template_pin = dockerfile
         .lines()
         .find_map(|l| l.trim().strip_prefix("ARG TAILWIND_VERSION="))
@@ -248,7 +249,7 @@ fn scaffold_dockerfile_builds_an_auditable_binary() {
 /// the dependency list or the shipped binary is the un-instrumented one.
 #[test]
 fn scaffold_dockerfile_keeps_the_embed_build_auditable_too() {
-    let release_tmpl = read_repo_file("autumn-cli/src/release.rs");
+    let release_tmpl = read_repo_file("crates/autumn-cli/src/release.rs");
     assert!(
         release_tmpl.contains("RUN autumn build --embed --auditable"),
         "the embed build step must pass --auditable"
@@ -351,7 +352,7 @@ fn scaffold_dockerfile_does_not_swallow_supply_chain_failures() {
 /// pushes. Derived from `release.rs`'s own target list rather than hardcoded,
 /// so adding a fourth workflow-emitting target cannot quietly skip this.
 fn workflow_emitting_targets() -> Vec<(String, String)> {
-    let release_rs = read_repo_file("autumn-cli/src/release.rs");
+    let release_rs = read_repo_file("crates/autumn-cli/src/release.rs");
     let mut out = Vec::new();
     for (flag, workflow) in [
         ("aws-ecs", ".github/workflows/aws-deploy.yml"),

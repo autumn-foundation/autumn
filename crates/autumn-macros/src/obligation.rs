@@ -108,7 +108,7 @@ impl Parse for ObligationArgs {
 /// Parse `<count> [business] <unit>` parts to `(days, seconds)`. A comma,
 /// `and`, or both join two parts.
 ///
-/// Keep in step with `parse` in `autumn/src/sla/duration.rs`.
+/// Keep in step with `parse` in `crates/autumn-web/src/sla/duration.rs`.
 fn parse_duration(text: &str) -> Option<(u32, u64)> {
     let lower = text.to_ascii_lowercase().replace(',', " , ");
     let mut words = lower.split_whitespace().peekable();

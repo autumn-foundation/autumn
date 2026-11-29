@@ -166,7 +166,7 @@ fn every_emitted_autumn_class_has_backing_css() {
         missing.is_empty(),
         "the following autumn-* classes are emitted but have no backing rule in \
          autumn_web::ui::WIDGETS_COMPONENT_CSS:\n{missing:#?}\n\
-         Add a `.{{class}}` rule to autumn/src/ui/widgets.css."
+         Add a `.{{class}}` rule to crates/autumn-web/src/ui/widgets.css."
     );
 }
 

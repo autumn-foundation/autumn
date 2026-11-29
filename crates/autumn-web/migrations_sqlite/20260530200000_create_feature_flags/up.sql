@@ -1,5 +1,5 @@
 -- Feature flags, SQLite variant. Backend-forked from the Postgres migration
--- in `autumn/migrations/`. The version dir name matches Postgres. This keeps
+-- in `crates/autumn-web/migrations/`. The version dir name matches Postgres. This keeps
 -- `__diesel_schema_migrations` bookkeeping the same across backends.
 --
 -- Differences from the Postgres DDL:

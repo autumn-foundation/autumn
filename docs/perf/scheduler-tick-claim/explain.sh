@@ -6,7 +6,7 @@
 # Usage: explain.sh   (after run.sh; SCHEDULER_RS as in run.sh)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-src="${SCHEDULER_RS:-$here/../../../autumn/src/scheduler.rs}"
+src="${SCHEDULER_RS:-$here/../../../crates/autumn-web/src/scheduler.rs}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 python3 "$here/extract_sql.py" "$src" "$work" >/dev/null

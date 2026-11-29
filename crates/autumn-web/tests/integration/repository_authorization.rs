@@ -646,7 +646,7 @@ async fn policy_without_scope_returns_empty_when_no_records_pass_can_show() {
 // build time from the macro expansion, but *which* `impl Policy<Resource>`
 // actually serves it is resolved from the live `PolicyRegistry` at boot
 // (`AppBuilder::policy::<R, _>(...)`), and "a missing registration is not
-// visible at build time." `autumn/src/authorization.rs::authorize` /
+// visible at build time." `crates/autumn-web/src/authorization.rs::authorize` /
 // `authorize_with_scopes` both resolve the policy with
 // `.ok_or_else(...).with_status(INTERNAL_SERVER_ERROR)`, so the documented
 // (and, in `prod`/`production` profiles, boot-enforced via

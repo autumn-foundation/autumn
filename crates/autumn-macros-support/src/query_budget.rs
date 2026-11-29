@@ -161,12 +161,12 @@ const INERT_MACROS: &[&str] = &[
 
 /// Methods that run their closure **exactly once**, so a query inside is a
 /// fixed cost rather than a per-element one. `Db::tx` / `Db::tx_with` are
-/// autumn's transaction API (`autumn/src/db.rs`); `transaction` is
+/// autumn's transaction API (`crates/autumn-web/src/db.rs`); `transaction` is
 /// diesel-async's own.
 const TRANSACTION_METHODS: &[&str] = &["tx", "tx_with", "tx_immediate", "transaction"];
 
 /// Free functions whose closure likewise runs exactly once, and which take the
-/// connection as their first argument (`autumn/src/db.rs`).
+/// connection as their first argument (`crates/autumn-web/src/db.rs`).
 const TRANSACTION_FREE_FNS: &[&str] = &[
     "scoped_transaction",
     "scoped_immediate_transaction",
@@ -193,7 +193,7 @@ const HANDLE_ACCESSORS: &[&str] = &["db", "repo", "repository", "pool", "conn", 
 const DB_ACCESSORS: &[&str] = &["db", "pool", "conn", "connection"];
 
 /// Methods that turn a known `LazyDb` into a live `Db` without a query:
-/// `LazyDb::checkout` (autumn/src/db.rs, #2264). The call costs nothing and
+/// `LazyDb::checkout` (crates/autumn-web/src/db.rs, #2264). The call costs nothing and
 /// its result is a handle.
 ///
 /// Not in `HANDLE_ACCESSORS`, which matches a name on any receiver:
@@ -204,7 +204,7 @@ const HANDLE_TRANSITIONS: &[&str] = &["checkout"];
 
 /// `Result`/`Option`-unwrapping methods that stand in for the `?` operator
 /// (`ctx.conn().await.expect("connection")`, the documented shape in
-/// `autumn/src/seed.rs`) without themselves issuing a query. Deliberately
+/// `crates/autumn-web/src/seed.rs`) without themselves issuing a query. Deliberately
 /// narrow: only the two spellings actually used for this in the codebase —
 /// `.ok()`, `.unwrap_or_else(...)`, and friends are a known, unaddressed gap
 /// (see `docs/guide/query-budgets.md` update tracking #2546).
@@ -10283,8 +10283,8 @@ mod tests {
     /// twenty minutes, so this finds a regression first.
     #[test]
     fn every_budget_fixture_expands_as_trybuild_expects() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let tests = root.join("autumn/tests");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let tests = root.join("crates/autumn-web/tests");
         if !tests.is_dir() {
             // A packaged crate has no workspace.
             return;

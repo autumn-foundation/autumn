@@ -1,5 +1,5 @@
 // Template for the tiny, real HTTP server the deploy e2e harness stands up as the
-// deployed release (see `autumn-cli/tests/deploy_e2e.rs`). The harness substitutes
+// deployed release (see `crates/autumn-cli/tests/deploy_e2e.rs`). The harness substitutes
 // `__VERSION__` and `__REFUSE_READY__` and compiles it to a fully static binary
 // (`rustc -C target-feature=+crt-static`) so it runs in the fixture's older-glibc
 // container regardless of the host's glibc.

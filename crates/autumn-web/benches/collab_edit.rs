@@ -3,7 +3,7 @@
 //! [`CollabText`] (the `collab` feature, issue #1806).
 //!
 //! Mirrors `CollabHub`'s live-edit message loop
-//! (`autumn/src/collab/hub.rs`, the `insert_after` call in its `Insert`
+//! (`crates/autumn-web/src/collab/hub.rs`, the `insert_after` call in its `Insert`
 //! branch): a real editor sends one op per keystroke, each anchored on the
 //! id of the character the author just typed. This drives the exact same
 //! call, `CollabText::insert_after`, one character at a time, building up a

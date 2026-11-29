@@ -13,7 +13,7 @@
 //! cargo bench -p autumn-web --bench admission
 //! ```
 //!
-//! `autumn/tests/admission_alloc_gate.rs` checks the allocation half of the
+//! `crates/autumn-web/tests/admission_alloc_gate.rs` checks the allocation half of the
 //! criterion in CI.
 
 use std::convert::Infallible;

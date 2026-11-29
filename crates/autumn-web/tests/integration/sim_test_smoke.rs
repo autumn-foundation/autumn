@@ -2,8 +2,8 @@
 //! an empty `#[sim_test]` compiles and runs deterministically at seed 0.
 //!
 //! The replay-line-on-panic path is covered by the `__replay_line` unit test in
-//! `autumn/src/sim.rs` and the macro-expansion assertions in
-//! `autumn-macros/src/sim_test.rs`; this test deliberately does **not** panic
+//! `crates/autumn-web/src/sim.rs` and the macro-expansion assertions in
+//! `crates/autumn-macros/src/sim_test.rs`; this test deliberately does **not** panic
 //! (that would fail CI).
 
 use autumn_web::sim::Sim;

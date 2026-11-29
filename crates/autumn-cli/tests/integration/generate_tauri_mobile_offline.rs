@@ -158,8 +158,9 @@ fn offline_sync_shell_cargo_toml_mirrors_crates_io_patch() {
     let cargo_path = project.join("Cargo.toml");
     let framework_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
-        .join("autumn")
+        .join("crates/autumn-web")
         .display()
         .to_string()
         .replace('\\', "/");
@@ -199,8 +200,9 @@ fn offline_sync_shell_cargo_toml_mirrors_renamed_crates_io_patch() {
     let cargo_path = project.join("Cargo.toml");
     let framework_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
-        .join("autumn")
+        .join("crates/autumn-web")
         .display()
         .to_string()
         .replace('\\', "/");
@@ -563,7 +565,7 @@ fn offline_sync_dry_run_writes_nothing() {
 
 #[test]
 fn offline_sync_docs_page_exists_and_is_linked() {
-    let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/guide");
+    let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide");
     let page = read(&docs_dir.join("tauri-mobile-offline-sync.md"));
 
     // Change tracking / journal semantics.
@@ -636,7 +638,7 @@ fn offline_sync_docs_page_exists_and_is_linked() {
 /// marker (`...` / `…`) are skipped.
 #[test]
 fn offline_sync_docs_code_matches_emitted_templates() {
-    let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/guide");
+    let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide");
     let page = read(&docs_dir.join("tauri-mobile-offline-sync.md"));
 
     let (_tmp, project) = offline_project("offsync-drift-app");

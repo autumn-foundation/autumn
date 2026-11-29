@@ -27,6 +27,7 @@ const EDGE_CONFORMANCE_TARGET_DIR: &str = "target/edge-conformance";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
         .to_path_buf()
 }

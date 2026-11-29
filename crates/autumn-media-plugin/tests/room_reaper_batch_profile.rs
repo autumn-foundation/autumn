@@ -1,5 +1,5 @@
 //! Ledger profiling harness for `DbRoomStore::reap_stale`'s phase-2 loop
-//! (`autumn-media-plugin/src/rooms_db.rs`), driven through the real
+//! (`crates/autumn-media-plugin/src/rooms_db.rs`), driven through the real
 //! `RoomStore::reap_stale` entry point — the same call the background reaper
 //! (`run_room_reaper`, `rooms.rs`) makes once per tick against every
 //! `DbRoomStore`-backed deployment.

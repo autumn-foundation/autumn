@@ -802,8 +802,9 @@ fn constrained_scaffold_cargo_checks() {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
-    let autumn_web = workspace_root.join("autumn");
+    let autumn_web = workspace_root.join("crates/autumn-web");
     let _ = write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\n",
@@ -876,8 +877,9 @@ fn documented_scaffold_example_builds_without_warnings() {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
-    let autumn_web = workspace_root.join("autumn");
+    let autumn_web = workspace_root.join("crates/autumn-web");
     let _ = write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\n",

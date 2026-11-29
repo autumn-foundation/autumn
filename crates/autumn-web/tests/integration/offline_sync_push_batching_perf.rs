@@ -13,7 +13,7 @@
 //!
 //! The committed `docs/perf/sync-push-batching/{baseline,after}.txt` files
 //! are this command's stdout, captured before and after the batching change
-//! in `autumn/src/sync/server.rs`.
+//! in `crates/autumn-web/src/sync/server.rs`.
 //!
 //! ## Fixture
 //!

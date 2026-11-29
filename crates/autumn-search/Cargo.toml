@@ -12,12 +12,12 @@ keywords = ["web", "search", "vector", "embeddings", "axum"]
 categories = ["web-programming", "database"]
 
 [dependencies]
-autumn-web = { version = "0.11.0", path = "../autumn" }
+autumn-web = { version = "0.11.0", path = "../autumn-web" }
 # Diesel is used ONLY by the Postgres `SearchBackend` and the Postgres
 # `DocumentSource`. Backend selection (postgres / sqlite) is inherited from
 # autumn-web's `db` feature via cargo feature unification — this crate never
 # enables a backend (or the `sqlite` runtime lane) itself, so the
-# FEATURE-UNIFICATION HAZARD in `autumn/src/db.rs` does not apply. Queries are
+# FEATURE-UNIFICATION HAZARD in `crates/autumn-web/src/db.rs` does not apply. Queries are
 # written against autumn-web's `RuntimeConnection` / `RuntimeBackend` aliases
 # so both lanes compile. On a SQLite build, boot refuses
 # `SearchPlugin::postgres()` and the store refuses every query. Its one

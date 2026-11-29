@@ -398,13 +398,13 @@ mod tests {
         rate: None,
         spend: None,
         reversibility: crate::agent_authority::Reversibility::Irreversible,
-        location: "autumn/src/webmcp.rs",
+        location: "crates/autumn-web/src/webmcp.rs",
     };
     static IRREVERSIBLE: crate::agent_authority::AgentAuthority =
         crate::agent_authority::AgentAuthority {
             action: "send_payout",
             module_path: "autumn_web::webmcp::tests",
-            location: "autumn/src/webmcp.rs",
+            location: "crates/autumn-web/src/webmcp.rs",
             grant: &IRREVERSIBLE_GRANT,
             effects: &[],
             asserted_effect_free_sites: 0,

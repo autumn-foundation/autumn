@@ -1640,7 +1640,7 @@ mod grant_syntax {
 
     /// The checks the macro can only make once the whole declaration is in
     /// hand run at const-eval, so they are compile failures rather than test
-    /// failures. `autumn/tests/compile-fail/agent_authority_*.rs` pins the
+    /// failures. `crates/autumn-web/tests/compile-fail/agent_authority_*.rs` pins the
     /// messages; this test pins the predicates they rest on, which is the part
     /// that can drift silently.
     #[test]

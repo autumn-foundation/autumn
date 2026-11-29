@@ -3026,7 +3026,7 @@ mod tests {
 
     #[test]
     fn the_ready_file_env_var_is_the_one_the_runtime_reads() {
-        // `autumn/src/app.rs::signal_serve_ready` reads this exact name; a
+        // `crates/autumn-web/src/app.rs::signal_serve_ready` reads this exact name; a
         // rename on either side silently returns `autumn dev` to guessing.
         assert_eq!(SERVE_READY_FILE_ENV, "AUTUMN_SERVE_READY_FILE");
         assert_eq!(SERVE_READY_FILE_ENV, crate::serve::SERVE_READY_FILE_ENV);
@@ -3072,7 +3072,7 @@ mod tests {
     /// Reads `STARTUP_TIMEOUT` from the framework source.
     /// The CLI does not enable `managed-pg`. It cannot import the constant.
     fn managed_pg_stop_ceiling_from_source() -> Duration {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../autumn/src/managed_pg.rs");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../autumn-web/src/managed_pg.rs");
         let source = std::fs::read_to_string(&path).expect("read managed_pg.rs");
         let secs = source
             .lines()

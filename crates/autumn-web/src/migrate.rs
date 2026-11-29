@@ -331,7 +331,7 @@ pub const FRAMEWORK_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migratio
 /// Some tables get a no-op shim here instead of real DDL: a table another
 /// module already manages outside Diesel (the job queue, job tracking), and
 /// a feature `SQLite` does not support (sharding). See
-/// `autumn/migrations_sqlite`.
+/// `crates/autumn-web/migrations_sqlite`.
 #[cfg(feature = "sqlite")]
 pub const FRAMEWORK_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations_sqlite");
 
@@ -5444,7 +5444,7 @@ mod tests {
     #[test]
     fn no_disambiguation_when_versions_are_disjoint() {
         const A: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         const B: EmbeddedMigrations =
             diesel_migrations::embed_migrations!("tests/fixtures/plugin_migrations_ok");
         let disambiguated = compute_migration_disambiguation(&[("app", &A), ("test-plugin", &B)]);
@@ -5471,7 +5471,7 @@ mod tests {
         // Both sides use the all-zero placeholder version, as `examples/todo-app`
         // does.
         const APP: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         const COLLIDING: EmbeddedMigrations =
             diesel_migrations::embed_migrations!("tests/fixtures/plugin_migrations_collision");
 
@@ -5566,7 +5566,7 @@ mod tests {
         // A substitute equal to another migration's plain version would share its
         // Diesel tracking key.
         const APP: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         const COLLIDING: EmbeddedMigrations =
             diesel_migrations::embed_migrations!("tests/fixtures/plugin_migrations_collision");
         let raw_versions: std::collections::HashSet<String> =
@@ -5642,7 +5642,7 @@ mod tests {
     #[test]
     fn migration_versions_and_names_enumerates_todo_app_fixture() {
         const MIGRATIONS: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         let pairs = migration_versions_and_names::<Pg, _>(&MIGRATIONS).unwrap();
         assert!(
             pairs
@@ -6510,7 +6510,7 @@ mod tests {
     #[test]
     fn run_pending_locked_fails_with_connection_error_on_bad_url() {
         const MIGRATIONS: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         let url = "postgres://invalid_user:invalid_password@0.0.0.0:1/invalid_db";
         let result = run_pending_locked(url, MIGRATIONS, None);
         assert!(result.is_err());
@@ -6525,7 +6525,7 @@ mod tests {
         // The under-lock validation needs a session, so the map does not change
         // the failure mode.
         const MIGRATIONS: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         let url = "postgres://invalid_user:invalid_password@0.0.0.0:1/invalid_db";
         let mut up_by_version: HashMap<String, String> = HashMap::new();
         up_by_version.insert("20260101000000".to_string(), "SELECT 1;".to_string());
@@ -6553,7 +6553,7 @@ mod tests {
         use testcontainers_modules::postgres::Postgres;
 
         const TEST_MIGRATIONS: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
 
         let container = Postgres::default()
             .start()
@@ -6905,7 +6905,7 @@ mod tests {
 
     #[test]
     fn applied_user_migrations_fails_with_connection_error_on_bad_url() {
-        let dir = std::path::Path::new("../examples/todo-app/migrations");
+        let dir = std::path::Path::new("../../examples/todo-app/migrations");
         let result =
             applied_user_migrations("postgres://invalid:invalid@0.0.0.0:1/invalid_db", dir);
         assert!(result.is_err());
@@ -6918,7 +6918,7 @@ mod tests {
     #[test]
     fn revert_user_migrations_locked_fails_with_connection_error_on_bad_url() {
         // The connection comes before the lock and the plan.
-        let dir = std::path::Path::new("../examples/todo-app/migrations");
+        let dir = std::path::Path::new("../../examples/todo-app/migrations");
         let mut planned = false;
         let result = revert_user_migrations_locked(
             "postgres://invalid:invalid@0.0.0.0:1/invalid_db",
@@ -6943,7 +6943,7 @@ mod tests {
 
     #[test]
     fn record_checksums_from_dir_locked_fails_with_connection_error_on_bad_url() {
-        let dir = std::path::Path::new("../examples/todo-app/migrations");
+        let dir = std::path::Path::new("../../examples/todo-app/migrations");
         let result = record_checksums_from_dir_locked(
             "postgres://invalid:invalid@0.0.0.0:1/invalid_db",
             dir,
@@ -6958,7 +6958,7 @@ mod tests {
     #[test]
     fn rebaseline_checksum_from_dir_locked_fails_with_connection_error_on_bad_url() {
         // `00000000000000` exists on disk, so the lookup passes and it connects.
-        let dir = std::path::Path::new("../examples/todo-app/migrations");
+        let dir = std::path::Path::new("../../examples/todo-app/migrations");
         let result = rebaseline_checksum_from_dir_locked(
             "postgres://invalid:invalid@0.0.0.0:1/invalid_db",
             dir,
@@ -6974,7 +6974,7 @@ mod tests {
     #[test]
     fn rebaseline_checksum_from_dir_locked_errors_before_connecting_on_unknown_version() {
         // The up.sql lookup runs before the connection.
-        let dir = std::path::Path::new("../examples/todo-app/migrations");
+        let dir = std::path::Path::new("../../examples/todo-app/migrations");
         let result = rebaseline_checksum_from_dir_locked(
             "postgres://invalid:invalid@0.0.0.0:1/invalid_db",
             dir,
@@ -7204,7 +7204,7 @@ mod tests {
     #[test]
     fn run_pending_connection_error() {
         const MIGRATIONS: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         let url = "postgres://invalid_user:invalid_password@0.0.0.0:1/invalid_db";
         let result = run_pending(url, MIGRATIONS);
 
@@ -7252,7 +7252,7 @@ mod tests {
     #[test]
     fn pending_migrations_fails_with_connection_error_on_bad_url() {
         const MIGRATIONS: EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         let url = "postgres://invalid_user:invalid_password@0.0.0.0:1/invalid_db";
         let result = pending_migrations(url, MIGRATIONS);
         assert!(matches!(result.unwrap_err(), MigrationError::Connection(_)));

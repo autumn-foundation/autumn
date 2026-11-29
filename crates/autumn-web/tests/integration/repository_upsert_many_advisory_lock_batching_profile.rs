@@ -18,7 +18,7 @@
 //! takes a Postgres advisory transaction lock (`pg_advisory_xact_lock`) on
 //! each id in the batch *before* doing any read or write, so a concurrent
 //! `upsert_many` for an overlapping id set can't race the pre-read snapshot
-//! `#[version_history]` bookkeeping relies on (`autumn-macros/src/repository.rs`,
+//! `#[version_history]` bookkeeping relies on (`crates/autumn-macros/src/repository.rs`,
 //! the `vh_upsert_lock_keys` block feeding the `upsert_many_body` quote).
 //! Before this change that was a `for` loop issuing one
 //! `SELECT pg_advisory_xact_lock($1)` round trip per unique id, sequentially
@@ -72,7 +72,7 @@ pub struct LedgerUpsertLockRecord {
 }
 
 // No `hooks = ...`: the generated `upsert_many` trait method is gated
-// `config.hooks_type.is_none()` (autumn-macros/src/repository.rs,
+// `config.hooks_type.is_none()` (crates/autumn-macros/src/repository.rs,
 // `upsert_many_trait_method`/`upsert_many_impl_method`) — a hooks-enabled
 // repository doesn't expose `upsert_many` at all, so this harness (which
 // exists specifically to drive `upsert_many`) must stay hooks-free.

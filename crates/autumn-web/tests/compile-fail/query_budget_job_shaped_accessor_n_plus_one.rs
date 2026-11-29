@@ -2,7 +2,7 @@
 //! 2026-09-06): the same accessor-reached N+1 as
 //! `query_budget_accessor_handle_n_plus_one.rs`, but on a function matching
 //! `#[job]`'s own enforced signature shape — `async fn(AppState, Args)`
-//! (`autumn-macros/src/job.rs` rejects anything else) — to confirm the
+//! (`crates/autumn-macros/src/job.rs` rejects anything else) — to confirm the
 //! result holds for the exact arity/parameter-naming a real job handler is
 //! constrained to, not just an arbitrary two-argument function.
 //!

@@ -191,7 +191,7 @@ const fn default_webrtc_local_udp() -> u16 {
 // What an unset `*_base` resolves to, so `mediamtx_ports_match_bases` can grade it. Mirrored
 // rather than imported because this module does not depend on the plugin.
 //
-// KEEP IN SYNC with `MediaMtxConfig` in `autumn-media-plugin/src/config.rs`.
+// KEEP IN SYNC with `MediaMtxConfig` in `crates/autumn-media-plugin/src/config.rs`.
 // `ports_match_bases_passes_for_default_config` pins them against the port constants above.
 
 /// Plugin default for `[media.mediamtx] api_base`.

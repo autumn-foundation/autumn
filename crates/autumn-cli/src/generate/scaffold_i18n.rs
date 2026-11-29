@@ -438,7 +438,7 @@ fn reconcile_block(
             continue;
         }
         // Comments are tested before the `=` split and do not end a value, mirroring
-        // `parse_ftl` (`autumn/src/i18n.rs`):
+        // `parse_ftl` (`crates/autumn-web/src/i18n.rs`):
         //   * a comment carrying `=` (`# use post.x = y here`) would otherwise be read as a
         //     key line and deleted;
         //   * `parse_ftl` skips a comment without flushing the current key, so an indented
@@ -1020,7 +1020,7 @@ fn configured_i18n_by_scan(autumn_toml: &str) -> (Option<String>, Option<String>
 ///
 /// `t!` does not read `autumn.toml`. It resolves its validation bundle from
 /// `AUTUMN_I18N_FILE`, else `$CARGO_MANIFEST_DIR/i18n/$AUTUMN_I18N_DEFAULT_LOCALE.ftl`
-/// with the locale defaulting to `en` (`autumn-macros/src/i18n.rs`), and
+/// with the locale defaulting to `en` (`crates/autumn-macros/src/i18n.rs`), and
 /// degrades to a runtime lookup when neither exists. A generator that assumes
 /// `i18n/en.ftl` keeps the wrong file in step: with the locale set to `fr` the
 /// validator reads `i18n/fr.ftl`, which then lacks every key just generated,
@@ -1161,7 +1161,7 @@ fn cargo_config_env(config: &str, base: &Path) -> BTreeMap<String, (String, bool
 /// The bundle `t!` will validate against, or `None` when the macro would find
 /// none and fall back to a runtime lookup.
 ///
-/// Mirrors `locate_default_bundle` in `autumn-macros/src/i18n.rs`, including
+/// Mirrors `locate_default_bundle` in `crates/autumn-macros/src/i18n.rs`, including
 /// its requirement that the file EXIST: an absent bundle means there is no
 /// compile-time check to keep in step, and writing one would invent a locale
 /// the project deliberately does not have.
@@ -1208,7 +1208,7 @@ pub(super) fn locale_bundles(project_root: &Path, dir: &str) -> Vec<PathBuf> {
 /// Ship the `i18n/` sidecar into a generated `Dockerfile`, in both stages.
 ///
 /// `.i18n_auto()` reads `i18n/<default>.ftl` from the working directory at
-/// startup and **panics** when it is missing (`autumn/src/app.rs`'s
+/// startup and **panics** when it is missing (`crates/autumn-web/src/app.rs`'s
 /// `resolve_i18n_bundle`). `autumn new --with-i18n` handles this by resolving
 /// the Dockerfile's i18n anchors; a plain `autumn new` strips them, so a project
 /// that adopts `--i18n` later builds an image with no bundle in it and
@@ -1390,7 +1390,7 @@ pub(super) fn stale_dockerfile_i18n_dir(dockerfile: &str, dir: &str) -> Option<S
 ///
 /// These are a separate layer, not a spelling variant: the runtime merges
 /// `autumn-{profile}.toml` LAST, after both `autumn.toml` and its inline
-/// `[profile.…]` sections (`autumn/src/config.rs`). A project keeping its
+/// `[profile.…]` sections (`crates/autumn-web/src/config.rs`). A project keeping its
 /// production config in one of these gets no `[profile.prod.i18n]` for
 /// [`profile_i18n_overrides`] to find, so scanning only the base file reports
 /// nothing at all — and the deploy that matters is exactly the one pointed
@@ -2835,7 +2835,7 @@ mod tests {
 
     /// A key defined ABOVE the generated block must not be redefined inside it.
     ///
-    /// `parse_ftl` (`autumn/src/i18n.rs`) inserts each entry into a map in file
+    /// `parse_ftl` (`crates/autumn-web/src/i18n.rs`) inserts each entry into a map in file
     /// order, so the last definition wins outright — a second, generated
     /// definition below a hand-authored one does not merely duplicate it, it
     /// silently replaces the translation with English. Reconciliation reads

@@ -620,7 +620,7 @@ fn destroy_tauri_mobile_requires_force_after_editing_the_shell() {
 
 #[test]
 fn docs_page_covers_sandboxing_pool_and_app_store() {
-    let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/guide");
+    let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide");
     let page = read(&docs_dir.join("tauri-mobile-in-process.md"));
 
     // AC1: mobile sandboxing restrictions — no process spawning / sidecars.

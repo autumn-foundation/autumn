@@ -176,7 +176,7 @@ jobs:
     # real pairing a local-development user actually gets: a source-built
     # CLI (today's trunk-dev) scaffolding a project that stays pinned to
     # whatever autumn-web is *published* (`autumn new` writes the CLI's own
-    # `CARGO_PKG_VERSION` as the pin — see `autumn-cli/src/new.rs`) — and
+    # `CARGO_PKG_VERSION` as the pin — see `crates/autumn-cli/src/new.rs`) — and
     # that version string is frozen at the last release tag until a
     # maintainer explicitly cuts the next one (CLAUDE.md, "Never bump the
     # workspace version"). Any commit that changes a public autumn-web API
@@ -211,7 +211,7 @@ jobs:
     # one `autumn doctor`'s own docs already describe: point the generated
     # `Cargo.toml` at the checkout with a `[patch.crates-io]` override (see
     # `generated_project_compiles_against_published_autumn_web`'s doc comment
-    # in autumn-cli/tests/e2e.rs for the mechanism). A maintainer only needs
+    # in crates/autumn-cli/tests/e2e.rs for the mechanism). A maintainer only needs
     # to act on the build step at release-cut time (docs/release-checklist.md),
     # not on every red run in between.
     #

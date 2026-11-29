@@ -1,6 +1,6 @@
 //! The migration `lock_timeout` Docker tests must stay named in CI (#3057).
 //!
-//! They are `--lib` tests in `autumn/src/migrate.rs`, so the consolidated
+//! They are `--lib` tests in `crates/autumn-web/src/migrate.rs`, so the consolidated
 //! `integration_tests` sweep does not reach them. ci.yml names each one by
 //! full path. A renamed test would compile, pass locally, and never run in CI.
 
@@ -22,6 +22,7 @@ const CI_FILTERS: [&str; 9] = [
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
         .to_path_buf()
 }
@@ -29,7 +30,7 @@ fn workspace_root() -> PathBuf {
 #[test]
 fn migration_lock_timeout_tests_are_named_in_ci() {
     let root = workspace_root();
-    let source = std::fs::read_to_string(root.join("autumn/src/migrate.rs"))
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/migrate.rs"))
         .expect("read migrate.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))

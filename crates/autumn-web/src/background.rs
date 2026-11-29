@@ -1315,7 +1315,8 @@ base = "web"
         // `/` on every OS, so a graph committed on Linux matches Windows.
         assert!(!task.location().contains('\\'), "{}", task.location());
         assert!(
-            task.location().starts_with("autumn/src/background.rs:"),
+            task.location()
+                .starts_with("crates/autumn-web/src/background.rs:"),
             "{}",
             task.location()
         );

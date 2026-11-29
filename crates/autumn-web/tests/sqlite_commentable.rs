@@ -3,7 +3,7 @@
 //!
 //! `docs/guide/commentable.md` states plainly: "Both backends are
 //! supported." But the feature's only live-database suite,
-//! `autumn/tests/integration/commentable.rs`, is written directly against
+//! `crates/autumn-web/tests/integration/commentable.rs`, is written directly against
 //! `AsyncPgConnection` + `testcontainers_modules::postgres::Postgres` — every
 //! `#[ignore]`d test in it needs Docker and none of it runs under the
 //! `sqlite` feature flip. `.github/workflows/ci.yml`'s `sqlite-runtime` job
@@ -84,7 +84,7 @@ pub struct SqcUser {
 // `soft_delete = false` shape: a SECOND, dedicated comments table with no
 // `deleted_at` and a cascading self-FK — same fixture shape as the
 // Postgres-only `CmtHard`/`cmt_hard_comments` pair in
-// `autumn/tests/integration/commentable.rs`.
+// `crates/autumn-web/tests/integration/commentable.rs`.
 #[autumn_web::model(table = "sqc_hards")]
 #[commentable(by = SqcUser, table = sqc_hard_comments, soft_delete = false)]
 pub struct SqcHard {

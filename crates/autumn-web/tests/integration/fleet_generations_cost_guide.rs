@@ -6,7 +6,7 @@
 
 use super::guide_text::{assert_says, section};
 
-const GUIDE: &str = include_str!("../../../docs/guide/sqlite-fleet.md");
+const GUIDE: &str = include_str!("../../../../docs/guide/sqlite-fleet.md");
 const ENGINE: &str = include_str!("../../src/db/fleet_engine.rs");
 
 /// The formula, as each doc writes it.

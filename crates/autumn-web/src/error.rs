@@ -2426,7 +2426,7 @@ mod tests {
         // ── SQLite fallback (issue #2698) ────────────────────────────────────
         //
         // Diesel boxes a SQLite error as a bare `String` whose `constraint_name()` is always
-        // `None`; these fakes do the same. `autumn/tests/sqlite_unique_violation_field.rs` covers
+        // `None`; these fakes do the same. `crates/autumn-web/tests/sqlite_unique_violation_field.rs` covers
         // a real SQLite engine, since that box cannot be built outside diesel's sqlite backend.
 
         #[derive(Debug)]

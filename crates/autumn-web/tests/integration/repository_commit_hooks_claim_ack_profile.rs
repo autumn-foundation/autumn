@@ -1,5 +1,5 @@
 //! Ledger findings harness for the durable repository-commit-hook drain loop
-//! (`drain_ready_repository_commit_hooks` in `autumn/src/repository_commit_hooks.rs`),
+//! (`drain_ready_repository_commit_hooks` in `crates/autumn-web/src/repository_commit_hooks.rs`),
 //! the dispatcher every `#[repository(hooks = ..., broadcasts = true)]`
 //! mutation feeds through `autumn_repository_commit_hooks`.
 //!
@@ -187,7 +187,7 @@ fn reset_stats(conn: &mut PgConnection) {
 /// precount_calls)` — the claim/ack statement shapes the real drain loop
 /// issues, isolated from the test-harness export's own up-front `COUNT(*)`
 /// (which the production background worker never issues — see
-/// `drain_ready_repository_commit_hooks` in `autumn/src/test.rs`).
+/// `drain_ready_repository_commit_hooks` in `crates/autumn-web/src/test.rs`).
 fn print_profile(conn: &mut PgConnection, label: &str) -> (i64, i64, i64, i64, i64) {
     use diesel::RunQueryDsl;
     println!("\n=== pg_stat_statements: {label} ===");
@@ -336,7 +336,7 @@ async fn repository_commit_hooks_claim_ack_profile() {
     // MAX_ROWS_PER_DRAIN -- exactly how the background worker's kick loop
     // calls `drain_ready_repository_commit_hooks` (see
     // `subscribe_repository_commit_hook_worker` in
-    // `autumn/src/repository_commit_hooks.rs`), just invoked directly instead
+    // `crates/autumn-web/src/repository_commit_hooks.rs`), just invoked directly instead
     // of via the timing-based `Notify` signal.
     reset_stats(&mut conn);
     let mut total_processed = 0usize;

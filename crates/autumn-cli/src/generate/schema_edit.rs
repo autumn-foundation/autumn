@@ -9819,7 +9819,7 @@ pub struct Comment {
 
     #[test]
     fn dev_dependency_test_support_mirrors_aliased_path_source() {
-        // A renamed dep `autumn_web = { package = "autumn-web", path = "../autumn" }` is detected.
+        // A renamed dep `autumn_web = { package = "autumn-web", path = "../autumn-web" }` is detected.
         // Cargo unifies sources by package name, so the dev-dependency mirrors the path under the
         // unaliased `autumn-web` key (#1023).
         let cargo = "[package]\nname=\"x\"\n\n[dependencies]\nautumn_web = { package = \"autumn-web\", path = \"../autumn\" }\n";

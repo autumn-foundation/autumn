@@ -7,7 +7,7 @@ version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage = "https://github.com/autumn-foundation/autumn"
-readme = "../README.md"
+readme = "../../README.md"
 keywords = ["web", "composable", "axum", "htmx", "fullstack"]
 categories = ["web-programming", "web-programming::http-server"]
 

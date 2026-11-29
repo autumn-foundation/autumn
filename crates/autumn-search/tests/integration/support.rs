@@ -83,7 +83,7 @@ diesel::table! {
 /// repository that does *not* opt into `soft_delete`.
 ///
 /// The framework supports this shape and its finders still return those rows
-/// (`autumn/tests/integration/preload_scoping.rs`'s `AuditItem`). A source
+/// (`crates/autumn-web/tests/integration/preload_scoping.rs`'s `AuditItem`). A source
 /// that read the column as a tombstone would hide them from reindex and drop
 /// them from a purging backfill, so the index would disagree with the app.
 #[autumn_web::model(table = "search_audit_articles")]

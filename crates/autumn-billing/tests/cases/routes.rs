@@ -816,7 +816,7 @@ fn documented_billing_endpoints(text: &str) -> Vec<autumn_web::webhook::WebhookE
 #[test]
 fn every_documented_endpoint_snippet_declares_a_sufficient_body_limit() {
     for (what, path) in [
-        ("the billing guide", "/../docs/guide/billing.md"),
+        ("the billing guide", "/../../docs/guide/billing.md"),
         ("the crate README", "/README.md"),
         ("the crate rustdoc quick start", "/src/lib.rs"),
     ] {

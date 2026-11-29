@@ -24,7 +24,7 @@ mod pg_fixture;
 /// The real migration, included so this fixture cannot drift from the schema
 /// the admin model reads and writes.
 const CREATE_TABLES_SQL: &str =
-    include_str!("../../autumn/migrations/20260530300000_create_experiments/up.sql");
+    include_str!("../../autumn-web/migrations/20260530300000_create_experiments/up.sql");
 
 /// Start Postgres, create the schema, and return the fixture.
 async fn setup() -> pg_fixture::PgFixture {

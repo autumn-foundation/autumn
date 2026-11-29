@@ -386,8 +386,9 @@ fn patch_autumn_web_path(project: &Path) {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
-    let autumn_web = workspace_root.join("autumn");
+    let autumn_web = workspace_root.join("crates/autumn-web");
     let _ = write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\n",

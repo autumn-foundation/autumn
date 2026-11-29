@@ -8,7 +8,7 @@
 //
 // Two layers:
 //
-//   Capsule        — the reference host (`autumn-edge/src/host.rs`) in
+//   Capsule        — the reference host (`crates/autumn-edge/src/host.rs`) in
 //                    JavaScript: the same WASI preview-1 shim, the same NDJSON
 //                    dialogue (wire protocol v1), the same budgets, the same
 //                    fixed clock and fixed-seed entropy. The edge-greeting

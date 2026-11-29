@@ -241,7 +241,7 @@ fn i18n_scaffold_translates_reorder_buttons_and_flash() {
 #[test]
 fn sharded_scaffold_rejects_position() {
     // `position(...)` explicitly rejects `sharded` at macro-expansion time
-    // (see autumn-macros/src/repository.rs): a move only reaches the
+    // (see crates/autumn-macros/src/repository.rs): a move only reaches the
     // pool/shard it happens to be given. An earlier version of this
     // generator omitted `position(...)` from the sharded repository
     // attribute and proceeded with just a warning, still emitting the
@@ -286,8 +286,9 @@ fn patch_autumn_web_path(project: &Path) {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
-    let autumn_web = workspace_root.join("autumn");
+    let autumn_web = workspace_root.join("crates/autumn-web");
     let _ = write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\n",

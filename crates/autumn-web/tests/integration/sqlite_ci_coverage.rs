@@ -3,7 +3,7 @@
 //! ci.yml's "Run the sqlite integration suite" step is an explicit `--test`
 //! allowlist, not a sweep — the `sqlite` feature is a backend flip that cannot
 //! be enabled alongside the Postgres lane, so there is no bare `--ignored` run
-//! to catch a target nobody listed. A new `autumn/tests/sqlite_*.rs` target left
+//! to catch a target nobody listed. A new `crates/autumn-web/tests/sqlite_*.rs` target left
 //! out of that list compiles locally, passes locally, and never runs in CI.
 //!
 //! This test closes that gap by comparing the manifest against the workflow.
@@ -13,13 +13,14 @@ use std::path::{Path, PathBuf};
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
         .to_path_buf()
 }
 
-/// `[[test]] name = "sqlite…"` entries declared in `autumn/Cargo.toml`.
+/// `[[test]] name = "sqlite…"` entries declared in `crates/autumn-web/Cargo.toml`.
 fn declared_sqlite_test_targets(manifest: &str) -> Vec<String> {
-    let value: toml::Value = toml::from_str(manifest).expect("autumn/Cargo.toml parses");
+    let value: toml::Value = toml::from_str(manifest).expect("crates/autumn-web/Cargo.toml parses");
     value
         .get("test")
         .and_then(toml::Value::as_array)
@@ -37,8 +38,8 @@ fn declared_sqlite_test_targets(manifest: &str) -> Vec<String> {
 #[test]
 fn every_sqlite_test_target_is_named_in_ci() {
     let root = workspace_root();
-    let manifest =
-        std::fs::read_to_string(root.join("autumn/Cargo.toml")).expect("read autumn/Cargo.toml");
+    let manifest = std::fs::read_to_string(root.join("crates/autumn-web/Cargo.toml"))
+        .expect("read crates/autumn-web/Cargo.toml");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .expect("read .github/workflows/ci.yml");
 

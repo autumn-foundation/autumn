@@ -787,9 +787,9 @@ pub mod pg {
     ///
     /// Clone class (jscpd, `--min-tokens 50 --format rust`): this
     /// `Shared`/snapshot-and-poll shape also serves `PgExperimentStore`
-    /// (`autumn/src/experiments.rs`, ported in #3262/#3273) and, in a
+    /// (`crates/autumn-web/src/experiments.rs`, ported in #3262/#3273) and, in a
     /// deliberately unported form, `PgConfigStore`
-    /// (`autumn/src/runtime_config.rs` — see its own doc for why). `retry_delay`,
+    /// (`crates/autumn-web/src/runtime_config.rs` — see its own doc for why). `retry_delay`,
     /// `with_connect_timeout` and `STATEMENT_TIMEOUT_MS` really are shared
     /// code, not copies: `experiments::pg` imports them from here instead of
     /// redefining them. The rest stays duplicated per store because each
@@ -2957,7 +2957,7 @@ mod tests {
 
     #[test]
     fn feature_flag_guide_describes_polling_not_listen() {
-        let guide = include_str!("../../docs/guide/feature-flags.md");
+        let guide = include_str!("../../../docs/guide/feature-flags.md");
         assert!(
             !guide.contains("All replicas listening on that channel"),
             "Autumn does not LISTEN; replicas poll"

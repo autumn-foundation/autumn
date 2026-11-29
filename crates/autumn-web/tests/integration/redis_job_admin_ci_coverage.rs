@@ -1,6 +1,6 @@
 //! Every ignored Redis job-admin test must stay named in CI (issue #1186).
 //!
-//! `autumn/src/job.rs`'s job-admin Docker tests are `--lib` unit tests: they
+//! `crates/autumn-web/src/job.rs`'s job-admin Docker tests are `--lib` unit tests: they
 //! drive crate-private types, so the consolidated `integration_tests` sweep
 //! cannot reach them. ci.yml's Docker step names them by two prefix filters
 //! instead. A test renamed off those prefixes would compile, pass locally, and
@@ -15,6 +15,7 @@ const CI_FILTERS: [&str; 2] = ["job::tests::redis_admin_", "job::tests::redis_jo
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
         .to_path_buf()
 }
@@ -52,7 +53,8 @@ fn ignored_redis_job_admin_tests(source: &str) -> Vec<String> {
 #[test]
 fn ignored_redis_job_admin_tests_are_named_in_ci() {
     let root = workspace_root();
-    let source = std::fs::read_to_string(root.join("autumn/src/job.rs")).expect("read job.rs");
+    let source =
+        std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs")).expect("read job.rs");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
 
     for filter in CI_FILTERS {
@@ -90,7 +92,7 @@ fn ignored_redis_dead_letter_limit_tests_are_named_in_ci() {
     const FILTER: &str = "job::tests::redis_dead_letter_limit_";
     let root = workspace_root();
     // A Windows checkout can have CRLF line ends.
-    let source = std::fs::read_to_string(root.join("autumn/src/job.rs"))
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs"))
         .expect("read job.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
@@ -113,7 +115,7 @@ fn ignored_redis_claim_renewal_tests_are_named_in_ci() {
     const FILTER: &str = "job::tests::redis_claim_renewal_";
     let root = workspace_root();
     // A Windows checkout can have CRLF line ends.
-    let source = std::fs::read_to_string(root.join("autumn/src/job.rs"))
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs"))
         .expect("read job.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");

@@ -11,7 +11,7 @@
 //!
 //! Isolated `[[test]]` binary because it needs the `sim-testing` feature
 //! (`proptest` as a library dependency, not just a dev-dependency — see
-//! `autumn/Cargo.toml`), which the default-feature consolidated
+//! `crates/autumn-web/Cargo.toml`), which the default-feature consolidated
 //! `integration_tests` binary does not enable. The file is
 //! `#![cfg(feature = "sim-testing")]`, so a default `cargo test` compiles it to
 //! an empty (passing) binary. Run it with:

@@ -12,7 +12,7 @@
 //! 2. Tier 2 commands fail fast on Windows through
 //!    [`tier_two_windows_error`], naming the policy and the doc.
 //! 3. `docs/guide/platform-support.md` is bound to this table by a parity test
-//!    (`autumn-cli/tests/integration/platform_support_policy.rs`), so the
+//!    (`crates/autumn-cli/tests/integration/platform_support_policy.rs`), so the
 //!    published policy cannot drift from the shipped behaviour.
 //!
 //! Adding a command to the CLI does not require adding it here. Adding a

@@ -102,7 +102,7 @@ fn the_release_1_proto_export_matches_its_golden_tree() {
 #[test]
 fn the_golden_proto_tree_matches_the_example_export() {
     let example =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/mesh-storefront/contracts");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mesh-storefront/contracts");
     let mut committed = read_tree(&example.join("proto"));
     committed.insert(
         "proto.lock".to_owned(),
@@ -245,7 +245,7 @@ fn the_default_lock_is_beside_the_output_directory() {
 #[test]
 fn the_wire_contracts_workflow_runs_both_buf_tests_by_full_name() {
     let workflow = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/wire-contracts.yml"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/wire-contracts.yml"),
     )
     .expect("workflow");
     for name in [

@@ -152,7 +152,7 @@ pub fn percent_escapes(text: &str) -> impl Iterator<Item = (u8, bool)> + '_ {
 /// not resolve dot-segments itself.
 ///
 /// This predicate is duplicated once more, deliberately, in
-/// `autumn-cli/src/routes_audit.rs::path_is_exempt` — that copy runs at build
+/// `crates/autumn-cli/src/routes_audit.rs::path_is_exempt` — that copy runs at build
 /// time over a static route manifest with no live request to normalize, in a
 /// crate this module isn't exported to (`security::path` is `pub(crate)`).
 /// Keep both in sync by hand; `routes_audit.rs`'s doc comment names this

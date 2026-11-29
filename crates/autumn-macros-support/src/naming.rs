@@ -25,7 +25,7 @@ pub fn infer_table_name(ident: &syn::Ident) -> String {
 /// (`+es`), consonant+`y` (`y` → `ies`), otherwise `+s`.
 ///
 /// This is a FAITHFUL copy of `autumn_web::format::pluralize_word`, which is
-/// the canonical implementation (see `autumn/src/format.rs::pluralize_word`).
+/// the canonical implementation (see `crates/autumn-web/src/format.rs::pluralize_word`).
 /// It MUST stay in sync with that function: the CLI scaffold's `src/schema.rs`
 /// pluralises table names through `autumn_web::format::pluralize_word` (via
 /// `naming::pluralize`), and the `#[model]`/`#[repository]` derives here must
@@ -117,7 +117,7 @@ mod tests {
     // Irregular-plural inference (#1753): the derived table name MUST match the
     // CLI scaffold's `src/schema.rs`, which pluralises through
     // `autumn_web::format::pluralize_word`. These mirror the assertions in
-    // `autumn/src/format.rs` and `autumn-cli/src/generate/naming.rs` so all
+    // `crates/autumn-web/src/format.rs` and `crates/autumn-cli/src/generate/naming.rs` so all
     // three implementations agree.
     #[test]
     fn infer_table_name_irregular_plurals() {

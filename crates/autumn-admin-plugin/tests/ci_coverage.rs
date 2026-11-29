@@ -8,7 +8,7 @@
 //! until this test, so a new binary could run nowhere and stay green.
 //!
 //! This test reads both sides and fails when they disagree. It is the same
-//! guard `autumn/tests/integration/redis_job_admin_ci_coverage.rs` gives the
+//! guard `crates/autumn-web/tests/integration/redis_job_admin_ci_coverage.rs` gives the
 //! job-admin Redis tests.
 
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ fn tests_dir() -> PathBuf {
 /// Return the CI workflow text.
 fn workflow() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
+        .join("../..")
         .join(".github/workflows/ci.yml");
     std::fs::read_to_string(&path).expect("read .github/workflows/ci.yml")
 }

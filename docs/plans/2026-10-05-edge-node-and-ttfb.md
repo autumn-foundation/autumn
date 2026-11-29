@@ -78,6 +78,6 @@ ADR-0011 follow-on work. Item 7: the node writes the lane to its log line.
 
 ## TDD order
 
-1. Red: `autumn-edge/tests/node.rs` (WAT guests, no wasm target).
+1. Red: `crates/autumn-edge/tests/node.rs` (WAT guests, no wasm target).
 2. Green: `node` module, then CLI, then Tier E.
 3. Refactor: docs, ADR amendment, changelog fragment, plugin reference.

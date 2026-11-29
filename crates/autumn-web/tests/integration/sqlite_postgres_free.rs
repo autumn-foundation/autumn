@@ -34,6 +34,7 @@ const BASE_HACK_EXCLUDED: &[&str] = &[
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
         .to_path_buf()
 }
@@ -62,7 +63,7 @@ fn strings(value: Option<&toml::Value>) -> Vec<String> {
 }
 
 fn autumn_features() -> toml::Table {
-    manifest("autumn/Cargo.toml")["features"]
+    manifest("crates/autumn-web/Cargo.toml")["features"]
         .as_table()
         .expect("[features]")
         .clone()
@@ -163,7 +164,7 @@ fn shared_diesel_entries_do_not_enable_postgres() {
     let shared = workspace["workspace"]["dependencies"]
         .as_table()
         .expect("[workspace.dependencies]");
-    let autumn = manifest("autumn/Cargo.toml");
+    let autumn = manifest("crates/autumn-web/Cargo.toml");
     let own = autumn["dependencies"].as_table().expect("[dependencies]");
     for name in DIESEL_CRATES {
         for (place, table) in [("workspace", shared), ("autumn", own)] {
@@ -273,7 +274,7 @@ fn each_feature_sweep_skips_exactly_the_features_with_no_backend() {
 
 #[test]
 fn db_without_a_backend_stops_at_compile_error() {
-    let lib = read("autumn/src/lib.rs");
+    let lib = read("crates/autumn-web/src/lib.rs");
     let gate = r#"#[cfg(all(feature = "db", not(any(feature = "postgres", feature = "sqlite"))))]"#;
     let at = lib.find(gate).expect("lib.rs must gate the backend check");
     assert!(

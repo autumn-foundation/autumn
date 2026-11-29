@@ -6,7 +6,7 @@
 //! 1. **the database** — the `SQLite` file on disk, read as raw bytes;
 //! 2. **the `db backup` artifact** — produced with `VACUUM INTO`, the statement
 //!    `autumn db backup` runs for a `SQLite` target
-//!    (`autumn-cli/src/db/sqlite_snapshot.rs`). `autumn-cli`'s own
+//!    (`crates/autumn-cli/src/db/sqlite_snapshot.rs`). `autumn-cli`'s own
 //!    `a_backup_artifact_holds_no_confidential_plaintext` runs the command;
 //! 3. **the full access and error log** — every `tracing` event, at every target
 //!    and level, captured while the requests run;

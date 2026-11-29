@@ -5,7 +5,7 @@
 #
 # For each revision: load the fixture, add the edge-case rows, run one full
 # pass of every sweepable table with that revision's statements (extract_sql.py
-# on `git show <rev>:autumn/src/data_retention.rs`) at one fixed cutoff, and
+# on `git show <rev>:crates/autumn-web/src/data_retention.rs`) at one fixed cutoff, and
 # hash the surviving rows sorted by primary key. The two revisions must leave
 # byte-identical tables. Edge cases, all at the cutoff instant itself or on a
 # NULL: rows exactly at the cutoff (kept: the predicate is `<`), one microsecond
@@ -52,7 +52,7 @@ SQL
 }
 
 for rev in "$before" "$after"; do
-  git -C "$root" show "$rev:autumn/src/data_retention.rs" > "$tmp/src.rs"
+  git -C "$root" show "$rev:crates/autumn-web/src/data_retention.rs" > "$tmp/src.rs"
   eval "$(python3 "$here/extract_sql.py" "$tmp/src.rs")"
   psql -q -X -v ON_ERROR_STOP=1 -v n="$n" -f "$tmp/fixture.sql" >/dev/null
   edge_cases

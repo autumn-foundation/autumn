@@ -38,7 +38,7 @@
 //! any.
 //!
 //! That is why the adversarial corpus in
-//! `autumn/tests/integration/plugin_sandbox_capabilities.rs` is mostly about
+//! `crates/autumn-web/tests/integration/plugin_sandbox_capabilities.rs` is mostly about
 //! *spelling*: an escape here would have to be a name that survives derivation,
 //! not a missing check.
 //!

@@ -8,7 +8,7 @@
 //!
 //! Every call goes through the actual public repository API `#[repository]`
 //! generates (`with_pool_untracked`, `save`, `find_by_id`, `page`) — the same
-//! methods a scaffolded handler calls (`autumn-cli/src/generate/scaffold.rs`),
+//! methods a scaffolded handler calls (`crates/autumn-cli/src/generate/scaffold.rs`),
 //! not internal helpers reached only by this harness.
 //!
 //! **Requires a reachable, TLS-free Postgres.** Point `DATABASE_URL` at one

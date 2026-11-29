@@ -15,7 +15,7 @@
 //!
 //! The committed `docs/reports/2026-08-18-ledger-sync-gc-horizon-batch/{baseline,after}`
 //! files are this command's stdout, captured before and after the batching
-//! change in `autumn/src/sync/server.rs`.
+//! change in `crates/autumn-web/src/sync/server.rs`.
 //!
 //! ## Fixture
 //!

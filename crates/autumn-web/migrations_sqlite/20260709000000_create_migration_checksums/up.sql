@@ -1,5 +1,5 @@
 -- Migration checksum ledger, SQLite variant. Backend-forked from the
--- Postgres migration in `autumn/migrations/`. Only difference: `recorded_at`
+-- Postgres migration in `crates/autumn-web/migrations/`. Only difference: `recorded_at`
 -- is TEXT with a `CURRENT_TIMESTAMP` default — SQLite has neither
 -- `TIMESTAMPTZ` nor `now()`.
 CREATE TABLE IF NOT EXISTS autumn_migration_checksums (

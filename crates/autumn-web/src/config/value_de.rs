@@ -992,7 +992,7 @@ mod tests {
     /// every real config file in the repository.
     #[test]
     fn matches_toml_from_str_for_every_example_config() {
-        let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../examples"));
+        let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
         let mut files = Vec::new();
         for entry in std::fs::read_dir(examples).expect("examples dir") {
             let dir = entry.expect("entry").path();

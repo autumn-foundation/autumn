@@ -854,7 +854,7 @@ pub fn levenshtein(a: &str, b: &str) -> usize {
 /// same name the loader's `apply_*_env_overrides` reads to honor the value. If
 /// a key's loader override uses a non-mechanical env-var name, env-var detection
 /// here would diverge from what the loader actually applies. The integration
-/// tests in `autumn/tests/config_deprecation.rs` lock this for every entry by
+/// tests in `crates/autumn-web/tests/config_deprecation.rs` lock this for every entry by
 /// loading config with each key set via its env var and asserting the value is
 /// honored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -873,7 +873,7 @@ pub struct DeprecatedKey {
 ///
 /// Add entries here when retiring a key; never silently delete a schema field
 /// without first registering it here. The schema-snapshot CI guard
-/// (`autumn/tests/schema_drift_guard.rs`) enforces this rule.
+/// (`crates/autumn-web/tests/schema_drift_guard.rs`) enforces this rule.
 pub static DEPRECATED_CONFIG_KEYS: &[DeprecatedKey] = &[
     DeprecatedKey {
         path: "security.rate_limit.trusted_proxies",
@@ -7074,7 +7074,7 @@ impl AutumnConfig {
 
     /// Returns a sorted set of all schema leaf key paths (e.g. `"server.port"`).
     ///
-    /// Used by the schema-snapshot CI guard (`autumn/tests/schema_drift_guard.rs`)
+    /// Used by the schema-snapshot CI guard (`crates/autumn-web/tests/schema_drift_guard.rs`)
     /// to detect when a config key disappears without a registered deprecation entry.
     /// Regenerate the snapshot with:
     /// ```text

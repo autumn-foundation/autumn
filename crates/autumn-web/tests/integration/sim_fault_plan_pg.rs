@@ -4,7 +4,7 @@
 //! **Requires Docker**; picked up automatically by CI's `--ignored` sweep over
 //! the consolidated `integration_tests` binary (see CLAUDE.md).
 //!
-//! `autumn/tests/sim_fault_plan_db.rs` is the fast, Docker-free proof of the
+//! `crates/autumn-web/tests/sim_fault_plan_db.rs` is the fast, Docker-free proof of the
 //! same machinery over the in-memory `SQLite` sim substrate. This file proves
 //! the one thing that lane structurally cannot: that the fault interceptor
 //! composes *underneath* the harness's own

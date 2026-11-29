@@ -424,7 +424,7 @@ Add WASM validation mode:
 
 ### `autumn dev`
 
-Extend current watch routing in `autumn-cli/src/dev.rs`:
+Extend current watch routing in `crates/autumn-cli/src/dev.rs`:
 
 - Rust server changes: rebuild server binary and restart
 - WASM/shared/client changes: rebuild WASM bundle and trigger browser reload
@@ -502,27 +502,27 @@ Generated action endpoints must:
 - Create: `autumn-wasm/src/boot.rs`
 - Create: `autumn-wasm/src/island.rs`
 - Create: `autumn-wasm/src/action.rs`
-- Create: `autumn/src/wasm/mod.rs`
-- Create: `autumn/src/wasm/manifest.rs`
-- Create: `autumn/src/wasm/types.rs`
+- Create: `crates/autumn-web/src/wasm/mod.rs`
+- Create: `crates/autumn-web/src/wasm/manifest.rs`
+- Create: `crates/autumn-web/src/wasm/types.rs`
 - Modify: `Cargo.toml`
-- Modify: `autumn/Cargo.toml`
-- Modify: `autumn/src/lib.rs`
-- Modify: `autumn/src/prelude.rs`
-- Modify: `autumn/src/app.rs`
-- Modify: `autumn-macros/src/lib.rs`
-- Create: `autumn-macros/src/island.rs`
-- Create: `autumn-macros/src/islands_macro.rs`
-- Create: `autumn-macros/src/server_action.rs`
-- Create: `autumn-macros/src/actions_macro.rs`
-- Modify: `autumn-cli/src/main.rs`
-- Modify: `autumn-cli/src/new.rs`
-- Modify: `autumn-cli/src/build.rs`
-- Modify: `autumn-cli/src/dev.rs`
-- Modify: `autumn-cli/src/setup.rs`
-- Create: `autumn-cli/src/templates/client.rs.tmpl`
-- Create: `autumn-cli/src/templates/lib.rs.tmpl`
-- Modify: `autumn-cli/src/templates/Cargo.toml.tmpl`
+- Modify: `crates/autumn-web/Cargo.toml`
+- Modify: `crates/autumn-web/src/lib.rs`
+- Modify: `crates/autumn-web/src/prelude.rs`
+- Modify: `crates/autumn-web/src/app.rs`
+- Modify: `crates/autumn-macros/src/lib.rs`
+- Create: `crates/autumn-macros/src/island.rs`
+- Create: `crates/autumn-macros/src/islands_macro.rs`
+- Create: `crates/autumn-macros/src/server_action.rs`
+- Create: `crates/autumn-macros/src/actions_macro.rs`
+- Modify: `crates/autumn-cli/src/main.rs`
+- Modify: `crates/autumn-cli/src/new.rs`
+- Modify: `crates/autumn-cli/src/build.rs`
+- Modify: `crates/autumn-cli/src/dev.rs`
+- Modify: `crates/autumn-cli/src/setup.rs`
+- Create: `crates/autumn-cli/src/templates/client.rs.tmpl`
+- Create: `crates/autumn-cli/src/templates/lib.rs.tmpl`
+- Modify: `crates/autumn-cli/src/templates/Cargo.toml.tmpl`
 
 ### Example App
 
@@ -536,11 +536,11 @@ Generated action endpoints must:
 ### Task 1: Add phase 0 WASM manifest and registration types
 
 **Files:**
-- Create: `autumn/src/wasm/mod.rs`
-- Create: `autumn/src/wasm/types.rs`
-- Create: `autumn/src/wasm/manifest.rs`
-- Modify: `autumn/src/lib.rs`
-- Modify: `autumn/src/prelude.rs`
+- Create: `crates/autumn-web/src/wasm/mod.rs`
+- Create: `crates/autumn-web/src/wasm/types.rs`
+- Create: `crates/autumn-web/src/wasm/manifest.rs`
+- Modify: `crates/autumn-web/src/lib.rs`
+- Modify: `crates/autumn-web/src/prelude.rs`
 
 **Steps:**
 
@@ -552,9 +552,9 @@ Generated action endpoints must:
 ### Task 2: Extend `AppBuilder` for islands and actions
 
 **Files:**
-- Modify: `autumn/src/app.rs`
-- Modify: `autumn/src/state.rs`
-- Modify: `autumn/tests/app_builder.rs`
+- Modify: `crates/autumn-web/src/app.rs`
+- Modify: `crates/autumn-web/src/state.rs`
+- Modify: `crates/autumn-web/tests/app_builder.rs`
 
 **Steps:**
 
@@ -567,10 +567,10 @@ Generated action endpoints must:
 ### Task 3: Add `#[island]` and `islands![]`
 
 **Files:**
-- Create: `autumn-macros/src/island.rs`
-- Create: `autumn-macros/src/islands_macro.rs`
-- Modify: `autumn-macros/src/lib.rs`
-- Add tests under: `autumn/tests/compile-pass/` and `autumn/tests/compile-fail/`
+- Create: `crates/autumn-macros/src/island.rs`
+- Create: `crates/autumn-macros/src/islands_macro.rs`
+- Modify: `crates/autumn-macros/src/lib.rs`
+- Add tests under: `crates/autumn-web/tests/compile-pass/` and `crates/autumn-web/tests/compile-fail/`
 
 **Steps:**
 
@@ -598,9 +598,9 @@ Generated action endpoints must:
 ### Task 5: Extend CLI build and dev flows
 
 **Files:**
-- Modify: `autumn-cli/src/build.rs`
-- Modify: `autumn-cli/src/dev.rs`
-- Modify: `autumn-cli/src/setup.rs`
+- Modify: `crates/autumn-cli/src/build.rs`
+- Modify: `crates/autumn-cli/src/dev.rs`
+- Modify: `crates/autumn-cli/src/setup.rs`
 
 **Steps:**
 
@@ -613,27 +613,27 @@ Generated action endpoints must:
 ### Task 6: Scaffold `autumn new --wasm`
 
 **Files:**
-- Modify: `autumn-cli/src/main.rs`
-- Modify: `autumn-cli/src/new.rs`
-- Create: `autumn-cli/src/templates/client.rs.tmpl`
-- Create: `autumn-cli/src/templates/lib.rs.tmpl`
-- Modify: `autumn-cli/src/templates/Cargo.toml.tmpl`
+- Modify: `crates/autumn-cli/src/main.rs`
+- Modify: `crates/autumn-cli/src/new.rs`
+- Create: `crates/autumn-cli/src/templates/client.rs.tmpl`
+- Create: `crates/autumn-cli/src/templates/lib.rs.tmpl`
+- Modify: `crates/autumn-cli/src/templates/Cargo.toml.tmpl`
 
 **Steps:**
 
 1. Add a `--wasm` flag to project scaffolding.
 2. Generate `lib.rs`, `client.rs`, and target-specific dependencies.
 3. Add a starter island example.
-4. Extend `autumn-cli/tests/e2e.rs` to validate the scaffold.
+4. Extend `crates/autumn-cli/tests/e2e.rs` to validate the scaffold.
 5. Run: `cargo test -p autumn-cli e2e`
 
 ### Task 7: Add `#[server]` and `actions![]`
 
 **Files:**
-- Create: `autumn-macros/src/server_action.rs`
-- Create: `autumn-macros/src/actions_macro.rs`
-- Modify: `autumn-macros/src/lib.rs`
-- Modify: `autumn/src/wasm/mod.rs`
+- Create: `crates/autumn-macros/src/server_action.rs`
+- Create: `crates/autumn-macros/src/actions_macro.rs`
+- Modify: `crates/autumn-macros/src/lib.rs`
+- Modify: `crates/autumn-web/src/wasm/mod.rs`
 - Modify: `autumn-wasm/src/action.rs`
 
 **Steps:**

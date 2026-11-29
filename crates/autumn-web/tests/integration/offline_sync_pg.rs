@@ -20,7 +20,7 @@
 //! pause between its two statements, and reproducing the SQL outside the
 //! backend would test a copy rather than the code. The guarantees are
 //! encoded (and documented) at the lock/isolation sites in
-//! `autumn/src/sync/server.rs`; the suite still pins the *sequential*
+//! `crates/autumn-web/src/sync/server.rs`; the suite still pins the *sequential*
 //! semantics those races would corrupt (clean version prefixes on pull,
 //! resolver engagement for base-version-0 pushes onto existing pks, and
 //! the pull/GC horizon cases of the shared conformance script).

@@ -1265,7 +1265,7 @@ pub fn emit_schema_fn_body_full(
 /// Needed for the `New*` / `Update*` companions. Those structs deliberately do
 /// NOT inherit the model's `#[serde(rename_all)]` or field-level
 /// `#[serde(rename)]` — a behaviour pinned by
-/// `autumn/tests/integration/form_for_derive.rs` — so a schema built with the
+/// `crates/autumn-web/tests/integration/form_for_derive.rs` — so a schema built with the
 /// model's rename metadata would advertise `authorName` for a body serde only
 /// accepts as `author_name`, and every generated client's POST would fail with
 /// a missing-field error (issue #802).

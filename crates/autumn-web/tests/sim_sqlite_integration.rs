@@ -32,7 +32,7 @@
 //! It does **not** validate the Postgres tick-table scheduler leasing or the
 //! durable Postgres `LISTEN`/`NOTIFY` + `SKIP LOCKED` job-queue claim/lock
 //! semantics — both are compiled out under `--features sqlite` and remain the
-//! province of the Postgres integration tests. See `autumn/src/sim/substrate.rs`.
+//! province of the Postgres integration tests. See `crates/autumn-web/src/sim/substrate.rs`.
 //!
 //! Needs no Docker: the substrate is in-memory `SQLite`.
 //!

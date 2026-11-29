@@ -835,7 +835,7 @@ pub fn render_findings(findings: &[index::Finding], source: &str, against: &str)
     }
     out.push_str(
         "\nRe-verify with `autumn plugin-check --format json`, then \
-         `autumn plugin index record`. See autumn-cli/plugin-index/README.md.",
+         `autumn plugin index record`. See crates/autumn-cli/plugin-index/README.md.",
     );
     out
 }

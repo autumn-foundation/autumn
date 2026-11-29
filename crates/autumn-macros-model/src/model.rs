@@ -226,7 +226,7 @@ fn validate_model_renamed_from(attrs: &[syn::Attribute]) -> syn::Result<()> {
 
 /// Validate one `#[renamed_from("old_name")]`: one string literal that is a
 /// plain identifier (`[a-z_][a-z0-9_]*`, at most 63 bytes). Keep in sync with
-/// `autumn-cli/src/schema/rename.rs::is_plain_identifier`.
+/// `crates/autumn-cli/src/schema/rename.rs::is_plain_identifier`.
 fn validate_renamed_from_shape(attr: &syn::Attribute) -> syn::Result<()> {
     let error = || {
         syn::Error::new_spanned(
@@ -4726,7 +4726,7 @@ fn validate_attrs(field: &Field) -> Vec<&syn::Attribute> {
 /// here -- a derive/attribute macro only sees the item it's attached to, not
 /// the rest of its enclosing module's `use` statements -- so it is not
 /// rejected at macro-expansion time; see the hazard note on
-/// `ValidateExt`'s doc comment (`autumn/src/validation.rs`) for the full
+/// `ValidateExt`'s doc comment (`crates/autumn-web/src/validation.rs`) for the full
 /// explanation and the workaround (keep the model's own module free of that
 /// import, or use `#[validate(custom(...))]` instead).
 const NON_PATCH_VALIDATORS: &[&str] = &[
@@ -4740,7 +4740,7 @@ const NON_PATCH_VALIDATORS: &[&str] = &[
     "does_not_contain",
 ];
 
-/// `validator` validators whose `Patch<T>` per-field impl (in `autumn/src/hooks.rs`)
+/// `validator` validators whose `Patch<T>` per-field impl (in `crates/autumn-web/src/hooks.rs`)
 /// delegates to `T`, but for which `validator` provides **no `impl … for
 /// Option<T>`** — so they cannot be enforced on an `Option<_>`-typed model
 /// field's `UpdateModel` `Patch<T>` field.
@@ -4793,7 +4793,7 @@ const OPTION_INCOMPATIBLE_VALIDATORS: &[&str] = &["ip"];
 /// propagate so the `UpdateModel` rejects an explicit `null` on a required
 /// field. `Patch<T>` implements `ValidateRequired` with tri-state semantics
 /// (`Unchanged` skips, `Clear`/`Set(None)` fail); see the impl in
-/// `autumn/src/hooks.rs`. `required` is only sensible on `Option`-typed fields,
+/// `crates/autumn-web/src/hooks.rs`. `required` is only sensible on `Option`-typed fields,
 /// whose patch field is `Patch<Option<T>>` and satisfies the impl's
 /// `Option<T>: ValidateRequired` bound. (`required` on a non-`Option` field
 /// never compiles even on `NewModel`, since `validator` supplies
@@ -9590,7 +9590,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             // (see `emit_form_model_impl`), and an unchecked HTML checkbox
             // submits *no* key at all — a hidden `false` sibling is not an
             // option because serde_urlencoded rejects duplicate keys (see
-            // `checkbox_input`'s doc in autumn/src/form.rs). Mark the field
+            // `checkbox_input`'s doc in crates/autumn-web/src/form.rs). Mark the field
             // `#[serde(default)]` so a missing key decodes as `false` instead
             // of failing with "missing field", mirroring the scaffold's
             // `{Model}Form` convention.
@@ -9607,7 +9607,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             // #1654 (review round 2): the write structs carry the taint wrapper too.
             // Taking personal data in is not a release — `Classified` keeps its
             // `Deserialize`, and the declarative validators see through it (see
-            // `autumn/src/classify/validate.rs`), so the form and validation paths
+            // `crates/autumn-web/src/classify/validate.rs`), so the form and validation paths
             // are unaffected. What must not happen is the plaintext moving back out:
             // these fields are `pub`, so a bare `String` here let a handler write
             // `Json(View { email: input.email })` and release the value with no
@@ -9634,7 +9634,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // - Regular mutable fields: `Patch<T>`, propagating the field's `#[validate]`
     //   attributes (#1719). The struct derives `validator::Validate` below and
     //   `Patch<T>` implements validator's per-field traits (see
-    //   `autumn/src/hooks.rs`), so a failing declarative rule (`length`, `email`,
+    //   `crates/autumn-web/src/hooks.rs`), so a failing declarative rule (`length`, `email`,
     //   `url`, `range`, `contains`, …) on a `Set` value surfaces as a 422 on
     //   PATCH/PUT, while an absent `Unchanged`/`Clear` field is skipped, mirroring
     //   create. `required` is the one non-skip rule: its `Patch<T>` impl fails
@@ -18858,7 +18858,7 @@ mod tests {
         // deserializes to `Patch::Clear`; if `required` were dropped the update
         // would silently write SQL `NULL`, violating the model's `required`
         // contract (create still rejects `None`). The tri-state
-        // `impl ValidateRequired for Patch<T>` (autumn/src/hooks.rs) enforces it:
+        // `impl ValidateRequired for Patch<T>` (crates/autumn-web/src/hooks.rs) enforces it:
         // `Unchanged` skips, `Clear`/`Set(None)` fail (422). So both `NewUser`
         // and `UpdateUser` must carry `required`.
         let output = model_macro(

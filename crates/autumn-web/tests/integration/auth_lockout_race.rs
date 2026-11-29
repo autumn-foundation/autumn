@@ -157,7 +157,7 @@ async fn stamp_lock_unconditional(conn: &mut AsyncPgConnection, id: i64) -> u64 
 /// `locked_at` at the database, at write time, instead of trusting the
 /// in-memory value read at the top of the request. Mirrors the
 /// `.filter({table}::failed_attempts.ge(threshold)).filter({table}::locked_at.is_null())`
-/// guard in the generated `stamp_lockout` helper (`autumn-cli/src/generate/auth.rs`).
+/// guard in the generated `stamp_lockout` helper (`crates/autumn-cli/src/generate/auth.rs`).
 async fn stamp_lock_guarded(conn: &mut AsyncPgConnection, id: i64, threshold: i32) -> u64 {
     diesel::sql_query(
         "UPDATE lockout_accounts SET locked_at = now() \

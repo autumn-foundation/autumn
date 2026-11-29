@@ -6,7 +6,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export PGDATABASE="${DB:-ledger_webhook_purge}"
-SQL="$(python3 - "$HERE/../../../autumn/src/webhook_outbound/sql_store.rs" <<'PY'
+SQL="$(python3 - "$HERE/../../../crates/autumn-web/src/webhook_outbound/sql_store.rs" <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()
 m = re.search(r'const DELIVERED_INDEX_SQL: &str =\s*"((?:[^"\\]|\\.)*)"', src, re.S)

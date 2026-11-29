@@ -1239,7 +1239,7 @@ diesel::allow_tables_to_appear_in_same_query!(articles, users);
     /// Each example app's `schema.rs` agrees with its models.
     #[test]
     fn example_apps_schema_rs_matches_their_models() {
-        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         let Ok(entries) = std::fs::read_dir(&examples) else {
             return;
         };

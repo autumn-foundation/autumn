@@ -3,7 +3,7 @@
 //! conventional (real-clock) integration test cannot.
 //!
 //! The local job runtime's retry backoff (`execute_local_job`,
-//! `autumn/src/job.rs`) computed a **pure exponential delay with no jitter**:
+//! `crates/autumn-web/src/job.rs`) computed a **pure exponential delay with no jitter**:
 //! `initial_backoff_ms * 2^(attempt - 1)`. That delay is a function of the job's
 //! *configuration* only — not its identity — so when several jobs in the same
 //! queue fail at the same instant (a downstream dependency blips and takes
@@ -21,7 +21,7 @@
 //! the paused runtime lets zero real time elapse between enqueuing the jobs and
 //! draining their first (failing) attempt.
 //!
-//! The fix (`job_retry_delay_ms` in `autumn/src/job.rs`, through
+//! The fix (`job_retry_delay_ms` in `crates/autumn-web/src/job.rs`, through
 //! `autumn_web::backoff`) draws a full-jitter delay from the framework's
 //! injected [`autumn_web::entropy::Entropy`] seam (`state.entropy()`). The
 //! herd spreads out with real OS entropy in production and replays bit for

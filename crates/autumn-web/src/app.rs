@@ -9824,7 +9824,7 @@ pub(crate) const DATA_CAPSULE_SUBJECT_ENV: &str = "AUTUMN_DATA_CAPSULE_SUBJECT";
 /// The capsule directory of `autumn data capsule`.
 pub(crate) const DATA_CAPSULE_PATH_ENV: &str = "AUTUMN_DATA_CAPSULE_PATH";
 #[cfg(feature = "gdpr")]
-/// Line prefix of the JSON report, matched by `autumn-cli/src/data_capsule.rs`.
+/// Line prefix of the JSON report, matched by `crates/autumn-cli/src/data_capsule.rs`.
 pub(crate) const DATA_CAPSULE_JSON_PREFIX: &str = "AUTUMN_DATA_CAPSULE_REPORT=";
 
 #[cfg(feature = "gdpr")]
@@ -10058,7 +10058,7 @@ pub(crate) const FRAMEWORK_RETENTION_DATASET_ENV: &str = "AUTUMN_DB_RETENTION_DA
 
 #[cfg(feature = "data-retention")]
 /// Line prefix framing the framework retention report on stdout, matched
-/// verbatim by `autumn-cli/src/db/retention.rs`.
+/// verbatim by `crates/autumn-cli/src/db/retention.rs`.
 pub(crate) const FRAMEWORK_RETENTION_JSON_PREFIX: &str = "AUTUMN_DB_RETENTION_REPORT=";
 
 #[cfg(feature = "data-retention")]
@@ -10091,7 +10091,7 @@ pub(crate) fn is_retention_dry_run_mode() -> bool {
 }
 
 /// Line prefix framing the retention dry-run's machine-readable JSON report
-/// on stdout, matched verbatim by `autumn-cli/src/retention.rs`.
+/// on stdout, matched verbatim by `crates/autumn-cli/src/retention.rs`.
 ///
 /// Regression (#1342 review round 14): the dry-run one-shot's stdout is not
 /// otherwise guaranteed to contain nothing but the JSON report — the default
@@ -20324,7 +20324,7 @@ mod tests {
         assert_eq!(node.kind, crate::graph::NodeKind::BackgroundTask);
         assert_eq!(node.module, "app");
         assert!(
-            node.location.starts_with("autumn/src/app.rs:"),
+            node.location.starts_with("crates/autumn-web/src/app.rs:"),
             "{}",
             node.location
         );
@@ -21517,7 +21517,7 @@ mount = ["service"]
     #[test]
     fn plugin_migrations_registers_alongside_app_migrations() {
         const APP_MIGRATIONS: crate::migrate::EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         const PLUGIN_MIGRATIONS: crate::migrate::EmbeddedMigrations =
             diesel_migrations::embed_migrations!("tests/fixtures/plugin_migrations_ok");
 
@@ -21746,7 +21746,7 @@ mount = ["service"]
         // apply time, and rejecting it here would block the plugin until someone renamed
         // a migration in a dependency they may not control.
         const APP_MIGRATIONS: crate::migrate::EmbeddedMigrations =
-            diesel_migrations::embed_migrations!("../examples/todo-app/migrations");
+            diesel_migrations::embed_migrations!("../../examples/todo-app/migrations");
         const COLLIDING_PLUGIN_MIGRATIONS: crate::migrate::EmbeddedMigrations =
             diesel_migrations::embed_migrations!("tests/fixtures/plugin_migrations_collision");
 

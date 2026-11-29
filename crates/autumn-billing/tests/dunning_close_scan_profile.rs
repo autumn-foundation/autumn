@@ -1,5 +1,5 @@
 //! Ledger findings/fix harness for `close_dunning_for`
-//! (`autumn-billing/src/reconcile.rs`), the step a `customer.subscription.deleted`
+//! (`crates/autumn-billing/src/reconcile.rs`), the step a `customer.subscription.deleted`
 //! (or any subscription-changed-to-`canceled`) webhook takes to close out any
 //! dunning schedule still open for the subscription that just ended.
 //!

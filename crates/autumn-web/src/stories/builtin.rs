@@ -7,7 +7,7 @@
 //! they are coerced to zero-arg `fn() -> Markup` pointers — no environment
 //! capture compiles.
 //!
-//! The CI coverage gate (`autumn/tests/integration/stories.rs`) enforces that
+//! The CI coverage gate (`crates/autumn-web/tests/integration/stories.rs`) enforces that
 //! every public render fn in `src/widgets/`, `src/ui/pagination.rs`,
 //! `src/flash.rs` and `src/wizard.rs`, and every `src/a11y.rs` primitive, is
 //! used by at least one story's source. When you add a widget, add (or extend)

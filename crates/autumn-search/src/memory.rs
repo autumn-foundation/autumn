@@ -368,7 +368,7 @@ fn sort_hits(hits: &mut [SearchHit]) {
 ///
 /// `keyword_search` only ever serves one page out of a match set that can be
 /// most of the corpus (an AND query over a shared vocabulary matches a large
-/// fraction of documents — see `autumn-search/benches/keyword_search.rs`,
+/// fraction of documents — see `crates/autumn-search/benches/keyword_search.rs`,
 /// where profiling found the full `sort_hits` over the whole match set
 /// costing ~13% of the bench's own instructions to serve a 20-row page).
 /// `select_nth_unstable_by` partitions in O(n) around the element that would
@@ -576,7 +576,7 @@ impl SearchBackend for MemorySearchBackend {
             // `query.limit` is always the number of hits the caller can ever
             // see (there is no pagination window here, unlike
             // `keyword_search`), so it is exactly the `k` `sort_top_k` needs
-            // — see `autumn-search/benches/vector_search.rs`, where profiling
+            // — see `crates/autumn-search/benches/vector_search.rs`, where profiling
             // found the full `sort_hits` over the whole match set costing
             // ~7.6% of the bench's own instructions to serve a 10-neighbour
             // k-NN query.

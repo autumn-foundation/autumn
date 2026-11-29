@@ -1730,7 +1730,7 @@ const PRELUDE_TYPE_NAMES: &[&str] = &["String", "Vec", "Option", "Result", "Box"
 /// `{Pascal}DraftExt`, `{Pascal}Preload`, `{Pascal}Associations`,
 /// `{Pascal}Factory` (all from `#[model]`; the preload/associations/factory
 /// scaffolding is always emitted, even for a model with no associations —
-/// see `autumn-macros/src/model.rs`), `{Pascal}Repository`/
+/// see `crates/autumn-macros/src/model.rs`), `{Pascal}Repository`/
 /// `Pg{Pascal}Repository` (from `#[repository]`, which `generate scaffold`
 /// always adds on top of the model), and `DecodedForm` (the scaffold's form
 /// struct). A silent collision would produce a duplicate-type-definition

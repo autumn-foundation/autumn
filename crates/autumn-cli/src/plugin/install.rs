@@ -2070,7 +2070,10 @@ mod tests {
     #[test]
     fn workspace_root_resolves_a_relative_dir() {
         // Tests run in the autumn-cli package; its workspace is the repo.
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .unwrap();
         assert_eq!(workspace_root(Path::new(".")), repo);
     }
 

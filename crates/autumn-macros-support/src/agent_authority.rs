@@ -3752,7 +3752,7 @@ impl Analyzer {
                     }
                     return Some(inner);
                 }
-                // `LazyDb::checkout` (autumn/src/db.rs, #2264) turns a
+                // `LazyDb::checkout` (crates/autumn-web/src/db.rs, #2264) turns a
                 // prepared-but-not-taken checkout into a live `Db`. Gating on
                 // `Handle::LazyDb` specifically, not just "the receiver is
                 // *some* tracked handle" (or even "is `Db`-shaped"), matters
@@ -4369,7 +4369,7 @@ const INERT_ASYNC_ROOT_TYPES: &[&str] = &[
 ];
 
 /// `dispatch(&state, topic, payload)` — the topic's argument index
-/// (`autumn/src/webhook_outbound.rs`, the one arity there is).
+/// (`crates/autumn-web/src/webhook_outbound.rs`, the one arity there is).
 const WEBHOOK_TOPIC_ARG: usize = 1;
 
 /// The job name's argument index. Every `autumn_web::job` enqueue API takes it

@@ -12,7 +12,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/push/store.rs"
+file = "crates/autumn-web/src/push/store.rs"
 function = "autumn_web::push::store::DbPushSubscriptionStore::save"
 
 [plan]

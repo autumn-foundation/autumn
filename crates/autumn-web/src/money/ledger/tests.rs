@@ -3,8 +3,8 @@
 //! Everything here runs without a database: `Transaction::validate` is what
 //! `post` calls before its first `INSERT`, so the zero-sum invariant is
 //! testable on its own. The store itself is proved in
-//! `autumn/tests/sqlite_money_ledger.rs` and
-//! `autumn/tests/integration/money_ledger_postgres.rs`.
+//! `crates/autumn-web/tests/sqlite_money_ledger.rs` and
+//! `crates/autumn-web/tests/integration/money_ledger_postgres.rs`.
 
 use super::*;
 use crate::money::{Eur, Money, Usd};

@@ -21,7 +21,7 @@ const CI_LOGS: [&str; 2] = ["/pg-claim.log\"", "/pg-claim-cov.log\""];
 #[test]
 fn pg_claim_tests_are_named_in_ci() {
     let root = workspace_root();
-    let source = std::fs::read_to_string(root.join("autumn/src/job.rs"))
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs"))
         .expect("read job.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))

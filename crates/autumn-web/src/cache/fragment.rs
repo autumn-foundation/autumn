@@ -55,7 +55,7 @@ use super::{Cache, get_cached, insert_cached};
 /// same `CURRENT_TENANT` task-local ambiently, with no explicit parameter
 /// required — `tenant_scoped` repository finders, `save()`, preload,
 /// retention sweeps, and (after the 2026-09-05 fix) `#[cached]` itself
-/// (`autumn-macros/src/cached.rs`). Folding it in here, unconditionally,
+/// (`crates/autumn-macros/src/cached.rs`). Folding it in here, unconditionally,
 /// keeps `cache_fragment`/`cache_fragment_in` consistent with that idiom
 /// instead of being the one primitive where it silently doesn't apply.
 ///

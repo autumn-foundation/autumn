@@ -70,6 +70,7 @@ fn repl_is_not_a_default_feature_and_its_dependencies_are_optional() {
 fn no_workspace_member_turns_the_repl_on() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let workspace = manifest(&root.join("Cargo.toml"));
     let members = strings(workspace["workspace"].get("members"));

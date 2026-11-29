@@ -25,6 +25,7 @@ const FIRST_RUN_DOCS: &[&str] = &[
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("autumn-cli should live under the workspace root")
         .to_path_buf()
 }
@@ -497,7 +498,7 @@ fn shell_release_scripts_are_lf_normalized() {
     // writes it out as a bash script, so a CRLF checkout on Windows would
     // ship a script that bash cannot run (#2314).
     assert!(
-        attributes.contains("autumn-cli/src/templates/**/*.sh.tmpl text eol=lf"),
+        attributes.contains("crates/autumn-cli/src/templates/**/*.sh.tmpl text eol=lf"),
         ".gitattributes must force LF checkout for scaffolded shell script templates"
     );
 
@@ -1407,7 +1408,7 @@ fn version_history_docs_put_sensitive_attribute_on_repository_trait() {
     let root = workspace_root();
     for rel_path in [
         "docs/guide/version-history.md",
-        "autumn/src/version_history.rs",
+        "crates/autumn-web/src/version_history.rs",
     ] {
         let path = root.join(rel_path);
         let content = std::fs::read_to_string(&path)
@@ -1441,7 +1442,7 @@ fn hygiene_doc_normalization_accepts_windows_line_endings() {
 fn version_history_migration_has_tenant_scope_column_and_index() {
     let root = workspace_root();
     let migration_path =
-        root.join("autumn/migrations/20260526000000_create_version_history/up.sql");
+        root.join("crates/autumn-web/migrations/20260526000000_create_version_history/up.sql");
     let migration = std::fs::read_to_string(&migration_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", migration_path.display()));
 
@@ -1521,7 +1522,7 @@ fn generator_conformance_ci_gate_is_configured() {
     }
 
     // The auth/TOTP generator gate must also be included so that changes to
-    // autumn-cli/src/generate/auth.rs are caught alongside scaffold changes.
+    // crates/autumn-cli/src/generate/auth.rs are caught alongside scaffold changes.
     assert!(
         workflow.contains("generated_auth_totp_cargo_checks"),
         "generator-conformance.yml must run `generated_auth_totp_cargo_checks` so \
@@ -1529,16 +1530,16 @@ fn generator_conformance_ci_gate_is_configured() {
     );
 
     // AC-4: path filters must cover the generator template surface, the
-    // entire autumn-web public API (autumn/src/**), and crate manifests so
+    // entire autumn-web public API (crates/autumn-web/src/**), and crate manifests so
     // that manifest-only dependency/feature changes also trigger the gate.
     for path_fragment in [
-        "autumn-cli/src/generate",
-        "autumn-cli/src/templates",
-        "autumn-cli/src/new.rs",
-        "autumn-cli/src/migrate.rs",
-        "autumn-cli/Cargo.toml",
-        "autumn/src/",
-        "autumn/Cargo.toml",
+        "crates/autumn-cli/src/generate",
+        "crates/autumn-cli/src/templates",
+        "crates/autumn-cli/src/new.rs",
+        "crates/autumn-cli/src/migrate.rs",
+        "crates/autumn-cli/Cargo.toml",
+        "crates/autumn-web/src/",
+        "crates/autumn-web/Cargo.toml",
         "autumn-macros",
     ] {
         assert!(
@@ -1559,11 +1560,11 @@ fn generator_conformance_ci_gate_is_configured() {
     // compile into the `cli_tests` binary at all, so it must be in the
     // trigger lists — matched in both `push.paths` and `pull_request.paths`.
     let trigger_lists = workflow
-        .matches("\"autumn-cli/tests/integration/mod.rs\"")
+        .matches("\"crates/autumn-cli/tests/integration/mod.rs\"")
         .count();
     assert!(
         trigger_lists >= 2,
-        "generator-conformance.yml must list `autumn-cli/tests/integration/mod.rs` \
+        "generator-conformance.yml must list `crates/autumn-cli/tests/integration/mod.rs` \
          in both trigger path lists — a change that removes or renames a `mod` \
          declaration would otherwise never fire this workflow (issue #2538)",
     );
@@ -1604,7 +1605,7 @@ fn cli_tests_docker_ignored_tests_are_ci_swept() {
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", ci_path.display()));
 
     // A newly-added `#[ignore = "requires Docker (testcontainers)"]` test in
-    // ANY `autumn-cli/tests/integration/*.rs` module must run in CI with no
+    // ANY `crates/autumn-cli/tests/integration/*.rs` module must run in CI with no
     // workflow edit, the same guarantee the autumn-web sweep already gives
     // (#1923). That only holds if ci.yml's cli_tests invocation is a BARE
     // `--ignored` sweep (discovers every ignored test in the binary) rather
@@ -1889,7 +1890,7 @@ fn workflow_commands_ignores_commented_invocations() {
     );
 }
 
-/// Every `sqlite`-gated `[[test]]` target in `autumn/Cargo.toml` must be named
+/// Every `sqlite`-gated `[[test]]` target in `crates/autumn-web/Cargo.toml` must be named
 /// in a CI workflow (issue #1908).
 ///
 /// These targets are `#![cfg(feature = "sqlite")]`, so the default
@@ -1909,7 +1910,7 @@ fn workflow_commands_ignores_commented_invocations() {
 #[test]
 fn sqlite_test_targets_are_ci_named() {
     let root = workspace_root();
-    let manifest_path = root.join("autumn/Cargo.toml");
+    let manifest_path = root.join("crates/autumn-web/Cargo.toml");
     let manifest = std::fs::read_to_string(&manifest_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest_path.display()));
 
@@ -1971,7 +1972,7 @@ fn sqlite_test_targets_are_ci_named() {
             .and_then(|rest| rest.strip_suffix('"'))
             && let Some(target) = name.take()
         {
-            let source = std::fs::read_to_string(root.join("autumn").join(path))
+            let source = std::fs::read_to_string(root.join("crates/autumn-web").join(path))
                 .unwrap_or_else(|err| panic!("failed to read {path}: {err}"));
             if source
                 .lines()
@@ -2018,8 +2019,8 @@ fn contributing_documents_ignored_generator_tests() {
          CI-gated, not abandoned",
     );
     assert!(
-        contributing.contains("autumn-cli/src/generate")
-            && contributing.contains("autumn-cli/src/templates"),
+        contributing.contains("crates/autumn-cli/src/generate")
+            && contributing.contains("crates/autumn-cli/src/templates"),
         "CONTRIBUTING.md must name the generator template paths that trigger the gate",
     );
 }
@@ -2027,7 +2028,7 @@ fn contributing_documents_ignored_generator_tests() {
 #[test]
 fn runtime_config_migration_sorts_after_existing_framework_versions() {
     let root = workspace_root();
-    let migrations_dir = root.join("autumn/migrations");
+    let migrations_dir = root.join("crates/autumn-web/migrations");
     let mut runtime_config_version = None;
     let mut version_history_version = None;
 
@@ -2158,9 +2159,9 @@ fn release_image_boot_gate_is_configured() {
     // AC: the gate is path-scoped to the deployment scaffold surface so it
     // protects the artifacts without taxing every unrelated PR.
     for path_fragment in [
-        "autumn-cli/src/release.rs",
-        "autumn-cli/src/new.rs",
-        "autumn-cli/src/templates",
+        "crates/autumn-cli/src/release.rs",
+        "crates/autumn-cli/src/new.rs",
+        "crates/autumn-cli/src/templates",
         "scripts/check-release-image-boot.sh",
         ".github/workflows/release-image-boot.yml",
     ] {
@@ -9091,7 +9092,7 @@ fn write_fixture_registry(tmp: &tempfile::TempDir, ids: &[&str]) {
 /// As [`write_fixture_registry`], plus `guide_only` ids that rewrite nothing —
 /// the gate must not accept those as backing an `auto`/`review` label.
 fn write_fixture_registry_with(tmp: &tempfile::TempDir, rewriting: &[&str], guide_only: &[&str]) {
-    let dir = tmp.path().join("autumn-cli/src/upgrade");
+    let dir = tmp.path().join("crates/autumn-cli/src/upgrade");
     std::fs::create_dir_all(&dir).expect("registry dir");
     let mut body = String::from("pub static APP_MIGRATIONS: &[AppMigration] = &[\n");
     for id in rewriting {
@@ -9371,7 +9372,7 @@ fn codemod_gate_reads_the_registry_this_repository_actually_ships() {
     // The real registry and the real guides have to agree with each other, and
     // the gate is the thing that keeps them agreeing.
     let root = workspace_root();
-    let registry = root.join("autumn-cli/src/upgrade/migrations.rs");
+    let registry = root.join("crates/autumn-cli/src/upgrade/migrations.rs");
     assert!(
         registry.is_file(),
         "the codemod registry is the path the gate greps: {}",
@@ -10027,8 +10028,8 @@ fn ci_lints_the_kubernetes_manifests_and_slo_files() {
         "lint --strict",
         "kubeconform",
         "build \"${app}/kustomize/base\"",
-        "autumn-cli/tests/golden/release/kubernetes-roles/deploy",
-        "autumn-cli/tests/golden/release/kubernetes-combined/deploy",
+        "crates/autumn-cli/tests/golden/release/kubernetes-roles/deploy",
+        "crates/autumn-cli/tests/golden/release/kubernetes-combined/deploy",
         "check rules",
         "test rules",
         "checksum mismatch",
@@ -10425,8 +10426,8 @@ fn s3_crates_share_uncapped_aws_pins() {
         pins.sort();
         pins
     };
-    let storage = aws_pins("autumn-storage-s3/Cargo.toml");
-    let media = aws_pins("autumn-media-plugin/Cargo.toml");
+    let storage = aws_pins("crates/autumn-storage-s3/Cargo.toml");
+    let media = aws_pins("crates/autumn-media-plugin/Cargo.toml");
     assert!(
         !storage.is_empty(),
         "autumn-storage-s3 must depend on the AWS SDK"

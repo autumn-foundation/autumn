@@ -1,7 +1,7 @@
 //! The Postgres relative-delay clock-skew regression tests must stay named in
 //! CI (issue #2111 follow-up).
 //!
-//! `autumn/src/job.rs`'s Postgres relative-delay Docker tests are `--lib`
+//! `crates/autumn-web/src/job.rs`'s Postgres relative-delay Docker tests are `--lib`
 //! unit tests: they drive crate-private types (`PgDueAt`, `pg_enqueue_job_at`,
 //! `pg_enqueue_on_conn_at`), so the consolidated `integration_tests` sweep
 //! cannot reach them. ci.yml's Docker step names them by full test path
@@ -28,6 +28,7 @@ const CI_FILTERS: [&str; 3] = [
 pub(super) fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root")
         .to_path_buf()
 }
@@ -58,7 +59,7 @@ fn pg_relative_delay_tests_are_named_in_ci() {
     // Normalize CRLF to LF: Windows checkouts (`.gitattributes`' `* text=auto`
     // with no override for these files) give `\r\n` line endings, which would
     // never match `pg_tests_module`'s hardcoded `\n`-terminated boundaries.
-    let source = std::fs::read_to_string(root.join("autumn/src/job.rs"))
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs"))
         .expect("read job.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))

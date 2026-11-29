@@ -95,7 +95,7 @@ pub fn resolve_autumn_web_name() -> String {
     match crate_name("autumn-web") {
         Ok(FoundCrate::Name(name)) => name,
         // `Itself`: this crate's own `Cargo.toml` is named `autumn-web` — its
-        // `extern crate self as autumn_web;` (in `autumn/src/lib.rs`) is what
+        // `extern crate self as autumn_web;` (in `crates/autumn-web/src/lib.rs`) is what
         // makes the unrenamed default resolve when the framework dogfoods its
         // own macros internally. `Err`: no such dependency at all (this
         // crate's own unit tests) or `CARGO_MANIFEST_DIR` unset — fall back

@@ -888,7 +888,7 @@ async fn test_tenant_scoped_versioned_upsert_many_filters_cross_tenant_silently(
     // cross-tenant drop, so it can never reintroduce the #1963 false positive — and
     // (b) the macro-level codegen test
     // `repository_macro_tenant_scoped_upsert_many_reconciles_dropped_rows_fail_closed`
-    // in `autumn-macros/src/repository.rs`, which asserts the reconciliation
+    // in `crates/autumn-macros/src/repository.rs`, which asserts the reconciliation
     // re-selects the dropped ids under tenant scope before returning a Conflict.
 }
 

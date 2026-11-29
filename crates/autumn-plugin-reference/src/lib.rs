@@ -690,7 +690,7 @@ mod tests {
     async fn the_swatch_pack_passes_widget_browser_conformance() {
         let axe = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../autumn/tests/fixtures/axe-core/axe.min.js"
+            "/../autumn-web/tests/fixtures/axe-core/axe.min.js"
         ))
         .expect("read the vendored axe-core");
         let report =

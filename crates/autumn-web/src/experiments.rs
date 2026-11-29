@@ -1971,9 +1971,9 @@ pub mod pg {
     /// interval. Replicas see a remote write on their next refresh.
     ///
     /// Clone class: shares its snapshot-and-poll shape with `PgFlagStore`
-    /// (`autumn/src/feature_flags.rs` — see its doc for the full
+    /// (`crates/autumn-web/src/feature_flags.rs` — see its doc for the full
     /// cross-reference and the #3262/#3273 port history) and, less closely,
-    /// with `PgConfigStore` (`autumn/src/runtime_config.rs`). `retry_delay`,
+    /// with `PgConfigStore` (`crates/autumn-web/src/runtime_config.rs`). `retry_delay`,
     /// `with_connect_timeout` and `STATEMENT_TIMEOUT_MS` are imported from
     /// `feature_flags::pg` rather than redefined here. Unlike `PgFlagStore`,
     /// this store has no local-write fast path: every write ends in

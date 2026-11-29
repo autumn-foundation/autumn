@@ -755,7 +755,7 @@ impl SlotPlan {
 ///
 /// A fleet's schema is **fleet-wide**, so a rollout migrates exactly once. A naive
 /// per-host loop would run the `AUTUMN_MIGRATE=1` one-shot on every host: the
-/// Postgres session advisory lock (`autumn/src/migrate.rs`) keeps that *correct*,
+/// Postgres session advisory lock (`crates/autumn-web/src/migrate.rs`) keeps that *correct*,
 /// but hosts 2..N each pay the lock wait and, far worse, a migration failing on
 /// host 2 **after** host 1 has already cut over is precisely the mixed-version
 /// fleet #1621 forbids. So the fleet driver schedules the migration on ONE host

@@ -39,7 +39,7 @@ const FORBIDDEN_TAGS: &[&str] = &[
 ];
 
 /// The complete per-tag attribute allowlist, mirroring `build_sanitizer`'s
-/// `tag_attributes` map in `autumn/src/markdown/user_content.rs`.
+/// `tag_attributes` map in `crates/autumn-web/src/markdown/user_content.rs`.
 ///
 /// This is an **allowlist**, not a denylist, and that distinction is the whole
 /// point: a denylist of scary-looking names (`onerror`, `srcdoc`, …) silently

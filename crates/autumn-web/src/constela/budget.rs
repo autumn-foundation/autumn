@@ -3,7 +3,7 @@
 //! Each copy of a value, and each value that the pipeline keeps, charges a
 //! [`Budget`] **before** it allocates. A new path that copies or keeps bytes
 //! must call this module. The memory property test
-//! (`autumn/tests/constela_memory.rs`) and the `constela` fuzz target can find
+//! (`crates/autumn-web/tests/constela_memory.rs`) and the `constela` fuzz target can find
 //! a path that does not. They do not prove that each path charges. See
 //! `docs/adr/0025-constela-retention-accounting.md`.
 //!

@@ -7,7 +7,7 @@
 //! connection until a checkout), sized 5/2 so `pool.status().max_size`
 //! distinguishes primary from replica, mirroring `repository_replica_routing.rs`.
 //!
-//! Cookie-parsing unit tests live in `autumn/src/read_your_writes.rs` where
+//! Cookie-parsing unit tests live in `crates/autumn-web/src/read_your_writes.rs` where
 //! `ResolvedSigningKeys` (pub(crate)) is accessible.
 
 #![cfg(feature = "db")]

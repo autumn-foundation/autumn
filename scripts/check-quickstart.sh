@@ -227,7 +227,7 @@ remove_prebuilt_binary() {
   # quickstart has no discrete build step. Our build phases run `cargo build`
   # anyway (for step attribution and the lockfile source assertion), which
   # leaves a target/debug/my-app binary on disk — and `autumn dev`
-  # (autumn-cli/src/dev.rs) only LOGS an initial-build failure before
+  # (crates/autumn-cli/src/dev.rs) only LOGS an initial-build failure before
   # starting whatever binary find_binary locates, so a stale prebuilt binary
   # would mask a regression in the published CLI's dev build path. Delete it
   # so `autumn dev` must build and start the app itself, exactly as it must
@@ -409,8 +409,8 @@ phase_install() {
     echo "$version" >"$state/.quickstart-prerelease"
     echo "::warning::PRE-RELEASE MODE: autumn-cli ${version} is not yet published on crates.io — installing autumn-cli from the local source tree (${repo_root}/autumn-cli) instead of crates.io"
     echo "installing autumn-cli ${version} from local source tree (PRE-RELEASE MODE — not yet on crates.io)"
-    if ! cargo install --path "$repo_root/autumn-cli" --locked; then
-      fail "'cargo install --path ${repo_root}/autumn-cli --locked' (PRE-RELEASE MODE source install) failed"
+    if ! cargo install --path "$repo_root/crates/autumn-cli" --locked; then
+      fail "'cargo install --path ${repo_root}/crates/autumn-cli --locked' (PRE-RELEASE MODE source install) failed"
     fi
     command -v autumn >/dev/null || fail "cargo install succeeded but 'autumn' is not on PATH"
     ok "PRE-RELEASE MODE — autumn-cli ${version} not on crates.io; installed autumn-cli from local source tree"
@@ -471,7 +471,7 @@ inject_prerelease_patch() {
   # We patch ONLY autumn-web — mirroring the root Cargo.toml's
   # `[patch.crates-io] autumn-web = { path = "autumn" }`. autumn-web's sole
   # in-tree dependency, autumn-macros, is referenced in autumn-web's OWN manifest
-  # by `path = "../autumn-macros"`, so patching autumn-web transitively resolves
+  # by `path = "../crates/autumn-macros"`, so patching autumn-web transitively resolves
   # autumn-macros from source too (a `path` dep is always resolved by path,
   # regardless of the patch). Adding a redundant `[patch] autumn-macros` here
   # would be an UNUSED patch (cargo would warn), because nothing in the graph
@@ -498,7 +498,7 @@ inject_prerelease_patch() {
     printf 'autumn-web = { path = "%s/autumn" }\n' "$repo_root"
     printf '%s\n' "$endmarker"
   } >>"$toml"
-  echo "PRE-RELEASE MODE: injected [patch.crates-io] autumn-web -> ${repo_root}/autumn into ${toml}"
+  echo "PRE-RELEASE MODE: injected [patch.crates-io] autumn-web -> ${repo_root}/crates/autumn-web into ${toml}"
 }
 
 phase_build() {

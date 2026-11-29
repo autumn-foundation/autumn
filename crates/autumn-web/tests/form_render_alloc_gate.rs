@@ -1,7 +1,7 @@
 //! Isolated integration test: allocation gate for the scaffolded form-render
 //! helpers (`text_input`, `password_input`, `textarea_input`, `number_input`,
 //! `checkbox_input`, `date_input`) on the same 12-field realistic workload as
-//! the committed `autumn/benches/form_render.rs` profiling harness (title,
+//! the committed `crates/autumn-web/benches/form_render.rs` profiling harness (title,
 //! slug, password, summary, body, price, quantity, rating, published,
 //! `published_at`, sku, notes — two fields, title and price, carrying
 //! validation errors, matching a re-rendered failed submission).
@@ -124,7 +124,7 @@ fn scaffolded_form_render_allocations_on_a_12_field_workload() {
     // unconditionally built `format!("{field}-error")` even on the 10 of 12
     // fields with no validation error, where the string is never read: 124
     // blocks / 22,491 bytes per render, 24,800 blocks / 4,498,200 bytes total
-    // for 200 renders. See `autumn/src/form.rs`'s helpers for the fix (defers
+    // for 200 renders. See `crates/autumn-web/src/form.rs`'s helpers for the fix (defers
     // the allocation until `has_errors` is confirmed true). After: **104
     // blocks** / 22,479 bytes per render, 20,800 / 4,495,800 total (-16.1%
     // blocks; bytes barely move — each wasted allocation is a handful of

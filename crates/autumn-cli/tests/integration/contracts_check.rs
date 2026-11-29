@@ -345,7 +345,7 @@ fn a_file_that_is_not_a_bundle_fails_with_a_message() {
 #[test]
 fn the_golden_release_matches_the_example_release() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../examples/mesh-storefront/contracts/release-1.json");
+        .join("../../examples/mesh-storefront/contracts/release-1.json");
     assert_eq!(
         std::fs::read(golden_dir().join("release-1.json")).expect("golden"),
         std::fs::read(example).expect("example"),

@@ -38,11 +38,11 @@ use loom::thread;
 /// Models the per-topic `ReplayBuffer` monotonic-id + bounded-cap ring buffer.
 ///
 /// Mirrors `ReplayBuffer` / `send_without_publish_metric` in
-/// `autumn/src/channels.rs`. Crucially, production locks the
+/// `crates/autumn-web/src/channels.rs`. Crucially, production locks the
 /// replay buffer once PER MESSAGE (`state.replay.lock()` in channels.rs is
 /// re-acquired on every `send`), assigns `next_id`, `saturating_add`s it,
 /// `push_back`s, and evicts over cap via `pop_front`. The snapshot half of
-/// `resume_local` (`autumn/src/channels.rs`) reads the buffer under that
+/// `resume_local` (`crates/autumn-web/src/channels.rs`) reads the buffer under that
 /// same per-message lock, so a resumer can win the lock BETWEEN two independent
 /// publishes and legitimately observe a partial buffer.
 ///
@@ -172,10 +172,10 @@ fn replay_ring_buffer_monotonic_ids() {
 /// Models the `THROTTLE_REGISTRY` get-or-insert plus token-bucket consume.
 ///
 /// Mirrors the registry get-or-insert in
-/// `autumn/src/security/rate_limit.rs`
+/// `crates/autumn-web/src/security/rate_limit.rs`
 /// (`Mutex<HashMap<String, Arc<Limiter>>>` + `entry(..).or_insert_with(..)`) and
 /// the token-bucket consume in `MemoryStore::decide`
-/// (`autumn/src/security/rate_limit.rs`, `tokens -= 1.0` when
+/// (`crates/autumn-web/src/security/rate_limit.rs`, `tokens -= 1.0` when
 /// `tokens >= 1.0`).
 ///
 /// Invariant: two threads racing the insert for the same key resolve to exactly
@@ -269,7 +269,7 @@ fn rate_limit_bucket_single_winner() {
 /// `MetricsFuture` completion race.
 ///
 /// A single in-flight request is counted once by `increment_active`
-/// (`autumn/src/middleware/metrics.rs`). Its active count is then released by
+/// (`crates/autumn-web/src/middleware/metrics.rs`). Its active count is then released by
 /// ONE of two mutually-exclusive completion paths that both consult the same
 /// `Option<MetricsCollector>` guard: the `Poll::Ready` arm records + decrements
 /// (`metrics.rs`) and `PinnedDrop` decrements
@@ -435,7 +435,7 @@ fn presence_event_ordering_race() {
 }
 
 /// Models the process-global job tracking store's first-initialisation race
-/// (`GLOBAL_TRACKING_STORE` in `autumn/src/job_tracking.rs`).
+/// (`GLOBAL_TRACKING_STORE` in `crates/autumn-web/src/job_tracking.rs`).
 ///
 /// `install_tracking_store` always went through `get_or_init`, but the old
 /// `clear_global_tracking_store` did `get()` then, on `None`,

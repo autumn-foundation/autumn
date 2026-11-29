@@ -5,7 +5,7 @@ verus! {
 // The lead part of a radio choice id (issue #2666).
 //
 // The runtime is `radio_option_ids`, `id_part` and `selector_safe` in
-// `autumn/src/a11y.rs`. An id is parts joined by `-`. `id_part` reduces each
+// `crates/autumn-web/src/a11y.rs`. An id is parts joined by `-`. `id_part` reduces each
 // part to the bytes `[A-Za-z0-9_-]`; a `-` is only in a `--HH` escape. `selector_safe` then makes the lead part
 // start a CSS identifier: it adds one `_` when the part, without its leading
 // `_` bytes, does not start with a letter.
@@ -41,7 +41,7 @@ pub open spec fn needs_prefix(s: Seq<u8>) -> bool
     }
 }
 
-/// `selector_safe` in `autumn/src/a11y.rs`.
+/// `selector_safe` in `crates/autumn-web/src/a11y.rs`.
 pub open spec fn selector_safe(s: Seq<u8>) -> Seq<u8> {
     if needs_prefix(s) {
         seq![95u8] + s

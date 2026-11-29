@@ -22,7 +22,7 @@ You need a published `autumn-plugin-<name>` crate. Then do these steps.
    `record` refuses a passing report whose contract names no
    `plugin_version`, since then it cannot show which release was built.
    Declare each experimental surface with `uses_experimental`. See
-   [The plugin API contract](../../docs/plugins.md#the-plugin-api-contract).
+   [The plugin API contract](../../../docs/plugins.md#the-plugin-api-contract).
 2. Make a small host app that mounts the plugin.
 3. Run the conformance check on the current `autumn-web` release:
 
@@ -43,7 +43,7 @@ You need a published `autumn-plugin-<name>` crate. Then do these steps.
 5. Write the report into the listing:
 
    ```bash
-   autumn plugin index record --index autumn-cli/plugin-index/index.toml \
+   autumn plugin index record --index crates/autumn-cli/plugin-index/index.toml \
      --report autumn-plugin-<name>.json
    ```
 
@@ -52,7 +52,7 @@ You need a published `autumn-plugin-<name>` crate. Then do these steps.
 6. Run the gate. It must pass:
 
    ```bash
-   autumn plugin index check --index autumn-cli/plugin-index/index.toml
+   autumn plugin index check --index crates/autumn-cli/plugin-index/index.toml
    ```
 
 7. Open a pull request. CI runs `autumn plugin-check` on your listing again.
@@ -140,11 +140,11 @@ On each `autumn-web` release, the maintainer does these steps:
 
 1. Get the artifact, or run the test locally with
    `PLUGIN_INDEX_REPORTS=<dir>`.
-2. Copy its `index.toml` over `autumn-cli/plugin-index/index.toml`. To record
+2. Copy its `index.toml` over `crates/autumn-cli/plugin-index/index.toml`. To record
    by hand instead:
 
    ```bash
-   autumn plugin index record --index autumn-cli/plugin-index/index.toml \
+   autumn plugin index record --index crates/autumn-cli/plugin-index/index.toml \
      --report <dir>/*.json --exempt autumn-storage-s3
    ```
 

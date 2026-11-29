@@ -117,7 +117,7 @@ fn check_ident_value(key: &syn::Ident, value: &str, span: proc_macro2::Span) -> 
 
 /// The exclusive upper bound on `max_depth`, mirroring the runtime's
 /// `RECURSION_GUARD`. The proc-macro crate cannot reference `autumn_web`, so
-/// the two are kept in step by a test in `autumn/tests/integration/commentable.rs`.
+/// the two are kept in step by a test in `crates/autumn-web/tests/integration/commentable.rs`.
 const MAX_DEPTH_CEILING: u32 = 1_000;
 
 /// Every key `#[commentable(...)]` accepts, for the unknown-key diagnostic.

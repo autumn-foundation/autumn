@@ -1,5 +1,5 @@
 //! Ledger findings harness for `WebPush::send_many`
-//! (`autumn/src/push/service.rs`), the public fan-out entry point an app
+//! (`crates/autumn-web/src/push/service.rs`), the public fan-out entry point an app
 //! calls to push one message to many principals at once — the shape a
 //! "notify every participant in this room/thread/team" handler takes.
 //!
@@ -215,7 +215,7 @@ async fn push_send_many_subscription_lookup_profile() {
     conn.batch_execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
         .expect("create pg_stat_statements extension");
     // Schema matches exactly what `autumn generate pwa` scaffolds
-    // (`autumn-cli/src/generate/pwa.rs::push_subscriptions_up_sql`) —
+    // (`crates/autumn-cli/src/generate/pwa.rs::push_subscriptions_up_sql`) —
     // including the `principal_id` index the generator's own test
     // (`push_migration_indexes_principal_id_for_the_send_path`) requires,
     // since every send does `WHERE principal_id = …` and a harness that

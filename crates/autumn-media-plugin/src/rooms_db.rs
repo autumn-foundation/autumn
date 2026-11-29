@@ -17,7 +17,7 @@
 //! `autumn-web/sqlite`) using only backend-portable diesel query-builder
 //! fragments and `Timestamp` columns (a UTC `civil::DateTime`) — no
 //! Postgres-only SQL — so **both lanes compile**. This crate never enables the `sqlite` runtime lane
-//! itself (that would trip the feature-unification hazard in `autumn/src/db.rs`);
+//! itself (that would trip the feature-unification hazard in `crates/autumn-web/src/db.rs`);
 //! the active backend is chosen by the end application.
 //!
 //! # Seat cap and room deletes

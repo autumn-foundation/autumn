@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-03
 **Target:** `ledger_as_of_at`/`ledger_diff_at`, the generated ledgered-repository
-read path (`autumn-macros/src/repository.rs`)
+read path (`crates/autumn-macros/src/repository.rs`)
 **Outcome:** optimization for the realistic query pattern (near-head as-of:
 buffers −82% to −94%, flat regardless of chain depth; `ledger_diff` stays at
 1 statement, buffers −88%), with a disclosed regression for the pathological
@@ -23,7 +23,7 @@ reviewer asking about **recent** history far more often than about the
 record's very first state.
 
 Both generated methods are pure functions
-([`snapshot_as_of`](../../../autumn/src/ledger.rs)) over whatever
+([`snapshot_as_of`](../../../crates/autumn-web/src/ledger.rs)) over whatever
 `ledger_revisions(record_id)` returns, and `ledger_revisions` has exactly one
 SQL shape:
 
@@ -40,7 +40,7 @@ of the record — every row, every `snapshot` TEXT column (the largest column in
 the table) — to answer a question that has exactly one answer, regardless of
 whether `as_of` asks about right now or the record's very first revision.
 
-**Fixture** (`autumn/tests/integration/ledger_as_of_deep_chain_profile.rs`,
+**Fixture** (`crates/autumn-web/tests/integration/ledger_as_of_deep_chain_profile.rs`,
 testcontainer Postgres 16, `pg_stat_statements` preloaded): three "hot"
 ledgered accounts written through the real `save`/`update` path at three chain
 depths — 300 / 700 / 1,200 revisions, real operational history rather than one
@@ -151,7 +151,7 @@ much better distribution of cost than "always expensive."
 
 ## 🔧 Change
 
-`autumn-macros/src/repository.rs` adds two new generated methods (same guard
+`crates/autumn-macros/src/repository.rs` adds two new generated methods (same guard
 blocks — cross-shard, cross-tenant, tenant setup — as every other ledger
 query; same row shape as `ledger_revisions`, mapped through new row-mapper
 counterparts):
@@ -294,6 +294,6 @@ cargo test -p autumn-web --features "test-support" --test integration_tests \
 ```
 
 `baseline/output.txt` was captured with the fix's macro change stashed
-(`git stash push -- autumn-macros/src/repository.rs`) and the harness rebuilt;
+(`git stash push -- crates/autumn-macros/src/repository.rs`) and the harness rebuilt;
 `after/output.txt` with it restored — same harness, same fixture-generation
 code, same session.

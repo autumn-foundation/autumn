@@ -17,7 +17,7 @@
 //! cargo bench -p autumn-web --bench metrics_record
 //! ```
 //!
-//! `autumn/tests/metrics_alloc_gate.rs` pins the allocation half in CI.
+//! `crates/autumn-web/tests/metrics_alloc_gate.rs` pins the allocation half in CI.
 
 use std::hint::black_box;
 use std::time::Duration;

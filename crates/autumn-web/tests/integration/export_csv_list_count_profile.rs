@@ -1,5 +1,5 @@
 //! Ledger findings harness for the generated `list()` repository method
-//! (`autumn-macros-repository/src/repository.rs`, `list_impl_method`), driven
+//! (`crates/autumn-macros-repository/src/repository.rs`, `list_impl_method`), driven
 //! through the page-fetch loop that `autumn-cli`'s scaffold generator emitted
 //! for `GET /{plural}/export.csv` BEFORE issue #2185.
 //!

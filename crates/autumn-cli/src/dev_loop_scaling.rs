@@ -132,7 +132,7 @@ pub struct ScalingReport {
 ///   bare crate path (see the comment on `cargo_toml` below).
 /// - Declares schema through `autumn_web::reexports::diesel::table!` and uses
 ///   `#[autumn_web::model]` / `#[autumn_web::repository]`, mirroring
-///   `autumn/tests/compile-pass/repository_no_hooks.rs`.
+///   `crates/autumn-web/tests/compile-pass/repository_no_hooks.rs`.
 /// - Is **compile-only** — no Postgres is required because we never boot the
 ///   binary, only `cargo build` it.
 ///

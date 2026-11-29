@@ -577,7 +577,7 @@ diesel::table! {
 
 /// Registers `sealed_body` as a confidential column in this binary's
 /// `inventory` registry — the same mechanism
-/// `autumn/tests/integration/confidential_model.rs` relies on, just declared
+/// `crates/autumn-web/tests/integration/confidential_model.rs` relies on, just declared
 /// on an application-owned table instead of a framework one. Never queried
 /// through its own generated methods (the admin model below reads the table
 /// directly), so it exists only for this registration.

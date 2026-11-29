@@ -9,7 +9,7 @@
 //! by this crate's `db` feature). The schema uses diesel's `Json` sql-type
 //! specifically — not `Text` (no built-in `serde_json::Value` conversion for it)
 //! and not `Jsonb` (`SQLite`'s proprietary binary encoding, not plain-text JSON) —
-//! see `autumn-cli/src/generate/dsl.rs`'s `FieldKind::sqlite_schema_type`.
+//! see `crates/autumn-cli/src/generate/dsl.rs`'s `FieldKind::sqlite_schema_type`.
 //!
 //! This test declares a model carrying a required `serde_json::Value` and an
 //! `Option<serde_json::Value>`, boots an in-memory `SQLite` pool through the

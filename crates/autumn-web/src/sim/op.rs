@@ -33,7 +33,7 @@
 //!    per-test level. This is additive: `#[sim_test]` and `Sim::build` are
 //!    untouched.
 //! 3. **`proptest` promoted to an optional *library* dependency** behind the
-//!    new `sim-testing` feature (see `autumn/Cargo.toml`), since this module
+//!    new `sim-testing` feature (see `crates/autumn-web/Cargo.toml`), since this module
 //!    lives in `src/`, not `tests/`, and the `sim-sweep` `[[bin]]` ([`sim::sweep`](super::sweep),
 //!    W6 PR3) needs it as a lib dep too — a `[[bin]]` cannot use dev-deps.
 //!

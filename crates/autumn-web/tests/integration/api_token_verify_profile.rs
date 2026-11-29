@@ -1,5 +1,5 @@
 //! Ledger harness for the database API token store on its request path
-//! (`DbApiTokenStore::verify_scoped` in `autumn/src/auth.rs`).
+//! (`DbApiTokenStore::verify_scoped` in `crates/autumn-web/src/auth.rs`).
 //!
 //! It drives real `GET` requests with an `Authorization: Bearer` header
 //! through the `RequireApiToken` layer of a `TestApp`, against an

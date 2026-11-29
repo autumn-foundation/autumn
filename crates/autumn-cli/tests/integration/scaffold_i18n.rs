@@ -1230,10 +1230,17 @@ fn the_delete_prompt_survives_a_translation_containing_a_quote_or_backslash() {
 fn patch_autumn_web_path(project: &Path) {
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let mut cargo_toml = fs::read_to_string(project.join("Cargo.toml")).unwrap();
-    let web = workspace_root.join("autumn").display().to_string();
-    let macros = workspace_root.join("autumn-macros").display().to_string();
+    let web = workspace_root
+        .join("crates/autumn-web")
+        .display()
+        .to_string();
+    let macros = workspace_root
+        .join("crates/autumn-macros")
+        .display()
+        .to_string();
     write!(
         cargo_toml,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\nautumn-macros = {{ path = \"{}\" }}\n",

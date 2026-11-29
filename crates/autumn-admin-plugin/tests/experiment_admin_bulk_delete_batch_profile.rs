@@ -1,10 +1,10 @@
 //! Ledger findings/fix harness for `ExperimentAdminModel::execute_action`'s
-//! bulk `"delete"` action (`autumn-admin-plugin/src/experiments.rs`), the
+//! bulk `"delete"` action (`crates/autumn-admin-plugin/src/experiments.rs`), the
 //! default [`AdminModel::execute_action`] trait method (`traits.rs`) drives
 //! when a model doesn't override it.
 //!
 //! Drives the REAL production path: `POST /admin/{slug}/actions`
-//! (`autumn-admin-plugin/src/routes.rs`, `model_action`) parses an
+//! (`crates/autumn-admin-plugin/src/routes.rs`, `model_action`) parses an
 //! uncapped, repeated `ids=` form field and calls
 //! `model.execute_action(&pool, "delete", ids)` directly — this harness
 //! calls `ExperimentAdminModel::execute_action` the same way, skipping only
@@ -56,7 +56,7 @@
 //! ## Fixture
 //!
 //! A 3,000-row `autumn_experiments` table (the real schema from
-//! `autumn/migrations/20260530300000_create_experiments/up.sql`, included
+//! `crates/autumn-web/migrations/20260530300000_create_experiments/up.sql`, included
 //! verbatim via `include_str!` so the fixture can't drift from what the
 //! admin UI actually manages) — a plausible size for a long-lived app that
 //! never prunes concluded/archived experiments. 35% NULL `description`,
@@ -113,7 +113,7 @@ use testcontainers_modules::postgres::Postgres;
 /// fixture can't drift from what `ExperimentAdminModel` actually
 /// reads/writes.
 const CREATE_TABLES_SQL: &str =
-    include_str!("../../autumn/migrations/20260530300000_create_experiments/up.sql");
+    include_str!("../../autumn-web/migrations/20260530300000_create_experiments/up.sql");
 
 const TOTAL_ROWS: i64 = 3_000;
 /// Every 5th id, `1..=3_000` -> 600 ids selected.

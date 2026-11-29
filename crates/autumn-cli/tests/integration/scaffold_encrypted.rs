@@ -514,9 +514,10 @@ fn encrypted_admin_scaffold_cargo_checks() {
     // deliberately leaves both steps to the developer.
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     let plugin = workspace_root
-        .join("autumn-admin-plugin")
+        .join("crates/autumn-admin-plugin")
         .display()
         .to_string()
         .replace('\\', "/");
@@ -544,8 +545,9 @@ fn cargo_check_against_workspace(project: &Path) {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
-    let autumn_web = workspace_root.join("autumn");
+    let autumn_web = workspace_root.join("crates/autumn-web");
     let _ = write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\n",

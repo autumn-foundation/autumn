@@ -1,5 +1,5 @@
 //! Ledger regression harness for `dunning::rearm_pending_now`
-//! (`autumn-billing/src/dunning.rs`), the step every app-process restart
+//! (`crates/autumn-billing/src/dunning.rs`), the step every app-process restart
 //! takes to re-queue dunning retries that were still open when the process
 //! last stopped — "a restart re-arms from the store" (module doc comment).
 //!
@@ -20,7 +20,7 @@
 //! finish re-arming after a restart, right when a payment-provider outage
 //! makes that backlog largest.
 //!
-//! The fix: `JobClient::enqueue_many_due` (`autumn/src/job.rs`) batches
+//! The fix: `JobClient::enqueue_many_due` (`crates/autumn-web/src/job.rs`) batches
 //! every row's insert into one round trip, one multi-row
 //! `INSERT ... SELECT ... FROM UNNEST(...)` statement, when the active
 //! backend and job settings allow it — Postgres, no `JobInterceptor`
@@ -110,15 +110,17 @@ use testcontainers_modules::postgres::Postgres;
 // left out: the default tracking store is in-memory, per
 // `job_tracking::store_for_config`, so nothing in this profile touches it).
 const CREATE_AUTUMN_JOBS: &str =
-    include_str!("../../autumn/migrations/20260513000000_create_job_queue/up.sql");
+    include_str!("../../autumn-web/migrations/20260513000000_create_job_queue/up.sql");
 const ADD_TRACE_CONTEXT_TO_JOBS: &str =
-    include_str!("../../autumn/migrations/20260519000000_add_trace_context_to_jobs/up.sql");
-const ADD_JOB_UNIQUENESS_CONCURRENCY: &str =
-    include_str!("../../autumn/migrations/20260610000000_add_job_uniqueness_concurrency/up.sql");
-const ADD_PENDING_UNIQUE_KEY_TO_JOBS: &str =
-    include_str!("../../autumn/migrations/20260611000000_add_pending_unique_key_to_jobs/up.sql");
+    include_str!("../../autumn-web/migrations/20260519000000_add_trace_context_to_jobs/up.sql");
+const ADD_JOB_UNIQUENESS_CONCURRENCY: &str = include_str!(
+    "../../autumn-web/migrations/20260610000000_add_job_uniqueness_concurrency/up.sql"
+);
+const ADD_PENDING_UNIQUE_KEY_TO_JOBS: &str = include_str!(
+    "../../autumn-web/migrations/20260611000000_add_pending_unique_key_to_jobs/up.sql"
+);
 const ADD_QUEUE_TO_JOBS: &str =
-    include_str!("../../autumn/migrations/20260628000000_add_queue_to_jobs/up.sql");
+    include_str!("../../autumn-web/migrations/20260628000000_add_queue_to_jobs/up.sql");
 
 const TOTAL_SUBSCRIPTIONS: i64 = 20_000;
 /// Every 7th subscription has a closed historical dunning row (disjoint
@@ -230,7 +232,7 @@ struct StatementRow {
 
 /// Every `pg_stat_statements` query below excludes this fragment too, unique
 /// to `pg_update_queue_depth_gauges`'s `SELECT ... FROM autumn_jobs ...
-/// GROUP BY queue, name` (`autumn/src/job.rs`). `job::start_runtime` spawns
+/// GROUP BY queue, name` (`crates/autumn-web/src/job.rs`). `job::start_runtime` spawns
 /// that survey on a fixed 5-second interval on **every** role, including the
 /// enqueue-only (`run_workers = false`) one this harness starts, specifically
 /// so a web replica's `/actuator/jobs` gauges reflect the shared backlog —
@@ -488,7 +490,7 @@ async fn dunning_rearm_pending_profile() {
     }
 
     // Illustrative EXPLAIN of the real batched shape `pg_insert_jobs_many`
-    // (`autumn/src/job.rs`) now issues for the whole restart backlog, one
+    // (`crates/autumn-web/src/job.rs`) now issues for the whole restart backlog, one
     // multi-row `INSERT ... SELECT ... FROM UNNEST(...)`. Diagnostic only,
     // not the scale claim -- the scale claim is the pg_stat_statements
     // table above.

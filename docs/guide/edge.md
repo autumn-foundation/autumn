@@ -376,8 +376,8 @@ repeats until stdin reaches EOF, so one process serves many requests.
   guessing.
 - **Anything the capsule writes after its terminal frame is ignored.**
 
-Two host implementations you can read top to bottom: `autumn-edge/src/host.rs`
-(Rust, wasmi) and `autumn-edge/js/autumn-edge-host.mjs` (JavaScript,
+Two host implementations you can read top to bottom: `crates/autumn-edge/src/host.rs`
+(Rust, wasmi) and `crates/autumn-edge/js/autumn-edge-host.mjs` (JavaScript,
 web-standard). The conformance suite runs both and requires the same outcome.
 
 ## Security posture

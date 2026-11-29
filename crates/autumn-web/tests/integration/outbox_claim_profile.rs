@@ -37,7 +37,7 @@ use diesel_async::AsyncPgConnection;
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use diesel_async::pooled_connection::deadpool::Pool;
 
-const FIXTURE: &str = include_str!("../../../docs/perf/outbox-claim/fixture.sql");
+const FIXTURE: &str = include_str!("../../../../docs/perf/outbox-claim/fixture.sql");
 const TIERS: [i64; 3] = [100_000, 300_000, 950_000];
 const TOPICS: [&str; 4] = [
     "order.placed",

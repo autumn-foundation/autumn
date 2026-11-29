@@ -72,11 +72,13 @@ fn docker_sweep_builds_with_ledger_capture_and_gates_it() {
 #[test]
 fn every_bench_has_a_manifest_entry() {
     // The CI gate uses `cargo metadata`. This is the cheap local mirror: every
-    // `autumn/benches/*.rs` file must appear in the manifest.
+    // `crates/autumn-web/benches/*.rs` file must appear in the manifest.
     let root = workspace_root();
     let manifest = std::fs::read_to_string(root.join("docs/perf/bolt/workloads.toml"))
         .expect("read docs/perf/bolt/workloads.toml");
-    for entry in std::fs::read_dir(root.join("autumn/benches")).expect("read autumn/benches") {
+    for entry in std::fs::read_dir(root.join("crates/autumn-web/benches"))
+        .expect("read crates/autumn-web/benches")
+    {
         let path = entry.expect("dir entry").path();
         if path.extension().is_some_and(|e| e == "rs") {
             let bench = path
@@ -85,7 +87,7 @@ fn every_bench_has_a_manifest_entry() {
                 .expect("utf-8 name");
             assert!(
                 manifest.contains(&format!("bench = \"{bench}\"")),
-                "autumn/benches/{bench}.rs has no entry in docs/perf/bolt/workloads.toml"
+                "crates/autumn-web/benches/{bench}.rs has no entry in docs/perf/bolt/workloads.toml"
             );
         }
     }

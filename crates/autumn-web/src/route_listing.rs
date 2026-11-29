@@ -1637,13 +1637,13 @@ mod tests {
             rate: None,
             spend: None,
             reversibility: crate::agent_authority::Reversibility::Compensable,
-            location: "autumn/src/route_listing.rs",
+            location: "crates/autumn-web/src/route_listing.rs",
         };
         static AUTHORITY: crate::agent_authority::AgentAuthority =
             crate::agent_authority::AgentAuthority {
                 action: "draft_refund",
                 module_path: "autumn_web::route_listing::tests",
-                location: "autumn/src/route_listing.rs",
+                location: "crates/autumn-web/src/route_listing.rs",
                 grant: &GRANT,
                 effects: &[],
                 asserted_effect_free_sites: 0,

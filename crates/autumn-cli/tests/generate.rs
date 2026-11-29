@@ -79,8 +79,9 @@ fn patch_generated_cargo_toml(project_dir: &Path) {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
-    let autumn_web = workspace_root.join("autumn");
+    let autumn_web = workspace_root.join("crates/autumn-web");
     write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\n",
@@ -8987,6 +8988,7 @@ fn patch_generated_cargo_toml_for_plugins(project_dir: &Path) {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     content.push_str("\n[patch.crates-io]\n");
     for crate_name in std::iter::once("autumn-web").chain(FIRST_PARTY_PLUGINS) {
@@ -9528,6 +9530,7 @@ fn patch_first_party(project_dir: &Path, names: &[&str]) {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
     content.push_str("\n[patch.crates-io]\n");
     for name in std::iter::once("autumn-web").chain(names.iter().copied()) {
@@ -9914,7 +9917,7 @@ fn plugin_index_reverify_listings() {
         failures.is_empty(),
         "plugin index re-verification failed. Commit the proposed index from the \
          `plugin-index-reports` artifact, or record by hand (see \
-         autumn-cli/plugin-index/README.md):\n\n{}",
+         crates/autumn-cli/plugin-index/README.md):\n\n{}",
         failures.join("\n\n")
     );
 }

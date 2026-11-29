@@ -1,6 +1,6 @@
 //! Prospect assay follow-up (PR #2546 review, Codex P2, round 5): the same
 //! accessor-tracking gap as the `.await?` fixtures, but for the
-//! `.expect(...)`/`.unwrap()` idiom `autumn/src/seed.rs` documents as its
+//! `.expect(...)`/`.unwrap()` idiom `crates/autumn-web/src/seed.rs` documents as its
 //! own canonical usage: `let mut db = ctx.conn().await.expect("db
 //! connection");`. Before this fix, `expr_is_handle` recognized `Expr::Try`
 //! (the `?` operator) but not a plain `.expect(...)`/`.unwrap()` call on an

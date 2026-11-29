@@ -15,7 +15,7 @@ every build of `autumn-web` had the Postgres client. This included
 promises a zero-ops tier. The client added build time, a second C library and
 audit surface.
 
-`autumn/src` has about 1,080 `feature = "db"` gates. About 115 sites in code
+`crates/autumn-web/src` has about 1,080 `feature = "db"` gates. About 115 sites in code
 that a SQLite build compiles name a Postgres crate.
 
 ## Options

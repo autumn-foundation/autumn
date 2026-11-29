@@ -9630,7 +9630,7 @@ mod tests {
     #[test]
     fn the_denylist_covers_every_autumn_web_extractor() {
         const EDGE_SAFE_NAMES: &[&str] = &["Path", "Query"];
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../autumn/src");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../autumn-web/src");
         let mut files = Vec::new();
         collect_rs_files(&src, &mut files);
         let mut missing = BTreeSet::new();

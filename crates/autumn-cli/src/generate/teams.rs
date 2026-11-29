@@ -4952,7 +4952,7 @@ CREATE UNIQUE INDEX idx_invitations_pending_email ON invitations (tenant_id, ema
     /// generator changes them (no `users` table, `SQLite` row locks).
     #[test]
     fn every_example_teams_fn_has_a_generated_counterpart() {
-        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/teams/src");
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/teams/src");
         let templates = [
             render_mod_rs(),
             render_schema_rs(),

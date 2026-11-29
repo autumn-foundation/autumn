@@ -2176,7 +2176,7 @@ mod tests {
 
     #[test]
     fn hand_written_agg_event_created_at_has_no_inferred_default() {
-        // A copy of `AggEvent` from `autumn/tests/integration/repository_grouped_aggregates.rs`,
+        // A copy of `AggEvent` from `crates/autumn-web/tests/integration/repository_grouped_aggregates.rs`,
         // whose DDL gives `created_at` no default.
         let src = r#"
             #[autumn_web::model(table = "test_agg_events")]
@@ -2626,7 +2626,7 @@ mod tests {
         // A real generated model in the checked-in `bookmarks` example. If the
         // example is ever moved, skip rather than fail this crate's tests.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../examples/bookmarks/src/models/bookmark.rs");
+            .join("../../examples/bookmarks/src/models/bookmark.rs");
         let Ok(src) = std::fs::read_to_string(&path) else {
             eprintln!("skipping: {} not found", path.display());
             return;

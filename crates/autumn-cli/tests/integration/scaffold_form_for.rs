@@ -269,8 +269,9 @@ fn patch_autumn_web_path(project: &Path) {
     let mut content = fs::read_to_string(&cargo_toml_path).unwrap();
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(std::path::Path::parent)
         .expect("workspace root");
-    let autumn_web = workspace_root.join("autumn");
+    let autumn_web = workspace_root.join("crates/autumn-web");
     let _ = write!(
         content,
         "\n[patch.crates-io]\nautumn-web = {{ path = \"{}\" }}\n",
@@ -872,7 +873,7 @@ fn scaffold_attachment_emits_generated_size_limit_and_null_tests() {
 /// the CSRF hidden input as the FIRST child of the `<form>` and the scaffold
 /// `.prepend`s the submit token right after it, so both tokens land inside
 /// `security.csrf.token_scan_bytes` (2 MiB) however large the file is. See
-/// `autumn/src/security/csrf.rs::post_large_multipart_token_first_streams_full_body_and_passes`.
+/// `crates/autumn-web/src/security/csrf.rs::post_large_multipart_token_first_streams_full_body_and_passes`.
 #[test]
 fn scaffold_attachment_note_does_not_claim_a_csrf_size_ceiling() {
     let (_tmp, project) = scaffold_project(
@@ -1075,7 +1076,7 @@ fn scaffold_attachment_warns_when_no_storage_backend_is_configured() {
 fn scaffold_attachment_form_is_multipart_encoded() {
     // Standard path: `form_for` derives the enctype from the File control, so
     // assert the control is there AND that the framework turns it into an
-    // enctype (autumn/src/form.rs::form_for_file_field_sets_multipart).
+    // enctype (crates/autumn-web/src/form.rs::form_for_file_field_sets_multipart).
     let (_tmp, project) = scaffold_project("attach-enc-app", "Photo", &["image:Attachment"]);
     let routes = fs::read_to_string(project.join("src/routes/photos.rs")).unwrap();
     assert!(
