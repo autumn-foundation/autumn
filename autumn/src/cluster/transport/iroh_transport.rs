@@ -535,12 +535,6 @@ async fn read_frames(
             () = readers.shutdown.cancelled() => break,
         };
         let mut stream = match stream {
-            // 0-RTT data can be replayed. A cluster peer never sends it, so it
-            // counts against the peer's budget, as a frame that fails the MAC.
-            Ok(Ok(stream)) if stream.is_0rtt() => {
-                readers.budget.note_unauthenticated(&peer);
-                continue;
-            }
             Ok(Ok(stream)) => stream,
             Ok(Err(_)) => break,
             Err(_elapsed) => {

@@ -142,8 +142,13 @@ allowed_peers = ["af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f28938334
 - `Forwarded`, `X-Forwarded-*` and `X-Real-IP` are removed from each request.
   An iroh peer is never a trusted proxy.
 - The request limits of `[server.http]` apply: head size and time, idle
-  connections. At shutdown, in-flight requests get `shutdown_timeout_secs`
-  to finish, as on TCP.
+  connections, `max_connections`. At shutdown, in-flight requests get
+  `shutdown_timeout_secs` to finish, as on TCP.
+- **0-RTT.** The endpoint accepts TLS early data, and iroh 1.5 has no
+  switch to refuse it. rustls makes each session ticket single-use, so a
+  captured early request can run at most once more, in a race. Autumn's own
+  clients never send early data. A route that changes state and must not
+  run twice uses an idempotency key (the `idempotency` feature).
 
 ## The cluster on iroh
 

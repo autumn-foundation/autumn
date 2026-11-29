@@ -6193,6 +6193,7 @@ impl AppBuilder {
                         &http_limits,
                         std::time::Duration::from_secs(shutdown_timeout),
                     ),
+                    http_limits.max_connections,
                     server_shutdown_wait.clone(),
                 ))
             });

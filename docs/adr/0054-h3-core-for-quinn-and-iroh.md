@@ -42,7 +42,16 @@ Option 3.
 - `serve_app` needs `allowed_peers`, or the explicit opt-in
   `serve_app_to_any_peer`.
 
+- `[server.http] max_connections` limits the iroh app connections too.
+
 ## Consequences
+
+- iroh 1.5 accepts 0-RTT on the server (`max_early_data_size = u32::MAX`),
+  with no switch, and a server cannot see which streams came as early data
+  (`is_0rtt` is set at accept time, after the handshake). rustls makes each
+  session ticket single-use, which limits a replay to one more run in a race.
+  Routes that must not run twice use idempotency keys. A switch in iroh would
+  let the app refuse early data; it is worth asking upstream.
 
 - The `iroh` feature adds `h3` 0.0.8, not quinn.
 - A change to the core changes both transports. The `http3` and `iroh` CI

@@ -15,6 +15,12 @@
 //!
 //! Forwarded headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`) are removed:
 //! an iroh peer is never a trusted proxy.
+//!
+//! The endpoint accepts 0-RTT data, and iroh 1.5 has no switch to refuse it
+//! (see [`IrohNode::register`](crate::iroh::IrohNode::register)). rustls
+//! makes each session ticket single-use, so a captured early request can run
+//! at most once more. A route that must not run twice uses an idempotency
+//! key.
 
 use std::convert::Infallible;
 use std::net::{Ipv6Addr, SocketAddr};
@@ -130,12 +136,15 @@ impl crate::h3_server::Stamp for IrohStamp {
 
 /// Serve `service` as HTTP/3 to iroh peers on `node`, until `shutdown`.
 ///
+/// At most `max_connections` connections are served at once
+/// (`[server.http] max_connections`); a connection over the limit is closed.
 /// On shutdown, each connection sends GOAWAY and its in-flight requests get
 /// `settings.drain_grace` to finish, as on the TLS listener.
 pub async fn serve_app<S, B>(
     node: IrohNode,
     service: S,
     settings: ConnSettings,
+    max_connections: Option<usize>,
     shutdown: CancellationToken,
 ) where
     S: tower::Service<Request<axum::body::Body>, Response = Response<B>, Error = Infallible>
@@ -147,6 +156,7 @@ pub async fn serve_app<S, B>(
     B::Error: Into<axum::BoxError>,
 {
     let mut accepted = node.register(APP_ALPN);
+    let slots = max_connections.map(|max| std::sync::Arc::new(tokio::sync::Semaphore::new(max)));
     let mut connections = JoinSet::new();
     loop {
         let conn = tokio::select! {
@@ -157,6 +167,20 @@ pub async fn serve_app<S, B>(
                 Some(conn) => conn,
                 None => break,
             },
+        };
+        let slot = match &slots {
+            Some(slots) => {
+                let Ok(slot) = std::sync::Arc::clone(slots).try_acquire_owned() else {
+                    tracing::debug!(
+                        peer = %conn.remote_id().fmt_short(),
+                        "iroh app connection refused: max_connections reached"
+                    );
+                    conn.close(::iroh::endpoint::VarInt::from_u32(0), b"busy");
+                    continue;
+                };
+                Some(slot)
+            }
+            None => None,
         };
         let peer = IrohPeer {
             endpoint_id: conn.remote_id(),
@@ -171,14 +195,19 @@ pub async fn serve_app<S, B>(
                 conn.closed().await;
             }
         };
-        connections.spawn(crate::h3_server::serve_h3(
+        let serve = crate::h3_server::serve_h3(
             super::quic::Connection::new(conn),
             closed,
             stamp,
             service.clone(),
             shutdown.clone(),
             settings,
-        ));
+        );
+        connections.spawn(async move {
+            // Held for the life of the connection.
+            let _slot = slot;
+            serve.await;
+        });
     }
     let all_drained = async { while connections.join_next().await.is_some() {} };
     if tokio::time::timeout(
@@ -301,6 +330,7 @@ mod tests {
             server.clone(),
             app().into_service(),
             settings(),
+            None,
             shutdown.clone(),
         ));
 
@@ -348,6 +378,7 @@ mod tests {
             server.clone(),
             app().into_service(),
             settings(),
+            None,
             shutdown.clone(),
         ));
 
@@ -363,6 +394,67 @@ mod tests {
         for node in [server, friend, stranger] {
             node.close().await;
         }
+    }
+
+    struct Served {
+        server: IrohNode,
+        client: IrohNode,
+        shutdown: CancellationToken,
+    }
+
+    async fn serve_one_client(dir: &std::path::Path, max_connections: Option<usize>) -> Served {
+        let client = IrohNode::bind(&config(dir, "client.key")).await.unwrap();
+        let server = IrohNode::bind(&crate::config::IrohConfig {
+            allowed_peers: vec![client.id().to_string()],
+            ..config(dir, "server.key")
+        })
+        .await
+        .unwrap();
+        let shutdown = CancellationToken::new();
+        tokio::spawn(server.clone().run(shutdown.clone()));
+        tokio::spawn(serve_app(
+            server.clone(),
+            app().into_service(),
+            settings(),
+            max_connections,
+            shutdown.clone(),
+        ));
+        Served {
+            server,
+            client,
+            shutdown,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_connection_over_max_connections_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let Served {
+            server,
+            client,
+            shutdown,
+        } = serve_one_client(dir.path(), Some(1)).await;
+
+        // Held open with no h3 client: h3 closes a connection once its last
+        // request handle drops, which would free the slot.
+        let first = client.connect(&server.dial_addr(), APP_ALPN).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            first.close_reason().is_none(),
+            "the first connection is served"
+        );
+
+        let second = client.connect(&server.dial_addr(), APP_ALPN).await.unwrap();
+        assert!(
+            tokio::time::timeout(DEADLINE, second.closed())
+                .await
+                .is_ok(),
+            "the second connection is over the limit and is closed"
+        );
+        assert!(first.close_reason().is_none(), "the first stays open");
+        shutdown.cancel();
+        server.close().await;
+        client.close().await;
     }
 
     #[test]
