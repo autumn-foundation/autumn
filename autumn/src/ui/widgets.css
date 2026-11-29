@@ -5,7 +5,7 @@
  * `autumn_web::{form, widgets, wizard, ui::pagination, storage::form_helper,
  * job_tracking}`. Plain CSS — no `@import`/`@apply` — so it works standalone,
  * without a Tailwind build. Colors, spacing, type, radius and z-index use the
- * shared design tokens (`ui/tokens.css`). Re-theme by overriding the tokens,
+ * shared design tokens (`autumn_ui::tokens`, `crates/autumn-ui/src/tokens.css`). Re-theme by overriding the tokens,
  * not by forking these rules. The tokens carry the dark scheme and density.
  *
  * Not included here: `autumn-dev-*` (dev-error badge ships its own inline

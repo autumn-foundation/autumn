@@ -30,6 +30,7 @@ on:
     paths:
       - "autumn/src/widgets/**"
       - "autumn/src/ui/**"
+      - "crates/autumn-ui/**"
       - "autumn/vendor/autumn-widgets.js"
       - "autumn/vendor/autumn-widgets-search.js"
       - "autumn/src/stories/**"
@@ -65,6 +66,7 @@ on:
     paths:
       - "autumn/src/widgets/**"
       - "autumn/src/ui/**"
+      - "crates/autumn-ui/**"
       - "autumn/vendor/autumn-widgets.js"
       - "autumn/vendor/autumn-widgets-search.js"
       - "autumn/src/stories/**"

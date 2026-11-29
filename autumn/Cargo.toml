@@ -71,7 +71,7 @@ collab = []
 sla = []
 flash = []
 cache-moka = ["dep:moka"]
-maud = ["dep:maud"]
+maud = ["dep:maud", "autumn-ui/maud"]
 # Widget families (#3408, ADR 0034). Default-on. Each gates one module in
 # `widgets/`, its CSS and its JS. Each enables `maud`. The core widgets
 # (layout, nav, feedback, data) need only `maud`.
@@ -384,6 +384,9 @@ edge = ["dep:autumn-edge"]
 plugin-sandbox = ["dep:wasmi"]
 
 [dependencies]
+# Tokens, theme and markup that build without autumn-web, so an app's UI crate
+# and its preview share them. `axum` adds the `Theme` request extractor.
+autumn-ui = { version = "0.11.0", path = "../crates/autumn-ui", default-features = false, features = ["axum"] }
 autumn-edge = { version = "0.11.0", path = "../autumn-edge", optional = true }
 # Pure-Rust WebAssembly interpreter behind the `plugin-sandbox` feature. Already
 # resolved in `Cargo.lock` via `autumn-edge`'s reference host, so this adds no

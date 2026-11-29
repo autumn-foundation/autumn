@@ -635,6 +635,7 @@ fn every_interactive_story_has_a_keyboard_test() {
 const BROWSER_GATE_PATHS: &[&str] = &[
     "autumn/src/widgets/**",
     "autumn/src/ui/**",
+    "crates/autumn-ui/**",
     "autumn/vendor/autumn-widgets.js",
     "autumn/vendor/autumn-widgets-search.js",
     "autumn/src/stories/**",

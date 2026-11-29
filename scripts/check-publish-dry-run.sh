@@ -38,6 +38,7 @@ CRATES=(
   autumn-macros-repository
   autumn-schema-core
   autumn-sketch
+  autumn-ui
   autumn-edge
   autumn-web
   autumn-cli

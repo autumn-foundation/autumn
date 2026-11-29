@@ -169,9 +169,9 @@ fn error_page_layout(ctx: &ErrorContext, content: &Markup) -> Markup {
 ///
 /// Built at compile time by concatenating the shared [`crate::ui::tokens::TOKENS_CSS`]
 /// block with a small set of layout rules. The tokens carry the dark scheme.
-const FALLBACK_STYLES: &str = concat!(
+const FALLBACK_STYLES: &str = autumn_ui::concat_const!(
     "<style>",
-    include_str!("../ui/tokens.css"),
+    crate::ui::tokens::TOKENS_CSS,
     "
 body {
     font-family: var(--font-family);
