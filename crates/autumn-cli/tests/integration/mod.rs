@@ -8,6 +8,7 @@ mod console;
 mod contracts_avro;
 mod contracts_check;
 mod contracts_proto;
+mod crates_layout;
 mod db;
 mod db_backup_sqlite;
 mod db_pull;
