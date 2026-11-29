@@ -1,0 +1,391 @@
+//! Serve the app over the `[iroh]` endpoint, as HTTP/3.
+//!
+//! Browsers cannot dial iroh, so this does not replace the TCP or UDP
+//! listeners. It is a second entry to the same service, for iroh peers:
+//! other Autumn services, the `autumn` CLI, agents. The service is the one
+//! the TCP listener serves, so its serve-boundary layers apply.
+//!
+//! Each request carries:
+//!
+//! - an [`IrohPeer`](crate::iroh::IrohPeer) extension: the endpoint id that
+//!   the handshake proved;
+//! - `ConnectInfo<SocketAddr>` with an address made from that id (see
+//!   [`peer_socket_addr`](crate::iroh::peer_socket_addr)), so per-address
+//!   rate limits and logs see each peer as its own client.
+//!
+//! Forwarded headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`) are removed:
+//! an iroh peer is never a trusted proxy.
+
+use std::convert::Infallible;
+use std::net::{Ipv6Addr, SocketAddr};
+use std::time::Duration;
+
+use axum::http::{Request, Response};
+use bytes::Bytes;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+use super::{EndpointId, IrohNode};
+use crate::h3_server::{ConnSettings, DRAIN_LINGER};
+
+/// The ALPN of the app over iroh: HTTP/3.
+pub const APP_ALPN: &[u8] = b"h3";
+
+/// The headers that a proxy sets about the client. An iroh peer is never a
+/// proxy, so they are removed.
+const FORWARDED_HEADERS: [&str; 7] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-forwarded-port",
+    "x-real-ip",
+    "x-forwarded-user",
+];
+
+/// The iroh peer of a request that came over the `[iroh]` endpoint.
+///
+/// As an extractor, it rejects a request that did not come over iroh with
+/// `403`. So a handler that takes `IrohPeer` serves iroh peers only. Use
+/// [`OptionalIrohPeer`] to serve both.
+///
+/// ```ignore
+/// async fn whoami(IrohPeer { endpoint_id }: IrohPeer) -> String {
+///     endpoint_id.to_string()
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct IrohPeer {
+    /// The peer's endpoint id. The TLS handshake proved that the peer holds
+    /// its secret key.
+    pub endpoint_id: EndpointId,
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for IrohPeer {
+    type Rejection = crate::error::AutumnError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        parts.extensions.get::<Self>().copied().ok_or_else(|| {
+            crate::error::AutumnError::forbidden_msg("this route serves iroh peers only")
+        })
+    }
+}
+
+/// The iroh peer of a request, when it came over the `[iroh]` endpoint.
+/// Never rejects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionalIrohPeer(pub Option<IrohPeer>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for OptionalIrohPeer {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(parts.extensions.get::<IrohPeer>().copied()))
+    }
+}
+
+/// The socket address that requests from `id` carry in `ConnectInfo`.
+///
+/// An IPv6 unique local address (`fd00::/8`) made from the first 15 bytes of
+/// the endpoint id, port `0`. It is the same for each request of a peer, and
+/// differs between peers. It routes nowhere.
+#[must_use]
+pub fn peer_socket_addr(id: &EndpointId) -> SocketAddr {
+    let mut octets = [0xfd_u8; 16];
+    for (to, from) in octets.iter_mut().skip(1).zip(id.as_bytes().iter()) {
+        *to = *from;
+    }
+    SocketAddr::from((Ipv6Addr::from(octets), 0))
+}
+
+/// Stamps the iroh identity on each request.
+#[derive(Clone)]
+struct IrohStamp {
+    peer: IrohPeer,
+    addr: SocketAddr,
+}
+
+impl crate::h3_server::Stamp for IrohStamp {
+    fn stamp(&self, parts: &mut axum::http::request::Parts) {
+        for name in FORWARDED_HEADERS {
+            parts.headers.remove(name);
+        }
+        parts
+            .extensions
+            .insert(axum::extract::ConnectInfo(self.addr));
+        parts.extensions.insert(self.peer);
+    }
+
+    fn peer(&self) -> String {
+        self.peer.endpoint_id.fmt_short().to_string()
+    }
+}
+
+/// Serve `service` as HTTP/3 to iroh peers on `node`, until `shutdown`.
+///
+/// On shutdown, each connection sends GOAWAY and its in-flight requests get
+/// `settings.drain_grace` to finish, as on the TLS listener.
+pub(crate) async fn serve_app<S, B>(
+    node: IrohNode,
+    service: S,
+    settings: ConnSettings,
+    shutdown: CancellationToken,
+) where
+    S: tower::Service<Request<axum::body::Body>, Response = Response<B>, Error = Infallible>
+        + Clone
+        + Send
+        + 'static,
+    S::Future: Send + 'static,
+    B: http_body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<axum::BoxError>,
+{
+    let mut accepted = node.register(APP_ALPN);
+    let mut connections = JoinSet::new();
+    loop {
+        let conn = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => break,
+            Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+            conn = accepted.recv() => match conn {
+                Some(conn) => conn,
+                None => break,
+            },
+        };
+        let peer = IrohPeer {
+            endpoint_id: conn.remote_id(),
+        };
+        let stamp = IrohStamp {
+            addr: peer_socket_addr(&peer.endpoint_id),
+            peer,
+        };
+        let closed = {
+            let conn = conn.clone();
+            async move {
+                conn.closed().await;
+            }
+        };
+        connections.spawn(crate::h3_server::serve_h3(
+            super::quic::Connection::new(conn),
+            closed,
+            stamp,
+            service.clone(),
+            shutdown.clone(),
+            settings,
+        ));
+    }
+    let all_drained = async { while connections.join_next().await.is_some() {} };
+    if tokio::time::timeout(
+        settings.drain_grace.saturating_add(DRAIN_LINGER),
+        all_drained,
+    )
+    .await
+    .is_err()
+    {
+        connections.abort_all();
+    }
+}
+
+/// The connection limits for the app over iroh, from `[server.http]`.
+#[must_use]
+pub(crate) fn conn_settings(
+    limits: &crate::http_server::HttpLimits,
+    drain_grace: Duration,
+) -> ConnSettings {
+    ConnSettings {
+        keep_alive_timeout: limits.keep_alive_timeout,
+        drain_grace,
+        max_head_bytes: limits
+            .max_header_bytes
+            .map_or(crate::h3_server::DEFAULT_MAX_HEAD_BYTES, |v| {
+                u64::try_from(v).unwrap_or(u64::MAX)
+            }),
+        head_timeout: limits
+            .header_read_timeout
+            .or(limits.keep_alive_timeout)
+            .unwrap_or(crate::h3_server::DEFAULT_HEAD_TIMEOUT),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use bytes::Buf as _;
+
+    const DEADLINE: Duration = Duration::from_secs(10);
+
+    fn config(dir: &std::path::Path, name: &str) -> crate::config::IrohConfig {
+        crate::config::IrohConfig {
+            enabled: true,
+            secret_key_path: dir.join(name),
+            bind_addr: "127.0.0.1:0".to_owned(),
+            ..crate::config::IrohConfig::default()
+        }
+    }
+
+    fn settings() -> ConnSettings {
+        conn_settings(
+            &crate::http_server::HttpLimits::default(),
+            Duration::from_secs(2),
+        )
+    }
+
+    /// Echo what the request carries: the iroh peer, the connect info, and
+    /// any forwarded header that got through.
+    async fn whoami(
+        OptionalIrohPeer(peer): OptionalIrohPeer,
+        axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<SocketAddr>,
+        headers: axum::http::HeaderMap,
+    ) -> String {
+        let forwarded = FORWARDED_HEADERS
+            .iter()
+            .any(|name| headers.contains_key(*name));
+        format!(
+            "{}|{addr}|{forwarded}",
+            peer.map_or_else(|| "none".to_owned(), |p| p.endpoint_id.to_string())
+        )
+    }
+
+    fn app() -> axum::Router {
+        axum::Router::new().route("/whoami", axum::routing::get(whoami))
+    }
+
+    /// One GET over h3 on `conn`. Returns the status and the body.
+    async fn get(
+        conn: ::iroh::endpoint::Connection,
+        path: &str,
+    ) -> (axum::http::StatusCode, String) {
+        let (mut driver, mut send) = h3::client::new(crate::iroh::quic::Connection::new(conn))
+            .await
+            .expect("h3 client");
+        tokio::spawn(async move {
+            let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
+        });
+        let request = axum::http::Request::get(format!("https://iroh{path}"))
+            .header("x-forwarded-for", "203.0.113.9")
+            .header("forwarded", "for=203.0.113.9")
+            .body(())
+            .expect("request");
+        let mut stream = send.send_request(request).await.expect("sends");
+        stream.finish().await.expect("finishes");
+        let response = stream.recv_response().await.expect("a response");
+        let mut body = Vec::new();
+        while let Some(mut chunk) = stream.recv_data().await.expect("body") {
+            body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
+        }
+        (response.status(), String::from_utf8(body).expect("utf-8"))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_iroh_peer_calls_the_app_and_the_app_knows_who_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = IrohNode::bind(&config(dir.path(), "client.key")).await.unwrap();
+        let server = IrohNode::bind(&crate::config::IrohConfig {
+            allowed_peers: vec![client.id().to_string()],
+            ..config(dir.path(), "server.key")
+        })
+        .await
+        .unwrap();
+        let shutdown = CancellationToken::new();
+        tokio::spawn(server.clone().run(shutdown.clone()));
+        let serving = tokio::spawn(serve_app(
+            server.clone(),
+            app().into_service(),
+            settings(),
+            shutdown.clone(),
+        ));
+
+        let conn = tokio::time::timeout(DEADLINE, client.connect(&server.dial_addr(), APP_ALPN))
+            .await
+            .expect("in time")
+            .expect("connects");
+        let (status, body) = tokio::time::timeout(DEADLINE, get(conn, "/whoami"))
+            .await
+            .expect("in time");
+        assert_eq!(status, axum::http::StatusCode::OK);
+        let expected = format!(
+            "{}|{}|false",
+            client.id(),
+            peer_socket_addr(&client.id())
+        );
+        assert_eq!(body, expected, "the proven id, its address, no forwarded header");
+
+        shutdown.cancel();
+        tokio::time::timeout(DEADLINE, serving)
+            .await
+            .expect("the server drains in time")
+            .expect("no panic");
+        server.close().await;
+        client.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_not_on_the_allow_list_gets_no_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let friend = IrohNode::bind(&config(dir.path(), "friend.key")).await.unwrap();
+        let stranger = IrohNode::bind(&config(dir.path(), "stranger.key")).await.unwrap();
+        let server = IrohNode::bind(&crate::config::IrohConfig {
+            allowed_peers: vec![friend.id().to_string()],
+            ..config(dir.path(), "server.key")
+        })
+        .await
+        .unwrap();
+        let shutdown = CancellationToken::new();
+        tokio::spawn(server.clone().run(shutdown.clone()));
+        tokio::spawn(serve_app(
+            server.clone(),
+            app().into_service(),
+            settings(),
+            shutdown.clone(),
+        ));
+
+        let refused = tokio::time::timeout(DEADLINE, async {
+            let conn = stranger.connect(&server.dial_addr(), APP_ALPN).await?;
+            conn.closed().await;
+            Ok::<_, crate::iroh::IrohError>(())
+        })
+        .await;
+        assert!(refused.is_ok(), "the stranger's connection is closed");
+
+        shutdown.cancel();
+        for node in [server, friend, stranger] {
+            node.close().await;
+        }
+    }
+
+    #[test]
+    fn peer_addresses_are_unique_local_and_stable() {
+        let a = ::iroh::SecretKey::from_bytes(&[1; 32]).public();
+        let b = ::iroh::SecretKey::from_bytes(&[2; 32]).public();
+        let addr = peer_socket_addr(&a);
+        assert_eq!(addr, peer_socket_addr(&a), "stable");
+        assert_ne!(addr, peer_socket_addr(&b), "per peer");
+        let std::net::IpAddr::V6(ip) = addr.ip() else {
+            panic!("an IPv6 address")
+        };
+        assert_eq!(ip.octets()[0], 0xfd, "a unique local address");
+        assert_eq!(addr.port(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_extractor_rejects_a_request_that_did_not_come_over_iroh() {
+        let (mut parts, ()) = axum::http::Request::new(()).into_parts();
+        let rejected =
+            <IrohPeer as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &())
+                .await;
+        assert!(rejected.is_err());
+        let optional = <OptionalIrohPeer as axum::extract::FromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await;
+        assert_eq!(optional, Ok(OptionalIrohPeer(None)));
+    }
+}

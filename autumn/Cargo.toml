@@ -345,7 +345,7 @@ acme = ["tls", "custom-domains", "dep:instant-acme", "dep:rcgen", "dep:socket2",
 http3 = ["tls", "dep:h3", "dep:h3-quinn", "dep:quinn"]
 # iroh (`autumn_web::iroh`): an endpoint dialed by public key, with NAT
 # traversal. Off by default. It uses ring, not aws-lc-rs.
-iroh = ["dep:iroh"]
+iroh = ["dep:iroh", "dep:h3"]
 # Real-ACME end-to-end coverage against a Pebble container (issue #1863).
 # It turns on `acme` and `test-support`. It is a separate feature, so only the
 # Pebble CI step compiles the test.

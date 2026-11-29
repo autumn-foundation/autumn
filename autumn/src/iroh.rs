@@ -44,6 +44,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{IrohAddressLookup, IrohConfig, IrohRelayMode, parse_iroh_peer};
 
+mod quic;
+mod serve;
+
+pub use serve::{APP_ALPN, IrohPeer, OptionalIrohPeer, peer_socket_addr};
+pub(crate) use serve::{conn_settings, serve_app};
+
 pub use ::iroh::EndpointId;
 
 /// The ALPN of the cluster transport.

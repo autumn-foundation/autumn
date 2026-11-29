@@ -2141,6 +2141,11 @@ allowed_peers = []                           # endpoint ids that may connect
 - A key file that group or others can access is refused, unless
   `allow_readable_secret_key = true`. `http://` relay URLs need
   `allow_http_relay = true`.
+- `serve_app = true` serves the app to iroh peers as HTTP/3 on ALPN `h3`
+  (needs `allowed_peers`, or `serve_app_to_any_peer = true`). Handlers take
+  `autumn_web::iroh::IrohPeer { endpoint_id, .. }` (403 off iroh) or
+  `OptionalIrohPeer`. `ConnectInfo` is a per-peer `fd00::/8` address;
+  forwarded headers are removed.
 - `autumn_web::iroh::IrohNode` is on `AppState` when enabled:
   `register(alpn)` (applies `allowed_peers`), `connect(peer, alpn)`, `id()`,
   `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.

@@ -6179,6 +6179,23 @@ impl AppBuilder {
         // connect-info type. When it goes live depends on how the process started
         // (see below).
         let http_limits = crate::http_server::HttpLimits::from(&config.server.http);
+        // The app over iroh: the same service, for iroh peers. The drain waits
+        // for its requests too.
+        #[cfg(feature = "iroh")]
+        let iroh_app_task = iroh_node
+            .as_ref()
+            .filter(|_| config.iroh.serve_app)
+            .map(|node| {
+                tokio::spawn(crate::iroh::serve_app(
+                    node.clone(),
+                    service.clone(),
+                    crate::iroh::conn_settings(
+                        &http_limits,
+                        std::time::Duration::from_secs(shutdown_timeout),
+                    ),
+                    server_shutdown_wait.clone(),
+                ))
+            });
         let server_future: std::pin::Pin<
             Box<dyn std::future::Future<Output = std::io::Result<()>> + Send + 'static>,
         > = match bound_listener {
@@ -6587,6 +6604,10 @@ impl AppBuilder {
             exit_stop_managed_pg();
             std::process::exit(1);
         });
+        #[cfg(feature = "iroh")]
+        if let Some(task) = iroh_app_task {
+            let _ = task.await;
+        }
 
         // Time spent since phase 5. Every phase after the drain shares the one
         // `shutdown_timeout_secs` budget.

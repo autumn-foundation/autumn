@@ -330,6 +330,8 @@ iroh.enabled
 iroh.relay
 iroh.relay_urls
 iroh.secret_key_path
+iroh.serve_app
+iroh.serve_app_to_any_peer
 jobs
 jobs.backend
 jobs.default_timeout_ms

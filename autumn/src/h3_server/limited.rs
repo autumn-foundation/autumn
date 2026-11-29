@@ -20,7 +20,7 @@ use bytes::{Buf, Bytes};
 use h3::quic::{self, ConnectionErrorIncoming, StreamErrorIncoming, StreamId, WriteBuf};
 
 /// The byte limit on a unidirectional stream.
-pub(super) const UNI_STREAM_LIMIT: u64 = 64 * 1024;
+pub(crate) const UNI_STREAM_LIMIT: u64 = 64 * 1024;
 
 /// The HTTP/3 DATA frame type.
 const DATA_FRAME: u64 = 0x00;
@@ -181,7 +181,7 @@ fn poll_limited<S: quic::RecvStream<Buf = Bytes>>(
 }
 
 /// A receive stream with a byte limit.
-pub(super) struct LimitedRecv<S> {
+pub(crate) struct LimitedRecv<S> {
     inner: S,
     gate: Gate,
 }
@@ -207,7 +207,7 @@ impl<S: quic::RecvStream<Buf = Bytes>> quic::RecvStream for LimitedRecv<S> {
 
 /// A request stream whose receive side has a byte limit. Generic over the
 /// inner stream so that tests can drive it with a fake.
-pub(super) struct LimitedBidi<S> {
+pub(crate) struct LimitedBidi<S> {
     inner: S,
     gate: Gate,
 }
@@ -274,96 +274,115 @@ where
     }
 }
 
-/// Opens server-side streams.
-pub(super) struct LimitedOpenStreams {
-    inner: h3_quinn::OpenStreams,
+/// Opens server-side streams on the inner connection `O`.
+pub(crate) struct LimitedOpenStreams<O> {
+    inner: O,
     limit: u64,
 }
 
-fn open_bidi<B: Buf, O: quic::OpenStreams<B, BidiStream = h3_quinn::BidiStream<B>>>(
-    opener: &mut O,
-    limit: u64,
-    cx: &mut Context<'_>,
-) -> Poll<Result<LimitedBidi<h3_quinn::BidiStream<B>>, StreamErrorIncoming>> {
-    let inner = ready!(opener.poll_open_bidi(cx))?;
-    Poll::Ready(Ok(LimitedBidi {
-        inner,
-        gate: Gate::request(limit),
-    }))
-}
-
-impl<B: Buf> quic::OpenStreams<B> for LimitedOpenStreams {
-    type BidiStream = LimitedBidi<h3_quinn::BidiStream<B>>;
-    type SendStream = h3_quinn::SendStream<B>;
+impl<B, O> quic::OpenStreams<B> for LimitedOpenStreams<O>
+where
+    B: Buf,
+    O: quic::OpenStreams<B>,
+    O::BidiStream: quic::BidiStream<B> + quic::RecvStream<Buf = Bytes>,
+    <O::BidiStream as quic::BidiStream<B>>::RecvStream: quic::RecvStream<Buf = Bytes>,
+{
+    type BidiStream = LimitedBidi<O::BidiStream>;
+    type SendStream = O::SendStream;
 
     fn poll_open_bidi(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Self::BidiStream, StreamErrorIncoming>> {
-        open_bidi(&mut self.inner, self.limit, cx)
+        let inner = ready!(self.inner.poll_open_bidi(cx))?;
+        Poll::Ready(Ok(LimitedBidi {
+            inner,
+            gate: Gate::request(self.limit),
+        }))
     }
 
     fn poll_open_send(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Self::SendStream, StreamErrorIncoming>> {
-        quic::OpenStreams::<B>::poll_open_send(&mut self.inner, cx)
+        self.inner.poll_open_send(cx)
     }
 
     fn close(&mut self, code: h3::error::Code, reason: &[u8]) {
-        quic::OpenStreams::<B>::close(&mut self.inner, code, reason);
+        self.inner.close(code, reason);
     }
 }
 
-/// An `h3_quinn` connection whose receive streams have byte limits.
-pub(super) struct LimitedConnection {
-    inner: h3_quinn::Connection,
+/// A QUIC connection `C` whose receive streams have byte limits.
+///
+/// `C` is the `h3::quic` connection of a transport: `h3_quinn` for the TLS
+/// listener, the iroh shim for the iroh endpoint.
+pub(crate) struct LimitedConnection<C> {
+    inner: C,
     limit: u64,
 }
 
-impl LimitedConnection {
-    /// Wrap `conn`. `limit` is the largest frame, other than DATA, that a
+impl<C> LimitedConnection<C> {
+    /// Wrap `inner`. `limit` is the largest frame, other than DATA, that a
     /// request stream may declare.
-    pub(super) fn new(conn: quinn::Connection, limit: u64) -> Self {
-        Self {
-            inner: h3_quinn::Connection::new(conn),
-            limit,
-        }
+    pub(crate) const fn new(inner: C, limit: u64) -> Self {
+        Self { inner, limit }
     }
 }
 
-impl<B: Buf> quic::OpenStreams<B> for LimitedConnection {
-    type BidiStream = LimitedBidi<h3_quinn::BidiStream<B>>;
-    type SendStream = h3_quinn::SendStream<B>;
+impl<B, C> quic::OpenStreams<B> for LimitedConnection<C>
+where
+    B: Buf,
+    C: quic::OpenStreams<B>,
+    C::BidiStream: quic::BidiStream<B> + quic::RecvStream<Buf = Bytes>,
+    <C::BidiStream as quic::BidiStream<B>>::RecvStream: quic::RecvStream<Buf = Bytes>,
+{
+    type BidiStream = LimitedBidi<C::BidiStream>;
+    type SendStream = C::SendStream;
 
     fn poll_open_bidi(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Self::BidiStream, StreamErrorIncoming>> {
-        open_bidi(&mut self.inner, self.limit, cx)
+        let inner = ready!(self.inner.poll_open_bidi(cx))?;
+        Poll::Ready(Ok(LimitedBidi {
+            inner,
+            gate: Gate::request(self.limit),
+        }))
     }
 
     fn poll_open_send(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Self::SendStream, StreamErrorIncoming>> {
-        quic::OpenStreams::<B>::poll_open_send(&mut self.inner, cx)
+        self.inner.poll_open_send(cx)
     }
 
     fn close(&mut self, code: h3::error::Code, reason: &[u8]) {
-        quic::OpenStreams::<B>::close(&mut self.inner, code, reason);
+        self.inner.close(code, reason);
     }
 }
 
-impl<B: Buf> quic::Connection<B> for LimitedConnection {
-    type RecvStream = LimitedRecv<h3_quinn::RecvStream>;
-    type OpenStreams = LimitedOpenStreams;
+impl<B, C> quic::Connection<B> for LimitedConnection<C>
+where
+    B: Buf,
+    C: quic::Connection<B>,
+    C::BidiStream: quic::BidiStream<B> + quic::RecvStream<Buf = Bytes>,
+    <C::BidiStream as quic::BidiStream<B>>::RecvStream: quic::RecvStream<Buf = Bytes>,
+    C::RecvStream: quic::RecvStream<Buf = Bytes>,
+    <C::OpenStreams as quic::OpenStreams<B>>::BidiStream:
+        quic::BidiStream<B> + quic::RecvStream<Buf = Bytes>,
+    <<C::OpenStreams as quic::OpenStreams<B>>::BidiStream as quic::BidiStream<B>>::RecvStream:
+        quic::RecvStream<Buf = Bytes>,
+{
+    type RecvStream = LimitedRecv<C::RecvStream>;
+    type OpenStreams = LimitedOpenStreams<C::OpenStreams>;
 
     fn poll_accept_recv(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Self::RecvStream, ConnectionErrorIncoming>> {
-        let inner = ready!(quic::Connection::<B>::poll_accept_recv(&mut self.inner, cx))?;
+        let inner = ready!(self.inner.poll_accept_recv(cx))?;
         Poll::Ready(Ok(LimitedRecv {
             inner,
             gate: Gate::uni(),
@@ -374,7 +393,7 @@ impl<B: Buf> quic::Connection<B> for LimitedConnection {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Self::BidiStream, ConnectionErrorIncoming>> {
-        let inner = ready!(quic::Connection::<B>::poll_accept_bidi(&mut self.inner, cx))?;
+        let inner = ready!(self.inner.poll_accept_bidi(cx))?;
         Poll::Ready(Ok(LimitedBidi {
             inner,
             gate: Gate::request(self.limit),
@@ -383,7 +402,7 @@ impl<B: Buf> quic::Connection<B> for LimitedConnection {
 
     fn opener(&self) -> Self::OpenStreams {
         LimitedOpenStreams {
-            inner: quic::Connection::<B>::opener(&self.inner),
+            inner: self.inner.opener(),
             limit: self.limit,
         }
     }
