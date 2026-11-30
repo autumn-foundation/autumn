@@ -2873,13 +2873,13 @@ the build.
   `{ id = "RUSTSEC-…", reason = "why this is acceptable here; review-by <date>" }`.
   A waiver lets exactly one id through; the gate stays on and every other
   advisory still fails.
-- A fresh scaffold ships three waivers already — RUSTSEC-2023-0071 (`rsa`) and
-  RUSTSEC-2026-0387 (`crypto-bigint` 0.5), both reached through the
-  unconditional `jsonwebtoken` dependency, no patched release exists — and a
-  third, RUSTSEC-2026-0441 (`pin-utils`, unmaintained, via autumn-web's
-  `cfg(loom_models)` `loom` dependency). That is why day-one CI is green. Do
-  not remove one without checking
-  whether a fixed release has shipped. An unused-waiver warning means one of the
+- A fresh scaffold ships one waiver already — RUSTSEC-2026-0441 (`pin-utils`,
+  unmaintained, via autumn-web's `cfg(loom_models)` `loom` dependency). That
+  is why day-one CI is green. Apps scaffolded before autumn-web moved to
+  `jsonwebtoken` 12 also carry RUSTSEC-2023-0071 (`rsa` 0.9) and
+  RUSTSEC-2026-0387 (`crypto-bigint` 0.5); delete those after upgrading
+  autumn-web, once cargo-deny reports them unused. Do not remove a waiver
+  without checking whether a fixed release has shipped. An unused-waiver warning means one of the
   app author's own waivers went stale.
 - An app upgraded from a release before this gate existed receives the workflow
   but not `deny.toml` (the policy is the app's, so `autumn upgrade` never
