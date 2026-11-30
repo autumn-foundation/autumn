@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/auth.rs"
+file = "crates/autumn-web/src/auth.rs"
 function = "autumn_web::auth::DbApiTokenStore::verify_scoped"
 
 [plan]

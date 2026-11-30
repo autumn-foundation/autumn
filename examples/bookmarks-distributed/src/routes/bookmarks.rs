@@ -112,7 +112,7 @@ pub async fn by_tag(Path(tag): Path<String>) -> AutumnResult<Markup> {
 
 /// Like `autumn_web::form::text_input`, but also sets the native `type` and
 /// `required` attributes on the rendered `<input>`. `text_input` itself only
-/// ever renders `type="text"` with no `required` (see `autumn/src/form.rs`),
+/// ever renders `type="text"` with no `required` (see `crates/autumn-web/src/form.rs`),
 /// so a bare swap to it — as an earlier draft of this fix did — silently
 /// drops the browser-native required-field check, the URL keyboard/format
 /// hint, and the `aria-required` signal that the original hand-rolled `<input

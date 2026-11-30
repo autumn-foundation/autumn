@@ -21,7 +21,7 @@ findings = [
 notes = ""
 
 [[site]]
-file = "autumn/src/commentable.rs"
+file = "crates/autumn-web/src/commentable.rs"
 function = "autumn_web::commentable::read_page"
 
 [plan]

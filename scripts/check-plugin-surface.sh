@@ -4,7 +4,7 @@
 # THE DIVISION OF LABOUR
 #   The COMPILER does the load-bearing detection. `autumn-plugin-reference` is a
 #   real `Plugin` implementation that calls every surface declared
-#   `SurfaceTier::Stable` in `autumn/src/plugin_contract.rs`, so removing,
+#   `SurfaceTier::Stable` in `crates/autumn-web/src/plugin_contract.rs`, so removing,
 #   renaming, or re-signaturing one is a build failure in the `plugin-contract`
 #   CI job. Nothing in this script can (or tries to) replace that.
 #
@@ -21,7 +21,7 @@
 #   3.  Docs parity: `docs/plugins.md`'s "The declared surface" table lists
 #       exactly the registry's entries, each at the registry's tier.
 #   4.  Reference-plugin coverage: every STABLE entry has a
-#       `// surface: <name>` marker in `autumn-plugin-reference/src/lib.rs`, and
+#       `// surface: <name>` marker in `crates/autumn-plugin-reference/src/lib.rs`, and
 #       no marker names something the registry does not declare stable.
 #   5.  Ratchet over the SET of stable names, not their count
 #       (scripts/plugin-surface-baseline.txt). A count-only ratchet is defeated
@@ -73,9 +73,9 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-REGISTRY_FILE="autumn/src/plugin_contract.rs"
+REGISTRY_FILE="crates/autumn-web/src/plugin_contract.rs"
 DOCS_FILE="docs/plugins.md"
-REFERENCE_FILE="autumn-plugin-reference/src/lib.rs"
+REFERENCE_FILE="crates/autumn-plugin-reference/src/lib.rs"
 TEMPLATE_FILE="docs/migrations/TEMPLATE.md"
 NEXT_GUIDE="docs/migrations/next.md"
 WORKSPACE_MANIFEST="Cargo.toml"
@@ -87,10 +87,10 @@ BASELINE_FILE="scripts/plugin-surface-baseline.txt"
 # whose signatures the registry points at, included so a `Plugin` or
 # `plugin_conformance` edit prompts a Plugin-authors note too.
 SURFACE_PATHS=(
-  "autumn/src/plugin_contract.rs"
-  "autumn/src/plugin.rs"
-  "autumn/src/plugin_conformance.rs"
-  "autumn-plugin-reference/src/lib.rs"
+  "crates/autumn-web/src/plugin_contract.rs"
+  "crates/autumn-web/src/plugin.rs"
+  "crates/autumn-web/src/plugin_conformance.rs"
+  "crates/autumn-plugin-reference/src/lib.rs"
 )
 
 # The heading the migration guide uses for plugin-facing changes.
@@ -323,7 +323,7 @@ check_reference_coverage() {
 
 check_workspace_membership() {
   local root="$1"
-  if ! grep -q "\"$REFERENCE_CRATE\"" "$root/$WORKSPACE_MANIFEST"; then
+  if ! grep -q "\"crates/$REFERENCE_CRATE\"" "$root/$WORKSPACE_MANIFEST"; then
     fail "$REFERENCE_CRATE is not a workspace member in $WORKSPACE_MANIFEST — CI would never build the surface gate"
     return
   fi
@@ -509,7 +509,7 @@ trap cleanup EXIT
 
 make_fixture() {
   local dir="$1"
-  mkdir -p "$dir/autumn/src" "$dir/docs/migrations" "$dir/autumn-plugin-reference/src" "$dir/scripts"
+  mkdir -p "$dir/crates/autumn-web/src" "$dir/docs/migrations" "$dir/crates/autumn-plugin-reference/src" "$dir/scripts"
 
   cat >"$dir/$REGISTRY_FILE" <<'EOF'
 pub const PLUGIN_SURFACES: &[PluginSurface] = &[
@@ -558,7 +558,7 @@ EOF
   printf 'AppBuilder::nest\nPlugin::build\n' >"$dir/$BASELINE_FILE"
   printf '## Plugin authors\n\nNothing changed for plugin authors.\n' >"$dir/$TEMPLATE_FILE"
   printf '## Plugin authors\n\n- **Stable surface changed:** none.\n' >"$dir/$NEXT_GUIDE"
-  printf 'members = ["autumn", "autumn-plugin-reference"]\n' >"$dir/$WORKSPACE_MANIFEST"
+  printf 'members = ["crates/autumn-web", "crates/autumn-plugin-reference"]\n' >"$dir/$WORKSPACE_MANIFEST"
 }
 
 # Run the checks against a fixture, with the ratchet relaxed to the fixture's
@@ -739,7 +739,7 @@ FIXTURE
   expect_fail "an unsorted baseline" "$d"
 
   d="$SELF_TEST_DIR/not-a-member"; cp -r "$base" "$d"
-  printf 'members = ["autumn"]\n' >"$d/$WORKSPACE_MANIFEST"
+  printf 'members = ["crates/autumn-web"]\n' >"$d/$WORKSPACE_MANIFEST"
   expect_fail "reference crate dropped from the workspace" "$d"
 
   d="$SELF_TEST_DIR/template-lost-section"; cp -r "$base" "$d"

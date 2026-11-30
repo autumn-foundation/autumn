@@ -58,8 +58,8 @@ Each failure mode below became a test.
 ## 3. Six hats
 
 **White (facts).** No WAL/checkpoint handling exists anywhere in the tree today.
-`autumn-cli/src/db/s3.rs` is a working synchronous SigV4 S3 client (#1619).
-`autumn/src/alerts.rs` already escalates a non-healthy `HealthIndicator` past a
+`crates/autumn-cli/src/db/s3.rs` is a working synchronous SigV4 S3 client (#1619).
+`crates/autumn-web/src/alerts.rs` already escalates a non-healthy `HealthIndicator` past a
 grace period onto every configured channel. diesel's SQLite backend is in the
 graph under the plain `db` feature (the `sqlite` feature only flips
 `RuntimeConnection`). The default `cargo test --workspace` therefore *can*

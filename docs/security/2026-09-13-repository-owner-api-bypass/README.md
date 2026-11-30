@@ -13,14 +13,14 @@ auto-generated HTTP handlers
 `owner = <column>` (issue #1841) — including projects scaffolded by
 `autumn-cli generate scaffold`, which generated this exact declaration by
 default (see Blast radius)
-**Status:** fixed — `autumn-macros/src/repository.rs` (compile-time rejection)
-and `autumn-cli/src/generate/scaffold.rs` (generator now wires the policy it
+**Status:** fixed — `crates/autumn-macros/src/repository.rs` (compile-time rejection)
+and `crates/autumn-cli/src/generate/scaffold.rs` (generator now wires the policy it
 already creates into the same attribute)
 
 ## 🎯 Surface
 
 `#[repository(Model, table = "...", api = "/api/...", owner = <column>)]` is
-documented and tested (`autumn-macros/src/repository.rs`'s
+documented and tested (`crates/autumn-macros/src/repository.rs`'s
 `repository_owner_scoped_list_filters_owner_in_count_and_page` /
 `repository_owner_scoped_search_filters_all_three_phases`, both written
 against exactly this `api` + `owner` combination) as the lightweight
@@ -40,7 +40,7 @@ own rows." The five HTTP handlers `api = "..."` generates are:
 > Against an app that follows Autumn's own documented, macro-tested pattern —
 > declares `#[repository(Note, table = "notes", api = "/api/notes", owner =
 > author_id)]` to get a per-owner-scoped REST CRUD API, the exact combination
-> `autumn-macros/src/repository.rs`'s own unit tests exercise for issue #1841
+> `crates/autumn-macros/src/repository.rs`'s own unit tests exercise for issue #1841
 > — an attacker who is any other ordinary authenticated user of the same app
 > (not elevated, not cross-tenant — just a different principal) can read
 > **every** user's rows via `GET /api/notes`, and read, overwrite, or delete
@@ -52,7 +52,7 @@ own rows." The five HTTP handlers `api = "..."` generates are:
 
 ## 🔎 Root cause
 
-`owner = <column>` (`RepoConfig::owner_column`, `autumn-macros/src/repository.rs`)
+`owner = <column>` (`RepoConfig::owner_column`, `crates/autumn-macros/src/repository.rs`)
 is threaded into exactly two places, both **opt-in repository trait methods**
 that a hand-written handler must call explicitly with an owner id it resolves
 itself:
@@ -75,7 +75,7 @@ three. A `grep -n "owner"` over the entire auto-API-handler-generation block
 (`~lines 14846–16600`, covering list/get/create/update/delete) returns zero
 matches.
 
-The routes-audit classifier (`autumn/src/route_listing.rs::classify`) also
+The routes-audit classifier (`crates/autumn-web/src/route_listing.rs::classify`) also
 never consulted `owner_column` — only `api_doc.secured`, `api_doc.has_policy`,
 `repo_has_policy`, and `repo_has_scope` (`repository.scope_check.is_some()`).
 So `#[repository(api = "...", owner = ...)]` with no `policy`/`scope` fell
@@ -122,13 +122,13 @@ owner.
 
 Permanent regression test (the fix's actual "green"): a `trybuild`
 compile-fail fixture,
-`autumn/tests/compile-fail/repository_owner_api_without_policy_or_scope.rs`,
+`crates/autumn-web/tests/compile-fail/repository_owner_api_without_policy_or_scope.rs`,
 proving the exact same declaration above is now rejected at compile time —
-registered in `autumn/tests/integration/compile_fail.rs`. See `after.txt`.
+registered in `crates/autumn-web/tests/integration/compile_fail.rs`. See `after.txt`.
 
 ## 🩹 Fix
 
-`autumn-macros/src/repository.rs`'s `parse_repo_args` now rejects
+`crates/autumn-macros/src/repository.rs`'s `parse_repo_args` now rejects
 `api_path.is_some() && owner_column.is_some() && policy_type.is_none()` with
 a `syn::Error` naming the exact gap (`owner = <column> has no effect on the
 generated api = "..." CRUD routes`) and the ways out (add `policy`, or drop
@@ -153,7 +153,7 @@ alternative to `policy`), which still left `owner = <column>` + `api =
 `_api_get`/`_api_update`/`_api_delete` completely unguarded — the same
 underlying vulnerability, just gated behind one extra declared attribute.
 Codex's automated review on PR #2770 flagged this
-(`autumn-macros/src/repository.rs:1253`) before the PR merged; the condition
+(`crates/autumn-macros/src/repository.rs:1253`) before the PR merged; the condition
 was tightened to require `policy_type` unconditionally, the error message
 and a test were corrected, and a second `trybuild` fixture
 (`repository_owner_api_with_scope_but_no_policy.rs`) was added to pin the
@@ -193,7 +193,7 @@ plus two `trybuild` compile-fail fixtures for the two rejected shapes.
 ## 📡 Blast radius
 
 - **`autumn-cli`'s own `generate scaffold` command shipped this exact
-  pattern.** `render_repository_file` (`autumn-cli/src/generate/scaffold.rs`)
+  pattern.** `render_repository_file` (`crates/autumn-cli/src/generate/scaffold.rs`)
   emits `owner = <col>` on the standard owner-scoped path (`authorize_wiring`)
   but never wired the `{Pascal}Policy` it *also* generates and registers on
   the app into the same `#[repository(...)]` attribute — so `autumn generate
@@ -209,9 +209,9 @@ plus two `trybuild` compile-fail fixtures for the two rejected shapes.
   scaffold's own doc comment already told developers to do by hand, using the
   policy the scaffold was already generating and registering. Three
   `autumn-cli` tests updated to assert the new wiring
-  (`autumn-cli/src/generate/scaffold.rs`'s
+  (`crates/autumn-cli/src/generate/scaffold.rs`'s
   `searchable_with_owner_scoped_model_emits_scoped_wiring`,
-  `autumn-cli/tests/generate.rs`'s
+  `crates/autumn-cli/tests/generate.rs`'s
   `generated_owner_searchable_scaffold_cargo_checks` and
   `generated_nullable_owner_searchable_scaffold_cargo_checks`), and the four
   previously-failing generator-conformance tests were re-run locally and
@@ -231,7 +231,7 @@ plus two `trybuild` compile-fail fixtures for the two rejected shapes.
   is wired in, not only the `--live` (broadcasts) case the existing
   `draft_ext_import` gate covered. Fixed by widening that gate from `live` to
   `live || owner_column.is_some()`. See `after.txt` for the verification.
-- Codex also flagged (P1, `autumn-cli/src/generate/scaffold.rs:3030`) that a
+- Codex also flagged (P1, `crates/autumn-cli/src/generate/scaffold.rs:3030`) that a
   default non-`--api` owner-scoped scaffold's HTML `show`/index routes stay
   open because the generated policy's `can_show` returns `true`
   unconditionally. Investigated and **not a regression from this PR**: for a
@@ -240,7 +240,7 @@ plus two `trybuild` compile-fail fixtures for the two rejected shapes.
   is driven entirely by `render_routes_file`'s own template — a function this
   PR never touches and which receives its own independent `owner`/`authorize`
   parameters, not a re-parse of the repository attribute string `policy_attr`
-  lands in. "Public reads by default" is `autumn-cli/src/generate/policy.rs`'s
+  lands in. "Public reads by default" is `crates/autumn-cli/src/generate/policy.rs`'s
   documented, pre-existing design for the generated policy (module doc:
   "public reads, authenticated create, owner-or-admin update/delete";
   `can_show`'s own comment: "Reads are public by default. Tighten this if

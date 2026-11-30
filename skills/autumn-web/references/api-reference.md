@@ -15,20 +15,20 @@ Unmarked entries predate 0.6.0.
 
 | Crate | Directory | Notes |
 |---|---|---|
-| `autumn-macros-support` | `autumn-macros-support/` | Shared codegen helpers; no Autumn runtime deps, every macro crate pins it, so publish first |
-| `autumn-macros` | `autumn-macros/` | Core proc macros (routes, handlers, edge); depends on `autumn-macros-support` |
-| `autumn-macros-model` | `autumn-macros-model/` | `#[model]` / `#[commentable]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-macros-repository` | `autumn-macros-repository/` | `#[repository]` / `#[service]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-schema-core` | `autumn-schema-core/` | Schema primitives shared by the CLI; no Autumn runtime deps |
-| `autumn-edge` | `autumn-edge/` | Edge/WASM capsule runtime; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-web` | `autumn/` | Main framework crate; import path `autumn_web` |
-| `autumn-cli` | `autumn-cli/` | Binary crate; binary name `autumn` |
-| `autumn-admin-plugin` | `autumn-admin-plugin/` | First-party admin UI plugin |
-| `autumn-media-plugin` | `autumn-media-plugin/` | Live-streaming media plugin (broadcast + rooms) |
-| `autumn-storage-s3` | `autumn-storage-s3/` | S3-compatible `BlobStore` plugin |
-| `autumn-cache-redis` | `autumn-cache-redis/` | Redis cache plugin |
-| `autumn-search` | `autumn-search/` | Keyword + vector search plugin |
-| `autumn-billing` | `autumn-billing/` | Stripe subscription billing plugin |
+| `autumn-macros-support` | `crates/autumn-macros-support/` | Shared codegen helpers; no Autumn runtime deps, every macro crate pins it, so publish first |
+| `autumn-macros` | `crates/autumn-macros/` | Core proc macros (routes, handlers, edge); depends on `autumn-macros-support` |
+| `autumn-macros-model` | `crates/autumn-macros-model/` | `#[model]` / `#[commentable]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-macros-repository` | `crates/autumn-macros-repository/` | `#[repository]` / `#[service]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-schema-core` | `crates/autumn-schema-core/` | Schema primitives shared by the CLI; no Autumn runtime deps |
+| `autumn-edge` | `crates/autumn-edge/` | Edge/WASM capsule runtime; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-web` | `crates/autumn-web/` | Main framework crate; import path `autumn_web` |
+| `autumn-cli` | `crates/autumn-cli/` | Binary crate; binary name `autumn` |
+| `autumn-admin-plugin` | `crates/autumn-admin-plugin/` | First-party admin UI plugin |
+| `autumn-media-plugin` | `crates/autumn-media-plugin/` | Live-streaming media plugin (broadcast + rooms) |
+| `autumn-storage-s3` | `crates/autumn-storage-s3/` | S3-compatible `BlobStore` plugin |
+| `autumn-cache-redis` | `crates/autumn-cache-redis/` | Redis cache plugin |
+| `autumn-search` | `crates/autumn-search/` | Keyword + vector search plugin |
+| `autumn-billing` | `crates/autumn-billing/` | Stripe subscription billing plugin |
 
 All publishable crates share the `[workspace.package]` version and release
 together at `0.11.0`. This table lists the same crates, in the same order, as
@@ -207,7 +207,7 @@ consumed by `#[model]` itself, not separately-registered proc macros.
 `#[has_many(Target, through = join_table)]` declares a
 many-to-many association through a join table, adding `add_{singular}` /
 `remove_{singular}` / `set_{plural}` mutation helpers to the generated
-`#[repository]`. See the `#[model]` doc comment in `autumn-macros/src/lib.rs`
+`#[repository]`. See the `#[model]` doc comment in `crates/autumn-macros/src/lib.rs`
 and `docs/adr/0008-associations-and-eager-loading.md`.
 
 `#[model]` also consumes the `#[state_machine(transitions(from -> to,
@@ -1527,7 +1527,7 @@ double-submits and replays.
 
 | Method | Notes |
 |---|---|
-| `routes(Vec<Route>)` | Main route registration |
+| `routes(Vec<Route>)` | Main route registration. Optional: an app with no routes starts and serves `/health` and actuator. A worker, or a plugin that mounts its services with `merge`/`nest` (gRPC), needs no placeholder route (trunk-dev) |
 | `static_routes(Vec<StaticRouteMeta>)` | Static pre-render metadata |
 | `tasks(Vec<TaskInfo>)` | Scheduled tasks |
 | `jobs(Vec<JobInfo>)` | Background jobs |

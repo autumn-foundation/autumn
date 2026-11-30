@@ -3,7 +3,7 @@
 -- soft-deleting comments table, and `by = User, author_name = username`.
 -- The page read carries every column through the recursive CTE, so the
 -- outer query no longer re-reads each comment by primary key. The rest is
--- statements.sql, which is byte-for-byte what autumn/src/commentable.rs formats
+-- statements.sql, which is byte-for-byte what crates/autumn-web/src/commentable.rs formats
 -- (probe_parent, page_statement, next_top_level), with Postgres `$n` binds.
 PREPARE probe(bigint) AS
 SELECT "id" AS id FROM "posts" WHERE "posts"."id" = $1;

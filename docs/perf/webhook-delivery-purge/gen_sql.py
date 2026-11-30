@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the purge workload's SQL from autumn/src/webhook_outbound/sql_store.rs.
+"""Write the purge workload's SQL from crates/autumn-web/src/webhook_outbound/sql_store.rs.
 
 Runs docs/perf/webhook-reactivate/extract_sql.py (schema.sql and the two
 pgbench delivery scripts the store issues), moves the deliveries' timestamps
@@ -17,7 +17,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 SRC = pathlib.Path(os.environ.get(
-    "SQL_STORE_RS", ROOT / "autumn/src/webhook_outbound/sql_store.rs")).read_text()
+    "SQL_STORE_RS", ROOT / "crates/autumn-web/src/webhook_outbound/sql_store.rs")).read_text()
 out = pathlib.Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 # SQL_STORE_RS may be a pipe (`<(git show ...)`) that is read once and not

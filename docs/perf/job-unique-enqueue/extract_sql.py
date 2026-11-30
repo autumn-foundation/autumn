@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the enqueue SQL that autumn/src/job.rs ships (pg_insert_job without
+"""Write the enqueue SQL that crates/autumn-web/src/job.rs ships (pg_insert_job without
 telemetry-otlp, and pg_evict_expired_unique_key) as pgbench-ready SQL files.
 
 Usage: extract_sql.py OUT_DIR [JOB_RS]
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 out = Path(sys.argv[1])
-src_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[3] / "autumn/src/job.rs"
+src_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[3] / "crates/autumn-web/src/job.rs"
 src = src_path.read_text()
 
 

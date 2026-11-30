@@ -3,7 +3,7 @@
 #
 # Drives the REAL `autumn deploy` lifecycle against a REAL, freshly-provisioned
 # cloud VM over ssh/scp, mirroring the container e2e harness
-# (`autumn-cli/tests/deploy_e2e.rs`) but covering the four things a container
+# (`crates/autumn-cli/tests/deploy_e2e.rs`) but covering the four things a container
 # cannot:
 #
 #   1. real kernel reboot survival (`systemctl reboot`, not `is-enabled`),
