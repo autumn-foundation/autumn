@@ -140,14 +140,10 @@ pub fn compare(
         gap
     };
 
-    // A folded sketch keeps everything at or below its lowest key in that one
-    // bucket. Coarsen both sides to the same floor, the higher of the folded
-    // floors, so the bucket map stays shared and monotone.
-    let floor = [baseline, candidate]
-        .into_iter()
-        .filter(|sketch| sketch.is_collapsed())
-        .filter_map(|sketch| sketch.buckets().next().map(|(key, _)| key))
-        .max();
+    // A folded sketch knows only that its folded values sit at or below its
+    // fold floor, which a merge can carry under lower buckets. Coarsen both
+    // sides to the higher floor, so the bucket map stays shared and monotone.
+    let floor = baseline.fold_floor().max(candidate.fold_floor());
 
     let mut seen_a = baseline.zero_count();
     let mut seen_b = candidate.zero_count();
@@ -167,9 +163,8 @@ pub fn compare(
         if let Some((_, count)) = b.next_if(|&(k, _)| k == key) {
             seen_b = seen_b.saturating_add(count);
         }
-        // Below the floor the two sketches do not share bucket bounds, so the
-        // gap is read only once everything at or under the floor is counted.
-        // The floor is a key of the sketch that folded, so the walk lands on it.
+        // At or below the floor the two sketches do not share bucket bounds,
+        // so the gap is read only once everything up to the floor is counted.
         if floor.is_none_or(|floor| key >= floor) {
             distance = distance.max(fraction(seen_a, seen_b));
         }
@@ -384,6 +379,30 @@ mod tests {
         assert!(drift.distance() <= 0.01 + 1e-12, "{}", drift.distance());
         assert!(!drift.is_significant(0.01));
         assert_eq!(compare(&b, &a), Ok(Some(drift)));
+    }
+
+    #[test]
+    fn a_fold_merged_under_lower_buckets_keeps_its_floor() {
+        // A cap-1 sketch folds 99 ones and a 2 into one bucket; merging it into
+        // a full-cap sketch holding 0.5 puts a lower bucket beside the folded
+        // one. Against an exact sketch of the same 101 values the distance is
+        // zero; reading the gap at the 0.5 bucket would say 0.98.
+        let mut folded = DdSketch::new(0.01).with_max_buckets(1);
+        for _ in 0..99 {
+            folded.observe(1.0);
+        }
+        folded.observe(2.0);
+        let mut merged = sketch_of([0.5]);
+        merged.merge(&folded).unwrap();
+        let exact = sketch_of(
+            std::iter::once(0.5)
+                .chain(std::iter::repeat_n(1.0, 99))
+                .chain(std::iter::once(2.0)),
+        );
+        let drift = compare(&merged, &exact).unwrap().unwrap();
+        assert!(drift.distance() <= 1e-12, "{}", drift.distance());
+        assert!(!drift.is_significant(0.01));
+        assert_eq!(compare(&exact, &merged), Ok(Some(drift)));
     }
 
     #[test]

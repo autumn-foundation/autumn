@@ -113,6 +113,10 @@ pub struct DdSketch {
     min: f64,
     max: f64,
     collapsed: bool,
+    /// The highest key that has taken folded mass. Values recorded at or
+    /// below it may sit in any bucket up to it, even after a merge adds
+    /// lower buckets alongside.
+    fold_floor: Option<i32>,
 }
 
 impl DdSketch {
@@ -139,6 +143,7 @@ impl DdSketch {
             min: f64::INFINITY,
             max: f64::NEG_INFINITY,
             collapsed: false,
+            fold_floor: None,
         }
     }
 
@@ -284,6 +289,7 @@ impl DdSketch {
         self.min = self.min.min(other.min);
         self.max = self.max.max(other.max);
         self.collapsed |= other.collapsed;
+        self.fold_floor = self.fold_floor.max(other.fold_floor);
         self.fold_to_cap();
         Ok(())
     }
@@ -301,6 +307,12 @@ impl DdSketch {
     /// The non-zero buckets as `(key, count)`, lowest key first.
     pub(crate) fn buckets(&self) -> impl Iterator<Item = (i32, u64)> + '_ {
         self.buckets.iter().map(|(&key, &count)| (key, count))
+    }
+
+    /// The highest bucket key that holds folded mass, if any bucket does.
+    /// Everything recorded at or below it is only known to be at or below it.
+    pub(crate) const fn fold_floor(&self) -> Option<i32> {
+        self.fold_floor
     }
 
     /// An empty sketch with this one's accuracy and cap.
@@ -332,6 +344,7 @@ impl DdSketch {
                 return;
             };
             if let Some(mut next) = self.buckets.first_entry() {
+                self.fold_floor = self.fold_floor.max(Some(*next.key()));
                 let slot = next.get_mut();
                 *slot = slot.saturating_add(low);
             }
