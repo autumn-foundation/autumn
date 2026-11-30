@@ -841,16 +841,16 @@ ARCHIVE_FILES = (
 
 # Publishable crates whose rustdoc ships to docs.rs.
 RUSTDOC_CRATES = (
-    "autumn",
-    "autumn-cli",
-    "autumn-macros",
-    "autumn-edge",
-    "autumn-search",
-    "autumn-storage-s3",
-    "autumn-cache-redis",
-    "autumn-schema-core",
-    "autumn-admin-plugin",
-    "autumn-media-plugin",
+    "crates/autumn-web",
+    "crates/autumn-cli",
+    "crates/autumn-macros",
+    "crates/autumn-edge",
+    "crates/autumn-search",
+    "crates/autumn-storage-s3",
+    "crates/autumn-cache-redis",
+    "crates/autumn-schema-core",
+    "crates/autumn-admin-plugin",
+    "crates/autumn-media-plugin",
 )
 
 BLOCKQUOTE = re.compile(r"^[ \t]*(?:>[ \t]?)+")
@@ -1478,8 +1478,10 @@ def rustdoc_files():
     out = []
     for crate in RUSTDOC_CRATES:
         src = ROOT / crate / "src"
-        if src.exists():
-            out.extend(sorted(src.rglob("*.rs")))
+        # A listed crate that is gone is a stale list, not an empty corpus.
+        if not src.is_dir():
+            sys.exit(f"error: RUSTDOC_CRATES names {crate}, which has no src/")
+        out.extend(sorted(src.rglob("*.rs")))
     return out
 
 
