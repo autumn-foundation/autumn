@@ -3203,7 +3203,7 @@ async fn run_job_handler_inner(
     handler: JobHandler,
     state: AppState,
     tracked_key: Option<String>,
-    payload: Value,
+    mut payload: Value,
     final_attempt: bool,
     bounds: ExecutionBounds,
 ) -> (JobExecutionOutcome, PendingSettle) {
@@ -3231,7 +3231,13 @@ async fn run_job_handler_inner(
         .extension::<Arc<dyn crate::interceptor::JobInterceptor>>()
         .map(|arc| (*arc).clone());
 
-    let payload_for_handler = payload.clone();
+    // Only the interceptor reads `payload` once the handler has it, so
+    // without one the handler takes it rather than a deep copy.
+    let payload_for_handler = if interceptor.is_some() {
+        payload.clone()
+    } else {
+        std::mem::take(&mut payload)
+    };
     let next = Box::pin(async move {
         let future_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             (handler)(state, payload_for_handler)
@@ -4538,7 +4544,7 @@ impl JobClient {
     async fn enqueue_with_outcome_due_inner(
         &self,
         name: &str,
-        payload: Value,
+        mut payload: Value,
         due_at: Option<Timestamp>,
         now: Timestamp,
         relative_delay: Option<RelativeDelay>,
@@ -4595,7 +4601,13 @@ impl JobClient {
         let deduplicated_clone = deduplicated.clone();
 
         let id_for_enqueue = id.clone();
-        let payload_clone = payload.clone();
+        // Only an interceptor reads `payload` after this point, so without one
+        // the backend takes it rather than a deep copy.
+        let payload_clone = if self.interceptor.is_some() {
+            payload.clone()
+        } else {
+            std::mem::take(&mut payload)
+        };
         let actual_enqueue = async move {
             started_clone.store(true, ::std::sync::atomic::Ordering::SeqCst);
             let outcome = if let Some(sender) = &self.local_sender {
@@ -4616,7 +4628,7 @@ impl JobClient {
                     id: id_for_enqueue.clone(),
                     name: name.to_string(),
                     queue: job_queue.clone(),
-                    payload: payload_clone.clone(),
+                    payload: payload_clone,
                     attempt: 1,
                     max_attempts: job_max_attempts,
                     initial_backoff_ms: job_backoff_ms,
@@ -4698,7 +4710,7 @@ impl JobClient {
                     id_for_enqueue.clone(),
                     name,
                     &job_queue,
-                    payload_clone.clone(),
+                    payload_clone,
                     job_max_attempts,
                     job_backoff_ms,
                     due_at,
