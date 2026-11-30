@@ -8,9 +8,9 @@ new query fails the build until it has a profile.
 | Unit | a workload: one `[[bench]]` target | a query: one normalized SQL statement |
 | Measures | instructions (callgrind) and allocations (dhat) | plan shape and index use (`EXPLAIN`), call sites |
 | Catalog | `docs/perf/bolt/<package>/<bench>/` | `docs/perf/ledger/queries/<fingerprint>.toml` |
-| Manifest | `docs/perf/bolt/workloads.toml` | the capture of the Docker sweep |
-| Write it | `scripts/bolt-profile.sh <package>/<bench>` | `scripts/ledger-profile.sh` |
-| Gate | `scripts/check-perf-profiles.py bolt` (CI `lint`) | `scripts/check-perf-profiles.py ledger <capture>` (CI `Test (Docker)`) |
+| Manifest | `docs/perf/bolt/workloads.toml` | the captures of the Docker sweep and the SQLite suites |
+| Write it | `scripts/bolt-profile.sh <package>/<bench>` | `scripts/ledger-profile.sh`, `scripts/ledger-profile-sqlite.sh` |
+| Gate | `scripts/check-perf-profiles.py bolt` (CI `lint`) | `scripts/check-perf-profiles.py ledger <capture>` (CI `Test (Docker)` and `Test ledger-sqlite`) |
 
 The other directories here are deep, hand-written investigations of one hot
 path each. They seed a production-shaped fixture and read
@@ -25,6 +25,7 @@ flowchart LR
   bench -->|bolt-profile.sh| prof["callgrind.txt + dhat.txt + profile.toml"]
   prof --> boltgate
   sweep["Docker sweep with ledger-capture"] --> cap["capture-*.jsonl"]
+  sqlite["SQLite suites with ledger-capture"] --> cap
   cap -->|ledger_catalog.py update| q["queries/&lt;fp&gt;.toml"]
   cap --> ledgergate{{"ledger gate"}}
   q --> ledgergate
@@ -97,6 +98,11 @@ instrumentation before `main`. For each statement it records:
   database's schema with `pg_dump --schema-only` into a database on the
   Postgres 16 server that `AUTUMN_LEDGER_PLAN_URL` names, and plans there.
   The profile's `planned_on` says which.
+* **One SQLite plan**: `EXPLAIN QUERY PLAN`. SQLite has no switch like
+  `enable_seqscan`, so there is one plan. A file or shared-cache database
+  is opened on a read-only side connection. A private in-memory database
+  cannot be opened twice, so the capture keeps its `CREATE`, `ALTER` and
+  `DROP` statements and replays them into a new in-memory database.
 * **Calls**: how often each site ran each statement.
 
 Transaction control and `SET` are not queries. DDL is captured but not
@@ -104,7 +110,10 @@ gated: the migration gates cover it.
 
 CI's "Run Docker-dependent tests" step builds the `integration_tests` sweep
 with `ledger-capture`. The step after it runs the gate on the capture and
-uploads it as the `ledger-capture` artifact.
+uploads it as the `ledger-capture` artifact. The `Test ledger-sqlite` job
+runs every `sqlite_*` test target of autumn-web with `sqlite` and
+`ledger-capture`, runs the gate on that capture, and uploads it as the
+`ledger-capture-sqlite` artifact.
 
 ### What a profile holds
 
@@ -119,6 +128,9 @@ uploads it as the `ledger-capture` artifact.
   * `sort: <key>` when the plan still sorts with index scans preferred.
     That is what the planner chose, not proof that no index has the order:
     a bitmap scan and a sort can beat an ordered index scan.
+  * For SQLite: `full-scan: <table>` for a `SCAN` of a table,
+    `auto-index: <table>` when SQLite builds a temporary index, and
+    `sort: <what>` for `USE TEMP B-TREE`.
 * `[[site]]`: each production function that issues the statement.
 * `[plan]`: both plans, or why there is none.
 * `notes`: free text for a person. A refresh keeps it.
@@ -142,6 +154,14 @@ and run `scripts/perf/ledger_catalog.py update <dir>` on it.
 To capture part of the sweep, pass libtest filters:
 `scripts/ledger-profile.sh -- job::`.
 
+For a statement that runs only under `sqlite`, run
+`scripts/ledger-profile-sqlite.sh`. It needs no Docker. On a failed CI run,
+use the `ledger-capture-sqlite` artifact.
+
+A statement with no parameters can have the same text, and so the same
+fingerprint, on both backends. It then has one profile, with the plan of
+the backend that was captured first.
+
 ### Limits
 
 * The capture sees what the sweep runs. A query that no Docker test reaches
@@ -150,5 +170,8 @@ To capture part of the sweep, pass libtest filters:
   invokes the macro. When that crate is a test file, the capture treats the
   statement as a fixture. The `repository_crud` Bolt workload covers the
   generated code path.
+* Each `sqlite_*` target is its own process. Its capture starts when the
+  first pool is built, so a connection a test opens before that is not
+  seen.
 * A profile that the capture did not see is reported as stale, not failed.
   Delete it when its query is gone.

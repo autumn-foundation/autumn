@@ -81,9 +81,19 @@ use crate::error::AutumnError;
 pub type RuntimeConnection = diesel_async::AsyncPgConnection;
 /// See [`RuntimeConnection`] (Postgres variant) for the full contract. Under
 /// the `sqlite` feature the runtime is built against a `SQLite` connection.
-#[cfg(feature = "sqlite")]
+#[cfg(all(feature = "sqlite", not(feature = "ledger-capture")))]
 pub type RuntimeConnection =
     diesel_async::sync_connection_wrapper::SyncConnectionWrapper<diesel::SqliteConnection>;
+/// See [`RuntimeConnection`] (Postgres variant).
+///
+/// Under the Ledger capture, each blocking call runs through
+/// [`crate::ledger_capture::CaptureSpawn`]. It carries the async caller's
+/// stack to the thread that runs the statement.
+#[cfg(all(feature = "sqlite", feature = "ledger-capture"))]
+pub type RuntimeConnection = diesel_async::sync_connection_wrapper::SyncConnectionWrapper<
+    diesel::SqliteConnection,
+    crate::ledger_capture::CaptureSpawn,
+>;
 
 /// The diesel query backend the runtime is built against — the companion of
 /// [`RuntimeConnection`].
@@ -2104,6 +2114,9 @@ pub(crate) fn build_sqlite_pool_with(
     checkpoint_owner: SqliteCheckpointOwner,
     tuning: SqliteTuning,
 ) -> Result<Pool<RuntimeConnection>, PoolError> {
+    // A fleet database builds its pool here, not through `build_pool`.
+    #[cfg(feature = "ledger-capture")]
+    crate::ledger_capture::install();
     // Under `sqlite` the URL must name a SQLite target: everything below treats it as a
     // filename, so a Postgres URL, another backend's URL, a scheme typo or a bare path
     // would open a junk file. `DatabaseConfig::validate` rejects these at boot, but
