@@ -1244,6 +1244,19 @@ fn test_shards_partition_the_workspace_nextest_archive() {
         ),
         "`test-archive` must build `integration_tests` alone on macOS"
     );
+    // The same rustc on the 16 GB Linux runner: beside other compiles the
+    // host reclaims the runner (exit 143) during the build.
+    let linux_build = ci_job(&ci, "test-build");
+    let alone = linux_build
+        .find("cargo test --workspace --no-run --test integration_tests\n")
+        .expect("`test-build` must build `integration_tests` alone first");
+    let archive = linux_build
+        .find("cargo nextest archive --workspace \\\n")
+        .expect("`test-build` must archive every workspace test binary");
+    assert!(
+        alone < archive,
+        "`test-build` must build `integration_tests` before the workspace archive"
+    );
     // A cold macOS build fills the disk, and the runner is lost with no log.
     assert!(
         ci_job(&ci, "test-archive")

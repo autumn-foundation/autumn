@@ -973,6 +973,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Build `integration_tests` first and alone, as `test-archive` does
+          # on macOS. Its rustc peaks at about 13.2 GB on Linux too, and this
+          # runner has 16 GB. With other rustc processes beside it, the host
+          # reclaims the runner mid-build: exit 143, "The runner has received
+          # a shutdown signal", about 25 minutes in, with no error from cargo.
+          # `--workspace` keeps the feature set of the archive below, which
+          # then reuses the binary.
+          cargo test --workspace --no-run --test integration_tests
           mkdir -p "${RUNNER_TEMP}/nextest-archive" "${RUNNER_TEMP}/trybuild-archive"
           cargo nextest archive --workspace \
             --archive-file "${RUNNER_TEMP}/nextest-archive/workspace-tests.tar.zst"
