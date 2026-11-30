@@ -19,7 +19,7 @@ One command adds the dependency at a version compatible with your app's
 `autumn-web`, mounts the plugin in your `autumn_web::app()` builder chain, and
 prints any configuration still needed. It is safe to re-run, and it refuses —
 before touching any file — to install into an app on an incompatible
-`autumn-web` version. See [docs/plugins.md](https://github.com/autumn-foundation/autumn/blob/main/docs/plugins.md#installing-a-plugin).
+`autumn-web` version. See [docs/plugins.md](https://github.com/autumn-foundation/autumn/blob/trunk/docs/plugins.md#installing-a-plugin).
 
 ### Manual install
 
@@ -115,7 +115,7 @@ process decides where they run:
 Call `retention_on_every_role()` if each replica has its own recordings disk.
 Call `room_reaper_on_every_role()` for a fleet of only `web` replicas on a
 `db` room store.
-See [docs/guide/media.md](https://github.com/autumn-foundation/autumn/blob/main/docs/guide/media.md#background-tasks-and-roles).
+See [docs/guide/media.md](https://github.com/autumn-foundation/autumn/blob/trunk/docs/guide/media.md#background-tasks-and-roles).
 
 ### Migrating from Arroyo
 
@@ -158,5 +158,5 @@ safe across processes: joins from two processes never pass the seat cap.
 **Usable.** Broadcast (ingest, playback URLs, recording, retention), the encode
 workflows, the `MediaMTX` transport client, mesh rooms, and the
 `from_arroyo_env` shim all ship. See
-[docs/guide/media.md](https://github.com/autumn-foundation/autumn/blob/main/docs/guide/media.md)
+[docs/guide/media.md](https://github.com/autumn-foundation/autumn/blob/trunk/docs/guide/media.md)
 for the full guide.

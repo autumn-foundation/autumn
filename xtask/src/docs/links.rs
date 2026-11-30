@@ -99,27 +99,8 @@ pub fn check(root: &Path) -> Result<Report> {
         };
         let own = anchors.get(f.as_str()).unwrap_or(&empty);
         for t in markdown::link_targets(&markdown::strip_code(text)) {
-            match self_repo_link(&t) {
-                SelfRepo::Not => {}
-                SelfRepo::Pinned => continue,
-                SelfRepo::UnknownBranch(branch) => {
-                    defects.push(format!(
-                        "{f}: link names branch `{branch}`, which this repository does not have: `{t}` (use {})",
-                        LIVE_BRANCHES.join(" or ")
-                    ));
-                    continue;
-                }
-                SelfRepo::Tree { path, anchor } => {
-                    let resolved = normalize(&root.join(&path));
-                    if resolved.strip_prefix(root).is_err() {
-                        defects.push(format!("{f}: link target escapes the repository: `{t}`"));
-                    } else if !resolved.exists() {
-                        defects.push(format!("{f}: link target does not exist: `{t}`"));
-                    } else {
-                        check_anchor(f, &t, &resolved, root, &anchor, &anchors, &mut defects);
-                    }
-                    continue;
-                }
+            if check_self_repo(f, &t, root, &anchors, &mut defects) {
+                continue;
             }
             if ["http://", "https://", "mailto:", "tel:"]
                 .iter()
@@ -244,6 +225,36 @@ fn self_repo_link(t: &str) -> SelfRepo {
     } else {
         SelfRepo::UnknownBranch(branch.to_owned())
     }
+}
+
+/// Check `t` when it is an absolute link into this repository's tree.
+/// Returns whether it was one, so the caller moves on to the next link.
+fn check_self_repo(
+    f: &str,
+    t: &str,
+    root: &Path,
+    anchors: &HashMap<&str, HashSet<String>>,
+    defects: &mut Vec<String>,
+) -> bool {
+    match self_repo_link(t) {
+        SelfRepo::Not => return false,
+        SelfRepo::Pinned => {}
+        SelfRepo::UnknownBranch(branch) => defects.push(format!(
+            "{f}: link names branch `{branch}`, which this repository does not have: `{t}` (use {})",
+            LIVE_BRANCHES.join(" or ")
+        )),
+        SelfRepo::Tree { path, anchor } => {
+            let resolved = normalize(&root.join(&path));
+            if resolved.strip_prefix(root).is_err() {
+                defects.push(format!("{f}: link target escapes the repository: `{t}`"));
+            } else if !resolved.exists() {
+                defects.push(format!("{f}: link target does not exist: `{t}`"));
+            } else {
+                check_anchor(f, t, &resolved, root, &anchor, anchors, defects);
+            }
+        }
+    }
+    true
 }
 
 /// Report `anchor` when the page at `resolved` has no heading with that slug.
