@@ -10456,3 +10456,43 @@ fn s3_crates_share_uncapped_aws_pins() {
         );
     }
 }
+
+/// `postgresql_embedded`'s build script reads `POSTGRESQL_VERSION`. Only a
+/// full `=MAJOR.MINOR.PATCH` version makes it fetch one release tag and reuse
+/// its `~/.theseus` archive cache. `*`, a range or `=16` makes it page
+/// through the whole GitHub releases list on every cold build, which is how
+/// `managed-pg-bundled` builds failed in CI on a truncated, empty or
+/// rate-limited listing.
+#[test]
+fn bundled_postgres_version_is_pinned_exactly_for_workspace_builds() {
+    let path = workspace_root().join(".cargo/config.toml");
+    let config =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let value = config
+        .lines()
+        .map(str::trim)
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "POSTGRESQL_VERSION").then(|| value.trim().trim_matches('"').to_owned())
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{} sets no POSTGRESQL_VERSION under [env]; without it a \
+                 managed-pg-bundled build resolves `*` over the network",
+                path.display()
+            )
+        });
+    let parts: Vec<&str> = value
+        .strip_prefix('=')
+        .map(|rest| rest.split('.').collect())
+        .unwrap_or_default();
+    assert!(
+        parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())),
+        "POSTGRESQL_VERSION in {} is {value:?}; it must be an exact `=MAJOR.MINOR.PATCH` \
+         version, or postgresql_embedded's build script scans every release",
+        path.display()
+    );
+}

@@ -602,6 +602,9 @@ mod tenant_db_bulkhead;
 mod test_app_integration;
 mod test_db_integration;
 mod test_db_reset_table;
+// `TestDb` pool connections outlive the test runtime that opened them. Docker.
+#[cfg(feature = "db")]
+mod testdb_cross_runtime;
 mod throttle_route;
 mod time_zone_integration;
 #[cfg(feature = "tls")]

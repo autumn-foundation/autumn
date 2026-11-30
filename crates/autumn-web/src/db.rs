@@ -465,6 +465,21 @@ tokio::task_local! {
 }
 
 tokio::task_local! {
+    /// Set while [`Db::checkout`] waits on `pool.get()`.
+    ///
+    /// deadpool recycles an idle connection inside `pool.get()`, and the
+    /// diesel-async recycle check runs a ping query (`SELECT $1`) on it. That
+    /// connection still carries the [`RequestQueryTimer`] a previous request
+    /// installed (deadpool never resets instrumentation), and the timer probes
+    /// the *current* task's lanes, so without this scope the ping is counted
+    /// as an application query of the request that checked the connection
+    /// out: one more query in `Server-Timing`, cost metering and the test
+    /// harness's query count whenever a connection is reused.
+    #[cfg(feature = "db")]
+    static POOL_CHECKOUT: ();
+}
+
+tokio::task_local! {
     /// Task-local sink for request-wide SQL query capture, independent of the
     /// `Server-Timing` timing accumulator ([`REQUEST_DB_TIMINGS`]).
     ///
@@ -762,7 +777,8 @@ impl RequestQueryTimer {
     /// the start/finish accounting is unit-testable without constructing a
     /// (non-exhaustive, unstable-to-build) `InstrumentationEvent`.
     fn on_start(&mut self, now: crate::time::MonotonicInstant, sql: impl FnOnce() -> String) {
-        if !request_db_lane_active() {
+        // Pool housekeeping (the recycle ping) is never an application query.
+        if !request_db_lane_active() || POOL_CHECKOUT.try_with(|()| ()).is_ok() {
             self.pending = None;
             return;
         }
@@ -4070,7 +4086,7 @@ impl Db {
             crate::fault_injection::inject(crate::fault_injection::FaultTarget::Database)
                 .await
                 .map_err(|fault| AutumnError::service_unavailable_msg(fault.to_string()))?;
-            pool.get().await.map_err(|e| {
+            POOL_CHECKOUT.scope((), pool.get()).await.map_err(|e| {
                 tracing::error!("Failed to acquire database connection: {e}");
                 AutumnError::service_unavailable_msg(e.to_string())
             })
@@ -5486,6 +5502,49 @@ mod tests {
         );
         // No in-flight statement was recorded, so on_finish is a no-op.
         timer.on_finish(t0.saturating_add(Duration::from_micros(500)));
+    }
+
+    /// The pool's recycle ping runs inside `pool.get()`, on a connection that
+    /// may still carry a previous request's timer. Inside [`POOL_CHECKOUT`]
+    /// the timer must not record it, or a reused connection reports one
+    /// query more than the request ran.
+    #[cfg(feature = "db")]
+    #[tokio::test]
+    async fn request_query_timer_ignores_the_pool_recycle_ping() {
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let timings = Arc::new(RequestDbTimings::default());
+        REQUEST_QUERY_CAPTURE
+            .scope(
+                Arc::clone(&captured),
+                REQUEST_DB_TIMINGS.scope(Arc::clone(&timings), async {
+                    // The stale timer a previous request left on the connection.
+                    let mut timer = RequestQueryTimer::default();
+                    let t0 = crate::time::MonotonicInstant::ORIGIN;
+                    POOL_CHECKOUT
+                        .scope((), async {
+                            timer.on_start(t0, || "SELECT $1 -- binds: [1]".to_string());
+                            timer.on_finish(t0.saturating_add(Duration::from_millis(1)));
+                        })
+                        .await;
+                    assert_eq!(
+                        timings.query_count.load(Ordering::Relaxed),
+                        0,
+                        "the recycle ping is not an application query"
+                    );
+
+                    timer.on_start(t0, || "SELECT * FROM users".to_string());
+                    timer.on_finish(t0.saturating_add(Duration::from_millis(1)));
+                    assert_eq!(timings.query_count.load(Ordering::Relaxed), 1);
+                }),
+            )
+            .await;
+        let sql: Vec<String> = captured
+            .lock()
+            .expect("capture lock")
+            .iter()
+            .map(|q| q.sql.clone())
+            .collect();
+        assert_eq!(sql, vec!["SELECT * FROM users".to_owned()]);
     }
 
     /// Regression for the stale-timer / housekeeping-`SET` bug: a pooled

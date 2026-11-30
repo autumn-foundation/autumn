@@ -4664,6 +4664,46 @@ impl crate::interceptor::DbConnectionInterceptor for ComposedDbInterceptor {
 
 // ── TestDb ─────────────────────────────────────────────────────
 
+/// The runtime that drives every [`TestDb`] connection.
+///
+/// An `AsyncPgConnection` spawns the task that drives its socket on the
+/// runtime that opened it. Each `#[tokio::test]` has its own runtime, and
+/// [`TestDb::shared()`] hands one pool to all of them. A connection opened
+/// on test A's runtime stops working when test A returns, even while test B
+/// is in the middle of a query on it: B gets `connection closed`. Opening
+/// every pool connection on this process-lifetime runtime instead keeps each
+/// connection alive for as long as the pool holds it, whichever test uses it.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+fn pool_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("autumn-testdb-pool")
+            .enable_all()
+            .build()
+            .expect("failed to start the TestDb connection runtime")
+    })
+}
+
+/// The pool's `custom_setup`: open the connection on [`pool_runtime`].
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+fn establish_on_pool_runtime(
+    url: &str,
+) -> futures::future::BoxFuture<'_, diesel::ConnectionResult<AsyncPgConnection>> {
+    use diesel_async::AsyncConnection as _;
+
+    let url = url.to_owned();
+    let opened = pool_runtime().spawn(async move { AsyncPgConnection::establish(&url).await });
+    Box::pin(async move {
+        opened.await.unwrap_or_else(|join_error| {
+            Err(diesel::ConnectionError::BadConnection(format!(
+                "the TestDb connection task failed: {join_error}"
+            )))
+        })
+    })
+}
+
 /// Shared Postgres testcontainer for database integration tests.
 ///
 /// Under `--features sqlite` this type is a tempfile `SQLite` database instead
@@ -4713,7 +4753,7 @@ impl TestDb {
     /// For most test suites, prefer [`TestDb::shared()`] to reuse a
     /// single container across all tests.
     pub async fn new() -> Self {
-        use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+        use diesel_async::pooled_connection::{AsyncDieselConnectionManager, ManagerConfig};
         use testcontainers::runners::AsyncRunner;
         use testcontainers_modules::postgres::Postgres;
 
@@ -4732,7 +4772,12 @@ impl TestDb {
             .expect("failed to build test router");
         let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
 
-        let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&url);
+        let mut manager_config = ManagerConfig::<AsyncPgConnection>::default();
+        manager_config.custom_setup = Box::new(establish_on_pool_runtime);
+        let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new_with_config(
+            &url,
+            manager_config,
+        );
         let pool = Pool::builder(manager)
             .max_size(5)
             .build()
