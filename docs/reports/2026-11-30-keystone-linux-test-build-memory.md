@@ -66,7 +66,7 @@ overlaps it, it does not fit.
 At the current rate, about 1 in 5 trunk-dev builds dies, and every Linux
 test slice, trybuild shard and coverage lane behind it is skipped, so
 `Test suite` goes red. The consolidated binary's source grows about
-1.1 MB a month (`autumn/tests/integration`: 2.5 MB on 08-01, 3.5, 4.9, 6.3,
+1.1 MB a month (`autumn/tests/integration`, now `crates/autumn-web/tests/integration`: 2.5 MB on 08-01, 3.5, 4.9, 6.3,
 6.8 MB on 11-30; 198 → 412 files). The headroom only shrinks.
 
 ## Decision (two-way door, decided in this PR)
