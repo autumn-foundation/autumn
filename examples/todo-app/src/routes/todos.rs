@@ -139,6 +139,15 @@ fn todo_item(todo: &Todo) -> Markup {
         "flex-1 text-stone-700 hover:text-amber-700 transition-colors"
     };
 
+    // Both row buttons are icon-only, so each carries its purpose in
+    // `aria-label`. The toggle's label names the state it flips to.
+    let toggle_label = if todo.completed {
+        format!("Mark \"{}\" as not done", todo.title)
+    } else {
+        format!("Mark \"{}\" as done", todo.title)
+    };
+    let delete_label = format!("Delete \"{}\"", todo.title);
+
     html! {
         li id=(format!("todo-{}", todo.id))
            class="group flex items-center gap-3 px-4 py-3 bg-white rounded-lg \
@@ -147,9 +156,10 @@ fn todo_item(todo: &Todo) -> Markup {
             button hx-post=(paths::toggle(todo.id))
                    hx-target=(format!("#todo-{}", todo.id))
                    hx-swap="outerHTML"
+                   aria-label=(toggle_label)
                    class=(check_classes) {
                 @if todo.completed {
-                    span class="text-xs font-bold" { (check_icon) }
+                    span class="text-xs font-bold" aria-hidden="true" { (check_icon) }
                 }
             }
             a href=(paths::detail(todo.id))
@@ -160,10 +170,11 @@ fn todo_item(todo: &Todo) -> Markup {
                    hx-target=(format!("#todo-{}", todo.id))
                    hx-swap="outerHTML"
                    hx-confirm="Delete this todo?"
+                   aria-label=(delete_label)
                    class="opacity-0 group-hover:opacity-100 text-stone-400 \
                           hover:text-red-500 transition-all cursor-pointer p-1" {
                 // Trash icon (SVG)
-                (autumn_web::PreEscaped(r#"<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>"#))
+                (autumn_web::PreEscaped(r#"<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>"#))
             }
         }
     }
@@ -718,6 +729,50 @@ mod tests {
         assert!(html.contains("/todos/42/toggle"));
         assert!(html.contains("href=\"/todos/42\""));
         assert!(html.contains("hx-delete=\"/todos/42\""));
+    }
+
+    /// Both row buttons need an accessible name (axe `button-name`, critical).
+    /// The toggle's name says which way it flips, so a screen-reader user
+    /// can tell an open todo from a done one.
+    #[test]
+    fn todo_item_buttons_have_accessible_names() {
+        let mut todo = Todo {
+            id: 7,
+            title: "Buy milk".into(),
+            completed: false,
+            created_at: unix_epoch(),
+        };
+        let open = todo_item(&todo).into_string();
+        assert!(
+            open.contains(r#"aria-label="Mark &quot;Buy milk&quot; as done""#),
+            "{open}"
+        );
+        assert!(
+            open.contains(r#"aria-label="Delete &quot;Buy milk&quot;""#),
+            "{open}"
+        );
+
+        todo.completed = true;
+        let done = todo_item(&todo).into_string();
+        assert!(
+            done.contains(r#"aria-label="Mark &quot;Buy milk&quot; as not done""#),
+            "{done}"
+        );
+        // The check mark is decoration; the label already carries the state.
+        assert!(done.contains(r#"aria-hidden="true""#), "{done}");
+    }
+
+    /// A title with markup in it stays text inside the label.
+    #[test]
+    fn todo_item_button_labels_escape_the_title() {
+        let todo = Todo {
+            id: 8,
+            title: r#"<b onclick="x">"#.into(),
+            completed: false,
+            created_at: unix_epoch(),
+        };
+        let html = todo_item(&todo).into_string();
+        assert!(!html.contains(r#"<b onclick"#), "{html}");
     }
 
     #[test]
