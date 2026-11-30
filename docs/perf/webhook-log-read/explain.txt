@@ -1,0 +1,24 @@
+== log by id = '5000000000'
+                                                                            QUERY PLAN                                                                            
+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using autumn_webhook_deliveries_pkey on public.autumn_webhook_deliveries (actual rows=0 loops=1)
+   Output: id, subscription_id, topic, payload, request_headers, response_status, response_body, elapsed_ms, attempt, max_attempts, is_dlq, last_error, logged_at
+   Index Cond: (autumn_webhook_deliveries.id = '5000000000'::text)
+   Buffers: shared read=3
+ Query Identifier: -164776554971225061
+ Planning:
+   Buffers: shared hit=127 read=39
+(7 rows)
+
+== log by id = 'd500000'
+                                                                            QUERY PLAN                                                                            
+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using autumn_webhook_deliveries_pkey on public.autumn_webhook_deliveries (actual rows=1 loops=1)
+   Output: id, subscription_id, topic, payload, request_headers, response_status, response_body, elapsed_ms, attempt, max_attempts, is_dlq, last_error, logged_at
+   Index Cond: (autumn_webhook_deliveries.id = 'd500000'::text)
+   Buffers: shared hit=1 read=3
+ Query Identifier: -164776554971225061
+ Planning:
+   Buffers: shared hit=166
+(7 rows)
+
