@@ -182,54 +182,66 @@ pub async fn send(
     // The connection stays in the pool: a stream error leaves it usable,
     // and a closed one leaves when its driver stops, or at its next request.
     let failed = |step: &str, err: &StreamError| SendError::Sent(format!("{step} failed: {err}"));
-    // Upload the body and read the response at the same time: a server can
-    // answer before it reads the body (401, 413), and then it stops the
-    // upload. Its answer is the result, not the failed upload.
+    // Upload the body while the response comes in. A server can answer
+    // before it reads the body (401, 413) and stop the upload: its answer is
+    // the result, not the failed upload. A server can also stream its answer
+    // from the body, so the upload goes on until the whole response is read.
     let (mut upload_half, mut stream) = stream.split();
     let mut uploading = true;
-    let response = {
+    let mut upload_error = None;
+    let (response, collected) = {
         let upload = async {
             if !body.is_empty() {
                 upload_half.send_data(body).await?;
             }
             upload_half.finish().await
         };
-        let response = stream.recv_response();
-        tokio::pin!(upload, response);
-        let mut upload_error = None;
-        loop {
-            tokio::select! {
-                biased;
-                received = &mut response => {
-                    break received.map_err(|err| {
-                        upload_error.as_ref().map_or_else(
-                            || failed("reading the response", &err),
-                            |sending| failed("sending the body", sending),
-                        )
-                    })?;
+        tokio::pin!(upload);
+        let response = {
+            let response = stream.recv_response();
+            tokio::pin!(response);
+            loop {
+                tokio::select! {
+                    biased;
+                    received = &mut response => {
+                        break received.map_err(|err| {
+                            upload_error.as_ref().map_or_else(
+                                || failed("reading the response", &err),
+                                |sending| failed("sending the body", sending),
+                            )
+                        })?;
+                    }
+                    sent = &mut upload, if uploading => {
+                        uploading = false;
+                        upload_error = sent.err();
+                    }
                 }
-                sent = &mut upload, if uploading => {
-                    uploading = false;
-                    upload_error = sent.err();
+            }
+        };
+        let mut collected = Vec::new();
+        if discard_body {
+            stream.stop_sending(Code::H3_REQUEST_CANCELLED);
+        } else {
+            loop {
+                tokio::select! {
+                    biased;
+                    chunk = stream.recv_data() => {
+                        match chunk.map_err(|err| failed("reading the response body", &err))? {
+                            Some(mut chunk) => collected
+                                .extend_from_slice(&chunk.copy_to_bytes(chunk.remaining())),
+                            None => break,
+                        }
+                    }
+                    // The answer is on its way: a failed upload no longer matters.
+                    _ = &mut upload, if uploading => uploading = false,
                 }
             }
         }
+        (response, collected)
     };
-    // The answer came before the whole body: the peer does not want the rest.
+    // The whole response is in: the peer does not want the rest of the body.
     if uploading {
         upload_half.stop_stream(Code::H3_REQUEST_CANCELLED);
-    }
-    let mut collected = Vec::new();
-    if discard_body {
-        stream.stop_sending(Code::H3_REQUEST_CANCELLED);
-    } else {
-        while let Some(mut chunk) = stream
-            .recv_data()
-            .await
-            .map_err(|err| failed("reading the response body", &err))?
-        {
-            collected.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
-        }
     }
     let (parts, ()) = response.into_parts();
     Ok(Response::from_parts(parts, Bytes::from(collected)))
@@ -355,6 +367,12 @@ mod tests {
                     axum::routing::get(|| async { axum::Json(serde_json::json!({ "n": 3 })) }),
                 )
                 .route("/echo", axum::routing::any(echo))
+                .route(
+                    "/stream-echo",
+                    axum::routing::post(|body: axum::body::Body| async move {
+                        axum::http::Response::new(body)
+                    }),
+                )
                 .route(
                     "/reject",
                     axum::routing::post(|| async { axum::http::StatusCode::PAYLOAD_TOO_LARGE }),
@@ -713,6 +731,31 @@ mod tests {
         .expect("in time")
         .expect("the server's answer, not a send error");
         assert_eq!(response.status(), 413);
+        peers.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_streamed_answer_gets_the_whole_upload() {
+        let peers = Peers::new().await;
+        let client = Client::new()
+            .with_iroh(peers.client.clone())
+            .with_base_url(peers.base());
+        // The handler answers at once and streams the request body back, so
+        // the upload must go on after the response head arrives.
+        let body: Vec<u8> = (0..16u32 << 20).map(|i| (i % 251) as u8).collect();
+        let response = tokio::time::timeout(
+            DEADLINE,
+            client
+                .post("/stream-echo")
+                .bytes_body(body.clone())
+                .no_retry()
+                .send(),
+        )
+        .await
+        .expect("in time")
+        .expect("sent");
+        assert_eq!(response.status(), 200);
+        assert!(response.bytes() == body, "the whole body comes back");
         peers.close().await;
     }
 
