@@ -2,13 +2,13 @@
 
 ## 🎯 Workload
 
-`POST /admin/{slug}/actions` (`autumn-admin-plugin/src/routes.rs`,
+`POST /admin/{slug}/actions` (`crates/autumn-admin-plugin/src/routes.rs`,
 `model_action`) is the admin panel's bulk-action endpoint: it parses a form
 body carrying `action=<name>` plus a **repeated, uncapped** `ids=<id>` field
 (one entry per row an operator selected in the list view), then calls
 `model.execute_action(&pool, &action, ids)`.
 
-[`AdminModel::execute_action`](../../../autumn-admin-plugin/src/traits.rs)
+[`AdminModel::execute_action`](../../../crates/autumn-admin-plugin/src/traits.rs)
 (the default every model gets unless it overrides the method) dispatches
 `"delete"`/`"restore"`/`"purge"` by looping over `ids` and calling the
 model's single-row `delete`/`restore`/`purge` once per id:
@@ -24,7 +24,7 @@ model's single-row `delete`/`restore`/`purge` once per id:
 }
 ```
 
-[`ExperimentAdminModel`](../../../autumn-admin-plugin/src/experiments.rs)
+[`ExperimentAdminModel`](../../../crates/autumn-admin-plugin/src/experiments.rs)
 (the built-in admin model for A/B experiments, `/admin/experiments/`)
 didn't override `execute_action`, so it inherited this loop. Its `delete()`
 is a `pool.get()` + single-row CTE round trip
@@ -63,7 +63,7 @@ This is the same shape already closed for `TokenAdminModel`
 `ExperimentAdminModel` was the next model left on the trait default.
 
 **Fixture**: a 3,000-row `autumn_experiments` table (the real schema from
-`autumn/migrations/20260530300000_create_experiments/up.sql`, included
+`crates/autumn-web/migrations/20260530300000_create_experiments/up.sql`, included
 verbatim via `include_str!` so the fixture can't drift from what the admin
 UI actually manages) — a plausible size for a long-lived app that never
 prunes concluded/archived experiments. 35% NULL `description`, state
@@ -190,7 +190,7 @@ actually removed, so no other clause needs to change."
 
 ## 🔧 Change
 
-`autumn-admin-plugin/src/experiments.rs`: `ExperimentAdminModel` now
+`crates/autumn-admin-plugin/src/experiments.rs`: `ExperimentAdminModel` now
 overrides `execute_action`. The `"delete"` branch issues one
 `WITH deleted AS (DELETE FROM autumn_experiments WHERE id = ANY($1) RETURNING name), _del_assignments AS (DELETE FROM autumn_experiment_assignments WHERE experiment IN (SELECT name FROM deleted)), _del_overrides AS (DELETE FROM autumn_experiment_overrides WHERE experiment IN (SELECT name FROM deleted)), _audit AS (INSERT INTO autumn_experiment_changes (experiment, mutation, actor) SELECT name, 'deleted', NULL FROM deleted) SELECT COUNT(*) AS count FROM deleted`
 bound to the full `ids: Vec<i64>`, and returns `ids.len()` — matching the
@@ -291,10 +291,10 @@ against the fix.
 
 Neither `autumn_experiment_assignments` nor `autumn_experiment_overrides`
 has a foreign key to `autumn_experiments` (confirmed against the
-migration, `autumn/migrations/20260530300000_create_experiments/up.sql`)
+migration, `crates/autumn-web/migrations/20260530300000_create_experiments/up.sql`)
 — the cascade is hand-written SQL in `delete()`/`execute_action`, not an
 `ON DELETE CASCADE` constraint. `PgExperimentStore::record_assignment`
-(`autumn/src/experiments.rs`) takes a `pg_advisory_xact_lock` keyed on the
+(`crates/autumn-web/src/experiments.rs`) takes a `pg_advisory_xact_lock` keyed on the
 **actor**, not the experiment, before inserting a new assignment row; it
 does not coordinate with a concurrent delete on that experiment at all.
 So if an operator bulk-deletes a `running` experiment while live traffic

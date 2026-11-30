@@ -3,9 +3,9 @@ use vstd::prelude::*;
 verus! {
 
 // Model of generation shipping of a fleet (`ShipMode::Generations` in
-// `autumn/src/db/fleet_engine.rs`, the shipper in
-// `autumn/src/db/fleet/generations.rs`, and the fence in
-// `autumn/src/replication/fence.rs`).
+// `crates/autumn-web/src/db/fleet_engine.rs`, the shipper in
+// `crates/autumn-web/src/db/fleet/generations.rs`, and the fence in
+// `crates/autumn-web/src/replication/fence.rs`).
 //
 // A file is its content hash, a `nat`. A generation is a `nat` id. Times are
 // epoch milliseconds.

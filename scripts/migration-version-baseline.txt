@@ -20,39 +20,39 @@
 # Both mint a full YYYYMMDDHHMMSS, so two authors collide only if they
 # generate in the same second.
 #
-# Note what is NOT here: `autumn/migrations/20260530200000_create_feature_flags`
+# Note what is NOT here: `crates/autumn-web/migrations/20260530200000_create_feature_flags`
 # passes, because `200000` is a real time. The rule is precision, not the
 # presence of zeros.
 
 
-# autumn-cli/src/starters/saas/migrations — Starter template. Copied into a new project verbatim, so its
+# crates/autumn-cli/src/starters/saas/migrations — Starter template. Copied into a new project verbatim, so its
 # versions become a user app's versions.
-autumn-cli/src/starters/saas/migrations/00000000000000_create_saas
-autumn-cli/src/starters/saas/migrations/00000000000001_create_password_reset_tokens
+crates/autumn-cli/src/starters/saas/migrations/00000000000000_create_saas
+crates/autumn-cli/src/starters/saas/migrations/00000000000001_create_password_reset_tokens
 
-# autumn-media-plugin/migrations — Plugin migrations. Applied alongside the framework's and the
+# crates/autumn-media-plugin/migrations — Plugin migrations. Applied alongside the framework's and the
 # app's own, into one shared version space.
-autumn-media-plugin/migrations/20260720000000_media_rooms
+crates/autumn-media-plugin/migrations/20260720000000_media_rooms
 
-# autumn/migrations — Framework migrations. These ship into every Autumn app, so a
+# crates/autumn-web/migrations — Framework migrations. These ship into every Autumn app, so a
 # collision here lands in every user database.
-autumn/migrations/00000000000000_create_api_tokens
-autumn/migrations/20260512000000_create_api_tokens
-autumn/migrations/20260513000000_create_job_queue
-autumn/migrations/20260515000000_create_repository_commit_hook_queue
-autumn/migrations/20260519000000_add_trace_context_to_jobs
-autumn/migrations/20260526000000_create_version_history
-autumn/migrations/20260530000000_create_runtime_config
-autumn/migrations/20260530300000_create_experiments
-autumn/migrations/20260610000000_add_job_uniqueness_concurrency
-autumn/migrations/20260611000000_add_pending_unique_key_to_jobs
-autumn/migrations/20260612000000_create_shard_directory
-autumn/migrations/20260627000000_create_shard_map
-autumn/migrations/20260628000000_add_queue_to_jobs
-autumn/migrations/20260630000000_add_scoped_token_columns
-autumn/migrations/20260702000000_create_job_tracking
-autumn/migrations/20260709000000_create_migration_checksums
-autumn/migrations/20260826000000_create_ledger_revisions
+crates/autumn-web/migrations/00000000000000_create_api_tokens
+crates/autumn-web/migrations/20260512000000_create_api_tokens
+crates/autumn-web/migrations/20260513000000_create_job_queue
+crates/autumn-web/migrations/20260515000000_create_repository_commit_hook_queue
+crates/autumn-web/migrations/20260519000000_add_trace_context_to_jobs
+crates/autumn-web/migrations/20260526000000_create_version_history
+crates/autumn-web/migrations/20260530000000_create_runtime_config
+crates/autumn-web/migrations/20260530300000_create_experiments
+crates/autumn-web/migrations/20260610000000_add_job_uniqueness_concurrency
+crates/autumn-web/migrations/20260611000000_add_pending_unique_key_to_jobs
+crates/autumn-web/migrations/20260612000000_create_shard_directory
+crates/autumn-web/migrations/20260627000000_create_shard_map
+crates/autumn-web/migrations/20260628000000_add_queue_to_jobs
+crates/autumn-web/migrations/20260630000000_add_scoped_token_columns
+crates/autumn-web/migrations/20260702000000_create_job_tracking
+crates/autumn-web/migrations/20260709000000_create_migration_checksums
+crates/autumn-web/migrations/20260826000000_create_ledger_revisions
 
 # benchmarks/runtime/autumn/migrations — Benchmark app.
 benchmarks/runtime/autumn/migrations/00000000000000_create_posts

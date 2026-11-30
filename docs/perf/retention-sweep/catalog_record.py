@@ -4,7 +4,7 @@
 The Docker sweep has no Postgres retention test with stale rows to batch, so
 its capture may miss these statements. This writes the records the capture
 would: the normalized text and fingerprint (a port of `normalize` and
-`fingerprint` in autumn/src/ledger_capture.rs, checked against the catalog
+`fingerprint` in crates/autumn-web/src/ledger_capture.rs, checked against the catalog
 below), the site, and EXPLAIN (GENERIC_PLAN, COSTS OFF) with and without
 enable_seqscan, run with psql on the PG* database. Render the profiles with
 `scripts/perf/ledger_catalog.py update <out_dir>`.
@@ -132,7 +132,7 @@ def main():
         k, v = line.split("=", 1)
         sql[k] = subprocess.run(["bash", "-c", f"printf %s {v}"], check=True,
                                 capture_output=True, text=True).stdout
-    site = {"file": "autumn/src/data_retention.rs",
+    site = {"file": "crates/autumn-web/src/data_retention.rs",
             "function": "autumn_web::data_retention::sweep_postgres"}
     lines = []
     for var in ("JOBS", "TRACK", "HOOKS", "EXP"):

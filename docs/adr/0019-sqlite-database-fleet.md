@@ -15,7 +15,7 @@ Autumn's SQLite tier has two structural limits:
    the unit of failure, and nothing can move data between volumes except
    copying it.
 
-Sharding (`autumn/src/sharding.rs`) already splits tenant data across
+Sharding (`crates/autumn-web/src/sharding.rs`) already splits tenant data across
 databases: a key hashes onto one of 16384 slots, and a slot maps to a shard.
 But the shard list is fixed configuration, and SQLite shards were refused at
 four layers (config validation, backend consistency, the boot guard, the
@@ -494,34 +494,34 @@ proofs are in `verification/fleet_replica_tombstones.rs`.
 
 ## Evidence
 
-- `autumn/src/fleet_layout.rs` tests: id validation, templates, enumeration.
-- `autumn/src/db/fleet.rs` tests: single-flight open, LRU and idle eviction,
+- `crates/autumn-web/src/fleet_layout.rs` tests: id validation, templates, enumeration.
+- `crates/autumn-web/src/db/fleet.rs` tests: single-flight open, LRU and idle eviction,
   busy databases never evicted, delete and tombstone, misplaced-file refusal,
   `VACUUM INTO` backup, refusal of pending migrations, lifecycle hooks.
-- `autumn-cli/tests/integration/fleet_cli.rs`: each `autumn fleet` subcommand
+- `crates/autumn-cli/tests/integration/fleet_cli.rs`: each `autumn fleet` subcommand
   against a temporary fleet root; `restore` from a local replica.
-- `autumn/src/db/fleet_sweeper.rs` tests: index marks and clears, marks from
+- `crates/autumn-web/src/db/fleet_sweeper.rs` tests: index marks and clears, marks from
   a connection, two fleets in one process, the pass order (issue 3350).
-- `autumn/tests/sqlite_fleet_sweeper.rs`: an outbox row relayed after its
+- `crates/autumn-web/tests/sqlite_fleet_sweeper.rs`: an outbox row relayed after its
   database closes, hooks drained without a request, a derivation added in a
   migration backfilled in a closed tenant, `max_open` and leases respected,
   the `fleet:sweeper` health indicator, a closed database not held back by
   busy open ones, and a full fleet that still relays its open ones
   (issue 3350).
-- `autumn/src/db/fleet_tombstones.rs` tests: the rules and a proptest of the
+- `crates/autumn-web/src/db/fleet_tombstones.rs` tests: the rules and a proptest of the
   model's properties; the store; delete purges the replica and keeps its
   neighbour; a failing destination leaves a tombstone that the retry purges;
   `restore_missing` does not resurrect a tombstoned key, on this host or
   another; retention; re-create; the generation cutoff; the restore check
   finds a corrupt replica.
-- `autumn/src/db/fleet_ownership.rs` tests: the state machine (claim, renew,
+- `crates/autumn-web/src/db/fleet_ownership.rs` tests: the state machine (claim, renew,
   lapse, release, re-shape) and a proptest of its invariants; two hosts
   racing a claim on one store; the open path's `421`; an old owner closed
   after it lost the epoch; a fenced replicator; fan-out of owned slots only.
-- `autumn/src/replication/restore.rs` tests: a restore takes the newest
+- `crates/autumn-web/src/replication/restore.rs` tests: a restore takes the newest
   epoch's generation before the newest time.
-- `autumn/tests/sim_fleet_ownership.rs`: a partitioned old owner in virtual
+- `crates/autumn-web/tests/sim_fleet_ownership.rs`: a partitioned old owner in virtual
   time stops serving before the new owner claims.
-- `autumn/tests/sqlite_fleet.rs`: `ShardedDb`, a `#[repository(tenant_scoped,
+- `crates/autumn-web/tests/sqlite_fleet.rs`: `ShardedDb`, a `#[repository(tenant_scoped,
   sharded)]` repository, `CrossShard` and `each_shard` against a tenant fleet
   and a slot fleet over HTTP; `400` / `404` / `409` paths; `db:fleet` health.

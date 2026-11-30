@@ -101,7 +101,7 @@ A `NavMenu` in `nav_bar` is the same primitive. Its items are
 
 ## Tests
 
-`autumn/tests/integration/widgets_popover_browser.rs` drives the widgets in
+`crates/autumn-web/tests/integration/widgets_popover_browser.rs` drives the widgets in
 Chromium. Run it:
 
 ```text

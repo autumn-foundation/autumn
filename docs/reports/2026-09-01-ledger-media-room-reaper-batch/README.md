@@ -1,7 +1,7 @@
 # 🗃️ Ledger — media-room reaper phase-2 batching
 
 **Date:** 2026-09-01
-**Target:** `DbRoomStore::reap_stale`, phase 2 (`autumn-media-plugin/src/rooms_db.rs`)
+**Target:** `DbRoomStore::reap_stale`, phase 2 (`crates/autumn-media-plugin/src/rooms_db.rs`)
 **Outcome:** optimization — N+1 eliminated (15,504 → 1 statement/tick), phase-2 buffers −47.6%
 
 ---
@@ -9,7 +9,7 @@
 ## 🎯 Workload
 
 The background media-room reaper. `spawn_room_reaper_loop`
-(`autumn-media-plugin/src/rooms.rs`) is started from the plugin's startup hook
+(`crates/autumn-media-plugin/src/rooms.rs`) is started from the plugin's startup hook
 whenever the room feature is wired in, and ticks every
 `ROOM_REAPER_INTERVAL_SECONDS` (**60s by default**). Each tick calls
 `RoomStore::reap_stale(now, idle_ttl)` once. Under
@@ -143,7 +143,7 @@ O(n) in stale-room candidates and drops to O(1).
 
 ## 🔧 Change
 
-One change, in `autumn-media-plugin/src/rooms_db.rs`: phase 2's candidate load
+One change, in `crates/autumn-media-plugin/src/rooms_db.rs`: phase 2's candidate load
 + per-candidate `COUNT(*)` + per-candidate `DELETE` becomes a single
 
 ```sql
@@ -222,7 +222,7 @@ it differs — and asserts, in both worlds:
   reap decision leak into another's.
 - The create→first-join window is preserved: fresh empty rooms are kept.
 
-The pre-existing Docker suite `autumn-media-plugin/tests/room_store_db.rs`
+The pre-existing Docker suite `crates/autumn-media-plugin/tests/room_store_db.rs`
 passes **unchanged** — all 7 tests, including the four that cover this exact
 sweep (`reap_evicts_stale_participant_and_drops_emptied_room`,
 `reap_drops_created_never_joined_room_but_keeps_a_fresh_empty_room`,

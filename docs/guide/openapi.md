@@ -812,7 +812,7 @@ async fn articles_are_documented() {
 For a spec-shaped assertion without booting a router, `generate_spec(&config,
 &docs)` builds the document from `ApiDoc` values directly — that is how
 Autumn's own [`openapi` integration
-tests](../../autumn/tests/integration/openapi.rs) work.
+tests](../../crates/autumn-web/tests/integration/openapi.rs) work.
 
 ---
 
@@ -869,4 +869,4 @@ contract the OpenAPI operation is. See
 - [Repositories](./repositories.md) — `#[repository(api = "/api/…")]` generates
   documented CRUD endpoints; see `examples/bookmarks` for a runnable app that
   serves its own spec.
-- Rustdoc: [`autumn_web::openapi`](../../autumn/src/openapi.rs).
+- Rustdoc: [`autumn_web::openapi`](../../crates/autumn-web/src/openapi.rs).

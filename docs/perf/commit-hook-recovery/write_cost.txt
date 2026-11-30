@@ -1,6 +1,6 @@
 ##### before
 pgbench: setting random seed to 3742
-=== fixture: hist=1000000, T=5000, migrations: autumn/migrations, skipped: 20261115143207_add_commit_hooks_after_hook_recovery_index
+=== fixture: hist=1000000, T=5000, migrations: crates/autumn-web/migrations, skipped: 20261115143207_add_commit_hooks_after_hook_recovery_index
 --- pg_stat_statements (workload; harness SELECTs excluded) ---
  calls | buffers |  hit  | read | rows | temp_blks_written | wal_bytes | pct_buffers | pct_calls |           stmt            
 -------+---------+-------+------+------+-------------------+-----------+-------------+-----------+---------------------------
@@ -22,7 +22,7 @@ pgbench: setting random seed to 3742
  idx_autumn_repository_commit_hooks_stale_recovery   |        0 |            0 |             0 |     16
 ##### after
 pgbench: setting random seed to 3742
-=== fixture: hist=1000000, T=5000, migrations: autumn/migrations, skipped: none
+=== fixture: hist=1000000, T=5000, migrations: crates/autumn-web/migrations, skipped: none
 --- pg_stat_statements (workload; harness SELECTs excluded) ---
  calls | buffers |  hit  | read | rows | temp_blks_written | wal_bytes | pct_buffers | pct_calls |           stmt            
 -------+---------+-------+------+------+-------------------+-----------+-------------+-----------+---------------------------

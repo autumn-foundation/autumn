@@ -56,7 +56,7 @@ None at this time. The requirements are extremely well-specified.
 ### Task 1: Red Phase (Failing Tests)
 
 **Files:**
-- Create: `autumn/tests/repository_bulk_operations.rs`
+- Create: `crates/autumn-web/tests/repository_bulk_operations.rs`
 
 **Step 1: Write the failing tests**
 Write a comprehensive suite covering:
@@ -72,15 +72,15 @@ Expected: Compilation fails due to missing methods on the repository trait.
 
 **Step 3: Commit Red Phase**
 ```bash
-git add autumn/tests/repository_bulk_operations.rs
+git add crates/autumn-web/tests/repository_bulk_operations.rs
 git commit -m "test: add failing bulk operations integration tests (RED)"
 ```
 
 ### Task 2: Green Phase (Model Codegen & Compile-Fail Verification)
 
 **Files:**
-- Modify: `autumn-macros/src/model.rs`
-- Modify: `autumn-macros/src/repository.rs`
+- Modify: `crates/autumn-macros/src/model.rs`
+- Modify: `crates/autumn-macros/src/repository.rs`
 
 **Step 1: Implement Model Insertable Derive**
 Ensure `#model_name` derives `::diesel::Insertable` so it can be used in `upsert_many`.
@@ -90,14 +90,14 @@ Update `repository.rs` to generate the new methods in the trait definition. If `
 
 **Step 3: Commit Model Codegen**
 ```bash
-git add autumn-macros/src/model.rs autumn-macros/src/repository.rs
+git add crates/autumn-macros/src/model.rs crates/autumn-macros/src/repository.rs
 git commit -m "feat: derive Insertable on Model and add compile-time checks (GREEN)"
 ```
 
 ### Task 3: Green Phase (Implement Bulk Methods without Hooks)
 
 **Files:**
-- Modify: `autumn-macros/src/repository.rs`
+- Modify: `crates/autumn-macros/src/repository.rs`
 
 **Step 1: Implement Hook-Free Bulk Bodies**
 Generate chunked database actions in `Pg#trait_name` when `config.hooks_type` is `None`:
@@ -117,7 +117,7 @@ git commit -am "feat: implement hook-free bulk CRUD operations (GREEN)"
 ### Task 4: Green Phase (Implement Bulk Methods with Hooks)
 
 **Files:**
-- Modify: `autumn-macros/src/repository.rs`
+- Modify: `crates/autumn-macros/src/repository.rs`
 
 **Step 1: Implement Hooked Bulk Bodies**
 Generate hook-aware transaction wrapping and execution:
@@ -137,8 +137,8 @@ git commit -am "feat: implement hook-aware bulk CRUD operations and skip_invalid
 ### Task 5: Refactor & Clean Up
 
 **Files:**
-- Modify: `autumn-macros/src/repository.rs`
-- Modify: `autumn/tests/repository_bulk_operations.rs`
+- Modify: `crates/autumn-macros/src/repository.rs`
+- Modify: `crates/autumn-web/tests/repository_bulk_operations.rs`
 
 **Step 1: Run formatters and lints**
 Run: `cargo fmt` and `cargo clippy --workspace --all-targets`

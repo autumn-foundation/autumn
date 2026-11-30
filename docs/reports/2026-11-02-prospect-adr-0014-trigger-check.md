@@ -22,7 +22,7 @@ Time box: one session.
 
 ADR 0014; `git log origin/trunk-dev --since=2026-09-28` (50 commits, one author) filtered by
 `multi-replica|replicas|http-01|token map|2644|issuance`; history of `docs/guide/tls.md`,
-`autumn/src/custom_domain.rs`, `autumn/src/tenant_domains.rs`. Assay ledger has no prior 0014 entry.
+`crates/autumn-web/src/custom_domain.rs`, `crates/autumn-web/src/tenant_domains.rs`. Assay ledger has no prior 0014 entry.
 
 ## 🧪 Apparatus
 
@@ -55,7 +55,7 @@ N/A (not a pursue verdict).
 ```bash
 git fetch origin trunk-dev
 git log origin/trunk-dev --since=2026-09-28 --format='%h %ad %s' --date=short -- \
-  docs/guide/tls.md autumn/src/custom_domain.rs autumn/src/tenant_domains.rs
+  docs/guide/tls.md crates/autumn-web/src/custom_domain.rs crates/autumn-web/src/tenant_domains.rs
 grep -n "single host\|single-host" docs/guide/tls.md
-grep -n "fn hydrate" autumn/src/custom_domain.rs
+grep -n "fn hydrate" crates/autumn-web/src/custom_domain.rs
 ```

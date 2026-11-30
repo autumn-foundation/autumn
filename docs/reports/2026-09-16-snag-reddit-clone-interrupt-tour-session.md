@@ -51,7 +51,7 @@ containers).
    **10 truly concurrent, byte-identical `POST /comments/Post/{id}`**
    requests (same session, same `_csrf`, same comment body) at a barrier
    release.
-3. Read `autumn/src/security/submit_token.rs` and
+3. Read `crates/autumn-web/src/security/submit_token.rs` and
    `docs/guide/submit-tokens.md` first to confirm the oracle question before
    driving anything: is submit-token protection framework-default-on (as the
    startup log line `One-time submit-token protection enabled` suggested) or
@@ -64,7 +64,7 @@ containers).
    guard's own `missing_token_passes_through` unit test, and confirmed live
    below). `grep -rn "_submit_token\|SubmitToken" examples/reddit-clone/src`
    returns nothing — no form in this app opts in.
-4. Also read `autumn/src/commentable.rs`'s `add_comment` — a plain
+4. Also read `crates/autumn-web/src/commentable.rs`'s `add_comment` — a plain
    `insert_comment` inside a transaction, no uniqueness column, no
    submit-token/idempotency involvement at all — and
    `docs/guide/submit-tokens.md`'s own "The problem" section, which uses

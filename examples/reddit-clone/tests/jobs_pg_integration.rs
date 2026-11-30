@@ -30,7 +30,7 @@ use uuid::Uuid;
 // ── SQL for schema setup ────────────────────────────────────────────────────
 
 const CREATE_AUTUMN_JOBS: &str =
-    include_str!("../../../autumn/migrations/20260513000000_create_job_queue/up.sql");
+    include_str!("../../../crates/autumn-web/migrations/20260513000000_create_job_queue/up.sql");
 
 const CREATE_USERS_TABLE: &str = "
 CREATE TABLE IF NOT EXISTS users (
