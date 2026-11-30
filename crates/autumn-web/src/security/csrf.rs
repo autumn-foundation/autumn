@@ -539,22 +539,31 @@ fn is_cross_origin_websocket(settings: &CsrfSettings, req: &Request<axum::body::
 /// header. With no `Host` and no resolved host, compare the `Origin` with the
 /// URI's scheme and authority.
 fn origin_matches_uri_authority(origin: &str, req: &Request<axum::body::Body>) -> bool {
-    let resolved_host = req
+    let identity = req
         .extensions()
-        .get::<crate::security::trusted_proxies::ResolvedClientIdentity>()
-        .and_then(|identity| identity.host.as_deref());
-    if req.headers().contains_key(http::header::HOST) || resolved_host.is_some() {
+        .get::<crate::security::trusted_proxies::ResolvedClientIdentity>();
+    if req.headers().contains_key(http::header::HOST)
+        || identity.is_some_and(|identity| identity.host.is_some())
+    {
         return false;
     }
-    let (Some(authority), Some((scheme, rest))) = (req.uri().authority(), origin.split_once("://"))
-    else {
+    let Some(authority) = req.uri().authority() else {
         return false;
     };
-    let scheme_matches = req
-        .uri()
-        .scheme_str()
-        .is_none_or(|uri_scheme| uri_scheme.eq_ignore_ascii_case(scheme));
-    scheme_matches && rest.eq_ignore_ascii_case(authority.as_str())
+    // A trusted proxy's `X-Forwarded-Proto` names the scheme the browser used.
+    let request_scheme = identity
+        .and_then(|identity| identity.scheme.as_deref())
+        .or_else(|| req.uri().scheme_str());
+    let mut headers = http::HeaderMap::new();
+    if let Ok(host) = http::HeaderValue::from_str(authority.as_str()) {
+        headers.insert(http::header::HOST, host);
+    }
+    if let Some(scheme) = request_scheme
+        && let Ok(proto) = http::HeaderValue::from_str(scheme)
+    {
+        headers.insert("x-forwarded-proto", proto);
+    }
+    crate::middleware::method_override::origin_matches_request_with_identity(origin, &headers, None)
 }
 
 /// The `403` for a refused request, as problem details or plain text.
@@ -1016,6 +1025,26 @@ mod websocket_origin_tests {
         own.extensions_mut()
             .insert(hyper::ext::Protocol::from_static("websocket"));
         assert!(!refused(&own), "h2 names its host in :authority, not Host");
+
+        // Behind a TLS-terminating proxy over h2c, the URI says `http` but the
+        // resolved scheme says the browser used `https`.
+        let mut proxied = Request::builder()
+            .method("CONNECT")
+            .uri("http://app.example/feed")
+            .header("origin", "https://app.example")
+            .body(Body::empty())
+            .unwrap();
+        proxied
+            .extensions_mut()
+            .insert(hyper::ext::Protocol::from_static("websocket"));
+        proxied
+            .extensions_mut()
+            .insert(crate::security::trusted_proxies::ResolvedClientIdentity {
+                addr: None,
+                host: None,
+                scheme: Some("https".to_owned()),
+            });
+        assert!(!refused(&proxied));
 
         let plain = Request::builder()
             .method("GET")
