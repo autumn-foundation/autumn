@@ -159,7 +159,7 @@ pub async fn send(
             let (generation, sender) = dial(node, target).await?;
             (generation, sender, false)
         };
-    let mut stream = match sender.send_request(request_head(&head)).await {
+    let stream = match sender.send_request(request_head(&head)).await {
         Ok(stream) => stream,
         Err(_) if pooled => {
             pool.evict(&target.id, generation);
@@ -182,20 +182,43 @@ pub async fn send(
     // The connection stays in the pool: a stream error leaves it usable,
     // and a closed one leaves when its driver stops, or at its next request.
     let failed = |step: &str, err: &StreamError| SendError::Sent(format!("{step} failed: {err}"));
-    if !body.is_empty() {
-        stream
-            .send_data(body)
-            .await
-            .map_err(|err| failed("sending the body", &err))?;
+    // Upload the body and read the response at the same time: a server can
+    // answer before it reads the body (401, 413), and then it stops the
+    // upload. Its answer is the result, not the failed upload.
+    let (mut upload_half, mut stream) = stream.split();
+    let mut uploading = true;
+    let response = {
+        let upload = async {
+            if !body.is_empty() {
+                upload_half.send_data(body).await?;
+            }
+            upload_half.finish().await
+        };
+        let response = stream.recv_response();
+        tokio::pin!(upload, response);
+        let mut upload_error = None;
+        loop {
+            tokio::select! {
+                biased;
+                received = &mut response => {
+                    break received.map_err(|err| {
+                        upload_error.as_ref().map_or_else(
+                            || failed("reading the response", &err),
+                            |sending| failed("sending the body", sending),
+                        )
+                    })?;
+                }
+                sent = &mut upload, if uploading => {
+                    uploading = false;
+                    upload_error = sent.err();
+                }
+            }
+        }
+    };
+    // The answer came before the whole body: the peer does not want the rest.
+    if uploading {
+        upload_half.stop_stream(Code::H3_REQUEST_CANCELLED);
     }
-    stream
-        .finish()
-        .await
-        .map_err(|err| failed("finishing the request", &err))?;
-    let response = stream
-        .recv_response()
-        .await
-        .map_err(|err| failed("reading the response", &err))?;
     let mut collected = Vec::new();
     if discard_body {
         stream.stop_sending(Code::H3_REQUEST_CANCELLED);
@@ -332,6 +355,10 @@ mod tests {
                     axum::routing::get(|| async { axum::Json(serde_json::json!({ "n": 3 })) }),
                 )
                 .route("/echo", axum::routing::any(echo))
+                .route(
+                    "/reject",
+                    axum::routing::post(|| async { axum::http::StatusCode::PAYLOAD_TOO_LARGE }),
+                )
                 .route(
                     "/signature",
                     axum::routing::get(|headers: axum::http::HeaderMap| async move {
@@ -663,6 +690,29 @@ mod tests {
         let expected = signer.sign(&peers.server.id().to_string(), created);
         assert_eq!(signature, expected.signature);
         assert_eq!(input, expected.signature_input);
+        peers.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_early_response_ends_a_large_upload() {
+        let peers = Peers::new().await;
+        let client = Client::new()
+            .with_iroh(peers.client.clone())
+            .with_base_url(peers.base());
+        // More than the stream's flow-control window: the upload cannot finish
+        // while the server reads nothing.
+        let response = tokio::time::timeout(
+            DEADLINE,
+            client
+                .post("/reject")
+                .bytes_body(vec![0u8; 16 << 20])
+                .no_retry()
+                .send(),
+        )
+        .await
+        .expect("in time")
+        .expect("the server's answer, not a send error");
+        assert_eq!(response.status(), 413);
         peers.close().await;
     }
 
