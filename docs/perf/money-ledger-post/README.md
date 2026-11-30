@@ -1,7 +1,7 @@
 # `money::ledger::post`: no read-back after the insert
 
-A Ledger run on `ledger::post` (`autumn/src/money/ledger.rs`). The harness
-is `autumn/tests/integration/money_ledger_post_perf.rs`.
+A Ledger run on `ledger::post` (`crates/autumn-web/src/money/ledger.rs`). The harness
+is `crates/autumn-web/tests/integration/money_ledger_post_perf.rs`.
 
 ## Reproduce
 
