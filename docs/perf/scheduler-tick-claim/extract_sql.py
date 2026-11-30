@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the SQL that autumn/src/scheduler.rs ships for the Postgres tick
+"""Write the SQL that crates/autumn-web/src/scheduler.rs ships for the Postgres tick
 coordinator: the table DDL, the prune, the claim and the free, as files in
 OUT_DIR. A source that also has the prune of one key (PG_TICK_PRUNE_KEY_SQL)
 gets prune_key.sql too: run.sh then drives the claim-first attempt.

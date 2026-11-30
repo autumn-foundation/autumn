@@ -37,7 +37,7 @@ Cargo discovers without a `[[bench]]` entry counts too.
 
 ### Add a workload
 
-1. Write the bench. Like the others in `autumn/benches/`, give it a
+1. Write the bench. Like the others in `crates/autumn-web/benches/`, give it a
    `--iterations N` argument (or similar) so a profiler can subtract
    start-up.
 2. Add a `[[workload]]` entry to `docs/perf/bolt/workloads.toml`. Use
@@ -65,7 +65,7 @@ exhausted (#2830).
 
 In marginal mode, every figure is per iteration: the N-iteration run minus
 the zero-iteration run, divided by N. That is the convention the bench
-headers in `autumn/benches/` describe.
+headers in `crates/autumn-web/benches/` describe.
 
 The gate fails when a profile is missing or empty. It warns, and does not
 fail, when the bench source changed since the profile was taken: re-run the
@@ -78,7 +78,7 @@ Linux host with the same toolchain. Wall-clock time is not recorded.
 
 ### The capture
 
-The `ledger-capture` feature compiles `autumn/src/ledger_capture.rs`. With
+The `ledger-capture` feature compiles `crates/autumn-web/src/ledger_capture.rs`. With
 `AUTUMN_LEDGER_CAPTURE_DIR` set, it installs a diesel default
 instrumentation before `main`. For each statement it records:
 

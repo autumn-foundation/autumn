@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/db_ping.rs"
+file = "crates/autumn-web/src/db_ping.rs"
 function = "autumn_web::db_ping::select_one"
 
 [plan]

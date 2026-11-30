@@ -164,7 +164,7 @@ extension, so `with_story_gallery` (which installs it) is the normal path.
 
 ## What CI checks
 
-For framework contributors, `autumn/tests/integration/stories.rs` is the
+For framework contributors, `crates/autumn-web/tests/integration/stories.rs` is the
 anti-rot harness. On every `cargo test` it renders each built-in story and
 asserts no panic, non-empty output, balanced/well-formed HTML, unique
 well-formed slugs, and non-empty groups and names. A two-layer coverage gate
@@ -177,7 +177,7 @@ then enforces that widgets cannot ship without examples:
    appear in at least one builtin story's source.
 
 Adding a widget without a story fails CI with instructions: add a `story!`
-block in `autumn/src/stories/builtin.rs` and, for a new top-level widget, add
+block in `crates/autumn-web/src/stories/builtin.rs` and, for a new top-level widget, add
 its slug to the inventory.
 
 The `widgets-browser.yml` job also loads each story page in Chromium

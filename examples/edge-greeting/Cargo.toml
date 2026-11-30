@@ -12,7 +12,7 @@ default-run = "edge-greeting"
 # ends up inside the capsule. `autumn-edge` compiles for both the host target
 # and `wasm32-wasip1`; it re-exports the `#[get]` / `#[edge]` / `edge_routes![]`
 # macros so `src/handlers.rs` never has to name `autumn-web` at all.
-autumn-edge = { path = "../../autumn-edge" }
+autumn-edge = { path = "../../crates/autumn-edge" }
 
 # The origin binary — everything a real app has — is NEVER compiled for wasm.
 # Declaring `autumn-web` under a `cfg(not(target_arch = "wasm32"))` target
@@ -22,14 +22,14 @@ autumn-edge = { path = "../../autumn-edge" }
 # `edge` is the origin half of the seam: `AppBuilder::with_edge_kv` and the
 # `CacheEdgeKv` adapter. The `#[edge]` / `edge_routes![]` macros need no feature
 # — a route can be marked without it; the feature is what wires the store.
-autumn-web = { path = "../../autumn", features = ["edge"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["edge"] }
 
 [dev-dependencies]
 # `node` adds the `wasmi`-backed reference host and the edge node used by the
 # conformance suite. It is additive and native-only: `cargo build --target
 # wasm32-wasip1` never builds dev-dependencies, so no capsule ever links its
 # own interpreter or an HTTP stack.
-autumn-edge = { path = "../../autumn-edge", features = ["node"] }
+autumn-edge = { path = "../../crates/autumn-edge", features = ["node"] }
 # The gateway tier drives the origin `Router` as a plain `tower::Service`.
 axum = { workspace = true }
 http = { workspace = true }

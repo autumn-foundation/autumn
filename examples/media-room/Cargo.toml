@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-autumn-web = { path = "../../autumn" }
-autumn-media-plugin = { path = "../../autumn-media-plugin" }
+autumn-web = { path = "../../crates/autumn-web" }
+autumn-media-plugin = { path = "../../crates/autumn-media-plugin" }
 maud = { version = "0.27", features = ["axum"] }
 serde = { workspace = true }
 

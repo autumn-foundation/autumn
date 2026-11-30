@@ -11,10 +11,10 @@ the code that gives a compiled-to-wasm guest exactly the ambient authority a
 manifest/capability list grants it and nothing else. Two independent, full
 implementations of this shim exist in the tree:
 
-- `autumn-edge/src/host.rs` (1,082 lines) — the reference host behind the
+- `crates/autumn-edge/src/host.rs` (1,082 lines) — the reference host behind the
   `#[edge]` read lane's native-only `host` feature (ADR 0011, landed
   2026-08-20, PR #1790/#2243).
-- `autumn/src/plugin_sandbox/host.rs` (7,054 lines) — the untrusted
+- `crates/autumn-web/src/plugin_sandbox/host.rs` (7,054 lines) — the untrusted
   third-party plugin runtime (issue #1609, landed 2026-09-03, PR #2349).
 
 The second was explicitly derived from the first — its own planning doc
@@ -32,7 +32,7 @@ Reproduce every claim below with the commands in 🔬 Reproduce.
    WASI call goes through to touch guest linear memory — are byte-identical
    between the two files modulo one lifetime parameter (`HostState<'kv>` vs
    `HostState`). Confirmed by direct diff, not name-matching. `write_two_zeroes`
-   (`autumn-edge/src/host.rs:801`, `autumn/src/plugin_sandbox/host.rs:3622`) is
+   (`crates/autumn-edge/src/host.rs:801`, `crates/autumn-web/src/plugin_sandbox/host.rs:3622`) is
    the same logic reached through the same two calls, but not textually
    identical: `autumn-edge` takes `Caller` by value and reborrows it as
    `&mut caller` at each call site, while `plugin_sandbox` takes `&mut Caller`
@@ -42,8 +42,8 @@ Reproduce every claim below with the commands in 🔬 Reproduce.
 
 2. **The guest-visible WASI surface has already diverged.** `plugin_sandbox`
    serves `clock_res_get` and `fd_tell` as real, answered capabilities
-   (`SERVED_IMPORTS` table, `autumn/src/plugin_sandbox/host.rs`). Neither name
-   appears anywhere in `autumn-edge/src/host.rs` — a guest that imports either
+   (`SERVED_IMPORTS` table, `crates/autumn-web/src/plugin_sandbox/host.rs`). Neither name
+   appears anywhere in `crates/autumn-edge/src/host.rs` — a guest that imports either
    links and runs under the plugin sandbox and fails to instantiate at all
    under the edge host. This is not a planned, documented difference; nothing
    in ADR 0011 or the sandboxed-plugins plan says the two lanes' WASI surfaces
@@ -51,11 +51,11 @@ Reproduce every claim below with the commands in 🔬 Reproduce.
 
 3. **The divergence was present from the second host's first commit**, not
    something that crept in over months. `plugin_sandbox/host.rs` was
-   authored fresh (not as an edit to `autumn-edge/src/host.rs`) in the single
+   authored fresh (not as an edit to `crates/autumn-edge/src/host.rs`) in the single
    commit that introduced it, and immediately shipped with a different served
    set than the file it was "borrowed from."
 
-4. **No commit has touched `autumn-edge/src/host.rs` since `plugin_sandbox`
+4. **No commit has touched `crates/autumn-edge/src/host.rs` since `plugin_sandbox`
    landed** (2026-09-03 → 2026-09-06, `git log` empty for that path over that
    range) — including the hardening the second implementation shipped for
    itself. `plugin_sandbox`'s `write_stdout`/`stderr_excerpt`/`take_stdin`
@@ -173,28 +173,28 @@ Concrete options for a human to choose between:
 
 ```bash
 # Line counts and landing dates
-wc -l autumn-edge/src/host.rs autumn/src/plugin_sandbox/host.rs
-git log origin/trunk-dev --follow --diff-filter=A --format='%ad %s' --date=short -- autumn-edge/src/host.rs | tail -1
-git log origin/trunk-dev --follow --diff-filter=A --format='%ad %s' --date=short -- autumn/src/plugin_sandbox/host.rs | tail -1
+wc -l crates/autumn-edge/src/host.rs crates/autumn-web/src/plugin_sandbox/host.rs
+git log origin/trunk-dev --follow --diff-filter=A --format='%ad %s' --date=short -- crates/autumn-edge/src/host.rs | tail -1
+git log origin/trunk-dev --follow --diff-filter=A --format='%ad %s' --date=short -- crates/autumn-web/src/plugin_sandbox/host.rs | tail -1
 
 # No commits to the edge host since the plugin sandbox landed
-git log origin/trunk-dev --oneline --since=2026-09-03 -- autumn-edge/src/host.rs
+git log origin/trunk-dev --oneline --since=2026-09-03 -- crates/autumn-edge/src/host.rs
 
 # Duplicated plumbing (byte-identical modulo one lifetime parameter):
 # memory_of / read_u32 / write_u32 / iovec. Ranges end exactly at iovec's
 # closing brace -- past it the two files diverge into unrelated doc comments
 # and SERVED_IMPORTS/WASI-registration code, which is not part of this claim.
-diff <(sed -n '453,490p' autumn-edge/src/host.rs) \
-     <(sed -n '2843,2880p' autumn/src/plugin_sandbox/host.rs)
+diff <(sed -n '453,490p' crates/autumn-edge/src/host.rs) \
+     <(sed -n '2843,2880p' crates/autumn-web/src/plugin_sandbox/host.rs)
 
 # write_two_zeroes: same two calls, same branching, but a real calling-
 # convention difference (by-value + reborrow vs. by-ref), not just a lifetime
-diff <(sed -n '801,814p' autumn-edge/src/host.rs) \
-     <(sed -n '3622,3635p' autumn/src/plugin_sandbox/host.rs)
+diff <(sed -n '801,814p' crates/autumn-edge/src/host.rs) \
+     <(sed -n '3622,3635p' crates/autumn-web/src/plugin_sandbox/host.rs)
 
 # Diverged WASI surface: present in plugin_sandbox, absent from autumn-edge
-grep -n '"clock_res_get"\|"fd_tell"' autumn/src/plugin_sandbox/host.rs
-grep -n 'clock_res_get\|fd_tell' autumn-edge/src/host.rs   # no output
+grep -n '"clock_res_get"\|"fd_tell"' crates/autumn-web/src/plugin_sandbox/host.rs
+grep -n 'clock_res_get\|fd_tell' crates/autumn-edge/src/host.rs   # no output
 
 # The design doc's own self-flagged, unresolved risk. The phrase wraps across
 # a markdown line break ("...could\ndrift."), so a plain single-line grep for

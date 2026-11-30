@@ -36,7 +36,7 @@ VERUS_BIN=/path/to/verus scripts/verify-verus.sh
 ## Protobuf field numbers
 
 `proto_field_numbers.rs` models how `autumn contracts export --proto` gives
-field numbers (`autumn-cli/src/contracts/proto/lock.rs`). Verify it with:
+field numbers (`crates/autumn-cli/src/contracts/proto/lock.rs`). Verify it with:
 
 ```sh
 verus verification/proto_field_numbers.rs
@@ -49,7 +49,7 @@ number of another name.
 ## Lease-lock fencing
 
 `lease_fencing.rs` models the `autumn_lease_locks` statements in
-`autumn/src/lock/lease.rs` (issue #3053, ADR 0015). Verify it with:
+`crates/autumn-web/src/lock/lease.rs` (issue #3053, ADR 0015). Verify it with:
 
 ```sh
 verus verification/lease_fencing.rs
@@ -62,7 +62,7 @@ the fencing token makes overlap safe.
 ## Choice item ids
 
 `choice_item_id.rs` models the ids of a radio group, a checkbox group and a
-segmented control (`push_choice_items` in `autumn/src/form.rs`, issue #3405).
+segmented control (`push_choice_items` in `crates/autumn-web/src/form.rs`, issue #3405).
 Verify it with:
 
 ```sh
@@ -76,7 +76,7 @@ proptest `choice_item_ids_never_collide` checks the rendered markup.
 
 ## One-time code format
 
-`otp_format.rs` models `OtpFormat` in `autumn/src/form.rs` (issue #3412).
+`otp_format.rs` models `OtpFormat` in `crates/autumn-web/src/form.rs` (issue #3412).
 Verify it with:
 
 ```sh
@@ -92,7 +92,7 @@ separator cells. The proptests `otp_format_stays_in_bounds` and
 ## Select marks
 
 `select_marks.rs` models which `<option>` a select marks `selected`
-(`push_select_options` in `autumn/src/form.rs`, issue #3409). Verify it
+(`push_select_options` in `crates/autumn-web/src/form.rs`, issue #3409). Verify it
 with:
 
 ```sh
@@ -107,7 +107,7 @@ The proptest `select_marks_follow_the_spec` checks the rendered markup.
 ## Fleet slot ownership
 
 `fleet_slot_ownership.rs` models the slot-ownership table of a SQLite fleet
-(`OwnershipTable` in `autumn/src/db/fleet_ownership.rs`, issue #3233). Verify
+(`OwnershipTable` in `crates/autumn-web/src/db/fleet_ownership.rs`, issue #3233). Verify
 it with:
 
 ```sh
@@ -139,8 +139,8 @@ checks the same rules on the runtime table.
 ## Fleet sidecar scope
 
 `fleet_sidecar_scope.rs` models the replica scope of a fleet sidecar engine
-(`ScopedDestination` in `autumn/src/replication/destination.rs` and
-`sidecar_root` in `autumn/src/db/fleet.rs`). Verify it with:
+(`ScopedDestination` in `crates/autumn-web/src/replication/destination.rs` and
+`sidecar_root` in `crates/autumn-web/src/db/fleet.rs`). Verify it with:
 
 ```sh
 verus verification/fleet_sidecar_scope.rs
@@ -161,9 +161,9 @@ same rules on the runtime.
 ## Fleet generations
 
 `fleet_generations.rs` models generation shipping (`ShipMode::Generations`
-in `autumn/src/db/fleet_engine.rs`, the shipper in
-`autumn/src/db/fleet/generations.rs`, and the fence in
-`autumn/src/replication/fence.rs`). Verify it with:
+in `crates/autumn-web/src/db/fleet_engine.rs`, the shipper in
+`crates/autumn-web/src/db/fleet/generations.rs`, and the fence in
+`crates/autumn-web/src/replication/fence.rs`). Verify it with:
 
 ```sh
 verus verification/fleet_generations.rs
@@ -198,7 +198,7 @@ necessary.
 ## Fleet replica tombstones
 
 `fleet_replica_tombstones.rs` models the replica tombstones of a SQLite fleet
-(the rules in `autumn/src/db/fleet_tombstones.rs`, issue #3235). Verify it
+(the rules in `crates/autumn-web/src/db/fleet_tombstones.rs`, issue #3235). Verify it
 with:
 
 ```sh
@@ -234,8 +234,8 @@ the runtime functions.
 
 `replicated_through.rs` models the bound `replicated_through` of one
 replicator (`Replicator::tick_inner` and `settled_tail` in
-`autumn/src/replication/engine.rs`, and `ReplicationStatus` in
-`autumn/src/replication/status.rs`). Verify it with:
+`crates/autumn-web/src/replication/engine.rs`, and `ReplicationStatus` in
+`crates/autumn-web/src/replication/status.rs`). Verify it with:
 
 ```sh
 verus verification/replicated_through.rs
@@ -255,7 +255,7 @@ It proves these properties:
   not shipped, even one step below the reading.
 
 The property test `a_restore_holds_every_write_at_or_before_the_bound` in
-`autumn/tests/integration/sqlite_replicated_through.rs` checks the runtime.
+`crates/autumn-web/tests/integration/sqlite_replicated_through.rs` checks the runtime.
 
 ## Move rows between fleet databases
 
@@ -281,13 +281,13 @@ It proves these properties:
   time and the epoch can lose the row.
 
 The model is for loss only. Versions and tombstones, which stop duplicates,
-are not in it. The tests in `mod moves` of `autumn/src/db/fleet_ownership.rs`
+are not in it. The tests in `mod moves` of `crates/autumn-web/src/db/fleet_ownership.rs`
 check the runtime.
 
 ## Billing plan gate
 
 `billing_gate.rs` models the plan gate selection in
-`autumn-billing/src/gate.rs` (issue #3114). Verify it with:
+`crates/autumn-billing/src/gate.rs` (issue #3114). Verify it with:
 
 ```sh
 verus verification/billing_gate.rs
@@ -307,7 +307,7 @@ covers those parts with the default config. The test
 
 ## Deploy bake verdict
 
-`bake_verdict.rs` models `judge` in `autumn-cli/src/deploy/bake.rs`
+`bake_verdict.rs` models `judge` in `crates/autumn-cli/src/deploy/bake.rs`
 (issue #3069, ADR 0017). Verify it with:
 
 ```sh
@@ -330,8 +330,8 @@ copy of `spec_judge`.
 ## Admission partitions
 
 `admission_partitions.rs` models the criticality thresholds in
-`autumn/src/admission.rs` and the admission check in
-`autumn/src/middleware/load_shed.rs` (issue #3068, ADR 0016). Verify it with:
+`crates/autumn-web/src/admission.rs` and the admission check in
+`crates/autumn-web/src/middleware/load_shed.rs` (issue #3068, ADR 0016). Verify it with:
 
 ```sh
 verus verification/admission_partitions.rs
@@ -349,7 +349,7 @@ examine them.
 ## Circuit breaker half-open accounting
 
 `circuit_breaker.rs` models `CircuitBreakerInner` in
-`autumn/src/circuit_breaker.rs`. Each step is one critical section of the
+`crates/autumn-web/src/circuit_breaker.rs`. Each step is one critical section of the
 runtime. It proves:
 
 - Every step keeps the invariant: in the half-open state, the successful
@@ -364,7 +364,7 @@ runtime. It proves:
 
 ## Retry budget
 
-`retry_budget.rs` models the token bucket in `autumn/src/retry_budget.rs`
+`retry_budget.rs` models the token bucket in `crates/autumn-web/src/retry_budget.rs`
 (issue #3058). It proves that a step never passes the capacity, that a
 release undoes its acquire, and that a full bucket grants exactly
 `capacity / cost` retries. Shuttle and loom check the compare-exchange loop
@@ -372,7 +372,7 @@ around each step (see below).
 
 ## Tenant bulkhead
 
-`bulkhead.rs` models `TenantBulkhead` in `autumn/src/bulkhead.rs`. It proves
+`bulkhead.rs` models `TenantBulkhead` in `crates/autumn-web/src/bulkhead.rs`. It proves
 that no tenant passes its cap, that tenants are isolated, and that a permit
 that comes back leaves the map exactly as it was. Thus the map cannot leak
 entries for tenant ids from requests.
@@ -380,14 +380,14 @@ entries for tenant ids from requests.
 ## Backoff and jitter
 
 `backoff.rs` models `ceiling_ms` and `full_jitter_ms` in
-`autumn/src/backoff.rs` (issue #3054), and the equal jitter of the outbox
+`crates/autumn-web/src/backoff.rs` (issue #3054), and the equal jitter of the outbox
 relay. Its `ceiling_ms` uses the runtime's shift and saturating multiply, and
 Verus proves that it equals `min(cap, base * 2^retry)`. It also proves that
 the ceiling never decreases, and that no jitter overflows.
 
 ## Radio choice ids
 
-`radio_choice_id.rs` models `selector_safe` in `autumn/src/a11y.rs`
+`radio_choice_id.rs` models `selector_safe` in `crates/autumn-web/src/a11y.rs`
 (issue #2666). Verify it with:
 
 ```sh
@@ -406,7 +406,7 @@ against the same rules.
 
 ## JSON-LD script escaping
 
-`json_ld_escape.rs` models `escape_script_json` in `autumn/src/json_ld.rs`,
+`json_ld_escape.rs` models `escape_script_json` in `crates/autumn-web/src/json_ld.rs`,
 which writes schema.org JSON-LD into a `<script>` element. Verify it with:
 
 ```sh
@@ -426,12 +426,12 @@ Kani checks the shipped functions, not a model of them. The harnesses are in
 
 | File | Proves |
 | --- | --- |
-| `autumn/src/backoff.rs` | The ceiling is capped, exact and monotonic. Every jitter draw is in `[0, ceiling]`. A `Retry-After` wait is in its window. |
-| `autumn/src/admission.rs` | The `u128` scale is the exact floor for every `usize` limit, so with `scaled_is_monotone` above the thresholds are nested for every limit. No threshold is above the limit, and a positive share never sheds at idle. An AIMD step stays in bounds. The `f64` clamp maps NaN and both infinities into bounds. |
-| `autumn/src/range.rs` | A satisfiable range is inside the body, for every short spec and every size. The slicer never panics. |
-| `autumn/src/outbox.rs` | The relay retry delay is in `[ceiling / 2, ceiling]` and never overflows. |
-| `autumn/src/custom_domain.rs` | The certificate backoff is capped, monotonic, and starts at the base. |
-| `autumn/src/time_math.rs` | `saturating_time_delta_secs` never panics, and is exact when the count fits. |
+| `crates/autumn-web/src/backoff.rs` | The ceiling is capped, exact and monotonic. Every jitter draw is in `[0, ceiling]`. A `Retry-After` wait is in its window. |
+| `crates/autumn-web/src/admission.rs` | The `u128` scale is the exact floor for every `usize` limit, so with `scaled_is_monotone` above the thresholds are nested for every limit. No threshold is above the limit, and a positive share never sheds at idle. An AIMD step stays in bounds. The `f64` clamp maps NaN and both infinities into bounds. |
+| `crates/autumn-web/src/range.rs` | A satisfiable range is inside the body, for every short spec and every size. The slicer never panics. |
+| `crates/autumn-web/src/outbox.rs` | The relay retry delay is in `[ceiling / 2, ceiling]` and never overflows. |
+| `crates/autumn-web/src/custom_domain.rs` | The certificate backoff is capped, monotonic, and starts at the base. |
+| `crates/autumn-web/src/time_math.rs` | `saturating_time_delta_secs` never panics, and is exact when the count fits. |
 
 Run them with:
 
@@ -448,12 +448,12 @@ it does not name.
 
 ## loom and Shuttle over the real code
 
-`autumn/src/sync_shim.rs` gives the retry budget, the tenant bulkhead, the
+`crates/autumn-web/src/sync_shim.rs` gives the retry budget, the tenant bulkhead, the
 circuit breaker and the adaptive limiter their locks and atomics. In a normal
 build they are `std::sync`. Under `--cfg loom_models` they are loom's, and
 under `--cfg shuttle_models` they are Shuttle's. Thus the `real_code` models
-in `autumn/tests/loom_models.rs` and every test in
-`autumn/tests/shuttle_models.rs` run the shipped code:
+in `crates/autumn-web/tests/loom_models.rs` and every test in
+`crates/autumn-web/tests/shuttle_models.rs` run the shipped code:
 
 ```sh
 RUSTFLAGS="--cfg loom_models" LOOM_MAX_PREEMPTIONS=3 \
@@ -479,9 +479,9 @@ panic there.
 
 | Model | Production code | Properties |
 | --- | --- | --- |
-| `job_claim` | `autumn/src/job.rs` (`docs/adr/0016-durable-job-claim-lease.md`) | A stale holder's settle is rejected. At most one execution runs at a time. |
-| `tick_election` | `autumn/src/scheduler.rs`, `execute_cron_task` (#3052) | Each tick runs at most once. |
-| `lease_lock` | `autumn/src/lock/lease.rs` (`docs/adr/0015-fencing-lease-lock.md`) | A stale holder's write is rejected. Tokens are unique per grant. At most one holder trusts its lease. |
+| `job_claim` | `crates/autumn-web/src/job.rs` (`docs/adr/0016-durable-job-claim-lease.md`) | A stale holder's settle is rejected. At most one execution runs at a time. |
+| `tick_election` | `crates/autumn-web/src/scheduler.rs`, `execute_cron_task` (#3052) | Each tick runs at most once. |
+| `lease_lock` | `crates/autumn-web/src/lock/lease.rs` (`docs/adr/0015-fencing-lease-lock.md`) | A stale holder's write is rejected. Tokens are unique per grant. At most one holder trusts its lease. |
 
 The Verus specs above prove one step at a time. The models check every
 interleaving of workers, replicas, late messages and clock steps, within small
@@ -514,10 +514,10 @@ fourth checks the fleet slot ownership over every interleaving:
 
 | Spec | Production code | Properties |
 | --- | --- | --- |
-| `JobClaim` | `autumn/src/job.rs` | A stale holder's settle is rejected. At most one execution runs at a time. |
-| `TickElection` | `autumn/src/scheduler.rs` | Each tick runs at most once. |
-| `LeaseLock` | `autumn/src/lock/lease.rs` | A stale write is rejected. Tokens are unique. At most one holder trusts its lease. |
-| `FleetSlotOwnership` | `autumn/src/db/fleet_ownership.rs`, `autumn/src/replication/engine.rs`, `restore.rs` | At most one host serves. A serving host's epoch is current. Epochs are unique. A restore takes the newest epoch. The current owner is never fenced. |
+| `JobClaim` | `crates/autumn-web/src/job.rs` | A stale holder's settle is rejected. At most one execution runs at a time. |
+| `TickElection` | `crates/autumn-web/src/scheduler.rs` | Each tick runs at most once. |
+| `LeaseLock` | `crates/autumn-web/src/lock/lease.rs` | A stale write is rejected. Tokens are unique. At most one holder trusts its lease. |
+| `FleetSlotOwnership` | `crates/autumn-web/src/db/fleet_ownership.rs`, `crates/autumn-web/src/replication/engine.rs`, `restore.rs` | At most one host serves. A serving host's epoch is current. Epochs are unique. A restore takes the newest epoch. The current owner is never fenced. |
 
 The Verus spec `fleet_slot_ownership.rs` proves each table decision. The TLA+
 spec adds what one step cannot show: host 2's clock runs ahead of host 1's, a
@@ -549,7 +549,7 @@ model and its TLA+ spec in the same PR.
 ## Form decode retry
 
 `form_decode.rs` models one step of the retry loop in
-`decode_pairs_dropping_blank_optional_fields` (`autumn/src/form.rs`, issue
+`decode_pairs_dropping_blank_optional_fields` (`crates/autumn-web/src/form.rs`, issue
 #3394, ADR 0022). Verify it with:
 
 ```sh
@@ -569,7 +569,7 @@ The unit tests and the proptest in `form.rs` check the runtime index choice.
 
 ## Fleet lake
 
-`fleet_lake.rs` models the fleet lake (`autumn/src/db/fleet_lake.rs`, issue
+`fleet_lake.rs` models the fleet lake (`crates/autumn-web/src/db/fleet_lake.rs`, issue
 #3236, ADR 0032). Verify it with:
 
 ```sh
@@ -604,7 +604,7 @@ them.
 ## Role presets
 
 `role_presets.rs` models `RolePreset::capabilities` and the capability
-checks of `RolePreset::validate` in `autumn/src/config.rs` (issue #3543, ADR
+checks of `RolePreset::validate` in `crates/autumn-web/src/config.rs` (issue #3543, ADR
 0035). It does not model the name, `pin` and `workers` checks.
 Verify it with:
 
@@ -615,7 +615,7 @@ verus verification/role_presets.rs
 It proves that a preset never runs a capability that its base does not run,
 that the base decides `serves_http`, that a preset with no overrides is its
 base, and that a valid preset gets each override it sets. The exhaustive
-test `preset_capabilities_match_the_model` in `autumn/src/config.rs` checks
+test `preset_capabilities_match_the_model` in `crates/autumn-web/src/config.rs` checks
 the runtime against the same rules.
 
 
@@ -632,7 +632,7 @@ verus verification/route_groups.rs
 It proves that a role without `mount` mounts every group, that a role with no
 HTTP mounts no group, that a valid `mount` list is exact, that a framework
 route is served on every HTTP role, and that a group another fleet role mounts
-is not drift. The test `mount_matches_the_model` in `autumn/src/config.rs`
+is not drift. The test `mount_matches_the_model` in `crates/autumn-web/src/config.rs`
 checks the runtime against the same rules.
 
 ## Role manifests
@@ -649,13 +649,13 @@ It proves that each role in the default set is declared and has a unique
 name, that every role gets a workload and only an HTTP role gets a Service,
 that a fleet host never gets two roles, and that a fleet that passes
 preflight on a local jobs backend runs only `combined`. The test
-`manifest_roles_match_the_model` in `autumn-cli/src/release_roles.rs` checks
+`manifest_roles_match_the_model` in `crates/autumn-cli/src/release_roles.rs` checks
 the runtime against the same rules.
 
 ## Background tasks
 
 `background_tasks.rs` models `background::place` in
-`autumn/src/background.rs`: whether a process starts a background task
+`crates/autumn-web/src/background.rs`: whether a process starts a background task
 (issue #3545, ADR 0039). The role facts are two booleans for the task
 capability: the base runs it, and the role runs it. Verify it with:
 
@@ -668,14 +668,14 @@ its capability, that an explicit switch wins, that a task with no override
 follows its capability, that a valid plugin override gets its value, and that
 a task with queues runs only where the role runs job workers and its pin
 admits one of the queues. The test
-`place_matches_the_model` in `autumn/src/background.rs` checks the runtime
+`place_matches_the_model` in `crates/autumn-web/src/background.rs` checks the runtime
 against the same rules.
 
 ## Avro integer widths
 
 `avro_integer_width.rs` models how `autumn contracts export --avro` maps a
 Rust integer to an Avro `int` or `long`
-(`autumn-cli/src/contracts/avro/mod.rs`). It proves that the mapping never
+(`crates/autumn-cli/src/contracts/avro/mod.rs`). It proves that the mapping never
 narrows, gives the smallest type, and refuses only when no Avro integer holds
 the range. Verify it with:
 
@@ -686,7 +686,7 @@ verus verification/avro_integer_width.rs
 ## Tenant resolution
 
 `tenant_resolution.rs` models `extract_tenant_impl` in
-`autumn/src/tenancy.rs`. Verify it with:
+`crates/autumn-web/src/tenancy.rs`. Verify it with:
 
 ```sh
 verus verification/tenant_resolution.rs
@@ -701,14 +701,14 @@ It proves these rules:
 - Thus a tenant-A user cannot select tenant B by header.
 
 The model does not include the token check, the host parse or capsule replay.
-The tests in `autumn/tests/integration/tenancy_header_trust.rs` cover the
+The tests in `crates/autumn-web/tests/integration/tenancy_header_trust.rs` cover the
 runtime.
 
 ## Fleet replication installer
 
 `fleet_replication_install.rs` models `install_replication` in
-`autumn/src/fleet/replication.rs` and `DatabaseFleet::warn_if_unreplicated`
-in `autumn/src/db/fleet.rs`. Verify it with:
+`crates/autumn-web/src/fleet/replication.rs` and `DatabaseFleet::warn_if_unreplicated`
+in `crates/autumn-web/src/db/fleet.rs`. Verify it with:
 
 ```sh
 verus verification/fleet_replication_install.rs
@@ -717,5 +717,5 @@ verus verification/fleet_replication_install.rs
 It proves four rules. A fleet logs the unreplicated warning at most once.
 Only ownership, no replica and an engine not in `Rebuild` mode cause it.
 With `[replication]` on, an install connects the fleet or refuses. One
-replica root holds one fleet. The tests in `autumn/src/fleet/replication/`
+replica root holds one fleet. The tests in `crates/autumn-web/src/fleet/replication/`
 check the runtime.

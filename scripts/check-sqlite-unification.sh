@@ -13,7 +13,7 @@
 #   invocation.
 #
 # WHY A SCRIPT
-#   Until now the invariant was prose (autumn/Cargo.toml, autumn/src/db.rs), a
+#   Until now the invariant was prose (crates/autumn-web/Cargo.toml, crates/autumn-web/src/db.rs), a
 #   `sqlite`-excluding feature list in ci.yml, and review. Nothing read the
 #   manifests. A dev-dependency added tomorrow would surface only if some
 #   Postgres-assuming crate happened to fail to compile in a lane that runs —
@@ -836,8 +836,8 @@ run_real_check() {
   # Resolved, not assumed: a symlinked or relocated script that scanned the
   # wrong tree would find no manifests and — before the count check in
   # `gate_check` — report OK.
-  [[ -f "$root/autumn/Cargo.toml" ]] ||
-    die "expected the repository root at $root, but $root/autumn/Cargo.toml is missing"
+  [[ -f "$root/crates/autumn-web/Cargo.toml" ]] ||
+    die "expected the repository root at $root, but $root/crates/autumn-web/Cargo.toml is missing"
 
   echo "==> scanning workspace manifests for a \`sqlite\` backend-flip edge"
   gate_check "$root" || status=$?
@@ -854,7 +854,7 @@ explicit invocation instead:
     cargo build -p autumn-web --features sqlite
     cargo build -p autumn-cli --no-default-features --features sqlite
 
-See the \`sqlite = [...]\` comment in autumn/Cargo.toml." ;;
+See the \`sqlite = [...]\` comment in crates/autumn-web/Cargo.toml." ;;
   esac
 
   echo "==> asking cargo what the workspace resolves and declares"
@@ -920,7 +920,7 @@ EOF
 
   make_case dev <<'EOF'
 [dev-dependencies]
-autumn-web = { path = "../autumn", features = ["sqlite"] }
+autumn-web = { path = "../crates/autumn-web", features = ["sqlite"] }
 EOF
   check_fail "dev-dependency edge" dev
 
@@ -935,7 +935,7 @@ EOF
 
   make_case section <<'EOF'
 [dev-dependencies.autumn-web]
-path = "../autumn"
+path = "../crates/autumn-web"
 features = ["sqlite"]
 EOF
   check_fail "section-form dependency table" section
@@ -1017,7 +1017,7 @@ EOF
   check_fail "single-quoted feature name" single_quoted
 
   mkdir -p "$tmp/crlf"
-  printf '[dev-dependencies]\r\nautumn-web = { path = "../autumn", features = ["sqlite"] }\r\n' \
+  printf '[dev-dependencies]\r\nautumn-web = { path = "../crates/autumn-web", features = ["sqlite"] }\r\n' \
     >"$tmp/crlf/Cargo.toml"
   check_fail "CRLF line endings" crlf
 
@@ -1295,7 +1295,7 @@ EOF
   check_fail "a target dependency spelled as a root-level dotted key" target_root_dotted
 
   make_case target_cfg_eq <<'EOF'
-target.'cfg(target_os = "linux")'.dependencies.autumn-web = { path = "../autumn", optional = true, features = ["sqlite"] }
+target.'cfg(target_os = "linux")'.dependencies.autumn-web = { path = "../crates/autumn-web", optional = true, features = ["sqlite"] }
 EOF
   check_fail "a dotted target key whose cfg holds an equals sign" target_cfg_eq
 
@@ -1357,7 +1357,7 @@ EOF
   # An inline table at the root or under [target] is the same table as its
   # dotted keys, at any depth.
   make_case root_inline_deps <<'EOF'
-dependencies = { autumn-web = { path = "../autumn", features = ["sqlite"] } }
+dependencies = { autumn-web = { path = "../crates/autumn-web", features = ["sqlite"] } }
 EOF
   check_fail "a root inline dependencies table" root_inline_deps
 
@@ -1384,7 +1384,7 @@ EOF
   check_fail "a root inline package table names the flip owner" root_inline_package
 
   make_case root_inline_clean <<'EOF'
-dependencies = { autumn-web = { path = "../autumn", features = ["db"] }, diesel = { version = "2", features = ["sqlite"] } }
+dependencies = { autumn-web = { path = "../crates/autumn-web", features = ["db"] }, diesel = { version = "2", features = ["sqlite"] } }
 EOF
   check_pass "a clean root inline dependencies table" root_inline_clean
 

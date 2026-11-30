@@ -4,7 +4,7 @@ use vstd::prelude::*;
 verus! {
 
 // Model of the replica tombstones of a SQLite fleet (issue #3235). Each spec
-// fn names the rule it models in `autumn/src/db/fleet_tombstones.rs`.
+// fn names the rule it models in `crates/autumn-web/src/db/fleet_tombstones.rs`.
 //
 // The model shows one database key. A row is the tombstone on the control
 // database. `None` means "no row". Times are epoch milliseconds.

@@ -3,7 +3,7 @@ use vstd::prelude::*;
 verus! {
 
 // Model of the fleet lake (issue #3236, ADR 0032). Each spec fn names the
-// rule it models in `autumn/src/db/fleet_lake.rs`.
+// rule it models in `crates/autumn-web/src/db/fleet_lake.rs`.
 //
 // The model has two parts:
 // - Which databases the lake loads, and the row count it then holds.

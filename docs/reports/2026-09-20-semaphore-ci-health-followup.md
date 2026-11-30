@@ -38,7 +38,7 @@ RESULT: 1/50 failed, 49/50 passed
 The one failure, iteration 26 (`get_job_logs` on job 105665441315), panics
 with the identical tracked signature — `"record should be past its
 configured TTL"` at
-`autumn/tests/integration/job_tracking_stores_integration.rs:264:5` — inside
+`crates/autumn-web/tests/integration/job_tracking_stores_integration.rs:264:5` — inside
 a fresh testcontainers Postgres container built for that iteration alone.
 This is a 2% same-commit rerun rate, the low-rate side of this role's own
 ≥20/≥50 sample-size split, and the harness delivered exactly the ≥50 samples
@@ -69,14 +69,14 @@ the four tracked signatures by omission.
 ## 🔍 Diagnosis
 
 **Mechanism, confirmed by source, not inferred.**
-`PgJobTrackingStore::update` (`autumn/src/job_tracking.rs`) unconditionally
+`PgJobTrackingStore::update` (`crates/autumn-web/src/job_tracking.rs`) unconditionally
 executes `UPDATE autumn_job_tracking SET record = ..., updated_at = $3,
 expires_at = $4 WHERE key = $1` with `expires_at = now + ttl_secs` on
 **every** call. Both lifecycle writes the running job triggers —
 `mark_running` (once the job runtime picks the enqueued job up) and
 `settle_success` (on completion) — route through this same `update`
 unconditionally (confirmed via `run_job_handler_inner` in
-`autumn/src/job.rs`). The test enqueues a job with `ttl_secs: 1`, reads the
+`crates/autumn-web/src/job.rs`). The test enqueues a job with `ttl_secs: 1`, reads the
 record once, then sleeps a fixed 1200ms before asserting `expires_at <=
 NOW()`. If either lifecycle write lands inside that 1200ms window — ordinary
 job-dispatch latency, not contention or clock skew — it pushes `expires_at`
@@ -100,7 +100,7 @@ reference to when the job runtime would actually run the job.
 ## 🔧 Treatment
 
 **Fix, in this pass's own PR — revised once during review (see Diagnosis
-addendum below)**: `autumn/tests/integration/job_tracking_stores_integration.rs`'s
+addendum below)**: `crates/autumn-web/tests/integration/job_tracking_stores_integration.rs`'s
 `postgres_backend_persists_tracked_job_and_expires_it` now configures a 10s
 TTL (raised from the original 1s) and polls the tracked record (50ms
 interval, 8s deadline) until `status` reaches a terminal value
@@ -183,9 +183,9 @@ get_job_logs(owner=autumn-foundation, repo=autumn, job_id=105665441315,
 Confirm the mechanism against source:
 
 ```
-grep -n "fn update" autumn/src/job_tracking.rs
+grep -n "fn update" crates/autumn-web/src/job_tracking.rs
 # read the method body: expires_at = self.expires_at(now) on every call
-grep -n "mark_running\|settle_success" autumn/src/job.rs
+grep -n "mark_running\|settle_success" crates/autumn-web/src/job.rs
 ```
 
 Confirm the macOS harness is still undispatched:

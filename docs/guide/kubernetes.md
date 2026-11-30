@@ -243,7 +243,7 @@ analysis cannot mix old and new pods.
 
 The `Kubernetes manifests` job in this repository runs
 `scripts/check-k8s-manifests.sh`. It checks two golden copies of the
-generated output in `autumn-cli/tests/golden/release/`: an app with the
+generated output in `crates/autumn-cli/tests/golden/release/`: an app with the
 `web`, `worker` and `marketing` roles, and an app with only `combined`. A Rust
 test keeps the copies equal to the generator output. The script runs:
 

@@ -11,7 +11,7 @@ tenant
 app with multi-tenancy enabled
 **Affected:** `autumn-web` 0.7.0 and every earlier release that shipped
 `KeyStrategy::AuthenticatedPrincipal`
-**Status:** fixed — `autumn/src/security/rate_limit.rs`
+**Status:** fixed — `crates/autumn-web/src/security/rate_limit.rs`
 
 ## 🕵️ Threat model
 
@@ -55,7 +55,7 @@ anywhere in `security/rate_limit.rs`.
 
 ## 🧪 Reproduction
 
-Test file: `autumn/tests/integration/rate_limit_tenant_scope.rs`
+Test file: `crates/autumn-web/tests/integration/rate_limit_tenant_scope.rs`
 
 - `global_limiter_principal_bucket_isolated_by_tenant` — global tower layer,
   `key_strategy = "authenticated_principal"`.

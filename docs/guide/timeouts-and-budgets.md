@@ -191,8 +191,8 @@ async fn poll(shutdown: ShutdownToken) -> &'static str {
 The deadline and the budget use tokio time, so a `#[sim_test]` with a
 `SimNet` runs them in virtual time. See
 [Simulation Testing](simulation-testing.md) and the tests in
-`autumn/tests/integration/sim_deadline.rs` and
-`autumn/tests/integration/sim_retry_budget.rs`.
+`crates/autumn-web/tests/integration/sim_deadline.rs` and
+`crates/autumn-web/tests/integration/sim_retry_budget.rs`.
 
 ## Related
 

@@ -108,7 +108,7 @@
 #      for a feature OUTSIDE the default closure.
 #   2. Inside a ```rust fence, an attribute `#[<macro>]` or a bang macro
 #      `<name>!` gated under such a `#[cfg]`. WHICH of the two a name is comes
-#      from `autumn-macros/src/lib.rs`, where every export carries
+#      from `crates/autumn-macros/src/lib.rs`, where every export carries
 #      `#[proc_macro]` or `#[proc_macro_attribute]` one line above it — 12 bang
 #      and 35 attribute. This list was once written by hand as "`#[ws]`,
 #      `#[mailer]`, `#[mailer_preview]`, `#[mail_previews]`, `#[inbound_mail]`,
@@ -147,8 +147,8 @@
 # at all, at any distance. The ordering count is printed on every run and
 # itemised by `--list`, so the next pass has it measured rather than felt.
 #
-# TRUTH SET: parsed from `autumn/src/lib.rs`, `autumn/src/prelude.rs` and
-# `autumn/Cargo.toml`, not from a checked-in snapshot — for the reason
+# TRUTH SET: parsed from `crates/autumn-web/src/lib.rs`, `crates/autumn-web/src/prelude.rs` and
+# `crates/autumn-web/Cargo.toml`, not from a checked-in snapshot — for the reason
 # `check-docs-cli.sh` gives: a snapshot is one forgotten regeneration away from
 # gating the docs against a crate that no longer exists, which is the very
 # failure this script is for. Move an item behind a new feature and the gate
@@ -191,7 +191,7 @@
 #     and still needs `test-support` in an ordinary default build. Dropping the
 #     whole gate on sight of a `not(` hid that. Found by Codex review on #2800.
 #   - A declaration made at least once with NO feature requirement removes its
-#     gated siblings in the same namespace. `autumn/src/db.rs` defines
+#     gated siblings in the same namespace. `crates/autumn-web/src/db.rs` defines
 #     `RuntimeConnection` under both `not(feature = "sqlite")` and
 #     `feature = "sqlite"`; recording only the positive arm put
 #     `db::RuntimeConnection` in the surface as needing `sqlite`, which would
@@ -207,7 +207,7 @@
 #     cannot hold in a reader's build. `cfg(test)` is set for the crate being
 #     compiled as a test and NEVER for its dependencies, so a reader writing a
 #     test against autumn-web does not get that branch and genuinely needs `X`.
-#     `autumn/src/metrics.rs:1991` gates `metrics::testing` exactly so, and
+#     `crates/autumn-web/src/metrics.rs:1991` gates `metrics::testing` exactly so, and
 #     `docs/guide/metrics.md:465` hands the reader
 #     `autumn_web::metrics::testing::unique_name`. Dropping the whole item hid
 #     a real requirement rather than avoiding a guess. Found by Codex review on
@@ -551,11 +551,11 @@ def corpus(root):
 # The truth set: which autumn-web items are behind a non-default feature
 # ---------------------------------------------------------------------------
 
-MANIFEST = 'autumn/Cargo.toml'
+MANIFEST = 'crates/autumn-web/Cargo.toml'
 # `prelude.rs` is read alongside `lib.rs` because it re-exports a DIFFERENT set
 # under the same gates — `Locale` (i18n), `Multipart` (multipart) and the whole
 # `maud` widget surface appear only there. Both files declare at column zero.
-SOURCES = ('autumn/src/lib.rs', 'autumn/src/prelude.rs')
+SOURCES = ('crates/autumn-web/src/lib.rs', 'crates/autumn-web/src/prelude.rs')
 
 CFG_OPEN = re.compile(r'^#\[cfg\(')
 CFG_FEATURE_NAME = re.compile(r'feature\s*=\s*"([a-z0-9_.+-]+)"')
@@ -663,7 +663,7 @@ def default_features(root):
     return closure, set(graph), graph
 
 
-PROC_MACRO_SRC = 'autumn-macros/src/lib.rs'
+PROC_MACRO_SRC = 'crates/autumn-macros/src/lib.rs'
 PROC_BANG = re.compile(r'^#\[proc_macro\]$')
 PROC_ATTR = re.compile(r'^#\[proc_macro_attribute\]$')
 PROC_FN = re.compile(r'^pub fn ([a-z_][a-z_0-9]*)')
@@ -782,7 +782,7 @@ def _cfg_requirement(lines, index):
     if 'not(' in text:
         # A `not(…)` predicate is a build CONSTRAINT, not a requirement — but
         # it does not cancel the positive conjuncts beside it.
-        # `autumn/src/capsule/mod.rs:71` gates `build_recording_pool` on
+        # `crates/autumn-web/src/capsule/mod.rs:71` gates `build_recording_pool` on
         # `all(feature = "test-support", feature = "db", not(feature =
         # "sqlite"))`, and in an ordinary default (non-SQLite) build that item
         # still needs `test-support`. Dropping the whole gate the moment a
@@ -801,7 +801,7 @@ def _cfg_requirement(lines, index):
     names = CFG_FEATURE_NAME.findall(text)
     if 'any(' in text:
         # `#[cfg(any(test, feature = "test-support"))]` — the shape
-        # `autumn/src/metrics.rs:1991` uses for `metrics::testing`, which
+        # `crates/autumn-web/src/metrics.rs:1991` uses for `metrics::testing`, which
         # `docs/guide/metrics.md:465` hands the reader as
         # `autumn_web::metrics::testing::unique_name`.
         #
@@ -957,7 +957,7 @@ def _ns_pairs(names, macro_kinds):
 def _strip_unconditional(found, unconditional):
     """Drop every name that is ALSO declared without a feature requirement.
 
-    `autumn/src/db.rs` defines `RuntimeConnection` twice — once under
+    `crates/autumn-web/src/db.rs` defines `RuntimeConnection` twice — once under
     `#[cfg(not(feature = "sqlite"))]` and once under `#[cfg(feature =
     "sqlite")]`. Reading the `not(` arm as "no requirement" and then recording
     the positive arm left `db::RuntimeConnection` in the surface as needing
@@ -1040,7 +1040,7 @@ def root_modules(root):
     """
     out = {}
     bodies = {}
-    lines = (pathlib.Path(root) / 'autumn/src/lib.rs').read_text(
+    lines = (pathlib.Path(root) / 'crates/autumn-web/src/lib.rs').read_text(
         encoding='utf-8').splitlines()
     pending = None
     index = 0
@@ -1081,7 +1081,7 @@ def root_modules(root):
     if not out:
         sys.exit(
             'FAIL: no column-zero `pub mod` declarations found in '
-            'autumn/src/lib.rs. The crate root was restructured; the nested '
+            'crates/autumn-web/src/lib.rs. The crate root was restructured; the nested '
             'pass has nothing to descend into and would silently check only '
             'the head segment. Fix root_modules() in '
             'scripts/check-docs-features.sh.')
@@ -1157,8 +1157,8 @@ def nested_modules(root, parents, bodies=None):
         unconditional = set()
         if lines is None:
             stem = name.replace('::', '/')
-            for candidate in (f'autumn/src/{stem}.rs',
-                              f'autumn/src/{stem}/mod.rs'):
+            for candidate in (f'crates/autumn-web/src/{stem}.rs',
+                              f'crates/autumn-web/src/{stem}/mod.rs'):
                 path = pathlib.Path(root) / candidate
                 if path.exists():
                     break
@@ -3091,7 +3091,7 @@ def self_test():
             'truth set: __autumn_register_fake_seeder is internal plumbing '
             'and must not be reported as a macro a reader calls')
 
-    # COMPLEMENTARY cfg arms. `autumn/src/db.rs` defines `RuntimeConnection`
+    # COMPLEMENTARY cfg arms. `crates/autumn-web/src/db.rs` defines `RuntimeConnection`
     # under both `not(feature = "sqlite")` and `feature = "sqlite"`, so it
     # exists in a default build — recording it as needing `sqlite` would tell a
     # reader on the ordinary Postgres path to swap their database backend.
@@ -3133,7 +3133,7 @@ def self_test():
     def scan(*lines):
         """`gated_items()` over a synthetic crate root, for shape questions."""
         with tempfile.TemporaryDirectory() as tmp:
-            src = pathlib.Path(tmp) / 'autumn' / 'src'
+            src = pathlib.Path(tmp) / 'crates' / 'autumn-web' / 'src'
             src.mkdir(parents=True)
             (src / 'lib.rs').write_text('\n'.join(lines) + '\n')
             (src / 'prelude.rs').write_text('')
