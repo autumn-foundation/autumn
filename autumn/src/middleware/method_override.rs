@@ -476,7 +476,7 @@ fn is_same_origin_form_request(req: &Request<axum::body::Body>) -> bool {
 /// policy), otherwise falls back to direct `X-Forwarded-*` header reads for
 /// backwards compatibility (e.g. standalone tests without the framework
 /// proxy middleware).
-fn origin_matches_request_with_identity(
+pub fn origin_matches_request_with_identity(
     origin: &str,
     headers: &http::HeaderMap,
     identity: Option<&ResolvedClientIdentity>,
