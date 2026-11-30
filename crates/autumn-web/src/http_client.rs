@@ -2394,6 +2394,13 @@ impl RequestBuilder {
 
     /// Send to an `iroh://` URL, with circuit-breaker accounting keyed on
     /// the peer's endpoint id.
+    #[cfg_attr(
+        not(feature = "iroh"),
+        expect(
+            clippy::unused_async,
+            reason = "without the iroh feature the call fails before any I/O"
+        )
+    )]
     async fn send_iroh_guarded(self) -> Result<Response, ClientError> {
         if self.ssrf_safe
             || self.pin_addr.is_some()
