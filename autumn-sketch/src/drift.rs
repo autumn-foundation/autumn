@@ -16,9 +16,10 @@
 //! map on both sides, and a monotone map never widens the gap between two
 //! cumulative distributions. The measured distance is therefore **never larger
 //! than the exact one**: quantization alone never raises a false alarm. The
-//! price is that a shift smaller than the relative accuracy can go unseen. Two
-//! sketches that folded low buckets under their caps compare those buckets as
-//! one, with the same effect.
+//! price is that a shift smaller than the relative accuracy can go unseen.
+//! When a bucket cap has folded low buckets together, both sketches are
+//! coarsened to the same floor (the higher folded one) and everything at or
+//! under it counts as one bucket, so the map stays shared and the bound holds.
 //!
 //! ```rust
 //! use autumn_sketch::drift;
@@ -139,6 +140,15 @@ pub fn compare(
         gap
     };
 
+    // A folded sketch keeps everything at or below its lowest key in that one
+    // bucket. Coarsen both sides to the same floor, the higher of the folded
+    // floors, so the bucket map stays shared and monotone.
+    let floor = [baseline, candidate]
+        .into_iter()
+        .filter(|sketch| sketch.is_collapsed())
+        .filter_map(|sketch| sketch.buckets().next().map(|(key, _)| key))
+        .max();
+
     let mut seen_a = baseline.zero_count();
     let mut seen_b = candidate.zero_count();
     let mut distance = fraction(seen_a, seen_b);
@@ -157,7 +167,12 @@ pub fn compare(
         if let Some((_, count)) = b.next_if(|&(k, _)| k == key) {
             seen_b = seen_b.saturating_add(count);
         }
-        distance = distance.max(fraction(seen_a, seen_b));
+        // Below the floor the two sketches do not share bucket bounds, so the
+        // gap is read only once everything at or under the floor is counted.
+        // The floor is a key of the sketch that folded, so the walk lands on it.
+        if floor.is_none_or(|floor| key >= floor) {
+            distance = distance.max(fraction(seen_a, seen_b));
+        }
     }
     Ok(Some(Drift {
         distance: distance.clamp(0.0, 1.0),
@@ -347,6 +362,50 @@ mod tests {
                 exact - sketched < 0.05,
                 "seed {seed}: {sketched} vs {exact}"
             );
+        }
+    }
+
+    #[test]
+    fn folded_sketches_compare_on_a_shared_floor() {
+        // Cap 1 folds everything into the top bucket: 99 ones plus a 2 in one
+        // sketch, 99 ones plus a 3 in the other. Their exact distance is 0.01;
+        // comparing each sketch's own folded bucket would read 1.0.
+        let folded = |last: f64| {
+            let mut sketch = DdSketch::new(0.01).with_max_buckets(1);
+            for _ in 0..99 {
+                sketch.observe(1.0);
+            }
+            sketch.observe(last);
+            sketch
+        };
+        let (a, b) = (folded(2.0), folded(3.0));
+        assert!(a.is_collapsed() && b.is_collapsed());
+        let drift = compare(&a, &b).unwrap().unwrap();
+        assert!(drift.distance() <= 0.01 + 1e-12, "{}", drift.distance());
+        assert!(!drift.is_significant(0.01));
+        assert_eq!(compare(&b, &a), Ok(Some(drift)));
+    }
+
+    #[test]
+    fn one_folded_sketch_never_exceeds_the_exact_distance() {
+        for seed in 0..25 {
+            let mut rng = Uniform(seed);
+            let a: Vec<f64> = (0..1_000).map(|_| rng.latency(0.05)).collect();
+            let b: Vec<f64> = (0..1_000).map(|_| rng.latency(0.06)).collect();
+            let mut capped = DdSketch::new(0.01).with_max_buckets(40);
+            for &x in &a {
+                capped.observe(x);
+            }
+            assert!(capped.is_collapsed());
+            let full = sketch_of(b.iter().copied());
+            let exact = exact_distance(&a, &b);
+            for drift in [compare(&capped, &full), compare(&full, &capped)] {
+                let sketched = drift.unwrap().unwrap().distance();
+                assert!(
+                    sketched <= exact + 1e-12,
+                    "seed {seed}: {sketched} > {exact}"
+                );
+            }
         }
     }
 
