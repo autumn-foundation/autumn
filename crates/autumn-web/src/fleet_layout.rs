@@ -121,6 +121,14 @@ pub enum FleetLayoutError {
     /// A database name (`tenant:<id>` / `slot:<n>`) could not be parsed.
     #[error("{0:?} is not a fleet database name (expected `tenant:<id>` or `slot:<0-16383>`)")]
     InvalidName(String),
+    /// The name cannot name a fleet.
+    #[error("{name:?} cannot name a fleet: {reason}")]
+    InvalidFleetName {
+        /// The refused name, truncated to 64 bytes for the message.
+        name: String,
+        /// Which rule it broke.
+        reason: &'static str,
+    },
 }
 
 /// A tenant id that is safe to use as a file name. See the module docs.
@@ -190,6 +198,115 @@ impl fmt::Display for TenantDbId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// The longest fleet name, in bytes.
+pub const FLEET_NAME_MAX_LEN: usize = 32;
+
+/// The name of one fleet of an app (issue #3826).
+///
+/// An app can run more than one fleet: the `SQLite` fleet of
+/// `[database.fleet]` and the fleets of engine plugins. The fleet with no
+/// name is the default fleet. Each other fleet has a name. The name keeps
+/// the fleets apart where they share a store:
+///
+/// - The replica keys of the fleet `n` are under `<root>/fleets/<n>/fleet/`.
+///   The default fleet keeps `<root>/fleet/`.
+/// - Its tombstones on the control database are `n/<key>`.
+/// - Its replication reports `replication:fleet:<n>` on `/actuator/health`.
+///
+/// A name is 1 to 32 bytes of `[a-z0-9_-]`, starts with a letter or a
+/// digit, and is not `default`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FleetName(String);
+
+impl FleetName {
+    /// Validate a fleet name.
+    ///
+    /// # Errors
+    ///
+    /// [`FleetLayoutError::InvalidFleetName`] when the name is empty, longer
+    /// than [`FLEET_NAME_MAX_LEN`] bytes, has a character outside
+    /// `[a-z0-9_-]`, starts with `-` or `_`, or is `default`.
+    pub fn parse(name: &str) -> Result<Self, FleetLayoutError> {
+        let refuse = |reason| {
+            let mut shown = name.to_owned();
+            if shown.len() > 64 {
+                let mut cut = 64;
+                while !shown.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                shown.truncate(cut);
+            }
+            Err(FleetLayoutError::InvalidFleetName {
+                name: shown,
+                reason,
+            })
+        };
+        if name.is_empty() {
+            return refuse("it is empty");
+        }
+        if name.len() > FLEET_NAME_MAX_LEN {
+            return refuse("it is longer than 32 bytes");
+        }
+        if !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        {
+            return refuse("only lowercase ASCII letters, digits, `-` and `_` are allowed");
+        }
+        if name.starts_with(['-', '_']) {
+            return refuse("it must start with a letter or a digit");
+        }
+        if name == "default" {
+            return refuse("it is the name of the fleet with no name; leave the name unset");
+        }
+        Ok(Self(name.to_owned()))
+    }
+
+    /// The validated name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for FleetName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::str::FromStr for FleetName {
+    type Err = FleetLayoutError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
+/// The replication root of the fleet `name` under the replication root
+/// `base`.
+///
+/// It is `base` for the default fleet, `<base>/fleets/<name>` for a named
+/// one. The replica keys of the fleet are under `<root of the fleet>/fleet/`,
+/// so no key of one fleet is under the prefix of another
+/// (`verification/fleet_names.rs`).
+#[must_use]
+pub fn replica_base(base: &str, name: Option<&FleetName>) -> String {
+    let base = base.trim_end_matches('/');
+    name.map_or_else(|| base.to_owned(), |name| format!("{base}/fleets/{name}"))
+}
+
+/// The tombstone key of the database `key_name` (`tenant:<id>` or
+/// `slot:<n>`) of the fleet `name`.
+///
+/// It is `key_name` for the default fleet, `<name>/<key_name>` for a named
+/// one. Neither part holds a `/`, so two
+/// fleets never write one key (`verification/fleet_names.rs`).
+#[must_use]
+pub fn qualify_tombstone_key(name: Option<&FleetName>, key_name: &str) -> String {
+    name.map_or_else(|| key_name.to_owned(), |name| format!("{name}/{key_name}"))
 }
 
 /// Identity of one database in the fleet.
@@ -919,5 +1036,80 @@ mod tests {
         assert_eq!(wal, PathBuf::from("/x/acme.db-wal"));
         assert_eq!(shm, PathBuf::from("/x/acme.db-shm"));
         assert_eq!(journal, PathBuf::from("/x/acme.db-journal"));
+    }
+
+    #[test]
+    fn fleet_names_follow_the_rule() {
+        for ok in [
+            "duckdb",
+            "rocks-2",
+            "a",
+            "x_y",
+            &"n".repeat(FLEET_NAME_MAX_LEN),
+        ] {
+            assert_eq!(FleetName::parse(ok).unwrap().as_str(), ok);
+        }
+        for bad in [
+            "",
+            "default",
+            "DuckDb",
+            "duck/db",
+            "-x",
+            "_x",
+            "a.b",
+            "tenant:acme",
+            &"n".repeat(FLEET_NAME_MAX_LEN + 1),
+        ] {
+            assert!(
+                matches!(
+                    FleetName::parse(bad),
+                    Err(FleetLayoutError::InvalidFleetName { .. })
+                ),
+                "{bad:?} must be refused"
+            );
+        }
+        assert_eq!("duckdb".parse::<FleetName>().unwrap().to_string(), "duckdb");
+    }
+
+    #[test]
+    fn named_fleets_ship_under_their_own_prefix() {
+        let duck = FleetName::parse("duckdb").unwrap();
+        let rocks = FleetName::parse("rocks").unwrap();
+        assert_eq!(replica_base("app/prod/", None), "app/prod");
+        assert_eq!(
+            replica_base("app/prod", Some(&duck)),
+            "app/prod/fleets/duckdb"
+        );
+        let default = format!("{}/fleet/", replica_base("app/prod", None));
+        let duck_prefix = format!("{}/fleet/", replica_base("app/prod", Some(&duck)));
+        let rocks_prefix = format!("{}/fleet/", replica_base("app/prod", Some(&rocks)));
+        for (a, b) in [
+            (&default, &duck_prefix),
+            (&duck_prefix, &rocks_prefix),
+            (&default, &rocks_prefix),
+        ] {
+            assert!(
+                !a.starts_with(b.as_str()) && !b.starts_with(a.as_str()),
+                "{a} / {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn tombstone_keys_of_two_fleets_never_meet() {
+        let duck = FleetName::parse("duckdb").unwrap();
+        let key = FleetDbKey::Tenant {
+            id: TenantDbId::parse("acme").unwrap(),
+            slot: 7,
+        };
+        assert_eq!(qualify_tombstone_key(None, &key.name()), "tenant:acme");
+        assert_eq!(
+            qualify_tombstone_key(Some(&duck), &key.name()),
+            "duckdb/tenant:acme"
+        );
+        assert_ne!(
+            qualify_tombstone_key(None, &key.name()),
+            qualify_tombstone_key(Some(&duck), &key.name())
+        );
     }
 }

@@ -132,6 +132,16 @@ Everything here is addressed to someone maintaining an `autumn-plugin-*` /
   fleet gets the replica of `[replication]`, as `[database.fleet]` does.
   Replace a hand-built `FleetReplication` with it. Without it, a fleet with
   ownership logs a warning at its first open.
+- **Experimental surface changed:** `fleet` lets an app run several fleets
+  (issue #3826). Name your plugin's fleet with `DatabaseFleet::named` when
+  the app may also run `[database.fleet]`, or the second
+  `install_replication` returns `RootInUse`. `RootInUse` has a new `name`
+  field, and the new `FleetRootShared` refuses two fleets on one root.
+  Replace a hand-built `FleetOwnership` with
+  `fleet::join_ownership(&state, &fleet, ownership_config)`: two
+  `FleetOwnership`s on one store share their rows, so the release of one
+  ended the lease of the other. Stop the fleet's `spawn_ownership` loop
+  before `release_ownership`: the last fleet to call it releases the ranges.
 - **New stable surface:** {additive APIs plugin authors can now rely on — or
   "none". These are not breaking; they are why a plugin author reads this
   section for the good news too.}

@@ -3,6 +3,7 @@
 //! Core builds the `[replication]` destination at boot, before the startup
 //! hooks run. [`install_replication`] connects one fleet to it.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,6 +13,7 @@ use crate::config::DatabaseFleetConfig;
 use crate::db::fleet::DatabaseFleet;
 use crate::db::fleet_engine::FleetEngine;
 use crate::db::fleet_replication::{FLEET_REPLICATION_INDICATOR, FleetReplication};
+use crate::fleet_layout::FleetName;
 use crate::replication::{ReplicaDestination, ReplicationSettings};
 
 /// What [`install_replication`] did.
@@ -31,16 +33,32 @@ pub enum InstallReplicationError {
     /// The fleet replicates already.
     #[error("the fleet already replicates")]
     AlreadyReplicates,
-    /// Another fleet ships to this replica root. Two fleets with one tenant
-    /// id write the same keys.
+    /// Another fleet of the same name ships to this replica root. Two
+    /// fleets with one name and one tenant id write the same keys. Give one
+    /// of them a name with [`DatabaseFleet::named`].
     #[error(
-        "another fleet ({claimed_by}) already ships to the replica root {root:?}; one replica \
-         root holds one fleet"
+        "another fleet ({claimed_by}) named {name:?} already ships to the replica root {root:?}; \
+         one replica root holds one fleet of each name: give each other fleet its own name \
+         (DatabaseFleet::named)"
     )]
     RootInUse {
-        /// The replica key root.
+        /// The replica key root of the fleet.
         root: String,
+        /// The fleet name, or `default`.
+        name: String,
         /// The fleet root of the fleet that ships there.
+        claimed_by: String,
+    },
+    /// A fleet of another name ships here from the same fleet root. Two
+    /// fleets on one directory open each other's files.
+    #[error(
+        "the fleet {claimed_by:?} already ships from the fleet root {root:?}; give each fleet \
+         its own root"
+    )]
+    FleetRootShared {
+        /// The fleet root on the volume.
+        root: String,
+        /// The name of the fleet that ships from it, or `default`.
         claimed_by: String,
     },
     /// The OS did not start the replication thread. Stop the boot.
@@ -54,8 +72,9 @@ pub struct ReplicaSource {
     settings: ReplicationSettings,
     lag_alert_after: Duration,
     final_flush: Duration,
-    /// The root of the fleet that ships here. One fleet per source.
-    claimed: Mutex<Option<PathBuf>>,
+    /// The fleet root of each fleet that ships here, by name. `None` is the
+    /// default fleet. One fleet of each name per source.
+    claimed: Mutex<BTreeMap<Option<FleetName>, PathBuf>>,
 }
 
 impl ReplicaSource {
@@ -70,7 +89,7 @@ impl ReplicaSource {
             settings: runtime.settings.clone(),
             lag_alert_after,
             final_flush,
-            claimed: Mutex::new(None),
+            claimed: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -144,29 +163,45 @@ pub fn install_replication<E: FleetEngine>(
     if fleet.replication().is_some() {
         return Err(InstallReplicationError::AlreadyReplicates);
     }
-    // Replica keys hold only the tenant or the slot. A second fleet would
-    // write the same keys, also with the same root and another template.
-    if let Some(other) = claimed.as_ref() {
+    // Replica keys hold only the tenant or the slot under the root of the
+    // fleet. A second fleet of one name would write the same keys, also with
+    // the same root and another template.
+    let name = fleet.name().cloned();
+    if let Some(other) = claimed.get(&name) {
         return Err(InstallReplicationError::RootInUse {
-            root: source.settings.root.clone(),
+            root: crate::fleet_layout::replica_base(&source.settings.root, name.as_ref()),
+            name: fleet.display_name().to_owned(),
             claimed_by: other.display().to_string(),
+        });
+    }
+    if let Some((other, _)) = claimed
+        .iter()
+        .find(|(_, root)| root.as_path() == fleet.root())
+    {
+        return Err(InstallReplicationError::FleetRootShared {
+            root: fleet.root().display().to_string(),
+            claimed_by: other
+                .as_ref()
+                .map_or("default", FleetName::as_str)
+                .to_owned(),
         });
     }
     if config.restore_missing && config.ownership.is_none() {
         tracing::warn!(
+            fleet = fleet.display_name(),
             root = %fleet.root().display(),
             "restore_missing is on without ownership: nothing fences the previous owner, so two \
              hosts can write one database and diverge"
         );
     }
-    let replication = Arc::new(build(state, &source, config));
+    let replication = Arc::new(build(state, &source, config, name.as_ref()));
     fleet
         .install_replication(Arc::clone(&replication))
         .map_err(|_| InstallReplicationError::AlreadyReplicates)?;
-    *claimed = Some(fleet.root().to_path_buf());
+    claimed.insert(name.clone(), fleet.root().to_path_buf());
     drop(claimed);
     if let Err(e) = state.health_indicator_registry.register(
-        FLEET_REPLICATION_INDICATOR,
+        replication_indicator(name.as_ref()),
         crate::actuator::IndicatorGroup::HealthOnly,
         replication.indicator(),
     ) {
@@ -176,7 +211,11 @@ pub fn install_replication<E: FleetEngine>(
         .spawn_loop()
         .map_err(InstallReplicationError::Thread)?;
     tracing::info!(
-        prefix = %format!("{}/fleet/", source.settings.root),
+        fleet = fleet.display_name(),
+        prefix = %format!(
+            "{}/fleet/",
+            crate::fleet_layout::replica_base(&source.settings.root, name.as_ref())
+        ),
         root = %fleet.root().display(),
         engine = std::any::type_name::<E>(),
         restore_missing = config.restore_missing,
@@ -185,11 +224,24 @@ pub fn install_replication<E: FleetEngine>(
     Ok(ReplicationInstall::Installed)
 }
 
-/// Builds the replication of one fleet from the source and the section.
+/// The health indicator of the replication of the fleet `name`:
+/// `replication:fleet` for the default fleet, `replication:fleet:<name>`
+/// for a named one.
+#[must_use]
+pub fn replication_indicator(name: Option<&FleetName>) -> String {
+    name.map_or_else(
+        || FLEET_REPLICATION_INDICATOR.to_owned(),
+        |name| format!("{FLEET_REPLICATION_INDICATOR}:{name}"),
+    )
+}
+
+/// Builds the replication of one fleet from the source and the section. A
+/// named fleet ships under its own replica base.
 fn build(
     state: &AppState,
     source: &ReplicaSource,
     config: &DatabaseFleetConfig,
+    name: Option<&FleetName>,
 ) -> FleetReplication {
     let restore_check_sample = if state.capabilities().restore_check {
         config.restore_check_sample
@@ -197,9 +249,11 @@ fn build(
         // The check downloads whole databases: it needs its own capability.
         0
     };
+    let mut settings = source.settings.clone();
+    settings.root = crate::fleet_layout::replica_base(&settings.root, name);
     let replication = FleetReplication::new(
         Arc::clone(&source.destination),
-        source.settings.clone(),
+        settings,
         source.lag_alert_after,
         config.restore_missing,
         state.clock_arc(),
@@ -212,10 +266,10 @@ fn build(
     .with_entropy(state.entropy_arc())
     .with_ship_workers(config.replication_workers);
     if let Some(control) = state.pool() {
-        replication.with_tombstones(Arc::new(crate::db::fleet_tombstones::FleetTombstones::new(
-            control.clone(),
-            state.clock_arc(),
-        )))
+        replication.with_tombstones(Arc::new(
+            crate::db::fleet_tombstones::FleetTombstones::new(control.clone(), state.clock_arc())
+                .for_fleet(name.cloned()),
+        ))
     } else {
         tracing::warn!(
             "fleet replication has no control database: a failed purge of a deleted database's \

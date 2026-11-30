@@ -14011,49 +14011,13 @@ async fn start_fleet_ownership(
     state: &AppState,
     fleet: &crate::db::fleet::DatabaseFleet,
 ) -> Result<Option<FleetOwnershipRuntime>, String> {
-    use crate::db::fleet_ownership::{FleetOwnership, OWNERSHIP_INDICATOR, OwnerId, SlotRange};
     let Some(config) = state.config().database.fleet.and_then(|f| f.ownership) else {
         return Ok(None);
     };
-    let store = crate::fleet::ownership_store(state)
-        .ok_or("fleet ownership needs a control database or a fleet_ownership_store")?;
-    store.ensure_schema().await.map_err(|e| e.to_string())?;
-    let ranges = config
-        .ranges()?
-        .into_iter()
-        .map(|(start, end)| SlotRange::new(start, end))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    let owner = OwnerId::new(config.owner.as_str()).map_err(|e| e.to_string())?;
-    let ownership = Arc::new(
-        FleetOwnership::new(
-            store,
-            owner,
-            ranges,
-            std::time::Duration::from_secs(config.lease_secs),
-        )
-        .map_err(|e| e.to_string())?,
-    );
-    // Claim before the first open. A range another host holds waits for its
-    // lease; the loop claims it then.
-    let report = fleet
-        .start_ownership(Arc::clone(&ownership))
+    // The fleets of engine plugins join the same ownership (issue #3826).
+    crate::fleet::join_ownership(state, fleet, &config)
         .await
         .map_err(|e| e.to_string())?;
-    tracing::info!(
-        owner = %ownership.owner(),
-        claimed = report.claimed.len(),
-        waiting = report.waiting.len(),
-        failed = report.failed.len(),
-        "fleet slot ownership installed"
-    );
-    if let Err(e) = state.health_indicator_registry.register(
-        OWNERSHIP_INDICATOR,
-        crate::actuator::IndicatorGroup::HealthOnly,
-        ownership.indicator(),
-    ) {
-        tracing::warn!("{e}");
-    }
     let stop = tokio_util::sync::CancellationToken::new();
     let handle = fleet.spawn_ownership(stop.clone());
     Ok(Some(FleetOwnershipRuntime {
