@@ -258,6 +258,18 @@ quarantine, per the rule above.
   fix; with `autumn/src/test.rs` reverted it fails with
   `Ok(Err(DatabaseError(UnableToSendCommand, "connection closed")))`, the CI
   signature.
+- **Second bug the fix exposed**: with pooled connections now alive
+  across tests, `query_count_asserts::server_timing_enabled_still_captures_queries`
+  failed on the PR's `Test (Docker)` with 2 queries instead of 1: the pool's
+  recycle ping `SELECT $1`, run inside `pool.get()` on a connection still
+  carrying a previous request's `RequestQueryTimer`, was counted as an
+  application query (in `Server-Timing` and cost metering too). The dead
+  connections had hidden it: a fresh connection skips recycling. Fix:
+  `Db::checkout` scopes `pool.get()` in the `POOL_CHECKOUT` task-local and
+  the timer records nothing inside it. Run sequentially against
+  testcontainers, `query_count_asserts` failed 2 of 3 tests without this fix;
+  with it, 20/20 sequential and 20/20 parallel runs passed. Unit test
+  `request_query_timer_ignores_the_pool_recycle_ping`.
 - **Status**: closed 2026-11-30 by the 🚦 Semaphore PR that adds the
   `pool_runtime` fix. Watch `Coverage (db-ignored)` for the signature over
   the next two weeks.
