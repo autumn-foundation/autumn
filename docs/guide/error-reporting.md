@@ -57,7 +57,7 @@ async fn main() {
 }
 ```
 
-A runnable version lives in [`examples/error-reporting`](https://github.com/autumn-foundation/autumn/tree/main/examples/error-reporting).
+A runnable reporter lives in the reddit-clone example: [`examples/reddit-clone/src/error_reporter.rs`](../../examples/reddit-clone/src/error_reporter.rs), wired up with `.with_error_reporter(StructuredReporter)` in its `main.rs`.
 
 ---
 
