@@ -84,12 +84,12 @@ for m in 20260419000000_create_reddit 20260427000000_add_user_avatar \
          20260702000001_create_tags 20260820000000_polymorphic_comments; do
   psql -d reddit_ledger -f examples/reddit-clone/migrations/$m/up.sql
 done
-# Framework migrations (autumn/migrations/, not the app's own) -- front_page's
+# Framework migrations (crates/autumn-web/migrations/, not the app's own) -- front_page's
 # flags.enabled("new_ui_preview") and posts_per_page() calls need these
 # tables when a real primary database is configured (see Profile section,
 # statements 6 and 7).
-psql -d reddit_ledger -f autumn/migrations/20260530200000_create_feature_flags/up.sql
-psql -d reddit_ledger -f autumn/migrations/20260530000000_create_runtime_config/up.sql
+psql -d reddit_ledger -f crates/autumn-web/migrations/20260530200000_create_feature_flags/up.sql
+psql -d reddit_ledger -f crates/autumn-web/migrations/20260530000000_create_runtime_config/up.sql
 psql -d reddit_ledger -f docs/reports/2026-09-20-ledger-reddit-vote-leaderboard-covering-index-negative-result/fixture/seed.sql
 psql -d reddit_ledger -f docs/reports/2026-09-20-ledger-reddit-vote-leaderboard-covering-index-negative-result/baseline/queries.sql
 psql -d reddit_ledger -f docs/reports/2026-09-20-ledger-reddit-vote-leaderboard-covering-index-negative-result/after/queries.sql
@@ -254,9 +254,9 @@ wall-clock/XID/I/O counters), same caveat as above).
 ## Other candidates ruled out this run
 
 Before settling on this workload, two research passes searched
-`examples/*/src`, `autumn/src`, `autumn-billing/src`, `autumn-search/src`,
-`autumn-admin-plugin/src`, `autumn-cli/src`, `autumn-media-plugin/src`,
-`autumn-edge/src`, `autumn-storage-s3/src` and `autumn-cache-redis/src` for
+`examples/*/src`, `crates/autumn-web/src`, `crates/autumn-billing/src`, `crates/autumn-search/src`,
+`crates/autumn-admin-plugin/src`, `crates/autumn-cli/src`, `crates/autumn-media-plugin/src`,
+`crates/autumn-edge/src`, `crates/autumn-storage-s3/src` and `crates/autumn-cache-redis/src` for
 an unbatched `.load()`/`.first()` inside a loop (the highest-value pattern
 per this repo's own Diesel guidance). The one genuine hit —
 `examples/cms/src/content.rs`'s `lock_terms` per-term `FOR UPDATE` loop — is
@@ -397,7 +397,7 @@ A sixth review round caught one more, the largest gap found:
     `flags.enabled("new_ui_preview")` (`posts.rs:195`), which — with a real
     primary database configured, so `flags` resolves to `PgFlagStore`
     rather than the in-memory fallback — queries `autumn_feature_flags`
-    on a cold 1-second cache (`autumn/src/feature_flags.rs:688-706`).
+    on a cold 1-second cache (`crates/autumn-web/src/feature_flags.rs:688-706`).
     Fixed: added the framework's `autumn_feature_flags` migration and a
     seeded `new_ui_preview` row (matching the app's own bootstrap default,
     25% rollout) to the fixture, added the query as statement 6, and
@@ -422,7 +422,7 @@ change:
 15. Even after the parameter-reuse fix (item 12), the leaderboard query
     still wasn't what the codegen actually emits: real Diesel-generated SQL
     double-quotes every identifier (`table_q`/`group_col_q`,
-    `autumn-macros-repository/src/repository.rs:14133,14214`), wraps the
+    `crates/autumn-macros-repository/src/repository.rs:14133,14214`), wraps the
     aggregate in `CAST(SUM("value") AS bigint)`
     (`repository.rs:4193-4222` — needed in general so the result
     deserializes into the declared value type, though a no-op here since
@@ -446,7 +446,7 @@ A ninth review round caught one more missing statement:
     `config_svc()`, which — with a real primary database configured —
     resolves to `PgConfigStore` (`examples/reddit-clone/src/lib.rs:32-49`)
     with the same 1-second cold-cache shape
-    (`autumn/src/runtime_config.rs:1130-1158`). This feeds statement 1's
+    (`crates/autumn-web/src/runtime_config.rs:1130-1158`). This feeds statement 1's
     `LIMIT` and was missing from the profile. Fixed: added the framework's
     `autumn_runtime_config_values` migration (no seed row — an operator who
     never overrode `posts_per_page` is the common case, and the query still

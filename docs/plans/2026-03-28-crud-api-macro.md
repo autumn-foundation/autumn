@@ -4,7 +4,7 @@
 
 **Goal:** Add `api = "/path"` to `#[repository]` that auto-generates 5 REST API handler functions (list, get, create, update, delete).
 
-**Architecture:** Extend `parse_repo_args` in `autumn-macros/src/repository.rs` to accept an `api_path` string. When present, emit 5 additional `#[get]`/`#[post]`/`#[put]`/`#[delete]` annotated handler functions alongside the existing repository struct and trait. No new crates or runtime components.
+**Architecture:** Extend `parse_repo_args` in `crates/autumn-macros/src/repository.rs` to accept an `api_path` string. When present, emit 5 additional `#[get]`/`#[post]`/`#[put]`/`#[delete]` annotated handler functions alongside the existing repository struct and trait. No new crates or runtime components.
 
 **Tech Stack:** `syn`, `quote`, `proc_macro2` (existing macro crate deps). Generated code uses `Json`, `Path`, `Valid`, `AutumnResult`, `AutumnError::not_found_msg` — all already exported by autumn-web.
 
@@ -13,11 +13,11 @@
 ### Task 1: Parse `api` Parameter
 
 **Files:**
-- Modify: `autumn-macros/src/repository.rs:18-62` (RepoConfig + parse_repo_args)
+- Modify: `crates/autumn-macros/src/repository.rs:18-62` (RepoConfig + parse_repo_args)
 
 **Step 1: Write the failing test**
 
-Add to the existing `mod tests` block in `autumn-macros/src/repository.rs` (after line 662):
+Add to the existing `mod tests` block in `crates/autumn-macros/src/repository.rs` (after line 662):
 
 ```rust
 #[test]
@@ -102,7 +102,7 @@ Expected: ALL pass (including 3 new + all existing)
 **Step 5: Commit**
 
 ```bash
-git add autumn-macros/src/repository.rs
+git add crates/autumn-macros/src/repository.rs
 git commit -m "feat(macros): parse api = \"/path\" in #[repository] attribute"
 ```
 
@@ -111,11 +111,11 @@ git commit -m "feat(macros): parse api = \"/path\" in #[repository] attribute"
 ### Task 2: Generate API Handler Functions
 
 **Files:**
-- Modify: `autumn-macros/src/repository.rs:168-575` (repository_macro function)
+- Modify: `crates/autumn-macros/src/repository.rs:168-575` (repository_macro function)
 
 **Step 1: Write the compile-pass test**
 
-Create `autumn/tests/compile-pass/repository_with_api.rs`:
+Create `crates/autumn-web/tests/compile-pass/repository_with_api.rs`:
 
 ```rust
 mod schema {
@@ -150,7 +150,7 @@ fn main() {
 }
 ```
 
-Register it in `autumn/tests/compile_fail.rs` (the compile_pass_tests function, after repository_with_hooks):
+Register it in `crates/autumn-web/tests/compile_fail.rs` (the compile_pass_tests function, after repository_with_hooks):
 
 ```rust
 #[cfg(feature = "db")]
@@ -164,7 +164,7 @@ Expected: FAIL — `widget_api_list` not found
 
 **Step 3: Implement codegen**
 
-In `repository_macro()` in `autumn-macros/src/repository.rs`, after the final `quote! { ... }` block that generates the trait, struct, impl, and extractor (around line 479), add API handler generation.
+In `repository_macro()` in `crates/autumn-macros/src/repository.rs`, after the final `quote! { ... }` block that generates the trait, struct, impl, and extractor (around line 479), add API handler generation.
 
 Add this code just before the final `quote!` block's closing brace (before line 575). Build it as a separate `let api_handlers = ...` and include it in the final output.
 
@@ -266,9 +266,9 @@ So the actual annotations must be:
 
 However, since we're inside a proc macro, we can't invoke another proc macro via `quote!`. The autumn route macros (`#[get]`, `#[post]`, etc.) generate a companion `__autumn_route_info_{fn_name}()` function that returns `(method, path)`. We need to generate this companion function directly instead of relying on the route macro.
 
-Check what the route macro generates by reading `autumn-macros/src/route.rs` to understand the `__autumn_route_info_*` pattern. Then generate the companion functions inline.
+Check what the route macro generates by reading `crates/autumn-macros/src/route.rs` to understand the `__autumn_route_info_*` pattern. Then generate the companion functions inline.
 
-Read `autumn-macros/src/route.rs` to find the exact pattern, then emit both the handler function AND its `__autumn_route_info_{name}` companion. The companion typically looks like:
+Read `crates/autumn-macros/src/route.rs` to find the exact pattern, then emit both the handler function AND its `__autumn_route_info_{name}` companion. The companion typically looks like:
 
 ```rust
 #[doc(hidden)]
@@ -292,7 +292,7 @@ Expected: ALL pass
 **Step 6: Commit**
 
 ```bash
-git add autumn-macros/src/repository.rs autumn/tests/compile-pass/repository_with_api.rs autumn/tests/compile_fail.rs
+git add crates/autumn-macros/src/repository.rs crates/autumn-web/tests/compile-pass/repository_with_api.rs crates/autumn-web/tests/compile_fail.rs
 git commit -m "feat(macros): generate CRUD API handlers from api = \"/path\""
 ```
 
@@ -301,12 +301,12 @@ git commit -m "feat(macros): generate CRUD API handlers from api = \"/path\""
 ### Task 3: Compile-pass Test for hooks + api Combined
 
 **Files:**
-- Create: `autumn/tests/compile-pass/repository_with_hooks_and_api.rs`
-- Modify: `autumn/tests/compile_fail.rs`
+- Create: `crates/autumn-web/tests/compile-pass/repository_with_hooks_and_api.rs`
+- Modify: `crates/autumn-web/tests/compile_fail.rs`
 
 **Step 1: Create the test**
 
-Create `autumn/tests/compile-pass/repository_with_hooks_and_api.rs`:
+Create `crates/autumn-web/tests/compile-pass/repository_with_hooks_and_api.rs`:
 
 ```rust
 mod schema {
@@ -354,7 +354,7 @@ fn main() {
 }
 ```
 
-Register in `autumn/tests/compile_fail.rs` (compile_pass_tests, after repository_with_api):
+Register in `crates/autumn-web/tests/compile_fail.rs` (compile_pass_tests, after repository_with_api):
 
 ```rust
 #[cfg(feature = "db")]
@@ -369,7 +369,7 @@ Expected: PASS
 **Step 3: Commit**
 
 ```bash
-git add autumn/tests/compile-pass/repository_with_hooks_and_api.rs autumn/tests/compile_fail.rs
+git add crates/autumn-web/tests/compile-pass/repository_with_hooks_and_api.rs crates/autumn-web/tests/compile_fail.rs
 git commit -m "test: add compile-pass for repository with hooks + api combined"
 ```
 

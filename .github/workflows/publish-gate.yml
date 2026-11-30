@@ -575,7 +575,7 @@ jobs:
 
           # Substitute the local path to autumn-web so we test the candidate
           # crate set without workspace path overrides.
-          AUTUMN_WEB_PATH="$(pwd)/autumn"
+          AUTUMN_WEB_PATH="$(pwd)/crates/autumn-web"
           sed -i "s|__AUTUMN_WEB_PATH__|$AUTUMN_WEB_PATH|g" "$SMOKE_DIR/Cargo.toml"
 
           mkdir -p "$SMOKE_DIR/src"

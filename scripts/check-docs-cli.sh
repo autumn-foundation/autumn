@@ -119,7 +119,7 @@
 # and runs in seconds with no toolchain. The binary is how the MODEL is checked
 # when a question turns on clap's behaviour rather than on the source.
 #
-# TRUTH SET: parsed from the clap derive input in `autumn-cli/src/**/*.rs`, not
+# TRUTH SET: parsed from the clap derive input in `crates/autumn-cli/src/**/*.rs`, not
 # from a checked-in snapshot. A snapshot is one forgotten regeneration away
 # from gating the docs against a CLI that no longer exists, which is the very
 # failure this script is for. Parsing the source keeps the truth set correct by
@@ -501,7 +501,7 @@ def _positionals(payload):
 # Clap's generated help and version are TERMINAL actions: it prints and exits 0
 # without ever checking that the command's required subcommand or positionals
 # were supplied. So `autumn replay --help` succeeds — the CLI's own tests assert
-# it (`autumn-cli/tests/integration/replay.rs`) — even though `replay` requires
+# it (`crates/autumn-cli/tests/integration/replay.rs`) — even though `replay` requires
 # `<CAPSULE>`, and so do `autumn db --help` and `autumn deploy --help` against
 # their required subcommands.
 #
@@ -773,7 +773,7 @@ def build_surface(sources):
 
 
 def cli_sources(root):
-    src = root / 'autumn-cli' / 'src'
+    src = root / 'crates' / 'autumn-cli' / 'src'
     return [p.read_text(errors='replace') for p in sorted(src.rglob('*.rs'))]
 
 
@@ -1270,7 +1270,7 @@ def _autumn_exe(tok):
 
     `autumn`, `./autumn`, `/usr/local/bin/autumn` (how `daemon.md`'s systemd
     units write it), `target/debug/autumn`. NOT `autumn-cli`, `autumn-web` or
-    `autumn/src/…`, whose basenames differ — and NOT `cd autumn`, which is a
+    `crates/autumn-web/src/…`, whose basenames differ — and NOT `cd autumn`, which is a
     directory and is excluded by command position rather than by spelling.
 
     Two spellings are excluded that a plain basename test accepts, both of which
@@ -2202,7 +2202,7 @@ def commands(text):
     The binary is recognised however it is spelled — `autumn`, `./autumn`,
     `/usr/local/bin/autumn` — because a path-qualified executable is still an
     invocation. `cd autumn` is excluded by POSITION (it is not a command head),
-    not by spelling, and `autumn-cli` / `autumn/src/…` by basename.
+    not by spelling, and `autumn-cli` / `crates/autumn-web/src/…` by basename.
     """
     tokens = tokenize(text)
     if tokens is None:
@@ -4640,7 +4640,7 @@ def self_test():
     expect(_autumn_exe('autumn') and _autumn_exe('./autumn')
            and _autumn_exe('/usr/local/bin/autumn'),
            'the binary is recognised however its path is spelled')
-    expect(not _autumn_exe('autumn-cli') and not _autumn_exe('autumn/src/lib.rs'),
+    expect(not _autumn_exe('autumn-cli') and not _autumn_exe('crates/autumn-web/src/lib.rs'),
            'a different basename is not the binary')
     expect(not _autumn_exe('https://alerts.example.com/hooks/autumn'),
            'a URL ending in /autumn is not an executable')
@@ -6656,7 +6656,7 @@ def self_test():
 def main():
     surface = build_surface(cli_sources(ROOT))
     if not any(p for p in surface):             # the root key alone is not a surface
-        print('ERROR: parsed an empty command surface from autumn-cli/src — '
+        print('ERROR: parsed an empty command surface from crates/autumn-cli/src — '
               'the clap derive input moved or changed shape, and this gate '
               'cannot tell drift from a parser failure. Fix the parser.',
               file=sys.stderr)
@@ -6709,7 +6709,7 @@ def main():
     options = sum(len(v['options']) for v in real.values())
     print(f'corpus: {len(files)} reader-facing markdown files')
     print(f'surface: {len(real)} command paths, {options} option spellings '
-          f'parsed from autumn-cli/src')
+          f'parsed from crates/autumn-cli/src')
     print(f'defects: {len(defects)} command, {len(flag_defects)} flag'
           + (f' ({waived} waived)' if waived else ''))
     if flag_defects:

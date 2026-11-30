@@ -10,11 +10,11 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/lock.rs"
+file = "crates/autumn-web/src/lock.rs"
 function = "autumn_web::lock::Lock::lock_timeout"
 
 [[site]]
-file = "autumn/src/lock.rs"
+file = "crates/autumn-web/src/lock.rs"
 function = "autumn_web::lock::Lock::try_lock"
 
 [plan]

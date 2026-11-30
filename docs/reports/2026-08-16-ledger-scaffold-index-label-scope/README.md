@@ -7,7 +7,7 @@ has a displayable string column (issue #1146) generates a `GET /{plural}`
 `index` handler that, on **every single page view**, builds a
 `{name}_labels: HashMap<String, String>` so the list can show `Post: "My
 First Post"` instead of a raw `post_id`. `autumn-cli`'s
-`render_index_reference_label_loads` (autumn-cli/src/generate/scaffold.rs)
+`render_index_reference_label_loads` (crates/autumn-cli/src/generate/scaffold.rs)
 built that map by calling the SAME `{name}_select_options` loader the
 create/edit form uses to populate its `<select>` — a full, unfiltered
 `SELECT id, col FROM table ORDER BY id` with no `LIMIT`. A form dropdown
@@ -147,7 +147,7 @@ defect is that the "before" query never gives it a `WHERE` clause to use.
 ## 🔧 Change
 
 One change in autumn-cli's scaffold codegen
-(`autumn-cli/src/generate/scaffold.rs`), touching two functions that shared
+(`crates/autumn-cli/src/generate/scaffold.rs`), touching two functions that shared
 the identical over-fetch pattern:
 
 - `render_index_reference_label_loads` (flat `GET /{plural}` index, all 6

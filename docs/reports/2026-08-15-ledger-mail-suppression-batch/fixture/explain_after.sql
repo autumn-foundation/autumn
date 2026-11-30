@@ -1,5 +1,5 @@
 -- Single-statement EXPLAIN for the NEW `DbSuppressionStore::is_suppressed_many`
--- query (autumn/src/mail.rs, after this change): one chunk of up to 50,000
+-- query (crates/autumn-web/src/mail.rs, after this change): one chunk of up to 50,000
 -- recipients — mirroring `subscribers.chunks(CHUNK_SIZE)` in the shipped
 -- code exactly, so this plan represents ONE of the statements production
 -- actually issues (batches at or under 50,000 issue exactly one such

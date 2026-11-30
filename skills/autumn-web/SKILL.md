@@ -150,7 +150,7 @@ after checking this table and `docs/guide/`.
 |---|---|
 | Main library crate on crates.io | `autumn-web` |
 | Rust import path | `autumn_web::` |
-| Workspace member directory | `autumn/` |
+| Workspace member directory | `crates/autumn-web/` |
 | CLI crate | `autumn-cli` |
 | CLI binary | `autumn` |
 | Proc macro crate | `autumn-macros` |
@@ -2156,7 +2156,7 @@ pinned with `=`, so `--offline` works. It refuses a listing flagged by
 re-verification. For a sandboxed listing it changes no file and exits 2 with
 manual steps. Advise users to prefer a listed plugin. An unlisted one has no
 verified range and no conformance result.
-Authors submit a listing by pull request: `autumn-cli/plugin-index/README.md`.
+Authors submit a listing by pull request: `crates/autumn-cli/plugin-index/README.md`.
 
 Four behaviours worth knowing before advising on it:
 
@@ -2873,13 +2873,13 @@ the build.
   `{ id = "RUSTSEC-…", reason = "why this is acceptable here; review-by <date>" }`.
   A waiver lets exactly one id through; the gate stays on and every other
   advisory still fails.
-- A fresh scaffold ships three waivers already — RUSTSEC-2023-0071 (`rsa`) and
-  RUSTSEC-2026-0387 (`crypto-bigint` 0.5), both reached through the
-  unconditional `jsonwebtoken` dependency, no patched release exists — and a
-  third, RUSTSEC-2026-0441 (`pin-utils`, unmaintained, via autumn-web's
-  `cfg(loom_models)` `loom` dependency). That is why day-one CI is green. Do
-  not remove one without checking
-  whether a fixed release has shipped. An unused-waiver warning means one of the
+- A fresh scaffold ships one waiver already — RUSTSEC-2026-0441 (`pin-utils`,
+  unmaintained, via autumn-web's `cfg(loom_models)` `loom` dependency). That
+  is why day-one CI is green. Apps scaffolded before autumn-web moved to
+  `jsonwebtoken` 12 also carry RUSTSEC-2023-0071 (`rsa` 0.9) and
+  RUSTSEC-2026-0387 (`crypto-bigint` 0.5); delete those after upgrading
+  autumn-web, once cargo-deny reports them unused. Do not remove a waiver
+  without checking whether a fixed release has shipped. An unused-waiver warning means one of the
   app author's own waivers went stale.
 - An app upgraded from a release before this gate existed receives the workflow
   but not `deny.toml` (the policy is the app's, so `autumn upgrade` never
@@ -4951,7 +4951,7 @@ Full API: `skills/autumn-web/references/api-reference.md`; guide:
   `mail.allow_in_process_deliver_later_in_production = true` is explicit.
 - Signed webhook replay protection should use Redis in multi-replica prod.
 - OAuth2/OIDC social-login scaffolding is present. If release notes disagree,
-  verify `autumn-cli/src/generate/auth.rs`, `docs/guide/oauth.md`, and current
+  verify `crates/autumn-cli/src/generate/auth.rs`, `docs/guide/oauth.md`, and current
   branch history before summarizing the release.
 
 ## Design invariants
@@ -4989,7 +4989,7 @@ cargo test -p autumn-cli --test cli_tests
 ```
 
 There is no separate `repo_hygiene` test target anymore — it is consolidated
-into `cli_tests` (`autumn-cli/tests/integration/repo_hygiene.rs`). Integration
+into `cli_tests` (`crates/autumn-cli/tests/integration/repo_hygiene.rs`). Integration
 tests live in consolidated binaries (`autumn` → `integration_tests`,
 `autumn-cli` → `cli_tests`); new tests go in `tests/integration/<name>.rs` +
 a `mod` line in `tests/integration/mod.rs`, not new `[[test]]` targets.

@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/db.rs"
+file = "crates/autumn-web/src/db.rs"
 function = "autumn_web::db::measure_replica_lag"
 
 [plan]

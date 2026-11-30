@@ -5,9 +5,9 @@ verus! {
 // The release of one slot ownership that several fleets share (issue
 // #3826).
 //
-// The runtime is `ReleaseVotes` in `autumn/src/db/fleet_ownership.rs`, and
+// The runtime is `ReleaseVotes` in `crates/autumn-web/src/db/fleet_ownership.rs`, and
 // `DatabaseFleet::install_ownership` and `release_ownership` in
-// `autumn/src/db/fleet.rs`. Every fleet of an app that runs ownership joins
+// `crates/autumn-web/src/db/fleet.rs`. Every fleet of an app that runs ownership joins
 // one `FleetOwnership`, so a slot has one owner and one epoch for every
 // engine. At shutdown each fleet votes once: ready when it has shipped
 // everything and is the last process on its volume. The ranges are released

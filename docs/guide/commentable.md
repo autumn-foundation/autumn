@@ -37,7 +37,7 @@ anything and fails with `cannot find attribute commentable in this scope`.
 > [`src/main.rs`](../../examples/reddit-clone/src/main.rs);
 > [`tests/commentable_pg_integration.rs`](../../examples/reddit-clone/tests/commentable_pg_integration.rs)
 > exercises both against the example's real migrations. The framework's own
-> [`autumn/tests/integration/commentable.rs`](../../autumn/tests/integration/commentable.rs)
+> [`crates/autumn-web/tests/integration/commentable.rs`](../../crates/autumn-web/tests/integration/commentable.rs)
 > is the canonical evidence — the suite CI's ignored-test sweep runs on every push.
 
 ## Prerequisites

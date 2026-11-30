@@ -1,7 +1,7 @@
 # Retention sweep: read each batch in index order
 
 Harness: `extract_sql.py` prints the Postgres SQL that `sweep_postgres` in
-`autumn/src/data_retention.rs` issues, read from the source (or from a file
+`crates/autumn-web/src/data_retention.rs` issues, read from the source (or from a file
 given as its argument). `fixture.sql`, `run.sh <rows> [window_days]`,
 `explain.sh <rows> [skip]`, `equivalence.sh <before-rev> <after-rev> [rows]`,
 `catalog_record.py <dir>`.
@@ -11,7 +11,7 @@ baseline commit); `after-<rows>.txt`, `explain-after-1000000.txt`,
 below).
 
 Reproduce: Postgres 16 with `pg_stat_statements` preloaded,
-`shared_buffers = 2GB`, autovacuum off, the `autumn/migrations` set applied to
+`shared_buffers = 2GB`, autovacuum off, the `crates/autumn-web/migrations` set applied to
 the database, PG* env set. `run.sh 1000000` on the baseline commit and on the
 change, then `explain.sh 1000000` on each, then
 `equivalence.sh <baseline> <change> 1000000`.
@@ -112,7 +112,7 @@ marks it, so the next skips it without a heap fetch.
 
 ## Change
 
-`sweep_order(dataset)` in `autumn/src/data_retention.rs`, appended to the
+`sweep_order(dataset)` in `crates/autumn-web/src/data_retention.rs`, appended to the
 sub-select as ` ORDER BY <order>`:
 
 * `autumn_jobs`: `status DESC, finished_at`, `idx_autumn_jobs_status_finished

@@ -9,7 +9,7 @@
 
 - **Daemon starter**: the app that `autumn new --daemon` makes. It has no DB.
 - **Unit-second**: one second of one Cargo compile unit (one crate build).
-- **Config reader**: `ConfigDe` in `autumn/src/config/value_de.rs`, the one
+- **Config reader**: `ConfigDe` in `crates/autumn-web/src/config/value_de.rs`, the one
   serde deserializer for `autumn.toml` (ADR 0045).
 - **Copy**: one compiled instance of a generic function for one type.
 

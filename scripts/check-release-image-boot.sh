@@ -123,7 +123,7 @@ log "Scaffolding a fresh project with \`autumn new\`"
 # crates.io can't compile the generated project until the next release ships.
 #
 # Mirror what the Generator Conformance gates already do for plain `cargo` builds
-# (see autumn-cli/tests/generate.rs::patch_generated_cargo_toml): vendor the
+# (see crates/autumn-cli/tests/generate.rs::patch_generated_cargo_toml): vendor the
 # in-tree autumn-web — and its proc-macro path dependency autumn-macros — into
 # the Docker build context and `[patch.crates-io]` the scaffold at it. The gate
 # then exercises *this* tree's framework through the real Docker plumbing
@@ -133,12 +133,12 @@ vendor_in_tree_autumn_web() {
   local vendor_dir="${PROJECT_DIR}/vendor"
   mkdir -p "${vendor_dir}"
 
-  # autumn (= autumn-web) and its path-dep autumn-macros are the only crates the
+  # autumn-web and its path-dep autumn-macros are the only crates the
   # scaffold's framework dependency needs. autumn-cli is vendored so it can be
   # installed from source (see inject_local_autumn_binary), and autumn-schema-core
   # is vendored because autumn-cli now carries a `path = "../autumn-schema-core"`
   # dependency on it — without the crate on disk `cargo install --path
-  # ./vendor/autumn-cli` fails to read `vendor/autumn-schema-core/Cargo.toml`.
+  # ./vendor/crates/autumn-cli` fails to read `vendor/crates/autumn-schema-core/Cargo.toml`.
   # autumn-edge is vendored for the same manifest-resolution reason: autumn-web's
   # `edge` feature declares `autumn-edge = { path = "../autumn-edge", optional =
   # true }`, and cargo reads every path dependency's manifest even when the
@@ -150,7 +150,7 @@ vendor_in_tree_autumn_web() {
   # lives at the workspace root, so these crate dirs are source-only and cheap
   # to copy.
   local vendored=(
-    autumn
+    autumn-web
     autumn-macros
     autumn-macros-support
     autumn-macros-model
@@ -161,9 +161,12 @@ vendor_in_tree_autumn_web() {
   )
   local crate
   for crate in "${vendored[@]}"; do
-    cp -R "${REPO_ROOT}/${crate}" "${vendor_dir}/${crate}"
+    # The vendor tree keeps the crates/ layout, so the sibling path deps and
+    # the root manifest's `[patch.crates-io]` resolve without edits.
+    mkdir -p "${vendor_dir}/crates"
+    cp -R "${REPO_ROOT}/crates/${crate}" "${vendor_dir}/crates/${crate}"
     # Drop any stray build artifacts so the context stays small and deterministic.
-    rm -rf "${vendor_dir}/${crate}/target"
+    rm -rf "${vendor_dir}/crates/${crate}/target"
   done
   # Copy the monorepo Cargo.lock into vendor/ so `cargo install --locked` inside
   # Docker uses the same pinned dependency versions as the main workspace (e.g.
@@ -175,14 +178,14 @@ vendor_in_tree_autumn_web() {
   # `[workspace.dependencies]`, and `[workspace.lints]` resolve exactly as in the
   # real tree. Derived from the real root manifest (members trimmed to the
   # vendored crates) so it stays in sync automatically.
-  # autumn-cli is included so that `cargo install --path ./vendor/autumn-cli` (used
+  # autumn-cli is included so that `cargo install --path ./vendor/crates/autumn-cli` (used
   # by inject_local_autumn_binary) resolves workspace dependencies correctly and
   # compiles inside Docker against the builder's glibc — avoiding the glibc version
   # mismatch that arises when copying a runner-built binary into the container.
   # autumn-schema-core is a member because autumn-cli path-depends on it and it
   # inherits `*.workspace = true` keys that must resolve against this root.
   local members
-  members="$(printf '"%s", ' "${vendored[@]}")"
+  members="$(printf '"crates/%s", ' "${vendored[@]}")"
   members="[${members%, }]"
   sed "s|^members = \[.*\]|members = ${members}|" \
     "${REPO_ROOT}/Cargo.toml" > "${vendor_dir}/Cargo.toml"
@@ -202,7 +205,7 @@ vendor_in_tree_autumn_web() {
 # CI-only: build the generated image against the in-tree autumn-web rather than
 # the last published crate (injected by scripts/check-release-image-boot.sh).
 [patch.crates-io]
-autumn-web = { path = "vendor/autumn" }
+autumn-web = { path = "vendor/crates/autumn-web" }
 TOML
 }
 
@@ -212,7 +215,7 @@ TOML
 # *workspace*, but our vendored autumn-web lives in its own (excluded) workspace
 # under `vendor/`, so chef does not skeletonize it — `cargo chef cook` then needs
 # the real `vendor/` source on disk and fails with "failed to read
-# /app/vendor/autumn/Cargo.toml". Stage `vendor/` from the planner (which did
+# /app/vendor/crates/autumn-web/Cargo.toml". Stage `vendor/` from the planner (which did
 # `COPY . .`) before the cook step so the path-patched dependency resolves. This
 # post-processing is CI-only and matches the CI-only vendoring above; the
 # generated artifact a user gets is unchanged.
@@ -232,7 +235,7 @@ stage_vendor_before_chef_cook() {
 inject_local_autumn_binary() {
   log "Patching Dockerfile to install autumn-cli from in-tree vendor source"
   sed -i \
-    's|^RUN cargo install --locked autumn-cli.*$|RUN cargo install --locked --path ./vendor/autumn-cli|' \
+    's|^RUN cargo install --locked autumn-cli.*$|RUN cargo install --locked --path ./vendor/crates/autumn-cli|' \
     "${PROJECT_DIR}/Dockerfile"
 }
 

@@ -5,7 +5,7 @@ verus! {
 // The names of the fleets of one app (issue #3826).
 //
 // The runtime is `FleetName`, `replica_base` and `qualify_tombstone_key` in
-// `autumn/src/fleet_layout.rs`. The fleet of `[database.fleet]` is the default
+// `crates/autumn-web/src/fleet_layout.rs`. The fleet of `[database.fleet]` is the default
 // fleet: it ships under `<root>/fleet/`, as before. A fleet with the name
 // `n` ships under `<root>/fleets/<n>/fleet/`. A name and a key name hold no
 // `/`. The default fleet keeps a tombstone under its key name `k`. The fleet

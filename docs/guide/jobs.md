@@ -281,7 +281,7 @@ subsystem with `state.capabilities().runs(Capability::Scheduler)`.
 
 `serves_http()` and `runs_workers()` stay on `ProcessRole` and `Role`. Framework code
 does not use `runs_workers()` as a gate: a test fails on a new gate in
-`autumn/src/app.rs`, so a new subsystem must name its capability.
+`crates/autumn-web/src/app.rs`, so a new subsystem must name its capability.
 
 ### Background tasks for plugins and apps
 

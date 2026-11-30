@@ -141,8 +141,8 @@ authority_grant! {
 The point of the gate is that widening is a decision, not a side effect.
 
 Both halves are compiled in CI as trybuild fixtures — see
-`autumn/tests/compile-fail/agent_authority_unlisted_write.rs` and
-`autumn/tests/compile-pass/agent_authority_valid.rs`.
+`crates/autumn-web/tests/compile-fail/agent_authority_unlisted_write.rs` and
+`crates/autumn-web/tests/compile-pass/agent_authority_valid.rs`.
 
 ---
 
@@ -543,7 +543,7 @@ there is nothing to undo, so the grant may not also claim `reversible`.
 
 ## What the gate refuses
 
-Every row below is a trybuild fixture in `autumn/tests/compile-fail/`, run in
+Every row below is a trybuild fixture in `crates/autumn-web/tests/compile-fail/`, run in
 CI. `E0080` is a failing const assertion, from one of two places: the grant
 declaration itself could not be defended, or a proved effect fell outside the
 envelope. `macro` is the macro refusing outright — an unreadable site, a
@@ -1053,7 +1053,7 @@ blast radius *without it showing up in a diff*.
 
 `#[agent_operable]` reads the handler and emits it unchanged, so it composes
 with the route macro in either order — pinned by
-`autumn/tests/compile-pass/agent_authority_route.rs`, which builds the same
+`crates/autumn-web/tests/compile-pass/agent_authority_route.rs`, which builds the same
 handler both ways:
 
 ```rust

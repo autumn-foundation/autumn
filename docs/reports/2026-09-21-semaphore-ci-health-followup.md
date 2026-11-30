@@ -73,11 +73,11 @@ files, and `skills/autumn-web/SKILL.md` — no Rust source, let alone
 `autumn-macros-support`, so this branch cannot own a failure in that crate's
 own unit test. `crate_path::tests::resolve_autumn_web_name_dashed_rename_is_sanitized`
 failed with `left: "autumn_web", right: "autumn_web_05"` at
-`autumn-macros-support/src/crate_path.rs:708:9` — an organic, undiagnosed
+`crates/autumn-macros-support/src/crate_path.rs:708:9` — an organic, undiagnosed
 hit, logged as its own new ledger entry below alongside the SQLite one.
 
 **The new signature**: `sqlite_job_backend_tracks_job_status_durably`
-(`autumn/tests/sqlite_jobs_scheduler_e2e.rs:1301:6`) panicked identically on
+(`crates/autumn-web/tests/sqlite_jobs_scheduler_e2e.rs:1301:6`) panicked identically on
 both hits:
 
 ```
@@ -93,7 +93,7 @@ touched) — which rules out either branch's own diff as the cause.
 ## 🔍 Diagnosis
 
 **Source location confirmed, cause not yet confirmed.** The panic originates
-in `SqliteJobBackend`'s enqueue path (`autumn/src/job/sqlite.rs:429-432`):
+in `SqliteJobBackend`'s enqueue path (`crates/autumn-web/src/job/sqlite.rs:429-432`):
 the insert's `ON CONFLICT (name, unique_key) WHERE unique_key IS NOT NULL AND
 status IN ('enqueued', 'running') DO NOTHING` clause targets a **partial
 unique index** unconditionally, for every job — including this test's job,
@@ -106,11 +106,11 @@ connection at execution time.
 **Correction (post-review, via a Codex review comment on PR #2883): the
 migration/readiness-race hypothesis below is wrong, not just unconfirmed —
 ruled out by the queue path itself.** `enqueue_job_at`
-(`autumn/src/job/sqlite.rs:391`) calls `queue_handle.ready().await?` before
+(`crates/autumn-web/src/job/sqlite.rs:391`) calls `queue_handle.ready().await?` before
 obtaining a connection or executing the insert; `SqliteJobQueue::ready`
-(`autumn/src/job/sqlite.rs:253-258`) awaits `ensure_schema` through a
+(`crates/autumn-web/src/job/sqlite.rs:253-258`) awaits `ensure_schema` through a
 `tokio::sync::OnceCell`, and `ensure_schema`
-(`autumn/src/job/sqlite.rs:269-305`) is what creates
+(`crates/autumn-web/src/job/sqlite.rs:269-305`) is what creates
 `idx_autumn_jobs_unique_inflight` — the exact partial index the `ON CONFLICT`
 clause targets — via a synchronously awaited `CREATE UNIQUE INDEX IF NOT
 EXISTS`. Confirmed directly against source, not taken on the reviewer's word:
@@ -141,7 +141,7 @@ product-defect yet. Undetermined.
 (source read, mechanism unconfirmed).** The test writes a fixture `Cargo.toml`
 declaring a dashed rename (`autumn-web-05 = { package = "autumn-web" }`) and
 calls `resolve_autumn_web_name()` with `CARGO_MANIFEST_DIR` pointed at it via
-`with_fixture_manifest` (`autumn-macros-support/src/crate_path.rs:619-627`),
+`with_fixture_manifest` (`crates/autumn-macros-support/src/crate_path.rs:619-627`),
 which uses `temp_env::with_var` — documented to serialize concurrent callers
 via a process-wide lock specifically so this pattern is safe under parallel
 test execution. `resolve_autumn_web_name` (`crate_path.rs:94-105`) delegates
@@ -236,7 +236,7 @@ get_commit(owner=autumn-foundation, repo=autumn,
 Confirm the ON CONFLICT target and its unconditional partial-index shape:
 
 ```
-sed -n '380,465p' autumn/src/job/sqlite.rs
+sed -n '380,465p' crates/autumn-web/src/job/sqlite.rs
 # INSERT ... ON CONFLICT (name, unique_key) WHERE unique_key IS NOT NULL
 #   AND status IN ('enqueued','running') DO NOTHING  -- always this target
 ```

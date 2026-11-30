@@ -4,8 +4,8 @@ verus! {
 
 // Model of the boot-time replication installer of a fleet.
 //
-// The runtime is `install_replication` in `autumn/src/fleet/replication.rs`
-// and `DatabaseFleet::warn_if_unreplicated` in `autumn/src/db/fleet.rs`.
+// The runtime is `install_replication` in `crates/autumn-web/src/fleet/replication.rs`
+// and `DatabaseFleet::warn_if_unreplicated` in `crates/autumn-web/src/db/fleet.rs`.
 // The `[replication]` runtime core builds at boot is the source. A fleet
 // root is a number. The model leaves out the I/O: the replication thread
 // and the health indicator. The unit tests check those parts. The model has

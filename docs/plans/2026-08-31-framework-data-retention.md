@@ -67,7 +67,7 @@ actually implemented (or the explicit decision not to).
 (`autumn_jobs`, `autumn_job_tracking`, `autumn_experiment_assignments`); three
 are TTL-native stores (idempotency, webhook replay, sessions) with
 memory and Redis backends; one is a file archive (`JsonlFileAuditSink`).
-`autumn/src/retention.rs` already exists for *app* models (#1342) and is
+`crates/autumn-web/src/retention.rs` already exists for *app* models (#1342) and is
 explicitly out of scope here. `TaskInfo`/`Schedule::FixedDelay` +
 `TaskCoordination::Fleet` already give fleet-coordinated recurring work.
 `AppState::pool()`, `AppState::config_arc()`, `state.extension::<T>()` are the
@@ -111,7 +111,7 @@ always reports zero.
 
 ## 5. Decisions
 
-- Module: `autumn/src/data_retention.rs` (`autumn_web::data_retention`), kept
+- Module: `crates/autumn-web/src/data_retention.rs` (`autumn_web::data_retention`), kept
   distinct from `autumn_web::retention` (app models, #1342).
 - Config: `[retention]`, one `Option<String>` duration per dataset plus
   `sweep_interval`. Unset ⇒ today's behavior exactly.
