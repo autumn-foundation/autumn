@@ -16,9 +16,17 @@
 //!    (`other.md#section`), against GitHub's slugs.
 //! 3. A rustdoc path (`crate::mod::Item`) used as a link target is reported
 //!    on its own, because the fix is a docs.rs link, not a path repair.
+//! 4. An absolute link into this repository's own tree
+//!    (`https://github.com/autumn-foundation/autumn/blob/<branch>/<path>`)
+//!    names a branch the repository has (`trunk` or `trunk-dev`), and its
+//!    path and anchor resolve as a relative link would. Crate READMEs are
+//!    rendered on crates.io, where a relative link does not work, so they
+//!    link this way; a link to a branch that does not exist is a 404 on the
+//!    crate's landing page. A tag or commit pins history the checkout does
+//!    not have, so its path is not checked.
 //!
-//! What it does not check: external links (network-dependent, and not fixable
-//! here), link-shaped text inside code (samples, not links), and
+//! What it does not check: other external links (network-dependent, and not
+//! fixable here), link-shaped text inside code (samples, not links), and
 //! `examples/<app>/content/` (app routes, not file paths).
 
 use std::collections::{HashMap, HashSet};
@@ -91,6 +99,28 @@ pub fn check(root: &Path) -> Result<Report> {
         };
         let own = anchors.get(f.as_str()).unwrap_or(&empty);
         for t in markdown::link_targets(&markdown::strip_code(text)) {
+            match self_repo_link(&t) {
+                SelfRepo::Not => {}
+                SelfRepo::Pinned => continue,
+                SelfRepo::UnknownBranch(branch) => {
+                    defects.push(format!(
+                        "{f}: link names branch `{branch}`, which this repository does not have: `{t}` (use {})",
+                        LIVE_BRANCHES.join(" or ")
+                    ));
+                    continue;
+                }
+                SelfRepo::Tree { path, anchor } => {
+                    let resolved = normalize(&root.join(&path));
+                    if resolved.strip_prefix(root).is_err() {
+                        defects.push(format!("{f}: link target escapes the repository: `{t}`"));
+                    } else if !resolved.exists() {
+                        defects.push(format!("{f}: link target does not exist: `{t}`"));
+                    } else {
+                        check_anchor(f, &t, &resolved, root, &anchor, &anchors, &mut defects);
+                    }
+                    continue;
+                }
+            }
             if ["http://", "https://", "mailto:", "tel:"]
                 .iter()
                 .any(|p| t.starts_with(p))
@@ -132,25 +162,23 @@ pub fn check(root: &Path) -> Result<Report> {
             let resolved = normalize(&base.join(&path));
             // Off-tree existence proves nothing: `../../../../etc/passwd`
             // exists on the runner and reaches nothing when rendered.
-            let Ok(rel) = resolved.strip_prefix(root) else {
+            if resolved.strip_prefix(root).is_err() {
                 defects.push(format!("{f}: link target escapes the repository: `{t}`"));
                 continue;
-            };
+            }
             if !resolved.exists() {
                 defects.push(format!("{f}: link target does not exist: `{t}`"));
                 continue;
             }
-            let rel = slash_path(rel);
-            let anchor = unquote(anchor);
-            if let Some(theirs) = anchors.get(rel.as_str())
-                && !anchor.is_empty()
-                && !theirs.contains(&anchor)
-            {
-                defects.push(format!(
-                    "{f}: no such heading anchor in {rel}: `{t}`{}",
-                    case_hint(&anchor, theirs)
-                ));
-            }
+            check_anchor(
+                f,
+                &t,
+                &resolved,
+                root,
+                &unquote(anchor),
+                &anchors,
+                &mut defects,
+            );
         }
     }
 
@@ -159,6 +187,88 @@ pub fn check(root: &Path) -> Result<Report> {
         corpus: files.len(),
         defects,
     })
+}
+
+/// The repository whose own tree an absolute link may point into.
+const SELF_REPO: &str = "github.com/autumn-foundation/autumn/";
+
+/// The branches that repository has. `trunk` is what was released, so a
+/// crate README links there; `trunk-dev` is what is being worked on.
+const LIVE_BRANCHES: [&str; 2] = ["trunk", "trunk-dev"];
+
+/// What an absolute link into this repository's tree points at.
+#[derive(Debug, PartialEq, Eq)]
+enum SelfRepo {
+    /// Not a `blob` or `tree` link into this repository.
+    Not,
+    /// A tag (`v0.11.0`, `v{version}`) or a commit: history the checkout may
+    /// not have, so its path is not checked.
+    Pinned,
+    /// A branch this repository does not have.
+    UnknownBranch(String),
+    /// A live branch: the repository-relative path and the anchor, decoded.
+    Tree { path: String, anchor: String },
+}
+
+fn self_repo_link(t: &str) -> SelfRepo {
+    let Some(rest) = ["https://", "http://"]
+        .iter()
+        .find_map(|scheme| t.strip_prefix(scheme))
+        .map(|r| r.strip_prefix("www.").unwrap_or(r))
+        .and_then(|r| r.strip_prefix(SELF_REPO))
+    else {
+        return SelfRepo::Not;
+    };
+    let mut parts = rest.splitn(3, '/');
+    let (Some(kind), Some(branch)) = (parts.next(), parts.next()) else {
+        return SelfRepo::Not;
+    };
+    if kind != "blob" && kind != "tree" {
+        return SelfRepo::Not;
+    }
+    let rest = parts.next().unwrap_or("");
+    let (path, anchor) = rest.split_once('#').unwrap_or((rest, ""));
+    let path = path.split('?').next().unwrap_or("");
+    if LIVE_BRANCHES.contains(&branch) {
+        return SelfRepo::Tree {
+            path: unquote(path),
+            anchor: unquote(anchor),
+        };
+    }
+    let tag = branch
+        .strip_prefix('v')
+        .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()) || v.starts_with('{'));
+    let commit = branch.len() >= 7 && branch.chars().all(|c| c.is_ascii_hexdigit());
+    if tag || commit {
+        SelfRepo::Pinned
+    } else {
+        SelfRepo::UnknownBranch(branch.to_owned())
+    }
+}
+
+/// Report `anchor` when the page at `resolved` has no heading with that slug.
+fn check_anchor(
+    f: &str,
+    t: &str,
+    resolved: &Path,
+    root: &Path,
+    anchor: &str,
+    anchors: &HashMap<&str, HashSet<String>>,
+    defects: &mut Vec<String>,
+) {
+    let Ok(rel) = resolved.strip_prefix(root) else {
+        return;
+    };
+    let rel = slash_path(rel);
+    if let Some(theirs) = anchors.get(rel.as_str())
+        && !anchor.is_empty()
+        && !theirs.contains(anchor)
+    {
+        defects.push(format!(
+            "{f}: no such heading anchor in {rel}: `{t}`{}",
+            case_hint(anchor, theirs)
+        ));
+    }
 }
 
 fn in_page(f: &str, t: &str, fragment: &str, own: &HashSet<String>, defects: &mut Vec<String>) {
@@ -217,6 +327,8 @@ Fix each one where it lives:
   - page that never existed -> drop the cross-reference, or write the page
   - wrong relative depth    -> `../x.md` vs `./x.md`
   - rustdoc path            -> link to https://docs.rs/autumn-web/latest/...
+  - github.com/.../blob/<branch>/ link -> the branch is `trunk` (released;
+                               crate READMEs) or `trunk-dev`
   - anchor                  -> match the heading's GitHub slug (each space
                                becomes its own hyphen; `—` is stripped, so
                                `## a — b` is `#a--b`)";
@@ -395,6 +507,89 @@ mod tests {
     fn external_links_are_ignored() {
         Corpus::new()
             .mail("See [ext](https://example.invalid/nope).\n")
+            .passes();
+    }
+
+    const REPO: &str = "https://github.com/autumn-foundation/autumn";
+
+    #[test]
+    fn self_repo_link_on_a_live_branch_resolves() {
+        Corpus::new()
+            .mail(&format!(
+                "See [jobs]({REPO}/blob/trunk/docs/guide/jobs.md#after_commit--post-commit-callbacks) and [guide]({REPO}/tree/trunk-dev/docs/guide).\n"
+            ))
+            .passes();
+    }
+
+    #[test]
+    fn self_repo_link_to_a_missing_branch_fails() {
+        let r = Corpus::new()
+            .mail(&format!(
+                "See [jobs]({REPO}/blob/main/docs/guide/jobs.md).\n"
+            ))
+            .fails();
+        assert_eq!(
+            r.defects,
+            [format!(
+                "docs/guide/mail.md: link names branch `main`, which this repository does not have: `{REPO}/blob/main/docs/guide/jobs.md` (use trunk or trunk-dev)"
+            )]
+        );
+    }
+
+    #[test]
+    fn self_repo_link_to_a_missing_path_fails() {
+        let r = Corpus::new()
+            .mail(&format!("See [ex]({REPO}/tree/trunk/examples/gone).\n"))
+            .fails();
+        assert_eq!(
+            r.defects,
+            [format!(
+                "docs/guide/mail.md: link target does not exist: `{REPO}/tree/trunk/examples/gone`"
+            )]
+        );
+    }
+
+    #[test]
+    fn self_repo_link_to_a_missing_anchor_fails() {
+        let r = Corpus::new()
+            .mail(&format!(
+                "See [jobs]({REPO}/blob/trunk-dev/docs/guide/jobs.md#nope).\n"
+            ))
+            .fails();
+        assert!(
+            r.defects[0].contains("no such heading anchor in docs/guide/jobs.md"),
+            "{:#?}",
+            r.defects
+        );
+    }
+
+    #[test]
+    fn self_repo_link_escaping_the_tree_fails() {
+        let r = Corpus::new()
+            .mail(&format!("See [x]({REPO}/blob/trunk/../../etc/passwd).\n"))
+            .fails();
+        assert!(
+            r.defects[0].contains("escapes the repository"),
+            "{:#?}",
+            r.defects
+        );
+    }
+
+    #[test]
+    fn self_repo_links_pinned_to_a_tag_or_commit_are_not_resolved() {
+        Corpus::new()
+            .mail(&format!(
+                "[a]({REPO}/blob/v0.3.0/gone.md) [b]({REPO}/blob/v{{version}}/CHANGELOG.md) [c]({REPO}/blob/0123abc/gone.md)\n"
+            ))
+            .passes();
+    }
+
+    #[test]
+    fn other_self_repo_urls_are_not_tree_links() {
+        Corpus::new()
+            .mail(&format!(
+                "[i]({REPO}/issues/1) [p]({REPO}/pull/2) [r]({REPO}) [w](https://github.com/autumn-foundation/autumn-harvest/blob/main/x.md)\n"
+            ))
             .passes();
     }
 
