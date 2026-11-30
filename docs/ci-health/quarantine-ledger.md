@@ -311,7 +311,7 @@ quarantine, per the rule above.
   abandoned transaction with `ROLLBACK` before returning `worker`. Full
   `cms` suite: hung before, 221/221 passed after. The same pool behaviour
   in an app (a request cancelled inside `Db::tx` returns a connection that
-  holds its locks until it is next checked out) is filed separately.
+  holds its locks until it is next checked out) is filed as #3844.
 - **Status**: closed 2026-11-30 by the 🚦 Semaphore PR that adds the
   `pool_runtime` fix. Watch `Coverage (db-ignored)` for the signature over
   the next two weeks.
