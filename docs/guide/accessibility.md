@@ -166,32 +166,35 @@ html! {
 ```
 
 `<input type="datetime-local">` has no timezone concept, so a
-`chrono::DateTime<Utc>` field's rendered value never carries an offset —
-chrono's default `Deserialize` for `DateTime<Utc>` requires one and rejects
-the submission. Attach `deserialize_datetime_local_utc` (or
-`deserialize_datetime_local_utc_option` for `Option<DateTime<Utc>>`):
+`Timestamp` field's rendered value never carries an offset — the default
+`Deserialize` for `autumn_web::time::Timestamp` (a `jiff::Timestamp`)
+requires one and rejects the submission. Attach
+`deserialize_datetime_local_utc` (or `deserialize_datetime_local_utc_option`
+for `Option<Timestamp>`). It reads the offsetless value as UTC and still
+accepts RFC 3339 with an offset, so a struct that doubles as a JSON body keeps
+decoding:
 
 ```rust
 #[derive(serde::Deserialize)]
 struct EventForm {
     #[serde(deserialize_with = "autumn_web::form::deserialize_datetime_local_utc")]
-    starts_at: chrono::DateTime<chrono::Utc>,
+    starts_at: autumn_web::time::Timestamp,
 }
 ```
 
-`chrono::NaiveDateTime` fields don't hit that offset problem, but a value
-the user actively edits through the browser's native picker isn't
-guaranteed to include seconds (unlike the always-seconds-inclusive
-pre-filled value), which chrono's default `Deserialize` also rejects.
-Attach `deserialize_naive_datetime_local` (or
-`deserialize_naive_datetime_local_option` for `Option<NaiveDateTime>`) as a
-defensive measure:
+`civil::DateTime` fields don't hit that offset problem, and the default
+`Deserialize` reads a value without seconds, which the browser's native
+picker may post. It is looser than the control, though: it also takes a bare
+date (as midnight) and a value with an offset, which it drops. Attach
+`deserialize_naive_datetime_local` (or
+`deserialize_naive_datetime_local_option` for `Option<civil::DateTime>`) to
+accept exactly the `YYYY-MM-DDTHH:MM[:SS[.f]]` shape the control posts:
 
 ```rust
 #[derive(serde::Deserialize)]
 struct EventForm {
     #[serde(deserialize_with = "autumn_web::form::deserialize_naive_datetime_local")]
-    starts_at: chrono::NaiveDateTime,
+    starts_at: autumn_web::time::civil::DateTime,
 }
 ```
 
@@ -646,11 +649,11 @@ let _ = RadioGroup::new("speed", RadioOption::new("standard", "Standard")).rende
 ```
 
 These are the errors of the compile-fail fixtures
-`autumn/tests/compile-fail/a11y_img_missing_alt.rs`,
-`autumn/tests/compile-fail/a11y_link_missing_text.rs`,
-`autumn/tests/compile-fail/a11y_menuitem_missing_name.rs`,
-`autumn/tests/compile-fail/a11y_textfield_unlabeled.rs` and
-`autumn/tests/compile-fail/a11y_radiogroup_unlabeled.rs`. The test
+`crates/autumn-web/tests/compile-fail/a11y_img_missing_alt.rs`,
+`crates/autumn-web/tests/compile-fail/a11y_link_missing_text.rs`,
+`crates/autumn-web/tests/compile-fail/a11y_menuitem_missing_name.rs`,
+`crates/autumn-web/tests/compile-fail/a11y_textfield_unlabeled.rs` and
+`crates/autumn-web/tests/compile-fail/a11y_radiogroup_unlabeled.rs`. The test
 `a11y_guide_matches_the_real_diagnostics` fails when this page and the goldens
 do not agree.
 

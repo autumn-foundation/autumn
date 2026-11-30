@@ -2,13 +2,13 @@
 
 ## 🎯 Surface
 
-`autumn_web::job` (`autumn/src/job.rs`, `autumn/src/scheduler.rs`,
-`autumn-macros/src/job.rs`) × `autumn_web::tenancy::CURRENT_TENANT`
-(`autumn/src/tenancy.rs`). Entry point investigated: an `#[job(...)]`
+`autumn_web::job` (`crates/autumn-web/src/job.rs`, `crates/autumn-web/src/scheduler.rs`,
+`crates/autumn-macros/src/job.rs`) × `autumn_web::tenancy::CURRENT_TENANT`
+(`crates/autumn-web/src/tenancy.rs`). Entry point investigated: an `#[job(...)]`
 handler enqueued via `SomeJob::enqueue(...)` from inside a tenant-scoped
 request, then executed two ways — through `TestApp`'s own in-process worker
 (the real production dispatch path, `run_job_handler_inner` in
-`autumn/src/job.rs`) and through `TestApp::perform_enqueued_jobs()`, the
+`crates/autumn-web/src/job.rs`) and through `TestApp::perform_enqueued_jobs()`, the
 framework's documented synchronous test tool for driving a job through its
 registered handler.
 
@@ -38,8 +38,8 @@ were not one of the four Keystone audited.
 
 ## 🧪 Reproduction attempt → negative result
 
-`grep -ni tenant autumn/src/job.rs autumn/src/scheduler.rs
-autumn-macros/src/job.rs` returns **zero matches** in all three files: the
+`grep -ni tenant crates/autumn-web/src/job.rs crates/autumn-web/src/scheduler.rs
+crates/autumn-macros/src/job.rs` returns **zero matches** in all three files: the
 job runtime — definition, registration, enqueue, the in-process worker loop,
 and the `#[scheduled]` sibling — never reads, sets, or threads
 `CURRENT_TENANT` anywhere. That is consistent with either "safe by
@@ -48,7 +48,7 @@ capture, so nothing stops a stray ambient value from a reused thread/task
 from being read instead) — only a live run through the real dispatch path
 distinguishes the two.
 
-Added `autumn/tests/integration/job_tenant_scope.rs`,
+Added `crates/autumn-web/tests/integration/job_tenant_scope.rs`,
 `job_dispatch_carries_no_ambient_tenant`:
 
 1. Enables header-based tenancy (`x-tenant-id`) on a `TestApp`.
@@ -99,7 +99,7 @@ non-vacuous by sending no tenant header (caught earlier, by
 (caught only by the new check, 500).
 
 A third Codex round then caught that *that* fix was itself still vacuous:
-`Tenant::from_request_parts` (`autumn/src/tenancy.rs`) checks `CURRENT_TENANT`
+`Tenant::from_request_parts` (`crates/autumn-web/src/tenancy.rs`) checks `CURRENT_TENANT`
 first but falls back to re-resolving the tenant straight from request headers
 when the task-local is absent — so even if `tenancy_middleware` stopped
 scoping `CURRENT_TENANT` for this route, the extractor would still
@@ -117,7 +117,7 @@ See `non-vacuous-check.txt` for all three rounds' full runs.
 There is no code path to sweep, because there is no capture: `job.rs`'s
 `enqueue`/`enqueue_in`/`enqueue_at`/`enqueue_*_after_commit` free functions
 never read `crate::tenancy::CURRENT_TENANT` when recording a job, and
-`perform_enqueued_jobs` (`autumn/src/test.rs:2994-3018`, mirroring the
+`perform_enqueued_jobs` (`crates/autumn-web/src/test.rs:2994-3018`, mirroring the
 in-process worker's own dispatch) calls `(handler)(state, payload).await`
 directly with no `CURRENT_TENANT.scope(...)` wrapper. A tokio task-local's
 scope is confined to the exact future tree it wraps; a job handler invoked
@@ -131,7 +131,7 @@ because jobs have no capture site at all, correct or otherwise.
 The consequence for app authors: a `#[repository(tenant_scoped)]` derived
 query called from inside a job handler with no tenant re-established fails
 closed with `"no tenant context was established"` — proven already by
-`autumn/tests/integration/tenancy.rs::test_unscoped_query_without_context_fails`
+`crates/autumn-web/tests/integration/tenancy.rs::test_unscoped_query_without_context_fails`
 (the repository-macro half of this chain; unchanged and re-verified here,
 not re-tested, since this report's job carries no repository call). Chained
 with this report's proof that a job never inherits the enqueuing tenant,
@@ -145,15 +145,15 @@ through its own args and re-establish scope itself via
 ## 🩹 Fix
 
 None — no bug found. Test-only addition:
-`autumn/tests/integration/job_tenant_scope.rs`, registered in
-`autumn/tests/integration/mod.rs` (no feature gate needed — matches
+`crates/autumn-web/tests/integration/job_tenant_scope.rs`, registered in
+`crates/autumn-web/tests/integration/mod.rs` (no feature gate needed — matches
 `idempotency_tenant_scope.rs` and `rate_limit_tenant_scope.rs`, which also
 need no `db`/Docker feature since the assertion never touches a database).
 
 Confirmed **each phase independently** is not vacuous:
 
 - **Phase 1** (real worker dispatch): temporarily edited
-  `run_job_handler_inner` (`autumn/src/job.rs`) — its own doc comment calls
+  `run_job_handler_inner` (`crates/autumn-web/src/job.rs`) — its own doc comment calls
   it "the single choke point all three backends run handlers through" — to
   wrap the handler's `.await` (not merely its construction; task-local
   scope has to wrap the actual poll) in
@@ -161,7 +161,7 @@ Confirmed **each phase independently** is not vacuous:
   Reran: failed immediately, on phase 1's assertion, naming the injected
   tenant.
 - **Phase 2** (`perform_enqueued_jobs()`): temporarily edited
-  `TestApp::perform_enqueued_jobs` (`autumn/src/test.rs`) to wrap its own
+  `TestApp::perform_enqueued_jobs` (`crates/autumn-web/src/test.rs`) to wrap its own
   handler invocation the same way. Reran: failed immediately, on phase 2's
   assertion, naming the injected tenant:
 
@@ -171,8 +171,8 @@ expected all performed jobs to succeed, but 1 failed:
 ```
 
 See `non-vacuous-check.txt` for both full runs. Both production-code edits
-were reverted immediately after use (verified `git diff -- autumn/src/job.rs
-autumn/src/test.rs` is empty); only the test file and its `mod.rs`
+were reverted immediately after use (verified `git diff -- crates/autumn-web/src/job.rs
+crates/autumn-web/src/test.rs` is empty); only the test file and its `mod.rs`
 registration are committed.
 
 ## ✅ Verification
@@ -188,8 +188,8 @@ registration are committed.
 ## 📡 Blast radius
 
 - Swept every acquisition site across the job/scheduling surface:
-  `grep -ni tenant autumn/src/job.rs autumn/src/scheduler.rs
-  autumn-macros/src/job.rs` — zero matches in all three, so there is no
+  `grep -ni tenant crates/autumn-web/src/job.rs crates/autumn-web/src/scheduler.rs
+  crates/autumn-macros/src/job.rs` — zero matches in all three, so there is no
   second capture site to check (unlike the `plugin_sandbox` render/serve
   pair, this subsystem has exactly one dispatch path, and it has no
   capture at all).
@@ -198,7 +198,7 @@ registration are committed.
   starts by default (per that method's own doc note) drains the same
   queue through the same handler table — so this proof extends to the real
   production dispatch path, not only the test helper.
-- `#[scheduled]` (`autumn/src/scheduler.rs`) shares the same zero-tenant-
+- `#[scheduled]` (`crates/autumn-web/src/scheduler.rs`) shares the same zero-tenant-
   reference finding; a recurring scheduled task has exactly the same "no
   ambient tenant, fails closed on a `tenant_scoped` repository call" shape
   as an ad-hoc job, consistent with `docs/guide/retention-sweeps.md`'s own

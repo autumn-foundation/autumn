@@ -2,14 +2,14 @@
 
 ## 🎯 Workload
 
-`PgSyncBackend::gc_tombstones` (`autumn/src/sync/server.rs`) is the offline-sync
+`PgSyncBackend::gc_tombstones` (`crates/autumn-web/src/sync/server.rs`) is the offline-sync
 tombstone GC: a maintenance sweep an operator calls deliberately (e.g. from a
 scheduled task, per the trait docs) once all active devices are expected to
 have synced past a version. It physically drops tombstone rows across **ALL
 scopes** with `version <= up_to`, then advances **each affected scope's**
 tombstone horizon — tracked per scope so one tenant's GC never forces another
 tenant's full resync (see the `SyncBackend` trait docs at
-`autumn/src/sync/server.rs:540-559`).
+`crates/autumn-web/src/sync/server.rs:540-559`).
 
 The drop itself is already one batched `DELETE ... RETURNING scope, version`.
 But the horizon advance that follows it was a **loop**:
@@ -130,7 +130,7 @@ asks it to do that N times instead of once.
 
 ## 🔧 Change
 
-One change, `autumn/src/sync/server.rs`, `PgSyncBackend::gc_tombstones`: the
+One change, `crates/autumn-web/src/sync/server.rs`, `PgSyncBackend::gc_tombstones`: the
 `for (scope, horizon) in per_scope { sql_query(...).execute(conn)?; }` loop
 becomes
 

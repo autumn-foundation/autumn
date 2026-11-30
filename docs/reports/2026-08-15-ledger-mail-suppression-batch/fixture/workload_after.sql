@@ -3,7 +3,7 @@
 -- `SELECT subscriber ... WHERE list_id = $1 AND subscriber = ANY($2)` query
 -- PER CHUNK of up to `CHUNK_SIZE` recipients — mirroring
 -- `DbSuppressionStore::is_suppressed_many`'s `subscribers.chunks(CHUNK_SIZE)`
--- loop in autumn/src/mail.rs exactly, so batches above `CHUNK_SIZE` issue the
+-- loop in crates/autumn-web/src/mail.rs exactly, so batches above `CHUNK_SIZE` issue the
 -- same number of statements the shipped code issues, not one statement
 -- covering the whole recipient list regardless of size (an earlier version
 -- of this harness did exactly that and was caught in review: at the

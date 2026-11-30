@@ -3,7 +3,7 @@
 ## 🎯 Workload
 
 The Postgres job runtime's claim query (`pg_claim_sql` / `pg_claim_next_job` in
-`autumn/src/job.rs`) — the `SELECT … FOR UPDATE SKIP LOCKED` a worker runs
+`crates/autumn-web/src/job.rs`) — the `SELECT … FOR UPDATE SKIP LOCKED` a worker runs
 every poll to grab the next ready job. This is the highest-frequency
 statement any Autumn app issues against Postgres once it uses background
 jobs at all: every worker process runs it on a fixed interval, continuously,
@@ -115,11 +115,11 @@ single queue value, the planner has no way to prove that at plan time and
 falls back to materializing and sorting the *entire* ready backlog for the
 queue before `LIMIT 1` can pick one row. `[jobs] queues` priority config is
 opt-in (`QueueSchedule::from_config` defaults to a single `"default"` queue,
-`autumn/src/job.rs:193`), so this is the *common*, not edge, case.
+`crates/autumn-web/src/job.rs:193`), so this is the *common*, not edge, case.
 
 ## 🔧 Change
 
-`autumn/src/job.rs`: `pg_claim_next_job` now branches on `queue_order.len()
+`crates/autumn-web/src/job.rs`: `pg_claim_next_job` now branches on `queue_order.len()
 == 1`. The single-queue branch calls a new `pg_claim_sql_single_queue()`
 that drops `array_position(...)` from `ORDER BY` (down to `candidate.run_at
 ASC` alone) and binds `queue = $2` as a scalar instead of `queue =

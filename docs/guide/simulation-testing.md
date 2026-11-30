@@ -122,7 +122,9 @@ sim.run_to_idle().await; // drain everything the advance released
   itself again), `run_to_idle` panics with a `sim drain stall` message and the
   seed. `Sim::try_run_to_idle` returns the `SimStall` instead.
 - [`Sim::advance_to`] / [`Sim::advance_to_local`] jump to a specific
-  (optionally timezone-zoned, DST-aware) instant instead of a raw duration —
+  instant (`advance_to` takes anything `Into<Timestamp>`) or a
+  `civil::DateTime` read in a `jiff::tz::TimeZone` (`advance_to_local`,
+  DST-aware) instead of a raw duration —
   useful for business-calendar / SLA tests that must cross a spring-forward or
   fall-back boundary deterministically.
 
@@ -320,7 +322,7 @@ enforces the parts it can:
   job faults never fire under it. Drain with `sim.run_to_idle()` — plus
   `sim.advance` to cross a retry backoff — instead.
 
-`autumn/tests/integration/sim_fault_plan.rs` carries the worked example, in the
+`crates/autumn-web/tests/integration/sim_fault_plan.rs` carries the worked example, in the
 same before/after shape as the retry-storm bug above: a `charge_card` job and a
 plan that fails its first execution. With `max_attempts = 1` the charge is never
 recorded and the scenario's resilience assertion fails; with `max_attempts = 3`
@@ -372,7 +374,7 @@ proptest-shrunk minimal op-sequence.
 **This is a library function you call from your own `[[bin]]` or test, driven
 against your own `Strategy`/`body` for your own app's properties** — nothing
 runs it for you automatically. Autumn's own repository ships one example of
-wiring it up: `autumn/src/bin/sim_sweep.rs`, a small `[[bin]]` that sweeps a
+wiring it up: `crates/autumn-web/src/bin/sim_sweep.rs`, a small `[[bin]]` that sweeps a
 fixed, deliberately-correct toy account scenario as a smoke check that the
 sweep mechanism itself works (`sim_sweep_driver`'s DoD test proves it catches
 a real invariant break using a deliberately-buggy variant of the same toy
@@ -571,7 +573,7 @@ rate, plus an offset.
 | `Replica::named("b").clock_ahead(d)` / `.clock_behind(d)` | a fixed offset |
 | `.clock_drift_ppm(ppm)` | the clock runs `ppm` parts per million fast (negative: slow), from the mount |
 | `.seeded_clock(max_offset, max_drift_ppm)` | offset and drift drawn from the seed and the name |
-| `sim.step_replica_clock("b", TimeDelta::seconds(5))` | an NTP step: the wall clock jumps, the monotonic clock does not |
+| `sim.step_replica_clock("b", SignedDuration::from_secs(5))` | an NTP step: the wall clock jumps, the monotonic clock does not |
 | `sim.replica_clock("b")` | the offset (with steps) and drift in use |
 
 The drift changes what the replica's clock reads, not its tokio timers: a
@@ -599,7 +601,7 @@ error. Each link draws from its own seeded stream.
 
 #### Regression tests for the P0 bugs
 
-`autumn/tests/sim_replicas.rs` holds the two-replica regressions for #3050:
+`crates/autumn-web/tests/sim_replicas.rs` holds the two-replica regressions for #3050:
 
 - `sim_cron_tick_runs_once_when_a_replica_clock_steps_forward` and
   `sim_fixed_delay_tick_runs_once_across_staggered_replicas` (#3052). With the
@@ -706,9 +708,9 @@ same checkpoint. The fix draws a *full-jitter* delay, a random value in
 herd spreads out with real OS entropy in production, and replays bit for bit
 under a fixed sim seed. Issue #3054 moved the helper to `autumn_web::backoff`
 and applied it to every job backend and to the HTTP client. See
-`autumn/tests/integration/sim_retry_storm.rs` and
-`autumn/tests/integration/sim_retry_storm_http.rs` for the tests, and
-`job_retry_delay_ms` in `autumn/src/job.rs` for the job side.
+`crates/autumn-web/tests/integration/sim_retry_storm.rs` and
+`crates/autumn-web/tests/integration/sim_retry_storm_http.rs` for the tests, and
+`job_retry_delay_ms` in `crates/autumn-web/src/job.rs` for the job side.
 
 ---
 
@@ -816,7 +818,7 @@ rank update for all posts. `calculate_hot_rank` and its SQL now keep the age at
 
 | Source | Sim treatment |
 |---|---|
-| Wall-clock time (`Utc::now()` via the `Clock` extractor) | Virtual, driven by `Sim::advance` |
+| Wall-clock time (`clock.now()` via the `Clock` extractor) | Virtual, driven by `Sim::advance` |
 | Async timers (`tokio::time::sleep`, job backoff, scheduler ticks) | Virtual, via a paused current-thread Tokio runtime |
 | Elapsed / monotonic time (`state.monotonic()`, the `Clock` extractor's `.monotonic()`) | Virtual, driven by `Sim::advance` — but a raw `std::time::Instant` is **not** (see below) |
 | Scheduling of autumn's own background work (jobs, scheduler, commit hooks) | Deterministic, drained by `Sim::run_to_idle` |
@@ -840,7 +842,7 @@ seams instead:
 
 | Instead of | Use |
 |---|---|
-| `chrono::Utc::now()` | `state.clock().now()`, or the `Clock` extractor in a handler |
+| `jiff::Timestamp::now()` | `state.clock().now()`, or the `Clock` extractor in a handler |
 | `std::time::Instant::now()` (measuring elapsed) | `clock.monotonic()` for the start (the extractor snapshots at request start) and `state.monotonic()` for the closing read, then `MonotonicInstant::saturating_duration_since` |
 | `std::time::Instant::now()` (a deadline whose counterparty is `tokio::time::sleep`) | `tokio::time::Instant::now()` — already virtual under the paused runtime |
 | `std::time::SystemTime::now()` | `autumn_web::time::clock_unix_secs(clock)` / `clock_unix_duration(clock)` |

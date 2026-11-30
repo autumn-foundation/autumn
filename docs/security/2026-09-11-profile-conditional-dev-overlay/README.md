@@ -6,11 +6,11 @@ framework gate that fails open instead of closed
 `autumn_web::config::AutumnConfig::profile` (`Option<String>`) × any custom
 `ConfigLoader`
 **Entry point:** any HTML-accepting request that reaches a 4xx/5xx
-(`ErrorPageFilter`/`ErrorPageContextLayer`, `autumn/src/middleware/error_page_filter.rs`)
+(`ErrorPageFilter`/`ErrorPageContextLayer`, `crates/autumn-web/src/middleware/error_page_filter.rs`)
 **Affected:** `autumn-web` 0.7.0 and every earlier release that shipped the
-`maud` HTML dev error overlay (`autumn/src/error_pages/dev_badge.rs`)
-**Status:** fixed — `autumn/src/config.rs`, `autumn/src/router.rs`,
-`autumn/src/route_listing.rs`
+`maud` HTML dev error overlay (`crates/autumn-web/src/error_pages/dev_badge.rs`)
+**Status:** fixed — `crates/autumn-web/src/config.rs`, `crates/autumn-web/src/router.rs`,
+`crates/autumn-web/src/route_listing.rs`
 
 ## 🎯 Surface
 
@@ -67,8 +67,8 @@ production", and `true` for the default `cargo build`/`cargo run` (no
 
 ## 🧪 Reproduction
 
-Test file: `autumn/tests/integration/profile_conditional_surfaces.rs`
-(declared in `autumn/tests/integration/mod.rs` under `#[cfg(feature = "maud")]`).
+Test file: `crates/autumn-web/tests/integration/profile_conditional_surfaces.rs`
+(declared in `crates/autumn-web/tests/integration/mod.rs` under `#[cfg(feature = "maud")]`).
 
 Command:
 
@@ -99,7 +99,7 @@ Three tests:
 `assert!(!body.contains("autumn-dev-error-badge"), ...)` — with the response
 body containing the full dev overlay: the `sentinel-internal-failure-profile-audit`
 message verbatim, a 24-frame stack trace with source snippets from
-`autumn/src/error.rs` and the test file itself, the request method/path/id,
+`crates/autumn-web/src/error.rs` and the test file itself, the request method/path/id,
 and headers.
 
 ```
@@ -114,7 +114,7 @@ by opening `trusted_hosts` to `"*"`, not part of the security fix itself.)
 
 ## 🔎 Root cause
 
-`autumn/src/router.rs`, `apply_middleware` (pre-fix, ~line 5214):
+`crates/autumn-web/src/router.rs`, `apply_middleware` (pre-fix, ~line 5214):
 
 ```rust
 let is_dev = config
@@ -202,10 +202,10 @@ gate and will run against the pushed branch.
 Swept every other `matches!(config.profile.as_deref(), ...)` /
 `cfg!(debug_assertions)` site touching profile semantics:
 
-- `autumn/src/route_listing.rs:786` — same "is dev" check, same correct
+- `crates/autumn-web/src/route_listing.rs:786` — same "is dev" check, same correct
   fail-closed logic, now deduplicated onto `profile_is_dev`. No behavior
   change (was already correct).
-- `autumn/src/app.rs` (`fail_fast_on_missing_encryption_keys`,
+- `crates/autumn-web/src/app.rs` (`fail_fast_on_missing_encryption_keys`,
   `fail_fast_on_invalid_signing_secret`, `fail_fast_on_invalid_webhook_config`,
   `fail_fast_on_invalid_trusted_hosts`, `fail_fast_on_invalid_idempotency_config`,
   and the boot-time checks around line 10292) — **found but NOT fixed here.**
@@ -222,7 +222,7 @@ Swept every other `matches!(config.profile.as_deref(), ...)` /
   before" rules require going through the user rather than fixing silently
   in the same PR as this narrower, non-behavior-changing dev-overlay fix.
   Flagging for a maintainer decision / a follow-up Warden pass.
-- `autumn/src/router.rs:14616` (`TrustedHostPolicy::from_config`) — a third
+- `crates/autumn-web/src/router.rs:14616` (`TrustedHostPolicy::from_config`) — a third
   spelling of the same `is_production` pattern found in `app.rs` above:
   `allow_missing_host: !is_production` means a request carrying **no** `Host`
   header and no URI authority is let through whenever `profile` is not
@@ -234,7 +234,7 @@ Swept every other `matches!(config.profile.as_deref(), ...)` /
   `Host` header 400s — the wildcard only widens which *present* host values
   are accepted, it doesn't touch the separate missing-host allowance. The
   test now sends an explicit `Host` header instead of relying on that gate.)
-- `autumn/src/actuator.rs:1888`, `autumn/src/app.rs:4310,6131` — profile
+- `crates/autumn-web/src/actuator.rs:1888`, `crates/autumn-web/src/app.rs:4310,6131` — profile
   comparisons for unrelated purposes (config diagnostics, defaulting), not
   a dev-only-surface gate; not in scope.
 - `assets.rs`, `error.rs`, `capsule/persist.rs`, `capsule/schema.rs` — all

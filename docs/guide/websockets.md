@@ -32,7 +32,7 @@ async fn main() {
 Enable the feature in your `Cargo.toml`:
 
 ```toml
-autumn-web = { version = "0.10", features = ["ws"] }
+autumn-web = { version = "0.11", features = ["ws"] }
 ```
 
 ## The two-function pattern
@@ -204,7 +204,7 @@ async fn upload(ws: WebSocketUpgrade) -> axum::response::Response {
 ## Testing
 
 See `examples/reddit-clone/src/routes/live.rs` for a runnable WebSocket live-feed
-implementation and `autumn/tests/ws_integration.rs` for end-to-end tests that
+implementation and `crates/autumn-web/tests/ws_integration.rs` for end-to-end tests that
 drive real WebSocket traffic against an Autumn app using `tokio-tungstenite`.
 
 ## Out of scope

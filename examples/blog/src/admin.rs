@@ -2,6 +2,7 @@ use autumn_admin_plugin::prelude::*;
 use autumn_admin_plugin::{
     AdminHistoryEntry, AdminHistoryPage, AdminImportRowResult, CsvImportMode,
 };
+use autumn_web::time::SignedDuration;
 use diesel::OptionalExtension;
 use diesel::prelude::*;
 use diesel_async::AsyncPgConnection;
@@ -219,12 +220,12 @@ impl AdminModel for PostAdmin {
                 published: Some(new_post.published),
                 // Bump the version token so the cached post card re-renders on
                 // the next request (Postgres has no ON UPDATE trigger).
-                updated_at: Some(chrono::Utc::now().naive_utc()),
+                updated_at: Some(autumn_web::time::ambient_civil_utc()),
             };
             let mut conn = pool.get().await.map_err(Self::pool_error)?;
 
             let updated = diesel::update(posts::table.find(id))
-                .set(&changes)
+                .set(changes)
                 .returning(Post::as_returning())
                 .get_result::<Post>(&mut conn)
                 .await
@@ -383,7 +384,7 @@ impl AdminModel for PostAdmin {
                         serde_json::json!({"column": "title", "before": null, "after": "Hello World", "sensitive": false}),
                         serde_json::json!({"column": "published", "before": null, "after": false, "sensitive": false}),
                     ],
-                    recorded_at: chrono::Utc::now() - chrono::Duration::hours(2),
+                    recorded_at: autumn_web::time::ambient_now() - SignedDuration::from_hours(2),
                 },
                 AdminHistoryEntry {
                     id: 2,
@@ -393,7 +394,7 @@ impl AdminModel for PostAdmin {
                     changes: vec![
                         serde_json::json!({"column": "published", "before": false, "after": true, "sensitive": false}),
                     ],
-                    recorded_at: chrono::Utc::now() - chrono::Duration::hours(1),
+                    recorded_at: autumn_web::time::ambient_now() - SignedDuration::from_hours(1),
                 },
             ];
             let total = entries.len() as u64;
@@ -410,15 +411,15 @@ impl AdminModel for PostAdmin {
 
 /// Ledger findings harness for `PostAdmin::import_csv_row` (this file), the
 /// one shipped implementation of `AdminModel::import_csv_row`
-/// (`autumn-admin-plugin/src/traits.rs`) — the trait method
-/// `model_import_csv` (`autumn-admin-plugin/src/routes.rs`,
+/// (`crates/autumn-admin-plugin/src/traits.rs`) — the trait method
+/// `model_import_csv` (`crates/autumn-admin-plugin/src/routes.rs`,
 /// `POST /admin/{slug}/import`) calls once per CSV data row.
 ///
 /// Lives here rather than under `examples/blog/tests/` because `blog` is a
 /// `--bin`-only crate (no `src/lib.rs`, see `Cargo.toml`): `admin::PostAdmin`
 /// isn't `pub` outside the crate, so an external `tests/*.rs` file can't
 /// reach it. A `--bin` unit test is the same home CLAUDE.md already
-/// validates for a crate-private Docker test (`autumn/src/job.rs`'s Redis
+/// validates for a crate-private Docker test (`crates/autumn-web/src/job.rs`'s Redis
 /// job-admin suite). No bare `--ignored` sweep runs over `blog` (unlike
 /// `autumn`/`autumn-cli`, see CLAUDE.md), so this specific test target is
 /// named explicitly in `.github/workflows/ci.yml`'s Docker-dependent step,
@@ -603,7 +604,7 @@ mod ledger_import_csv_batch_profile {
     }
 
     /// One CSV data row, in the exact `(line, column -> value)` shape
-    /// `model_import_csv` (`autumn-admin-plugin/src/routes.rs`) builds from
+    /// `model_import_csv` (`crates/autumn-admin-plugin/src/routes.rs`) builds from
     /// a parsed record before calling `import_csv_row` — this harness skips
     /// only the multipart/CSV decoding step, same as the bulk-delete
     /// harnesses skip only the form decoding for `execute_action`.

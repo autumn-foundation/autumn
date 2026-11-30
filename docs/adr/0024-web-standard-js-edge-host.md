@@ -20,7 +20,7 @@ from a Cloudflare Worker), shows the cost of that. To deploy one `#[edge]`
 route it had to hand-write:
 
 1. **A WASI preview-1 shim and the wire protocol** (`worker/host.js`, about
-   200 lines), restating `autumn-edge/src/host.rs` from the guide.
+   200 lines), restating `crates/autumn-edge/src/host.rs` from the guide.
 2. **A KV workaround.** Workers KV is asynchronous and a WASI call is not, so
    the Worker read the one key it knew about before running the capsule and
    answered `kv_get` from that snapshot. A second key, or a renamed one,
@@ -63,7 +63,7 @@ flowchart LR
   H -. "kv_get (replay-on-miss)" .-> KV["Workers KV binding"]
 ```
 
-1. **`autumn-edge/js/autumn-edge-host.mjs`.** One ES module with no
+1. **`crates/autumn-edge/js/autumn-edge-host.mjs`.** One ES module with no
    dependencies. It has two layers:
    - `Capsule` is `autumn_edge::host` in JavaScript. It has the same WASI
      surface (the same 15 imports, the same errno for each refusal), the same
@@ -102,7 +102,7 @@ flowchart LR
    bundle. Autumn calls no Cloudflare API.
 
 4. **The JS host is held to the reference host by tests**, not by review:
-   - `autumn-edge/tests/js_host.rs` runs hand-written WAT guests through both
+   - `crates/autumn-edge/tests/js_host.rs` runs hand-written WAT guests through both
      hosts. It covers each errno, entropy, malformed frames, stderr capture,
      denied imports, the memory budget and replay. It also runs the JS
      gateway's own `node --test` suite.
@@ -112,9 +112,9 @@ flowchart LR
    - The edge-conformance CI job runs the generated bundle in **workerd**
      (`wrangler dev`), Cloudflare's open-source runtime. It runs against the
      real origin binary with a seeded KV namespace.
-   - Unit tests in `autumn_edge::js` read the JS constants (sensitive headers,
-     hop-by-hop headers, budgets, the import list) back out of the source and
-     compare them with the Rust ones.
+   - Unit tests in `autumn_edge::js` read the JS constants (the request-header
+     allowlist, hop-by-hop headers, budgets, the import list) back out of the
+     source and compare them with the Rust ones.
 
 ## Design Details
 
@@ -146,7 +146,7 @@ flowchart LR
 - Deploying an edge app to Cloudflare is `autumn build`,
   `autumn edge bundle --origin …`, `wrangler deploy`. The author writes no
   JavaScript.
-- Every guarantee ADR-0011 makes (determinism, credential stripping, the
+- Every guarantee ADR-0011 makes (determinism, the request-header allowlist, the
   response checks, transparent fallthrough) now holds on a real CDN, and CI
   proves it in the CDN's own runtime.
 - The same host module runs on Deno, Bun, Vercel and Netlify edge functions

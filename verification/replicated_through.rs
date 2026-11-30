@@ -4,8 +4,8 @@ verus! {
 
 // Model of the replica bound `replicated_through` of one replicator
 // (`Replicator::tick_inner` and `settled_tail` in
-// `autumn/src/replication/engine.rs`, and `ReplicationStatus` in
-// `autumn/src/replication/status.rs`).
+// `crates/autumn-web/src/replication/engine.rs`, and `ReplicationStatus` in
+// `crates/autumn-web/src/replication/status.rs`).
 //
 // Times are clock readings, an `int`. A commit has the time the app reads
 // after the commit returns. The clock does not step back: each tick reads at

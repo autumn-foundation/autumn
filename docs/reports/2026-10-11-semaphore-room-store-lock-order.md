@@ -3,7 +3,7 @@
 ## 🎯 Verdict path
 
 `Test (Docker)` in `ci.yml` sweeps the `#[ignore]`d testcontainer tests, among them
-`autumn-media-plugin/tests/room_store_db.rs`. Run 38109993643 (PR #3240, which touches only
+`crates/autumn-media-plugin/tests/room_store_db.rs`. Run 38109993643 (PR #3240, which touches only
 upgrade code) failed there on
 `reaper_racing_a_join_that_got_the_row_first_keeps_the_room_and_its_cap`
 (`join gets the seat: RoomNotFound`). `Test (macos-latest)` also failed in that run;

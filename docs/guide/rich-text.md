@@ -55,7 +55,7 @@ html! {
 ```
 
 The guarantee is locked down by an adversarial payload corpus in
-`autumn/tests/integration/rich_text.rs`, which parses the rendered output and
+`crates/autumn-web/tests/integration/rich_text.rs`, which parses the rendered output and
 asserts that no non-allowlisted element, no event-handler attribute, and no URL
 outside the scheme allowlist survives.
 
@@ -212,7 +212,7 @@ The rendered form appears on the show page.
 All of this lives behind `autumn-web`'s `markdown` feature:
 
 ```toml
-autumn-web = { version = "0.10", features = ["markdown"] }
+autumn-web = { version = "0.11", features = ["markdown"] }
 ```
 
 A `richtext` scaffold enables it on your project automatically.

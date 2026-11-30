@@ -178,6 +178,7 @@ Looking for the API reference instead? That is
 ## Content, SEO and localization
 
 - [SEO](seo.md) — canonical URLs, `robots` directives, and the auto-mounted `sitemap.xml` and `robots.txt`
+- [Schema.org structured data](schema-org.md) — JSON-LD nodes with safe escaping, schema.org scaffolds, and `autumn schema-org audit`
 - [AEO](aeo.md) — agent readiness by default: Markdown for agents, `llms.txt`, AI crawler rules, MCP server card, agent skills, WebMCP, Web Bot Auth, x402
 - [Atom and RSS Feeds](feeds.md) — publishing a feed from your own models
 - [Internationalization (i18n)](i18n.md) — translating an app and serving it per locale
@@ -226,6 +227,7 @@ Looking for the API reference instead? That is
 - [Server Connection Limits](connection-limits.md) — header-read and idle timeouts, header size and connection caps
 - [Running behind PgBouncer / RDS Proxy](connection-poolers.md) — which features work behind a connection pooler
 - [Embedded Clustering](clustering.md) — two-node clustering with no external dependency
+- [iroh](iroh.md) — dial nodes by public key, through NAT
 - [Per-Tenant Memory Cells](tenant-cells.md) — bounding per-tenant memory, with deterministic eviction
 - [Cell and Shuffle-Shard Isolation](cell-isolation.md) — per-tenant bulkheads, tenant job lanes, shard-local jobs, the cell router, and the multi-region stance
 - [Runtime Configuration](runtime-config.md) — `autumn.toml`, profiles, and environment overrides

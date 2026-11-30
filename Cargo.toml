@@ -1,5 +1,5 @@
 [workspace]
-members = ["autumn", "autumn-macros", "autumn-macros-model", "autumn-macros-repository", "autumn-macros-support", "autumn-cli", "autumn-schema-core", "autumn-admin-plugin", "autumn-media-plugin", "autumn-storage-s3", "autumn-cache-redis", "autumn-search", "autumn-edge", "autumn-plugin-reference", "autumn-billing", "examples/hello", "examples/edge-greeting", "examples/hot-upgrade", "examples/flock", "examples/todo-app", "examples/collab-notes", "examples/blog", "examples/cms", "examples/bookmarks", "examples/bookmarks-distributed", "examples/bookmarks-sharded", "examples/wiki", "examples/reddit-clone", "examples/saas", "examples/teams", "examples/media-room", "examples/invoice", "examples/react-graphql", "examples/escape-hatches", "examples/mesh-catalog", "examples/mesh-storefront", "benchmarks/runtime/gate", "example-e2e", "verification/models", "xtask"]
+members = ["crates/autumn-web", "crates/autumn-macros", "crates/autumn-macros-model", "crates/autumn-macros-repository", "crates/autumn-macros-support", "crates/autumn-cli", "crates/autumn-schema-core", "crates/autumn-sketch", "crates/autumn-admin-plugin", "crates/autumn-media-plugin", "crates/autumn-storage-s3", "crates/autumn-cache-redis", "crates/autumn-search", "crates/autumn-edge", "crates/autumn-plugin-reference", "crates/autumn-billing", "examples/hello", "examples/edge-greeting", "examples/hot-upgrade", "examples/flock", "examples/todo-app", "examples/collab-notes", "examples/blog", "examples/cms", "examples/bookmarks", "examples/bookmarks-distributed", "examples/bookmarks-sharded", "examples/wiki", "examples/reddit-clone", "examples/saas", "examples/teams", "examples/media-room", "examples/invoice", "examples/react-graphql", "examples/escape-hatches", "examples/mesh-catalog", "examples/mesh-storefront", "benchmarks/runtime/gate", "example-e2e", "verification/models", "xtask"]
 # The cargo-fuzz crate builds only under nightly with sanitizers and pulls
 # `autumn` in as a path dependency. Excluding it keeps `cargo build/test
 # --workspace` (and the publish gate) untouched; `fuzz/Cargo.toml` is also its
@@ -39,18 +39,18 @@ opt-level = 3
 opt-level = 3
 
 [patch.crates-io]
-autumn-web = { path = "autumn" }
+autumn-web = { path = "crates/autumn-web" }
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.97.0"
-version = "0.10.0"
+version = "0.11.0"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/autumn-foundation/autumn"
 
 [workspace.dependencies]
 # Runtime
-# `http2` is load-bearing for issue #2321: `autumn/src/tls.rs` advertises
+# `http2` is load-bearing for issue #2321: `crates/autumn-web/src/tls.rs` advertises
 # `h2` in the rustls ALPN list. Autumn's serve loop needs hyper-util's `http2`
 # feature (see the `hyper-util` entry below). `axum/http2` gives the axum side
 # (HTTP/2 WebSockets, `axum::serve` in tests) the same HTTP/2 support.
@@ -96,15 +96,16 @@ pq-src = { version = ">=0.3.13, <0.4", default-features = false }
 # diesel_migrations) over an async connection — used to run startup
 # migrations and wait checks through the rustls TLS connector, since the
 # bundled libpq (`pq-sys` below) has no SSL support.
-diesel-async = { version = "0.9", features = ["deadpool", "async-connection-wrapper"] }
+diesel-async = { version = "0.10", features = ["deadpool", "async-connection-wrapper"] }
 diesel_migrations = "2"
 http = "1"
-# The `autumn` serve loop (`autumn/src/http_server.rs`, issue #3065) drives
+# The `autumn` serve loop (`crates/autumn-web/src/http_server.rs`, issue #3065) drives
 # `hyper_util::server::conn::auto::Builder` itself. `server-auto` turns on both
 # HTTP/1 and HTTP/2, which the ALPN `h2` advertisement in `tls.rs` needs.
 hyper-util = { version = "0.1.20", default-features = false, features = ["server-auto", "tokio", "service"] }
-# Held at 0.38: 0.39 exists, but diesel 2.3 needs `<0.39`.
-libsqlite3-sys = { version = "0.38", features = ["bundled"] }
+# diesel 2.4 raised its libsqlite3-sys cap to `<0.41`, clearing RUSTSEC-2026-0459
+# (bundled SQLite < 3.54.0, uninitialized page-cache memory with a foreign -wal).
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 serde = { version = "1", features = ["derive"] }
@@ -128,14 +129,17 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 # `redis::Client::open` otherwise errors immediately on that scheme with no
 # TLS feature compiled in.
 redis = { version = "1.2.0", default-features = false, features = ["aio", "tokio-comp", "connection-manager", "script", "tokio-rustls-comp"] }
-chrono-tz = "0.10"
 validator = { version = "0.21", features = ["card", "derive"] }
 bcrypt = "0.19"
 futures = "0.3"
 indexmap = "2"
 inventory = "0.3"
 moka = { version = "0.12", features = ["sync"] }
-chrono = { version = "0.4", features = ["serde"] }
+# Default features off: `tzdb-bundle-always` embeds the IANA database, and
+# leaving out `tzdb-zoneinfo` means no host /usr/share/zoneinfo is read, so
+# zone data is identical on every host (slim containers, WASI, sims).
+# `tz-system` still detects the host's own zone for `TimeZone::system()`.
+jiff = { version = "1.0.0", default-features = false, features = ["std", "serde", "tz-system", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
 # Held at 0.27: 0.28 exists, but testcontainers-modules 0.15 (the newest)
 # needs `^0.27`.
 testcontainers = "0.27"
@@ -148,17 +152,17 @@ csv = "1.3"
 rust_decimal = "1"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # HTML allowlist sanitizer for user-submitted rich text (issue #1255). Pulled in
-# by autumn-web's `markdown` feature; see `autumn/src/markdown/user_content.rs`.
+# by autumn-web's `markdown` feature; see `crates/autumn-web/src/markdown/user_content.rs`.
 ammonia = "4.2.5"
 # Interactive console prompt (issue #2148). Pulled in only by autumn-web's
-# `repl` feature; see `autumn/src/repl.rs`.
+# `repl` feature; see `crates/autumn-web/src/repl.rs`.
 rhai = { version = "1", default-features = false, features = ["std", "serde"] }
 rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
 chromiumoxide = { version = "0.9", default-features = false }
 # Pure-Rust PDF writer (issue #1317). `default-features = false` excludes the
 # `html` feature (azul CSS layout + rust-fontconfig system-font scanning) —
 # only the core PDF object/page writer and the base-14 built-in fonts are
-# used. See `autumn/src/pdf.rs`.
+# used. See `crates/autumn-web/src/pdf.rs`.
 printpdf = { version = "0.12", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
@@ -179,7 +183,7 @@ unsafe_code = "forbid"
 # lint under `-D warnings` in normal (non-fuzzing) workspace builds.
 #
 # `loom_models` is set (via `RUSTFLAGS="--cfg loom_models"`) only when building
-# the isolated `autumn/tests/loom_models.rs` loom model-checking binary; a
+# the isolated `crates/autumn-web/tests/loom_models.rs` loom model-checking binary; a
 # neutral custom cfg is used instead of the usual `--cfg loom` so the flag does
 # not poison dependency crates (hyper-util/tokio) that carry their own
 # `#[cfg(loom)]` paths.

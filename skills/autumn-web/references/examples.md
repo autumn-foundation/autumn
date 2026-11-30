@@ -1,8 +1,8 @@
-# autumn-web Example Reference (0.10.0)
+# autumn-web Example Reference (0.11.0)
 
 Use these patterns when generating or reviewing Autumn apps. The official
 examples live under `examples/`; prefer current source when exact code matters.
-Everything here works on the published 0.10.0 crates unless marked otherwise.
+Everything here works on the published 0.11.0 crates unless marked otherwise.
 
 ## Status field with a state machine (replaces hand-rolled hook validation)
 
@@ -75,10 +75,10 @@ Published-user dependency:
 
 ```toml
 [dependencies]
-autumn-web = "0.10"
+autumn-web = "0.11"
 ```
 
-Workspace examples use `autumn-web = { path = "../../autumn" }` plus the root
+Workspace examples use `autumn-web = { path = "../../crates/autumn-web" }` plus the root
 `[patch.crates-io] autumn-web = { path = "autumn" }`.
 
 ## Blog - static pre-rendering, CRUD, admin routes
@@ -189,7 +189,7 @@ async fn main() {
 Feature set:
 
 ```toml
-autumn-web = { version = "0.10", features = ["mail", "ws", "storage", "multipart", "redis"] }
+autumn-web = { version = "0.11", features = ["mail", "ws", "storage", "multipart", "redis"] }
 ```
 
 Keep Harvest out of core web examples. Use built-in jobs for app-local work and
@@ -373,8 +373,8 @@ backend = "postgres"
 Install the first-party admin UI:
 
 ```toml
-autumn-web = { version = "0.10", features = ["db", "flash", "htmx", "maud"] }
-autumn-admin-plugin = "0.10"
+autumn-web = { version = "0.11", features = ["db", "flash", "htmx", "maud"] }
+autumn-admin-plugin = "0.11"
 ```
 
 ```rust
@@ -397,8 +397,8 @@ surfaces.
 ## S3 storage plugin
 
 ```toml
-autumn-web = { version = "0.10", features = ["storage", "multipart"] }
-autumn-storage-s3 = "0.10"
+autumn-web = { version = "0.11", features = ["storage", "multipart"] }
+autumn-storage-s3 = "0.11"
 ```
 
 ```rust
@@ -447,7 +447,7 @@ impl<Q, M, S> Plugin for GraphqlPlugin<Q, M, S> {
         app.nest(&self.path, router)                   // raw router...
             .declare_plugin_routes(self.route_infos()) // ...made visible to `autumn routes` and audit-clean
     }
-    fn contract(&self) -> Option<PluginContract> { /* .autumn_web("0.10") */ }
+    fn contract(&self) -> Option<PluginContract> { /* .autumn_web("0.11") */ }
 }
 // per request:  schema.execute(request.data(state))   // AppState into the GraphQL context
 ```
@@ -573,7 +573,7 @@ deadlocked `#[sim_test]` into a panic with its replay line.
 than "5% of checkouts fail", author it instead of drawing it:
 `TestApp::new().plugin(app).with_fault_plan(FaultPlan::from_seed(sim.seed).fail_job("charge_card", 1))`,
 drive the run with `sim.run_to_idle()` / `sim.advance(..)`, then
-`sim.client().fault_outcome().await`. `autumn/tests/integration/sim_fault_plan.rs`
+`sim.client().fault_outcome().await`. `crates/autumn-web/tests/integration/sim_fault_plan.rs`
 is the worked shape: the same plan against a `max_attempts = 1` job loses the
 charge and against `max_attempts = 3` records it once, and its 100× replay test
 compares `to_json_string()` byte-for-byte. A plan attached with no `Sim` still
@@ -613,7 +613,7 @@ identity, so set it before the app ships.
 Enable test support for integration-style app tests:
 
 ```toml
-autumn-web = { version = "0.10", features = ["test-support"] }
+autumn-web = { version = "0.11", features = ["test-support"] }
 ```
 
 Use `TestApp`, `TestClient`, `TestResponse`, and `TestDb` from

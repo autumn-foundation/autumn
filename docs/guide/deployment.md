@@ -27,7 +27,7 @@ internet connection.
 - **Rust 1.97.0+** with `cargo`
 - **Docker** (or Docker Desktop) — `docker --version`
 - **PostgreSQL** accessible at a connection string you control (local or remote)
-- The `autumn` CLI - `cargo install autumn-cli --version 0.10.0`
+- The `autumn` CLI - `cargo install autumn-cli --version 0.11.0`
 
 ---
 
@@ -389,6 +389,27 @@ it is the documented env-over-TOML precedence applied to the spelling you did
   and `AUTUMN_DEPLOY__HOSTS=" , "` are the shape a CI or compose template emits
   for an unfilled slot, so they can never silently drop a fleet list configured
   in the file.
+
+> **`autumn deploy` checks these keys before it runs a command.** A remote
+> shell line, `systemctl`, `ssh` and the systemd unit file use them.
+> `autumn deploy` refuses a value that is too long or that has a character
+> that one of them can read as code:
+>
+> | Key | Characters |
+> | --- | --- |
+> | `app_name`, `service_name`, `profile` | 1 to 128 ASCII letters, digits, `_`, `.`, `-`. Start with a letter, a digit or `_`. |
+> | `user` | 1 to 64 ASCII letters, digits, `_`, `.`, `-`, `@`. Start with a letter, a digit or `_`. |
+> | `app_dir` | An absolute path of 1 to 1024 ASCII letters, digits, `/`, `_`, `.`, `-`, `+`, `@`, `:`. |
+> | `host`, `hosts` | An IPv6 address without brackets. It can have a zone, for example `fe80::1%eth0`. Or a name or IPv4 address of 1 to 253 ASCII letters, digits, `_`, `.`, `-`. Start a name with a letter or a digit. |
+>
+> The check also applies to a default. If you do not set `app_name`, it comes
+> from the package name or the directory name. If that name fails the check,
+> set `app_name`. `autumn doctor` reports the same failure as `deploy_config`,
+> or as `deploy_host` for a host.
+>
+> `ssh` and `scp` read an argument that starts with `-` as an option. An option
+> such as `ProxyCommand` runs a local command. For a host that needs other
+> characters, add a `Host` alias in `~/.ssh/config` and use the alias here.
 
 Put these two values in a project `.env` (git-ignored — never committed). The
 deploy reads them and writes **only** them to a `0600` env file
@@ -1594,7 +1615,7 @@ online-safe snapshot of the file with no external tools.
 
 ### MediaMTX host provisioning (`[media]`)
 
-An app that uses the [autumn-media](../../autumn-media-plugin/README.md) plugin
+An app that uses the [autumn-media](../../crates/autumn-media-plugin/README.md) plugin
 (RTMP/WHIP ingest, HLS/WebRTC playback, recording) can have `autumn deploy`
 provision **MediaMTX** as a host **systemd unit** on the same box — exactly as it
 already provisions kamal-proxy (#2051). It is **opt-in and disabled by default**,
@@ -1703,7 +1724,7 @@ binary, then deploy again.
 Two layers exercise the real `autumn deploy` lifecycle over real ssh/scp +
 systemd + kamal-proxy — nothing is mocked:
 
-- **Container e2e (`Test (Docker deploy)` CI job):** `autumn-cli/tests/deploy_e2e.rs` drives first
+- **Container e2e (`Test (Docker deploy)` CI job):** `crates/autumn-cli/tests/deploy_e2e.rs` drives first
   deploy, zero-downtime redeploy, on-demand rollback, and forced-failure
   auto-rollback against a privileged systemd+sshd container. The same binary also
   drives a **two-host fleet lifecycle** across two containers — rolling both
@@ -1841,7 +1862,7 @@ Visit [http://localhost:3000/health](http://localhost:3000/health) — a healthy
 response looks like:
 
 ```json
-{ "status": "ok", "version": "0.10.0" }
+{ "status": "ok", "version": "0.11.0" }
 ```
 
 > **Migration failure stops the rollout.** If the primary URL is wrong or the

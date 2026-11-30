@@ -112,7 +112,7 @@ pub async fn by_tag(Path(tag): Path<String>) -> AutumnResult<Markup> {
 
 /// Like `autumn_web::form::text_input`, but also sets the native `type` and
 /// `required` attributes on the rendered `<input>`. `text_input` itself only
-/// ever renders `type="text"` with no `required` (see `autumn/src/form.rs`),
+/// ever renders `type="text"` with no `required` (see `crates/autumn-web/src/form.rs`),
 /// so a bare swap to it — as an earlier draft of this fix did — silently
 /// drops the browser-native required-field check, the URL keyboard/format
 /// hint, and the `aria-required` signal that the original hand-rolled `<input
@@ -216,7 +216,7 @@ autumn_web::paths![list, by_tag, new_form, create];
 mod tests {
     use super::bookmark_card;
     use crate::models::Bookmark;
-    use chrono::{DateTime, Utc};
+    use autumn_web::time::civil;
 
     #[test]
     fn bookmark_delete_flow_uses_delete_swap_contract() {
@@ -226,9 +226,7 @@ mod tests {
             title: "Example".to_owned(),
             tag: "general".to_owned(),
             alive: true,
-            created_at: DateTime::<Utc>::from_timestamp(0, 0)
-                .expect("unix epoch should exist")
-                .naive_utc(),
+            created_at: civil::date(1970, 1, 1).at(0, 0, 0, 0),
         };
         let markup = bookmark_card(&bookmark).into_string();
 

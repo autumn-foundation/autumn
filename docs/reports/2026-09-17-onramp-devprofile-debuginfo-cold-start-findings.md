@@ -85,7 +85,7 @@ decompose, which is what **🧪 Apparatus**/**📊 Assay** below measure directl
 by A/B'ing the flag rather than relying on any further inference from
 `time-passes` output. Neither this
 workspace's root `Cargo.toml` nor `autumn-cli`'s generated-project templates
-(`autumn-cli/src/templates/Cargo.toml.tmpl`, `Cargo.api.toml.tmpl`) set
+(`crates/autumn-cli/src/templates/Cargo.toml.tmpl`, `Cargo.api.toml.tmpl`) set
 `[profile.dev]` at all, so every `cargo build` — the real gate's included —
 runs at Cargo's own default, `debug = true` (`-C debuginfo=2`, full debug
 info: line tables plus variable/type info for a real debugger).
@@ -173,7 +173,7 @@ doesn't break its documented contract.**
 overstated this as "regressing a documented field," which doesn't hold up
 against the actual doc text.** `docs/guide/error-reporting.md:74-75` promises
 only that `panic.backtrace` "is populated only when `RUST_BACKTRACE` is set,"
-and `autumn/src/reporting.rs:413-417`'s panic hook calls
+and `crates/autumn-web/src/reporting.rs:413-417`'s panic hook calls
 `Backtrace::capture()` unconditionally on that env var — nothing there checks
 or depends on `-C debuginfo`, so the field stays populated exactly as
 documented at every debuginfo level. What actually changes is quality, not

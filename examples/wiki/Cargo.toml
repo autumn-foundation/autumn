@@ -5,11 +5,10 @@ version.workspace = true
 publish = false
 
 [dependencies]
-autumn-web = { path = "../../autumn", features = ["markdown"] }
-autumn-search = { path = "../../autumn-search" }
-chrono = { version = "0.4", features = ["serde"] }
-diesel = { version = "2", features = ["postgres", "chrono"] }
-diesel-async = { version = "0.9", features = ["postgres"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["markdown"] }
+autumn-search = { path = "../../crates/autumn-search" }
+diesel = { version = "2", features = ["postgres"] }
+diesel-async = { version = "0.10", features = ["postgres"] }
 pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
 diesel_migrations = "2"
 maud = { version = "0.27", features = ["axum"] }
@@ -21,7 +20,7 @@ tracing = "0.1"
 validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
-autumn-web = { path = "../../autumn", features = ["test-support"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["test-support"] }
 example-e2e = { path = "../../example-e2e" }
 tokio = { version = "1", features = ["full"] }
 # A `pg_stat_statements`-instrumented Postgres for the Ledger profiling

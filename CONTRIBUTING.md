@@ -32,7 +32,7 @@ sqlite+mail `E0308`) passes locally and only shows up in CI, where it looks like
 a flake.
 
 `--no-run` compiles those targets without executing them, deliberately skipping
-the trybuild suite (`autumn/tests/integration/compile_fail.rs`) whose cases each
+the trybuild suite (`crates/autumn-web/tests/integration/compile_fail.rs`) whose cases each
 spawn a nested `cargo build` at test-**run** time — expanding scratch by ~17GB
 and risking `ENOSPC`. So the gate stays disk-cheap.
 
@@ -64,6 +64,17 @@ aggregate check that must be green. Nothing about how you *write* a test
 changes — see CLAUDE.md "CI test sharding" for the two cases that do matter
 (renaming a `compile_fail.rs` test function, and what branch protection should
 require).
+
+## Base branch
+
+**Every PR targets `trunk-dev`.** Only the release PR, `trunk-dev` → `trunk`,
+targets `trunk`. A feature branch merged into `trunk` lands there as one
+squash commit that git cannot match to the `trunk-dev` commits it copies, so
+the next release PR conflicts on every file both sides touched. The
+`Base branch` workflow (`scripts/check-base-branch.sh`) fails such a PR; it
+blocks the merge only while a ruleset on `trunk` requires that check. A real
+hotfix into `trunk` carries the `trunk-hotfix` label and is ported to
+`trunk-dev` too.
 
 ## Changelog notes
 
@@ -104,8 +115,8 @@ the changelog when a release is cut. See
 ## Widget browser gate
 
 `.github/workflows/widgets-browser.yml` runs the widgets in headless Chromium
-(issue #3398). It runs when a PR changes widget code: `autumn/src/widgets/`,
-`autumn/src/ui/`, `autumn/vendor/autumn-widgets*.js`, `autumn/src/stories/`
+(issue #3398). It runs when a PR changes widget code: `crates/autumn-web/src/widgets/`,
+`crates/autumn-web/src/ui/`, `crates/autumn-web/vendor/autumn-widgets*.js`, `crates/autumn-web/src/stories/`
 and the other paths in its `paths:` filter. It also runs each week.
 
 The job runs eight suites:
@@ -159,7 +170,7 @@ cargo test -p autumn-plugin-reference --features system-tests --lib \
 
 When you add a widget:
 
-1. Add a story in `autumn/src/stories/builtin.rs`. The default `test` lane
+1. Add a story in `crates/autumn-web/src/stories/builtin.rs`. The default `test` lane
    fails when a public render fn in `widgets/`, `ui/pagination.rs`,
    `flash.rs` or `wizard.rs`, or an `a11y` primitive, has no story.
    A widget in an opt-in family (`widgets-search`, `widgets-social`,
@@ -167,19 +178,19 @@ When you add a widget:
    its story in that family's `*_stories()` fn (#3408).
 2. If the story needs `autumn-widgets.js` or a CSS state, add
    `async fn keyboard_<slug>()` to
-   `autumn/tests/integration/stories_browser.rs` and the slug to
-   `KEYBOARD_STORY_SLUGS` in `autumn/tests/integration/stories.rs`. The
+   `crates/autumn-web/tests/integration/stories_browser.rs` and the slug to
+   `KEYBOARD_STORY_SLUGS` in `crates/autumn-web/tests/integration/stories.rs`. The
    `test` lane fails if you forget.
 3. Fix each axe violation in the widget. Do not disable an axe rule.
 
-axe-core is vendored at `autumn/tests/fixtures/axe-core/`. See
-`autumn/vendor/README.md` to update it.
+axe-core is vendored at `crates/autumn-web/tests/fixtures/axe-core/`. See
+`crates/autumn-web/vendor/README.md` to update it.
 
 ## Generator conformance gate
 
 Autumn's headline DX promise is that `autumn new` and `autumn generate` emit
 code that **compiles, boots, and serves**. The tests that prove this live in
-`autumn-cli/tests/`:
+`crates/autumn-cli/tests/`:
 
 | Test | File | What it checks |
 |------|------|----------------|
@@ -241,14 +252,14 @@ The `.github/workflows/generator-conformance.yml` workflow runs each of these
 tests explicitly via `-- --ignored --exact`. It fires on every PR or push
 that touches:
 
-- `autumn-cli/src/generate/**` (generator logic)
-- `autumn-cli/src/plugin/**` (`autumn plugin add` catalog, mounts, install planning)
-- `autumn-cli/src/templates/**` (scaffold/model/auth templates)
-- `autumn-cli/src/new.rs` (project scaffolding)
-- `autumn/src/lib.rs` or `autumn/src/prelude.rs` (public API surface)
-- `autumn-macros/**` (proc-macro API surface)
-- `autumn-admin-plugin/**`, `autumn-cache-redis/**`, `autumn-media-plugin/**`,
-  `autumn-search/**`, `autumn-storage-s3/**` (the crates whose mount snippets
+- `crates/autumn-cli/src/generate/**` (generator logic)
+- `crates/autumn-cli/src/plugin/**` (`autumn plugin add` catalog, mounts, install planning)
+- `crates/autumn-cli/src/templates/**` (scaffold/model/auth templates)
+- `crates/autumn-cli/src/new.rs` (project scaffolding)
+- `crates/autumn-web/src/lib.rs` or `crates/autumn-web/src/prelude.rs` (public API surface)
+- `crates/autumn-macros/**` (proc-macro API surface)
+- `crates/autumn-admin-plugin/**`, `crates/autumn-cache-redis/**`, `crates/autumn-media-plugin/**`,
+  `crates/autumn-search/**`, `crates/autumn-storage-s3/**` (the crates whose mount snippets
   the `plugin add` gate compiles)
 
 A weekly scheduled run also catches breakage that arrives through transitive
@@ -301,13 +312,13 @@ Per AC2, the gate covers modules that run **per request** or in
 channels, inbound-mail webhook parsing (`inbound_mail`, which turns unauthenticated
 RFC 5322 / MIME bytes into typed values), the shared saturating-arithmetic helpers
 those modules call (`time_math`), the per-request middleware stack, and the
-failure-capsule capture path (`autumn/src/capsule/capture.rs`, `wire.rs`,
+failure-capsule capture path (`crates/autumn-web/src/capsule/capture.rs`, `wire.rs`,
 `record_db.rs`: they tee a live request's body and its database connection, so
 a panic there would take down the very request they exist to record), and the
-sandboxed-plugin runtime (`autumn/src/plugin_sandbox/host.rs`, `wire.rs`,
+sandboxed-plugin runtime (`crates/autumn-web/src/plugin_sandbox/host.rs`, `wire.rs`,
 `plugin.rs`: they run an artifact the operator explicitly did not audit, and the
 lane's whole promise is that nothing a hostile guest does can abort the host
-process), and the generated-UI pipeline (`autumn/src/constela/*`: it parses,
+process), and the generated-UI pipeline (`crates/autumn-web/src/constela/*`: it parses,
 validates, evaluates and renders a document a language model wrote, so every
 panic in it is reachable by whoever can shape that model's prompt — an
 out-of-range index there is a 500 on demand, not an injection, but just as much
@@ -366,7 +377,7 @@ panic-class clippy denials. Copy the `#![cfg_attr(…)]` block verbatim — this
 the rustfmt-normalized form, and `scripts/check-panic-gate.sh` requires the
 **complete** set of nine lints, not a subset. (The `// autumn-panic-gate:` marker
 line's prose may read "request-path **crate**" for a crate-level header — e.g.
-`autumn-search/src/lib.rs` — versus "request-path **module**" for a module-level
+`crates/autumn-search/src/lib.rs` — versus "request-path **module**" for a module-level
 one; the script only keys on the `autumn-panic-gate:` token, so either wording is
 fine.)
 
@@ -430,7 +441,7 @@ green:
 - **reverse manifest**: every marker-carrying `*.rs` under the scan roots is listed
   in `REQUEST_PATH_MODULES` (a module gated in-file but missing from the manifest
   is unchecked — this is how `nested_form.rs` drifted out). The scan roots are
-  `autumn/src`, `autumn-search/src`, and the four sibling framework crates
+  `crates/autumn-web/src`, `crates/autumn-search/src`, and the four sibling framework crates
   (`autumn-admin-plugin`, `autumn-media-plugin`, `autumn-storage-s3`,
   `autumn-cache-redis`); `autumn-cli` and `autumn-macros` are exempt and not
   scanned;
@@ -465,7 +476,7 @@ runs it as its first step, alongside the gated-features clippy run.
 
 A gate nobody has ever seen fail is a gate nobody should trust. To watch it go
 red, add an unannotated panic-class site to any gated module — for example, in
-`autumn/src/idempotency.rs`:
+`crates/autumn-web/src/idempotency.rs`:
 
 ```rust
 let n: u64 = "1".parse().unwrap();   // clippy::unwrap_used
@@ -523,12 +534,13 @@ Which idiom is correct depends on what the value *means*:
   (or `saturating_mul`). A request counter that pins at `u64::MAX` is a
   metrics blemish; a panicking one is an outage.
 - **Deadlines and durations → `checked_*` with an explicit fallback,** or the
-  crate-private helpers in `autumn/src/time_math.rs` that wrap that pattern:
+  crate-private helpers in `crates/autumn-web/src/time_math.rs` that wrap that pattern:
   `time_math::saturating_deadline` (`Instant + Duration`),
-  `time_math::saturating_dt_add` (`DateTime<Utc> + TimeDelta`) and
-  `time_math::saturating_time_delta_secs` (`TimeDelta::seconds`, which panics
-  above `i64::MAX / 1_000`). For a `TimeDelta` you build yourself, use
-  `TimeDelta::try_seconds(..)` and handle the `None`. Clamping to a far-future
+  `time_math::saturating_ts_add` (`Timestamp + SignedDuration`, which panics
+  on overflow) and `time_math::saturating_duration_secs` (a `u64` second count
+  as a `SignedDuration`, clamped to `SignedDuration::MAX`). For a sum you
+  build yourself, use `Timestamp::checked_add(..)` and handle the `Err`, for
+  example with `.unwrap_or(Timestamp::MAX)`. Clamping to a far-future
   horizon is the safe direction for an expiry: a pathological TTL yields an
   effectively non-expiring entry rather than a dead process.
 - **Parser offsets and lengths → `checked_*` and early-reject.** Clamping is for
@@ -616,7 +628,9 @@ The gate makes that a compile error instead of a code-review hope.
 
 | Instead of | Use | Reachable from |
 |---|---|---|
-| `chrono::Utc::now()` | `state.clock().now()` | anything holding an `AppState`; the `Clock` extractor in a handler |
+| `jiff::Timestamp::now()` | `state.clock().now()` | anything holding an `AppState`; the `Clock` extractor in a handler |
+| `jiff::ZonedDateTime::now()` | `state.clock().now().to_zoned_datetime(tz)` | same |
+| `jiff::tz::TimeZone::system()` | a named zone: the request's `TimeZone`, the app's configured default, or `TimeZone::UTC` | same |
 | `std::time::Instant::now()` (measuring elapsed) | `clock.monotonic()` for the start reading and `state.monotonic()` for the closing one, then `MonotonicInstant::saturating_duration_since`. The `Clock` extractor **snapshots** at request start, so calling `Clock::monotonic` twice returns the same value | same |
 | `std::time::Instant::now()` (a deadline whose counterparty is `tokio::time::sleep`) | `tokio::time::Instant::now()` | anywhere — tokio's paused runtime already virtualizes it |
 | `std::time::SystemTime::now()` | `time::clock_unix_secs(clock)` / `time::clock_unix_duration(clock)` | same |
@@ -648,14 +662,14 @@ stays real time and never follows a simulation.
 
 ### What the gate covers
 
-`clippy.toml`'s `disallowed-methods` array bans the four calls workspace-wide,
+`clippy.toml`'s `disallowed-methods` array bans these calls workspace-wide,
 and each gated module re-denies `clippy::disallowed_methods` for its production
 code path:
 
 ```rust
 // autumn-determinism-gate: production code in this module must read time and
 // mint identifiers through the framework's injected seams (ClockSource /
-// Entropy), never `Instant::now()` / `Utc::now()` / `SystemTime::now()` /
+// Entropy), never `Instant::now()` / `Timestamp::now()` / `SystemTime::now()` /
 // `Uuid::new_v4()` directly. See CONTRIBUTING.md "Determinism seam gate"
 // (issue #1797). Justify exceptions with
 // #[allow(clippy::disallowed_methods, reason = "…")] at the narrowest scope.
@@ -675,7 +689,7 @@ carrying the header above.
 
 **Honest scoping — the manifest is the *enforced* subset.** The modules listed in
 `GATED_MODULES` in `scripts/check-determinism-gate.sh` are the ones enforced
-today. Since issue #2967 almost every `autumn/src` module with a production
+today. Since issue #2967 almost every `crates/autumn-web/src` module with a production
 clock read is on the seam and gated. The rest keep a raw read on purpose (real
 browsers in `system_test.rs`, a real Postgres process in `managed_pg.rs`, the
 `strict_wall_clock` guard in `sim.rs`), or still mint ids with `Uuid::new_v4()`
@@ -715,10 +729,10 @@ Exempt surfaces mirror the panic gate: `#[cfg(test)]` code (the
 
 `scripts/check-determinism-gate.sh` is the gate on the gate, and it deliberately
 **never greps for the banned calls** — clippy does the detection, because clippy
-resolves `use chrono::Utc as U; U::now()` and proc-macro expansions that a grep
+resolves `use jiff::Timestamp as T; T::now()` and proc-macro expansions that a grep
 cannot, and, decisively, clippy does *not* see string literals. A grep gate would
-flag the ~30 templated `Utc::now()` occurrences inside `autumn-cli`'s code
-generators and the `include_dir!`-embedded starter apps, which are generated-app
+flag the templated clock reads (such as `SystemTime::now()` or `Instant::now()`) inside
+`autumn-cli`'s code generators and the `include_dir!`-embedded starter apps, which are generated-app
 *text*, not compiled code; "fixing" those would corrupt the apps the CLI emits.
 
 The script guards the things clippy cannot report on itself:
@@ -730,7 +744,7 @@ The script guards the things clippy cannot report on itself:
   widened predicate like `all(not(test), any())` — whose deny never compiles — or
   a `not(test)` that lives only in a comment is rejected;
 - **anti-spoof, tree-wide**: no inner `#![allow(…)]` / `#![expect(…)]` /
-  `#![cfg_attr(…, allow(…))]` anywhere under `autumn/src` may re-permit the lint
+  `#![cfg_attr(…, allow(…))]` anywhere under `crates/autumn-web/src` may re-permit the lint
   or a blanket group containing it, outside a `#[cfg(test)]` scope;
 - **per-site allow hygiene**: an `#[allow(clippy::disallowed_methods)]` in a gated
   module must carry a non-empty `reason = "…"` (an empty string fails);
@@ -917,7 +931,7 @@ does:
 
 The third graph is every `autumn new` flavor. The gate generates each one and
 audits it with its own shipped `deny.toml`
-(`autumn-cli/src/templates/deny.toml.tmpl`). An advisory that the waivers do
+(`crates/autumn-cli/src/templates/deny.toml.tmpl`). An advisory that the waivers do
 not cover fails here, not in a user's first CI run. The gate retries the
 advisory-database fetch and **fails closed**. The audits then run `--offline`,
 so a failure always names an advisory, not a network error. `--self-test` audits a throwaway crate with
