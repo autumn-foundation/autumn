@@ -103,6 +103,8 @@ mod data_capsule;
 mod data_capsule_pg;
 #[cfg(feature = "db")]
 mod data_classification;
+#[cfg(feature = "db")]
+mod db_cancelled_tx_release;
 mod db_telemetry_tests;
 #[cfg(feature = "db")]
 mod directory_shard_router;
