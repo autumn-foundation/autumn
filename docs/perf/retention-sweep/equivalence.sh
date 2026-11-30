@@ -52,7 +52,9 @@ SQL
 }
 
 for rev in "$before" "$after"; do
-  git -C "$root" show "$rev:crates/autumn-web/src/data_retention.rs" > "$tmp/src.rs"
+  # A rev from before the crates/ move has the crate at autumn/.
+  git -C "$root" show "$rev:crates/autumn-web/src/data_retention.rs" > "$tmp/src.rs" 2>/dev/null \
+    || git -C "$root" show "$rev:autumn/src/data_retention.rs" > "$tmp/src.rs"
   eval "$(python3 "$here/extract_sql.py" "$tmp/src.rs")"
   psql -q -X -v ON_ERROR_STOP=1 -v n="$n" -f "$tmp/fixture.sql" >/dev/null
   edge_cases
