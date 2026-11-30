@@ -4617,11 +4617,7 @@ impl AppBuilder {
 
         // Route validation and the `#[repository(api = ...)]` policy audit. Runs
         // before the startup banner so a refusal is not reported after "starting".
-        if let Err(message) =
-            validate_pre_router_preconditions(&all_routes, &scoped_groups, &config)
-        {
-            panic!("{message}");
-        }
+        validate_pre_router_preconditions(&all_routes, &scoped_groups, &config);
 
         // Keep only the route groups this role mounts (#3544). The graph, router,
         // `OpenAPI` and MCP read the filtered lists. `validate_config_preconditions`
@@ -7741,12 +7737,7 @@ impl AppBuilder {
             ));
         }
 
-        if let Err(message) = validate_pre_router_preconditions(&routes, &scoped_groups, &config) {
-            return Err((
-                1,
-                format!("\u{2717} Cannot export a spec for an app that cannot start: {message}"),
-            ));
-        }
+        validate_pre_router_preconditions(&routes, &scoped_groups, &config);
 
         // The document of a role lists only the route groups it mounts
         // (#3544), as the served `/openapi.json` does.
@@ -15417,19 +15408,18 @@ fn validate_config_preconditions(
 /// the exporter by construction rather than by remembering — which is what the
 /// one-at-a-time additions of the last three rounds kept failing to be.
 ///
-/// `Err` carries the message the caller should report; `validate_repository_api_policies`
-/// exits the process itself when it is fatal, exactly as it does at startup, so
-/// an export refuses on the same condition a boot would.
+/// `validate_repository_api_policies` exits the process itself when it is
+/// fatal, exactly as it does at startup, so an export refuses on the same
+/// condition a boot would.
 fn validate_pre_router_preconditions(
     routes: &[Route],
     scoped_groups: &[ScopedGroup],
     config: &AutumnConfig,
-) -> Result<(), String> {
+) {
     // No route count is checked. An app may register no `.routes()` handlers on
     // purpose: a worker, a scheduler, or a plugin that mounts its services with
     // `.merge()`/`.nest()` (gRPC). It still serves the framework endpoints.
     validate_repository_api_policies(routes, scoped_groups, config);
-    Ok(())
 }
 
 fn validate_repository_api_policies(
@@ -20480,14 +20470,6 @@ mount = ["service"]
         for path in ["/landing", "/desk", "/orphan"] {
             assert!(full["paths"][path].is_object(), "{path}: {full}");
         }
-    }
-
-    /// The startup check `run()` and the export share accepts an app with no
-    /// routes: a worker, or a plugin that mounts its services with `.merge()`.
-    #[test]
-    fn pre_router_preconditions_accept_zero_routes() {
-        validate_pre_router_preconditions(&[], &[], &AutumnConfig::default())
-            .expect("an app with no routes is allowed");
     }
 
     /// `autumn openapi export` exports a document for an app with no
