@@ -2977,6 +2977,23 @@ let window = latency.take();                  // fresh window, old sketch back
 fleet.merge(&window)?;                        // IncompatibleSketch if accuracies differ
 ```
 
+### Did this distribution move? — `drift` (unreleased)
+
+To judge a canary or a deploy by its whole latency shape rather than one
+percentile, use `autumn_sketch::drift::compare(&baseline, &candidate)` on two
+`DdSketch`es of the same accuracy (take them with `Quantiles::snapshot` or
+`take`). It runs the two-sample Kolmogorov-Smirnov test: `distance()` is the
+largest gap between the two cumulative distributions, and
+`is_significant(0.01)` says whether it beats chance for those sample counts.
+It catches a slower median under an unchanged p99. Bucketing never makes the
+distance larger than the exact one, so it raises no false alarm of its own:
+
+```rust
+if let Some(drift) = drift::compare(&baseline, &canary.snapshot())? {
+    if drift.is_significant(0.01) { /* roll back */ }
+}
+```
+
 ### A fair sample of a stream — `reservoir` (unreleased)
 
 To keep a few examples of a stream (requests to an endpoint, payloads that
