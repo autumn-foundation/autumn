@@ -961,6 +961,29 @@ mod websocket_origin_tests {
     }
 
     #[test]
+    fn an_explicit_default_port_on_the_host_still_matches() {
+        let req = Request::builder()
+            .method("GET")
+            .uri("/feed")
+            .header("host", "app.example:443")
+            .header("x-forwarded-proto", "https")
+            .header("upgrade", "websocket")
+            .header("origin", "https://app.example")
+            .body(Body::empty())
+            .unwrap();
+        assert!(!refused(&req));
+        let other_port = Request::builder()
+            .method("GET")
+            .uri("/feed")
+            .header("host", "app.example:8443")
+            .header("upgrade", "websocket")
+            .header("origin", "https://app.example")
+            .body(Body::empty())
+            .unwrap();
+        assert!(refused(&other_port));
+    }
+
+    #[test]
     fn an_exempt_path_or_a_marked_request_is_not_checked() {
         assert!(!refused(&handshake(
             "/public-socket/x",
