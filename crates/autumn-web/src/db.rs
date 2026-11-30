@@ -15,7 +15,8 @@
 //!
 //! Declare `db: Db` in your handler signature to get a pooled connection.
 //! The connection is automatically returned to the pool when `Db` is dropped
-//! at the end of the request.
+//! at the end of the request. A `Db` dropped inside a transaction closes its
+//! connection instead, so the locks are released at once (#3844).
 //!
 //! ```rust,no_run
 //! use autumn_web::prelude::*;
@@ -3282,6 +3283,41 @@ pub(crate) async fn measure_replica_lag(
     Ok(std::time::Duration::ZERO)
 }
 
+/// The connection a [`Db`] holds. `Db` takes it out only in `Drop`, to close
+/// it instead of returning it to the pool (#3844).
+struct HeldConnection(Option<PooledConnection>);
+
+impl std::ops::Deref for HeldConnection {
+    type Target = PooledConnection;
+
+    fn deref(&self) -> &PooledConnection {
+        // Only `Db::drop` takes the connection, and nothing reads it after that.
+        self.0
+            .as_ref()
+            .expect("Db connection is present until drop")
+    }
+}
+
+impl std::ops::DerefMut for HeldConnection {
+    fn deref_mut(&mut self) -> &mut PooledConnection {
+        self.0
+            .as_mut()
+            .expect("Db connection is present until drop")
+    }
+}
+
+/// `true` when `Db` must close its connection, not return it to the pool
+/// (#3844).
+///
+/// An idle pooled connection in an open transaction keeps its locks until the
+/// pool hands it out again. A transactional test keeps its connection: all
+/// its data is in that one transaction.
+///
+/// Verus shadow: `verification/db_release.rs`.
+const fn discard_on_release(test_tx: bool, poisoned: bool, tx_broken: bool) -> bool {
+    !test_tx && (poisoned || tx_broken)
+}
+
 struct TxDepthGuard<'a> {
     depth: &'a mut usize,
     poisoned: &'a mut bool,
@@ -3301,7 +3337,9 @@ impl Drop for TxDepthGuard<'_> {
 ///
 /// Declare `db: Db` in a handler signature to get a pooled database
 /// connection. The connection is returned to the pool when `Db` is dropped
-/// at the end of the request.
+/// at the end of the request. A `Db` dropped inside a transaction (for
+/// example, a cancelled [`Db::tx`]) closes its connection instead. Postgres
+/// then rolls back and releases the locks at once (#3844).
 ///
 /// `Db` implements [`Deref`](std::ops::Deref) and
 /// [`DerefMut`](std::ops::DerefMut) to [`RuntimeConnection`], so you can use it
@@ -3335,7 +3373,7 @@ impl Drop for TxDepthGuard<'_> {
 pub struct StatementTimeout(pub std::time::Duration);
 
 pub struct Db {
-    conn: PooledConnection,
+    conn: HeldConnection,
     /// Span covering the full checkout-to-release window. Dropped when
     /// `Db` is dropped at the end of the request, so span duration
     /// reflects real connection hold time rather than just `pool.get()`
@@ -3451,7 +3489,7 @@ impl Db {
             .scope(
                 registry.clone(),
                 self.tx_timeouts
-                    .scope(scoped_transaction::<T, E, _, _>(&mut self.conn, f)),
+                    .scope(scoped_transaction::<T, E, _, _>(&mut *self.conn, f)),
             )
             .await
             .map_err(Into::into);
@@ -4149,7 +4187,7 @@ impl Db {
             .any(|i| i.is_transactional_test());
 
         Ok(Self {
-            conn,
+            conn: HeldConnection(Some(conn)),
             span,
             tx_depth: 0,
             tx_poisoned: false,
@@ -4500,8 +4538,37 @@ where
     }
 }
 
+impl Db {
+    /// Close the connection if it is in a transaction (#3844).
+    ///
+    /// Postgres rolls back when the socket closes and releases the locks at
+    /// once. A connection returned to the pool would keep them.
+    fn close_if_in_transaction(&mut self) {
+        use diesel_async::TransactionManager as _;
+        type Manager = <RuntimeConnection as diesel_async::AsyncConnection>::TransactionManager;
+
+        let tx_broken = self
+            .conn
+            .0
+            .as_mut()
+            .is_some_and(|conn| Manager::is_broken_transaction_manager(&mut **conn));
+        if !discard_on_release(self.is_test_tx, self.tx_poisoned, tx_broken) {
+            return;
+        }
+        let Some(conn) = self.conn.0.take() else {
+            return;
+        };
+        let _entered = self.span.enter();
+        tracing::warn!(
+            "database connection dropped inside a transaction; closed, not returned to the pool"
+        );
+        drop(PooledConnection::take(conn));
+    }
+}
+
 impl Drop for Db {
     fn drop(&mut self) {
+        self.close_if_in_transaction();
         if let (Some(route_key), Some(metrics)) = (&self.route_key, &self.metrics) {
             let elapsed = self
                 .clock
@@ -4681,6 +4748,100 @@ impl DatabasePoolProvider for DieselDeadpoolPoolProvider {
 
 #[cfg(test)]
 mod tests {
+    /// Each case of the release rule (#3844).
+    #[test]
+    fn discard_on_release_closes_only_an_app_transaction() {
+        use super::discard_on_release;
+        for poisoned in [false, true] {
+            for tx_broken in [false, true] {
+                assert!(
+                    !discard_on_release(true, poisoned, tx_broken),
+                    "a transactional test keeps its connection"
+                );
+                assert_eq!(
+                    discard_on_release(false, poisoned, tx_broken),
+                    poisoned || tx_broken,
+                    "poisoned={poisoned} tx_broken={tx_broken}"
+                );
+            }
+        }
+    }
+
+    /// A `SQLite` pool and a `Db` from it.
+    #[cfg(feature = "sqlite")]
+    async fn sqlite_db() -> (super::Pool<super::RuntimeConnection>, super::Db) {
+        let pool = super::create_pool(&crate::config::DatabaseConfig {
+            primary_url: Some("sqlite::memory:".into()),
+            ..Default::default()
+        })
+        .expect("sqlite pool builds")
+        .expect("url configured");
+        let db = super::Db::checkout(super::DbCheckoutParams {
+            pool: &pool,
+            pool_name: "primary",
+            shard: None,
+            statement_timeout: None,
+            idle_in_transaction_timeout: None,
+            route_key: None,
+            metrics: None,
+            slow_query_threshold: std::time::Duration::from_millis(500),
+            interceptors: Vec::new(),
+            clock: std::sync::Arc::clone(&super::DEFAULT_SYSTEM_CLOCK),
+        })
+        .await
+        .expect("checkout");
+        (pool, db)
+    }
+
+    /// A `Db` dropped inside a cancelled `Db::tx` closes its connection (#3844).
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_cancelled_tx_closes_its_connection() {
+        use diesel_async::RunQueryDsl as _;
+        use scoped_futures::ScopedFutureExt as _;
+
+        let (pool, mut db) = sqlite_db().await;
+        let (started, on_started) = tokio::sync::oneshot::channel::<()>();
+        let tx = db.tx(move |conn| {
+            async move {
+                diesel::sql_query("SELECT 1").execute(conn).await?;
+                let _ = started.send(());
+                std::future::pending::<()>().await;
+                Ok::<_, diesel::result::Error>(())
+            }
+            .scope_boxed()
+        });
+        tokio::select! {
+            result = tx => panic!("the transaction must not finish: {result:?}"),
+            _ = on_started => {}
+        }
+        drop(db);
+
+        assert_eq!(pool.status().size, 0, "the connection must not go back");
+    }
+
+    /// A `Db` whose transaction finished returns its connection.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_finished_tx_returns_its_connection() {
+        use diesel_async::RunQueryDsl as _;
+        use scoped_futures::ScopedFutureExt as _;
+
+        let (pool, mut db) = sqlite_db().await;
+        db.tx(|conn| {
+            async move {
+                diesel::sql_query("SELECT 1").execute(conn).await?;
+                Ok::<_, diesel::result::Error>(())
+            }
+            .scope_boxed()
+        })
+        .await
+        .expect("commit");
+        drop(db);
+
+        assert_eq!(pool.status().size, 1, "the connection goes back");
+    }
+
     /// The logs of one `Db` that `route` holds for `held` on a ticking clock,
     /// with a `500ms` slow-query threshold.
     #[cfg(feature = "sqlite")]
