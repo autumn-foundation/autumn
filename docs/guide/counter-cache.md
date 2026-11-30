@@ -30,7 +30,7 @@ That is the whole feature. `PgCommentRepository`'s `save`, `update`,
 single atomic `UPDATE posts SET comment_count = comment_count + $1 WHERE id = $2`.
 
 > The framework's own
-> [`autumn/tests/integration/model_counter_cache.rs`](../../autumn/tests/integration/model_counter_cache.rs)
+> [`crates/autumn-web/tests/integration/model_counter_cache.rs`](../../crates/autumn-web/tests/integration/model_counter_cache.rs)
 > is the canonical evidence — including 50 simultaneous comments on one post —
 > and is the suite CI's ignored-test sweep runs on every push.
 >

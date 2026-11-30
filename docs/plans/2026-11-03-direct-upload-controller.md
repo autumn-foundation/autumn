@@ -73,9 +73,9 @@ RED first:
 
 ## Files
 
-- `autumn/src/storage/form_helper.rs`: markup and config.
-- `autumn/vendor/autumn-widgets.js`: controller.
-- `autumn/src/ui/widgets.css`: dropzone and states.
-- `autumn/src/stories/builtin.rs`: story.
-- `autumn/tests/integration/widgets_direct_upload_browser.rs`: browser tests.
+- `crates/autumn-web/src/storage/form_helper.rs`: markup and config.
+- `crates/autumn-web/vendor/autumn-widgets.js`: controller.
+- `crates/autumn-web/src/ui/widgets.css`: dropzone and states.
+- `crates/autumn-web/src/stories/builtin.rs`: story.
+- `crates/autumn-web/tests/integration/widgets_direct_upload_browser.rs`: browser tests.
 - `docs/guide/storage.md`, `changelog.d/3411-direct-upload-controller.md`.

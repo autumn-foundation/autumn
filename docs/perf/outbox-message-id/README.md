@@ -1,6 +1,6 @@
 # Outbox: a time-ordered message id
 
-Harness: `gen_scripts.py` writes the Postgres SQL that `autumn/src/outbox.rs`
+Harness: `gen_scripts.py` writes the Postgres SQL that `crates/autumn-web/src/outbox.rs`
 ships (`SCHEMA_SQL`, `INSERT_SQL`, `claim_sql`, `INBOX_INSERT_SQL`,
 `MARK_SENT_SQL`) as a psql workload. It fails if a statement it copies is no
 longer in the source. `fixture.sql`, `uuid_v7.sql`, `report.sql`,

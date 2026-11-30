@@ -26,7 +26,7 @@
   SNS client does not follow redirects and has a 10 s timeout. The
   certificate body needs `Content-Length` of 16 KiB or less. The `TopicArn`
   check now runs before the fetch.
-- **Variant sweep:** other raw `https://` host checks in `autumn/src`.
+- **Variant sweep:** other raw `https://` host checks in `crates/autumn-web/src`.
   `plugin_sandbox::capability::outbound::host_of` refuses `@` and checks the
   host after the authority split. `mail.rs` list-unsubscribe parses with
   `Url` and refuses user info. No other host allow-list was found.

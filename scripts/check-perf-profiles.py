@@ -10,7 +10,7 @@
 
   scripts/check-perf-profiles.py ledger <capture-dir>
       Every gated statement in a Ledger capture (see
-      autumn/src/ledger_capture.rs) must have a profile in
+      crates/autumn-web/src/ledger_capture.rs) must have a profile in
       docs/perf/ledger/queries/<fingerprint>.toml. A profile that the capture
       did not see is reported, not failed: a capture covers one sweep, not
       every code path.

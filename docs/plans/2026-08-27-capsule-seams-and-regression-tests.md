@@ -5,7 +5,7 @@ Targets `trunk-dev`. Complexity tier **L**, phased.
 
 ## 1. Where #1598 left off
 
-`autumn/src/capsule/` records one failing request as a JSON document holding the
+`crates/autumn-web/src/capsule/` records one failing request as a JSON document holding the
 redacted request head/body, the wall-clock and monotonic readings the handler
 took, and the PostgreSQL wire traffic it generated. `autumn replay <capsule>`
 re-execs the app binary with `AUTUMN_REPLAY_CAPSULE=<path>`, which rebuilds the
@@ -37,7 +37,7 @@ reproduction is one-shot, because nothing turns it into a committed test.
 2. **One heterogeneous, totally-ordered effect log.** A single `Vec<Effect>`
    preserving cross-seam ordering (HTTP call → enqueue → cache write).
 3. **Wrap every seam in an interceptor** using the existing
-   `autumn/src/interceptor.rs` traits (`MailInterceptor`, `JobInterceptor`,
+   `crates/autumn-web/src/interceptor.rs` traits (`MailInterceptor`, `JobInterceptor`,
    `HttpInterceptor`, `ChannelsInterceptor`).
 4. **Record at the transport boundary** (a `reqwest` middleware, a real SMTP
    tee, a Redis proxy) the way DB capture tees the PostgreSQL wire.

@@ -2,7 +2,7 @@ name: Generator Conformance
 
 # Compile-and-serve gates for `autumn new` / `autumn generate` output.
 #
-# These gates run the #[ignore]d tests in autumn-cli/tests/ that scaffold a
+# These gates run the #[ignore]d tests in crates/autumn-cli/tests/ that scaffold a
 # fresh project, compile it against the in-tree autumn-web crate via the
 # workspace [patch.crates-io] override, and (for the e2e jobs) boot the
 # generated server and assert HTTP responses. They are CI-gated, not
@@ -17,32 +17,32 @@ on:
     branches: [trunk, trunk-dev]
     paths:
       - ".github/workflows/generator-conformance.yml"
-      - "autumn-cli/src/generate/**"
-      - "autumn-cli/src/plugin/**"
+      - "crates/autumn-cli/src/generate/**"
+      - "crates/autumn-cli/src/plugin/**"
       # The comment-aware scanner `autumn plugin add` anchors its mount on.
-      - "autumn-cli/src/rust_source.rs"
-      - "autumn-cli/src/templates/**"
-      - "autumn-cli/src/new.rs"
-      - "autumn-cli/src/console.rs"
-      - "autumn-cli/src/main.rs"
-      - "autumn-cli/src/migrate.rs"
-      - "autumn-cli/Cargo.toml"
-      - "autumn-cli/tests/e2e.rs"
-      - "autumn-cli/tests/generate.rs"
-      - "autumn-cli/tests/integration/console.rs"
-      - "autumn-cli/tests/integration/scaffold_validation.rs"
+      - "crates/autumn-cli/src/rust_source.rs"
+      - "crates/autumn-cli/src/templates/**"
+      - "crates/autumn-cli/src/new.rs"
+      - "crates/autumn-cli/src/console.rs"
+      - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/src/migrate.rs"
+      - "crates/autumn-cli/Cargo.toml"
+      - "crates/autumn-cli/tests/e2e.rs"
+      - "crates/autumn-cli/tests/generate.rs"
+      - "crates/autumn-cli/tests/integration/console.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_validation.rs"
       # The `cli_tests` module registry (#2538): it decides which test
       # files compile into the binary at all. A change that removes or
       # renames a `mod` declaration here would otherwise never trigger
       # this workflow.
-      - "autumn-cli/tests/integration/mod.rs"
+      - "crates/autumn-cli/tests/integration/mod.rs"
       # The `autumn db scrub` boot gate (#1602) lives in this workflow because
       # it needs the diesel CLI and compiles a generated app. Without these
       # paths a scrub-only change would run the ci.yml round-trip and skip the
       # one test that proves the scrubbed database still boots an app.
-      - "autumn-cli/src/db/**"
-      - "autumn-cli/src/schema/**"
-      - "autumn-cli/tests/integration/db_scrub.rs"
+      - "crates/autumn-cli/src/db/**"
+      - "crates/autumn-cli/src/schema/**"
+      - "crates/autumn-cli/tests/integration/db_scrub.rs"
       # cli_tests per-test triage (#1945): each of these gates a specific
       # test file compile-and-serve's own job now invokes explicitly (see
       # that job's "cli_tests per-test triage" step block), so a change to
@@ -51,81 +51,81 @@ on:
       # (routes_audit.rs) and `autumn serve --daemon` (serve.rs) are not
       # under any glob above; the rest are covered by `src/generate/**` but
       # listed anyway to match this file's per-test-file convention.
-      - "autumn-cli/src/routes_audit.rs"
-      - "autumn-cli/src/serve.rs"
+      - "crates/autumn-cli/src/routes_audit.rs"
+      - "crates/autumn-cli/src/serve.rs"
       # serve.rs's daemon lifecycle test also directly exercises these three
       # (RuntimePaths, PID-file/process liveness checks, and the
       # build/find-binary helpers `autumn serve` shells out to).
-      - "autumn-cli/src/paths.rs"
-      - "autumn-cli/src/process.rs"
-      - "autumn-cli/src/dev.rs"
-      - "autumn-cli/tests/integration/api_scaffold.rs"
-      - "autumn-cli/tests/integration/cloud_native_scaffold.rs"
-      - "autumn-cli/tests/integration/generate_position_scaffold.rs"
-      - "autumn-cli/tests/integration/scaffold_belongs_to.rs"
-      - "autumn-cli/tests/integration/scaffold_bulk_delete.rs"
-      - "autumn-cli/tests/integration/scaffold_form_for.rs"
-      - "autumn-cli/tests/integration/scaffold_rich_text.rs"
-      - "autumn-cli/tests/integration/scaffold_search.rs"
-      - "autumn-cli/tests/integration/scaffold_teams.rs"
-      - "autumn-cli/tests/integration/scaffold_trash.rs"
-      - "autumn-cli/tests/integration/seed_model_linking.rs"
-      - "autumn-cli/tests/integration/serve.rs"
-      - "autumn/src/**"
-      - "autumn/Cargo.toml"
-      - "autumn-macros/**"
+      - "crates/autumn-cli/src/paths.rs"
+      - "crates/autumn-cli/src/process.rs"
+      - "crates/autumn-cli/src/dev.rs"
+      - "crates/autumn-cli/tests/integration/api_scaffold.rs"
+      - "crates/autumn-cli/tests/integration/cloud_native_scaffold.rs"
+      - "crates/autumn-cli/tests/integration/generate_position_scaffold.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_belongs_to.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_bulk_delete.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_form_for.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_rich_text.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_search.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_teams.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_trash.rs"
+      - "crates/autumn-cli/tests/integration/seed_model_linking.rs"
+      - "crates/autumn-cli/tests/integration/serve.rs"
+      - "crates/autumn-web/src/**"
+      - "crates/autumn-web/Cargo.toml"
+      - "crates/autumn-macros/**"
       # The macro crate split (#2809). These shards generate the model and
       # repository surface a fresh scaffold compiles against.
-      - "autumn-macros-model/**"
-      - "autumn-macros-repository/**"
-      - "autumn-macros-support/**"
+      - "crates/autumn-macros-model/**"
+      - "crates/autumn-macros-repository/**"
+      - "crates/autumn-macros-support/**"
       # The `autumn plugin add` install gate (#1606) compiles each
       # first-party plugin into a fresh scaffold, so a change to any of
       # them can break the mount this workflow is the only proof of.
-      - "autumn-admin-plugin/**"
-      - "autumn-billing/**"
-      - "autumn-cache-redis/**"
-      - "autumn-media-plugin/**"
-      - "autumn-search/**"
-      - "autumn-storage-s3/**"
+      - "crates/autumn-admin-plugin/**"
+      - "crates/autumn-billing/**"
+      - "crates/autumn-cache-redis/**"
+      - "crates/autumn-media-plugin/**"
+      - "crates/autumn-search/**"
+      - "crates/autumn-storage-s3/**"
       # The plugin index re-verification (#1625) runs `plugin-check` against
       # every listing, so the index, the checker (and the route collection
       # it reads) and every listed crate trigger it.
-      - "autumn-cli/plugin-index/**"
-      - "autumn-cli/src/plugin_check.rs"
-      - "autumn-cli/src/routes.rs"
-      - "autumn-billing/**"
+      - "crates/autumn-cli/plugin-index/**"
+      - "crates/autumn-cli/src/plugin_check.rs"
+      - "crates/autumn-cli/src/routes.rs"
+      - "crates/autumn-billing/**"
       - "Cargo.toml"
   pull_request:
     branches: [trunk, trunk-dev]
     paths:
       - ".github/workflows/generator-conformance.yml"
-      - "autumn-cli/src/generate/**"
-      - "autumn-cli/src/plugin/**"
+      - "crates/autumn-cli/src/generate/**"
+      - "crates/autumn-cli/src/plugin/**"
       # The comment-aware scanner `autumn plugin add` anchors its mount on.
-      - "autumn-cli/src/rust_source.rs"
-      - "autumn-cli/src/templates/**"
-      - "autumn-cli/src/new.rs"
-      - "autumn-cli/src/console.rs"
-      - "autumn-cli/src/main.rs"
-      - "autumn-cli/src/migrate.rs"
-      - "autumn-cli/Cargo.toml"
-      - "autumn-cli/tests/e2e.rs"
-      - "autumn-cli/tests/generate.rs"
-      - "autumn-cli/tests/integration/console.rs"
-      - "autumn-cli/tests/integration/scaffold_validation.rs"
+      - "crates/autumn-cli/src/rust_source.rs"
+      - "crates/autumn-cli/src/templates/**"
+      - "crates/autumn-cli/src/new.rs"
+      - "crates/autumn-cli/src/console.rs"
+      - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/src/migrate.rs"
+      - "crates/autumn-cli/Cargo.toml"
+      - "crates/autumn-cli/tests/e2e.rs"
+      - "crates/autumn-cli/tests/generate.rs"
+      - "crates/autumn-cli/tests/integration/console.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_validation.rs"
       # The `cli_tests` module registry (#2538): it decides which test
       # files compile into the binary at all. A change that removes or
       # renames a `mod` declaration here would otherwise never trigger
       # this workflow.
-      - "autumn-cli/tests/integration/mod.rs"
+      - "crates/autumn-cli/tests/integration/mod.rs"
       # The `autumn db scrub` boot gate (#1602) lives in this workflow because
       # it needs the diesel CLI and compiles a generated app. Without these
       # paths a scrub-only change would run the ci.yml round-trip and skip the
       # one test that proves the scrubbed database still boots an app.
-      - "autumn-cli/src/db/**"
-      - "autumn-cli/src/schema/**"
-      - "autumn-cli/tests/integration/db_scrub.rs"
+      - "crates/autumn-cli/src/db/**"
+      - "crates/autumn-cli/src/schema/**"
+      - "crates/autumn-cli/tests/integration/db_scrub.rs"
       # cli_tests per-test triage (#1945): each of these gates a specific
       # test file compile-and-serve's own job now invokes explicitly (see
       # that job's "cli_tests per-test triage" step block), so a change to
@@ -134,50 +134,50 @@ on:
       # (routes_audit.rs) and `autumn serve --daemon` (serve.rs) are not
       # under any glob above; the rest are covered by `src/generate/**` but
       # listed anyway to match this file's per-test-file convention.
-      - "autumn-cli/src/routes_audit.rs"
-      - "autumn-cli/src/serve.rs"
+      - "crates/autumn-cli/src/routes_audit.rs"
+      - "crates/autumn-cli/src/serve.rs"
       # serve.rs's daemon lifecycle test also directly exercises these three
       # (RuntimePaths, PID-file/process liveness checks, and the
       # build/find-binary helpers `autumn serve` shells out to).
-      - "autumn-cli/src/paths.rs"
-      - "autumn-cli/src/process.rs"
-      - "autumn-cli/src/dev.rs"
-      - "autumn-cli/tests/integration/api_scaffold.rs"
-      - "autumn-cli/tests/integration/cloud_native_scaffold.rs"
-      - "autumn-cli/tests/integration/generate_position_scaffold.rs"
-      - "autumn-cli/tests/integration/scaffold_belongs_to.rs"
-      - "autumn-cli/tests/integration/scaffold_bulk_delete.rs"
-      - "autumn-cli/tests/integration/scaffold_form_for.rs"
-      - "autumn-cli/tests/integration/scaffold_rich_text.rs"
-      - "autumn-cli/tests/integration/scaffold_search.rs"
-      - "autumn-cli/tests/integration/scaffold_teams.rs"
-      - "autumn-cli/tests/integration/scaffold_trash.rs"
-      - "autumn-cli/tests/integration/seed_model_linking.rs"
-      - "autumn-cli/tests/integration/serve.rs"
-      - "autumn/src/**"
-      - "autumn/Cargo.toml"
-      - "autumn-macros/**"
+      - "crates/autumn-cli/src/paths.rs"
+      - "crates/autumn-cli/src/process.rs"
+      - "crates/autumn-cli/src/dev.rs"
+      - "crates/autumn-cli/tests/integration/api_scaffold.rs"
+      - "crates/autumn-cli/tests/integration/cloud_native_scaffold.rs"
+      - "crates/autumn-cli/tests/integration/generate_position_scaffold.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_belongs_to.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_bulk_delete.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_form_for.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_rich_text.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_search.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_teams.rs"
+      - "crates/autumn-cli/tests/integration/scaffold_trash.rs"
+      - "crates/autumn-cli/tests/integration/seed_model_linking.rs"
+      - "crates/autumn-cli/tests/integration/serve.rs"
+      - "crates/autumn-web/src/**"
+      - "crates/autumn-web/Cargo.toml"
+      - "crates/autumn-macros/**"
       # The macro crate split (#2809). These shards generate the model and
       # repository surface a fresh scaffold compiles against.
-      - "autumn-macros-model/**"
-      - "autumn-macros-repository/**"
-      - "autumn-macros-support/**"
+      - "crates/autumn-macros-model/**"
+      - "crates/autumn-macros-repository/**"
+      - "crates/autumn-macros-support/**"
       # The `autumn plugin add` install gate (#1606) compiles each
       # first-party plugin into a fresh scaffold, so a change to any of
       # them can break the mount this workflow is the only proof of.
-      - "autumn-admin-plugin/**"
-      - "autumn-billing/**"
-      - "autumn-cache-redis/**"
-      - "autumn-media-plugin/**"
-      - "autumn-search/**"
-      - "autumn-storage-s3/**"
+      - "crates/autumn-admin-plugin/**"
+      - "crates/autumn-billing/**"
+      - "crates/autumn-cache-redis/**"
+      - "crates/autumn-media-plugin/**"
+      - "crates/autumn-search/**"
+      - "crates/autumn-storage-s3/**"
       # The plugin index re-verification (#1625) runs `plugin-check` against
       # every listing, so the index, the checker (and the route collection
       # it reads) and every listed crate trigger it.
-      - "autumn-cli/plugin-index/**"
-      - "autumn-cli/src/plugin_check.rs"
-      - "autumn-cli/src/routes.rs"
-      - "autumn-billing/**"
+      - "crates/autumn-cli/plugin-index/**"
+      - "crates/autumn-cli/src/plugin_check.rs"
+      - "crates/autumn-cli/src/routes.rs"
+      - "crates/autumn-billing/**"
       - "Cargo.toml"
   schedule:
     # Weekly on Monday at 04:00 UTC — catches rot from transitive dep updates
@@ -1058,7 +1058,7 @@ jobs:
   # lock-step instead of drifting across copy-pasted jobs, and lets each new
   # variant land as one matrix leg.
   #
-  # Legs (variant -> ignored test in autumn-cli/tests/generate.rs):
+  # Legs (variant -> ignored test in crates/autumn-cli/tests/generate.rs):
   #   totp       -> generated_auth_totp_cargo_checks
   #   sharded    -> generated_sharded_scaffold_cargo_checks
   #   searchable -> generated_searchable_scaffold_cargo_checks

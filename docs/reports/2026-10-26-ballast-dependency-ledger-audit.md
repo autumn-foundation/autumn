@@ -13,7 +13,7 @@ dependency, documented below so the next pass doesn't have to re-derive this.
 ## 🎯 Class
 
 Policy: stale/duplicate advisory-waiver cleanup across `deny.toml`,
-`deny-sqlite.toml`, and `autumn-cli/src/templates/deny.toml.tmpl`
+`deny-sqlite.toml`, and `crates/autumn-cli/src/templates/deny.toml.tmpl`
 (RUSTSEC-2026-0381). Secondary: Dependabot queue triage (no merges — see
 Evidence).
 
@@ -45,7 +45,7 @@ exact same residual `webpki-roots` 0.26.11 copy from an earlier pass).
 
 `deny-sqlite.toml` had it **three times** (review-by 2026-11-03, 2026-11-20,
 2026-11-04 — two duplicate-items warnings), and the `autumn new --bundled-pg`
-scaffold template (`autumn-cli/src/templates/deny.toml.tmpl`) carried a fourth
+scaffold template (`crates/autumn-cli/src/templates/deny.toml.tmpl`) carried a fourth
 copy, guarded by a test (`the_advisory_policy_resolves_its_flavor_anchors`)
 that asserted it must ship.
 
@@ -83,7 +83,7 @@ author:app/dependabot`):
 | #3353 | `css-inline` 0.21.2→0.22.1 | minor, security (GHSA-jh54-c7gc-mvcc) | Left open — reachability still undetermined (unchanged from 2026-10-19); CI signal unreliable this pass (see below) |
 | #3356/#3355/#3354 | `opentelemetry`/`-sdk`/`-otlp` 0.33.1 | 0.x breaking | Left open — supersede last week's 0.33.0 PRs; not re-diagnosed beyond CI-signal note |
 | #3150 | `getrandom` 0.2.17→0.4.3 | major | Left open — no forcing fact |
-| #3145 | `wasmi` 0.40.0→2.0.0 | major | Left open — real breakage confirmed 2026-10-05 (E0599/E0603, `autumn-edge/src/host.rs`), no forcing fact |
+| #3145 | `wasmi` 0.40.0→2.0.0 | major | Left open — real breakage confirmed 2026-10-05 (E0599/E0603, `crates/autumn-edge/src/host.rs`), no forcing fact |
 | #3147 | `croner` 3.0.1→4.0.1 | major | Left open — real breakage per changelog (`CronDateTime` trait, stricter step validation), no forcing fact |
 | #3142 | `brotli` 8.0.4→9.0.0 | major | Left open — not re-diagnosed |
 | #3144 | `tracing-opentelemetry` 0.33.0→0.34.0 | 0.x breaking | Left open — not re-diagnosed |
@@ -163,14 +163,14 @@ rather than left for someone to trip over later.
   RUSTSEC-2026-0387 waiver at `review-by: 2026-11-20`).
 - `deny-sqlite.toml`: removed all three `RUSTSEC-2026-0381` ignore entries
   (`review-by` 2026-11-03, 2026-11-20, 2026-11-04).
-- `autumn-cli/src/templates/deny.toml.tmpl`: removed the scaffold's copy
+- `crates/autumn-cli/src/templates/deny.toml.tmpl`: removed the scaffold's copy
   (inside the `>>> autumn:bundled-pg-waiver` / `<<< ...` anchor block, which
   the generator strips wholesale for non-`--bundled-pg` apps — removing one
   entry from inside it is safe and doesn't touch the anchor mechanism).
-- `autumn-cli/src/new.rs`: dropped the `assert_eq!(policy.contains("RUSTSEC-2026-0381"), opts.with_bundled_pg, ...)` branch of
+- `crates/autumn-cli/src/new.rs`: dropped the `assert_eq!(policy.contains("RUSTSEC-2026-0381"), opts.with_bundled_pg, ...)` branch of
   `the_advisory_policy_resolves_its_flavor_anchors` — the waiver this
   asserted no longer exists in any flavor.
-- `autumn-cli/tests/integration/dependency_audit.rs`: dropped the matching
+- `crates/autumn-cli/tests/integration/dependency_audit.rs`: dropped the matching
   assertions in `the_scaffold_waives_only_what_its_own_flavor_can_hit` (now
   vacuous — the waiver it checked for leaking is gone entirely) and
   `the_scaffold_policy_covers_the_bundled_postgres_flavor` (asserted the

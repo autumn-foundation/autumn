@@ -4,7 +4,7 @@ verus! {
 
 // Model of one `autumn_lease_locks` row (issue #3053) and of one resource
 // that checks fencing tokens. Each spec fn below names the SQL statement it
-// models in `autumn/src/lock/lease.rs`.
+// models in `crates/autumn-web/src/lock/lease.rs`.
 
 /// One lease row. `generation == 0` means "no row yet".
 pub struct LeaseRow {

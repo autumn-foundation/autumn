@@ -707,7 +707,7 @@ authorization, tenancy, rate limits, and validation all apply identically to
 an agent call and an ordinary HTTP call. There is no separate auth subsystem.
 
 Agents authenticate exactly like any other API client: with a bearer token
-verified by [`RequireApiToken`](../../autumn/src/auth.rs). The `Authorization`
+verified by [`RequireApiToken`](../../crates/autumn-web/src/auth.rs). The `Authorization`
 header an agent sends to `/mcp` is **forwarded** into the dispatched request,
 so the call runs as that verified principal. The `Cookie` and `X-CSRF-Token`
 headers are forwarded too, so session-based `#[secured]` routes and
@@ -718,7 +718,7 @@ process and seeds them in code. To manage an agent's token from the CLI
 instead — `autumn token issue <principal> --scope <scope>`, and `revoke` /
 `rotate` to take it back — the app must read the same `api_tokens` table the
 CLI writes, which means mounting
-[`DbApiTokenStore`](../../autumn/src/auth.rs) in place of the in-memory one.
+[`DbApiTokenStore`](../../crates/autumn-web/src/auth.rs) in place of the in-memory one.
 A token issued by the CLI is invisible to an in-memory store, so verification
 answers `401`. See
 [API tokens](authentication.md#issuing-listing-rotating-and-revoking-api-tokens).
@@ -1066,5 +1066,5 @@ following remain **out of scope** and are tracked as follow-ups:
 
 For the typed JSON-Schema derivation this builds on, see the
 [OpenAPI guide](openapi.md) (and
-[`openapi.rs`](../../autumn/src/openapi.rs)); for the in-process dispatch
+[`openapi.rs`](../../crates/autumn-web/src/openapi.rs)); for the in-process dispatch
 path, see the [Testing guide](testing.md).

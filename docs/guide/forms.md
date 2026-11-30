@@ -759,7 +759,7 @@ normalizes the merged model *in order to validate it*, but that draft is
 side-effect-only — the generated code keeps its 422 and throws the value away,
 persisting `changes.__to_changeset()` unchanged. A value that passes validation
 only because normalization cleaned it up is therefore stored dirty.
-`autumn-macros/src/repository.rs` calls this the "normalize-vs-persist
+`crates/autumn-macros/src/repository.rs` calls this the "normalize-vs-persist
 asymmetry" at the site that causes it.
 
 It is a trap worth knowing about, because the stored value then no longer
