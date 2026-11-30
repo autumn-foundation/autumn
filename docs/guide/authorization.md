@@ -330,6 +330,6 @@ empty.
 - [Coming from other frameworks](./coming-from-other-frameworks.md) — maps
   Pundit, Bodyguard, `@PreAuthorize`, and `before_action` onto autumn's
   `Policy` + `#[authorize]`.
-- [`autumn_web::authorization`](../../autumn/src/authorization.rs) — the
+- [`autumn_web::authorization`](../../crates/autumn-web/src/authorization.rs) — the
   rustdoc for `Policy`, `Scope`, `PolicyContext`, `ForbiddenResponse`,
   and the `authorize` runtime helper.

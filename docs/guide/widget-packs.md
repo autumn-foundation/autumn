@@ -217,7 +217,7 @@ test for each interactive widget.
 
 ## Example
 
-`autumn-plugin-reference/src/swatch.rs` is a small pack. It has a radio
+`crates/autumn-plugin-reference/src/swatch.rs` is a small pack. It has a radio
 group bound with `FieldRenderer`, a toolbar on the keyboard core, CSS that
 uses only tokens, and a script that uses `autumn:init`. It passes both
 checks.

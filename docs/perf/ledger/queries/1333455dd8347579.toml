@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/repository_commit_hooks.rs"
+file = "crates/autumn-web/src/repository_commit_hooks.rs"
 function = "autumn_web::repository_commit_hooks::finalize_repository_commit_hook_after_hook"
 
 [plan]

@@ -10,28 +10,28 @@
 
 ---
 
-### Task 1: Update `autumn/Cargo.toml`
+### Task 1: Update `crates/autumn-web/Cargo.toml`
 **Files:**
-- Modify: `autumn/Cargo.toml`
+- Modify: `crates/autumn-web/Cargo.toml`
 Add `autotests = false` in `[package]`, and declare `[[test]]` named `integration_tests`.
 
 ### Task 2: Restructure `autumn` tests
 **Files:**
-- Create: `autumn/tests/integration/mod.rs`
-- Create: `autumn/tests/integration_tests.rs`
-- Delete: `autumn/tests/security_tests.rs`
-- Move all test files directly under `autumn/tests/` to `autumn/tests/integration/`.
-- Move `autumn/tests/security/` directory to `autumn/tests/integration/security/`.
+- Create: `crates/autumn-web/tests/integration/mod.rs`
+- Create: `crates/autumn-web/tests/integration_tests.rs`
+- Delete: `crates/autumn-web/tests/security_tests.rs`
+- Move all test files directly under `crates/autumn-web/tests/` to `crates/autumn-web/tests/integration/`.
+- Move `crates/autumn-web/tests/security/` directory to `crates/autumn-web/tests/integration/security/`.
 
-### Task 3: Update `autumn-cli/Cargo.toml`
+### Task 3: Update `crates/autumn-cli/Cargo.toml`
 **Files:**
-- Modify: `autumn-cli/Cargo.toml`
+- Modify: `crates/autumn-cli/Cargo.toml`
 Add `autotests = false` in `[package]`, and declare `[[test]]` named `cli_tests`.
 
 ### Task 4: Restructure `autumn-cli` tests
 **Files:**
-- Create: `autumn-cli/tests/integration/mod.rs`
-- Create: `autumn-cli/tests/cli_tests.rs`
-- Move all test files directly under `autumn-cli/tests/` to `autumn-cli/tests/integration/`.
-- Move `autumn-cli/tests/common/mod.rs` to `autumn-cli/tests/integration/common.rs`.
+- Create: `crates/autumn-cli/tests/integration/mod.rs`
+- Create: `crates/autumn-cli/tests/cli_tests.rs`
+- Move all test files directly under `crates/autumn-cli/tests/` to `crates/autumn-cli/tests/integration/`.
+- Move `crates/autumn-cli/tests/common/mod.rs` to `crates/autumn-cli/tests/integration/common.rs`.
 - Update `config.rs`, `experiments.rs`, and `flags.rs` to use `use crate::integration::common;` instead of `mod common;`.

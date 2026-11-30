@@ -1,6 +1,6 @@
 -- Simulates ONE `Mailer::send_list_mail` call to `weekly_digest` against the
 -- CURRENT (pre-fix) `DbSuppressionStore::is_suppressed`: the suppression
--- loop in autumn/src/mail.rs issues one `SELECT COUNT(*) ... WHERE
+-- loop in crates/autumn-web/src/mail.rs issues one `SELECT COUNT(*) ... WHERE
 -- subscriber = $1 AND list_id = $2` per recipient in `mail.to`, sequentially,
 -- same as the real Rust loop does over `&mail.to`.
 --

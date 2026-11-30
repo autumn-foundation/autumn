@@ -7,7 +7,7 @@
 
 ## Context
 
-`autumn/src/ui/tokens.css` had 18 light-only custom properties. It had no
+`crates/autumn-web/src/ui/tokens.css` had 18 light-only custom properties. It had no
 spacing, type, radius or z-index scale. The admin plugin kept its own copy.
 The story gallery used approximately 200 lines of overrides to make a dark
 preset readable. Three widget class families (`alert`, `badge`, `wizard-*`)

@@ -796,7 +796,7 @@ approves. They differ by design on some changes that the check refuses:
 * A changed path or method, and an endpoint removed from its router. buf
   does not compare comments, and `WIRE_JSON` does not check removed rpcs.
 
-`autumn-cli/tests/integration/contracts_proto.rs` names each case.
+`crates/autumn-cli/tests/integration/contracts_proto.rs` names each case.
 
 ### Avro schemas for events
 
@@ -939,7 +939,7 @@ on some changes:
 * Integer widths. Avro promotes `int` to `long`. The check compares Rust
   types: `i32` is not `i64`, so it reports a break in both windows.
 
-`autumn-cli/src/contracts/avro/agreement.rs` names each case.
+`crates/autumn-cli/src/contracts/avro/agreement.rs` names each case.
 
 ## Limits of the first slice
 

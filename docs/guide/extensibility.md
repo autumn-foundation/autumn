@@ -57,11 +57,11 @@ async fn main() {
 
 | Subsystem | Trait | Builder method | Default |
 |-----------|-------|----------------|---------|
-| Config loading | [`ConfigLoader`](../../autumn/src/config.rs) | `with_config_loader` | `TomlEnvConfigLoader` (five-layer TOML + env) |
-| Database pool | [`DatabasePoolProvider`](../../autumn/src/db.rs) | `with_pool_provider` | `DieselDeadpoolPoolProvider` (deadpool + diesel-async) |
-| Telemetry | [`TelemetryProvider`](../../autumn/src/telemetry.rs) | `with_telemetry_provider` | `TracingOtlpTelemetryProvider` (`tracing-subscriber` + optional OTLP) |
-| Session store | [`SessionStore`](../../autumn/src/session.rs) | `with_session_store` | `MemoryStore` or `RedisStore` based on `session.backend` config |
-| Error pages | [`ErrorPageRenderer`](../../autumn/src/error_pages/renderer.rs) | `error_pages` | Built-in HTML renderer |
+| Config loading | [`ConfigLoader`](../../crates/autumn-web/src/config.rs) | `with_config_loader` | `TomlEnvConfigLoader` (five-layer TOML + env) |
+| Database pool | [`DatabasePoolProvider`](../../crates/autumn-web/src/db.rs) | `with_pool_provider` | `DieselDeadpoolPoolProvider` (deadpool + diesel-async) |
+| Telemetry | [`TelemetryProvider`](../../crates/autumn-web/src/telemetry.rs) | `with_telemetry_provider` | `TracingOtlpTelemetryProvider` (`tracing-subscriber` + optional OTLP) |
+| Session store | [`SessionStore`](../../crates/autumn-web/src/session.rs) | `with_session_store` | `MemoryStore` or `RedisStore` based on `session.backend` config |
+| Error pages | [`ErrorPageRenderer`](../../crates/autumn-web/src/error_pages/renderer.rs) | `error_pages` | Built-in HTML renderer |
 
 See **[`custom-subsystems.md`](custom-subsystems.md)** for a per-subsystem
 how-to with full code examples.
@@ -178,7 +178,7 @@ async fn main() {
   trigger a warning, so duplicate `.plugin(...)` calls don't silently shadow
   each other.
 
-See [`autumn/src/plugin.rs`](../../autumn/src/plugin.rs) for the trait
+See [`crates/autumn-web/src/plugin.rs`](../../crates/autumn-web/src/plugin.rs) for the trait
 definition and naming conventions for first-party vs third-party plugin
 crates.
 
@@ -279,7 +279,7 @@ issue — adding one is mechanical and we generally welcome the patch.
 - [`ConfigLoader`](https://docs.rs/autumn-web/latest/autumn_web/config/trait.ConfigLoader.html)
   — the trait behind `with_config_loader`, for sourcing config from Vault,
   Secrets Manager, or a JSON/YAML file instead of five-layer TOML.
-- [`autumn/src/plugin.rs`](../../autumn/src/plugin.rs) — `Plugin` trait
+- [`crates/autumn-web/src/plugin.rs`](../../crates/autumn-web/src/plugin.rs) — `Plugin` trait
   documentation, including the naming conventions for distributed plugins.
 - [`plugin-assets.md`](plugin-assets.md) — how a plugin ships JavaScript, CSS
   and fonts with content-hashed URLs, `immutable` caching and SRI.

@@ -27,7 +27,7 @@
 - Modify: [api_versioning_integration.rs](file:///c:/Users/markm/autumn/autumn/tests/api_versioning_integration.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/api_versioning_integration.rs`, add a test validating that when a sunset route has `#[authorize]`, an authenticated user failing authorization receives `403 Forbidden` (or policy result) instead of `410 Gone`, but an authenticated user passing authorization receives `410 Gone`.
+In `crates/autumn-web/tests/api_versioning_integration.rs`, add a test validating that when a sunset route has `#[authorize]`, an authenticated user failing authorization receives `403 Forbidden` (or policy result) instead of `410 Gone`, but an authenticated user passing authorization receives `410 Gone`.
 
 ```rust
 #[autumn_web::prelude::get("/api/v1/sunset-policy-secured/{id}")]
@@ -52,17 +52,17 @@ impl ::autumn_web::authorization::Policy<MockResource> for MockResourcePolicy {
 Expected: FAIL (unauthorized user gets `410 Gone` instead of `403 Forbidden`).
 
 **Step 3: Write minimal implementation**
-1. Add `pub has_policy: bool` to `ApiDoc` in `autumn/src/openapi.rs`.
-2. Add `pub has_policy: bool` to `RouteVersionMetadata` in `autumn/src/router.rs`.
-3. Re-export `RouteVersionMetadata` and a new public helper `check_sunset` in `autumn/src/lib.rs`'s `__private` module.
-4. Define `check_sunset` in `autumn/src/router.rs` that accepts `&AppState` and `&RouteVersionMetadata` and returns `Option<Response>`.
-5. Modify `api_versioning_middleware` in `autumn/src/router.rs`:
+1. Add `pub has_policy: bool` to `ApiDoc` in `crates/autumn-web/src/openapi.rs`.
+2. Add `pub has_policy: bool` to `RouteVersionMetadata` in `crates/autumn-web/src/router.rs`.
+3. Re-export `RouteVersionMetadata` and a new public helper `check_sunset` in `crates/autumn-web/src/lib.rs`'s `__private` module.
+4. Define `check_sunset` in `crates/autumn-web/src/router.rs` that accepts `&AppState` and `&RouteVersionMetadata` and returns `Option<Response>`.
+5. Modify `api_versioning_middleware` in `crates/autumn-web/src/router.rs`:
    - If `is_sunset && !meta.sunset_opt_out`:
      - Rerun authentication checks if `meta.secured`.
      - If `meta.has_policy` is true, call `next.run(request).await` to run the handler.
      - Else, return `check_sunset(&state, &meta)`.
-6. Modify `autumn-macros/src/route.rs` to set `has_policy: has_authorize_guard(&input_fn)` in `ApiDoc`.
-7. Modify `autumn-macros/src/authorize.rs` to inject `__autumn_route_version: Option<Extension<RouteVersionMetadata>>` extractor parameter, and right after `__check_policy` succeeds, invoke `check_sunset` and return the response if present.
+6. Modify `crates/autumn-macros/src/route.rs` to set `has_policy: has_authorize_guard(&input_fn)` in `ApiDoc`.
+7. Modify `crates/autumn-macros/src/authorize.rs` to inject `__autumn_route_version: Option<Extension<RouteVersionMetadata>>` extractor parameter, and right after `__check_policy` succeeds, invoke `check_sunset` and return the response if present.
 
 **Step 4: Run test to verify it passes**
 Expected: PASS.
@@ -80,15 +80,15 @@ Expected: PASS.
 - Modify: [maintenance.rs](file:///c:/Users/markm/autumn/autumn/tests/security/maintenance.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/security/maintenance.rs`, add a test checking that configured probe paths bypass maintenance mode and return `200 OK` (using `with_bypass_paths`).
+In `crates/autumn-web/tests/security/maintenance.rs`, add a test checking that configured probe paths bypass maintenance mode and return `200 OK` (using `with_bypass_paths`).
 
 **Step 2: Run test to verify it fails**
 Expected: FAIL (probes return `503 Service Unavailable`).
 
 **Step 3: Write minimal implementation**
-1. Add `bypass_paths: Vec<String>` to `MaintenanceLayer` and `MaintenanceService` in `autumn/src/middleware/maintenance.rs`.
+1. Add `bypass_paths: Vec<String>` to `MaintenanceLayer` and `MaintenanceService` in `crates/autumn-web/src/middleware/maintenance.rs`.
 2. Update `gate_request` to check if `path` matches exactly or starts with any of the `bypass_paths` using slash-delimited prefixing.
-3. In `autumn/src/router.rs`, populate `bypass_paths` using the actuator prefix and configured health paths from the configuration, passing them to `MaintenanceLayer` via `.with_bypass_paths(...)`.
+3. In `crates/autumn-web/src/router.rs`, populate `bypass_paths` using the actuator prefix and configured health paths from the configuration, passing them to `MaintenanceLayer` via `.with_bypass_paths(...)`.
 
 **Step 4: Run test to verify it passes**
 Expected: PASS.
@@ -105,13 +105,13 @@ Expected: PASS.
 - Modify: [maintenance.rs](file:///c:/Users/markm/autumn/autumn/tests/security/maintenance.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/security/maintenance.rs`, add a test case verifying that if the flag file exists with active status, starting a new `MaintenanceState` (or the server) synchronously reads it and starts as active.
+In `crates/autumn-web/tests/security/maintenance.rs`, add a test case verifying that if the flag file exists with active status, starting a new `MaintenanceState` (or the server) synchronously reads it and starts as active.
 
 **Step 2: Run test to verify it fails**
 Expected: FAIL (starts as inactive).
 
 **Step 3: Write minimal implementation**
-In `AppBuilder::run` in `autumn/src/app.rs`, synchronously call `MaintenanceState::load_from_file(flag_path)` on startup, and if active, immediately call `maintenance_state.enable(cfg)` before mounting/serving the app.
+In `AppBuilder::run` in `crates/autumn-web/src/app.rs`, synchronously call `MaintenanceState::load_from_file(flag_path)` on startup, and if active, immediately call `maintenance_state.enable(cfg)` before mounting/serving the app.
 
 **Step 4: Run test to verify it passes**
 Expected: PASS.

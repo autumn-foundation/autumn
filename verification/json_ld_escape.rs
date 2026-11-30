@@ -4,7 +4,7 @@ verus! {
 
 // The JSON-LD script escaper.
 //
-// The runtime is `escape_script_json` in `autumn/src/json_ld.rs`. It writes
+// The runtime is `escape_script_json` in `crates/autumn-web/src/json_ld.rs`. It writes
 // serialized JSON into a `<script type="application/ld+json">` element. The
 // HTML parser ends that element at `</script`, and it reads `<!--` there as
 // the start of an escaped text span. Both patterns start with `<`. The

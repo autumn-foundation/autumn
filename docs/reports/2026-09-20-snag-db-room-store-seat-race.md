@@ -28,7 +28,7 @@ requiring a container this sandbox doesn't have):
    `media_room_participants` via a third pool.
 4. Repeat for N trials with a fresh temp-file database each time.
 
-**Root cause** (`autumn-media-plugin/src/rooms_db.rs`, `DbRoomStore::join_room`,
+**Root cause** (`crates/autumn-media-plugin/src/rooms_db.rs`, `DbRoomStore::join_room`,
 ~L258-271): the capacity check is a `SELECT COUNT(*) ... WHERE namespace = ?
 AND room_id = ?` followed by a **separate** `INSERT`, on the same connection
 but as two independent auto-commit statements — no explicit transaction, no
@@ -44,7 +44,7 @@ the *published* guide draws no such distinction:
 
 That claim is true for `InMemoryRoomStore` (`join_room` holds a single
 `RwLock::write()` across the whole check-then-insert —
-`autumn-media-plugin/src/rooms.rs:710-718` — genuinely atomic, confirmed by
+`crates/autumn-media-plugin/src/rooms.rs:710-718` — genuinely atomic, confirmed by
 reading the code) and **false** for `DbRoomStore` under concurrent joins from
 more than one process, which is precisely the deployment shape the `db`
 backend exists for ("the correct backend for a horizontally-scaled or
@@ -58,7 +58,7 @@ racers split across two pools racing for a single remaining seat. One trial
 winner slips through" — it scales with how many joiners land in the shared
 gap. Conditions: `#[tokio::test(flavor = "multi_thread", worker_threads =
 4)]`, 4 vCPUs, SQLite `db` backend with the framework's default WAL +
-`busy_timeout = 5000` pragmas (`autumn/src/db.rs`) — i.e., the shipped
+`busy_timeout = 5000` pragmas (`crates/autumn-web/src/db.rs`) — i.e., the shipped
 production pragma set, not a stripped-down repro fixture. Lower concurrency
 (6 or 8 racers, no barrier) did **not** reproduce it in 20+ trials — the
 window is real but narrow, which is why 2026-09-13's original single-instance
@@ -134,7 +134,7 @@ linked:
 ## 🔬 Reproduce
 
 Requires a temporary local change (NOT committed — it trips the workspace's
-own `sqlite` feature-unification hazard documented in `autumn/src/db.rs`;
+own `sqlite` feature-unification hazard documented in `crates/autumn-web/src/db.rs`;
 `autumn-media-plugin` is deliberately never supposed to enable `sqlite`
 itself, so this is scratch-only, reverted after use):
 
@@ -153,15 +153,15 @@ cd /home/user/autumn
 #    docs/reports/2026-09-16-onramp-test-sim-compile-gate-negative-result.md
 #    for the same failure mode caught there).
 cargo_bak="$(mktemp)"
-cp -p autumn-media-plugin/Cargo.toml "$cargo_bak"
-probe_path=autumn-media-plugin/tests/snag_seat_race_probe.rs
+cp -p crates/autumn-media-plugin/Cargo.toml "$cargo_bak"
+probe_path=crates/autumn-media-plugin/tests/snag_seat_race_probe.rs
 probe_bak=""
 [ -e "$probe_path" ] && { probe_bak="$(mktemp)"; cp -p "$probe_path" "$probe_bak"; }
 
-# 1. Temporarily add to autumn-media-plugin/Cargo.toml [dev-dependencies]:
+# 1. Temporarily add to crates/autumn-media-plugin/Cargo.toml [dev-dependencies]:
 #      autumn-web = { path = "../autumn", features = ["sqlite"] }
 
-# 2. Add autumn-media-plugin/tests/snag_seat_race_probe.rs:
+# 2. Add crates/autumn-media-plugin/tests/snag_seat_race_probe.rs:
 cat > "$probe_path" <<'RUST'
 use std::sync::Arc;
 use autumn_media_plugin::rooms::RoomStore;
@@ -253,7 +253,7 @@ cargo test -p autumn-media-plugin --test snag_seat_race_probe -- --nocapture
 # 4. Revert both scratch changes — do not commit them. Restore from the
 #    mktemp backups made in step 0 (not `git checkout -- <file>`, which
 #    would clobber any unrelated uncommitted edits already in the file):
-mv "$cargo_bak" autumn-media-plugin/Cargo.toml
+mv "$cargo_bak" crates/autumn-media-plugin/Cargo.toml
 rm "$probe_path"
 [ -n "$probe_bak" ] && mv "$probe_bak" "$probe_path"
 ```
@@ -263,14 +263,14 @@ rm "$probe_path"
 The repo's own architecture explicitly forbids enabling `sqlite` from any
 workspace crate or dev-dependency other than an end application (see the
 "FEATURE-UNIFICATION HAZARD" comment on `RuntimeConnection` in
-`autumn/src/db.rs`, and the CI "sqlite-unification gate" that watches for
-exactly this). A permanent test living inside `autumn-media-plugin/tests/`
+`crates/autumn-web/src/db.rs`, and the CI "sqlite-unification gate" that watches for
+exactly this). A permanent test living inside `crates/autumn-media-plugin/tests/`
 would need to either flip that feature for the whole crate (the hazard the
 gate exists to prevent) or move to a genuinely separate, non-workspace-member
 crate — more surface than a QA probe should introduce on its own judgment.
 Whoever picks up the fix should decide the test's permanent home alongside
 it (most likely: extend the existing Postgres testcontainer suite in
-`autumn-media-plugin/tests/room_store_db.rs` with an equivalent
+`crates/autumn-media-plugin/tests/room_store_db.rs` with an equivalent
 barrier-synced race case, since that file already isolates the feature
 correctly and Postgres doesn't carry the SQLite unification hazard).
 

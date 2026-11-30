@@ -13,8 +13,8 @@
 ### Task 1: Runtime Task Types And Argument Parsing
 
 **Files:**
-- Modify: `autumn/src/task.rs`
-- Test: `autumn/src/task.rs`
+- Modify: `crates/autumn-web/src/task.rs`
+- Test: `crates/autumn-web/src/task.rs`
 
 **Steps:**
 1. Write tests for converting `["--user-id", "42", "--dry-run"]` into a query string.
@@ -25,12 +25,12 @@
 ### Task 2: Task Macro And Collection Macro
 
 **Files:**
-- Create: `autumn-macros/src/one_off_task.rs`
-- Create: `autumn-macros/src/one_off_tasks_macro.rs`
-- Modify: `autumn-macros/src/lib.rs`
-- Modify: `autumn/src/lib.rs`
-- Modify: `autumn/src/prelude.rs`
-- Test: `autumn/tests/compile-pass/task_basic.rs`
+- Create: `crates/autumn-macros/src/one_off_task.rs`
+- Create: `crates/autumn-macros/src/one_off_tasks_macro.rs`
+- Modify: `crates/autumn-macros/src/lib.rs`
+- Modify: `crates/autumn-web/src/lib.rs`
+- Modify: `crates/autumn-web/src/prelude.rs`
+- Test: `crates/autumn-web/tests/compile-pass/task_basic.rs`
 
 **Steps:**
 1. Write a compile-pass test proving `#[task]` captures name, description, extractors, and `TaskArgs<T>`.
@@ -41,8 +41,8 @@
 ### Task 3: AppBuilder Task Mode
 
 **Files:**
-- Modify: `autumn/src/app.rs`
-- Test: `autumn/src/app.rs`
+- Modify: `crates/autumn-web/src/app.rs`
+- Test: `crates/autumn-web/src/app.rs`
 
 **Steps:**
 1. Write tests for task-list JSON and missing-task errors.
@@ -54,13 +54,13 @@
 ### Task 4: CLI Task Command And Generator
 
 **Files:**
-- Create: `autumn-cli/src/task.rs`
-- Create: `autumn-cli/src/generate/task.rs`
-- Modify: `autumn-cli/src/main.rs`
-- Modify: `autumn-cli/src/generate/mod.rs`
-- Test: `autumn-cli/src/main.rs`
-- Test: `autumn-cli/src/task.rs`
-- Test: `autumn-cli/tests/generate.rs`
+- Create: `crates/autumn-cli/src/task.rs`
+- Create: `crates/autumn-cli/src/generate/task.rs`
+- Modify: `crates/autumn-cli/src/main.rs`
+- Modify: `crates/autumn-cli/src/generate/mod.rs`
+- Test: `crates/autumn-cli/src/main.rs`
+- Test: `crates/autumn-cli/src/task.rs`
+- Test: `crates/autumn-cli/tests/generate.rs`
 
 **Steps:**
 1. Write failing parser tests for `autumn task cleanup --user-id 42`, `--list`, `--profile`, `--package`, and `--bin`.

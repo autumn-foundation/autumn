@@ -1,7 +1,7 @@
 # Webhook delivery logs: an index for the retention purge
 
 Harness: `gen_sql.py` writes the SQL that
-`autumn/src/webhook_outbound/sql_store.rs` ships (through
+`crates/autumn-web/src/webhook_outbound/sql_store.rs` ships (through
 `../webhook-reactivate/extract_sql.py`: the schema and the two pgbench
 delivery scripts; plus the `purge_deliveries_before` DELETE). It fails if a
 statement it copies is no longer in the source. `fixture.sql`, `run.sh [LOGS]`,
@@ -15,7 +15,7 @@ Reproduce: Postgres 16 with `pg_stat_statements` preloaded,
 `run.sh 100000`, `run.sh 1000000`, `run.sh 3000000`, `explain.sh`,
 `equivalence.sh`, and `migration.sh` on the database the last `run.sh` left.
 For the baseline, run with
-`SQL_STORE_RS=<(git show <baseline commit>:autumn/src/webhook_outbound/sql_store.rs)`.
+`SQL_STORE_RS=<(git show <baseline commit>:crates/autumn-web/src/webhook_outbound/sql_store.rs)`.
 
 ## Workload
 
@@ -167,7 +167,7 @@ checks below confirm that:
 * `run.sh` end state: the row count and the md5 of every row's md5 in id
   order are identical before and after at all three sizes
   (`equivalence.txt`).
-* `autumn/tests/integration/outbox_pg.rs`
+* `crates/autumn-web/tests/integration/outbox_pg.rs`
   `pg_sql_webhook_store_ensure_schema_adds_delivered_index_to_existing_tables`:
   `ensure_schema` builds the index for existing tables, and the purge's plan
   can use it.
