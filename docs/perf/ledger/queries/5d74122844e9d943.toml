@@ -9,6 +9,7 @@ tables = [
   "c",
   "k",
   "r",
+  "sqc_duals",
   "t",
 ]
 indexes = []

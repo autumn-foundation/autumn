@@ -162,8 +162,9 @@ def findings(plan: dict | None) -> tuple[list[str], list[str], list[str]]:
     return sorted(tables), sorted(indexes), sorted(set(out))
 
 
-SQLITE_SCAN = re.compile(r"^\s*SCAN (\S+)(.*)$")
-SQLITE_SEARCH = re.compile(r"^\s*SEARCH (\S+) USING (.*)$")
+# `EXISTS` marks a lookup that stops at the first match.
+SQLITE_SCAN = re.compile(r"^\s*SCAN (\S+)(?: EXISTS)?(.*)$")
+SQLITE_SEARCH = re.compile(r"^\s*SEARCH (\S+)(?: EXISTS)? USING (.*)$")
 SQLITE_INDEX = re.compile(r"(AUTOMATIC )?(?:PARTIAL )?(?:COVERING )?INDEX(?: (\S+))?")
 SQLITE_CATALOG = {"sqlite_schema", "sqlite_master", "sqlite_temp_schema", "sqlite_temp_master"}
 SQLITE_TEMP_BTREE = re.compile(r"USE TEMP B-TREE FOR (.+?)\s*$")
@@ -313,6 +314,8 @@ def self_test() -> None:
         ),
         (["SEARCH t USING INDEX t_a (a=?)", "LIST SUBQUERY 1", "  SCAN u"], ["t", "u"], ["t_a"], ["full-scan: u (EXPLAIN QUERY PLAN reads every row)"]),
         (["SCAN CONSTANT ROW"], [], [], []),
+        (["SEARCH d EXISTS USING INTEGER PRIMARY KEY (rowid=?)"], ["d"], [], []),
+        (["SEARCH d EXISTS USING INDEX d_a (a=?)"], ["d"], ["d_a"], []),
         (["SCAN 2-ROW VALUES CLAUSE"], [], [], []),
         (["SCAN temp.sqlite_schema"], ["temp.sqlite_schema"], [], []),
         (["SCAN docs VIRTUAL TABLE INDEX 0:M1"], ["docs"], [], []),

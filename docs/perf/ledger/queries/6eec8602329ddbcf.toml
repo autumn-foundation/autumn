@@ -8,6 +8,7 @@ tables = [
   "__autumn_cmt_page",
   "c",
   "r",
+  "sqc_duals",
   "t",
 ]
 indexes = []

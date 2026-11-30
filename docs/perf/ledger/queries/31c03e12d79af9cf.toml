@@ -6,6 +6,7 @@ backend = "sqlite"
 statement = "SELECT c.\"id\" AS id, c.\"parent_id\" AS parent_id, c.\"author_id\" AS author_id, c.\"body\" AS body, c.\"created_at\" AS created_at, CAST(NULL AS TEXT) AS author_name FROM \"sqc_comments\" AS c WHERE c.\"commentable_type\" = ? AND c.\"commentable_id\" = ? AND c.\"deleted_at\" IS NULL AND EXISTS (SELECT ? FROM \"sqc_duals\" WHERE \"sqc_duals\".\"id\" = ?) ORDER BY c.\"created_at\" ASC, c.\"id\" ASC"
 tables = [
   "c",
+  "sqc_duals",
 ]
 indexes = []
 findings = [
