@@ -590,6 +590,55 @@ mod tests {
         assert!(parse_max_age_str("").is_err());
     }
 
+    /// Characterization for the Echo clone class `step_up::max_age_grammar`:
+    /// the same table runs against `autumn-macros`' compile-time copy
+    /// (`parse_max_age_str_at_compile_time`). Change a row here, change it
+    /// there.
+    #[test]
+    fn parse_max_age_grammar_table() {
+        let ok: &[(&str, u64)] = &[
+            ("1m", 60),
+            ("5m", 300),
+            ("0m", 0),
+            ("1h", 3_600),
+            ("2h", 7_200),
+            ("30s", 30),
+            ("300", 300),
+            ("0", 0),
+            ("+5m", 300),
+            ("18446744073709551615", u64::MAX),
+            ("18446744073709551615s", u64::MAX),
+            ("307445734561825860m", 18_446_744_073_709_551_600),
+            ("5124095576030431h", 18_446_744_073_709_551_600),
+        ];
+        for &(input, secs) in ok {
+            assert_eq!(parse_max_age_str(input), Ok(secs), "input {input:?}");
+        }
+        let err: &[(&str, &str)] = &[
+            ("", "invalid max_age: '' (expected seconds or e.g. \"5m\")"),
+            (
+                "5x",
+                "invalid max_age: '5x' (expected seconds or e.g. \"5m\")",
+            ),
+            ("5ms", "invalid max_age: '5ms' (expected e.g. \"30s\")"),
+            ("1h30m", "invalid max_age: '1h30m' (expected e.g. \"5m\")"),
+            ("-5m", "invalid max_age: '-5m' (expected e.g. \"5m\")"),
+            (" 5m", "invalid max_age: ' 5m' (expected e.g. \"5m\")"),
+            (
+                "5d",
+                "invalid max_age: '5d' (expected seconds or e.g. \"5m\")",
+            ),
+            ("h", "invalid max_age: 'h' (expected e.g. \"1h\")"),
+        ];
+        for &(input, message) in err {
+            assert_eq!(
+                parse_max_age_str(input),
+                Err(message.to_owned()),
+                "input {input:?}"
+            );
+        }
+    }
+
     // ── encode_return_to ──────────────────────────────────────────────────────
 
     #[test]
