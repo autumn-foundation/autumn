@@ -5,7 +5,7 @@ then a success on attempt 2.
 
 `log_with_outcome` reads the stored log before it writes. The scripts read it
 for the outcomes the source reads it for: every outcome, or (when the source
-gates the read on `Outcome::Failure`) failures only.
+gates the read on `reads_stored_log`, a failure) failures only.
 
 Run: python3 docs/perf/webhook-log-read/extract_sql.py <out-dir>
 Set SQL_STORE_RS to another copy of sql_store.rs to script that one.
@@ -37,7 +37,7 @@ LOG_COLUMNS = rust_str("LOG_COLUMNS")
 SUB_COLUMNS = rust_str("SUBSCRIPTION_COLUMNS")
 
 # Does log_with_outcome read the stored log only for a failure?
-READ_ON_FAILURE_ONLY = re.search(r"outcome\(log\)\s*==\s*Outcome::Failure", SRC) is not None
+READ_ON_FAILURE_ONLY = re.search(r"if reads_stored_log\(log\)", SRC) is not None
 
 ACTIVE_SUBS = (f"SELECT {SUB_COLUMNS} FROM autumn_webhook_subscriptions "
                "WHERE status = 'active' ORDER BY id")
