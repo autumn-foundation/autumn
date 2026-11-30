@@ -223,6 +223,47 @@ quarantine, per the rule above.
 
 ## Closed entries
 
+### `shard_local_jobs::shard_local_job_tests::enqueue_in_tx_commits_and_rolls_back_with_the_shard_write`: `connection closed` (closed: product bug in `TestDb`, fixed)
+
+- **Observed**: 3 times in the `ci.yml` runs created 2026-11-16 to
+  2026-11-30, all in `Coverage (db-ignored)`: runs 43933060585,
+  45410964305 and 46350525013, each on a different commit. Run 45410964305
+  is a same-commit flip: attempt 1 failed, attempt 2 passed. Nothing was
+  skipped.
+- **Owner**: Semaphore (CI-health routine).
+- **Failure signature**: `create database: DatabaseError(UnableToSendCommand,
+  "connection closed")` at `shard_local_jobs.rs:65`, the `CREATE DATABASE`
+  right after a `DROP DATABASE IF EXISTS` that succeeded on the same pooled
+  connection of `TestDb::shared()`.
+- **Mechanism (confirmed)**: shared state across test runtimes, in the
+  product. `TestDb` is public test-support API. `diesel-async` 0.10
+  `AsyncPgConnection` spawns the task that drives its socket on the runtime
+  that opens it (`drive_connection`, `tokio::spawn`). Each
+  `#[tokio::test]` has its own runtime, and `TestDb::shared()` gives one
+  pool to all tests in the binary. A connection opened by test A, returned
+  to the pool, and checked out by test B stops working when test A
+  returns, even mid-way through B. The Docker sweep runs a binary's tests
+  in parallel, so whether B hits it depends on when A finishes. Verdict:
+  product bug in `autumn_web::test::TestDb`; the test was right to fail, and
+  an app's own suite on `TestDb::shared()` would flake the same way.
+- **Fix**: `TestDb::new()` builds its pool with a `custom_setup` that opens
+  each connection on one process-lifetime runtime (`pool_runtime`), so the
+  socket task lives as long as the pool holds the connection.
+- **Measurement**: harness `autumn/tests/integration/testdb_cross_runtime.rs`
+  (test A on its own thread and current-thread runtime opens and returns a
+  connection, test B checks it out and queries before and after A returns).
+  Run against the pool setup before the fix, standalone against a local
+  Postgres: 0/50 passed. With the fix: 50/50 passed. The regression test
+  itself, through `TestDb::new()` and testcontainers: 50/50 passed with the
+  fix; with `autumn/src/test.rs` reverted it fails with
+  `Ok(Err(DatabaseError(UnableToSendCommand, "connection closed")))`, the CI
+  signature.
+- **Status**: closed 2026-11-30 by the 🚦 Semaphore PR that adds the
+  `pool_runtime` fix. Watch `Coverage (db-ignored)` for the signature over
+  the next two weeks.
+- **Linked issue/PR**: this ledger's PR.
+- **Skip mechanism**: none; the test still runs.
+
 ### `postgresql_embedded` build script: `version not found for '*'` (closed: version pinned)
 
 - **Observed**: 2026-10-22, trunk-dev run 39808879528 (head `84cd1e7f`), job
