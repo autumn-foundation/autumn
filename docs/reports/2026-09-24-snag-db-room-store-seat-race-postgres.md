@@ -23,7 +23,7 @@ ceiling")
 This is **the same bug already filed as
 [issue #2864](https://github.com/autumn-foundation/autumn/issues/2864)** —
 same root cause (`DbRoomStore::join_room`'s check-then-insert with no
-transaction or row lock, `autumn-media-plugin/src/rooms_db.rs` ~L258-271),
+transaction or row lock, `crates/autumn-media-plugin/src/rooms_db.rs` ~L258-271),
 same oracle. #2864 characterized it on SQLite at ~4/100 trials, under an
 aggressively synchronized 16-way barrier race, and left Postgres — the
 backend the "multi-process deployment" guidance is actually about —
@@ -388,7 +388,7 @@ from #2864's own dedup note.
 ## 🔬 Reproduce
 
 Eight scratch test files, each its own `[[test]]`-shaped file under
-`autumn-media-plugin/tests/`, were added across this session's several
+`crates/autumn-media-plugin/tests/`, were added across this session's several
 rounds of correction — two for condition A1 (an intermediate fresh-pool-
 only version, then the final fresh-pool-and-fresh-schema version), one for
 A2, two for B0 (warm and fresh-pool), and three for B1 (warm-but-not-
@@ -408,7 +408,7 @@ individually-named invocations of exactly two targets:
 `cargo test -p autumn-media-plugin --test room_reaper_batch_profile --
 --ignored` and `cargo test -p autumn-media-plugin --test room_store_db --
 --ignored`. A **new**, differently-named test file added under
-`autumn-media-plugin/tests/` — as this session's scratch files were — would
+`crates/autumn-media-plugin/tests/` — as this session's scratch files were — would
 not run in CI at all unless also added to that explicit list; it would be
 silently absent, not red.
 
@@ -436,65 +436,65 @@ cd /home/user/autumn
 # Condition A1, fresh pools only (an intermediate step, NOT the final fair
 # comparison — kept for its own sake since it's what exposed the
 # pool-warmth confound in the first place) — add
-# autumn-media-plugin/tests/snag_pg_seat_race_freshpool.rs (listing below):
+# crates/autumn-media-plugin/tests/snag_pg_seat_race_freshpool.rs (listing below):
 cargo test -p autumn-media-plugin --test snag_pg_seat_race_freshpool -- --ignored --nocapture
 # This session: 17/60 — see condition A1's writeup above for why this
 # number is superseded by the fresh-schema rerun below.
-rm autumn-media-plugin/tests/snag_pg_seat_race_freshpool.rs
+rm crates/autumn-media-plugin/tests/snag_pg_seat_race_freshpool.rs
 
 # Condition A1, fresh pools AND fresh (dropped+recreated) schema per trial
 # — the actual fair comparison to #2864's SQLite baseline — add
-# autumn-media-plugin/tests/snag_pg_seat_race_freshpool_freshschema.rs
+# crates/autumn-media-plugin/tests/snag_pg_seat_race_freshpool_freshschema.rs
 # (listing below):
 cargo test -p autumn-media-plugin --test snag_pg_seat_race_freshpool_freshschema -- --ignored --nocapture
 # Run it twice — this session: 2/60 then 8/60, i.e. low and noisy, roughly
 # comparable to SQLite's ~4/100, not clearly higher.
-rm autumn-media-plugin/tests/snag_pg_seat_race_freshpool_freshschema.rs
+rm crates/autumn-media-plugin/tests/snag_pg_seat_race_freshpool_freshschema.rs
 
 # Condition A2 — warm pools AND persistent tables reused across trials
 # (production-representative, NOT a fair SQLite comparison) — add
-# autumn-media-plugin/tests/snag_pg_seat_race_probe.rs (listing below):
+# crates/autumn-media-plugin/tests/snag_pg_seat_race_probe.rs (listing below):
 cargo test -p autumn-media-plugin --test snag_pg_seat_race_probe -- --ignored --nocapture
 # Expect trial 0 to be an outlier (incomplete pool warm-up — see condition
 # A2's writeup above) and every trial after it to overshoot (this session:
 # 60/60 including trial 0, 59/59 excluding it, mode successes=16 at 27/59).
-rm autumn-media-plugin/tests/snag_pg_seat_race_probe.rs
+rm crates/autumn-media-plugin/tests/snag_pg_seat_race_probe.rs
 
 # Condition B0 (empty-room initial-fill burst, warm pool) — add
-# autumn-media-plugin/tests/snag_pg_seat_race_lowconc.rs (listing below):
+# crates/autumn-media-plugin/tests/snag_pg_seat_race_lowconc.rs (listing below):
 cargo test -p autumn-media-plugin --test snag_pg_seat_race_lowconc -- --ignored --nocapture
 # Expect the large majority of 40 trials to overshoot the 3-seat cap, almost
 # always to exactly 4/4 (this session: 37/40 overshot, all 37 at successes=4).
-rm autumn-media-plugin/tests/snag_pg_seat_race_lowconc.rs
+rm crates/autumn-media-plugin/tests/snag_pg_seat_race_lowconc.rs
 
 # Condition B0 (fresh pool/trial, confirms B0 is largely robust to the
 # A1-vs-A2 confound) — add
-# autumn-media-plugin/tests/snag_pg_seat_race_lowconc_freshpool.rs (listing
+# crates/autumn-media-plugin/tests/snag_pg_seat_race_lowconc_freshpool.rs (listing
 # below):
 cargo test -p autumn-media-plugin --test snag_pg_seat_race_lowconc_freshpool -- --ignored --nocapture
 # Expect a similarly large majority to overshoot (this session: 34/40,
 # histogram {3: 6, 4: 34} — a small drop from B0's warm-pool 37/40, not the
 # ~4x collapse condition A showed).
-rm autumn-media-plugin/tests/snag_pg_seat_race_lowconc_freshpool.rs
+rm crates/autumn-media-plugin/tests/snag_pg_seat_race_lowconc_freshpool.rs
 
 # Condition B1, warm pool but NOT explicitly prewarmed (shows the same
 # trial-0 artifact as condition A2 — kept to demonstrate it) — add
-# autumn-media-plugin/tests/snag_pg_lastseat_lowconc.rs (listing below):
+# crates/autumn-media-plugin/tests/snag_pg_lastseat_lowconc.rs (listing below):
 cargo test -p autumn-media-plugin --test snag_pg_lastseat_lowconc -- --ignored --nocapture
 # This session: 39/40, with trial 0 as the sole non-overshoot — see
 # condition B1's writeup above.
-rm autumn-media-plugin/tests/snag_pg_lastseat_lowconc.rs
+rm crates/autumn-media-plugin/tests/snag_pg_lastseat_lowconc.rs
 
 # Condition B1, explicitly prewarmed (acquire-and-release RACERS
 # connections before the trial loop) — the corrected number — add
-# autumn-media-plugin/tests/snag_pg_lastseat_prewarmed.rs (listing below):
+# crates/autumn-media-plugin/tests/snag_pg_lastseat_prewarmed.rs (listing below):
 cargo test -p autumn-media-plugin --test snag_pg_lastseat_prewarmed -- --ignored --nocapture
 # Expect all 40 trials to overshoot (this session: 40/40, histogram
 # {2: 2, 3: 2, 4: 36}).
-rm autumn-media-plugin/tests/snag_pg_lastseat_prewarmed.rs
+rm crates/autumn-media-plugin/tests/snag_pg_lastseat_prewarmed.rs
 
 # Condition B1 (fresh pool/trial) — add
-# autumn-media-plugin/tests/snag_pg_lastseat_freshpool.rs (listing below).
+# crates/autumn-media-plugin/tests/snag_pg_lastseat_freshpool.rs (listing below).
 # CAUTION: this one reproducibly shows 0/40 overshoot, but read the
 # condition B1 writeup above before trusting that at face value — it's a
 # connection-establishment artifact from the two sequential preseed joins,
@@ -502,7 +502,7 @@ rm autumn-media-plugin/tests/snag_pg_lastseat_prewarmed.rs
 cargo test -p autumn-media-plugin --test snag_pg_lastseat_freshpool -- --ignored --nocapture
 # Expect 0/40 overshoot, reproducible across repeated runs (confirmed twice
 # this session) — see the explanation above, not a clean negative result.
-rm autumn-media-plugin/tests/snag_pg_lastseat_freshpool.rs
+rm crates/autumn-media-plugin/tests/snag_pg_lastseat_freshpool.rs
 ```
 
 <details>

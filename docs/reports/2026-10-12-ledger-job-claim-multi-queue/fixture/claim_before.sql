@@ -1,5 +1,5 @@
 -- Multi-queue claim (before). psql vars: worker, queues, deferred.
--- Mirrors pg_claim_sql() in autumn/src/job.rs.
+-- Mirrors pg_claim_sql() in crates/autumn-web/src/job.rs.
 UPDATE autumn_jobs
 SET status = 'running', started_at = NOW(), claimed_by = :'worker', claimed_at = NOW(),
     pending_unique_key = CASE WHEN unique_window = 'pending' THEN unique_key ELSE NULL END,

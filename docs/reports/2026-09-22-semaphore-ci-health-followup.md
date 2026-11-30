@@ -37,8 +37,8 @@ margin on both ends — 60 `pull_request`-triggered `ci.yml` runs: 42 cancelled
 |---|---|---|---|
 | 35671338439 | `dependabot/cargo/validator-0.21.0` | `Supply chain (cargo-deny)`, `Test (Docker)` | cargo-deny: already-documented `fuzz/Cargo.lock` `--locked` staleness. Docker: **own subject matter** — the `validator` 0.21 bump breaks `PostForm: IntoChangeset`'s `Validate` bound in `examples/reddit-clone/src/routes/posts.rs:539`, a genuine compile break from this PR's own dependency bump, unmerged. |
 | 35640531737 | `dependabot/cargo/infer-0.22.0` | `Supply chain (cargo-deny)` | same already-documented `fuzz/Cargo.lock` staleness. |
-| 35640495229 | `dependabot/cargo/jsonwebtoken-11.1.0` | `Lint`, `MSRV (1.88.0)`, `Supply chain (cargo-deny)` | Lint/MSRV: **own subject matter** — jsonwebtoken 11.1's `AlgorithmParameters` enum gained a variant, breaking an existing non-exhaustive `match` in `autumn/src/auth.rs:1447`. cargo-deny: same staleness pattern. |
-| 35646111998 / 35630780507 | `claude/bold-heisenberg-t5yxtw` (two runs) | `Lint`, `SQLite runtime` | **branch-owned WIP** — a `cargo fmt` failure on one run, a genuine `autumn-web` lib compile error near `autumn/src/auth.rs:804` on the other; both this branch's own in-progress diff. |
+| 35640495229 | `dependabot/cargo/jsonwebtoken-11.1.0` | `Lint`, `MSRV (1.88.0)`, `Supply chain (cargo-deny)` | Lint/MSRV: **own subject matter** — jsonwebtoken 11.1's `AlgorithmParameters` enum gained a variant, breaking an existing non-exhaustive `match` in `crates/autumn-web/src/auth.rs:1447`. cargo-deny: same staleness pattern. |
+| 35646111998 / 35630780507 | `claude/bold-heisenberg-t5yxtw` (two runs) | `Lint`, `SQLite runtime` | **branch-owned WIP** — a `cargo fmt` failure on one run, a genuine `autumn-web` lib compile error near `crates/autumn-web/src/auth.rs:804` on the other; both this branch's own in-progress diff. |
 | 35626501894 | `claude/intelligent-wright-vvhnue` | `Windows Tier 1 journey` | n=1, `get_job_logs` 404'd (likely log-retention/eviction) — not independently diagnosable this pass, logged as a gap rather than silently assumed branch-owned. |
 
 None of the 6 match `live_upgrade`, `cache_stampede`, `sim_fault_plan`,
@@ -57,7 +57,7 @@ spawned with an explicit `--manifest-path`, not a second env-var read — so
 this crate's own cache was never the mechanism.
 
 The real defect is in this repo's own test helper.
-`with_fixture_manifest` (`autumn-macros-support/src/crate_path.rs`) calls
+`with_fixture_manifest` (`crates/autumn-macros-support/src/crate_path.rs`) calls
 `tempfile_dir()` and writes the fixture `Cargo.toml` **before** entering
 `temp_env::with_var`'s serializing lock. `tempfile_dir()`'s uniqueness came
 entirely from `format!("...{}-{:?}", process::id(), SystemTime::now()...as_nanos())`

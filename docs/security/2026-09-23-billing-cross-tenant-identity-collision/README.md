@@ -10,12 +10,12 @@ by `SessionUser` (`routes.rs`: `checkout`, `portal`, `subscription`) and
 `POST {prefix}/checkout`, and any app handler guarded by `Entitled<R>`
 **Affected:** `autumn-billing` every release through 0.7.0, for any app that
 combines `BillingPlugin` with Autumn's tenancy feature
-**Status:** fixed — `autumn-billing/src/gate.rs`, `hooks.rs`, `model.rs`,
+**Status:** fixed — `crates/autumn-billing/src/gate.rs`, `hooks.rs`, `model.rs`,
 `store/mod.rs`, `store/memory.rs`, `store/db.rs`
 
 ## 🎯 Surface
 
-`autumn-billing`'s quick start (`autumn-billing/src/lib.rs`,
+`autumn-billing`'s quick start (`crates/autumn-billing/src/lib.rs`,
 `docs/guide/billing.md`) has an app mount `BillingPlugin` and gate a route
 with `Entitled<R>`, or call the plugin's own `checkout`/`portal`/
 `subscription` routes, all authenticated the ordinary way: a session cookie
@@ -27,7 +27,7 @@ other qualification.
 
 `BillingPlugin::resolve_store` always resolves `autumn_web::db::DbState::pool(state)`
 — the app's one primary/control connection pool — never a per-shard one
-(`autumn-billing/src/lib.rs:281`), so the `billing_customers` mirror lives in
+(`crates/autumn-billing/src/lib.rs:281`), so the `billing_customers` mirror lives in
 one physical table regardless of how many tenants or shards the app has.
 
 ## 🕵️ Threat model
@@ -62,7 +62,7 @@ tenant, so tenant A's "7" and tenant B's "7" collide into a single
 
 ## 🧪 Reproduction
 
-Two new tests in `autumn-billing/tests/cases/routes.rs`, run through the real
+Two new tests in `crates/autumn-billing/tests/cases/routes.rs`, run through the real
 HTTP entry points (`TestClient`, never a hand-built store row for the ACT
 phase):
 
@@ -88,14 +88,14 @@ cargo test -p autumn-billing --test integration -- \
 prior RED commit on this branch):
 
 ```
-thread 'cases::routes::subscription_does_not_leak_across_tenants_sharing_a_shard_local_user_id' panicked at autumn-billing/tests/cases/routes.rs:791:9:
+thread 'cases::routes::subscription_does_not_leak_across_tenants_sharing_a_shard_local_user_id' panicked at crates/autumn-billing/tests/cases/routes.rs:791:9:
 assertion `left == right` failed: tenant widgets' own unrelated user must not inherit tenant acme's paid subscription just because their shard-local user ids happen to collide as "7": {"entitled":true,...}
   left: Bool(true)
  right: false
 ```
 
 ```
-thread 'cases::routes::portal_does_not_hand_a_hosted_session_to_another_tenants_customer' panicked at autumn-billing/tests/cases/routes.rs:820:9:
+thread 'cases::routes::portal_does_not_hand_a_hosted_session_to_another_tenants_customer' panicked at crates/autumn-billing/tests/cases/routes.rs:820:9:
 assertion `left != right` failed: tenant widgets must not be handed a hosted portal session for tenant acme's Stripe customer just because their shard-local user ids collide as "7" (got a redirect to Some("https://portal.fake/cus_seeded_7"))
   left: 303
  right: 303
@@ -109,10 +109,10 @@ Stripe billing portal.
 
 ## 🔎 Root cause
 
-`autumn-billing/src/gate.rs`'s `user_id_in` (feeding `session_user_id`,
+`crates/autumn-billing/src/gate.rs`'s `user_id_in` (feeding `session_user_id`,
 consumed by `SessionUser` and `Entitled<R>`) read the session's stored
 identity and returned it verbatim, with no tenant component — unlike
-`autumn/src/idempotency.rs`'s storage key, `autumn/src/security/rate_limit.rs`'s
+`crates/autumn-web/src/idempotency.rs`'s storage key, `crates/autumn-web/src/security/rate_limit.rs`'s
 bucket key, and `autumn-macros::cached`'s cache key, which all already fold
 the ambient `CURRENT_TENANT` task-local into their storage identity for
 exactly this reason. `autumn-billing` had no equivalent, and nothing in its
@@ -202,13 +202,13 @@ separator-based fix (commit `0d450a7`), reviewed and fixed here:
 
 1. **P1 — the separator itself was not injective.** `autumn_web::tenancy`'s
    `session` and `jwt` sources place no character-set restriction on the
-   resolved tenant string (`autumn/src/tenancy.rs`: both reject only an
+   resolved tenant string (`crates/autumn-web/src/tenancy.rs`: both reject only an
    empty string after `trim()`), so a bare `{tenant}{SEP}{user_id}` join was
    not unambiguous: tenant `"a"` with user id `"b{SEP}c"` and tenant
    `"a{SEP}b"` with user id `"c"` folded to the identical string — the exact
    cross-tenant collision this whole fix exists to close, reopened by the
    fix's own separator. Fixed by length-prefixing the tenant instead
-   (`{MARKER}{tenant.len()}:{tenant}{user_id}`, `autumn-billing/src/gate.rs`'s
+   (`{MARKER}{tenant.len()}:{tenant}{user_id}`, `crates/autumn-billing/src/gate.rs`'s
    `encode_tenant_scope`/`strip_tenant_scope`), the same reasoning
    `idempotency.rs`'s length-prefixed key components already use, kept
    unhashed so the id stays recoverable. Verified with a new unit test,
@@ -425,13 +425,13 @@ tenants") across the codebase:
 
 | Site | Result |
 | --- | --- |
-| `autumn/src/idempotency.rs` | Already folds `CURRENT_TENANT` (2026-09-02 finding) |
-| `autumn/src/security/rate_limit.rs` | Already folds `CURRENT_TENANT` (2026-09-09 finding) |
+| `crates/autumn-web/src/idempotency.rs` | Already folds `CURRENT_TENANT` (2026-09-02 finding) |
+| `crates/autumn-web/src/security/rate_limit.rs` | Already folds `CURRENT_TENANT` (2026-09-09 finding) |
 | `autumn-macros::cached` (`#[cached]`) | Already folds `CURRENT_TENANT` (2026-09-05 finding) |
-| `autumn/src/cache/fragment.rs` (`cache_fragment*`) | Already folds `CURRENT_TENANT` (2026-09-21 finding) |
+| `crates/autumn-web/src/cache/fragment.rs` (`cache_fragment*`) | Already folds `CURRENT_TENANT` (2026-09-21 finding) |
 | `autumn_web::auth::impersonation::begin_impersonation` | Explicitly documented "same-tenant only", with a real `ImpersonationPolicy` hook for multi-tenant apps — not a silent gap, no fix needed |
 | `autumn-admin-plugin` (`feature_flags.rs`, `experiments.rs`) | Manage flag/experiment **definitions** only, no per-user assignment state keyed by a session identity — not applicable |
-| `autumn/src/experiments.rs` (`experiment_bucket`, A/B assignment) | Keyed by `actor_id` with no tenant component, so two tenants' colliding ids land in the same experiment bucket — but this is analytics bucketing, not an authorization or data-access decision, so it does not clear the severity floor. Flagged here for a human to file as a follow-up hardening issue if desired; not fixed in this PR |
+| `crates/autumn-web/src/experiments.rs` (`experiment_bucket`, A/B assignment) | Keyed by `actor_id` with no tenant component, so two tenants' colliding ids land in the same experiment bucket — but this is analytics bucketing, not an authorization or data-access decision, so it does not clear the severity floor. Flagged here for a human to file as a follow-up hardening issue if desired; not fixed in this PR |
 | `autumn-storage-s3` | No session/user identity handling at all — key naming is entirely the app's own responsibility |
 | `autumn-billing`'s own `notify.rs` (`BillingHooks::recipient_for`) | Depends on the same `Customer.user_id` this PR changes — fixed in the same commit (default impl now strips the tenant prefix) |
 

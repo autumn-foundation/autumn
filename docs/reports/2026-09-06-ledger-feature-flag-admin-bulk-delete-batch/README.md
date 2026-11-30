@@ -2,13 +2,13 @@
 
 ## 🎯 Workload
 
-`POST /admin/{slug}/actions` (`autumn-admin-plugin/src/routes.rs`,
+`POST /admin/{slug}/actions` (`crates/autumn-admin-plugin/src/routes.rs`,
 `model_action`) is the admin panel's bulk-action endpoint: it parses a form
 body carrying `action=<name>` plus a **repeated, uncapped** `ids=<id>` field
 (one entry per row an operator selected in the list view), then calls
 `model.execute_action(&pool, &action, ids)`.
 
-[`AdminModel::execute_action`](../../../autumn-admin-plugin/src/traits.rs)
+[`AdminModel::execute_action`](../../../crates/autumn-admin-plugin/src/traits.rs)
 (the default every model gets unless it overrides the method) dispatches
 `"delete"`/`"restore"`/`"purge"` by looping over `ids` and calling the
 model's single-row `delete`/`restore`/`purge` once per id:
@@ -24,7 +24,7 @@ model's single-row `delete`/`restore`/`purge` once per id:
 }
 ```
 
-[`FeatureFlagAdminModel`](../../../autumn-admin-plugin/src/feature_flags.rs)
+[`FeatureFlagAdminModel`](../../../crates/autumn-admin-plugin/src/feature_flags.rs)
 (the built-in admin model for feature flags, `/admin/feature-flags/`)
 didn't override `execute_action`, so it inherited this loop. Its `delete()`
 is a `pool.get()` + single-row CTE round trip
@@ -37,7 +37,7 @@ is the same shape `TokenAdminModel` already closed
 `FeatureFlagAdminModel` was the next model left on the trait default.
 
 **Fixture**: a 4,000-row `autumn_feature_flags` table (the real schema
-from `autumn/migrations/20260530200000_create_feature_flags/up.sql`,
+from `crates/autumn-web/migrations/20260530200000_create_feature_flags/up.sql`,
 included verbatim via `include_str!` so the fixture can't drift from what
 the admin UI actually manages) — a plausible size for a long-lived,
 many-team app that never prunes retired experiment flags. Keys spread
@@ -123,7 +123,7 @@ needs to change."
 
 ## 🔧 Change
 
-`autumn-admin-plugin/src/feature_flags.rs`: `FeatureFlagAdminModel` now
+`crates/autumn-admin-plugin/src/feature_flags.rs`: `FeatureFlagAdminModel` now
 overrides `execute_action`. The `"delete"` branch issues one
 `WITH deleted AS (DELETE FROM autumn_feature_flags WHERE id = ANY($1) RETURNING key), _audit AS (INSERT INTO feature_flag_changes (key, mutation, actor) SELECT key, 'deleted', NULL FROM deleted) SELECT COUNT(*) AS count FROM deleted`
 bound to the full `ids: Vec<i64>`, and returns `ids.len()` — matching the

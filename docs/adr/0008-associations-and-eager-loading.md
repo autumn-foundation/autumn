@@ -243,7 +243,7 @@ introducing a parallel system:
   or broadcasts on the join row — documented limitation, not a gap to close
   in this slice.
 
-See `autumn-macros/src/lib.rs`'s `#[model]` doc comment for the full
+See `crates/autumn-macros/src/lib.rs`'s `#[model]` doc comment for the full
 `through =` syntax and `examples/reddit-clone` (`Post` ↔ `Tag` via
 `post_tags`) for the reference implementation.
 
@@ -362,7 +362,7 @@ fast mode for very high-cardinality targets; and `M2mConnSource` keeps its
 m2m-specific name pending a mechanical `AssocConnSource` rename.
 
 See `docs/guide/votable.md` for the user-facing treatment,
-`autumn-macros/src/lib.rs`'s `#[model]` doc comment for the attribute grammar
+`crates/autumn-macros/src/lib.rs`'s `#[model]` doc comment for the attribute grammar
 and required migration, and `examples/reddit-clone` (`Post` ← `User` via
 `votes`) for the reference implementation — including the conversion that
 deleted the example's hand-written vote SQL.

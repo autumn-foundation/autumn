@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/idempotency/db_store.rs"
+file = "crates/autumn-web/src/idempotency/db_store.rs"
 function = "autumn_web::idempotency::db_store::IdempotencyTx::set_recovery_point"
 
 [plan]

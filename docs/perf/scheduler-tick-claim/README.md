@@ -1,7 +1,7 @@
 # Scheduler tick claim: prune once per tick, not once per replica
 
 The Postgres tick coordinator (`PostgresTickSchedulerCoordinator` in
-`autumn/src/scheduler.rs`, #3052) claims a fleet tick with one row in
+`crates/autumn-web/src/scheduler.rs`, #3052) claims a fleet tick with one row in
 `autumn_scheduler_ticks`. Every replica tries every tick. Before this change,
 every attempt ran two statements:
 

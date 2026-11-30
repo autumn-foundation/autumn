@@ -1,7 +1,7 @@
 # `DbIdempotencyStore` request path: one write of the held row, not two
 
 This is a Ledger run on the request path of the database idempotency store
-(`backend = "database"`, `autumn/src/idempotency/db_store.rs`). A handler that
+(`backend = "database"`, `crates/autumn-web/src/idempotency/db_store.rs`). A handler that
 takes `IdempotencyTx` writes its response with `IdempotencyTx::commit` in its
 own transaction, so the response commits with the mutation.
 
@@ -16,7 +16,7 @@ one statement and one row version fewer per request.
 
 ## Workload and fixture
 
-`autumn/tests/integration/idempotency_db_request_profile.rs` drives real
+`crates/autumn-web/tests/integration/idempotency_db_request_profile.rs` drives real
 `POST` requests with an `Idempotency-Key` through the middleware of a
 `TestApp` configured with `backend = "database"`.
 

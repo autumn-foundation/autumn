@@ -57,7 +57,7 @@ level:
 
 **6 for 6.** Every `Test (Docker)` failure sampled, across 5 independent WIP
 branches plus this repo's own trunk-dev push, panics identically at
-`autumn-cli/tests/integration/offsite_backup.rs:82:10` (both `offsite_backup`
+`crates/autumn-cli/tests/integration/offsite_backup.rs:82:10` (both `offsite_backup`
 tests) with:
 
 ```
@@ -183,7 +183,7 @@ actions_list(list_workflow_runs, owner=autumn-foundation, repo=autumn,
 # -> run 36004498723 (PR #2942's own trunk-dev push), conclusion: failure
 
 get_job_logs(job_id=<Test (Docker) job id for each run above>)
-# -> identical panic at autumn-cli/tests/integration/offsite_backup.rs:82:10
+# -> identical panic at crates/autumn-cli/tests/integration/offsite_backup.rs:82:10
 #    for all 6, quay.io/minio/minio pull, 500 "unauthorized"
 ```
 

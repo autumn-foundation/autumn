@@ -14,7 +14,7 @@ findings = [
 notes = "Full scan accepted: btree and BRIN on applied_at both lose at workload level (buffers), see docs/perf/sync-applied-gc"
 
 [[site]]
-file = "autumn/src/sync/server.rs"
+file = "crates/autumn-web/src/sync/server.rs"
 function = "autumn_web::sync::server::PgSyncBackend::gc_applied"
 
 [plan]

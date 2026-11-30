@@ -1,7 +1,7 @@
 -- The statements `commentable::comment_thread_page` issues for a spec with
 -- table `comments`, parent `posts` (no tenant column, no soft delete), a
 -- soft-deleting comments table, and `by = User, author_name = username`.
--- Text is byte-for-byte what autumn/src/commentable.rs formats
+-- Text is byte-for-byte what crates/autumn-web/src/commentable.rs formats
 -- (probe_parent, page_statement, next_top_level), with Postgres `$n` binds.
 PREPARE probe(bigint) AS
 SELECT "id" AS id FROM "posts" WHERE "posts"."id" = $1;

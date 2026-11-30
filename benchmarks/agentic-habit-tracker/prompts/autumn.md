@@ -13,26 +13,26 @@ Diesel/`diesel-async` (Postgres), and Maud for HTML.
 
 - **Dependency.** Depend on the in-repo Autumn crate. This benchmark lives at
   `<repo-root>/benchmarks/agentic-habit-tracker/` and the crate is at
-  `<repo-root>/autumn`. Discover the repo root with
+  `<repo-root>/crates/autumn-web`. Discover the repo root with
   `git rev-parse --show-toplevel` — do **not** hardcode an absolute home path
   such as one under `/home/.../autumn`. From
   your app at `runs/<id>/app/`, that crate is five levels up
   (`app` → `<id>` → `runs` → `agentic-habit-tracker` → `benchmarks` →
-  repo root, then into `autumn/`), so use the relative path
-  `path = "../../../../../autumn"`. Only read the Autumn crate and `examples/`;
+  repo root, then into `crates/autumn-web/`), so use the relative path
+  `path = "../../../../../crates/autumn-web"`. Only read the Autumn crate and `examples/`;
   do **not** read `benchmarks/agentic-habit-tracker/hidden/` or
   `benchmarks/agentic-habit-tracker/phase2/archive_hidden_test.py` — they are
   evaluator-only. You may instead use an **absolute** path to
-  this checkout's `autumn/` directory, or depend on the published crate
+  this checkout's `crates/autumn-web/` directory, or depend on the published crate
   (`autumn-web = "0.11"`). In your app `Cargo.toml`:
   ```toml
   [package]
   edition = "2024"
 
   [dependencies]
-  # Relative path from runs/<id>/app/ to <repo-root>/autumn (five levels up).
+  # Relative path from runs/<id>/app/ to <repo-root>/crates/autumn-web (five levels up).
   # Or use an absolute path from `git rev-parse --show-toplevel`, or `autumn-web = "0.11"`.
-  autumn-web = { path = "../../../../../autumn", features = ["seed"] }
+  autumn-web = { path = "../../../../../crates/autumn-web", features = ["seed"] }
   diesel = { version = "2", features = ["postgres"] }
   diesel-async = { version = "0.10", features = ["postgres"] }
   diesel_migrations = "2"
@@ -43,7 +43,7 @@ Diesel/`diesel-async` (Postgres), and Maud for HTML.
   validator = { version = "0.21", features = ["derive"] }
 
   [dev-dependencies]
-  autumn-web = { path = "../../../../../autumn", features = ["test-support"] }
+  autumn-web = { path = "../../../../../crates/autumn-web", features = ["test-support"] }
   ```
 
 - **Routes.** Handlers are annotated with `#[get("/path")]` / `#[post("/path")]`

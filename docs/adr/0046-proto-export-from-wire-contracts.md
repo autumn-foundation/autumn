@@ -59,7 +59,7 @@ Option 2.
   unwraps it.
 - `autumn contracts check` stays the gate. proto3 has no required fields and
   buf has no read-sets, so buf approves some changes that the check refuses.
-  `autumn-cli/tests/integration/contracts_proto.rs` names each case.
+  `crates/autumn-cli/tests/integration/contracts_proto.rs` names each case.
 - A renamed message gets new numbers. A new type with the same name can
   cause such a rename.
 - A wrapper is not Autumn's JSON. A consumer unwraps it by hand.

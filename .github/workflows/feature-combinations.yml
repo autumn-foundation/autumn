@@ -33,16 +33,16 @@ on:
   push:
     branches: [trunk, trunk-dev]
     paths:
-      - "autumn/Cargo.toml"
-      - "autumn/src/**"
+      - "crates/autumn-web/Cargo.toml"
+      - "crates/autumn-web/src/**"
       - "Cargo.toml"
       - "scripts/check-feature-combinations.sh"
       - ".github/workflows/feature-combinations.yml"
   pull_request:
     branches: [trunk, trunk-dev]
     paths:
-      - "autumn/Cargo.toml"
-      - "autumn/src/**"
+      - "crates/autumn-web/Cargo.toml"
+      - "crates/autumn-web/src/**"
       - "Cargo.toml"
       - "scripts/check-feature-combinations.sh"
       - ".github/workflows/feature-combinations.yml"

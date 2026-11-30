@@ -34,12 +34,12 @@ on:
   pull_request:
     branches: [trunk, trunk-dev]
     paths:
-      - "autumn/src/capacity.rs"
-      - "autumn/src/route_listing.rs"
-      - "autumn-cli/src/capacity.rs"
-      - "autumn-cli/src/capacity_driver.rs"
-      - "autumn-cli/src/main.rs"
-      - "autumn-macros/src/route.rs"
+      - "crates/autumn-web/src/capacity.rs"
+      - "crates/autumn-web/src/route_listing.rs"
+      - "crates/autumn-cli/src/capacity.rs"
+      - "crates/autumn-cli/src/capacity_driver.rs"
+      - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-macros/src/route.rs"
       - "docs/guide/capacity-contracts.md"
       - ".github/workflows/capacity-contract.yml"
 

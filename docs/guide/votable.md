@@ -29,7 +29,7 @@ aggregate mode; the `#[model]` macro generates the edge table's typed
 recompute that runs **in the same transaction, under a row lock on the target
 row** — so the persisted aggregate always equals ground truth, even across
 different reactors hitting the same target at the same instant. The view half
-is [`reaction_controls`](../../autumn/src/widgets/social.rs), a no-JS htmx widget that
+is [`reaction_controls`](../../crates/autumn-web/src/widgets/social.rs), a no-JS htmx widget that
 renders the buttons and the live total.
 
 The attribute must be written **below** `#[model]` — attribute macros are
@@ -44,7 +44,7 @@ and fails with `cannot find attribute votable in this scope`.
 > and [`tests/votable_pg_integration.rs`](../../examples/reddit-clone/tests/votable_pg_integration.rs)
 > exercises it against the example's real migrations — including 50
 > simultaneous clicks on one `(user, post)` pair. The framework's own
-> [`autumn/tests/integration/model_votable.rs`](../../autumn/tests/integration/model_votable.rs)
+> [`crates/autumn-web/tests/integration/model_votable.rs`](../../crates/autumn-web/tests/integration/model_votable.rs)
 > is the *canonical* race-safety evidence: it is the suite CI's ignored-test
 > sweep runs on every push.
 
@@ -406,10 +406,10 @@ alone.
 The lock clause is emitted only in the Postgres arm; on SQLite `BEGIN
 IMMEDIATE` takes the database-wide write lock at transaction start, which is
 strictly stronger than a per-target lock. (SQLite behaviour is covered by
-`autumn/tests/sqlite_votable.rs`.)
+`crates/autumn-web/tests/sqlite_votable.rs`.)
 
 **Where the argument is checked.** The claims above are executable, not
-rhetorical: [`autumn/tests/integration/model_votable.rs`](../../autumn/tests/integration/model_votable.rs)
+rhetorical: [`crates/autumn-web/tests/integration/model_votable.rs`](../../crates/autumn-web/tests/integration/model_votable.rs)
 runs them against a real Postgres in CI's ignored-test sweep — 50 concurrent
 same-pair clicks landing on exactly 0 edges and then 51 more landing on exactly
 1, a 32-reactor burst checked against a closed-form expected total, and a
@@ -493,7 +493,7 @@ soft-deleted user's votes from every aggregate) are out of scope.
 Issue #1362 suggested recomputing the aggregate by "reusing
 `repository_commit_hooks`". That is not possible, and the guide records why
 rather than quietly diverging.
-[`repository_commit_hooks`](../../autumn/src/repository_commit_hooks.rs) is a
+[`repository_commit_hooks`](../../crates/autumn-web/src/repository_commit_hooks.rs) is a
 **durable post-commit queue**: only the *enqueue* happens in your transaction;
 the hook body runs later, on a different connection, with retries and a
 dead-letter path. A hook therefore cannot be atomic with the edge mutation, and
@@ -514,7 +514,7 @@ the same transaction. Two consequences worth internalising:
 
 ## The widget
 
-[`reaction_controls`](../../autumn/src/widgets/social.rs) is the view half. It takes
+[`reaction_controls`](../../crates/autumn-web/src/widgets/social.rs) is the view half. It takes
 pre-extracted data — never a model or a repository — and renders one
 `<form method="post">` per direction (CSRF-protected once you thread the
 token) plus the live aggregate:
