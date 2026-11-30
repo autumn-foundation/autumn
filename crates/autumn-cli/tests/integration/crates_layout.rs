@@ -169,6 +169,16 @@ fn tooling_names_crates_by_their_crates_path() {
         files_under(&root.join(dir), &mut files);
     }
     files.extend(SCANNED_FILES.iter().map(|f| root.join(f)));
+    // A Dockerfile anywhere copies crates by path from the repo root.
+    let mut everything = Vec::new();
+    for dir in ["benchmarks", "examples", "example-e2e", "deploy"] {
+        files_under(&root.join(dir), &mut everything);
+    }
+    files.extend(everything.into_iter().filter(|f| {
+        f.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("Dockerfile"))
+    }));
 
     let mut stale = Vec::new();
     for file in files {
@@ -185,6 +195,7 @@ fn tooling_names_crates_by_their_crates_path() {
                 for hit in stale_uses(line, old, entries)
                     .into_iter()
                     .chain(stale_workspace_uses(line, old))
+                    .chain(stale_docker_copy(line, old))
                 {
                     stale.push(format!("{shown}:{}: `{hit}` is now under `{new}/`", n + 1));
                 }
@@ -219,6 +230,7 @@ fn stale_workspace_uses(line: &str, old: &str) -> Vec<String> {
     let mut roots = vec![
         "GITHUB_WORKSPACE".to_owned(),
         "github.workspace }}".to_owned(),
+        "--show-toplevel)".to_owned(),
     ];
     for var in ["root", "ROOT", "repo_root", "REPO_ROOT"] {
         roots.push(format!("${var}"));
@@ -239,11 +251,53 @@ fn stale_workspace_uses(line: &str, old: &str) -> Vec<String> {
     hits
 }
 
+/// The source of a Dockerfile `COPY` or `ADD` line when it is `<old>`,
+/// a crate directory copied from the build context root.
+fn stale_docker_copy(line: &str, old: &str) -> Option<String> {
+    let mut words = line.split_whitespace();
+    let op = words.next()?;
+    if !op.eq_ignore_ascii_case("COPY") && !op.eq_ignore_ascii_case("ADD") {
+        return None;
+    }
+    let sources: Vec<&str> = words.filter(|w| !w.starts_with("--")).collect();
+    let (_, sources) = sources.split_last()?;
+    sources
+        .iter()
+        .map(|w| w.trim_start_matches("./").trim_end_matches('/'))
+        .find(|w| *w == old)
+        .map(|w| format!("COPY {w}"))
+}
+
+#[test]
+fn stale_docker_copy_finds_a_root_crate_copy() {
+    assert_eq!(
+        stale_docker_copy("COPY autumn /workspace/autumn", "autumn"),
+        Some("COPY autumn".to_owned())
+    );
+    assert_eq!(
+        stale_docker_copy("COPY crates/autumn-web /w/crates/autumn-web", "autumn"),
+        None
+    );
+    assert_eq!(
+        stale_docker_copy("COPY benchmarks/runtime/autumn /w/autumn/", "autumn"),
+        None
+    );
+    assert_eq!(
+        stale_docker_copy("COPY --from=builder /app/autumn /autumn", "autumn"),
+        None
+    );
+    assert_eq!(stale_docker_copy("RUN cp autumn x", "autumn"), None);
+}
+
 #[test]
 fn stale_workspace_uses_finds_a_checkout_root_crate() {
     assert_eq!(
         stale_workspace_uses(r#"$w = "$env:GITHUB_WORKSPACE\autumn""#, "autumn"),
         [r"GITHUB_WORKSPACE\autumn"]
+    );
+    assert_eq!(
+        stale_workspace_uses(r#"cd "$(git rev-parse --show-toplevel)/autumn""#, "autumn"),
+        ["--show-toplevel)/autumn"]
     );
     assert_eq!(
         stale_workspace_uses("cd ${{ github.workspace }}/autumn-cli", "autumn-cli"),
