@@ -102,6 +102,9 @@ fn stale_uses(line: &str, old: &str, entries: &[String]) -> Vec<String> {
         if lead > 0 && continues_path(bytes[lead - 1]) {
             continue;
         }
+        if names_a_git_revision(&line[..lead]) {
+            continue;
+        }
         let rest = &line[from..];
         let first: String = rest
             .chars()
@@ -195,23 +198,34 @@ fn tooling_names_crates_by_their_crates_path() {
     );
 }
 
-/// Every place in `line` where a workflow builds `<old>` straight under the
-/// checkout root, as in `$env:GITHUB_WORKSPACE\autumn` or
-/// `${{ github.workspace }}/autumn`.
+/// Whether `before` ends in `<rev>:`, so the path after it is read from a
+/// commit, as in `git show "$base:autumn/src/x.rs"`. A commit from before the
+/// move still has the old layout.
+fn names_a_git_revision(before: &str) -> bool {
+    let Some(rev) = before.strip_suffix(':') else {
+        return false;
+    };
+    let word = rev
+        .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '`'))
+        .next()
+        .unwrap_or("");
+    word.starts_with('$') || (word.len() >= 7 && word.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Every place in `line` where a script builds `<old>` straight under the
+/// checkout root, as in `$env:GITHUB_WORKSPACE\autumn`,
+/// `${{ github.workspace }}/autumn` or `"$root/autumn/src"`.
 fn stale_workspace_uses(line: &str, old: &str) -> Vec<String> {
+    let mut roots = vec![
+        "GITHUB_WORKSPACE".to_owned(),
+        "github.workspace }}".to_owned(),
+    ];
+    for var in ["root", "ROOT", "repo_root", "REPO_ROOT"] {
+        roots.push(format!("${var}"));
+        roots.push(format!("${{{var}}}"));
+    }
     let mut hits = Vec::new();
-    for root in [
-        "GITHUB_WORKSPACE",
-        "github.workspace }}",
-        "$root",
-        "${root}",
-        "$ROOT",
-        "${ROOT}",
-        "$repo_root",
-        "${repo_root}",
-        "$REPO_ROOT",
-        "${REPO_ROOT}",
-    ] {
+    for root in &roots {
         for sep in ['\\', '/'] {
             let needle = format!("{root}{sep}{old}");
             for (at, _) in line.match_indices(&needle) {
@@ -259,4 +273,10 @@ fn stale_uses_finds_a_root_path_and_skips_a_nested_one() {
     assert!(stale_uses("target/autumn/tailwindcss", "autumn", &entries).is_empty());
     assert!(stale_uses("autumn/reddit", "autumn", &entries).is_empty());
     assert!(stale_uses("$tmp/autumn", "autumn", &entries).is_empty());
+    assert!(stale_uses(r#"git show "$base:autumn/src/x.rs""#, "autumn", &entries).is_empty());
+    assert!(stale_uses("git show 1ac3175c:autumn/src/x.rs", "autumn", &entries).is_empty());
+    assert_eq!(
+        stale_uses(r#""autumn-web:autumn/Cargo.toml""#, "autumn", &entries),
+        ["autumn/Cargo.toml"]
+    );
 }
