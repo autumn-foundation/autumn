@@ -11,7 +11,7 @@ description: >
 
 # Running Autumn
 
-Autumn is a Rust web framework (crate `autumn-web`, in `autumn/`). It has no app
+Autumn is a Rust web framework (crate `autumn-web`, in `crates/autumn-web/`). It has no app
 of its own — you exercise it by running one of the **examples** against it, which
 compiles the framework from source. `examples/todo-app` is the reference app and
 touches the most framework surface: Postgres + Diesel, embedded migrations, Maud +
@@ -91,8 +91,8 @@ Screenshots and logs land in `target/autumn-run/` (`<example>.log`,
 
 ## Direct invocation — most framework PRs need only this
 
-Changes under `autumn/src/` are usually confirmed by targeted tests, not by
-booting an app. **The crate in `autumn/` is named `autumn-web`** (see Gotchas):
+Changes under `crates/autumn-web/src/` are usually confirmed by targeted tests, not by
+booting an app. **The crate in `crates/autumn-web/` is named `autumn-web`** (see Gotchas):
 
 ```bash
 cargo test -q -p autumn-web --lib config::     # 577 passed, 4619 filtered out
@@ -145,7 +145,7 @@ The README's `docker compose -f examples/todo-app/docker-compose.yml up -d` +
 
 ## Gotchas
 
-- **The crate in `autumn/` is `autumn-web`, not `autumn`.** `cargo test -p autumn`
+- **The crate in `crates/autumn-web/` is `autumn-web`, not `autumn`.** `cargo test -p autumn`
   fails with ``package ID specification `autumn` did not match any packages``
   and unhelpfully suggests `axum`. Use `-p autumn-web`.
 - **Don't run `autumn migrate` before starting the app.** The app auto-migrates on

@@ -16,7 +16,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/job.rs"
+file = "crates/autumn-web/src/job.rs"
 function = "autumn_web::job::pg_claim_next_job_except"
 
 [plan]

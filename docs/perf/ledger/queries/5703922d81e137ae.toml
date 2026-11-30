@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/replication/sqlite.rs"
+file = "crates/autumn-web/src/replication/sqlite.rs"
 function = "autumn_web::replication::sqlite::integrity_check"
 
 [plan]

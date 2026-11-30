@@ -3,9 +3,9 @@ use vstd::prelude::*;
 verus! {
 
 // Model of the slot-ownership table of a SQLite fleet (issue #3233). Each spec
-// fn names the decision it models in `autumn/src/db/fleet_ownership.rs`
+// fn names the decision it models in `crates/autumn-web/src/db/fleet_ownership.rs`
 // (`OwnershipTable`). `may_open` models the epoch stamp of an open
-// (`stamp_epoch` in `autumn/src/db/fleet/sqlite.rs`), which runs as one
+// (`stamp_epoch` in `crates/autumn-web/src/db/fleet/sqlite.rs`), which runs as one
 // transaction.
 //
 // The model shows one slot. A claim of a range changes every slot in the range
@@ -321,7 +321,7 @@ pub proof fn fenced_replicator_stops(old_epoch: nat, new_epoch: nat)
 {}
 
 /// Shipping is its own step: core checks the fence before each put of every
-/// ship mode (`ShipFence::check` in `autumn/src/replication/fence.rs`).
+/// ship mode (`ShipFence::check` in `crates/autumn-web/src/replication/fence.rs`).
 /// `known` is the newest epoch this host saw. `newest` is the newest epoch
 /// marker at the destination.
 pub open spec fn may_put(mine: nat, known: nat, newest: nat) -> bool {

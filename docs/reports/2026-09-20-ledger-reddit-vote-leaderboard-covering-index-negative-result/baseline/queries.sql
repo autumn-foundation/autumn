@@ -43,7 +43,7 @@ SELECT * FROM users WHERE id = ANY(:'hp_author_ids'::bigint[]);
 SELECT * FROM subreddits WHERE id = ANY(:'hp_subreddit_ids'::bigint[]);
 
 -- 4. front_page's top-by-votes leaderboard
--- The codegen (autumn-macros-repository/src/repository.rs:4193-4222 for the
+-- The codegen (crates/autumn-macros-repository/src/repository.rs:4193-4222 for the
 -- CAST(SUM(...) AS bigint) aggregate expression and quoted "votes"/"value"
 -- identifiers -- table_q at :14133, group_col_q at :14214 -- both
 -- double-quote; 14354-14364, 14396-14398 for the bind layout; real trait
@@ -97,7 +97,7 @@ SELECT id, title FROM posts WHERE id = ANY(:'lb_winners'::bigint[]);
 -- 6. front_page's `flags.enabled("new_ui_preview")` (posts.rs:195). With a
 -- real primary database configured, `build_store` resolves to `PgFlagStore`
 -- (examples/reddit-clone/src/feature_flags.rs:15-18), whose 1-second cache
--- (autumn/src/feature_flags.rs:688-706) means a request landing on a cold
+-- (crates/autumn-web/src/feature_flags.rs:688-706) means a request landing on a cold
 -- cache issues this lookup. This profile represents that cold-cache case --
 -- a request within the same second as a prior one for this flag would skip
 -- it. Not wrapped in PREPARE/EXECUTE like statement 4: this one has a
@@ -111,7 +111,7 @@ FROM autumn_feature_flags WHERE key = 'new_ui_preview';
 -- and feeds statement 1's `LIMIT`. With a real primary database configured,
 -- `config_svc()`'s store resolves to `PgConfigStore`
 -- (examples/reddit-clone/src/lib.rs:32-49), whose 1-second cache
--- (autumn/src/runtime_config.rs:1130-1158) means a cold-cache request
+-- (crates/autumn-web/src/runtime_config.rs:1130-1158) means a cold-cache request
 -- issues this lookup -- same shape and same caveat as statement 6's flag
 -- lookup. No row is seeded for this key (an operator who never overrode
 -- `posts_per_page` is the common case), so `get_raw` returns no rows and

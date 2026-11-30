@@ -132,7 +132,7 @@ and graceful shutdown of an in-flight request all behave exactly as they do over
 plain HTTP — including that an SSE body still streams incrementally rather than
 being buffered, and that a stream is still exempt from the request deadline.
 
-That parity is enforced, not asserted: `autumn/tests/integration/tls_app_surface.rs`
+That parity is enforced, not asserted: `crates/autumn-web/tests/integration/tls_app_surface.rs`
 serves the *same* router twice — once over the TLS listener, once over plain TCP
 — and requires each probe response to match on status, body, and content type;
 it also drives a `wss://` echo, an SSE stream, a timed-out handler, and a

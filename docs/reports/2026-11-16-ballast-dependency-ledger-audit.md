@@ -22,7 +22,7 @@ bumping `diesel` 2.3.14 → 2.4.0, `diesel-async` 0.9.2 → 0.10.0, and
 satellite graph. Secondary: **policy** upkeep — refreshed the two overdue
 `examples/island-flock/deny.toml` waivers (`RUSTSEC-2024-0370`,
 `RUSTSEC-2025-0141`), reconfirmed unchanged; adjusted the generated-app
-`autumn-cli/src/templates/deny.toml.tmpl` waiver's reasoning to the new,
+`crates/autumn-cli/src/templates/deny.toml.tmpl` waiver's reasoning to the new,
 more precise state (fix landed upstream and in-repo, not yet in a released
 `autumn-web`); Dependabot queue triage (no action — one trivial GH Actions
 PR, not a Rust dependency); new finding filed, not acted on (see
@@ -31,7 +31,7 @@ Follow-ups).
 ## 📈 Evidence
 
 **Trigger check.** `grep -n review-by` across `deny.toml`,
-`deny-sqlite.toml`, `fuzz/deny.toml`, `autumn-cli/src/templates/deny.toml.tmpl`,
+`deny-sqlite.toml`, `fuzz/deny.toml`, `crates/autumn-cli/src/templates/deny.toml.tmpl`,
 and `examples/island-flock/deny.toml` found two dates due or overdue as of
 2026-11-16:
 
@@ -73,7 +73,7 @@ now disables the two-argument `fts3_tokenizer()` and
 became a distinct SQL type instead of a hidden `Varchar` alias (autumn-cli's
 own schema generator already routes fixed-length `char(N)`/`bpchar` columns
 to its own `Opaque` type rather than diesel's typed `Varchar`/`Bpchar` —
-`autumn-cli/src/schema/introspect.rs`'s
+`crates/autumn-cli/src/schema/introspect.rs`'s
 `build_table_preserves_length_limited_char_columns_as_opaque` test documents
 this — so the distinction doesn't reach generated code); custom
 `ValidGrouping<GB>` impls on subselect expressions now need to be generic
@@ -173,10 +173,10 @@ bump.
 - `deny.toml`, `deny-sqlite.toml`, `fuzz/deny.toml`: removed the now-dead
   `RUSTSEC-2026-0459` ignore entry (confirmed via `cargo deny` that the
   advisory no longer matches any crate in any of the three graphs).
-- `autumn-cli/src/templates/deny.toml.tmpl`: first **kept** the
+- `crates/autumn-cli/src/templates/deny.toml.tmpl`: first **kept** the
   `RUSTSEC-2026-0459` waiver with rewritten, narrower `reason`/comment text
   — then **removed it outright**, one commit later, once CI's
-  `scaffold_waivers_are_a_subset_of_the_frameworks_own` test (`autumn-cli/
+  `scaffold_waivers_are_a_subset_of_the_frameworks_own` test (`crates/autumn-cli/
   tests/integration/dependency_audit.rs`) failed: it enforces that every
   scaffold waiver also appears in the framework's own `deny.toml`, by
   design ("a waiver the framework itself has not triaged has no business
@@ -196,13 +196,13 @@ bump.
 - **Post-push, CI-driven:** `benchmarks/runtime/autumn/Cargo.toml`
   (`diesel-async` `0.9` → `0.10`, plus a newly-committed `Cargo.lock` it
   never had) and, after that same review comment's scope turned out
-  broader than first judged, `autumn-cli/src/generate/model.rs`
-  (`MODEL_DEPS`, `MODEL_DEPS_SQLITE`), `autumn-cli/src/generate/teams.rs`
-  (`TEAMS_DEPS`, `TEAMS_DEPS_SQLITE`), and `autumn-cli/src/starters/{cms,
+  broader than first judged, `crates/autumn-cli/src/generate/model.rs`
+  (`MODEL_DEPS`, `MODEL_DEPS_SQLITE`), `crates/autumn-cli/src/generate/teams.rs`
+  (`TEAMS_DEPS`, `TEAMS_DEPS_SQLITE`), and `crates/autumn-cli/src/starters/{cms,
   saas}/Cargo.toml.tmpl` — all six sites' `diesel-async`/`libsqlite3-sys`
   pins bumped to match. See Follow-up 5 for how the scope was found.
   Removing the scaffold's own `RUSTSEC-2026-0459` waiver then orphaned two
-  unit-test assertions that expected it present: `autumn-cli/src/new.rs`'s
+  unit-test assertions that expected it present: `crates/autumn-cli/src/new.rs`'s
   `the_advisory_policy_is_the_same_for_every_flavor` (flipped to assert
   the waiver's *absence*; caught independently by both an automated PR
   review and CI's "Measurement unit tests" job).
@@ -303,7 +303,7 @@ gh api repos/autumn-foundation/autumn/dependabot/alerts
    `cargo deny` policy file of its own, so it still isn't under the
    advisory gate going forward — only this one pin was fixed, not the
    missing coverage.
-5. **The same automated review flagged `autumn-cli/src/starters/{cms,saas}/
+5. **The same automated review flagged `crates/autumn-cli/src/starters/{cms,saas}/
    Cargo.toml.tmpl`'s `diesel-async = "0.9"` pins — first judged (wrongly)
    as a deliberate non-change, then corrected mid-PR once CI proved the
    real scope.** The first reply to the review reasoned that these
@@ -314,7 +314,7 @@ gh api repos/autumn-foundation/autumn/dependabot/alerts
    *this checkout's path* (same mechanism as `benchmarks/runtime/autumn`),
    and two of them (`searchable`, `attachment-owner`) failed with the exact
    `diesel ~2.3.9` vs. `diesel-async ^0.9` conflict — not from the starters
-   directly, but from `autumn-cli/src/generate/model.rs`'s `MODEL_DEPS`/
+   directly, but from `crates/autumn-cli/src/generate/model.rs`'s `MODEL_DEPS`/
    `MODEL_DEPS_SQLITE` and `generate/teams.rs`'s mirrored `TEAMS_DEPS`/
    `TEAMS_DEPS_SQLITE`, which inject their own direct `diesel-async`/
    `libsqlite3-sys` deps into whatever project `autumn generate model` or
@@ -329,7 +329,7 @@ gh api repos/autumn-foundation/autumn/dependabot/alerts
    failed. The first PR reply was corrected in a follow-up comment rather
    than edited, so the thread keeps the wrong reasoning visible alongside
    the fix.
-6. **`autumn-cli/src/templates/deny.toml.tmpl`'s `RUSTSEC-2026-0459` waiver
+6. **`crates/autumn-cli/src/templates/deny.toml.tmpl`'s `RUSTSEC-2026-0459` waiver
    now has a precise, mechanical unblock condition**: it clears on its own
    the day a new `autumn-web` version ships (no further investigation
    needed — just confirm the release notes mention the diesel bump, or

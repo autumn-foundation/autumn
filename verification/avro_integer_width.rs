@@ -4,7 +4,7 @@ verus! {
 
 // Avro integer types of `autumn contracts export --avro`.
 //
-// The runtime is `integer` in `autumn-cli/src/contracts/avro/mod.rs`. It
+// The runtime is `integer` in `crates/autumn-cli/src/contracts/avro/mod.rs`. It
 // gives the Avro type of a Rust integer of `bits` width and sign.
 //
 // The proofs show:

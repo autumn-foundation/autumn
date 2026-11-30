@@ -38,7 +38,7 @@ browser), an exempt path, and CSRF off are not checked.
 
 ## Tests
 
-`autumn/tests/integration/security/ws_cross_site_hijack.rs`, over a real TCP
+`crates/autumn-web/tests/integration/security/ws_cross_site_hijack.rs`, over a real TCP
 socket with `tokio-tungstenite`.
 
 ## Files

@@ -12,7 +12,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/experiments.rs"
+file = "crates/autumn-web/src/experiments.rs"
 function = "autumn_web::experiments::pg::PgExperimentStore::record_assignment"
 
 [plan]

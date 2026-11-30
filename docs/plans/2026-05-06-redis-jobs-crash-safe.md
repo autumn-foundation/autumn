@@ -13,8 +13,8 @@
 ### Task 1: Red Tests
 
 **Files:**
-- Modify: `autumn/src/job.rs`
-- Modify: `autumn/src/config.rs`
+- Modify: `crates/autumn-web/src/job.rs`
+- Modify: `crates/autumn-web/src/config.rs`
 
 **Steps:**
 1. Add tests for durable Redis job metadata, stale claim recovery, delayed retry promotion, terminal dead-lettering, and visibility timeout config.
@@ -24,8 +24,8 @@
 ### Task 2: Green Runtime
 
 **Files:**
-- Modify: `autumn/src/job.rs`
-- Modify: `autumn/src/config.rs`
+- Modify: `crates/autumn-web/src/job.rs`
+- Modify: `crates/autumn-web/src/config.rs`
 
 **Steps:**
 1. Add Redis record ids and metadata fields: `attempt`, `claimed_by`, `claimed_at_ms`, and `last_error`.

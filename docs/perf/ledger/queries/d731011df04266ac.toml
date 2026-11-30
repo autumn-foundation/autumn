@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/app.rs"
+file = "crates/autumn-web/src/app.rs"
 function = "autumn_web::app::run_shard_map_guard"
 
 [plan]

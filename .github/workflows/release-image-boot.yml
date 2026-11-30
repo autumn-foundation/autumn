@@ -33,13 +33,13 @@ on:
     paths:
       - ".github/workflows/release-image-boot.yml"
       - "scripts/check-release-image-boot.sh"
-      - "autumn-cli/src/release.rs"
-      - "autumn-cli/src/new.rs"
-      - "autumn-cli/src/templates/**"
-      - "autumn-cli/src/main.rs"
-      - "autumn-cli/Cargo.toml"
-      - "autumn/src/**"
-      - "autumn/Cargo.toml"
+      - "crates/autumn-cli/src/release.rs"
+      - "crates/autumn-cli/src/new.rs"
+      - "crates/autumn-cli/src/templates/**"
+      - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/Cargo.toml"
+      - "crates/autumn-web/src/**"
+      - "crates/autumn-web/Cargo.toml"
   pull_request:
     branches: [trunk, trunk-dev]
     # Keep this list in sync with push.paths above — GitHub Actions YAML does
@@ -47,13 +47,13 @@ on:
     paths:
       - ".github/workflows/release-image-boot.yml"
       - "scripts/check-release-image-boot.sh"
-      - "autumn-cli/src/release.rs"
-      - "autumn-cli/src/new.rs"
-      - "autumn-cli/src/templates/**"
-      - "autumn-cli/src/main.rs"
-      - "autumn-cli/Cargo.toml"
-      - "autumn/src/**"
-      - "autumn/Cargo.toml"
+      - "crates/autumn-cli/src/release.rs"
+      - "crates/autumn-cli/src/new.rs"
+      - "crates/autumn-cli/src/templates/**"
+      - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/Cargo.toml"
+      - "crates/autumn-web/src/**"
+      - "crates/autumn-web/Cargo.toml"
   schedule:
     # Weekly on Monday at 05:00 UTC — catches base-image / crate rot that does
     # not touch the path-filtered files above.

@@ -6,7 +6,7 @@
 #   scripts/check-k8s-manifests.sh --self-test  # prove that a bad manifest fails
 #
 # The checks run on the golden copies of `autumn release init --target
-# kubernetes` in autumn-cli/tests/golden/release/. A Rust test keeps the
+# kubernetes` in crates/autumn-cli/tests/golden/release/. A Rust test keeps the
 # copies equal to the generator output. There are two: an app with the web,
 # worker and marketing roles, and an app with only the combined role.
 #   1. `helm lint --strict` on each chart: default values, then each opt-in
@@ -49,10 +49,10 @@ CRD_CATALOG_COMMIT="fd90051867733c60d32d16450556e9cd18459aef"
 K8S_SCHEMAS="https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMA_COMMIT}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json"
 CRD_CATALOG="https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRD_CATALOG_COMMIT}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
-roles_app="autumn-cli/tests/golden/release/kubernetes-roles/deploy"
-combined_app="autumn-cli/tests/golden/release/kubernetes-combined/deploy"
-golden="autumn-cli/tests/golden/slo"
-promtool_test="autumn-cli/tests/fixtures/slo/burn-rate.test.yaml"
+roles_app="crates/autumn-cli/tests/golden/release/kubernetes-roles/deploy"
+combined_app="crates/autumn-cli/tests/golden/release/kubernetes-combined/deploy"
+golden="crates/autumn-cli/tests/golden/slo"
+promtool_test="crates/autumn-cli/tests/fixtures/slo/burn-rate.test.yaml"
 
 tools_dir="${K8S_TOOLS_DIR:-${root}/target/k8s-tools}"
 work="$(mktemp -d)"

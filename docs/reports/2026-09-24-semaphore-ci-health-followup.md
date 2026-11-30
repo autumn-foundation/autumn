@@ -35,7 +35,7 @@ All 4 in-window failures triaged at job/log level:
 
 | Run | Branch | Failing job(s) | Finding |
 |---|---|---|---|
-| 35909966810 | `vesper/bugbash-2881-busy-timeout-shared-cache` | `SQLite runtime (feature=sqlite)` | `E0061`: `reject_sqlite_statement_timeout` called with 1 arg instead of 2, `autumn/src/app.rs:11164`/`:11248` — **own subject matter** (that branch's in-progress statement-timeout work), unmerged. |
+| 35909966810 | `vesper/bugbash-2881-busy-timeout-shared-cache` | `SQLite runtime (feature=sqlite)` | `E0061`: `reject_sqlite_statement_timeout` called with 1 arg instead of 2, `crates/autumn-web/src/app.rs:11164`/`:11248` — **own subject matter** (that branch's in-progress statement-timeout work), unmerged. |
 | 35894739084 | `vesper/bugbash-2921-create-project-submit-token` | `Lint`, `Test suite` | `E0308`: `extract_submit_token` expects `&str`, given `String`, `examples/saas/tests/integration_test.rs:574` — **own subject matter**, unmerged. |
 | 35866381449 | `claude/sleepy-brown-7ke3xk` | `SQLite runtime (feature=sqlite)` | `sqlite_job_backend_tracks_job_status_durably` FAILED — the tracked signature, but job completed 2026-09-23T13:36:52Z, **~6h before** PR #2925's merge (2026-09-23T19:33:05Z). Pre-fix occurrence already covered by the closed ledger entry, not a new recurrence. |
 | 35806829348 | `dependabot/github_actions/dtolnay/rust-toolchain-1.120.0` | `MSRV`, `Test (macos/ubuntu/windows-latest)`, `Test suite` | `rustup` failed installing toolchain `1.120.0` itself — **own subject matter** (the pin bump), unmerged. |

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One full retention pass over each sweepable Postgres table, as sweep_postgres
-# in autumn/src/data_retention.rs runs it: resolve the cutoff, COUNT, DELETE
+# in crates/autumn-web/src/data_retention.rs runs it: resolve the cutoff, COUNT, DELETE
 # batches of 500 (each its own autocommit statement) until one deletes nothing
 # or 1,000 batches ran, then COUNT again. extract_sql.py reads the statements
 # from the source at the checked-out commit. pg_stat_statements and the table
