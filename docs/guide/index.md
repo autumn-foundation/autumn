@@ -19,7 +19,7 @@ Looking for the API reference instead? That is
 - [Todo Tutorial](tutorial/index.md) — twelve chapters from empty directory to a deployed CRUD app
 - [Application Starters](starters.md) — the prebuilt app shapes `autumn new` can generate from
 - [Code Generators](generators.md) — `autumn generate model | migration | scaffold`, and what each one writes
-- [Coming From Other Frameworks](coming-from-other-frameworks.md) — the Rails, Django, Spring and Laravel word for each Autumn concept
+- [Coming From Other Frameworks](coming-from-other-frameworks.md) — the Rails, Django, Spring, Laravel and Go word for each Autumn concept
 - [What Happens When...](what-happens-when.md) — the request path end to end, in order, with the code that runs at each step
 - [Platform Support](platform-support.md) — what runs natively on Windows, what needs WSL2, and what is Linux-only
 
