@@ -40,8 +40,8 @@ first commit of this PR, author date kept). The first measurement (control
 `JobAdminMemoryInner.{records, delay_cancelers}`,
 `LocalJobCoordinationInner.{unique_holds, running_slots, waiting}`,
 `LocalQueueBuffer.{inner, fair}` and the capsule capture `REGISTRY`, with
-`HashMap::new()` → `HashMap::default()` at their constructors.
-[`run.sh`](2026-11-30-prospect-job-dispatch-foldhash/run.sh) measures one run.
+`HashMap::new()` → `HashMap::default()` at their constructors. The
+measurement script is inlined under Reproduce.
 
 **Stubs list (what the apparatus did not do):**
 
@@ -126,11 +126,29 @@ Gates: Bolt (profile), Warden (stub 2). No changelog fragment: nothing a user se
 
 ## 🔬 Reproduce
 
+Save this as `/tmp/run.sh` (marginal Ir per job for one run):
+
+```bash
+#!/usr/bin/env bash
+# Prospect 2026-11-30 apparatus: marginal callgrind Ir per job of the job_dispatch bench.
+# usage: run.sh <out-dir> <run-index>   (run from the repo root after building the bench)
+# Not production code. Never wire this into CI.
+set -euo pipefail
+OUT=$1; mkdir -p "$OUT"
+BIN=$(ls -t target/release/deps/job_dispatch-* | grep -v '\.d$' | head -1)
+cp "$BIN" "$OUT/bin"
+valgrind --tool=callgrind --callgrind-out-file="$OUT/cg0-$2.out" "$OUT/bin" --iterations 0 >/dev/null 2>&1
+valgrind --tool=callgrind --callgrind-out-file="$OUT/cgN-$2.out" "$OUT/bin" --iterations 2000 >/dev/null 2>&1
+a=$(grep -m1 '^summary:' "$OUT/cg0-$2.out" | awk '{print $2}')
+b=$(grep -m1 '^summary:' "$OUT/cgN-$2.out" | awk '{print $2}')
+echo "$OUT run$2 base=$a n2000=$b per_job=$(( (b-a)/2000 ))"
+```
+
+Then, from the repo root:
+
 ```bash
 git fetch origin claude/project-thread-w8h8h9 && git checkout e733a24
-R=docs/reports/2026-11-30-prospect-job-dispatch-foldhash
-git show origin/claude/project-thread-snzavz:$R/run.sh > /tmp/run.sh
-git show origin/claude/project-thread-snzavz:$R/apparatus.patch > /tmp/apparatus.patch
+git show origin/claude/project-thread-snzavz:docs/reports/2026-11-30-prospect-job-dispatch-foldhash/apparatus.patch > /tmp/apparatus.patch
 cargo build --release -p autumn-web --bench job_dispatch
 for i in 1 2 3; do bash /tmp/run.sh /tmp/assay/control $i; done
 git apply /tmp/apparatus.patch
@@ -140,4 +158,4 @@ git checkout -- autumn
 ```
 
 The apparatus never merges. This PR carries only the pre-registration, this
-report, the patch and the run script.
+report and the patch.
