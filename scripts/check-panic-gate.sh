@@ -129,6 +129,7 @@ REQUEST_PATH_MODULES=(
   crates/autumn-sketch/src/heavy_hitters.rs:default
   crates/autumn-sketch/src/bloom.rs:default
   crates/autumn-sketch/src/distinct.rs:default
+  crates/autumn-sketch/src/drift.rs:default
   crates/autumn-sketch/src/frequency.rs:default
   crates/autumn-sketch/src/minhash.rs:default
   crates/autumn-sketch/src/quantiles.rs:default
