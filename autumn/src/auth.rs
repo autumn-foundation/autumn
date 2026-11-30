@@ -3185,7 +3185,7 @@ mod tests {
         jwk
     }
 
-    /// A JWKS entry with a `kty` this crate does not know (jsonwebtoken 11's
+    /// A JWKS entry with a `kty` this crate does not know (jsonwebtoken's
     /// `AlgorithmParameters::Other`) must be rejected, not mapped to a
     /// signature algorithm.
     #[cfg(feature = "oauth2")]
@@ -3322,7 +3322,8 @@ mod tests {
         let token = jsonwebtoken::encode(
             &header,
             &claims,
-            &jsonwebtoken::EncodingKey::from_secret(b"guessed-public-key-material"),
+            &jsonwebtoken::EncodingKey::from_secret(b"guessed-public-key-material")
+                .expect("non-empty HMAC key"),
         )
         .unwrap();
 
