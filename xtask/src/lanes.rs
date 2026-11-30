@@ -235,6 +235,14 @@ pub fn lint() -> Lane {
                 &["bolt"],
             )
             .in_shard(GATES),
+            // The Ledger plan readers, on fixed Postgres and SQLite plans.
+            Step::script(
+                "ledger-catalog-self-test",
+                "Ledger plan reader (self-test)",
+                "perf/ledger_catalog.py",
+                &["self-test"],
+            )
+            .in_shard(GATES),
             Step::cmd("clippy-workspace", "Clippy", CLIPPY_WORKSPACE).in_shard("clippy-workspace"),
             Step::cmd(
                 "clippy-gated",

@@ -92,3 +92,41 @@ fn every_bench_has_a_manifest_entry() {
         }
     }
 }
+
+/// Statements that run only under `sqlite` never reach the Docker sweep. The
+/// `ledger-sqlite` lane captures the SQLite suites and gates them.
+#[test]
+fn sqlite_suites_are_captured_and_gated() {
+    let ci = ci();
+    assert!(
+        ci.lines().any(|l| l.trim() == "ledger-sqlite,"),
+        "the `test-features` matrix must list the `ledger-sqlite` lane"
+    );
+    assert!(
+        ci.lines()
+            .any(|l| l.trim() == "run: scripts/ledger-profile-sqlite.sh --check"),
+        "the `ledger-sqlite` lane must run `scripts/ledger-profile-sqlite.sh --check`"
+    );
+    let script = std::fs::read_to_string(workspace_root().join("scripts/ledger-profile-sqlite.sh"))
+        .expect("read scripts/ledger-profile-sqlite.sh");
+    assert!(
+        script.contains("features=\"sqlite,test-support,storage,ledger-capture\""),
+        "the SQLite capture must build with `sqlite` and `ledger-capture`"
+    );
+    assert!(
+        script.contains("python3 scripts/check-perf-profiles.py ledger \"$capture\""),
+        "the SQLite capture must run the ledger gate"
+    );
+}
+
+/// The SQLite plan reader has fixed cases. The lint lane runs them.
+#[test]
+fn ledger_catalog_self_test_runs_in_ci() {
+    let lanes = std::fs::read_to_string(workspace_root().join("xtask/src/lanes.rs"))
+        .expect("read xtask/src/lanes.rs");
+    let lanes: String = lanes.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        lanes.contains("\"perf/ledger_catalog.py\",&[\"self-test\"]"),
+        "the xtask `lint` lane must run `scripts/perf/ledger_catalog.py self-test`"
+    );
+}

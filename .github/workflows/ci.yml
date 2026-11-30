@@ -1434,6 +1434,7 @@ jobs:
             repl,
             webmcp,
             ledger-capture,
+            ledger-sqlite,
             widgets,
             jwt-push,
             error-reporting,
@@ -1481,6 +1482,33 @@ jobs:
             | tee "${RUNNER_TEMP}/ledger-capture-lib.log"
           grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/ledger-capture-lib.log" \
             || { echo "::error::no ledger_capture unit tests ran"; exit 1; }
+      - name: Run ledger-capture unit tests under SQLite (EXPLAIN QUERY PLAN)
+        if: matrix.lane == 'ledger-sqlite'
+        # The SQLite planner compiles only with `sqlite`. The same features as
+        # the capture below, so the step shares its build of autumn-web.
+        run: |
+          set -euo pipefail
+          cargo test -p autumn-web --features "sqlite,test-support,storage,ledger-capture" --lib ledger_capture:: \
+            | tee "${RUNNER_TEMP}/ledger-sqlite-lib.log"
+          grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/ledger-sqlite-lib.log" \
+            || { echo "::error::no ledger_capture unit tests ran"; exit 1; }
+      - name: Ledger capture of the SQLite suites, and the ledger gate
+        if: matrix.lane == 'ledger-sqlite'
+        # The Docker sweep reaches only Postgres. A statement that runs only
+        # under `sqlite` (a fleet store, a `#[cfg(feature = "sqlite")]` path)
+        # is captured here and planned with EXPLAIN QUERY PLAN. A statement
+        # with no docs/perf/ledger/queries/<fp>.toml fails: run
+        # `scripts/ledger-profile-sqlite.sh` and commit the new files.
+        env:
+          LEDGER_CAPTURE_DIR: ${{ runner.temp }}/ledger-capture-sqlite
+        run: scripts/ledger-profile-sqlite.sh --check
+      - name: Upload the SQLite Ledger capture
+        if: always() && matrix.lane == 'ledger-sqlite'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ledger-capture-sqlite
+          path: ${{ runner.temp }}/ledger-capture-sqlite
+          if-no-files-found: ignore
       - name: Check every widget family combination (#3408)
         if: matrix.lane == 'widgets'
         # Each widget family (`widgets-search`, `widgets-social`,
