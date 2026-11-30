@@ -91,7 +91,7 @@ async fn fixture_login(
 fn defender_config(allowed_origins: &[&str]) -> AutumnConfig {
     let mut config = AutumnConfig::default();
     config.security.csrf.enabled = true;
-    config.session.same_site = "None".to_owned();
+    "None".clone_into(&mut config.session.same_site);
     config.cors.allowed_origins = allowed_origins.iter().map(|o| (*o).to_owned()).collect();
     config
 }
