@@ -4,7 +4,7 @@
 //! Two workers race for one job row. The fence is `claimed_by = $me AND
 //! status = 'running'`; the job has no generation column. Statements:
 //!
-//! - claim: `pg_claim_sql_single_queue` (`autumn/src/job.rs`).
+//! - claim: `pg_claim_sql_single_queue` (`crates/autumn-web/src/job.rs`).
 //! - renew: `pg_renew_claim`, `UPDATE … SET claimed_at = NOW() WHERE id = $1
 //!   AND claimed_by = $2 AND status = 'running'`.
 //! - settle: `pg_ack_success` and `pg_nack_failure`, with the same guard.

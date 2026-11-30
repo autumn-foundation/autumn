@@ -122,7 +122,7 @@ autumn_web::app()
 ## The plugin index
 
 The plugin index is a curated list of plugins in this repository:
-[`autumn-cli/plugin-index/index.toml`](../autumn-cli/plugin-index/index.toml).
+[`crates/autumn-cli/plugin-index/index.toml`](../crates/autumn-cli/plugin-index/index.toml).
 Maintainers review each listing in a pull request. The CLI embeds the file.
 The index holds no plugin code. A listing points at crates.io, or at the
 repository of a sandboxed plugin.
@@ -916,7 +916,7 @@ Work through this list, then publish and submit for listing:
 A published crate is not yet listed. Users see it only as an unlisted,
 unverified crates.io result. To list it, open a pull request that adds it to
 the [plugin index](#the-plugin-index). Follow
-[`autumn-cli/plugin-index/README.md`](../autumn-cli/plugin-index/README.md).
+[`crates/autumn-cli/plugin-index/README.md`](../crates/autumn-cli/plugin-index/README.md).
 
 The index grants a listing only when:
 
@@ -929,7 +929,7 @@ The index grants a listing only when:
 ### Reference example: `autumn-admin-plugin`
 
 `autumn-admin-plugin` is the first-party reference for the conformance
-workflow.  See `autumn-admin-plugin/src/lib.rs` for the library-level
+workflow.  See `crates/autumn-admin-plugin/src/lib.rs` for the library-level
 conformance test that runs as part of `cargo test`.
 
 To run the CLI conformance check against the admin plugin's example app:

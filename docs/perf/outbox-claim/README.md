@@ -1,6 +1,6 @@
 # Outbox claim: partial index on pending `seq`
 
-Harness: `autumn/tests/integration/outbox_claim_profile.rs` (fixture `fixture.sql`).
+Harness: `crates/autumn-web/tests/integration/outbox_claim_profile.rs` (fixture `fixture.sql`).
 Artifacts: `baseline.txt` (commit 27a774e), `after.txt`, `write_cost.sql`, `write_cost.txt`.
 
 Reproduce (Docker, or any Postgres 16 with `pg_stat_statements` preloaded):

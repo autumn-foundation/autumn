@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the retention sweep's Postgres SQL from autumn/src/data_retention.rs.
+"""Print the retention sweep's Postgres SQL from crates/autumn-web/src/data_retention.rs.
 
 run.sh sources the output, so the harness measures the statements the source
 at the checked-out commit issues: the table, predicate and batch key per
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else (
-    Path(__file__).resolve().parents[3] / "autumn/src/data_retention.rs")
+    Path(__file__).resolve().parents[3] / "crates/autumn-web/src/data_retention.rs")
 text = SRC.read_text()
 
 

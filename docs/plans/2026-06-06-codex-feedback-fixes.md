@@ -17,7 +17,7 @@
 - Test: [feature_flags_integration.rs](file:///c:/Users/markm/autumn/autumn/tests/feature_flags_integration.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/feature_flags_integration.rs`, add a stacked handler returning a primitive (e.g. `bool`) and a test validating it compiles and runs correctly:
+In `crates/autumn-web/tests/feature_flags_integration.rs`, add a stacked handler returning a primitive (e.g. `bool`) and a test validating it compiles and runs correctly:
 
 ```rust
 #[get("/macro-gated-primitive")]
@@ -47,7 +47,7 @@ Run: `cargo test --test feature_flags_integration`
 Expected: Compile failure because the primitive wrapper tries to call `macro_gated_primitive_handler()` without passing the flag gate argument.
 
 **Step 3: Write minimal implementation**
-In `autumn-macros/src/route.rs`, update the condition for generating the `primitive_wrapper` to:
+In `crates/autumn-macros/src/route.rs`, update the condition for generating the `primitive_wrapper` to:
 
 ```rust
     let primitive_wrapper = if should_stringify_primitive_output(&input_fn.sig.output) && !has_feature_flag_attr {
@@ -59,7 +59,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-macros/src/route.rs autumn/tests/feature_flags_integration.rs
+git add crates/autumn-macros/src/route.rs crates/autumn-web/tests/feature_flags_integration.rs
 git commit -m "fix: gate primitive route wrappers on !has_feature_flag_attr"
 ```
 
@@ -72,10 +72,10 @@ git commit -m "fix: gate primitive route wrappers on !has_feature_flag_attr"
 - Test: [signed_webhooks.rs](file:///c:/Users/markm/autumn/autumn/tests/signed_webhooks.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/signed_webhooks.rs`, write a test that sends a duplicate delivery ID but with a different body/signature and verifies that it is blocked. Also write a test that sends a modified delivery ID but with the same body/signature (replay) and verifies it is blocked.
+In `crates/autumn-web/tests/signed_webhooks.rs`, write a test that sends a duplicate delivery ID but with a different body/signature and verifies that it is blocked. Also write a test that sends a modified delivery ID but with the same body/signature (replay) and verifies it is blocked.
 
 ```rust
-// In autumn/tests/signed_webhooks.rs
+// In crates/autumn-web/tests/signed_webhooks.rs
 // Test 1: duplicate-ID replay (same ID, different/tampered body) is rejected.
 // Test 2: modified-ID replay (different ID, same signature/body) is rejected.
 ```
@@ -127,7 +127,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/webhook.rs autumn/tests/signed_webhooks.rs
+git add crates/autumn-web/src/webhook.rs crates/autumn-web/tests/signed_webhooks.rs
 git commit -m "sec: reject both duplicate-ID and modified-ID replays in webhooks"
 ```
 
@@ -140,7 +140,7 @@ git commit -m "sec: reject both duplicate-ID and modified-ID replays in webhooks
 - Test: [signed_webhooks.rs](file:///c:/Users/markm/autumn/autumn/tests/signed_webhooks.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/signed_webhooks.rs`, write a test where the webhook handler panics. Verify that the replay keys are still released and can be retried.
+In `crates/autumn-web/tests/signed_webhooks.rs`, write a test where the webhook handler panics. Verify that the replay keys are still released and can be retried.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --test signed_webhooks`
@@ -181,7 +181,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/webhook.rs autumn/tests/signed_webhooks.rs
+git add crates/autumn-web/src/webhook.rs crates/autumn-web/tests/signed_webhooks.rs
 git commit -m "fix: release webhook replay keys on handler panic using Drop guard"
 ```
 
@@ -225,6 +225,6 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/security/csrf.rs
+git add crates/autumn-web/src/security/csrf.rs
 git commit -m "sec: exempt only exact paths or slash-delimited subtrees from CSRF"
 ```

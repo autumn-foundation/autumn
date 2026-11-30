@@ -14,7 +14,7 @@ findings = []
 notes = "Written by hand from the capture's normalizer and EXPLAIN (GENERIC_PLAN, COSTS OFF) on Postgres 16: the full-feature integration_tests link ran out of memory on the authoring host. The next scripts/ledger-profile.sh --refresh regenerates it. See docs/perf/scheduler-tick-claim."
 
 [[site]]
-file = "autumn/src/scheduler.rs"
+file = "crates/autumn-web/src/scheduler.rs"
 function = "autumn_web::scheduler::PostgresTickSchedulerCoordinator::prune_key"
 
 [plan]

@@ -16,7 +16,7 @@
 # pin that decides WHICH autumn-web the rest of the page is describing.
 #
 # It was gated in one place, over eight pages.
-# `autumn-cli/tests/integration/repo_hygiene.rs`'s
+# `crates/autumn-cli/tests/integration/repo_hygiene.rs`'s
 # `first_run_docs_match_current_release_line` holds a hand-listed `FIRST_RUN_DOCS`
 # array — `README.md`, `getting-started.md`, `docs-smoke.md`, `deployment.md`,
 # `websockets.md`, `tutorial/01-project-setup.md`, `tutorial/12-whats-next.md`
@@ -899,7 +899,7 @@ SUBTABLE = re.compile(
     # `workspace.` and `target.'cfg(…)'.` are the two prefixes Cargo puts in
     # front of a dependency table, and `_dependency_tables` walks both on the
     # parsed path. The fallback has to know them too: `docs/guide/edge.md` and
-    # `autumn-edge/README.md` both pin `autumn-web` under
+    # `crates/autumn-edge/README.md` both pin `autumn-web` under
     # `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`, so this is a
     # shape the corpus really uses — it reaches the parser today only because
     # those fences happen to parse.
@@ -1022,7 +1022,7 @@ def pattern_pins(body):
                 continue
             inner = _string(VERSION_KEY.search(table))
             if inner is None:
-                # `{ path = "../autumn" }` or `{ workspace = true }` pins no
+                # `{ path = "../crates/autumn-web" }` or `{ workspace = true }` pins no
                 # version, so there is nothing here to be stale.
                 continue
             spec = inner
@@ -1579,7 +1579,7 @@ def self_test():
     expect('prose pin', list(pins('add `autumn-cache-redis = "0.7"` to it')),
            [(1, 'autumn-cache-redis', '0.7')])
     expect('path dep has no version',
-           list(pins('autumn-web = { path = "../autumn" }')), [])
+           list(pins('autumn-web = { path = "../crates/autumn-web" }')), [])
     expect('workspace dep has no version',
            list(pins('autumn-web = { workspace = true }')), [])
 
@@ -1649,7 +1649,7 @@ def self_test():
                      'features = ["db"]\n'
                      '\n[package]\nversion = "0.5"\n')), [])
     expect('subtable with no version pins nothing',
-           list(pins('[dependencies.autumn-web]\npath = "../autumn"\n')), [])
+           list(pins('[dependencies.autumn-web]\npath = "../crates/autumn-web"\n')), [])
 
     # ---- the ```toml path, which is parsed rather than matched ----
     def fenced(*body):
@@ -1962,7 +1962,7 @@ def self_test():
            [(2, 'autumn-web', '0.5')])
 
     # ---- target-specific subtables on the fallback path ----
-    # `docs/guide/edge.md` and `autumn-edge/README.md` both pin `autumn-web`
+    # `docs/guide/edge.md` and `crates/autumn-edge/README.md` both pin `autumn-web`
     # under a `[target.'cfg(…)'.dependencies]` table, so this is a shape the
     # corpus really uses; it reaches the parser today only because those
     # fences parse. The fallback has to know the same prefixes.
@@ -2017,7 +2017,7 @@ def self_test():
     expect('commented-out version leaves no pin',
            list(pins(fenced('[dependencies]', 'autumn-web = {',
                             '  # version = "0.5"',
-                            '  path = "../autumn"', '}'))),
+                            '  path = "../crates/autumn-web"', '}'))),
            [])
     # A `#` INSIDE a string is data, not a comment.
     expect('hash inside a string is not a comment',

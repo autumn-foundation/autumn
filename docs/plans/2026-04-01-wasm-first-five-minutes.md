@@ -32,10 +32,10 @@ Before any implementation, treat these as the 0.2 release gate:
 ### Task 1: Lock The 0.2 Contract In Tests
 
 **Files:**
-- Modify: `autumn-cli/src/new.rs`
-- Modify: `autumn-cli/src/build.rs`
-- Modify: `autumn-cli/src/dev.rs`
-- Create: `autumn-cli/tests/wasm_first_five_minutes.rs`
+- Modify: `crates/autumn-cli/src/new.rs`
+- Modify: `crates/autumn-cli/src/build.rs`
+- Modify: `crates/autumn-cli/src/dev.rs`
+- Create: `crates/autumn-cli/tests/wasm_first_five_minutes.rs`
 
 **Step 1: Write the failing scaffold tests**
 
@@ -77,7 +77,7 @@ Expected: FAIL with missing helper / missing manifest assertions.
 **Step 5: Commit**
 
 ```bash
-git add autumn-cli/src/new.rs autumn-cli/src/build.rs autumn-cli/src/dev.rs autumn-cli/tests/wasm_first_five_minutes.rs
+git add crates/autumn-cli/src/new.rs crates/autumn-cli/src/build.rs crates/autumn-cli/src/dev.rs crates/autumn-cli/tests/wasm_first_five_minutes.rs
 git commit -m "test: lock wasm first-five-minutes contract"
 ```
 
@@ -86,14 +86,14 @@ git commit -m "test: lock wasm first-five-minutes contract"
 ### Task 2: Replace The Fake `--wasm` Scaffold With A Real One
 
 **Files:**
-- Create: `autumn-cli/src/templates/main_wasm.rs.tmpl`
-- Create: `autumn-cli/src/templates/lib_wasm.rs.tmpl`
-- Create: `autumn-cli/src/templates/client_wasm.rs.tmpl`
-- Modify: `autumn-cli/src/templates/Cargo.toml.tmpl`
-- Modify: `autumn-cli/src/new.rs`
-- Modify: `autumn-cli/src/templates/main.rs.tmpl`
-- Modify: `autumn-cli/src/templates/lib.rs.tmpl`
-- Modify: `autumn-cli/src/templates/client.rs.tmpl`
+- Create: `crates/autumn-cli/src/templates/main_wasm.rs.tmpl`
+- Create: `crates/autumn-cli/src/templates/lib_wasm.rs.tmpl`
+- Create: `crates/autumn-cli/src/templates/client_wasm.rs.tmpl`
+- Modify: `crates/autumn-cli/src/templates/Cargo.toml.tmpl`
+- Modify: `crates/autumn-cli/src/new.rs`
+- Modify: `crates/autumn-cli/src/templates/main.rs.tmpl`
+- Modify: `crates/autumn-cli/src/templates/lib.rs.tmpl`
+- Modify: `crates/autumn-cli/src/templates/client.rs.tmpl`
 
 **Step 1: Write the failing test for template selection**
 
@@ -187,7 +187,7 @@ Expected: PASS
 **Step 5: Commit**
 
 ```bash
-git add autumn-cli/src/templates autumn-cli/src/new.rs
+git add crates/autumn-cli/src/templates crates/autumn-cli/src/new.rs
 git commit -m "feat: scaffold a real wasm starter app"
 ```
 
@@ -247,12 +247,12 @@ git commit -m "feat: add minimal browser helpers for wasm starter path"
 ### Task 4: Implement The CLI WASM Asset Pipeline
 
 **Files:**
-- Modify: `autumn-cli/Cargo.toml`
-- Create: `autumn-cli/src/wasm.rs`
-- Modify: `autumn-cli/src/build.rs`
-- Modify: `autumn-cli/src/dev.rs`
-- Modify: `autumn-cli/src/main.rs`
-- Test: `autumn-cli/tests/wasm_first_five_minutes.rs`
+- Modify: `crates/autumn-cli/Cargo.toml`
+- Create: `crates/autumn-cli/src/wasm.rs`
+- Modify: `crates/autumn-cli/src/build.rs`
+- Modify: `crates/autumn-cli/src/dev.rs`
+- Modify: `crates/autumn-cli/src/main.rs`
+- Test: `crates/autumn-cli/tests/wasm_first_five_minutes.rs`
 
 **Step 1: Write the failing asset-pipeline tests**
 
@@ -309,7 +309,7 @@ Expected: PASS
 **Step 6: Commit**
 
 ```bash
-git add autumn-cli/Cargo.toml autumn-cli/src/main.rs autumn-cli/src/build.rs autumn-cli/src/dev.rs autumn-cli/src/wasm.rs autumn-cli/tests/wasm_first_five_minutes.rs
+git add crates/autumn-cli/Cargo.toml crates/autumn-cli/src/main.rs crates/autumn-cli/src/build.rs crates/autumn-cli/src/dev.rs crates/autumn-cli/src/wasm.rs crates/autumn-cli/tests/wasm_first_five_minutes.rs
 git commit -m "feat: build and manifest real wasm browser assets"
 ```
 
@@ -318,8 +318,8 @@ git commit -m "feat: build and manifest real wasm browser assets"
 ### Task 5: Make The First-Five-Minutes Story Honest In Runtime And Docs
 
 **Files:**
-- Modify: `autumn/src/wasm/mod.rs`
-- Modify: `autumn/src/lib.rs`
+- Modify: `crates/autumn-web/src/wasm/mod.rs`
+- Modify: `crates/autumn-web/src/lib.rs`
 - Modify: `README.md`
 - Modify: `docs/guide/getting-started.md`
 - Modify: `examples/reddit-clone/README.md`
@@ -364,7 +364,7 @@ Expected: PASS
 **Step 5: Commit**
 
 ```bash
-git add autumn/src/wasm/mod.rs autumn/src/lib.rs README.md docs/guide/getting-started.md examples/reddit-clone/README.md
+git add crates/autumn-web/src/wasm/mod.rs crates/autumn-web/src/lib.rs README.md docs/guide/getting-started.md examples/reddit-clone/README.md
 git commit -m "docs: make wasm first-five-minutes story honest"
 ```
 
@@ -373,8 +373,8 @@ git commit -m "docs: make wasm first-five-minutes story honest"
 ### Task 6: Add An End-To-End Release Gate
 
 **Files:**
-- Modify: `autumn-cli/tests/e2e.rs`
-- Create: `autumn-cli/tests/e2e_wasm.rs`
+- Modify: `crates/autumn-cli/tests/e2e.rs`
+- Create: `crates/autumn-cli/tests/e2e_wasm.rs`
 - Optionally create: `examples/wasm-counter/Cargo.toml`
 - Optionally create: `examples/wasm-counter/src/main.rs`
 - Optionally create: `examples/wasm-counter/src/lib.rs`
@@ -422,7 +422,7 @@ Expected: PASS
 **Step 5: Commit**
 
 ```bash
-git add autumn-cli/tests/e2e.rs autumn-cli/tests/e2e_wasm.rs examples/wasm-counter
+git add crates/autumn-cli/tests/e2e.rs crates/autumn-cli/tests/e2e_wasm.rs examples/wasm-counter
 git commit -m "test: add end-to-end wasm release gate"
 ```
 

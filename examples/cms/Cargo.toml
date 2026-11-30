@@ -9,7 +9,7 @@ publish = false
 # sanitizes through ammonia) that the editor and comment bodies both need;
 # `storage` + `multipart` + `variants` back the media library and its
 # on-demand image thumbnails.
-autumn-web = { path = "../../autumn", features = [
+autumn-web = { path = "../../crates/autumn-web", features = [
     "maud",
     "htmx",
     "db",
@@ -31,7 +31,7 @@ tokio = { version = "1", features = ["full"] }
 validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
-autumn-web = { path = "../../autumn", features = ["test-support"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["test-support"] }
 example-e2e = { path = "../../example-e2e" }
 serde_json = "1"
 # A `pg_stat_statements`-instrumented Postgres for the Ledger profiling
