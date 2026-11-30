@@ -333,6 +333,19 @@ mod tests {
                 )
                 .route("/echo", axum::routing::any(echo))
                 .route(
+                    "/signature",
+                    axum::routing::get(|headers: axum::http::HeaderMap| async move {
+                        let header = |name: &str| {
+                            headers
+                                .get(name)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or_default()
+                                .to_owned()
+                        };
+                        format!("{}\n{}", header("signature-input"), header("signature"))
+                    }),
+                )
+                .route(
                     "/status/{code}",
                     axum::routing::get(
                         |axum::extract::Path(code): axum::extract::Path<u16>| async move {
@@ -618,6 +631,39 @@ mod tests {
         shutdown.cancel();
         server.close().await;
         peers.client.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_web_bot_auth_signature_covers_the_authority_that_is_sent() {
+        use base64::Engine as _;
+
+        let peers = Peers::new().await;
+        let seed = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let key = crate::aeo::web_bot_auth::WebBotAuthKey::from_seed_b64(&seed).unwrap();
+        let signer = crate::aeo::web_bot_auth::WebBotAuthSigner::new(key, "https://bot.example");
+        let client = Client::new()
+            .with_iroh(peers.client.clone())
+            .with_base_url(peers.base());
+        let response = tokio::time::timeout(
+            DEADLINE,
+            client.get("/signature").sign_web_bot_auth(&signer).send(),
+        )
+        .await
+        .expect("in time")
+        .expect("sent");
+        let text = response.text();
+        let (input, signature) = text.split_once('\n').expect("two headers");
+        let created: u64 = input
+            .split(";created=")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .and_then(|n| n.parse().ok())
+            .expect("a created time");
+        // h3 sends the endpoint id as the authority, so the signature covers it.
+        let expected = signer.sign(&peers.server.id().to_string(), created);
+        assert_eq!(signature, expected.signature);
+        assert_eq!(input, expected.signature_input);
+        peers.close().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

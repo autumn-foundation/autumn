@@ -2477,7 +2477,10 @@ impl RequestBuilder {
             .query()
             .map_or_else(String::new, |query| format!("?{query}"));
         let uri = format!("https://{}{path}{query}", target.id);
-        let mut request = outbound_request(self, url, uri, None, deadline_header)
+        // A Web Bot Auth signature covers the authority that h3 sends.
+        let sent = reqwest::Url::parse(&uri)
+            .map_err(|error| AttemptError::Fatal(ClientError::Iroh(error.to_string())))?;
+        let mut request = outbound_request(self, &sent, uri, None, deadline_header)
             .map_err(|error| AttemptError::Fatal(ClientError::Iroh(error)))?;
         // A `Host` that is not the authority makes h3 close the connection,
         // which other requests share.
@@ -3964,8 +3967,9 @@ enum AttemptError {
 
 /// The request one attempt of the sim or iroh path sends: the caller's
 /// method, headers and body, the trace context, the deadline header, a
-/// `Content-Length` and a fresh Web Bot Auth signature. `uri` is the request
-/// target. `host`, when given, goes in `Host` unless the caller set one.
+/// `Content-Length` and a fresh Web Bot Auth signature over `url`. `uri` is
+/// the request target. `host`, when given, goes in `Host` unless the caller
+/// set one.
 fn outbound_request(
     request: &RequestBuilder,
     url: &reqwest::Url,
