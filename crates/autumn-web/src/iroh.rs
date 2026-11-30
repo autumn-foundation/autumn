@@ -44,6 +44,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{IrohAddressLookup, IrohConfig, IrohRelayMode, parse_iroh_peer};
 
+mod quic;
+mod serve;
+
+pub(crate) use serve::spawn_app;
+pub use serve::{APP_ALPN, IrohPeer, OptionalIrohPeer, peer_socket_addr};
+
 pub use ::iroh::EndpointId;
 
 /// The ALPN of the cluster transport.
@@ -415,8 +421,11 @@ impl IrohNode {
     /// Else any peer does. Returns the queue of connections. A second call
     /// for the same ALPN replaces the first.
     ///
-    /// The endpoint can accept 0-RTT data. A handler that must not act on
-    /// replayable data refuses streams where `RecvStream::is_0rtt` is true.
+    /// The endpoint accepts 0-RTT data: iroh 1.5 has no switch for it, and on
+    /// a server `RecvStream::is_0rtt` does not mark it. rustls makes each
+    /// session ticket single-use, so a captured early request can run at
+    /// most once more, in a race. A handler that must not run twice uses an
+    /// idempotency key.
     #[must_use]
     pub fn register(&self, alpn: &[u8]) -> mpsc::Receiver<Connection> {
         let allow = (!self.inner.allowed_peers.is_empty())

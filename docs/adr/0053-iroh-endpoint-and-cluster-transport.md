@@ -57,6 +57,9 @@ Option 3.
   stop it, and are out of scope.
 - The endpoint closes after the cluster departs, because the farewell goes
   on it.
+- The endpoint accepts 0-RTT data; iroh 1.5 has no switch for it (see ADR
+  0054). The cluster does not depend on it: the replay watermark drops a
+  replayed frame.
 
 ## Consequences
 

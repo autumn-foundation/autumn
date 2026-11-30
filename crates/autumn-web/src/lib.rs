@@ -206,6 +206,9 @@ pub mod hooks;
 /// Gated behind the off-by-default `http3` feature.
 #[cfg(feature = "http3")]
 pub mod http3;
+// The HTTP/3 server core: the TLS listener and the iroh endpoint share it.
+#[cfg(any(feature = "http3", feature = "iroh"))]
+pub(crate) mod h3_server;
 pub mod http_server;
 #[cfg(feature = "i18n")]
 pub mod i18n;

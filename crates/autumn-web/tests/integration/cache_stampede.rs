@@ -474,6 +474,7 @@ async fn swr_serves_stale_and_refreshes_in_background() {
     // path and parks forever — consuming zero attempts. The 120s timeout
     // converts that parked-waiter hang into a clean `Elapsed` failure instead
     // of dangling until the job-level timeout.
+    let mut last_seen = String::new();
     let refreshed = tokio::time::timeout(HANG_GUARD, async {
         let mut refreshed = None;
         for _ in 0..1_000 {
@@ -488,6 +489,7 @@ async fn swr_serves_stale_and_refreshes_in_background() {
                 refreshed = Some(v);
                 break;
             }
+            last_seen = v;
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         refreshed
@@ -498,7 +500,17 @@ async fn swr_serves_stale_and_refreshes_in_background() {
          waiter on a refresh that signalled completion but never published, so the attempt \
          cap never advanced",
     )
-    .expect("background refresh must publish the new value after it finishes computing");
+    .unwrap_or_else(|| {
+        // Show what the reads got, so a failure tells a lost write from a stuck stale value.
+        let now = read_through_metrics().snapshot();
+        panic!(
+            "background refresh must publish the new value after it finishes computing; \
+             last read: {last_seen:?}, fills run: {}, stale serves: {}, fills: {}",
+            fill_count.load(Ordering::SeqCst),
+            now.stale_serves - before.stale_serves,
+            now.fills - before.fills,
+        )
+    });
     assert_eq!(refreshed, "v2");
 
     let after = read_through_metrics().snapshot();

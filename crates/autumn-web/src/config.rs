@@ -268,6 +268,8 @@
 //! | `AUTUMN_IROH__ALLOWED_PEERS` | `iroh.allowed_peers` | comma-separated endpoint ids |
 //! | `AUTUMN_IROH__ALLOW_READABLE_SECRET_KEY` | `iroh.allow_readable_secret_key` | `bool` |
 //! | `AUTUMN_IROH__ALLOW_HTTP_RELAY` | `iroh.allow_http_relay` | `bool` |
+//! | `AUTUMN_IROH__SERVE_APP` | `iroh.serve_app` | `bool` |
+//! | `AUTUMN_IROH__SERVE_APP_TO_ANY_PEER` | `iroh.serve_app_to_any_peer` | `bool` |
 //! | `AUTUMN_SHADOW__ENABLED` | `shadow.enabled` | `bool` |
 //! | `AUTUMN_SHADOW__TARGET` | `shadow.target` | `String` |
 //! | `AUTUMN_SHADOW__SAMPLE_RATE` | `shadow.sample_rate` | `f64` |
@@ -3593,6 +3595,10 @@ impl ClusterConfig {
 /// relay_urls = ["https://relay.example.com"]
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent TOML switch"
+)]
 pub struct IrohConfig {
     /// Master switch. When `false` (the default), nothing binds.
     #[serde(default)]
@@ -3635,6 +3641,16 @@ pub struct IrohConfig {
     /// default: a relay URL must be `https://`.
     #[serde(default)]
     pub allow_http_relay: bool,
+
+    /// Serve the app over the endpoint, as HTTP/3 on ALPN `h3`, to the peers
+    /// in `allowed_peers`. Off by default.
+    #[serde(default)]
+    pub serve_app: bool,
+
+    /// With `serve_app`, serve any peer that can dial the endpoint, with no
+    /// `allowed_peers` list. Off by default.
+    #[serde(default)]
+    pub serve_app_to_any_peer: bool,
 }
 
 fn default_iroh_secret_key_path() -> std::path::PathBuf {
@@ -3657,6 +3673,8 @@ impl Default for IrohConfig {
             allowed_peers: Vec::new(),
             allow_readable_secret_key: false,
             allow_http_relay: false,
+            serve_app: false,
+            serve_app_to_any_peer: false,
         }
     }
 }
@@ -3821,6 +3839,13 @@ impl IrohConfig {
                      {url:?} (for a local relay over http://, set iroh.allow_http_relay = true)"
                 )));
             }
+        }
+        if self.serve_app && self.allowed_peers.is_empty() && !self.serve_app_to_any_peer {
+            return Err(ConfigError::Validation(
+                "iroh.serve_app = true needs iroh.allowed_peers: the endpoint ids that may call \
+                 the app. To serve any peer, set iroh.serve_app_to_any_peer = true"
+                    .to_owned(),
+            ));
         }
         for (index, peer) in self.allowed_peers.iter().enumerate() {
             if let Err(reason) = parse_iroh_peer(peer).and_then(|(_, direct)| {
@@ -8349,6 +8374,12 @@ impl AutumnConfig {
             env,
             "AUTUMN_IROH__ALLOW_HTTP_RELAY",
             &mut self.iroh.allow_http_relay,
+        );
+        parse_env_bool(env, "AUTUMN_IROH__SERVE_APP", &mut self.iroh.serve_app);
+        parse_env_bool(
+            env,
+            "AUTUMN_IROH__SERVE_APP_TO_ANY_PEER",
+            &mut self.iroh.serve_app_to_any_peer,
         );
     }
 
@@ -20872,6 +20903,8 @@ path = "/healthz"
         for key in [
             "allow_readable_secret_key",
             "allow_http_relay",
+            "serve_app",
+            "serve_app_to_any_peer",
             "enabled",
             "secret_key_path",
             "bind_addr",
@@ -20940,6 +20973,33 @@ path = "/healthz"
             "[iroh]\nenabled = true\nallowed_peers = [\"{bad}\"]\n"
         ));
         assert!(err.contains("iroh.allowed_peers[0]"), "{err}");
+    }
+
+    #[test]
+    fn iroh_serve_app_needs_an_allow_list_or_an_explicit_opt_in() {
+        let err = iroh_error("[iroh]\nenabled = true\nserve_app = true\n");
+        assert!(err.contains("iroh.allowed_peers"), "{err}");
+        assert!(err.contains("serve_app_to_any_peer"), "{err}");
+        for extra in [
+            format!("allowed_peers = [\"{PEER_A}\"]\n"),
+            "serve_app_to_any_peer = true\n".to_owned(),
+        ] {
+            let config: AutumnConfig = toml::from_str(&format!(
+                "[iroh]\nenabled = true\nserve_app = true\n{extra}"
+            ))
+            .expect("parses");
+            assert!(
+                config.validate().is_ok(),
+                "{extra}: {:?}",
+                config.validate()
+            );
+        }
+        let env = MockEnv::new()
+            .with("AUTUMN_IROH__SERVE_APP", "true")
+            .with("AUTUMN_IROH__SERVE_APP_TO_ANY_PEER", "true");
+        let mut config = AutumnConfig::default();
+        config.apply_env_overrides_with_env(&env);
+        assert!(config.iroh.serve_app && config.iroh.serve_app_to_any_peer);
     }
 
     #[test]

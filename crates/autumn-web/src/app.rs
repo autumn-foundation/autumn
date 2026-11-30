@@ -6184,6 +6184,17 @@ impl AppBuilder {
         // connect-info type. When it goes live depends on how the process started
         // (see below).
         let http_limits = crate::http_server::HttpLimits::from(&config.server.http);
+        // The app over iroh: the same service, for iroh peers. The drain waits
+        // for its requests too.
+        #[cfg(feature = "iroh")]
+        let iroh_app_task = crate::iroh::spawn_app(
+            iroh_node.as_ref(),
+            &config.iroh,
+            service.clone(),
+            &http_limits,
+            std::time::Duration::from_secs(shutdown_timeout),
+            server_shutdown_wait.clone(),
+        );
         let server_future: std::pin::Pin<
             Box<dyn std::future::Future<Output = std::io::Result<()>> + Send + 'static>,
         > = match bound_listener {
@@ -6586,6 +6597,12 @@ impl AppBuilder {
             exit_stop_managed_pg();
             std::process::exit(1);
         });
+        // Inside the watchdog's deadline, as the TCP drain: an iroh request that
+        // outlives `shutdown_timeout_secs` is counted as aborted.
+        #[cfg(feature = "iroh")]
+        if let Some(task) = iroh_app_task {
+            let _ = task.await;
+        }
         shutdown_task.abort();
         server_result.unwrap_or_else(|e| {
             tracing::error!("Server error: {e}");
