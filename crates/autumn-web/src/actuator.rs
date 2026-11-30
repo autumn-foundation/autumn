@@ -868,7 +868,7 @@ pub struct QueueStatus {
 #[derive(Default)]
 struct QueueGaugeState {
     /// Job name → the queue it drains from.
-    name_to_queue: HashMap<String, String>,
+    name_to_queue: HashMap<String, String, foldhash::fast::RandomState>,
     /// Queue → ready-at timestamps (epoch ms) of jobs still waiting to start.
     /// A mark whose ready-at is in the future belongs to a scheduled (delayed)
     /// job that is not yet claimable, so it is excluded from ready depth/age
@@ -876,7 +876,7 @@ struct QueueGaugeState {
     ///
     /// Only authoritative on the local backend. On the durable backends this
     /// still records marks (harmless) but [`Self::surveyed`] overrides them.
-    waiting: HashMap<String, std::collections::VecDeque<u64>>,
+    waiting: HashMap<String, std::collections::VecDeque<u64>, foldhash::fast::RandomState>,
     /// Backend-derived per-queue gauges from the durable survey (issue #1752).
     /// When `Some`, this authoritative snapshot — refreshed each survey tick
     /// from the durable store — backs [`JobRegistry::queue_snapshot`] instead
@@ -1033,7 +1033,7 @@ fn now_epoch_ms() -> u64 {
 /// Registry of ad-hoc jobs and their runtime status.
 #[derive(Clone)]
 pub struct JobRegistry {
-    inner: Arc<RwLock<HashMap<String, JobStatus>>>,
+    inner: Arc<RwLock<HashMap<String, JobStatus, foldhash::fast::RandomState>>>,
     queues: Arc<RwLock<QueueGaugeState>>,
     /// Clock the queue gauges stamp and compare their epoch-ms marks on.
     ///
@@ -1066,7 +1066,7 @@ impl JobRegistry {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            inner: Arc::new(RwLock::new(HashMap::new())),
+            inner: Arc::new(RwLock::new(HashMap::default())),
             queues: Arc::new(RwLock::new(QueueGaugeState::default())),
             clock: Arc::new(RwLock::new(
                 Arc::new(crate::time::SystemClock) as Arc<dyn crate::time::ClockSource>
@@ -1858,7 +1858,10 @@ impl JobRegistry {
     /// Snapshot all registered jobs.
     #[must_use]
     pub fn snapshot(&self) -> HashMap<String, JobStatus> {
-        self.inner.read().map(|g| g.clone()).unwrap_or_default()
+        self.inner
+            .read()
+            .map(|g| g.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default()
     }
 
     /// Add `count` dead letters that a trim removed.
