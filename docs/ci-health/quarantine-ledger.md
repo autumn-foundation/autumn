@@ -46,6 +46,30 @@ quarantine, per the rule above.
 
 ## Open entries
 
+### `Test (Docker deploy)`: fixture `docker build` cannot reach the Ubuntu apt mirror (observed, external, not quarantined)
+
+- **Observed**: 4 times: trunk-dev run 46240500276 (2026-11-29), runs
+  46239853670 and 46422279467 (PR #3842, 2026-11-30), plus one more in the
+  2026-11-16..30 census. All three tests in `deploy_e2e` fail at
+  `build_fixture_image` (`deploy_e2e.rs:80`).
+- **Owner**: Semaphore (CI-health routine).
+- **Diagnose-by**: 2026-12-14.
+- **Rerun-rate baseline**: no same-commit rerun yet. The same job passed on
+  the PR's previous head 30 minutes earlier, so this tracks the mirror, not
+  the code.
+- **Failure signature**: `Could not connect to archive.ubuntu.com:80 (...),
+  connection timed out`, then `E: Package 'openssh-server' has no
+  installation candidate` / `E: Unable to locate package curl` in the
+  fixture Dockerfile's `RUN apt-get update && apt-get install ...`.
+- **Mechanism (if known)**: unpinned external service. Every run builds the
+  systemd-ubuntu fixture image from scratch and needs a live Ubuntu mirror
+  over HTTP. Candidate fix: build the fixture from an image that already has
+  `openssh-server` and `curl`, or cache the built image, so a run does not
+  depend on the mirror. Not applied yet: it changes the deploy fixture, which
+  needs a look at what the tests rely on in it.
+- **Linked issue/PR**: #3842 comment.
+- **Skip mechanism**: none; the test still runs.
+
 ### `Trybuild rest`: runner shutdown signal (observed, infra, not quarantined)
 
 - **Observed**: 2026-10-26, trunk-dev run 40364710727 (head `900dd93c`), job
@@ -270,6 +294,24 @@ quarantine, per the rule above.
   testcontainers, `query_count_asserts` failed 2 of 3 tests without this fix;
   with it, 20/20 sequential and 20/20 parallel runs passed. Unit test
   `request_query_timer_ignores_the_pool_recycle_ping`.
+- **Third defect the fix exposed**: the PR's `Test (Docker)` then timed
+  out at 90 minutes in the `cms` suite, on
+  `deleting_an_author_takes_the_hierarchy_lock`. Reproduced locally: alone
+  it passes, in the full suite (`--test-threads=1`) it hangs. `pg_locks`
+  during the hang: the test's `worker` connection sat `idle in transaction`
+  holding the page-hierarchy advisory lock, and the final `delete_user`
+  waited on it. The test drops `delete_user` on a 750 ms timeout inside its
+  transaction, with the lock request already sent; once the test releases
+  the lock, that request is granted to the abandoned transaction, and the
+  connection goes back to the pool still holding it. It passed before only
+  because the pool's idle queue was full of dead connections, so the next
+  checkout walked past them and recycled `worker` (closing it). With live
+  connections the pool hands out an older idle one and `worker` keeps the
+  lock. Fix (in `examples/cms` and the synced starter): the test ends the
+  abandoned transaction with `ROLLBACK` before returning `worker`. Full
+  `cms` suite: hung before, 221/221 passed after. The same pool behaviour
+  in an app (a request cancelled inside `Db::tx` returns a connection that
+  holds its locks until it is next checked out) is filed separately.
 - **Status**: closed 2026-11-30 by the 🚦 Semaphore PR that adds the
   `pool_runtime` fix. Watch `Coverage (db-ignored)` for the signature over
   the next two weeks.
