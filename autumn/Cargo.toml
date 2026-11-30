@@ -926,6 +926,12 @@ required-features = ["constela"]
 # Adaptive admission adds no allocations to an admitted request (issue #3068).
 # Own binary for the same `allocation-counter` global-allocator reason as
 # `config_alloc_gate` above.
+# Boots `run()` with no `.routes()` handlers and probes it over HTTP. Its own
+# binary: `run()` installs process-wide state.
+[[test]]
+name = "zero_routes_boot"
+path = "tests/zero_routes_boot.rs"
+
 [[test]]
 name = "admission_alloc_gate"
 path = "tests/admission_alloc_gate.rs"
