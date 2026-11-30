@@ -18558,6 +18558,96 @@ mod tests {
         clear_global_job_client();
     }
 
+    static PAYLOAD_SEEN: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+    fn payload_recording_handler(
+        _state: AppState,
+        payload: Value,
+    ) -> Pin<Box<dyn Future<Output = AutumnResult<()>> + Send + 'static>> {
+        if let Ok(mut seen) = PAYLOAD_SEEN.lock() {
+            *seen = Some(payload);
+        }
+        Box::pin(async move { Ok(()) })
+    }
+
+    // With no interceptor installed the enqueue and run paths move the payload
+    // instead of copying it. The handler and the admin record must still each
+    // see the whole payload.
+    #[tokio::test]
+    async fn local_job_without_interceptor_delivers_the_whole_payload() {
+        let _guard = global_job_runtime_test_lock().lock().await;
+        clear_global_job_client();
+        if let Ok(mut seen) = PAYLOAD_SEEN.lock() {
+            *seen = None;
+        }
+
+        let state = AppState::for_test().with_profile("dev");
+        assert!(
+            state
+                .extension::<Arc<dyn crate::interceptor::JobInterceptor>>()
+                .is_none(),
+            "this test covers the no-interceptor path"
+        );
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        start_runtime(
+            vec![JobInfo::new(
+                "payload_recording",
+                1,
+                10,
+                payload_recording_handler,
+            )],
+            &state,
+            &shutdown,
+            &crate::config::JobConfig::default(),
+            true,
+        )
+        .expect("job runtime should start");
+
+        let payload = serde_json::json!({
+            "user_id": "u-7",
+            "email": "u7@example.com",
+            "tags": ["a", "b"],
+        });
+        crate::job::enqueue("payload_recording", payload.clone())
+            .await
+            .expect("enqueue");
+
+        let mut received = None;
+        for _ in 0..200 {
+            received = PAYLOAD_SEEN.lock().ok().and_then(|seen| seen.clone());
+            if received.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            received.as_ref(),
+            Some(&payload),
+            "handler gets the payload it was enqueued with"
+        );
+
+        let admin = job_admin_backend(&state).expect("local runtime installs a job admin backend");
+        let snapshot = admin
+            .snapshot(JobAdminQuery::default())
+            .await
+            .expect("snapshot");
+        let record = snapshot
+            .completed
+            .records
+            .iter()
+            .chain(snapshot.running.records.iter())
+            .find(|record| record.name == "payload_recording")
+            .expect("admin record for the job");
+        assert_eq!(
+            record.principal_id.as_deref(),
+            Some("u-7"),
+            "admin record keeps the payload too"
+        );
+
+        shutdown.cancel();
+        clear_global_job_client();
+    }
+
     #[tokio::test]
     async fn combined_role_runs_workers_and_executes_enqueued_jobs() {
         let _guard = global_job_runtime_test_lock().lock().await;
