@@ -129,6 +129,7 @@ REQUEST_PATH_MODULES=(
   autumn-sketch/src/heavy_hitters.rs:default
   autumn-sketch/src/bloom.rs:default
   autumn-sketch/src/distinct.rs:default
+  autumn-sketch/src/drift.rs:default
   autumn-sketch/src/frequency.rs:default
   autumn-sketch/src/minhash.rs:default
   autumn-sketch/src/quantiles.rs:default

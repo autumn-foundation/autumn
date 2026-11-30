@@ -10,6 +10,7 @@
 //! - [`reservoir`]: a fair sample of `k` items.
 //! - [`bloom`]: have we seen this key before?
 //! - [`minhash`]: how alike are these two sets?
+//! - [`drift`]: did this latency distribution move?
 //!
 //! Each has a shared form behind a mutex, to put in an `Arc` and record from
 //! every handler. Sketches of one shape merge, so per-replica sketches add up
@@ -18,6 +19,7 @@
 
 pub mod bloom;
 pub mod distinct;
+pub mod drift;
 pub mod frequency;
 pub mod heavy_hitters;
 pub mod minhash;

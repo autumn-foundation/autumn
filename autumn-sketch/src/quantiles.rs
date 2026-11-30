@@ -293,6 +293,16 @@ impl DdSketch {
         *self = self.empty_like();
     }
 
+    /// The number of zeros recorded; they rank below every bucket.
+    pub(crate) const fn zero_count(&self) -> u64 {
+        self.zeros
+    }
+
+    /// The non-zero buckets as `(key, count)`, lowest key first.
+    pub(crate) fn buckets(&self) -> impl Iterator<Item = (i32, u64)> + '_ {
+        self.buckets.iter().map(|(&key, &count)| (key, count))
+    }
+
     /// An empty sketch with this one's accuracy and cap.
     fn empty_like(&self) -> Self {
         Self::new(self.alpha).with_max_buckets(self.max_buckets)
