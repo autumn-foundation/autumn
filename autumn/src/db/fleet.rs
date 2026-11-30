@@ -1121,6 +1121,8 @@ struct Counters {
 
 struct Inner<E: FleetEngine> {
     engine: E,
+    /// `None`: the default fleet. See [`FleetName`](crate::fleet_layout::FleetName).
+    name: Option<crate::fleet_layout::FleetName>,
     root: PathBuf,
     template: FleetPathTemplate,
     max_open: usize,
@@ -1139,6 +1141,8 @@ struct Inner<E: FleetEngine> {
     ownership: std::sync::OnceLock<Arc<super::fleet_ownership::FleetOwnership>>,
     /// The shared volume lock held while ownership is installed.
     volume_lock: Mutex<Option<VolumeLock>>,
+    /// The fleet cast its release vote.
+    ownership_voted: AtomicBool,
     /// Set when the fleet logged [`UNREPLICATED_WARNING`].
     unreplicated_warned: AtomicBool,
     state: Mutex<State<E>>,
@@ -1168,6 +1172,7 @@ impl<E: FleetEngine> Clone for DatabaseFleet<E> {
 impl<E: FleetEngine> fmt::Debug for DatabaseFleet<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DatabaseFleet")
+            .field("name", &self.display_name())
             .field("mode", &self.mode())
             .field("root", &self.inner.root)
             .field("path", &self.inner.template.as_str())
@@ -1212,6 +1217,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         Ok(Self {
             inner: Arc::new(Inner {
                 engine: engine(&root),
+                name: None,
                 root,
                 template,
                 max_open: config.max_open.max(1),
@@ -1227,6 +1233,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
                 replication: std::sync::OnceLock::new(),
                 ownership: std::sync::OnceLock::new(),
                 volume_lock: Mutex::new(None),
+                ownership_voted: AtomicBool::new(false),
                 unreplicated_warned: AtomicBool::new(false),
                 state: Mutex::new(State::default()),
                 lifecycle: std::sync::RwLock::new(Vec::new()),
@@ -1242,6 +1249,38 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     #[must_use]
     pub fn engine(&self) -> &E {
         &self.inner.engine
+    }
+
+    /// This fleet with the name `name` (issue #3826). Name every fleet of an
+    /// app but one: two fleets with no name ship to the same replica keys,
+    /// so the second replication install refuses. Name the fleet before
+    /// anything holds a clone of it.
+    ///
+    /// # Errors
+    ///
+    /// [`FleetError::Io`] when a clone of the fleet exists.
+    pub fn named(mut self, name: crate::fleet_layout::FleetName) -> Result<Self, FleetError> {
+        let inner = Arc::get_mut(&mut self.inner).ok_or_else(|| FleetError::Io {
+            op: "name the fleet",
+            detail: "name the fleet before it is cloned or installed".to_owned(),
+        })?;
+        inner.name = Some(name);
+        Ok(self)
+    }
+
+    /// The name of this fleet. `None`: the default fleet.
+    #[must_use]
+    pub fn name(&self) -> Option<&crate::fleet_layout::FleetName> {
+        self.inner.name.as_ref()
+    }
+
+    /// The name for logs and health: the name, or `default`.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.inner
+            .name
+            .as_ref()
+            .map_or("default", crate::fleet_layout::FleetName::as_str)
     }
 
     /// What one database holds.
@@ -1341,6 +1380,11 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     /// [`refresh`](super::fleet_ownership::FleetOwnership::refresh):
     /// [`start_ownership`](Self::start_ownership) does both in that order.
     ///
+    /// Several fleets of one app can install one ownership (issue #3826).
+    /// A slot then has one owner and one epoch for every engine, and the
+    /// ranges are released only when every fleet is ready
+    /// ([`release_ownership`](Self::release_ownership)).
+    ///
     /// The process first takes a shared OS lock on the root, so that
     /// [`release_ownership`](Self::release_ownership) knows when it is the
     /// last process on the volume. Without it, the process it replaces could
@@ -1348,8 +1392,9 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     ///
     /// # Errors
     ///
-    /// [`FleetError::Io`] when the volume lock cannot be taken, or when
-    /// ownership is already installed.
+    /// [`FleetError::Io`] when the volume lock cannot be taken, when
+    /// ownership is already installed, or when a fleet that shares the
+    /// ownership has already cast its release vote.
     pub fn install_ownership(
         &self,
         ownership: Arc<super::fleet_ownership::FleetOwnership>,
@@ -1365,6 +1410,14 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             op: "lock the fleet volume",
             detail: error.to_string(),
         })?;
+        if !ownership.join() {
+            return Err(FleetError::Io {
+                op: "install fleet ownership",
+                detail: "the ownership is shutting down: a fleet that shares it has voted to \
+                         release"
+                    .to_owned(),
+            });
+        }
         self.inner
             .ownership
             .set(ownership)
@@ -1405,19 +1458,63 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     /// left unshipped. Otherwise the leases lapse. They also lapse when the
     /// store does not answer within a renew interval, or when a store call
     /// outlived the loop's shutdown wait: it may still extend a lease.
+    ///
+    /// When several fleets share the ownership, each one votes here, once
+    /// (issue #3826). The last vote releases, and only when every fleet was
+    /// ready. A fleet that never calls this keeps the ranges: they lapse.
+    /// Stop the fleet's [`spawn_ownership`](Self::spawn_ownership) loop
+    /// first.
     pub async fn release_ownership(&self) -> bool {
+        use super::fleet_ownership::Vote;
         let Some(ownership) = self.ownership() else {
             return false;
         };
-        if self.unshipped() {
-            tracing::warn!("fleet ownership: unshipped writes; the ranges lapse instead");
+        if self.inner.ownership_voted.swap(true, Ordering::AcqRel) {
             return false;
+        }
+        let lock = self.ready_to_release(ownership).await;
+        let locks = match ownership.vote(lock.map(|lock| Box::new(lock) as Box<dyn Send>)) {
+            Vote::Release(locks) => locks,
+            Vote::Waiting => {
+                tracing::info!(
+                    fleet = self.display_name(),
+                    "fleet ownership: ready; the last fleet that shares the ownership releases"
+                );
+                return false;
+            }
+            Vote::Lapse => return false,
+        };
+        let released = tokio::time::timeout(ownership.renew_interval(), ownership.release_all())
+            .await
+            .is_ok();
+        drop(locks);
+        if !released {
+            tracing::warn!("fleet ownership: the store did not answer; the ranges lapse instead");
+        }
+        released
+    }
+
+    /// The exclusive volume lock when this fleet may release: nothing is
+    /// unshipped, no store call runs, and no other process serves the
+    /// volume. `None` otherwise, with the reason logged. A fleet with
+    /// unshipped writes keeps its shared lock, so another process on the
+    /// volume does not see itself as the last one.
+    async fn ready_to_release(
+        &self,
+        ownership: &super::fleet_ownership::FleetOwnership,
+    ) -> Option<VolumeLock> {
+        if self.unshipped() {
+            tracing::warn!(
+                fleet = self.display_name(),
+                "fleet ownership: unshipped writes; the ranges lapse instead"
+            );
+            return None;
         }
         if ownership.unsettled() {
             tracing::warn!(
                 "fleet ownership: a store call is still running; the ranges lapse instead"
             );
-            return false;
+            return None;
         }
         let shared = self
             .inner
@@ -1425,28 +1522,20 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        if shared.is_none() {
-            return false;
-        }
-        drop(shared);
+        drop(shared?);
         let root = self.root().to_path_buf();
         let last = crate::time::spawn_blocking(move || VolumeLock::exclusive(&root))
             .await
             .ok()
             .and_then(Result::ok)
             .flatten();
-        let Some(_last) = last else {
-            tracing::info!("fleet ownership: another process on this volume serves; not released");
-            return false;
-        };
-        if tokio::time::timeout(ownership.renew_interval(), ownership.release_all())
-            .await
-            .is_err()
-        {
-            tracing::warn!("fleet ownership: the store did not answer; the ranges lapse instead");
-            return false;
+        if last.is_none() {
+            tracing::info!(
+                fleet = self.display_name(),
+                "fleet ownership: another process on this volume serves; not released"
+            );
         }
-        true
+        last
     }
 
     /// The epoch to open `key` under: `None` without ownership.

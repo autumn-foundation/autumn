@@ -3423,9 +3423,21 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   `on_startup`, after `DatabaseFleet::with_engine`, before the first open.
   It gives the same parts as `[database.fleet]`: replica, tombstones,
   `replication:fleet`, loop. `[replication]` off: `NoReplication`. A second
-  fleet on one replica root: `RootInUse`. Without it, a standby that becomes
-  the owner opens empty databases; a fleet with ownership and no replica logs one
-  warning. Guide: "Shipping a plugin engine".
+  fleet with the same name on one replica root: `RootInUse`. Without it, a
+  standby that becomes the owner opens empty databases; a fleet with ownership
+  and no replica logs one warning. Guide: "Shipping a plugin engine".
+- Several fleets in one app (issue #3826), e.g. `[database.fleet]` plus a
+  DuckDB fleet: name every fleet but one,
+  `DatabaseFleet::with_engine(&config, engine)?.named(FleetName::parse("duckdb")?)?`
+  (`autumn_web::fleet_layout::FleetName`; `DatabaseFleet::builder(..).name(..)`
+  for `SQLite`). A named fleet ships under `<root>/fleets/<name>/fleet/`, keeps
+  tombstones `<name>/<key>` and reports `replication:fleet:<name>`. Two fleets
+  on one `root`: `FleetRootShared`. Serve every fleet under one ownership with
+  `autumn_web::fleet::join_ownership(&state, &fleet, ownership_config)` (same
+  owner and slots, or refused); at shutdown stop each loop, then each fleet's
+  `release_ownership` votes and the last ready vote releases. Find fleets with
+  `insert_fleet`, `fleet_named::<E>`, `resolve_named`, `resolve_key_named`.
+  Guide: "More than one fleet".
 - Cross-tenant analytics (0.10.0, issue #3236): query the lake, not the volume.
   `fleet.lake()?.materialize().await?.query(sql)`
   (`autumn_web::db::fleet_lake`) restores each live tenant from its replica

@@ -233,10 +233,13 @@ mod store {
 
     use super::{Duration, TOMBSTONE_TABLE, Timestamp, Tombstone, from_millis};
     use crate::db::RuntimeConnection;
+    use crate::fleet_layout::{FleetName, qualify_tombstone_key};
     use crate::time::ClockSource;
 
     /// The DDL, applied on first use. Times are epoch milliseconds of the app
-    /// clock.
+    /// clock. `fleet` is the name of the fleet, `''` for the default fleet.
+    /// The `key` of a named fleet holds its name (`<name>/<key name>`), so
+    /// two fleets never write one row.
     const SCHEMA_SQL: &str = "\
     CREATE TABLE IF NOT EXISTS _autumn_fleet_tombstones (
         key          TEXT    NOT NULL PRIMARY KEY,
@@ -247,8 +250,24 @@ mod store {
         next_attempt BIGINT  NOT NULL DEFAULT 0,
         last_error   TEXT,
         marked       INTEGER NOT NULL DEFAULT 0,
-        owner        TEXT    NOT NULL DEFAULT ''
+        owner        TEXT    NOT NULL DEFAULT '',
+        fleet        TEXT    NOT NULL DEFAULT ''
     );";
+
+    /// Whether a table made before the `fleet` column has it (issue #3826).
+    const HAS_FLEET_SQL: &str = "SELECT COUNT(*) AS n FROM pragma_table_info('_autumn_fleet_tombstones') \
+         WHERE name = 'fleet'";
+
+    /// Adds the `fleet` column to a table made before it. Every old row is a
+    /// row of the default fleet.
+    const ADD_FLEET_SQL: &str =
+        "ALTER TABLE _autumn_fleet_tombstones ADD COLUMN fleet TEXT NOT NULL DEFAULT ''";
+
+    #[derive(diesel::QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = BigInt)]
+        n: i64,
+    }
 
     /// A failure of the tombstone store.
     #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -305,6 +324,31 @@ mod store {
 
     const COLUMNS: &str = "key, deleted_at, confirmed, purge_after, attempts, next_attempt, last_error, marked, owner";
 
+    /// Adds the `fleet` column to a table made before it. Two processes can
+    /// boot at once: when the other one added it first, the check after the
+    /// failed add sees it.
+    async fn add_fleet_column(conn: &mut RuntimeConnection) -> Result<(), TombstoneError> {
+        if has_fleet_column(conn).await? {
+            return Ok(());
+        }
+        match conn.batch_execute(ADD_FLEET_SQL).await {
+            Ok(()) => Ok(()),
+            Err(error) if has_fleet_column(conn).await? => {
+                tracing::debug!(%error, "fleet tombstones: another process added the fleet column");
+                Ok(())
+            }
+            Err(error) => Err(store_error("schema")(error)),
+        }
+    }
+
+    async fn has_fleet_column(conn: &mut RuntimeConnection) -> Result<bool, TombstoneError> {
+        diesel::sql_query(HAS_FLEET_SQL)
+            .load::<Count>(conn)
+            .await
+            .map(|rows| rows.first().is_some_and(|row| row.n > 0))
+            .map_err(store_error("schema"))
+    }
+
     /// A connection to the control database. See
     /// [`FleetTombstones::checkout`].
     pub struct ControlConnection(
@@ -322,11 +366,15 @@ mod store {
         control: Pool<RuntimeConnection>,
         clock: Arc<dyn ClockSource>,
         schema: tokio::sync::OnceCell<()>,
+        /// The fleet the rows belong to. `None`: the default fleet.
+        fleet: Option<FleetName>,
     }
 
     impl std::fmt::Debug for FleetTombstones {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("FleetTombstones").finish_non_exhaustive()
+            f.debug_struct("FleetTombstones")
+                .field("fleet", &self.fleet)
+                .finish_non_exhaustive()
         }
     }
 
@@ -339,7 +387,50 @@ mod store {
                 control,
                 clock,
                 schema: tokio::sync::OnceCell::new(),
+                fleet: None,
             }
+        }
+
+        /// These tombstones for the rows of the fleet `fleet` (issue #3826).
+        /// `None`: the default fleet. Two fleets on one control database
+        /// read and write only their own rows.
+        #[must_use]
+        pub fn for_fleet(mut self, fleet: Option<FleetName>) -> Self {
+            self.fleet = fleet;
+            self
+        }
+
+        /// The fleet the rows belong to. `None`: the default fleet.
+        #[must_use]
+        pub const fn fleet(&self) -> Option<&FleetName> {
+            self.fleet.as_ref()
+        }
+
+        /// The `fleet` column of this fleet's rows.
+        fn fleet_column(&self) -> &str {
+            self.fleet.as_ref().map_or("", FleetName::as_str)
+        }
+
+        /// The stored key of the database `key`.
+        fn stored(&self, key: &str) -> String {
+            qualify_tombstone_key(self.fleet.as_ref(), key)
+        }
+
+        /// The database name of a stored key of this fleet.
+        fn unstored<'k>(&self, stored: &'k str) -> &'k str {
+            self.fleet.as_ref().map_or(stored, |name| {
+                stored
+                    .strip_prefix(name.as_str())
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .unwrap_or(stored)
+            })
+        }
+
+        /// A stored row as the row of this fleet's key.
+        fn row(&self, row: Row) -> Tombstone {
+            let mut tombstone = Tombstone::from(row);
+            tombstone.key = self.unstored(&tombstone.key).to_owned();
+            tombstone
         }
 
         /// The clock that stamps the rows.
@@ -372,7 +463,8 @@ mod store {
                 .get_or_try_init(|| async {
                     conn.batch_execute(SCHEMA_SQL)
                         .await
-                        .map_err(store_error("schema"))
+                        .map_err(store_error("schema"))?;
+                    add_fleet_column(&mut conn).await
                 })
                 .await?;
             Ok(conn)
@@ -415,7 +507,7 @@ mod store {
             present: bool,
             owner: &str,
         ) -> Result<(), TombstoneError> {
-            let row = Tombstone::new(key, self.now(), retention, false);
+            let row = Tombstone::new(&self.stored(key), self.now(), retention, false);
             let conflict = if present {
                 "DO UPDATE SET deleted_at = excluded.deleted_at, confirmed = 0, \
                  purge_after = excluded.purge_after, attempts = 0, next_attempt = 0, \
@@ -424,13 +516,14 @@ mod store {
                 "DO NOTHING"
             };
             diesel::sql_query(format!(
-                "INSERT INTO {TOMBSTONE_TABLE} ({COLUMNS}) VALUES (?, ?, 0, ?, 0, 0, NULL, 0, ?) \
-                 ON CONFLICT (key) {conflict}"
+                "INSERT INTO {TOMBSTONE_TABLE} ({COLUMNS}, fleet) \
+                 VALUES (?, ?, 0, ?, 0, 0, NULL, 0, ?, ?) ON CONFLICT (key) {conflict}"
             ))
             .bind::<Text, _>(&row.key)
             .bind::<BigInt, _>(row.deleted_at.as_millisecond())
             .bind::<BigInt, _>(row.purge_after.as_millisecond())
             .bind::<Text, _>(owner)
+            .bind::<Text, _>(self.fleet_column())
             .execute(&mut *conn.0)
             .await
             .map(drop)
@@ -446,14 +539,15 @@ mod store {
         pub async fn put(&self, row: &Tombstone) -> Result<(), TombstoneError> {
             let mut conn = self.conn().await?;
             diesel::sql_query(format!(
-                "INSERT INTO {TOMBSTONE_TABLE} ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                "INSERT INTO {TOMBSTONE_TABLE} ({COLUMNS}, fleet) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
                  ON CONFLICT (key) DO UPDATE SET deleted_at = excluded.deleted_at, \
                  confirmed = excluded.confirmed, purge_after = excluded.purge_after, \
                  attempts = excluded.attempts, next_attempt = excluded.next_attempt, \
                  last_error = excluded.last_error, marked = excluded.marked, \
                  owner = excluded.owner"
             ))
-            .bind::<Text, _>(&row.key)
+            .bind::<Text, _>(self.stored(&row.key))
             .bind::<BigInt, _>(row.deleted_at.as_millisecond())
             .bind::<Integer, _>(i32::from(row.confirmed))
             .bind::<BigInt, _>(row.purge_after.as_millisecond())
@@ -462,6 +556,7 @@ mod store {
             .bind::<Nullable<Text>, _>(row.last_error.as_deref())
             .bind::<Integer, _>(i32::from(row.marked))
             .bind::<Text, _>(&row.owner)
+            .bind::<Text, _>(self.fleet_column())
             .execute(&mut *conn)
             .await
             .map(drop)
@@ -486,7 +581,7 @@ mod store {
         ) -> Result<Option<Tombstone>, TombstoneError> {
             let now = self.now();
             // The retention runs from now; the cutoff can be later.
-            let mut row = Tombstone::new(key, now, retention, true);
+            let mut row = Tombstone::new(&self.stored(key), now, retention, true);
             row.deleted_at = floor.map_or(now, |floor| floor.max(now));
             let mut conn = self.conn().await?;
             diesel::sql_query(format!(
@@ -514,7 +609,7 @@ mod store {
             diesel::sql_query(format!(
                 "UPDATE {TOMBSTONE_TABLE} SET marked = 1 WHERE key = ?"
             ))
-            .bind::<Text, _>(key)
+            .bind::<Text, _>(self.stored(key))
             .execute(&mut *conn)
             .await
             .map(drop)
@@ -531,15 +626,15 @@ mod store {
             let rows: Vec<Row> = diesel::sql_query(format!(
                 "SELECT {COLUMNS} FROM {TOMBSTONE_TABLE} WHERE key = ?"
             ))
-            .bind::<Text, _>(key)
+            .bind::<Text, _>(self.stored(key))
             .load(&mut *conn)
             .await
             .map_err(store_error("read"))?;
-            Ok(rows.into_iter().next().map(Tombstone::from))
+            Ok(rows.into_iter().next().map(|row| self.row(row)))
         }
 
-        /// At most `limit` rows in key order, after the key `after`. Page with
-        /// the last key of the previous page.
+        /// At most `limit` rows of this fleet in key order, after the key
+        /// `after`. Page with the last key of the previous page.
         ///
         /// # Errors
         ///
@@ -551,14 +646,16 @@ mod store {
         ) -> Result<Vec<Tombstone>, TombstoneError> {
             let mut conn = self.conn().await?;
             let rows: Vec<Row> = diesel::sql_query(format!(
-                "SELECT {COLUMNS} FROM {TOMBSTONE_TABLE} WHERE key > ? ORDER BY key LIMIT ?"
+                "SELECT {COLUMNS} FROM {TOMBSTONE_TABLE} WHERE fleet = ? AND key > ? \
+                 ORDER BY key LIMIT ?"
             ))
-            .bind::<Text, _>(after.unwrap_or(""))
+            .bind::<Text, _>(self.fleet_column())
+            .bind::<Text, _>(after.map_or_else(String::new, |after| self.stored(after)))
             .bind::<BigInt, _>(i64::try_from(limit).unwrap_or(i64::MAX))
             .load(&mut *conn)
             .await
             .map_err(store_error("list"))?;
-            Ok(rows.into_iter().map(Tombstone::from).collect())
+            Ok(rows.into_iter().map(|row| self.row(row)).collect())
         }
 
         /// Drop the row of `key` (a purge, a restore or a re-create).
@@ -569,7 +666,7 @@ mod store {
         pub async fn remove(&self, key: &str) -> Result<(), TombstoneError> {
             let mut conn = self.conn().await?;
             diesel::sql_query(format!("DELETE FROM {TOMBSTONE_TABLE} WHERE key = ?"))
-                .bind::<Text, _>(key)
+                .bind::<Text, _>(self.stored(key))
                 .execute(&mut *conn)
                 .await
                 .map(drop)
@@ -595,7 +692,7 @@ mod store {
                 Some(owner) => diesel::sql_query(format!(
                     "DELETE FROM {TOMBSTONE_TABLE} WHERE key = ? AND confirmed = 0 AND owner = ?"
                 ))
-                .bind::<Text, _>(key)
+                .bind::<Text, _>(self.stored(key))
                 .bind::<Text, _>(owner)
                 .execute(&mut *conn)
                 .await,
@@ -603,7 +700,7 @@ mod store {
                     diesel::sql_query(format!(
                         "DELETE FROM {TOMBSTONE_TABLE} WHERE key = ? AND confirmed = 0"
                     ))
-                    .bind::<Text, _>(key)
+                    .bind::<Text, _>(self.stored(key))
                     .execute(&mut *conn)
                     .await
                 }
@@ -631,7 +728,7 @@ mod store {
             .bind::<Integer, _>(i32::try_from(row.attempts).unwrap_or(i32::MAX))
             .bind::<BigInt, _>(row.next_attempt_at.as_millisecond())
             .bind::<Nullable<Text>, _>(row.last_error.as_deref())
-            .bind::<Text, _>(&row.key)
+            .bind::<Text, _>(self.stored(&row.key))
             .execute(&mut *conn)
             .await
             .map_err(store_error("record failure"))?;
@@ -797,6 +894,116 @@ mod tests {
 
     fn store(dir: &std::path::Path, clock: &crate::time::TickingClock) -> FleetTombstones {
         FleetTombstones::new(control(dir), Arc::new(clock.clone()))
+    }
+
+    fn named(name: &str) -> Option<crate::fleet_layout::FleetName> {
+        Some(crate::fleet_layout::FleetName::parse(name).unwrap())
+    }
+
+    /// Issue #3826: two fleets on one control database keep their rows apart.
+    #[tokio::test]
+    async fn two_fleets_read_and_write_only_their_own_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clock = crate::time::TickingClock::starting_at(at(1_000));
+        let default = store(tmp.path(), &clock);
+        let duck = store(tmp.path(), &clock).for_fleet(named("duckdb"));
+        let rocks = store(tmp.path(), &clock).for_fleet(named("rocks"));
+        let retention = Duration::from_secs(60);
+        duck.record("tenant:acme", retention, false, "duck")
+            .await
+            .unwrap();
+        rocks
+            .record("tenant:globex", retention, false, "rocks")
+            .await
+            .unwrap();
+
+        assert_eq!(default.get("tenant:acme").await.unwrap(), None);
+        assert_eq!(rocks.get("tenant:acme").await.unwrap(), None);
+        let row = duck.get("tenant:acme").await.unwrap().unwrap();
+        assert_eq!(
+            row.key, "tenant:acme",
+            "the row names the key, not the fleet"
+        );
+        assert!(default.list_after(None, 10).await.unwrap().is_empty());
+        let listed: Vec<String> = duck
+            .list_after(None, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.key)
+            .collect();
+        assert_eq!(listed, ["tenant:acme"]);
+        assert!(
+            duck.list_after(Some("tenant:acme"), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // The default fleet's row of the same key is its own row.
+        default
+            .record("tenant:acme", retention, false, "default")
+            .await
+            .unwrap();
+        duck.confirm("tenant:acme", retention, None).await.unwrap();
+        assert!(!default.get("tenant:acme").await.unwrap().unwrap().confirmed);
+        assert!(duck.get("tenant:acme").await.unwrap().unwrap().confirmed);
+        duck.set_marked("tenant:acme").await.unwrap();
+        let failed = duck
+            .record_failure(duck.get("tenant:acme").await.unwrap().unwrap(), "down")
+            .await
+            .unwrap();
+        assert_eq!(failed.key, "tenant:acme");
+        assert_eq!(duck.get("tenant:acme").await.unwrap().unwrap().attempts, 1);
+        assert_eq!(
+            default.get("tenant:acme").await.unwrap().unwrap().attempts,
+            0
+        );
+        duck.put(&failed).await.unwrap();
+        duck.remove("tenant:acme").await.unwrap();
+        assert!(duck.get("tenant:acme").await.unwrap().is_none());
+        assert!(default.get("tenant:acme").await.unwrap().is_some());
+        default
+            .remove_pending("tenant:acme", Some("default"))
+            .await
+            .unwrap();
+        assert!(default.get("tenant:acme").await.unwrap().is_none());
+        assert!(rocks.get("tenant:globex").await.unwrap().is_some());
+        rocks.remove_pending("tenant:globex", None).await.unwrap();
+        assert!(rocks.get("tenant:globex").await.unwrap().is_none());
+    }
+
+    /// A control database made before the `fleet` column gets it, and its
+    /// rows stay the default fleet's.
+    #[tokio::test]
+    async fn an_old_table_gets_the_fleet_column() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut conn = control(tmp.path()).get().await.unwrap();
+        conn.batch_execute(
+            "CREATE TABLE _autumn_fleet_tombstones (
+                key TEXT NOT NULL PRIMARY KEY, deleted_at BIGINT NOT NULL,
+                confirmed INTEGER NOT NULL DEFAULT 0, purge_after BIGINT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0, next_attempt BIGINT NOT NULL DEFAULT 0,
+                last_error TEXT, marked INTEGER NOT NULL DEFAULT 0,
+                owner TEXT NOT NULL DEFAULT '');
+             INSERT INTO _autumn_fleet_tombstones (key, deleted_at, purge_after)
+                VALUES ('tenant:acme', 1, 1);",
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        let clock = crate::time::TickingClock::starting_at(at(1_000));
+
+        let default = store(tmp.path(), &clock);
+        let listed = default.list_after(None, 10).await.unwrap();
+
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].key, "tenant:acme");
+        let duck = store(tmp.path(), &clock).for_fleet(named("duckdb"));
+        assert!(duck.list_after(None, 10).await.unwrap().is_empty());
+        // A second store on the same database finds the column.
+        let again = store(tmp.path(), &clock);
+        assert_eq!(again.list_after(None, 10).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

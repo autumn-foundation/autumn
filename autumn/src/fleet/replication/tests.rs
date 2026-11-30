@@ -14,7 +14,7 @@ use crate::db::fleet::test_engine::{TextEngine, Warnings};
 use crate::db::fleet::{DatabaseFleet, UNREPLICATED_WARNING};
 use crate::db::fleet_ownership::{FleetOwnership, MemoryOwnership, OwnerId, SlotRange};
 use crate::db::fleet_replication::{FLEET_REPLICATION_INDICATOR, FleetReplication};
-use crate::fleet_layout::FleetMode;
+use crate::fleet_layout::{FleetMode, FleetName};
 
 const HOUR: Duration = Duration::from_hours(1);
 
@@ -354,8 +354,16 @@ async fn with_no_control_database_the_replica_has_no_tombstones() {
 fn the_errors_name_the_cause() {
     let root_in_use = InstallReplicationError::RootInUse {
         root: "app/dev".to_owned(),
+        name: "default".to_owned(),
         claimed_by: "/var/fleet".to_owned(),
     };
+    assert!(root_in_use.to_string().contains("named"), "{root_in_use}");
+    let shared = InstallReplicationError::FleetRootShared {
+        root: "/var/fleet".to_owned(),
+        claimed_by: "duckdb".to_owned(),
+    };
+    assert!(shared.to_string().contains("duckdb"), "{shared}");
+    assert!(shared.to_string().contains("/var/fleet"), "{shared}");
     assert!(
         root_in_use.to_string().contains("/var/fleet"),
         "{root_in_use}"
@@ -370,4 +378,171 @@ fn the_errors_name_the_cause() {
         !thread.to_string().contains("no threads"),
         "not twice: {thread}"
     );
+}
+
+fn duckdb() -> FleetName {
+    FleetName::parse("duckdb").unwrap()
+}
+
+/// Writes `value` to the database of `tenant` and ships it.
+async fn write_and_ship(fleet: &DatabaseFleet<TextEngine>, tenant: &str, value: &str) {
+    let key = fleet.key_for(tenant).unwrap();
+    let db = fleet.open(&key).await.unwrap();
+    TextEngine::write(db.handle(), value).unwrap();
+    drop(db);
+    fleet.ship_now(&key).await.unwrap();
+}
+
+/// The objects under the replica of `tenant` in `fleet`.
+fn objects(fleet: &DatabaseFleet<TextEngine>, tenant: &str) -> Vec<String> {
+    let replication = fleet.replication().expect("the fleet replicates");
+    let key = fleet.key_for(tenant).unwrap();
+    replication
+        .destination()
+        .list(&format!("{}/", replication.root_for(&key)))
+        .unwrap()
+}
+
+/// Issue #3826: the default fleet and a named fleet replicate side by side.
+/// Each one ships under its own keys and reports its own health.
+#[tokio::test]
+async fn a_named_fleet_replicates_next_to_the_default_fleet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = replicated_state(tmp.path()).await;
+    let first_config = config(&tmp.path().join("sqlite"));
+    let first = fleet(&first_config, Some(HOUR));
+    let second_config = config(&tmp.path().join("duckdb"));
+    let second = fleet(&second_config, Some(HOUR)).named(duckdb()).unwrap();
+
+    assert_eq!(
+        install_replication(&state, &first, &first_config).unwrap(),
+        ReplicationInstall::Installed
+    );
+    assert_eq!(
+        install_replication(&state, &second, &second_config).unwrap(),
+        ReplicationInstall::Installed
+    );
+
+    let key = second.key_for("acme").unwrap();
+    let first_root = first.replication().unwrap().root_for(&key);
+    let second_root = second.replication().unwrap().root_for(&key);
+    assert!(first_root.ends_with("/fleet/tenant/acme"), "{first_root}");
+    assert!(
+        second_root.ends_with("/fleets/duckdb/fleet/tenant/acme"),
+        "{second_root}"
+    );
+    write_and_ship(&first, "acme", "sqlite row").await;
+    write_and_ship(&second, "acme", "duckdb row").await;
+    let first_objects = objects(&first, "acme");
+    let second_objects = objects(&second, "acme");
+    assert!(!first_objects.is_empty() && !second_objects.is_empty());
+    assert!(
+        first_objects
+            .iter()
+            .all(|object| !object.contains("/fleets/")),
+        "the default fleet lists none of the named fleet's objects: {first_objects:?}"
+    );
+    assert!(
+        second_objects
+            .iter()
+            .all(|object| object.contains("/fleets/duckdb/")),
+        "{second_objects:?}"
+    );
+    let health = state.health_indicator_registry();
+    assert!(health.contains(FLEET_REPLICATION_INDICATOR));
+    assert!(health.contains(&format!("{FLEET_REPLICATION_INDICATOR}:duckdb")));
+    first.close_all().await;
+    second.close_all().await;
+    stop(&first);
+    stop(&second);
+}
+
+/// Two fleets of one name still collide, also when both have a name.
+#[tokio::test]
+async fn two_fleets_of_one_name_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = replicated_state(tmp.path()).await;
+    let first_config = config(&tmp.path().join("first"));
+    let first = fleet(&first_config, Some(HOUR)).named(duckdb()).unwrap();
+    install_replication(&state, &first, &first_config).unwrap();
+    let second_config = config(&tmp.path().join("second"));
+    let second = fleet(&second_config, Some(HOUR)).named(duckdb()).unwrap();
+
+    let error = install_replication(&state, &second, &second_config).unwrap_err();
+
+    match &error {
+        InstallReplicationError::RootInUse { root, name, .. } => {
+            assert_eq!(name, "duckdb");
+            assert!(root.ends_with("/fleets/duckdb"), "{root}");
+        }
+        other => panic!("{other}"),
+    }
+    assert!(second.replication().is_none(), "nothing installed");
+    stop(&first);
+}
+
+/// Two names on one fleet root are refused: the fleets would open each
+/// other's files.
+#[tokio::test]
+async fn two_names_on_one_fleet_root_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = replicated_state(tmp.path()).await;
+    let root = tmp.path().join("fleet");
+    let first_config = config(&root);
+    let first = fleet(&first_config, Some(HOUR));
+    install_replication(&state, &first, &first_config).unwrap();
+    let second = fleet(&first_config, Some(HOUR)).named(duckdb()).unwrap();
+
+    let error = install_replication(&state, &second, &first_config).unwrap_err();
+
+    assert!(
+        matches!(&error, InstallReplicationError::FleetRootShared { claimed_by, .. } if claimed_by == "default"),
+        "{error}"
+    );
+    assert!(second.replication().is_none(), "nothing installed");
+    stop(&first);
+}
+
+/// A delete in a named fleet leaves the database of the same tenant in the
+/// default fleet alone: its tombstone, its replica and its file.
+#[tokio::test]
+async fn a_delete_in_one_fleet_leaves_the_other_fleet_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = replicated_state(tmp.path()).await;
+    let first_config = config(&tmp.path().join("sqlite"));
+    let first = fleet(&first_config, Some(HOUR));
+    let second_config = config(&tmp.path().join("duckdb"));
+    let second = fleet(&second_config, Some(HOUR)).named(duckdb()).unwrap();
+    install_replication(&state, &first, &first_config).unwrap();
+    install_replication(&state, &second, &second_config).unwrap();
+    write_and_ship(&first, "acme", "kept").await;
+    write_and_ship(&second, "acme", "deleted").await;
+    let key = second.key_for("acme").unwrap();
+    let kept = objects(&first, "acme");
+
+    assert!(second.delete(&key).await.unwrap());
+    let report = second.purge_deleted_replicas().await;
+
+    assert_eq!(report.failed, 0, "{report:?}");
+    assert!(
+        objects(&second, "acme").is_empty(),
+        "the named replica is purged"
+    );
+    assert_eq!(objects(&first, "acme"), kept, "the default replica stays");
+    assert!(first.exists(&key), "the default fleet's file stays");
+    let first_tombstones = first.replication().unwrap().tombstones().unwrap();
+    let second_tombstones = second.replication().unwrap().tombstones().unwrap();
+    assert!(first_tombstones.get(&key.name()).await.unwrap().is_none());
+    assert!(
+        first_tombstones
+            .list_after(None, 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the default fleet lists no row of the named fleet"
+    );
+    assert_eq!(second_tombstones.fleet(), Some(&duckdb()));
+    first.close_all().await;
+    stop(&first);
+    stop(&second);
 }

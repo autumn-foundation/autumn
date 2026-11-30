@@ -511,6 +511,7 @@ impl diesel::migration::MigrationSource<diesel::sqlite::Sqlite> for ChainedMigra
 /// Builder for a [`DatabaseFleet`] outside app boot (tests, tools).
 pub struct DatabaseFleetBuilder {
     config: DatabaseFleetConfig,
+    name: Option<crate::fleet_layout::FleetName>,
     connect_timeout_secs: u64,
     migrations: Vec<FleetSet>,
     apply_on_open: bool,
@@ -577,6 +578,14 @@ impl DatabaseFleetBuilder {
         self
     }
 
+    /// The name of the fleet. Default: none, the default fleet. See
+    /// [`DatabaseFleet::named`].
+    #[must_use]
+    pub fn name(mut self, name: crate::fleet_layout::FleetName) -> Self {
+        self.name = Some(name);
+        self
+    }
+
     /// Connection timeout of each database's pool. Default: 5 s.
     #[must_use]
     pub const fn connect_timeout_secs(mut self, secs: u64) -> Self {
@@ -593,7 +602,11 @@ impl DatabaseFleetBuilder {
     pub fn build(self) -> Result<DatabaseFleet, FleetError> {
         let mut migrations = FleetMigrations::from_sets(self.migrations, self.apply_on_open);
         migrations.refuse_unknown = self.refuse_unknown;
-        DatabaseFleet::from_parts(&self.config, self.connect_timeout_secs, migrations)
+        let fleet = DatabaseFleet::from_parts(&self.config, self.connect_timeout_secs, migrations)?;
+        match self.name {
+            Some(name) => fleet.named(name),
+            None => Ok(fleet),
+        }
     }
 }
 
@@ -611,6 +624,7 @@ impl DatabaseFleet<SqliteEngine> {
     pub const fn builder(config: DatabaseFleetConfig) -> DatabaseFleetBuilder {
         DatabaseFleetBuilder {
             config,
+            name: None,
             connect_timeout_secs: 5,
             migrations: Vec::new(),
             apply_on_open: true,

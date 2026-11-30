@@ -1220,7 +1220,8 @@ Core has no generic extractor. Each plugin names its own and maps its own
 errors.
 
 - **The fleet.** `resolve::<E>` uses the `DatabaseFleet<E>` in the app
-  state. Put it there with `state.insert_extension(fleet)`, for example in a
+  state. Put it there with `autumn_web::fleet::insert_fleet(&state, fleet)`
+  (or `state.insert_extension(fleet)`), for example in a
   `state_initializer`. Without it, `resolve` returns `503` (`NoFleet`). With
   `sqlite`, `resolve::<SqliteEngine>` also finds the fleet of
   `[database.fleet]`.
@@ -1228,13 +1229,66 @@ errors.
   with no request.
 - **No routing key.** A request with no tenant returns `400`
   (`NoRoutingKey`). An app state with no config returns `503`.
-- **Ownership.** `autumn_web::fleet::ownership_store(state)` returns the store
-  of `fleet_ownership_store`, else the SQL store of the control database.
-  Give it to `FleetOwnership::new`, then call `DatabaseFleet::start_ownership`
-  and `DatabaseFleet::spawn_ownership` before the first request.
+- **Ownership.** Call `autumn_web::fleet::join_ownership(&state, &fleet,
+  ownership_config)`, then `DatabaseFleet::spawn_ownership`, before the
+  first request. All fleets of the app share one ownership. See
+  [More than one fleet](#more-than-one-fleet).
 - **Replication.** Call `autumn_web::fleet::install_replication` before the
   first request too. Without it, a standby that becomes the owner opens empty
   databases. See [Shipping a plugin engine](#shipping-a-plugin-engine).
+
+### More than one fleet
+
+An app can run several fleets at once (issue #3826): the `SQLite` fleet of
+`[database.fleet]` and a DuckDB fleet of a plugin, or two fleets of one
+engine. Give every fleet but one a name:
+
+```rust,ignore
+use autumn_web::fleet_layout::FleetName;
+
+let fleet = DatabaseFleet::with_engine(&config, DuckDbEngine::new())?
+    .named(FleetName::parse("duckdb")?)?;
+autumn_web::fleet::install_replication(&state, &fleet, &config)?;
+if let Some(ownership) = &config.ownership {
+    autumn_web::fleet::join_ownership(&state, &fleet, ownership).await?;
+}
+autumn_web::fleet::insert_fleet(&state, fleet)?;
+```
+
+The fleet with no name is the default fleet. A name is 1 to 32 bytes of
+`a-z`, `0-9`, `_` and `-`, and is not `default`. Name the fleet before you
+clone it. The name keeps the fleets apart where they share a store:
+
+| Where | Default fleet | Fleet `duckdb` |
+| --- | --- | --- |
+| Replica keys | `<root>/fleet/tenant/<id>` | `<root>/fleets/duckdb/fleet/tenant/<id>` |
+| Tombstones on the control database | `tenant:<id>` | `duckdb/tenant:<id>`, `fleet = 'duckdb'` |
+| Health | `replication:fleet` | `replication:fleet:duckdb` |
+
+So a delete of `acme` in one fleet does not touch `acme` in the other. The
+default fleet keeps its keys, so an app with one fleet sees no change.
+
+- **One name per replica root.** A second fleet with the same name, also a
+  second fleet with no name, gets `InstallReplicationError::RootInUse`.
+- **One fleet per directory.** Two fleets on one `root` get
+  `InstallReplicationError::FleetRootShared`, also with two names.
+- **One ownership.** `join_ownership` builds the ownership for the first
+  fleet and installs the same one for the others. A slot then has one owner
+  and one epoch for every engine: a tenant's databases move between hosts
+  together, and the `421` of one engine is the `421` of all of them. Each
+  fleet's `[..ownership]` must name the same owner and slots, or the join
+  is refused. Core's `[database.fleet]` joins the same way.
+- **Release at shutdown.** Stop the fleet's `spawn_ownership` loop, then
+  call `release_ownership`. Each fleet votes once. The last vote releases
+  the ranges, and only when every fleet was ready: shipped, and the last
+  process on its volume. A fleet that is not ready, or never votes, keeps
+  the ranges for all of them: they lapse. `verification/fleet_shared_ownership.rs`
+  proves the rule.
+- **Two fleets of one engine.** `fleet_of::<E>` finds the fleet with no
+  name, or the only named one. With more, use `fleet_named::<E>(state,
+  name)`, `resolve_named` and `resolve_key_named`.
+- **Memory.** `max_open` and `max_resident_bytes` are per fleet. Two fleets
+  on one host share its memory: size the two budgets together.
 
 ### Sidecar engines
 
@@ -1288,12 +1342,14 @@ It is the same code core uses for the `SQLite` fleet of `[database.fleet]`:
 - It reads `restore_missing`, `replica_retention_after_delete`,
   `restore_check_sample` and `replication_workers` from the section.
 - It keeps the tombstones on the control database.
-- It registers the `replication:fleet` health indicator and starts the loop.
+- It registers the `replication:fleet` health indicator
+  (`replication:fleet:<name>` for a named fleet) and starts the loop.
 - With `[replication]` off it installs nothing and returns
   `ReplicationInstall::NoReplication`.
-- One replica root holds one fleet. A second fleet gets
-  `InstallReplicationError::RootInUse`. Two fleets with one tenant id write
-  the same keys.
+- One replica root holds one fleet of each name. A second fleet with the
+  same name gets `InstallReplicationError::RootInUse`: two fleets with one
+  name and one tenant id write the same keys. Name it with
+  `DatabaseFleet::named`. See [More than one fleet](#more-than-one-fleet).
 - `InstallReplicationError::Thread` leaves a replica with no loop. Stop the
   boot.
 - A one-off task (`autumn task`) builds no `[replication]`. There the

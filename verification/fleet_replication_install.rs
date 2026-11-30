@@ -20,11 +20,15 @@ verus! {
 //   that is not in `Rebuild` mode.
 // - With a source, an install connects the fleet or refuses. It never
 //   leaves a fleet with ownership and no replica in silence.
-// - A source holds at most one fleet. The source refuses a second fleet,
-//   and the state does not change.
+// - A source holds at most one fleet of each name (issue #3826). It refuses
+//   a second fleet of a name, and a second fleet on one fleet root, and the
+//   state does not change then. Two fleets with two names and two roots
+//   both install. `verification/fleet_names.rs` proves that their replica
+//   keys never meet.
 
-/// One fleet.
+/// One fleet. `name` 0 is the default fleet.
 pub struct Fleet {
+    pub name: nat,
     pub root: nat,
     pub ownership: bool,
     pub rebuild: bool,
@@ -34,16 +38,26 @@ pub struct Fleet {
     pub warnings: nat,
 }
 
-/// The `[replication]` source. `None`: `[replication]` is off.
+/// The `[replication]` source. `None`: `[replication]` is off. `claimed`
+/// maps the name of each fleet that ships here to its fleet root.
 pub struct Source {
-    pub claimed: Option<nat>,
+    pub claimed: Map<nat, nat>,
 }
 
 pub enum Outcome {
     Installed,
     NoReplication,
     AlreadyReplicates,
+    /// A fleet of this name ships here already.
     RootInUse,
+    /// A fleet of another name ships here from this fleet root.
+    FleetRootShared,
+}
+
+/// Another name ships from `root`.
+pub open spec fn root_taken(s: Source, name: nat, root: nat) -> bool {
+    exists|other: nat| #[trigger] s.claimed.contains_key(other) && other != name
+        && s.claimed[other] == root
 }
 
 /// The warning rule.
@@ -55,6 +69,7 @@ pub open spec fn should_warn(f: Fleet) -> bool {
 pub open spec fn warn(f: Fleet) -> Fleet {
     if should_warn(f) {
         Fleet {
+            name: f.name,
             root: f.root,
             ownership: f.ownership,
             rebuild: f.rebuild,
@@ -74,13 +89,16 @@ pub open spec fn install(source: Option<Source>, f: Fleet) -> (Outcome, Option<S
         Some(s) => {
             if f.replicated {
                 (Outcome::AlreadyReplicates, Some(s), f)
-            } else if s.claimed.is_some() {
+            } else if s.claimed.contains_key(f.name) {
                 (Outcome::RootInUse, Some(s), f)
+            } else if root_taken(s, f.name, f.root) {
+                (Outcome::FleetRootShared, Some(s), f)
             } else {
                 (
                     Outcome::Installed,
-                    Some(Source { claimed: Some(f.root) }),
+                    Some(Source { claimed: s.claimed.insert(f.name, f.root) }),
                     Fleet {
+                        name: f.name,
                         root: f.root,
                         ownership: f.ownership,
                         rebuild: f.rebuild,
@@ -138,6 +156,7 @@ proof fn warn_keeps_inv(f: Fleet)
         inv(warn(f)),
         warn(f).replicated == f.replicated,
         warn(f).root == f.root,
+        warn(f).name == f.name,
         warn(f).ownership == f.ownership,
         warn(f).rebuild == f.rebuild,
 {
@@ -193,11 +212,12 @@ proof fn a_source_never_installs_in_silence(s: Source, f: Fleet)
 {
 }
 
-/// A source holds one fleet. The source refuses a second fleet, also one
-/// with the same root, and nothing changes.
-proof fn one_fleet_per_source(s: Source, a: Fleet, b: Fleet)
+/// A source holds one fleet of each name. The source refuses a second
+/// fleet of the same name, and nothing changes.
+proof fn one_fleet_per_name(s: Source, a: Fleet, b: Fleet)
     requires
         !b.replicated,
+        b.name == a.name,
         install(Some(s), a).0 == Outcome::Installed,
     ensures
         ({
@@ -206,6 +226,60 @@ proof fn one_fleet_per_source(s: Source, a: Fleet, b: Fleet)
                 && install(after, b).1 == after && install(after, b).2 == b
         }),
 {
+}
+
+/// Two fleets never ship from one fleet root, also with two names.
+proof fn one_name_per_fleet_root(s: Source, a: Fleet, b: Fleet)
+    requires
+        !b.replicated,
+        b.name != a.name,
+        b.root == a.root,
+        !s.claimed.contains_key(b.name),
+        install(Some(s), a).0 == Outcome::Installed,
+    ensures
+        ({
+            let after = install(Some(s), a).1;
+            after.is_some() && install(after, b).0 == Outcome::FleetRootShared
+                && install(after, b).1 == after && install(after, b).2 == b
+        }),
+{
+    let after = install(Some(s), a).1.unwrap();
+    assert(after.claimed.contains_key(a.name) && a.name != b.name && after.claimed[a.name]
+        == b.root);
+    assert(root_taken(after, b.name, b.root));
+}
+
+/// A fleet with a new name and a new root installs next to the fleets that
+/// ship already.
+proof fn a_second_named_fleet_installs(s: Source, a: Fleet, b: Fleet)
+    requires
+        !b.replicated,
+        b.name != a.name,
+        b.root != a.root,
+        !s.claimed.contains_key(b.name),
+        !root_taken(s, b.name, b.root),
+        install(Some(s), a).0 == Outcome::Installed,
+    ensures
+        ({
+            let after = install(Some(s), a).1;
+            install(after, b).0 == Outcome::Installed && install(after, b).2.replicated
+                && install(after, b).1.unwrap().claimed.contains_key(a.name)
+                && install(after, b).1.unwrap().claimed.contains_key(b.name)
+        }),
+{
+    let after = install(Some(s), a).1.unwrap();
+    assert(!after.claimed.contains_key(b.name));
+    if root_taken(after, b.name, b.root) {
+        let other = choose|other: nat| #[trigger] after.claimed.contains_key(other) && other
+            != b.name && after.claimed[other] == b.root;
+        if other == a.name {
+            assert(after.claimed[other] == a.root);
+        } else {
+            assert(s.claimed.contains_key(other) && s.claimed[other] == b.root);
+            assert(root_taken(s, b.name, b.root));
+        }
+    }
+    assert(!root_taken(after, b.name, b.root));
 }
 
 /// A replicated fleet never warns.

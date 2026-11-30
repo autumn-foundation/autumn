@@ -716,6 +716,35 @@ verus verification/fleet_replication_install.rs
 
 It proves four rules. A fleet logs the unreplicated warning at most once.
 Only ownership, no replica and an engine not in `Rebuild` mode cause it.
-With `[replication]` on, an install connects the fleet or refuses. One
-replica root holds one fleet. The tests in `autumn/src/fleet/replication/`
-check the runtime.
+With `[replication]` on, an install connects the fleet or refuses. A source
+holds one fleet of each name and one name per fleet root (issue #3826). The
+tests in `autumn/src/fleet/replication/` check the runtime.
+
+## Fleet names
+
+`fleet_names.rs` models `replica_base` and `qualify_tombstone_key` in
+`autumn/src/fleet_layout.rs` (issue #3826). Verify it with:
+
+```sh
+verus verification/fleet_names.rs
+```
+
+It proves that no replica key is under the prefixes of two fleets, the
+default fleet or two named fleets, and that two fleets never write one
+tombstone key. The tests in `autumn/src/fleet_layout.rs` and
+`autumn/src/fleet/replication/` check the runtime.
+
+## Shared fleet ownership
+
+`fleet_shared_ownership.rs` models the release votes of the fleets that
+share one `FleetOwnership` (`ReleaseVotes` in
+`autumn/src/db/fleet_ownership.rs`, issue #3826). Verify it with:
+
+```sh
+verus verification/fleet_shared_ownership.rs
+```
+
+It proves that the ranges are released at most once, only after every fleet
+voted ready, that one vote that is not ready keeps them for good, and that
+one fleet alone keeps the old rule. The tests in
+`autumn/src/fleet/ownership/` check the runtime.
