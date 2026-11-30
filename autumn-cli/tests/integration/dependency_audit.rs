@@ -227,19 +227,19 @@ fn scaffolded_project_ships_an_advisory_policy() {
     );
 }
 
-/// The one advisory a fresh scaffold cannot avoid: a scaffold keeps
-/// autumn-web's default features, and the default-on `jwt` feature compiles
-/// `jsonwebtoken`, so `rsa` (RUSTSEC-2023-0071, no patched release) is in every
-/// generated app's tree. AC2 allows exactly this — an
-/// explicitly documented waiver — and nothing else.
+/// The one advisory a fresh scaffold cannot avoid: autumn-web names `loom`
+/// 0.7.2 as a `cfg(loom_models)` dependency, cargo-deny audits every target,
+/// and loom brings `pin-utils` (RUSTSEC-2026-0441, unmaintained, no release
+/// drops it). AC2 allows exactly this — an explicitly documented waiver — and
+/// nothing else.
 #[test]
 fn scaffold_waivers_are_documented_with_a_reason_and_a_review_date() {
     let (_tmp, project) = scaffold("waiver-app", &[]);
     let deny = read_project_file(&project, "deny.toml");
 
     assert!(
-        deny.contains("RUSTSEC-2023-0071"),
-        "the unavoidable rsa advisory must ship pre-waived so day-one CI is green:\n{deny}"
+        deny.contains("RUSTSEC-2026-0441"),
+        "the unavoidable pin-utils advisory must ship pre-waived so day-one CI is green:\n{deny}"
     );
     let entries = code_only(&deny);
     for id in waived_ids(&deny) {
@@ -271,7 +271,10 @@ fn scaffold_waivers_are_a_subset_of_the_frameworks_own() {
     let scaffold_ids = waived_ids(&read_project_file(&project, "deny.toml"));
     let framework_ids = waived_ids(&read_repo_file("deny.toml"));
 
-    assert!(!scaffold_ids.is_empty(), "expected at least the rsa waiver");
+    assert!(
+        !scaffold_ids.is_empty(),
+        "expected at least the pin-utils waiver"
+    );
     for id in scaffold_ids {
         assert!(
             framework_ids.contains(&id),
@@ -720,7 +723,7 @@ fn every_flavor_ships_the_gate_and_its_policy() {
         );
         let deny = read_project_file(&project, "deny.toml");
         assert!(
-            deny.contains("[advisories]") && deny.contains("RUSTSEC-2023-0071"),
+            deny.contains("[advisories]") && deny.contains("RUSTSEC-2026-0441"),
             "`autumn new {}` must ship the policy its CI reads:\n{deny}",
             flags.join(" ")
         );
