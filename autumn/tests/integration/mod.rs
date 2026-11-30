@@ -325,6 +325,7 @@ mod openapi;
 mod openapi_direction;
 #[cfg(feature = "openapi")]
 mod openapi_export;
+mod optimistic_lock_guide;
 // The `jwt` and `push` feature-off paths (default-on features).
 mod optional_jwt_and_push;
 #[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
