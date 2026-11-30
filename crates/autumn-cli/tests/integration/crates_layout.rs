@@ -32,7 +32,7 @@ const CRATES: &[(&str, &str)] = &[
 
 /// Tooling that reads crate paths at run time. A stale path here breaks a
 /// CI step, a gate or a coverage rule.
-const SCANNED_DIRS: &[&str] = &[".github", "scripts", "xtask/src"];
+const SCANNED_DIRS: &[&str] = &[".github", "scripts", "xtask/src", "docs/perf"];
 const SCANNED_FILES: &[&str] = &[
     "Cargo.toml",
     "codecov.yml",
@@ -200,7 +200,18 @@ fn tooling_names_crates_by_their_crates_path() {
 /// `${{ github.workspace }}/autumn`.
 fn stale_workspace_uses(line: &str, old: &str) -> Vec<String> {
     let mut hits = Vec::new();
-    for root in ["GITHUB_WORKSPACE", "github.workspace }}"] {
+    for root in [
+        "GITHUB_WORKSPACE",
+        "github.workspace }}",
+        "$root",
+        "${root}",
+        "$ROOT",
+        "${ROOT}",
+        "$repo_root",
+        "${repo_root}",
+        "$REPO_ROOT",
+        "${REPO_ROOT}",
+    ] {
         for sep in ['\\', '/'] {
             let needle = format!("{root}{sep}{old}");
             for (at, _) in line.match_indices(&needle) {
@@ -224,6 +235,11 @@ fn stale_workspace_uses_finds_a_checkout_root_crate() {
         stale_workspace_uses("cd ${{ github.workspace }}/autumn-cli", "autumn-cli"),
         ["github.workspace }}/autumn-cli"]
     );
+    assert_eq!(
+        stale_workspace_uses(r#"M="$ROOT/autumn/migrations""#, "autumn"),
+        ["$ROOT/autumn"]
+    );
+    assert!(stale_workspace_uses(r#""$root/$BENCH/autumn/migrations""#, "autumn").is_empty());
     assert!(stale_workspace_uses(r"$env:GITHUB_WORKSPACE\crates\autumn-web", "autumn").is_empty());
     assert!(stale_workspace_uses(r"$env:GITHUB_WORKSPACE\autumn-web", "autumn").is_empty());
 }

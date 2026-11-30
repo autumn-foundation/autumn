@@ -13,7 +13,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"; [ -n "${holder:-}" ] && kill "$holder" 2>/dev/null || true' EXIT
 git -C "$root" show "$base:crates/autumn-web/src/scheduler.rs" > "$work/base.rs"
 python3 "$here/extract_sql.py" "$work/base.rs" "$work/old" >/dev/null
-python3 "$here/extract_sql.py" "$root/autumn/src/scheduler.rs" "$work/new" >/dev/null
+python3 "$here/extract_sql.py" "$root/crates/autumn-web/src/scheduler.rs" "$work/new" >/dev/null
 
 # The binds of one attempt, as psql variables, then the attempt itself. A
 # CTE reads the RETURNING of the claim and the row count of the prune, as the
