@@ -31,7 +31,7 @@ fn generate_jwt(tenant: &str, secret: &str, expired: bool, issuer: Option<&str>)
     encode(
         &header,
         &my_claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes()).expect("non-empty HMAC key"),
     )
     .unwrap()
 }
@@ -50,7 +50,7 @@ fn generate_jwt_with_audience(tenant: &str, secret: &str, audience: Option<&str>
     encode(
         &header,
         &my_claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes()).expect("non-empty HMAC key"),
     )
     .unwrap()
 }
@@ -503,5 +503,31 @@ fn jwt_secret_deserializes_from_plain_config_string() {
             .expect("jwt_secret should be set")
             .expose_secret(),
         "from-config-file"
+    );
+}
+
+// An empty `jwt_secret` fails closed: no token is accepted, not even one
+// signed with the empty key. jsonwebtoken 12 refuses empty HMAC keys.
+#[cfg(feature = "jwt")]
+#[tokio::test]
+async fn test_jwt_empty_secret_fails_closed() {
+    let mut config = AutumnConfig::default();
+    config.tenancy.enabled = true;
+    config.tenancy.source = "jwt".to_string();
+    config.tenancy.jwt_claim = "company".to_string();
+    config.tenancy.jwt_secret = Some(String::new().into());
+
+    let token = generate_jwt("tenant123", "my-secret", false, None);
+    let req = Request::builder()
+        .header("Authorization", format!("Bearer {token}"))
+        .body(())
+        .unwrap();
+    let (mut parts, ()) = req.into_parts();
+    let err = extract_tenant_from_parts(&mut parts, &config)
+        .await
+        .expect_err("an empty secret must reject every token");
+    assert!(
+        err.to_string().contains("JWT secret is unusable"),
+        "unexpected error: {err}"
     );
 }
