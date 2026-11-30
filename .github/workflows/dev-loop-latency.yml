@@ -34,8 +34,8 @@ on:
     branches: [trunk, trunk-dev]
     paths:
       # Re-run when the benchmark module, CLI plumbing, or docs change
-      - "autumn-cli/src/dev_loop_bench.rs"
-      - "autumn-cli/src/main.rs"
+      - "crates/autumn-cli/src/dev_loop_bench.rs"
+      - "crates/autumn-cli/src/main.rs"
       - "docs/guide/dev-loop-latency.md"
       - ".github/workflows/dev-loop-latency.yml"
 

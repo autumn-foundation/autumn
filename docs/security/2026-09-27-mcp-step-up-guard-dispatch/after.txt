@@ -24,7 +24,7 @@ verified and fixed rather than dismissed:
    `mcp::build_request`'s `FORWARDED_HEADERS` list does not forward `Accept`
    at all, so every MCP-dispatched rejection actually takes the HTML
    `/reauth` redirect branch. Confirmed by reading `FORWARDED_HEADERS` and
-   `build_request` directly (autumn/src/mcp.rs). This doesn't change the
+   `build_request` directly (crates/autumn-web/src/mcp.rs). This doesn't change the
    negative result — a 302 is still correctly classified as `isError: true`
    by `StatusCode::is_success()` — but the misleading comment/assertion
    implying JSON-branch coverage was removed, and the module doc corrected

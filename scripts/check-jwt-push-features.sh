@@ -3,7 +3,7 @@
 #
 # Both are default-on, so `cargo test --workspace` never builds a set with one
 # turned off. An app can turn default features off and leave them out, to drop
-# `jsonwebtoken` (which compiles `rsa` 0.9 and `crypto-bigint` 0.5) and `p256`.
+# `jsonwebtoken` (which compiles `rsa` 0.10) and `p256`.
 #
 # Phase 1: `maud,htmx` with neither feature, with each, and with both must
 # compile. The both-on build is the baseline: a build without a feature may
@@ -27,7 +27,7 @@ set -euo pipefail
 export CARGO_TERM_COLOR=never
 
 # Files that the two gates touch. A warning in one of these fails the run.
-WATCHED='--> autumn/src/(app\.rs|config\.rs|tenancy\.rs|error\.rs|lib\.rs|prelude\.rs|test\.rs|auth\.rs|push/)'
+WATCHED='--> crates/autumn-web/src/(app\.rs|config\.rs|tenancy\.rs|error\.rs|lib\.rs|prelude\.rs|test\.rs|auth\.rs|push/)'
 
 LOG=$(mktemp)
 TREE=$(mktemp)
@@ -80,10 +80,16 @@ for combo in "maud,htmx,jwt,push" "maud,htmx" "maud,htmx,jwt" "maud,htmx,push"; 
   push=no
   [[ ",$combo," == *",jwt,"* ]] && jwt=yes
   [[ ",$combo," == *",push,"* ]] && push=yes
-  check jsonwebtoken 11 "$jwt"
-  check rsa 0.9 "$jwt"
-  check crypto-bigint 0.5 "$jwt"
-  check p256 0.14 "$push"
+  check jsonwebtoken 12 "$jwt"
+  check rsa 0.10 "$jwt"
+  # jsonwebtoken 12 uses p256 0.14 for ES256, the same copy `push` uses.
+  p256=no
+  [[ "$jwt" == yes || "$push" == yes ]] && p256=yes
+  check p256 0.14 "$p256"
+  # The copies that carried RUSTSEC-2026-0387 and RUSTSEC-2026-0620 must not
+  # come back with any combination.
+  check crypto-bigint 0.5 no
+  check curve25519-dalek 4 no
 done
 
 if ((failures > 0)); then
@@ -95,9 +101,9 @@ echo "Every jwt/push combination compiles and links only what it names."
 # ── Phase 2: the specs pass with both features off ──────────────────────────
 
 # The `default` list of autumn-web, without `jwt` and `push`.
-defaults=$(grep -E '^default = \[' autumn/Cargo.toml | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g')
+defaults=$(grep -E '^default = \[' crates/autumn-web/Cargo.toml | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g')
 if [[ -z "$defaults" ]]; then
-  echo "::error::could not read the default feature list from autumn/Cargo.toml"
+  echo "::error::could not read the default feature list from crates/autumn-web/Cargo.toml"
   exit 1
 fi
 features=$(tr ',' '\n' <<<"$defaults" | grep -vxE 'jwt|push' | paste -sd, -)

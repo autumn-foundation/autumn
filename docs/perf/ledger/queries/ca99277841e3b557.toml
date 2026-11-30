@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/job.rs"
+file = "crates/autumn-web/src/job.rs"
 function = "autumn_web::job::pg_update_queue_depth_gauges"
 
 [plan]

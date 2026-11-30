@@ -166,6 +166,7 @@ async fn signup(shards: Shards, Path(tenant): Path<String>) -> AutumnResult<Stat
 | `fleet.restore(&key, at)` | rebuild from the replica (needs replication); `409` when another process still has it open |
 | `fleet.replicated_through(&key)` | the instant up to which every commit is in the replica. See [Know when a write is in the replica](#know-when-a-write-is-in-the-replica) |
 | `fleet.wait_replicated(&key, at, timeout)` | wait until every commit at or before `at` is in the replica |
+| `fleet.replica_bound(&key)` | the same instant, with its epoch and the start of its file. See [Move rows between fleet databases](#move-rows-between-fleet-databases) |
 | `fleet.restore_from_file(&key, &src, opts)` | replace (or create) the database with a local backup; no replication needed. See [Restore a backup in place](#restore-a-backup-in-place) |
 | `fleet.stats()` | counters (also on `/actuator/health` as `db:fleet`) |
 
@@ -564,7 +565,8 @@ control database, under `<prefix>/<profile>/fleet/tenant/<id>` or
   opening it. A host with an empty volume takes over a tenant or a slot range
   by serving it. Turn on [slot ownership](#failover-slot-ownership) with it:
   without ownership, nothing stops the previous owner, and the two copies
-  diverge. Boot logs a warning for `restore_missing` without ownership.
+  diverge. Boot logs a warning for `restore_missing` without ownership, and
+  for ownership without `[replication]`.
   The restored database holds what the previous owner shipped, and no more.
   A write it committed after its last sync is not in the replica, even if the
   request already returned success. So a takeover after a crash loses the
@@ -631,16 +633,24 @@ uses this clock. Compare the commit time with the instant.
 Use it for a write that spans two databases. For example, a row moves from
 `src` to `dst`: upsert it into `dst`, then delete it from `src`. If the
 delete ships and the upsert does not, a takeover loses the row. So delete
-only after the upsert is in the replica:
+only after the replica holds the upsert:
 
 ```rust,ignore
 upsert(&dst_db, &row).await?;
-let committed_at = state.clock().now();
+let (committed_at, epoch) = (state.clock().now(), dst_db.epoch());
 fleet
     .wait_replicated(&dst, committed_at, Duration::from_secs(5))
     .await?;
-delete(&src_db, row.id).await?;
+if fleet
+    .replica_bound(&dst)
+    .is_some_and(|bound| bound.covers(committed_at, epoch))
+{
+    drop_moved(&src_db, row.id, row.version).await?;
+}
 ```
+
+For all the rules of a move, see
+[Move rows between fleet databases](#move-rows-between-fleet-databases).
 
 `replicated_through` is `None` when:
 
@@ -842,11 +852,23 @@ let load = fleet.lake()?.load(MySink::open(..)).await?;
   `has(key, generation)` for each member that the inclusion rule takes.
   When it is `true`, core calls `keep(key, generation)` and restores
   nothing. Then core restores each other member and calls `add(member)`.
-- `add` gets the `key`, the `generation` and the restored `file`. Core
-  checks that the identity row of the file names the key. Core removes
-  the file after `add`.
+- `add` gets the `key`, the `generation`, the `format` and the restored
+  `file`. Core removes the file after `add`.
+- The lake reads two replica formats. `LakeFormat::Wal` (WAL shipping):
+  `file` is a `SQLite` file, and core checks that its identity row names
+  the key. `LakeFormat::Generations` (`ShipMode::Generations`, for example
+  a DuckDB fleet): `file` is the engine's snapshot entry, with the name it
+  had on the volume. Core checks the hash of each file, and then calls
+  `check_identity(member)` on the sink before `add`.
+- Implement `check_identity` to read the identity of the engine. The
+  default refuses the member, so a sink that cannot read the engine fails
+  it with `LakeError::Ingest`. The `SQLite` lake cannot read a generations
+  replica: `materialize()` on such a fleet fails. With
+  `skip_failed_tenants()`, each tenant is a `Failed` skip, not
+  `Unreplicated`.
 - A `LakeGeneration` holds the generation id and the WAL position. So a
-  new commit in the same generation is a change.
+  new commit in the same generation is a change. For generations it holds
+  the manifest's generation id, and no WAL position.
 - `finish()` gives the lake. A sink that keeps its lake between loads
   drops, at `finish`, each member that it got from neither `add` nor
   `keep`. A deleted tenant is gone then. So is a tenant that failed in
@@ -947,7 +969,7 @@ one store: the release of one fleet ends the lease of the other.
    A takeover can lose one half of a write that spans two databases. To
    prevent this, write the second half only after the first half is in the
    replica. Make the second half safe to repeat. See
-   [Know when a write is in the replica](#know-when-a-write-is-in-the-replica).
+   [Move rows between fleet databases](#move-rows-between-fleet-databases).
 4. If the old host is still alive, it stops serving when its local lease
    ends, and returns `421`. When it can reach the table again, its renew
    fails. It claims the range again only when the new owner lets it go, at a
@@ -1009,6 +1031,131 @@ selects that generation.
 Do not restore the control database to an earlier time while ownership is
 on. If its epoch counter goes back, the next claim after a fence still goes
 above the epoch that the replicator found.
+
+## Move rows between fleet databases
+
+A move takes a row out of one fleet database and puts it into another. For
+example, an agent goes to the next cell. The move writes to two databases.
+Each database has its own replica, and a takeover can rewind one database
+and not the other. The rules apply to every engine that has a replica bound:
+SQLite, and the engine of a plugin in `generations` mode. An engine in
+`rebuild` mode, and a sidecar, have no bound of their own.
+
+### Delete on acknowledgement loses rows
+
+A simple rule is "delete on acknowledgement": delete the source copy when
+the destination acknowledges the write. This rule loses rows:
+
+- The destination acknowledges the write when it is on its own volume.
+- The source deletes its copy, and ships the delete.
+- The destination stops before its next pass ships the write.
+- A new owner takes over from the replica. This rewinds the destination to
+  before the arrival. The source copy is gone, so the row is lost.
+
+A check of the time alone does not prevent a loss. After a rewind, a new
+bound can cover the time of an arrival that the rewind removed.
+
+### The rules
+
+1. Write the row into the destination with a version one higher than the
+   source copy. Never replace a newer version, or a tombstone of one.
+2. Mark the source copy moved, with its destination. Keep it. The
+   destination reads the app clock after the commit, and its epoch
+   (`db.epoch()`). It sends the two values back, and the source records them.
+3. Delete the source copy only when the bound of the destination covers the
+   arrival under the same epoch: `bound.coverage(arrived_at, arrived_epoch)`
+   on `fleet.replica_bound(&dst)` is `Covered`. Keep a tombstone: the id and
+   the version.
+4. When a database gets a new owner, a new epoch or a new file, check what
+   it holds. Deliver again each moved copy whose coverage is `Stale`. Mark
+   moved again each source copy that came back while its destination holds
+   a newer version.
+5. Make every write safe to repeat: a versioned upsert, and a mark and a
+   delete bounded by version.
+
+`coverage` gives one of three answers:
+
+| Answer | The arrival | Do |
+| --- | --- | --- |
+| `Covered` | is in the replica | delete the source copy (rule 3) |
+| `Pending` | is in the file, not in the replica yet | ask again later |
+| `Stale` | is of another epoch, or not newer than the file (`bound.since()`): a rewind can have removed it | deliver again (rule 4) |
+
+`replica_bound` is `None` when no bound is proved yet. Ask again later. If
+it stays `None`, deliver again: the delivery opens the database.
+
+The table and the writes, in SQLite:
+
+```sql
+CREATE TABLE birds (
+  id            TEXT PRIMARY KEY,
+  version       INTEGER NOT NULL,
+  data          BLOB,
+  moved_to      TEXT,     -- the destination of a moved copy
+  arrived_at    INTEGER,  -- Unix nanoseconds, from the destination
+  arrived_epoch INTEGER,  -- FencingToken::as_i64(), NULL without ownership
+  gone          INTEGER NOT NULL DEFAULT 0  -- 1: a tombstone
+);
+
+-- Rule 1, on the destination. A newer version, or its tombstone, stays.
+INSERT INTO birds (id, version, data) VALUES (:id, :new_version, :data)
+  ON CONFLICT (id) DO UPDATE
+  SET version = excluded.version, data = excluded.data, moved_to = NULL,
+      arrived_at = NULL, arrived_epoch = NULL, gone = 0
+  WHERE excluded.version > birds.version;
+
+-- Rule 2, on the source.
+UPDATE birds SET moved_to = :dst, arrived_at = :at, arrived_epoch = :epoch
+  WHERE id = :id AND version = :version AND gone = 0;
+
+-- Rule 3, on the source, when the answer is `Covered`.
+UPDATE birds SET gone = 1, data = NULL
+  WHERE id = :id AND version = :version AND moved_to IS NOT NULL;
+```
+
+The bound is local to the process that replicates the destination. Ask that
+process. On another host, ask the owner of the slot of `dst`. A host that
+does not own the slot answers `421`.
+
+```rust,ignore
+// On the destination host, after the commit of rule 1.
+let arrival = (state.clock().now(), dst_db.epoch());
+
+// On the destination host, when the source asks about an arrival.
+let answer = fleet
+    .replica_bound(&dst)
+    .map(|bound| bound.coverage(arrived_at, arrived_epoch));
+```
+
+Notes:
+
+- `wait_replicated` can return `Ok` for an arrival that a rewind removed.
+  Read `coverage` after the wait.
+- A database gets a new file each time it opens, and after a restore, a
+  fail-back or a takeover. Run rule 4 for its copies then. An open after
+  an idle close also makes the earlier arrivals `Stale`. The second delivery
+  changes nothing.
+- `coverage` assumes a clock that does not step back. Keep the host clock in
+  sync without steps.
+- Keep the arrival time at full precision (nanoseconds). Do not round it. A
+  time rounded down can be `Covered` before the arrival ships. A time
+  rounded up can miss `Stale` for an arrival to an earlier file.
+- A tombstone stops a late delivery of an older version. Drop it only when
+  no such delivery can come. For example, keep it for longer than the
+  longest move.
+- To find each copy that came back with no search, write the mark before
+  the delivery. Deliver only when the bound of the source covers the mark.
+  A copy then comes back marked, not live.
+- Without [slot ownership](#failover-slot-ownership) there is no epoch, and
+  nothing fences the old owner. Turn on ownership for a fleet that moves
+  rows.
+- The source keeps a moved copy until the move ends. Do not show it as a
+  live row.
+
+`verification/fleet_move.rs` models one move of one row. It proves that a
+delete under rule 3 does not lose the row through a rewind of either
+database, also a rewind that keeps the epoch. It also shows that a delete on
+acknowledgement, and a check of the time alone, can lose the row.
 
 ## Memory-mapped reads
 
@@ -1085,6 +1232,9 @@ errors.
   of `fleet_ownership_store`, else the SQL store of the control database.
   Give it to `FleetOwnership::new`, then call `DatabaseFleet::start_ownership`
   and `DatabaseFleet::spawn_ownership` before the first request.
+- **Replication.** Call `autumn_web::fleet::install_replication` before the
+  first request too. Without it, a standby that becomes the owner opens empty
+  databases. See [Shipping a plugin engine](#shipping-a-plugin-engine).
 
 ### Sidecar engines
 
@@ -1119,14 +1269,50 @@ storage. Core does every write to the replica. The engine only gives files.
 | Mode | What core does | RPO |
 | --- | --- | --- |
 | `Continuous(_)` | Ships the changes as they commit. Only `SqliteEngine` (WAL shipping). `ContinuousShipper` is sealed. | `sync_interval` |
-| `Generations { every }` | Takes a `snapshot` every `every` and at close. Ships only the files whose SHA-256 is not in the previous generation. | `every` |
+| `Generations { every }` | Takes a `snapshot` every `every` and at close. The first `snapshot` is at a random time in the first `every` after the open. This spreads the ships of databases that open together. Ships only the files whose SHA-256 is not in the previous generation. | `every`. See [What a generation costs](#what-a-generation-costs). |
 | `Rebuild` | Ships nothing. `restore_latest` calls `FleetEngine::rebuild`. | none |
 
-Install replication as for `SQLite`:
-`fleet.install_replication(Arc::new(FleetReplication::new(..)))`. The mode
-decides what it starts. Replication needs the `sqlite` feature: it keeps
-the tombstones on the `SQLite` control database. `FleetStats` and the `replication:fleet` health
-indicator report `ship_mode` and the RPO (`rpo_secs`, `rpo_seconds`).
+Connect the fleet to `[replication]` at boot with
+`autumn_web::fleet::install_replication`. Call it from the plugin's
+`on_startup` hook, after `DatabaseFleet::with_engine` and before the first
+open. Give it the section the fleet was built from:
+
+```rust,ignore
+let fleet = DatabaseFleet::with_engine(&config, DuckDbEngine::new())?;
+autumn_web::fleet::install_replication(&state, &fleet, &config)?;
+state.insert_extension(fleet);
+```
+
+It is the same code core uses for the `SQLite` fleet of `[database.fleet]`:
+
+- It reads `restore_missing`, `replica_retention_after_delete`,
+  `restore_check_sample` and `replication_workers` from the section.
+- It keeps the tombstones on the control database.
+- It registers the `replication:fleet` health indicator and starts the loop.
+- With `[replication]` off it installs nothing and returns
+  `ReplicationInstall::NoReplication`.
+- One replica root holds one fleet. A second fleet gets
+  `InstallReplicationError::RootInUse`. Two fleets with one tenant id write
+  the same keys.
+- `InstallReplicationError::Thread` leaves a replica with no loop. Stop the
+  boot.
+- A one-off task (`autumn task`) builds no `[replication]`. There the
+  installer returns `NoReplication`.
+- Shutdown stays with the plugin. Start `fleet.spawn_maintenance(token)` at
+  boot. At shutdown, cancel the token and await the handle. It closes every
+  database, ships the last generations and stops the loop. A bare
+  `close_all` does not stop the loop.
+
+The mode decides what it starts. Replication needs the `sqlite` feature: it
+keeps the tombstones on the `SQLite` control database. `FleetStats` and the
+`replication:fleet` health indicator report `ship_mode` and the RPO
+(`rpo_secs`, `rpo_seconds`). For a replica of your own, build a
+`FleetReplication` and call `fleet.install_replication` instead.
+
+A fleet with ownership and no replica logs one warning: a standby that
+becomes the owner opens empty databases. The installer logs it at boot. A fleet
+whose plugin never calls the installer logs it at its first open. A
+`Rebuild` engine has no replica, and logs no warning.
 
 A generation of `Generations` mode is these objects:
 
@@ -1176,6 +1362,32 @@ A generation of `Generations` mode is these objects:
 
 `plugin_conformance::fleet` checks the engine side. `fleet-fenced-ship`
 and `fleet-unchanged-files` need a fixture that installs replication.
+
+### What a generation costs
+
+Core ships each changed file whole. It does not ship a diff. For an
+engine with one file, such as DuckDB, core ships the whole database in
+each generation that has a change.
+
+- **Write volume.** Bytes written to the replica a day ≈
+  `changed files × file size × 86,400 / every`, with `every` in seconds
+  (zero counts as 1). A changed file is a file with one or more writes in
+  the interval.
+- **Small tables.** Core ships a whole file also for a small table. A
+  DuckDB file with only 1,500 rows is still about 1 MB.
+- **RPO.** The write volume sets the RPO. Calculate `every` from the write
+  volume, not from the default.
+- **Storage.** Prune keeps the two newest complete generations, and each
+  older generation that holds a file they name. Thus storage stays
+  bounded. The cost is write traffic, not storage.
+- **Measure.** `ship_now` returns a `ShipReport`. `ShipReport::bytes` is
+  the number of file bytes that the ship wrote. Each generation also puts
+  a manifest and epoch markers, and prune deletes old objects.
+
+Example: a fleet has 64 files of about 3.3 MB, and `every` = 30 seconds.
+Each file has a write in each interval. The fleet writes about 600 GB a
+day (about 420 MB a minute). With `every` = 300 seconds, the same fleet
+writes about 60 GB a day, and the RPO is 5 minutes.
 
 ## Limits
 

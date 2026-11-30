@@ -56,7 +56,7 @@ pub const CLIPPY_WORKSPACE: &str = "cargo clippy -j 2 --workspace --all-targets 
 ///
 /// `--all-features` is not usable: `managed-pg-bundled` downloads Postgres in
 /// its build script.
-pub const CLIPPY_GATED: &str = r#"cargo clippy -p autumn-web --features "ws,mail,offline-sync,collab,redis,markdown,constela,inbound-mail,inbound-mailgun,inbound-ses,storage,tls,acme,i18n,presence,sla" --all-targets -- -D warnings"#;
+pub const CLIPPY_GATED: &str = r#"cargo clippy -p autumn-web --features "ws,mail,offline-sync,collab,redis,markdown,constela,inbound-mail,inbound-mailgun,inbound-ses,storage,tls,acme,http3,iroh,i18n,presence,sla" --all-targets -- -D warnings"#;
 
 /// Clippy over autumn-web's plugin sandbox (#1609).
 ///
@@ -206,7 +206,7 @@ pub fn lint() -> Lane {
             Step::cmd(
                 "widget-runtime-parses",
                 "Check the widget runtime parses",
-                "node --check autumn/vendor/autumn-widgets.js",
+                "node --check crates/autumn-web/vendor/autumn-widgets.js",
             )
             .in_shard(GATES),
             // The search family's runtime (#3408) is its own file. The server
@@ -214,7 +214,7 @@ pub fn lint() -> Lane {
             Step::cmd(
                 "widget-search-runtime-parses",
                 "Check the search widget runtime parses",
-                "node --check autumn/vendor/autumn-widgets-search.js",
+                "node --check crates/autumn-web/vendor/autumn-widgets-search.js",
             )
             .in_shard(GATES),
             panic_gate().in_shard(GATES),

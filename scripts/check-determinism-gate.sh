@@ -102,136 +102,136 @@ die() {
 # compiled by a plain `cargo clippy --workspace`. Keep in sync with
 # CONTRIBUTING.md "Determinism seam gate".
 GATED_MODULES=(
-  autumn/src/time.rs:default
-  autumn/src/entropy.rs:default
+  crates/autumn-web/src/time.rs:default
+  crates/autumn-web/src/entropy.rs:default
   # Retry jitter for the HTTP client and every job backend (#3054).
-  autumn/src/backoff.rs:default
-  autumn/src/state.rs:default
-  autumn/src/scheduler.rs:default
-  autumn/src/app.rs:default
-  autumn/src/db.rs:default
-  autumn/src/job.rs:default
+  crates/autumn-web/src/backoff.rs:default
+  crates/autumn-web/src/state.rs:default
+  crates/autumn-web/src/scheduler.rs:default
+  crates/autumn-web/src/app.rs:default
+  crates/autumn-web/src/db.rs:default
+  crates/autumn-web/src/job.rs:default
   # The durable SQLite job backend (#1907): a submodule of the gated job.rs,
   # listed on its own because its enforcing clippy lane is the sqlite one.
-  autumn/src/job/sqlite.rs:sqlite
+  crates/autumn-web/src/job/sqlite.rs:sqlite
   # The SQLite database fleet (ADR 0019): sqlite-only modules, so their
   # enforcing clippy lane is the sqlite one.
-  autumn/src/db/fleet.rs:sqlite
-  autumn/src/db/fleet/generations.rs:sqlite
-  autumn/src/db/fleet_lake.rs:sqlite
-  autumn/src/db/fleet_lake/sqlite.rs:sqlite
-  autumn/src/db/fleet_ownership.rs:sqlite
-  autumn/src/db/fleet_replication.rs:sqlite
-  autumn/src/db/fleet_sweeper.rs:sqlite
-  autumn/src/db/fleet_tombstones.rs:sqlite
+  crates/autumn-web/src/db/fleet.rs:sqlite
+  crates/autumn-web/src/db/fleet/generations.rs:sqlite
+  crates/autumn-web/src/db/fleet_lake.rs:sqlite
+  crates/autumn-web/src/db/fleet_lake/sqlite.rs:sqlite
+  crates/autumn-web/src/db/fleet_ownership.rs:sqlite
+  crates/autumn-web/src/db/fleet_replication.rs:sqlite
+  crates/autumn-web/src/db/fleet_sweeper.rs:sqlite
+  crates/autumn-web/src/db/fleet_tombstones.rs:sqlite
   # The ratified W3 identifier sites. They carry no off-seam production call at
   # all — every id they mint already comes from the injected `Entropy` — so
   # gating them costs nothing and is what makes the `Uuid::new_v4` clause of the
   # ban enforce something rather than sit unreachable.
-  autumn/src/session.rs:default
-  autumn/src/middleware/request_id.rs:default
+  crates/autumn-web/src/session.rs:default
+  crates/autumn-web/src/middleware/request_id.rs:default
   # The authored fault lane (#1680). Every fault timestamp and every window
   # decision is read from the app's INJECTED clock — that is the whole point of
   # `FaultPlan::only_between`, and a single `Timestamp::now()` here would make a
   # replayed scenario's outcome record differ run to run.
-  autumn/src/sim/fault.rs:default
+  crates/autumn-web/src/sim/fault.rs:default
   # The embedded cluster control plane (#1762). Every node id comes from the
   # injected `Entropy`, every elapsed measurement and the boot incarnation come
   # from the injected `ClockSource` — the deterministic two-node suite in
   # `src/cluster/tests.rs` is only reproducible because of that, so the gate is
   # load-bearing here rather than decorative.
-  autumn/src/cluster/mod.rs:default
-  autumn/src/cluster/counter.rs:default
-  autumn/src/cluster/membership.rs:default
-  autumn/src/cluster/wire.rs:default
-  autumn/src/cluster/transport.rs:default
-  autumn/src/cluster/node.rs:default
+  crates/autumn-web/src/cluster/mod.rs:default
+  crates/autumn-web/src/cluster/counter.rs:default
+  crates/autumn-web/src/cluster/membership.rs:default
+  crates/autumn-web/src/cluster/wire.rs:default
+  crates/autumn-web/src/cluster/transport.rs:default
+  crates/autumn-web/src/cluster/node.rs:default
   # In-place upgrades (#1674). The handoff measures the successor's readiness
   # window on the injected `ClockSource`, so an upgrade's timing is as
   # reproducible under a virtual clock as the drain it replaces.
-  autumn/src/upgrade.rs:default
+  crates/autumn-web/src/upgrade.rs:default
   # Calendar-aware SLA obligations (#1826). Every deadline, status and
   # escalation reads the injected clock, so a sim replays a quarter of
   # business time the same way each run.
-  autumn/src/sla/mod.rs:sla
+  crates/autumn-web/src/sla/mod.rs:sla
   # Direct HTTPS termination (#1603). `tls.rs::now_unix` is the module's one
   # deliberate real-wall-time read — certificate validity is a fact about the
   # real world, not about the injected clock — and the gate is what keeps a
   # later off-seam read added beside it (in the bind path or the `CertReloader`
   # poll loop) from shipping unlinted.
-  autumn/src/tls.rs:tls
+  crates/autumn-web/src/tls.rs:tls
   # mTLS client-certificate verification (#1640). Certificate validity and the
   # rejection-log rate limiter both read real wall time, through `tls.rs`'s
   # already-gated `now_unix`; the gate keeps a later off-seam read added beside
   # them (in the trust-store reloader's poll loop, or the verifier) from
   # shipping unlinted.
-  autumn/src/tls/client_auth.rs:tls
+  crates/autumn-web/src/tls/client_auth.rs:tls
   # Sim Phase 2 (#2967). These modules read time through the injected clock,
   # or through `time::ambient_*` where no clock is in scope, so a running `Sim`
   # controls them. Real-world time (X.509 expiry, SigV4 dates, file mtimes,
   # waits on real servers) keeps a justified per-site allow.
-  autumn/src/actuator.rs:default
-  autumn/src/alerts.rs:default
-  autumn/src/audit.rs:default
-  autumn/src/capsule/persist.rs:default
-  autumn/src/capsule/schema.rs:default
-  autumn/src/circuit_breaker.rs:default
-  autumn/src/commentable.rs:default
-  autumn/src/consent.rs:default
-  autumn/src/custom_domain.rs:default
-  autumn/src/data_retention.rs:default
-  autumn/src/experiments.rs:default
-  autumn/src/fake.rs:default
-  autumn/src/feature_flags.rs:default
-  autumn/src/gdpr/mod.rs:default
-  autumn/src/gdpr/portability/mod.rs:default
-  autumn/src/http_client.rs:default
+  crates/autumn-web/src/actuator.rs:default
+  crates/autumn-web/src/alerts.rs:default
+  crates/autumn-web/src/audit.rs:default
+  crates/autumn-web/src/capsule/persist.rs:default
+  crates/autumn-web/src/capsule/schema.rs:default
+  crates/autumn-web/src/circuit_breaker.rs:default
+  crates/autumn-web/src/commentable.rs:default
+  crates/autumn-web/src/consent.rs:default
+  crates/autumn-web/src/custom_domain.rs:default
+  crates/autumn-web/src/data_retention.rs:default
+  crates/autumn-web/src/experiments.rs:default
+  crates/autumn-web/src/fake.rs:default
+  crates/autumn-web/src/feature_flags.rs:default
+  crates/autumn-web/src/gdpr/mod.rs:default
+  crates/autumn-web/src/gdpr/portability/mod.rs:default
+  crates/autumn-web/src/http_client.rs:default
   # Request deadlines (#3058): tokio time only.
-  autumn/src/deadline.rs:default
-  autumn/src/idempotency.rs:default
-  autumn/src/inspector.rs:default
-  autumn/src/job_tracking.rs:default
-  autumn/src/lock.rs:default
-  autumn/src/log/capture.rs:default
-  autumn/src/metrics.rs:default
-  autumn/src/middleware/access_log.rs:default
-  autumn/src/middleware/metrics.rs:default
-  autumn/src/middleware/server_timing.rs:default
+  crates/autumn-web/src/deadline.rs:default
+  crates/autumn-web/src/idempotency.rs:default
+  crates/autumn-web/src/inspector.rs:default
+  crates/autumn-web/src/job_tracking.rs:default
+  crates/autumn-web/src/lock.rs:default
+  crates/autumn-web/src/log/capture.rs:default
+  crates/autumn-web/src/metrics.rs:default
+  crates/autumn-web/src/middleware/access_log.rs:default
+  crates/autumn-web/src/middleware/metrics.rs:default
+  crates/autumn-web/src/middleware/server_timing.rs:default
   # Cost metering (#1720). Its one wall-clock read is a reasoned allow: it
   # times a poll on the CPU, which the injected clock cannot see.
-  autumn/src/cost.rs:default
-  autumn/src/migrate.rs:default
-  autumn/src/notifications.rs:default
-  autumn/src/openapi.rs:default
-  autumn/src/outbox.rs:default
-  autumn/src/push/store.rs:default
-  autumn/src/read_your_writes.rs:default
-  autumn/src/replication/engine.rs:default
-  autumn/src/replication/restore.rs:default
-  autumn/src/replication/s3.rs:default
-  autumn/src/replication/status.rs:default
-  autumn/src/route_listing.rs:default
-  autumn/src/router.rs:default
-  autumn/src/runtime_config.rs:default
-  autumn/src/security/rate_limit.rs:default
-  autumn/src/shadow/layer.rs:default
-  autumn/src/sharding.rs:default
-  autumn/src/static_gen/middleware.rs:default
-  autumn/src/static_gen/types.rs:default
-  autumn/src/step_up.rs:default
-  autumn/src/tenant_cell.rs:default
-  autumn/src/version_history.rs:default
-  autumn/src/webhook.rs:default
-  autumn/src/webhook_outbound.rs:default
-  autumn/src/acme/dns/resolver.rs:acme
-  autumn/src/acme/dns/route53.rs:acme
-  autumn/src/acme/renewal.rs:acme
-  autumn/src/i18n.rs:i18n
-  autumn/src/inbound_mail.rs:inbound-mail
-  autumn/src/plugin_sandbox/capability/audit.rs:plugin-sandbox
-  autumn/src/plugin_sandbox/capability/quota.rs:plugin-sandbox
-  autumn/src/presence.rs:presence
-  autumn/src/sync/server.rs:offline-sync
+  crates/autumn-web/src/cost.rs:default
+  crates/autumn-web/src/migrate.rs:default
+  crates/autumn-web/src/notifications.rs:default
+  crates/autumn-web/src/openapi.rs:default
+  crates/autumn-web/src/outbox.rs:default
+  crates/autumn-web/src/push/store.rs:default
+  crates/autumn-web/src/read_your_writes.rs:default
+  crates/autumn-web/src/replication/engine.rs:default
+  crates/autumn-web/src/replication/restore.rs:default
+  crates/autumn-web/src/replication/s3.rs:default
+  crates/autumn-web/src/replication/status.rs:default
+  crates/autumn-web/src/route_listing.rs:default
+  crates/autumn-web/src/router.rs:default
+  crates/autumn-web/src/runtime_config.rs:default
+  crates/autumn-web/src/security/rate_limit.rs:default
+  crates/autumn-web/src/shadow/layer.rs:default
+  crates/autumn-web/src/sharding.rs:default
+  crates/autumn-web/src/static_gen/middleware.rs:default
+  crates/autumn-web/src/static_gen/types.rs:default
+  crates/autumn-web/src/step_up.rs:default
+  crates/autumn-web/src/tenant_cell.rs:default
+  crates/autumn-web/src/version_history.rs:default
+  crates/autumn-web/src/webhook.rs:default
+  crates/autumn-web/src/webhook_outbound.rs:default
+  crates/autumn-web/src/acme/dns/resolver.rs:acme
+  crates/autumn-web/src/acme/dns/route53.rs:acme
+  crates/autumn-web/src/acme/renewal.rs:acme
+  crates/autumn-web/src/i18n.rs:i18n
+  crates/autumn-web/src/inbound_mail.rs:inbound-mail
+  crates/autumn-web/src/plugin_sandbox/capability/audit.rs:plugin-sandbox
+  crates/autumn-web/src/plugin_sandbox/capability/quota.rs:plugin-sandbox
+  crates/autumn-web/src/presence.rs:presence
+  crates/autumn-web/src/sync/server.rs:offline-sync
 )
 
 # The manifest is a ratchet: it may grow, never shrink.
@@ -253,7 +253,7 @@ REQUIRED_CONFIG_PATHS=(
 )
 
 MARKER="autumn-determinism-gate:"
-SCAN_DIRS=("autumn/src")
+SCAN_DIRS=("crates/autumn-web/src")
 CLIPPY_TOML="clippy.toml"
 ROOT_MANIFEST="Cargo.toml"
 CI_WORKFLOW=".github/workflows/ci.yml"
@@ -454,7 +454,7 @@ join_attributes() {
 # Emit every line index inside a `#[cfg(test)] mod …` block — the ONLY form the
 # exemption advertises. Requiring the `mod` keyword is load-bearing: the old
 # version latched on `#[cfg(test)]` applied to a *struct field*
-# (`autumn/src/scheduler.rs` has one) and then exempted the next 69 lines of
+# (`crates/autumn-web/src/scheduler.rs` has one) and then exempted the next 69 lines of
 # production code. Braces inside literals are already masked by `sanitize_rust`,
 # so the depth counter is trustworthy; an unbalanced block is a hard error
 # rather than a silent exemption running to EOF.
@@ -696,8 +696,8 @@ GOOD_HEADER='// autumn-determinism-gate: production code in this module must rea
 
 make_fixture() {
   local dir="$1"
-  mkdir -p "$dir/autumn/src" "$dir/.github/workflows"
-  printf '%s' "$GOOD_HEADER" > "$dir/autumn/src/gated.rs"
+  mkdir -p "$dir/crates/autumn-web/src" "$dir/.github/workflows"
+  printf '%s' "$GOOD_HEADER" > "$dir/crates/autumn-web/src/gated.rs"
   cat > "$dir/clippy.toml" <<'EOF'
 msrv = "1.88.0"
 disallowed-methods = [
@@ -746,12 +746,12 @@ self_test_tail() {
   make_fixture "$tmp/multiline"
   { printf '%s' "$GOOD_HEADER"
     printf '#[allow(\n    clippy::disallowed_methods,\n    reason = "this IS the seam"\n)]\nfn f() {}\n'; } \
-    > "$tmp/multiline/autumn/src/gated.rs"
+    > "$tmp/multiline/crates/autumn-web/src/gated.rs"
   expect_pass "$tmp/multiline" "multi-line per-site allow with a reason"
 
   # Unlisted marker-carrying module (reverse manifest).
   make_fixture "$tmp/unlisted"
-  printf '%s' "$GOOD_HEADER" > "$tmp/unlisted/autumn/src/other.rs"
+  printf '%s' "$GOOD_HEADER" > "$tmp/unlisted/crates/autumn-web/src/other.rs"
   expect_fail "$tmp/unlisted" "is not in GATED_MODULES" "unlisted gated module"
 
   # clippy.toml emptied of a required path.
@@ -791,9 +791,9 @@ self_test_tail() {
 
   # A gated module behind a feature no enforcing lane enables.
   make_fixture "$tmp/unreachable"
-  GATED_MODULES=(autumn/src/gated.rs:nosuchfeature)
+  GATED_MODULES=(crates/autumn-web/src/gated.rs:nosuchfeature)
   expect_fail "$tmp/unreachable" "no enforcing ci.yml clippy lane enables" "feature unreachable by any lint lane"
-  GATED_MODULES=(autumn/src/gated.rs:default)
+  GATED_MODULES=(crates/autumn-web/src/gated.rs:default)
 
   # A feature enabled only by a NON-enforcing lane (no -D warnings) does not count.
   make_fixture "$tmp/nonenforcing"
@@ -801,15 +801,15 @@ self_test_tail() {
       - name: Clippy (no denial)
         run: cargo clippy -p autumn-web --features "acme" --all-targets
 EOF
-  GATED_MODULES=(autumn/src/gated.rs:acme)
+  GATED_MODULES=(crates/autumn-web/src/gated.rs:acme)
   expect_fail "$tmp/nonenforcing" "no enforcing ci.yml clippy lane enables" "non-enforcing lane does not count"
-  GATED_MODULES=(autumn/src/gated.rs:default)
+  GATED_MODULES=(crates/autumn-web/src/gated.rs:default)
 
   # A feature enabled by an enforcing lane DOES count.
   make_fixture "$tmp/reachable"
-  GATED_MODULES=(autumn/src/gated.rs:tls)
+  GATED_MODULES=(crates/autumn-web/src/gated.rs:tls)
   expect_pass "$tmp/reachable" "feature reachable via an enforcing lane"
-  GATED_MODULES=(autumn/src/gated.rs:default)
+  GATED_MODULES=(crates/autumn-web/src/gated.rs:default)
 
   # A feature named only by a clippy command in xtask/src/lanes.rs counts when
   # ci.yml runs `cargo xtask ci lint`...
@@ -818,7 +818,7 @@ EOF
   printf '        run: cargo xtask ci lint\n' > "$tmp/xtasklane/.github/workflows/ci.yml"
   printf 'pub const C: &str = r#"cargo clippy -p autumn-web --features "acme" --all-targets -- -D warnings"#;\n' \
     > "$tmp/xtasklane/xtask/src/lanes.rs"
-  GATED_MODULES=(autumn/src/gated.rs:acme)
+  GATED_MODULES=(crates/autumn-web/src/gated.rs:acme)
   expect_pass "$tmp/xtasklane" "feature reachable via the xtask lint lane"
 
   # ...and not when ci.yml does not run the lane...
@@ -856,7 +856,7 @@ EOF
   printf '/// cargo clippy -p autumn-web --features "acme" --all-targets -- -D warnings\n' \
     > "$tmp/xtaskcomment/xtask/src/lanes.rs"
   expect_fail "$tmp/xtaskcomment" "no enforcing ci.yml clippy lane enables" "commented clippy command in the lane file does not count"
-  GATED_MODULES=(autumn/src/gated.rs:default)
+  GATED_MODULES=(crates/autumn-web/src/gated.rs:default)
 
   # Floor enforcement.
   make_fixture "$tmp/floor"
@@ -876,57 +876,57 @@ if [[ "$mode" != "--check-only" ]]; then
   (
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
-    GATED_MODULES=(autumn/src/gated.rs:default)
+    GATED_MODULES=(crates/autumn-web/src/gated.rs:default)
     MODULE_COUNT_FLOOR=1
 
     make_fixture "$tmp/ok";           expect_pass "$tmp/ok" "baseline"
 
-    make_fixture "$tmp/missing";      rm "$tmp/missing/autumn/src/gated.rs"
+    make_fixture "$tmp/missing";      rm "$tmp/missing/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/missing" "does not exist" "missing module"
 
     make_fixture "$tmp/nohdr"
-    printf '// %s marker only\nfn f() {}\n' "$MARKER" > "$tmp/nohdr/autumn/src/gated.rs"
+    printf '// %s marker only\nfn f() {}\n' "$MARKER" > "$tmp/nohdr/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/nohdr" "no live '#!\[cfg_attr\(' gate header" "marker without header"
 
     make_fixture "$tmp/widened"
     printf '// %s\n#![cfg_attr(all(not(test), any()), deny(clippy::disallowed_methods))]\n' "$MARKER" \
-      > "$tmp/widened/autumn/src/gated.rs"
+      > "$tmp/widened/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/widened" "must open exactly" "widened cfg predicate"
 
     make_fixture "$tmp/comment"
     printf '// %s\n#![cfg_attr(any(), /* not(test) */ deny(clippy::disallowed_methods))]\n' "$MARKER" \
-      > "$tmp/comment/autumn/src/gated.rs"
+      > "$tmp/comment/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/comment" "must open exactly" "predicate hidden in a comment"
 
     make_fixture "$tmp/wronglint"
     printf '// %s\n#![cfg_attr(not(test), deny(clippy::unwrap_used))]\n' "$MARKER" \
-      > "$tmp/wronglint/autumn/src/gated.rs"
+      > "$tmp/wronglint/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/wronglint" "does not deny" "header missing the required lint"
 
     make_fixture "$tmp/innerallow"
     { printf '%s' "$GOOD_HEADER"; printf '#![allow(clippy::disallowed_methods)]\n'; } \
-      > "$tmp/innerallow/autumn/src/gated.rs"
+      > "$tmp/innerallow/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/innerallow" "re-permits" "module-wide inner allow"
 
     make_fixture "$tmp/blanket"
     { printf '%s' "$GOOD_HEADER"; printf '#![allow(clippy::all)]\n'; } \
-      > "$tmp/blanket/autumn/src/gated.rs"
+      > "$tmp/blanket/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/blanket" "re-permits" "blanket group inner allow"
 
     make_fixture "$tmp/testallow"
     { printf '%s' "$GOOD_HEADER"
       printf '#[cfg(test)]\nmod tests {\n    #![allow(clippy::disallowed_methods)]\n}\n'; } \
-      > "$tmp/testallow/autumn/src/gated.rs"
+      > "$tmp/testallow/crates/autumn-web/src/gated.rs"
     expect_pass "$tmp/testallow" "cfg(test) inner allow is exempt"
 
     make_fixture "$tmp/noreason"
     { printf '%s' "$GOOD_HEADER"; printf '#[allow(clippy::disallowed_methods)]\nfn f() {}\n'; } \
-      > "$tmp/noreason/autumn/src/gated.rs"
+      > "$tmp/noreason/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/noreason" "without a non-empty reason" "per-site allow without a reason"
 
     make_fixture "$tmp/emptyreason"
     { printf '%s' "$GOOD_HEADER"; printf '#[allow(clippy::disallowed_methods, reason = "")]\nfn f() {}\n'; } \
-      > "$tmp/emptyreason/autumn/src/gated.rs"
+      > "$tmp/emptyreason/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/emptyreason" "without a non-empty reason" "per-site allow with an empty reason"
 
     # ── Attacks the first version of this script did NOT survive ────────────
@@ -937,7 +937,7 @@ if [[ "$mode" != "--check-only" ]]; then
     # someone comments it to unblock a local build and forgets to restore it).
     make_fixture "$tmp/blockcomment"
     { printf '/*\n'; printf '%s' "$GOOD_HEADER"; printf '*/\nfn f() {}\n'; } \
-      > "$tmp/blockcomment/autumn/src/gated.rs"
+      > "$tmp/blockcomment/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/blockcomment" "no live '#!\[cfg_attr\(' gate header" "marker + header inside a block comment"
 
     # NESTED block comment smuggling the required lint into the flattened text
@@ -946,7 +946,7 @@ if [[ "$mode" != "--check-only" ]]; then
     make_fixture "$tmp/nested"
     { printf '// %s\n' "$MARKER"
       printf '#![cfg_attr(not(test), deny(/* /* */ clippy::disallowed_methods */ clippy::correctness /* */))]\n'; } \
-      > "$tmp/nested/autumn/src/gated.rs"
+      > "$tmp/nested/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/nested" "does not deny" "nested block comment hiding the required lint"
 
     # MULTI-LINE inner allow. The house style puts `reason = "…"` on its own
@@ -954,31 +954,31 @@ if [[ "$mode" != "--check-only" ]]; then
     make_fixture "$tmp/multiallow"
     { printf '%s' "$GOOD_HEADER"
       printf 'pub mod inner {\n    #![allow(\n        clippy::disallowed_methods,\n        reason = "legacy"\n    )]\n}\n'; } \
-      > "$tmp/multiallow/autumn/src/gated.rs"
+      > "$tmp/multiallow/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/multiallow" "re-permits" "multi-line inner allow"
 
     # Same, with `expect` instead of `allow` (previously untested entirely).
     make_fixture "$tmp/multiexpect"
     { printf '%s' "$GOOD_HEADER"
       printf 'pub mod inner {\n    #![expect(\n        clippy::disallowed_methods,\n        reason = "legacy"\n    )]\n}\n'; } \
-      > "$tmp/multiexpect/autumn/src/gated.rs"
+      > "$tmp/multiexpect/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/multiexpect" "re-permits" "multi-line inner expect"
 
     # A space before the paren: `#![allow (…)]`. Rust tokenizes it fine; the old
     # literal `*'allow('*` glob did not.
     make_fixture "$tmp/spacedallow"
     { printf '%s' "$GOOD_HEADER"; printf '#![allow (clippy::disallowed_methods)]\n'; } \
-      > "$tmp/spacedallow/autumn/src/gated.rs"
+      > "$tmp/spacedallow/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/spacedallow" "re-permits" "inner allow with a space before the paren"
 
     # `#[cfg(test)]` on a struct FIELD must not exempt the code that follows.
-    # `autumn/src/scheduler.rs` has exactly this shape, and it used to exempt the
+    # `crates/autumn-web/src/scheduler.rs` has exactly this shape, and it used to exempt the
     # next 69 lines of production code from the anti-spoof scan.
     make_fixture "$tmp/cfgfield"
     { printf '%s' "$GOOD_HEADER"
       printf 'struct S {\n    a: u8,\n    #[cfg(test)]\n    b: u8,\n}\n'
       printf 'impl S {\n    #![allow(clippy::disallowed_methods)]\n}\n'; } \
-      > "$tmp/cfgfield/autumn/src/gated.rs"
+      > "$tmp/cfgfield/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/cfgfield" "re-permits" "#[cfg(test)] on a struct field must not exempt what follows"
 
     # A brace inside a string literal inside `#[cfg(test)] mod tests` must not
@@ -987,7 +987,7 @@ if [[ "$mode" != "--check-only" ]]; then
     { printf '%s' "$GOOD_HEADER"
       printf '#[cfg(test)]\nmod tests {\n    fn t() { let _ = "{"; }\n}\n'
       printf '#![allow(clippy::disallowed_methods)]\n'; } \
-      > "$tmp/bracestring/autumn/src/gated.rs"
+      > "$tmp/bracestring/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/bracestring" "re-permits" "brace inside a string cannot extend the cfg(test) exemption"
 
     # A paren inside a `reason` string must not desynchronise the attribute
@@ -996,7 +996,7 @@ if [[ "$mode" != "--check-only" ]]; then
     { printf '%s' "$GOOD_HEADER"
       printf '#[allow(clippy::disallowed_methods, reason = "see foo(")]\nfn a() {}\n'
       printf '#[allow(clippy::disallowed_methods)]\nfn b() {}\n'; } \
-      > "$tmp/parenstring/autumn/src/gated.rs"
+      > "$tmp/parenstring/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/parenstring" "without a non-empty reason" "paren inside a reason string cannot hide a later allow"
 
     # A lifetime must not be mistaken for a char literal (which would swallow
@@ -1005,7 +1005,7 @@ if [[ "$mode" != "--check-only" ]]; then
     { printf '%s' "$GOOD_HEADER"
       printf 'pub struct W<%sa> { s: &%sa str }\n' "'" "'"
       printf '#![allow(clippy::disallowed_methods)]\n'; } \
-      > "$tmp/lifetime/autumn/src/gated.rs"
+      > "$tmp/lifetime/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/lifetime" "re-permits" "a lifetime must not blind the scanner"
 
     # A legitimate `#[cfg(test)] mod tests` still exempts its own contents even
@@ -1013,17 +1013,17 @@ if [[ "$mode" != "--check-only" ]]; then
     make_fixture "$tmp/realtests"
     { printf '%s' "$GOOD_HEADER"
       printf '#[cfg(test)]\nmod tests {\n    #![allow(clippy::disallowed_methods)]\n    fn t() { let _ = "}}{{"; }\n}\n'; } \
-      > "$tmp/realtests/autumn/src/gated.rs"
+      > "$tmp/realtests/crates/autumn-web/src/gated.rs"
     expect_pass "$tmp/realtests" "a real cfg(test) mod is still exempt"
 
     # `#[cfg(test)] mod tests;` declares a module that lives in another file.
     # There is no block to track, so the scanner must not latch on it — at EOF
     # that latch has nothing to close it and the whole file reads as unbalanced
-    # (`autumn/src/money/ledger.rs` ends this way).
+    # (`crates/autumn-web/src/money/ledger.rs` ends this way).
     make_fixture "$tmp/moddecl"
     { printf '%s' "$GOOD_HEADER"
       printf 'fn f() {}\n\n#[cfg(test)]\nmod tests;\n'; } \
-      > "$tmp/moddecl/autumn/src/gated.rs"
+      > "$tmp/moddecl/crates/autumn-web/src/gated.rs"
     expect_pass "$tmp/moddecl" "a cfg(test) mod declaration at EOF is not unbalanced"
 
     # And it must exempt nothing: the declaration carries no test code, so an
@@ -1031,7 +1031,7 @@ if [[ "$mode" != "--check-only" ]]; then
     make_fixture "$tmp/moddeclexempt"
     { printf '%s' "$GOOD_HEADER"
       printf '#[cfg(test)]\nmod tests;\n\n#![allow(clippy::disallowed_methods)]\n'; } \
-      > "$tmp/moddeclexempt/autumn/src/gated.rs"
+      > "$tmp/moddeclexempt/crates/autumn-web/src/gated.rs"
     expect_fail "$tmp/moddeclexempt" "re-permits" "a cfg(test) mod declaration exempts nothing"
 
     self_test_tail "$tmp"

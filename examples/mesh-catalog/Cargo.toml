@@ -13,7 +13,7 @@ name = "mesh-catalog"
 path = "src/main.rs"
 
 [dependencies]
-autumn-web = { path = "../../autumn", default-features = false, features = ["http-client", "maud"] }
+autumn-web = { path = "../../crates/autumn-web", default-features = false, features = ["http-client", "maud"] }
 serde = { version = "1", features = ["derive"] }
 
 # The protobuf round trip in `tests/proto_consumer.rs`: a consumer generated

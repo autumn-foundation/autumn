@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-autumn-web = { path = "../../autumn", features = ["maud", "pdf"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["maud", "pdf"] }
 maud = { version = "0.27", features = ["axum"] }
 
 [dev-dependencies]

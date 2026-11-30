@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/repository.rs"
+file = "crates/autumn-web/src/repository.rs"
 function = "autumn_web::repository::position_advisory_lock"
 
 [plan]

@@ -14,20 +14,21 @@ SemVer contract.
 
 | Crate | Directory | Publish Order | Notes |
 |---|---|---|---|
-| `autumn-macros-support` | `autumn-macros-support/` | 1 | No Autumn runtime deps. Every macro crate pins it, so it must publish first. |
-| `autumn-macros` | `autumn-macros/` | 2 | Depends on `autumn-macros-support`. |
-| `autumn-macros-model` | `autumn-macros-model/` | 2 | Depends on `autumn-macros-support`. `autumn-web` pins it **optionally**, so it must precede `autumn-web`. |
-| `autumn-macros-repository` | `autumn-macros-repository/` | 2 | Depends on `autumn-macros-support`. `autumn-web` pins it **optionally**, so it must precede `autumn-web`. |
-| `autumn-schema-core` | `autumn-schema-core/` | 3 | No Autumn runtime deps. `autumn-cli` pins it. |
-| `autumn-edge` | `autumn-edge/` | 4 | Depends on `autumn-macros`. `autumn-web` pins it — **optionally**, but cargo still requires an optional dependency to resolve on crates.io, so it must precede `autumn-web`. |
-| `autumn-web` | `autumn/` | 5 | Depends on `autumn-macros`, the two macro shards and `autumn-edge`. |
-| `autumn-cli` | `autumn-cli/` | 6 | Depends on `autumn-schema-core`. Independent of `autumn-web` at crate level. |
-| `autumn-admin-plugin` | `autumn-admin-plugin/` | 7 | Depends on `autumn-web`. |
-| `autumn-media-plugin` | `autumn-media-plugin/` | 7 | Depends on `autumn-web`. |
-| `autumn-storage-s3` | `autumn-storage-s3/` | 7 | Depends on `autumn-web`. |
-| `autumn-cache-redis` | `autumn-cache-redis/` | 7 | Depends on `autumn-web`. |
-| `autumn-search` | `autumn-search/` | 7 | Depends on `autumn-web`. |
-| `autumn-billing` | `autumn-billing/` | 7 | Depends on `autumn-web`. |
+| `autumn-macros-support` | `crates/autumn-macros-support/` | 1 | No Autumn runtime deps. Every macro crate pins it, so it must publish first. |
+| `autumn-macros` | `crates/autumn-macros/` | 2 | Depends on `autumn-macros-support`. |
+| `autumn-macros-model` | `crates/autumn-macros-model/` | 2 | Depends on `autumn-macros-support`. `autumn-web` pins it **optionally**, so it must precede `autumn-web`. |
+| `autumn-macros-repository` | `crates/autumn-macros-repository/` | 2 | Depends on `autumn-macros-support`. `autumn-web` pins it **optionally**, so it must precede `autumn-web`. |
+| `autumn-schema-core` | `crates/autumn-schema-core/` | 3 | No Autumn runtime deps. `autumn-cli` pins it. |
+| `autumn-sketch` | `crates/autumn-sketch/` | 3 | No dependencies at all. Nothing pins it; apps add it themselves. |
+| `autumn-edge` | `crates/autumn-edge/` | 4 | Depends on `autumn-macros`. `autumn-web` pins it — **optionally**, but cargo still requires an optional dependency to resolve on crates.io, so it must precede `autumn-web`. |
+| `autumn-web` | `crates/autumn-web/` | 5 | Depends on `autumn-macros`, the two macro shards and `autumn-edge`. |
+| `autumn-cli` | `crates/autumn-cli/` | 6 | Depends on `autumn-schema-core`. Independent of `autumn-web` at crate level. |
+| `autumn-admin-plugin` | `crates/autumn-admin-plugin/` | 7 | Depends on `autumn-web`. |
+| `autumn-media-plugin` | `crates/autumn-media-plugin/` | 7 | Depends on `autumn-web`. |
+| `autumn-storage-s3` | `crates/autumn-storage-s3/` | 7 | Depends on `autumn-web`. |
+| `autumn-cache-redis` | `crates/autumn-cache-redis/` | 7 | Depends on `autumn-web`. |
+| `autumn-search` | `crates/autumn-search/` | 7 | Depends on `autumn-web`. |
+| `autumn-billing` | `crates/autumn-billing/` | 7 | Depends on `autumn-web`. |
 
 This table is the same set, in the same order, as `CRATES` in
 [`scripts/check-publish-dry-run.sh`](../scripts/check-publish-dry-run.sh) —
@@ -336,14 +337,14 @@ tests run the same gate and also fail:
 - [ ] Run the re-verification and keep the reports:
   `PLUGIN_INDEX_REPORTS=<dir> cargo test -p autumn-cli --test generate plugin_index_reverify_listings -- --ignored --exact`
   (or get the `plugin-index-reports` artifact from the `plugin-install` job).
-- [ ] Copy `<dir>/index.toml` over `autumn-cli/plugin-index/index.toml`. It
+- [ ] Copy `<dir>/index.toml` over `crates/autumn-cli/plugin-index/index.toml`. It
   has the reports already recorded.
-- [ ] `cargo run -p autumn-cli -- plugin index check --index autumn-cli/plugin-index/index.toml` passes.
-- [ ] Commit `autumn-cli/plugin-index/index.toml` with the release.
+- [ ] `cargo run -p autumn-cli -- plugin index check --index crates/autumn-cli/plugin-index/index.toml` passes.
+- [ ] Commit `crates/autumn-cli/plugin-index/index.toml` with the release.
 
 A listing that fails is flagged `incompatible`; a second fail on a later
 release delists it. See
-[`autumn-cli/plugin-index/README.md`](../autumn-cli/plugin-index/README.md).
+[`crates/autumn-cli/plugin-index/README.md`](../crates/autumn-cli/plugin-index/README.md).
 
 ## Migration Guide Gate
 
@@ -373,7 +374,7 @@ guide** — the guide is a gate, not a courtesy (issue #1588). See
   count for the release being cut, and it matches what you expect to ship.
 - [ ] Every breaking change in the guide carries an `**Automation:**` label
   (`auto` / `review` / `manual`), and each `auto`/`review` entry names a codemod
-  that is actually shipped in `autumn-cli/src/upgrade/migrations.rs`. The same
+  that is actually shipped in `crates/autumn-cli/src/upgrade/migrations.rs`. The same
   gate enforces this — see [`docs/migrations/README.md`](migrations/README.md),
   *Classifying a breaking change* (issue #1629).
 - [ ] `cargo run -p autumn-cli --bin autumn -- upgrade --list-migrations` shows
@@ -425,7 +426,7 @@ the release's rename-level changes.
   outside the guide, that is a gap in the guide: fix the guide and restart from
   this step. If a step you had to do by hand was a plain rename, that is a gap
   in the *codemods*: add the migration to
-  `autumn-cli/src/upgrade/migrations.rs` and restart.
+  `crates/autumn-cli/src/upgrade/migrations.rs` and restart.
 - [ ] `cargo check`, `cargo test`, and every step in the guide's *How to verify*
   section pass.
 - [ ] Record the outcome in the guide's `### Guide-only upgrade walkthrough`
@@ -481,7 +482,7 @@ Before pushing the release tag:
 
 1. **Bump the workspace version** in `Cargo.toml` under `[workspace.package]`.
 2. **Update internal version pins** for inter-crate dependencies
-   (e.g. `autumn-web = { version = "X.Y.Z", path = "../autumn" }`).
+   (e.g. `autumn-web = { version = "X.Y.Z", path = "../crates/autumn-web" }`).
    Also bump any hard-coded plugin compatibility range that boots against the
    workspace: `.autumn_web("X.Y")` in `examples/` (e.g.
    `examples/react-graphql/src/graphql_plugin.rs`). A stale range makes the
@@ -541,6 +542,7 @@ Before pushing the release tag:
    cargo publish -p autumn-macros-model
    cargo publish -p autumn-macros-repository
    cargo publish -p autumn-schema-core
+   cargo publish -p autumn-sketch
    cargo publish -p autumn-edge
    cargo publish -p autumn-web
    cargo publish -p autumn-cli

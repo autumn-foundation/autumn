@@ -23,7 +23,7 @@ note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose bac
 
 ---- integration::rate_limit_tenant_scope::global_limiter_principal_bucket_isolated_by_tenant stdout ----
 
-thread 'integration::rate_limit_tenant_scope::global_limiter_principal_bucket_isolated_by_tenant' (8831) panicked at autumn/tests/integration/rate_limit_tenant_scope.rs:146:5:
+thread 'integration::rate_limit_tenant_scope::global_limiter_principal_bucket_isolated_by_tenant' (8831) panicked at crates/autumn-web/tests/integration/rate_limit_tenant_scope.rs:146:5:
 assertion `left == right` failed: tenant B's user was denied service (status 429 Too Many Requests) purely because tenant A's user happens to share the same session-carried principal id — the rate-limit bucket key must fold in the resolved tenant
   left: 429
  right: 200

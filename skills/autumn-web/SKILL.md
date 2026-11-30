@@ -150,7 +150,7 @@ after checking this table and `docs/guide/`.
 |---|---|
 | Main library crate on crates.io | `autumn-web` |
 | Rust import path | `autumn_web::` |
-| Workspace member directory | `autumn/` |
+| Workspace member directory | `crates/autumn-web/` |
 | CLI crate | `autumn-cli` |
 | CLI binary | `autumn` |
 | Proc macro crate | `autumn-macros` |
@@ -536,6 +536,24 @@ paths the framework derived itself; `SitemapSource` entries are never filtered, 
 omit the URL from the source instead. `sitemap_xml` truncates past 50,000 URLs.
 `autumn build` writes both files into `dist/`. Guide: `docs/guide/seo.md`; runnable
 example: `examples/reddit-clone` (`src/seo.rs`, `autumn.toml`).
+
+**Schema.org JSON-LD (unreleased):** build structured data with
+`autumn_web::json_ld::JsonLd` instead of writing a `<script>` by hand.
+`JsonLd::new("Recipe")` is a top-level node (with `@context`),
+`JsonLd::node("Person")` a nested one; `.set(name, value)` takes any
+`Serialize` (jiff dates write ISO 8601, `null` removes the property),
+`.set_opt` skips `None`, `JsonLd::graph([...])` shares one `@context`.
+`(node)` in `html!` (or `.render()`) writes the `<script
+type="application/ld+json">` element with `<`, `>`, `&` escaped, so a user
+value cannot close the script; `to_json_unescaped()` is the opt-out for non-HTML
+output. `SeoMeta::new().json_ld(node)` renders it after the meta tags. For a
+resource, `autumn generate scaffold Recipe --schema-org Recipe` (no fields →
+the type's Google-required and recommended properties become the fields) writes
+a `json_ld(row)` fn the show view renders; columns bind by name
+(`date_published` → `datePublished`, `offers_price` → `offers.price`),
+`--schema-org-map cost=offers.price` binds the rest. `autumn schema-org show
+<Type>` lists properties; `autumn schema-org audit <URL|FILE|DIR> [--strict]`
+checks pages (exit 1 on errors). Guide: `docs/guide/schema-org.md`.
 
 **Agent readiness (AEO, on by default):** `[aeo]` in `autumn.toml`. No code:
 `Accept: text/markdown` on an HTML page returns Markdown (`Vary: Accept`); the
@@ -2138,7 +2156,7 @@ pinned with `=`, so `--offline` works. It refuses a listing flagged by
 re-verification. For a sandboxed listing it changes no file and exits 2 with
 manual steps. Advise users to prefer a listed plugin. An unlisted one has no
 verified range and no conformance result.
-Authors submit a listing by pull request: `autumn-cli/plugin-index/README.md`.
+Authors submit a listing by pull request: `crates/autumn-cli/plugin-index/README.md`.
 
 Four behaviours worth knowing before advising on it:
 
@@ -2855,13 +2873,13 @@ the build.
   `{ id = "RUSTSEC-…", reason = "why this is acceptable here; review-by <date>" }`.
   A waiver lets exactly one id through; the gate stays on and every other
   advisory still fails.
-- A fresh scaffold ships three waivers already — RUSTSEC-2023-0071 (`rsa`) and
-  RUSTSEC-2026-0387 (`crypto-bigint` 0.5), both reached through the
-  unconditional `jsonwebtoken` dependency, no patched release exists — and a
-  third, RUSTSEC-2026-0441 (`pin-utils`, unmaintained, via autumn-web's
-  `cfg(loom_models)` `loom` dependency). That is why day-one CI is green. Do
-  not remove one without checking
-  whether a fixed release has shipped. An unused-waiver warning means one of the
+- A fresh scaffold ships one waiver already — RUSTSEC-2026-0441 (`pin-utils`,
+  unmaintained, via autumn-web's `cfg(loom_models)` `loom` dependency). That
+  is why day-one CI is green. Apps scaffolded before autumn-web moved to
+  `jsonwebtoken` 12 also carry RUSTSEC-2023-0071 (`rsa` 0.9) and
+  RUSTSEC-2026-0387 (`crypto-bigint` 0.5); delete those after upgrading
+  autumn-web, once cargo-deny reports them unused. Do not remove a waiver
+  without checking whether a fixed release has shipped. An unused-waiver warning means one of the
   app author's own waivers went stale.
 - An app upgraded from a release before this gate existed receives the workflow
   but not `deny.toml` (the policy is the app's, so `autumn upgrade` never
@@ -2900,6 +2918,134 @@ Published 0.5.0 behavior:
   startup — see "Runtime log levels" below for changing one on a running
   process. Every `[log]` knob, the access log and the PII scrubber included,
   is documented on one page: `docs/guide/logging-pii.md`.
+
+### Stream sketches — the `autumn-sketch` crate (unreleased)
+
+The fixed-memory sketches below live in their own crate, not in
+`autumn-web`. Add `autumn-sketch = "0.11"` to the app's `[dependencies]`; it is
+std only, with no dependencies of its own. Each sketch has a shared form
+behind a mutex (put it in an `Arc` and record from every handler), and
+sketches of one shape merge, so per-replica sketches add up to the fleet's
+answer.
+
+### Top keys of a stream — `heavy_hitters` (unreleased)
+
+To find the hottest tenant, route or client IP without a counter per key,
+use `autumn_sketch::heavy_hitters::HeavyHitters` (the `autumn-sketch` crate). It
+holds `capacity` counters (Space-Saving): every key over `total / capacity`
+stays in the table, and each `Hitter` carries `count` (never below the truth)
+and `guaranteed()` (never above it). `frequent(share_ppm)` has no false
+positives; `take()` hands back the window and starts a fresh one:
+
+```rust
+let hot = Arc::new(HeavyHitters::new(100));
+hot.observe(tenant_id.clone());          // or observe_n(route, bytes)
+for hit in hot.frequent(50_000) { /* each is surely >= 5 % of traffic */ }
+```
+
+### Distinct counts of a stream — `distinct` (unreleased)
+
+To count unique visitors, client IPs or tenants without keeping every key,
+use `autumn_sketch::distinct::DistinctCounter` (the `autumn-sketch` crate). It is a
+HyperLogLog of `2^precision` one-byte registers, accurate to
+`1.04 / sqrt(2^precision)`; duplicates change nothing. Sketches of the same
+precision `merge` into the union, so each replica counts its own and the
+merged sketch counts the fleet's. `to_bytes`/`from_bytes` ship a sketch:
+
+```rust
+let visitors = Arc::new(DistinctCounter::new(14)); // 16 KiB, ~0.8 % error
+visitors.insert(&session_id);
+let today = visitors.take();                        // fresh window, old sketch back
+fleet_total.merge(&HyperLogLog::from_bytes(&peer_bytes).unwrap())?;
+```
+
+### Percentiles of a stream — `quantiles` (unreleased)
+
+To report p50/p99/p99.9 latency or payload size without keeping every sample,
+use `autumn_sketch::quantiles::Quantiles` (the `autumn-sketch` crate). It is a
+DDSketch: every quantile is within the relative accuracy you pass (`0.01` =
+1 %) of the true sample at its rank, and min/max are exact. Sketches of the
+same accuracy `merge` exactly, so each replica sketches its own traffic and
+the merged sketch gives the fleet's percentiles — averaging per-pod p99s
+cannot:
+
+```rust
+let latency = Arc::new(Quantiles::new(0.01));
+latency.observe_duration(started.elapsed());
+let p99 = latency.quantile_duration(0.99);    // Option<Duration>
+let window = latency.take();                  // fresh window, old sketch back
+fleet.merge(&window)?;                        // IncompatibleSketch if accuracies differ
+```
+
+### A fair sample of a stream — `reservoir` (unreleased)
+
+To keep a few examples of a stream (requests to an endpoint, payloads that
+failed validation, slow traces) without keeping all of it, use
+`autumn_sketch::reservoir::Sampler` (the `autumn-sketch` crate). It holds `k` items,
+and every item offered had the same `k / n` chance of being one of them.
+`offer` returns whether the item was kept. Reservoirs of the same capacity
+`merge` into a uniform sample of both streams, weighted by how many items each
+side saw, so a quiet replica is not over-represented:
+
+```rust
+let slow = Arc::new(Sampler::new(20));
+if slow.offer(request_id) { capture_trace(request_id); } // kept: worth the cost
+let window = slow.take();                 // fresh window, old Reservoir back
+fleet.merge(&window)?;                    // CapacityMismatch if capacities differ
+```
+
+### Have we seen this before? — `bloom` (unreleased)
+
+To skip webhook redeliveries, replayed events or digests already sent without
+keeping every key, use `autumn_sketch::bloom::SeenFilter` (the `autumn-sketch` crate).
+It is a Bloom filter sized from the keys you expect and the false-positive rate
+you accept (a million keys at 1 % is about 1.2 MB). There are no false
+negatives; `insert` returns `true` the first time and `false` on a probable
+repeat. `false_positive_rate` reads the rate at the current fill, so rotate with
+`take` before it drifts. Filters of the same shape `merge` into the union:
+
+```rust
+let seen = Arc::new(SeenFilter::new(1_000_000, 0.001));
+if seen.insert(&delivery_id) { handle(event).await?; } // first sighting
+if seen.false_positive_rate() > 0.002 { archive(seen.take()); } // rotate
+fleet.merge(&BloomFilter::from_bytes(&peer_bytes).unwrap())?; // ShapeMismatch if sized differently
+```
+
+### How alike are these two sets? — `minhash` (unreleased)
+
+To catch reworded spam, near-duplicate posts or overlapping traffic without
+keeping either set, use `autumn_sketch::minhash::MinHash` (the `autumn-sketch` crate).
+It estimates the Jaccard similarity `|A ∩ B| / |A ∪ B|` from a fixed number of
+slots (128 slots is 1 KiB, about ±0.09; `standard_error` is `1/sqrt(slots)`).
+`of_text(text, width, slots)` sketches word shingles, ignoring case and
+punctuation. Sketches with the same slot count `merge` into the exact sketch of
+the union, and `to_bytes`/`from_bytes` store one per row:
+
+```rust
+let incoming = MinHash::of_text(&post.body, 3, 128);
+for removed in removed_sketches.iter().filter_map(|b| MinHash::from_bytes(b)) {
+    if incoming.jaccard(&removed)? > 0.8 { return Err(flag_as_duplicate()); } // SlotMismatch if sized differently
+}
+```
+
+### How often has this key been seen? — `frequency` (unreleased)
+
+To count failed logins per IP, hits per query or timeouts per endpoint for
+*every* key, not only the top ones (`heavy_hitters`), use
+`autumn_sketch::frequency::FrequencyCounter` (the `autumn-sketch` crate). It is a
+Count-Min sketch: `new(epsilon, delta)` sizes a fixed grid so an estimate is
+never below the truth and above it by at most `epsilon × total` with
+probability `1 - delta` (0.001 / 0.01 is about 106 KiB). `error_bound()` reads
+that overcount now. `take()` swaps in an empty sketch for fixed windows;
+sketches of the same shape `merge` exactly, and `to_bytes`/`from_bytes` ship
+them between replicas:
+
+```rust
+let failures = FrequencyCounter::new(0.001, 0.01);
+if failures.increment(&client_ip) > 20 { return Err(too_many_attempts()); }
+let last_hour = failures.take(); // on a timer: start a fresh window
+fleet.merge(&CountMinSketch::from_bytes(&peer_bytes).unwrap())?; // ShapeMismatch if sized differently
+```
 
 ### Runtime log levels (0.6.0)
 
@@ -3221,6 +3367,19 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   (not a loss: keep the source row, retry). Do not use `worst_lag_seconds`
   or `last_success_at` for this. Guide: "Know when a write is in the
   replica" in `docs/guide/sqlite-fleet.md`.
+- Move a row between fleet databases (unreleased): never delete the source
+  copy on the destination's acknowledgement. A takeover can rewind the
+  destination. Write the row with a version one higher (never replace a
+  newer one or its tombstone), mark the source copy moved (with `dst`) and
+  keep it, and record the arrival's time (full precision: nanoseconds, never
+  rounded) and `db.epoch()` from the destination. Delete the source copy (keep a tombstone) only when
+  `fleet.replica_bound(&dst).map(|b| b.coverage(arrived_at, arrived_epoch))`
+  is `Some(Covered)`, asked on the process that replicates `dst`. `Pending`: ask
+  later. `Stale` (another epoch, or not newer than the file, `bound.since()`):
+  deliver again. A time-only or epoch-only check is not safe: a restore, a
+  new volume or a restart can keep the epoch. Mark moved again each copy
+  that came back. Versioned upserts, deletes bounded by version. Guide:
+  "Move rows between fleet databases" in `docs/guide/sqlite-fleet.md`.
 - Delete with replication (issue #3235): `delete` also purges the replica.
   It writes a tombstone row (`_autumn_fleet_tombstones`) on the control
   database first; no row, no delete (`503`). A failed purge keeps the row,
@@ -3258,6 +3417,15 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   hook ships through `db.sidecar_replica("duckdb")`, a `ScopedDestination`
   that refuses keys outside `<key prefix>/duckdb/` and writes after a close or
   a fence. Guide: "Writing a fleet extractor" in `docs/guide/sqlite-fleet.md`.
+- Replicate an engine plugin's fleet with
+  `autumn_web::fleet::install_replication(&state, &fleet, &config)` (needs
+  `sqlite`), not a hand-built `FleetReplication`. Call it in the plugin's
+  `on_startup`, after `DatabaseFleet::with_engine`, before the first open.
+  It gives the same parts as `[database.fleet]`: replica, tombstones,
+  `replication:fleet`, loop. `[replication]` off: `NoReplication`. A second
+  fleet on one replica root: `RootInUse`. Without it, a standby that becomes
+  the owner opens empty databases; a fleet with ownership and no replica logs one
+  warning. Guide: "Shipping a plugin engine".
 - Cross-tenant analytics (0.10.0, issue #3236): query the lake, not the volume.
   `fleet.lake()?.materialize().await?.query(sql)`
   (`autumn_web::db::fleet_lake`) restores each live tenant from its replica
@@ -3270,12 +3438,16 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   pass request input as the SQL. Guide: "Query the lake".
 - Another lake format (ADR 0040 §6): implement `LakeSink` and call
   `fleet.lake()?.load(sink)`. Core runs the inclusion rule, restores, and
-  checks the identity row. The sink gets `add(LakeMember { key, generation,
-  file })` and gives its lake from `finish()`. To keep a lake between
-  loads, return `true` from `has(key, generation)`: core calls `keep` and
-  restores nothing. At `finish`, drop each member that got neither `add`
-  nor `keep`. `LakeGeneration` holds the WAL position, so compare all of
-  it. `TAKES_SLOTS = true` gets slot databases. Keep the catalog in files
+  checks the identity row of a WAL member. For a `Generations` fleet
+  (`member.format == LakeFormat::Generations`), implement
+  `check_identity(member)`: the default refuses the member. The sink gets
+  `add(LakeMember { key, generation, format, file })` and gives its lake
+  from `finish()`. To keep a lake between loads, return `true` from
+  `has(key, generation)`: core calls `keep` and restores nothing. At
+  `finish`, drop each member that got neither `add` nor `keep`.
+  `LakeGeneration` holds the WAL position, so compare all of it. For a
+  generations member the position is `None`, and the id names the
+  generation. `TAKES_SLOTS = true` gets slot databases. Keep the catalog in files
   under the sink's own prefix, never under `<base>/fleet/`. Guide: "Lake
   sinks".
 - The control database lives outside `root` (validation refuses it inside).
@@ -3294,11 +3466,16 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   `FleetFixture` in its CI. Engines go in their plugin, never in core.
 - Shipping another engine: return `ShipMode::Generations { every }` from
   `ship_mode` and call `fleet.install_replication(replication)` (needs
-  `sqlite`). Core snapshots every `every` and at close, puts only files with
+  `sqlite`). Core snapshots every `every` (the first at a random time in
+  the first `every`) and at close, puts only files with
   a new SHA-256, and restores the newest generation on a new volume. The
   engine never writes the replica: core checks the fence before each put
   (`FleetError::Fenced`, `421`). Make a snapshot of unchanged data the same
-  bytes, and return the stamp from `epoch_stamp`. `ShipMode::Rebuild` ships
+  bytes, and return the stamp from `epoch_stamp`. Core ships each changed
+  file whole. Bytes written to the replica a day ≈
+  `changed files × file size × 86,400 / every`, with `every` in seconds.
+  Calculate `every` from that write volume, not from the default.
+  `ShipMode::Rebuild` ships
   nothing: `restore_latest` calls `FleetEngine::rebuild`. Operators:
   `fleet.ship_now(&key)`, `fleet.restore_latest(&key)`. `FleetStats` has
   `ship_mode` and `rpo_secs`. A close-time generation that did not ship
@@ -4762,7 +4939,7 @@ Full API: `skills/autumn-web/references/api-reference.md`; guide:
   `mail.allow_in_process_deliver_later_in_production = true` is explicit.
 - Signed webhook replay protection should use Redis in multi-replica prod.
 - OAuth2/OIDC social-login scaffolding is present. If release notes disagree,
-  verify `autumn-cli/src/generate/auth.rs`, `docs/guide/oauth.md`, and current
+  verify `crates/autumn-cli/src/generate/auth.rs`, `docs/guide/oauth.md`, and current
   branch history before summarizing the release.
 
 ## Design invariants
@@ -4800,7 +4977,7 @@ cargo test -p autumn-cli --test cli_tests
 ```
 
 There is no separate `repo_hygiene` test target anymore — it is consolidated
-into `cli_tests` (`autumn-cli/tests/integration/repo_hygiene.rs`). Integration
+into `cli_tests` (`crates/autumn-cli/tests/integration/repo_hygiene.rs`). Integration
 tests live in consolidated binaries (`autumn` → `integration_tests`,
 `autumn-cli` → `cli_tests`); new tests go in `tests/integration/<name>.rs` +
 a `mod` line in `tests/integration/mod.rs`, not new `[[test]]` targets.

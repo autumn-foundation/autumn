@@ -1,4 +1,4 @@
-Workload: autumn/benches/feed_render.rs (30-entry Atom feed, escape_into on titles/ids/links/summaries)
+Workload: crates/autumn-web/benches/feed_render.rs (30-entry Atom feed, escape_into on titles/ids/links/summaries)
 Tool: valgrind --tool=callgrind ... feed_render --iterations 1000   (1050 renders incl. 50 warm-up)
 Command:
   cargo build --release -p autumn-web --bench feed_render

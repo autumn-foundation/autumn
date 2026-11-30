@@ -470,8 +470,8 @@ autumn_web::outbox::drain(client.state(), 100).await?;
 
 Under a `Sim`, `sim.run_to_idle()` drains the outbox. After
 `sim.crash_and_restart(..)`, advance the clock by `lease_ms` first, so the
-claims of the dead relay end. See `autumn/tests/sim_outbox_crash.rs` and
-`autumn/tests/sim_outbox_mail.rs`.
+claims of the dead relay end. See `crates/autumn-web/tests/sim_outbox_crash.rs` and
+`crates/autumn-web/tests/sim_outbox_mail.rs`.
 
 ## Not included
 
