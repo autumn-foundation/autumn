@@ -16,7 +16,7 @@ as tripwires.
 
 ## 🎯 Surface
 
-`autumn/src/storage/local.rs` signs direct-upload tokens by HMAC-SHA256 over
+`crates/autumn-web/src/storage/local.rs` signs direct-upload tokens by HMAC-SHA256 over
 `(blob_key, content_type, expires_at)`. Two implementations exist:
 
 - `sign_upload` — the current, safe scheme. Length-prefixes `blob_key` and
@@ -68,7 +68,7 @@ rest of this writeup.
 
 ## 🧪 Reproduction attempt
 
-Two tests added to `autumn/tests/integration/storage_local_integration.rs`
+Two tests added to `crates/autumn-web/tests/integration/storage_local_integration.rs`
 (consolidated binary, `#[cfg(feature = "storage")]`, already how this file
 is registered in `mod.rs` — no wiring change needed):
 
@@ -99,9 +99,9 @@ before anything is written. See `after.txt` for the full test run.
 
 ## 🔎 Root cause (of both the bug and why it doesn't bite)
 
-**The bug:** `verify_upload_rotation_with_now` (`autumn/src/storage/local.rs:696`)
+**The bug:** `verify_upload_rotation_with_now` (`crates/autumn-web/src/storage/local.rs:696`)
 tries `sign_upload` then falls back to `sign_upload_legacy`
-(`autumn/src/storage/local.rs:637,713,723`) — the latter is a straight
+(`crates/autumn-web/src/storage/local.rs:637,713,723`) — the latter is a straight
 `:`-joined concatenation with no length prefixes, so `blob_key + ":" +
 content_type` is ambiguous whenever either field contains `:`. This is
 reachable from the live route: `local.rs:1158-1233`'s `upload_handler`
@@ -116,7 +116,7 @@ appear at the point the fields get re-split, and `original_key` cannot
 already contain one — see next paragraph) — i.e. it always contains a
 literal `:`. `store.put_stream` (called immediately after the signature
 check passes, `local.rs:1230`) resolves the key via `safe_path_for_key` →
-`storage::validate_key` (`autumn/src/storage/mod.rs:363`), which rejects any
+`storage::validate_key` (`crates/autumn-web/src/storage/mod.rs:363`), which rejects any
 key containing `<`, `>`, `:`, `"`, `|`, `?`, or `*` — a check written for
 Windows filename portability (`check_windows_paths`/
 `validate_key_rejects_windows_reserved_chars`), with no awareness of this
@@ -170,7 +170,7 @@ the authoritative full-workspace gate for the pushed branch.
 
 ## 📡 Blast radius
 
-- **`autumn-storage-s3`** (`autumn-storage-s3/src/lib.rs`): calls the same
+- **`autumn-storage-s3`** (`crates/autumn-storage-s3/src/lib.rs`): calls the same
   shared `storage::validate_key` at both issuance and any key-taking
   operation. Its presigned URLs are AWS SigV4 (delegated to the S3 API),
   not this crate's HMAC scheme, so `sign_upload_legacy` doesn't even apply
@@ -183,7 +183,7 @@ the authoritative full-workspace gate for the pushed branch.
   ambiguous. No `sign_legacy` counterpart exists for downloads; this
   bare-`:` delimiter pattern was only ever duplicated for uploads.
   Swept every other `Hmac<Sha256>`/`Hmac<Sha512>` construction in
-  `autumn/src` and `autumn-storage-s3/src`: `mail.rs`'s unsubscribe-token
+  `crates/autumn-web/src` and `crates/autumn-storage-s3/src`: `mail.rs`'s unsubscribe-token
   `plaintext()` joins fields with `.` too, but base64-encodes each field
   first, so the delimiter can never appear inside a field — safe by
   construction, unlike the raw-string join here. `pagination.rs`,

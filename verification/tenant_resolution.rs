@@ -33,7 +33,7 @@ pub struct Req {
     pub other_tenant: Option<u64>,
 }
 
-/// `check_header_sender` in `autumn/src/tenancy.rs`.
+/// `check_header_sender` in `crates/autumn-web/src/tenancy.rs`.
 pub open spec fn header_allowed(r: Req) -> bool {
     match r.trust {
         Trust::Missing => false,
@@ -132,7 +132,7 @@ pub proof fn tenant_a_cannot_select_tenant_b(r: Req, a: u64, b: u64)
 {
 }
 
-/// Models `extract_tenant_impl` in `autumn/src/tenancy.rs`.
+/// Models `extract_tenant_impl` in `crates/autumn-web/src/tenancy.rs`.
 pub fn resolve(r: &Req) -> (o: Option<u64>)
     ensures
         o == outcome(*r),

@@ -489,7 +489,7 @@ jobs:
         # The baseline run found five occurrences of one spelling,
         # `#[secured(policy = "…")]`, across `docs/guide/downloads.md` (twice),
         # a `skills/` reference, and the rustdoc module headers of
-        # `autumn/src/download.rs` and `autumn/src/range.rs`. `#[secured]` has
+        # `crates/autumn-web/src/download.rs` and `crates/autumn-web/src/range.rs`. `#[secured]` has
         # never had a `policy` key — the grammar is bare role literals and/or
         # `scopes = ["…"]` — so every reader who pasted it got a build error on
         # their own file. It survived because nothing compiles these fences:
@@ -497,7 +497,7 @@ jobs:
         # by nothing at all, so the spelling propagated from one file to four.
         #
         # Truth set is each macro's accepted keys read straight out of
-        # `autumn-macros/src/`, never a snapshot, so a renamed key lands in the
+        # `crates/autumn-macros/src/`, never a snapshot, so a renamed key lands in the
         # same commit as the rename. The extractor is deliberately permissive
         # and a macro whose grammar it cannot read is skipped rather than
         # failed: a gate that reports a key the macro does accept gets waived
@@ -573,8 +573,8 @@ jobs:
         # `cloud-native.md`'s was the WebSocket drain contract — read by someone
         # wiring a rolling deploy, the worst moment to find a feature missing.
         #
-        # Truth set is parsed from `autumn/src/lib.rs`, `autumn/src/prelude.rs`
-        # and `autumn/Cargo.toml`'s transitively-closed default set, so moving
+        # Truth set is parsed from `crates/autumn-web/src/lib.rs`, `crates/autumn-web/src/prelude.rs`
+        # and `crates/autumn-web/Cargo.toml`'s transitively-closed default set, so moving
         # an item behind a new feature moves the gate in the same commit.
         # Registered in `check-docs-scope.sh`'s SIBLINGS, so its corpus cannot
         # drift from the gates it sits beside.
@@ -718,7 +718,7 @@ jobs:
       - uses: ./.github/actions/kache
       - name: Compile the pinned reference plugin against this framework
         # `autumn-plugin-reference` calls every surface declared
-        # `SurfaceTier::Stable` in `autumn/src/plugin_contract.rs`. Removing,
+        # `SurfaceTier::Stable` in `crates/autumn-web/src/plugin_contract.rs`. Removing,
         # renaming, or re-signaturing one breaks THIS build — which is the
         # whole gate (issue #1601): a plugin-surface break becomes a red check
         # on the PR that causes it, instead of a broken build in somebody's
@@ -772,7 +772,7 @@ jobs:
         #   with an injected 5xx spike.
         #
         # No Rust toolchain: the script checks the golden copies in
-        # autumn-cli/tests/golden/release/ (web, worker and a named role; and
+        # crates/autumn-cli/tests/golden/release/ (web, worker and a named role; and
         # combined). A Rust test keeps them equal to the generator output.
         # The script pins the tool versions and the schema commits, and checks
         # each tool tarball's SHA-256 on every run, also from the cache.
@@ -806,11 +806,11 @@ jobs:
         # after, a teammate's concurrent PR) before it reaches the default
         # branch, on the push that introduced it rather than after both land.
         #
-        # Framework-owned migrations live in `autumn/migrations`, not a
-        # repository-root `migrations/`, so this runs from within `autumn/` —
+        # Framework-owned migrations live in `crates/autumn-web/migrations`, not a
+        # repository-root `migrations/`, so this runs from within `crates/autumn-web/` —
         # exactly like a downstream app would run it from its own project
         # root once `autumn migrate check-collisions` ships in a release.
-        run: (cd autumn && cargo run -p autumn-cli --bin autumn -- migrate check-collisions)
+        run: (cd crates/autumn-web && cargo run -p autumn-cli --bin autumn -- migrate check-collisions)
 
   supply-chain:
     name: Supply chain (cargo-deny)
@@ -1419,6 +1419,8 @@ jobs:
             system-tests,
             redis-tls,
             tls,
+            http3,
+            iroh,
             acme,
             sla,
             repl,
@@ -1509,7 +1511,7 @@ jobs:
         if: matrix.lane == 'markdown'
         # `markdown` is not a default feature, so the `test` job's `cargo test
         # --workspace` compiles neither the stored-XSS regression corpus
-        # (`autumn/tests/integration/rich_text.rs`, gated on
+        # (`crates/autumn-web/tests/integration/rich_text.rs`, gated on
         # `markdown` + `maud`) nor the `markdown::user_content` doctests. That
         # corpus IS the safety guarantee for user-submitted rich text
         # (issue #1255), so it has to run in a lane that blocks merge.
@@ -1521,7 +1523,7 @@ jobs:
         if: matrix.lane == 'constela'
         # `constela` is not a default feature, so the `test` job's `cargo test
         # --workspace` compiles neither the module's in-module suites nor
-        # `autumn/tests/integration/constela.rs` (gated on `constela`). That
+        # `crates/autumn-web/tests/integration/constela.rs` (gated on `constela`). That
         # integration module IS the safety claim for the generated-UI path: an
         # adversarial corpus of script-bearing tags, `on*` handlers, obfuscated
         # `javascript:` spellings, attribute-quote breakouts and runtime-
@@ -1546,7 +1548,7 @@ jobs:
         if: matrix.lane == 'inbound-mail'
         # `inbound-mail` and its provider aliases are not default features, so
         # `cargo test --workspace` compiles neither `inbound_mail`'s in-module
-        # suite nor `autumn/tests/integration/inbound_mail_integration.rs`
+        # suite nor `crates/autumn-web/tests/integration/inbound_mail_integration.rs`
         # (`#![cfg(feature = "inbound-mail")]`). That module parses attacker-
         # controlled RFC 5322 / MIME bodies on an unauthenticated webhook route
         # — hostile-input regressions there have to block merge (issue #1611).
@@ -1572,7 +1574,7 @@ jobs:
         if: matrix.lane == 'plugin-sandbox'
         # `plugin-sandbox` is not a default feature, so `cargo test --workspace`
         # compiles neither the sandbox's in-module suites nor
-        # `autumn/tests/integration/plugin_sandbox.rs`. That integration module IS
+        # `crates/autumn-web/tests/integration/plugin_sandbox.rs`. That integration module IS
         # the containment claim for #1609 — an adversarial corpus of file, network,
         # environment, database, CPU-spin, memory-bomb, trap and abort attempts,
         # each asserted to be refused at load or denied at runtime, with the host
@@ -1701,6 +1703,37 @@ jobs:
           cargo test -p autumn-web --features "tls,ws,test-support" \
             --test integration_tests custom_domains:: | tee "${RUNNER_TEMP}/custom-domains.log"
           assert_ran "${RUNNER_TEMP}/custom-domains.log" "custom_domains"
+      - name: Run HTTP/3 tests
+        if: matrix.lane == 'http3'
+        # `http3` is not a default feature, so no other lane compiles the
+        # QUIC listener or its suite. The suite talks to the real listener
+        # with an in-process h3-quinn client: no Docker, no `curl --http3`.
+        # `assert_ran` fails the step when a filter matches no test.
+        run: |
+          set -euo pipefail
+          assert_ran() {
+            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
+              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
+          }
+          cargo test -p autumn-web --features "http3,test-support" --lib -- http3:: tls::tests::quic \
+            | tee "${RUNNER_TEMP}/http3-lib.log"
+          assert_ran "${RUNNER_TEMP}/http3-lib.log" "autumn-web http3 unit tests"
+          cargo test -p autumn-web --features "http3,test-support" \
+            --test integration_tests http3_serving:: | tee "${RUNNER_TEMP}/http3-serving.log"
+          assert_ran "${RUNNER_TEMP}/http3-serving.log" "http3_serving"
+      - name: Run iroh tests
+        if: matrix.lane == 'iroh'
+        run: |
+          set -euo pipefail
+          assert_ran() {
+            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
+              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
+          }
+          cargo test -p autumn-web --features "iroh,test-support" --lib -- \
+            iroh:: cluster::transport::iroh_transport:: config::tests::iroh \
+            config::tests::cluster_iroh config::tests::env_override_sets_iroh \
+            | tee "${RUNNER_TEMP}/iroh-lib.log"
+          assert_ran "${RUNNER_TEMP}/iroh-lib.log" "autumn-web iroh unit tests"
       - name: Run ACME-gated tests (certificate provisioning + renewal)
         if: matrix.lane == 'acme'
         # `acme` is not a default feature either, so the `test` job's workspace
@@ -1936,7 +1969,7 @@ jobs:
         # `generate_references_postgres.rs`/`migrate_down.rs`/`test_command.rs`
         # and `db.rs`'s reset tests, which drive `autumn migrate`/`autumn db
         # reset`/`autumn test` against Postgres — all of which shell out to
-        # the `diesel` CLI via `check_diesel_cli()` (`autumn-cli/src/migrate.rs`)
+        # the `diesel` CLI via `check_diesel_cli()` (`crates/autumn-cli/src/migrate.rs`)
         # and exit non-zero without it on PATH. Same install command as
         # generator-conformance.yml's `scaffold-postgres` job.
         run: cargo install diesel_cli --version "=2.2.0" --no-default-features --features postgres --locked
@@ -1956,7 +1989,7 @@ jobs:
         # The Ledger capture plans each statement with `EXPLAIN (GENERIC_PLAN)`,
         # which needs Postgres 16. Most testcontainers run `postgres:11-alpine`,
         # so the capture copies such a database's schema into this server and
-        # plans there (autumn/src/ledger_capture.rs). `pg_dump` comes from the
+        # plans there (crates/autumn-web/src/ledger_capture.rs). `pg_dump` comes from the
         # postgresql-client package installed above.
         run: |
           docker run -d --name ledger-plan -p 55432:5432 \
@@ -2010,7 +2043,7 @@ jobs:
           # claim_next_redis_job), so neither the consolidated
           # `integration_tests` sweep below nor the workspace `test` job runs
           # it. Named explicitly rather than as a bare `--lib -- --ignored`:
-          # `autumn/src/job.rs` carries ~36 ignored Docker tests, and turning
+          # `crates/autumn-web/src/job.rs` carries ~36 ignored Docker tests, and turning
           # the whole set on is its own change. #1186 added
           # `redis_admin_enqueued_page_merges_concurrency_parked_jobs` here,
           # which asserts the enqueued tab lists concurrency-parked jobs.
@@ -2582,7 +2615,7 @@ jobs:
       # Coverage is not bound by the crates.io baseline, so this list is a
       # deliberate superset (adds `offline-sync`, `embed-assets`, `tls`,
       # `acme`, `managed-pg*`, `system-tests`, `test-support`, ...).
-      PG_FEATURES: "ws,presence,flash,cache-moka,maud,htmx,multipart,tailwind,http-client,oauth2,webauthn,openapi,mcp,webmcp,markdown,constela,db,offline-sync,test-support,telemetry-otlp,redis,i18n,embed-assets,storage,variants,reporting,mail,inbound-mail,inbound-mailgun,inbound-ses,seed,system-info,csv,pdf,system-tests,managed-pg,managed-pg-bundled,tls,acme,plugin-sandbox"
+      PG_FEATURES: "ws,presence,flash,cache-moka,maud,htmx,multipart,tailwind,http-client,oauth2,webauthn,openapi,mcp,webmcp,markdown,constela,db,offline-sync,test-support,telemetry-otlp,redis,i18n,embed-assets,storage,variants,reporting,mail,inbound-mail,inbound-mailgun,inbound-ses,seed,system-info,csv,pdf,system-tests,managed-pg,managed-pg-bundled,tls,acme,http3,iroh,plugin-sandbox"
       # `postgresql_embedded`'s build script downloads Postgres binaries via
       # the GitHub API; unauthenticated it hits the 60 req/hr rate limit and
       # fails the build with a 403. Authenticate with the job's token to get
@@ -2639,7 +2672,7 @@ jobs:
           # turn the flip on; each is covered by a lane of its own:
           #   - autumn-web: the `autumn-web` lane, with `$PG_FEATURES`.
           #   - autumn-cli: its `postgres`/`sqlite` backends are MUTUALLY
-          #     EXCLUSIVE ("NEVER `--all-features`", per autumn-cli/Cargo.toml),
+          #     EXCLUSIVE ("NEVER `--all-features`", per crates/autumn-cli/Cargo.toml),
           #     so it can never be part of an `--all-features` build at all; it is
           #     covered by the `db-ignored` lane's `-p autumn-cli` legs.
           # With both feature-owners excluded the catch-all resolves autumn-web
@@ -2732,10 +2765,11 @@ jobs:
           # than one SQLite app set, which only the CLI calls.
           # `plugin_conformance::fleet` and `replication::fence` measure the
           # generation ship checks of the fleet kit, which need `sqlite`.
+          # `fleet::replication::` measures the boot-time fleet installer.
           cargo llvm-cov --no-report -p autumn-web --features "sqlite,mail" \
             --lib -- db::tests::sqlite_ db::tests::percent_decode db::fleet \
             fleet_layout:: app::fleet_boot_tests db::sqlite_types:: \
-            plugin_conformance::fleet replication::fence \
+            plugin_conformance::fleet replication::fence fleet::replication:: \
             migrate::tests::sqlite_sets_ \
             mail::db_suppression:: db::tests::sim_sqlite_ \
             time::tests::sim_spawn_blocking_ungated
@@ -2834,7 +2868,7 @@ jobs:
           # fail-closed jwt tenancy arm. autumn-cli builds autumn-web without
           # `jwt`, so the `db-ignored` lane instruments that code but runs none
           # of it. The features are autumn-web's `default` list without the two.
-          no_jwt_push=$(grep -E '^default = \[' autumn/Cargo.toml \
+          no_jwt_push=$(grep -E '^default = \[' crates/autumn-web/Cargo.toml \
             | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g' \
             | tr ',' '\n' | grep -vxE 'jwt|push' | paste -sd, -)
           cargo llvm-cov --no-report -p autumn-web --no-default-features --features "$no_jwt_push" \
@@ -2868,9 +2902,11 @@ jobs:
           # data-capsule round trip (`data_capsule_pg`, the only test of
           # `gdpr/portability/pg.rs` import) joins them: the `Test (Docker)`
           # sweep runs it without coverage, so the patch gate saw none of that
-          # file. A filter that matches nothing exits 0, so check the count.
+          # file. The Postgres tick coordinator of `scheduler.rs`
+          # (`scheduled_coordination_pg`) runs only there too. A filter that
+          # matches nothing exits 0, so check the count.
           cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
-            --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: \
+            --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: \
             | tee "$RUNNER_TEMP/isolation-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/isolation-cov.log"
           # Issue #2555: the Postgres `TestDb::reset_table` runs only in this
@@ -2996,7 +3032,7 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --test config -- --ignored
           cargo llvm-cov --no-report -p autumn-cli --test experiments -- --ignored
           # The `autumn` bin target's unit tests are instrumented by no other
-          # lane, so without this line a change under autumn-cli/src reads as 0%
+          # lane, so without this line a change under crates/autumn-cli/src reads as 0%
           # patch coverage however well its unit tests cover it. Two modules so
           # far: the declarative-schema engine (issue #1975) and `autumn upgrade`
           # (issue #2342). Add a filter here for the next one. A filter that
@@ -3134,6 +3170,13 @@ jobs:
             retention:: search:: \
             | tee "$RUNNER_TEMP/cli-one-shot-env-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-one-shot-env-cov.log"
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- schema_org:: \
+            tests::parse_schema_org_commands tests::parse_scaffold_schema_org_flags \
+            | tee "$RUNNER_TEMP/cli-schema-org-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-schema-org-cov.log"
+          cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- schema_org_cli:: \
+            | tee "$RUNNER_TEMP/cli-schema-org-bin-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-schema-org-bin-cov.log"
           # Issue #2531 (independently, also #2753/PR #3358: three
           # near-identical Cargo-feature-injector functions were merged into
           # one shared `ensure_autumn_web_feature` here): same gap for
@@ -3205,6 +3248,12 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- assets:: \
             | tee "$RUNNER_TEMP/cli-assets-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-assets-cov.log"
+          # PR #3774: same gap for `routes::run_dump_mode`, which runs through
+          # the `cli_tests` binary (it spawns the real `autumn` binary, which no
+          # other lane instruments). Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- dump_mode_spawn_exit_status:: \
+            | tee "$RUNNER_TEMP/cli-dump-mode-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-dump-mode-cov.log"
           cargo llvm-cov report --lcov --output-path lcov.info
       - name: Upload to Codecov
         uses: codecov/codecov-action@v7
@@ -3287,12 +3336,12 @@ jobs:
         # Issue #2605. Default features are off, so `postgres` is off. The list
         # is the default set without `postgres`, plus each feature that does
         # not need Postgres, except the test-only features.
-        # `autumn/tests/integration/sqlite_postgres_free.rs` keeps it complete.
+        # `crates/autumn-web/tests/integration/sqlite_postgres_free.rs` keeps it complete.
         # `cargo tree` then shows that no Postgres crate is in the graph. The
         # step writes the tree to a file. Then a failed `cargo tree` fails the
         # step.
         env:
-          SQLITE_ONLY_FEATURES: sqlite,maud,htmx,tailwind,cache-moka,http-client,reporting,flash,ws,presence,collab,storage,variants,multipart,i18n,openapi,mcp,webmcp,csv,markdown,constela,pdf,oauth2,webauthn,redis,mail,inbound-ses,inbound-mailgun,offline-sync,seed,embed-assets,tls,acme,sla,system-info,edge,plugin-sandbox,sim-testing,telemetry-otlp,repl,ledger-profile,alerts,experiments,feature-flags,job-tracking,nested-form,slo,upgrade,wizard,widgets-search,widgets-social,widgets-workflow,widgets-charts,jwt,push,cluster,plugin-conformance,runtime-config,axum-ws
+          SQLITE_ONLY_FEATURES: sqlite,maud,htmx,tailwind,cache-moka,http-client,reporting,flash,ws,presence,collab,storage,variants,multipart,i18n,openapi,mcp,webmcp,csv,markdown,constela,pdf,oauth2,webauthn,redis,mail,inbound-ses,inbound-mailgun,offline-sync,seed,embed-assets,tls,acme,http3,iroh,sla,system-info,edge,plugin-sandbox,sim-testing,telemetry-otlp,repl,ledger-profile,alerts,experiments,feature-flags,job-tracking,nested-form,slo,upgrade,wizard,widgets-search,widgets-social,widgets-workflow,widgets-charts,jwt,push,cluster,plugin-conformance,runtime-config,axum-ws
         run: |
           cargo clippy -p autumn-web --no-default-features --features "$SQLITE_ONLY_FEATURES" --lib -- -D warnings
           tree="${RUNNER_TEMP}/sqlite-only-tree.txt"
@@ -3317,7 +3366,7 @@ jobs:
         # `--test <name>` selects test TARGETS only, so the integration step
         # below never runs the crate's own `#[cfg(feature = "sqlite")]` unit
         # tests — the pool sizing, replica-rejection, target-classification and
-        # provider-dispatch coverage that lives inside `autumn/src/db.rs`,
+        # provider-dispatch coverage that lives inside `crates/autumn-web/src/db.rs`,
         # `app.rs` and `repository_commit_hooks.rs`. Until this step existed
         # those tests were compiled (by the clippy steps above) but never
         # executed, and the ungated pool/topology tests alongside them had
@@ -3577,9 +3626,9 @@ jobs:
           LOOM_MAX_PREEMPTIONS: "3"
 
   # Shuttle checks of the real retry budget, tenant bulkhead and circuit
-  # breaker (`autumn/tests/shuttle_models.rs`). Like `loom`, the binary is
+  # breaker (`crates/autumn-web/tests/shuttle_models.rs`). Like `loom`, the binary is
   # empty unless its neutral cfg is set; under `--cfg shuttle_models`,
-  # `autumn/src/sync_shim.rs` gives those modules Shuttle's locks and atomics,
+  # `crates/autumn-web/src/sync_shim.rs` gives those modules Shuttle's locks and atomics,
   # so the shipped code runs under the scheduler. loom explores every
   # interleaving of two or three threads; Shuttle samples random and PCT
   # schedules of more threads and of async tasks. One test is a seeded lost
@@ -3651,7 +3700,7 @@ jobs:
           targets: wasm32-wasip1
       - uses: ./.github/actions/kache
       - uses: actions/setup-node@v7
-        # Tier J runs the web-standard JS host (`autumn-edge/js`, ADR-0024)
+        # Tier J runs the web-standard JS host (`crates/autumn-edge/js`, ADR-0024)
         # over the same corpus as the reference host.
         with:
           node-version: 22
@@ -3844,7 +3893,7 @@ jobs:
       - uses: actions/checkout@v7
       # Pinned to the exact MSRV, not `@stable` (2026-09-28 finding, 🚦
       # Semaphore): every scaffolded app's `rust-toolchain.toml` pins
-      # `channel = "<MSRV>"` literally (autumn-cli/src/templates/rust-toolchain.toml.tmpl,
+      # `channel = "<MSRV>"` literally (crates/autumn-cli/src/templates/rust-toolchain.toml.tmpl,
       # rendered from Cargo.toml's `rust-version`), a DIFFERENT rustup toolchain
       # name than "stable". When this job only installed `@stable`, the first
       # `cargo`/`autumn` invocation inside the scaffolded `tier1_app` directory
@@ -3921,7 +3970,7 @@ jobs:
           # published crate, mirroring the workspace [patch.crates-io] override
           # the generator-conformance suite uses. Without it this job would gate
           # the last release instead of the pull request.
-          $webPath = ("$env:GITHUB_WORKSPACE\autumn" -replace '\\', '/')
+          $webPath = ("$env:GITHUB_WORKSPACE\crates\autumn-web" -replace '\\', '/')
           Add-Content -Path "tier1_app\Cargo.toml" -Value "`n[patch.crates-io]`nautumn-web = { path = `"$webPath`" }`n"
 
           # The scaffold sets [profile.dev] debug = "line-tables-only" (issue

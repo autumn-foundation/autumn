@@ -2,7 +2,7 @@
 """Read a Ledger capture and maintain the per-query catalog.
 
 A capture is the directory of `capture-<pid>.jsonl` files that
-`autumn/src/ledger_capture.rs` writes when `AUTUMN_LEDGER_CAPTURE_DIR` is set.
+`crates/autumn-web/src/ledger_capture.rs` writes when `AUTUMN_LEDGER_CAPTURE_DIR` is set.
 The catalog is `docs/perf/ledger/queries/<fingerprint>.toml`, one file per
 statement, so two pull requests that add different queries never edit the
 same file.
@@ -44,7 +44,7 @@ _SOURCES: dict[str, list[str]] = {}
 
 
 def module_path(file: str) -> str:
-    """`autumn/src/job/store.rs` -> `autumn_web::job::store`."""
+    """`crates/autumn-web/src/job/store.rs` -> `autumn_web::job::store`."""
     crate, _, rest = file.partition("/src/")
     crate = "autumn_web" if crate == "autumn" else crate.rsplit("/", 1)[-1].replace("-", "_")
     parts = [p for p in rest.removesuffix(".rs").split("/") if p not in ("lib", "mod", "main")]

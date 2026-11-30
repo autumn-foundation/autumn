@@ -13,8 +13,8 @@ verus! {
 
 // Capped exponential backoff with jitter (issue #3054).
 //
-// `ceiling_ms` and `full_jitter_ms` are in `autumn/src/backoff.rs`; the outbox
-// relay's equal jitter is `retry_delay_ms` in `autumn/src/outbox.rs`. The
+// `ceiling_ms` and `full_jitter_ms` are in `crates/autumn-web/src/backoff.rs`; the outbox
+// relay's equal jitter is `retry_delay_ms` in `crates/autumn-web/src/outbox.rs`. The
 // executable functions here use the runtime's `u64` arithmetic. Kani checks
 // the runtime functions themselves (`cargo kani -p autumn-web --lib`); this
 // file proves the closed forms that those harnesses compare against.

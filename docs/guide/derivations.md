@@ -328,7 +328,7 @@ resp.assert_no_n_plus_one();   // or: resp.queries(), resp.assert_max_queries(1)
 ```
 
 The framework's own evidence is
-[`autumn/tests/integration/model_derivation.rs`](../../autumn/tests/integration/model_derivation.rs):
+[`crates/autumn-web/tests/integration/model_derivation.rs`](../../crates/autumn-web/tests/integration/model_derivation.rs):
 the filtered count and sum, same-transaction rollback, 50 concurrent inserts,
 re-parenting, filter flips, hash reconciliation, a killed and resumed backfill,
 status, recompute and the query count. CI runs it in the Docker sweep. Set

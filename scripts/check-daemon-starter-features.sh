@@ -51,20 +51,20 @@ LIST='^[a-z0-9-]+(,[a-z0-9-]+)*$'
 
 # The list that `autumn new --daemon` writes into the app's manifest. The
 # item can be on more than one line.
-daemon=$(awk '/^const DAEMON_NO_DB_FEATURES/ {on = 1} on {printf "%s", $0} on && /;/ {exit}' autumn-cli/src/new.rs |
+daemon=$(awk '/^const DAEMON_NO_DB_FEATURES/ {on = 1} on {printf "%s", $0} on && /;/ {exit}' crates/autumn-cli/src/new.rs |
   sed -E 's/^.*=[[:space:]]*&\[(.*)\];.*$/\1/; s/[" ]//g; s/,$//' || true)
 if [[ ! "$daemon" =~ $LIST || ",$daemon," != *",maud,"* ]]; then
-  echo "::error::could not read the daemon feature list from autumn-cli/src/new.rs: '$daemon'"
+  echo "::error::could not read the daemon feature list from crates/autumn-cli/src/new.rs: '$daemon'"
   exit 1
 fi
 # The scaffold turns `flash` on through its own default feature.
 daemon="$daemon,flash"
 
 # The `default` list of autumn-web.
-defaults=$(grep -E '^default = \[' autumn/Cargo.toml |
+defaults=$(grep -E '^default = \[' crates/autumn-web/Cargo.toml |
   sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g' || true)
 if [[ ! "$defaults" =~ $LIST ]]; then
-  echo "::error::could not read the default feature list from autumn/Cargo.toml: '$defaults'"
+  echo "::error::could not read the default feature list from crates/autumn-web/Cargo.toml: '$defaults'"
   exit 1
 fi
 

@@ -19,7 +19,7 @@ name: Wire contracts
 #     must pass on them.
 #   * buf: `buf lint` and `buf build` on each golden proto export, and
 #     `buf breaking` agrees with `autumn contracts check` on each golden
-#     release pair (`autumn-cli/tests/integration/contracts_proto.rs`).
+#     release pair (`crates/autumn-cli/tests/integration/contracts_proto.rs`).
 #
 # The path filter keeps this job off PRs that do not touch wire code.
 
@@ -27,18 +27,18 @@ on:
   pull_request:
     branches: [trunk, trunk-dev]
     paths:
-      - "autumn-cli/tests/golden/contracts/**"
-      - "autumn-cli/tests/integration/contracts_proto.rs"
-      - "autumn-cli/tests/fixtures/googleapis-stub/**"
-      - "autumn-macros/src/wire/**"
-      - "autumn-macros/src/event.rs"
-      - "autumn-macros/src/listener.rs"
-      - "autumn-macros-support/src/wire/**"
-      - "autumn-macros/src/routes_macro.rs"
-      - "autumn/src/wire/**"
-      - "autumn/src/events.rs"
-      - "autumn-cli/src/contracts/**"
-      - "autumn-cli/src/main.rs"
+      - "crates/autumn-cli/tests/golden/contracts/**"
+      - "crates/autumn-cli/tests/integration/contracts_proto.rs"
+      - "crates/autumn-cli/tests/fixtures/googleapis-stub/**"
+      - "crates/autumn-macros/src/wire/**"
+      - "crates/autumn-macros/src/event.rs"
+      - "crates/autumn-macros/src/listener.rs"
+      - "crates/autumn-macros-support/src/wire/**"
+      - "crates/autumn-macros/src/routes_macro.rs"
+      - "crates/autumn-web/src/wire/**"
+      - "crates/autumn-web/src/events.rs"
+      - "crates/autumn-cli/src/contracts/**"
+      - "crates/autumn-cli/src/main.rs"
       - "examples/mesh-catalog/**"
       - "examples/mesh-storefront/**"
       - "scripts/wire-contract-sweep.py"
@@ -46,18 +46,18 @@ on:
   push:
     branches: [trunk, trunk-dev]
     paths:
-      - "autumn-cli/tests/golden/contracts/**"
-      - "autumn-cli/tests/integration/contracts_proto.rs"
-      - "autumn-cli/tests/fixtures/googleapis-stub/**"
-      - "autumn-macros/src/wire/**"
-      - "autumn-macros/src/event.rs"
-      - "autumn-macros/src/listener.rs"
-      - "autumn-macros-support/src/wire/**"
-      - "autumn-macros/src/routes_macro.rs"
-      - "autumn/src/wire/**"
-      - "autumn/src/events.rs"
-      - "autumn-cli/src/contracts/**"
-      - "autumn-cli/src/main.rs"
+      - "crates/autumn-cli/tests/golden/contracts/**"
+      - "crates/autumn-cli/tests/integration/contracts_proto.rs"
+      - "crates/autumn-cli/tests/fixtures/googleapis-stub/**"
+      - "crates/autumn-macros/src/wire/**"
+      - "crates/autumn-macros/src/event.rs"
+      - "crates/autumn-macros/src/listener.rs"
+      - "crates/autumn-macros-support/src/wire/**"
+      - "crates/autumn-macros/src/routes_macro.rs"
+      - "crates/autumn-web/src/wire/**"
+      - "crates/autumn-web/src/events.rs"
+      - "crates/autumn-cli/src/contracts/**"
+      - "crates/autumn-cli/src/main.rs"
       - "examples/mesh-catalog/**"
       - "examples/mesh-storefront/**"
       - "scripts/wire-contract-sweep.py"

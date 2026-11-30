@@ -14,7 +14,7 @@ before the assertion ever read it.
 Phase 1 — the real in-process worker's dispatch path
 ------------------------------------------------------
 
-`run_job_handler_inner` in autumn/src/job.rs is, per its own doc comment,
+`run_job_handler_inner` in crates/autumn-web/src/job.rs is, per its own doc comment,
 "the single choke point all three backends run handlers through." Injected
 a fake tenant scope around the actual handler *poll*, not just its
 construction (the first attempt wrapped `(handler)(state, payload)`'s
@@ -40,17 +40,17 @@ Reran:
 
 Result: FAILED, on exactly phase 1's assertion:
 
-thread 'integration::job_tenant_scope::job_dispatch_carries_no_ambient_tenant' (637) panicked at autumn/tests/integration/job_tenant_scope.rs:178:5:
+thread 'integration::job_tenant_scope::job_dispatch_carries_no_ambient_tenant' (637) panicked at crates/autumn-web/tests/integration/job_tenant_scope.rs:178:5:
 assertion `left == right` failed: the in-process worker's own dispatch must not observe an ambient tenant
   left: Leaked("fake-leaked-tenant")
  right: NoTenant
 
-Reverted (git diff -- autumn/src/job.rs empty afterward).
+Reverted (git diff -- crates/autumn-web/src/job.rs empty afterward).
 
 Phase 2 — TestApp::perform_enqueued_jobs()'s own direct invocation
 --------------------------------------------------------------------
 
-Temporarily edited `TestApp::perform_enqueued_jobs` (autumn/src/test.rs)
+Temporarily edited `TestApp::perform_enqueued_jobs` (crates/autumn-web/src/test.rs)
 to wrap its handler invocation in the same fake tenant scope:
 
     let result = match handler {
@@ -67,16 +67,16 @@ to wrap its handler invocation in the same fake tenant scope:
 
 Reran the same test. Result: FAILED, on exactly phase 2's assertion:
 
-thread 'integration::job_tenant_scope::job_dispatch_carries_no_ambient_tenant' (761) panicked at autumn/src/test.rs:590:9:
+thread 'integration::job_tenant_scope::job_dispatch_carries_no_ambient_tenant' (761) panicked at crates/autumn-web/src/test.rs:590:9:
 expected all performed jobs to succeed, but 1 failed:
   - tenant_leak_probe: AutumnError { status: 500, inner: StringError("job dispatch observed ambient tenant \"fake-leaked-tenant\"; CURRENT_TENANT leaked from the enqueuing request into job execution"), details: None, problem_type: None, cache_idempotency_response: false, .. }
 
-Reverted (git diff -- autumn/src/test.rs empty afterward).
+Reverted (git diff -- crates/autumn-web/src/test.rs empty afterward).
 
 Both synthetic leaks were caught immediately and precisely (naming the
 leaked tenant id), each on the phase whose real dispatch path it was
 injected into, with no cross-phase masking. Only the test file itself
-(autumn/tests/integration/job_tenant_scope.rs) is committed; both
+(crates/autumn-web/tests/integration/job_tenant_scope.rs) is committed; both
 production-code edits above were reverted after use.
 
 Precondition check — the enqueue route actually resolves the expected tenant
@@ -112,7 +112,7 @@ Verified non-vacuous two ways:
    wrong reason.)
 
 Both temporary header changes were reverted immediately after
-(git diff -- autumn/tests/integration/job_tenant_scope.rs shows only the
+(git diff -- crates/autumn-web/tests/integration/job_tenant_scope.rs shows only the
 permanent Tenant-extractor guard as a real change, not a header edit).
 
 Third Codex round — the Tenant extractor itself has a fallback that masks this
@@ -120,7 +120,7 @@ Third Codex round — the Tenant extractor itself has a fallback that masks this
 
 A third Codex review round correctly noted that the previous fix (checking
 the `Tenant` extractor's resolved value) was itself still vacuous:
-`Tenant::from_request_parts` (autumn/src/tenancy.rs) checks CURRENT_TENANT
+`Tenant::from_request_parts` (crates/autumn-web/src/tenancy.rs) checks CURRENT_TENANT
 first, but *falls back to re-resolving the tenant directly from request
 headers* when the task-local is absent. So if tenancy_middleware ever
 stopped scoping CURRENT_TENANT for this route, the extractor would still
@@ -135,7 +135,7 @@ through the Tenant extractor at all:
     if ambient.as_deref() != Some("tenant-a-sentinel") { ...500... }
 
 Verified non-vacuous by simulating exactly the scenario Codex named:
-temporarily edited tenancy_middleware (autumn/src/tenancy.rs) to stop
+temporarily edited tenancy_middleware (crates/autumn-web/src/tenancy.rs) to stop
 scoping CURRENT_TENANT while leaving tenant *resolution* (header parsing)
 fully intact —
 
@@ -153,4 +153,4 @@ precondition check:
 This confirms the new check catches the middleware-stops-scoping scenario
 even though tenant *resolution* from headers would have kept working (the
 exact gap the old Tenant-extractor-based check missed). Reverted
-immediately after (git diff -- autumn/src/tenancy.rs empty afterward).
+immediately after (git diff -- crates/autumn-web/src/tenancy.rs empty afterward).

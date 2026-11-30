@@ -4,7 +4,7 @@
 
 **Goal:** Add opt-in repository-scoped mutation hooks (`before_create`, `after_update`, `after_commit`, etc.) with merged-draft semantics and transactional lifecycle to the `#[repository]` macro.
 
-**Architecture:** Runtime types (`Patch<T>`, `FieldDiff<T>`, `UpdateDraft<T>`, `MutationContext`, `MutationHooks` trait) live in `autumn/src/hooks.rs`. The `#[model]` macro is extended to generate a field enum and per-field draft accessors. The `#[repository]` macro is extended to accept `hooks = Type` and generate the full mutation lifecycle (txn open → before_* → persist → after_* → commit → after_commit).
+**Architecture:** Runtime types (`Patch<T>`, `FieldDiff<T>`, `UpdateDraft<T>`, `MutationContext`, `MutationHooks` trait) live in `crates/autumn-web/src/hooks.rs`. The `#[model]` macro is extended to generate a field enum and per-field draft accessors. The `#[repository]` macro is extended to accept `hooks = Type` and generate the full mutation lifecycle (txn open → before_* → persist → after_* → commit → after_commit).
 
 **Tech Stack:** Rust 2024, diesel-async (AsyncConnection::transaction), proc-macro2/syn/quote, smallvec
 
@@ -16,7 +16,7 @@
 
 **Files:**
 - Modify: `Cargo.toml` (workspace root, `[workspace.dependencies]`)
-- Modify: `autumn/Cargo.toml` (`[dependencies]`)
+- Modify: `crates/autumn-web/Cargo.toml` (`[dependencies]`)
 
 **Step 1: Add smallvec and chrono to workspace deps**
 
@@ -29,7 +29,7 @@ chrono = { version = "0.4", features = ["serde"] }
 
 **Step 2: Add to autumn crate deps**
 
-In `autumn/Cargo.toml`, add under `[dependencies]`:
+In `crates/autumn-web/Cargo.toml`, add under `[dependencies]`:
 
 ```toml
 smallvec = { workspace = true }
@@ -38,7 +38,7 @@ chrono = { workspace = true }
 
 **Step 3: Re-export from autumn**
 
-In `autumn/src/lib.rs`, add to `pub mod reexports`:
+In `crates/autumn-web/src/lib.rs`, add to `pub mod reexports`:
 
 ```rust
 pub use smallvec;
@@ -53,7 +53,7 @@ Expected: PASS (no code uses it yet, just wiring)
 **Step 5: Commit**
 
 ```bash
-git add Cargo.toml autumn/Cargo.toml autumn/src/lib.rs
+git add Cargo.toml crates/autumn-web/Cargo.toml crates/autumn-web/src/lib.rs
 git commit -m "chore: add smallvec and chrono workspace deps for mutation hooks"
 ```
 
@@ -62,13 +62,13 @@ git commit -m "chore: add smallvec and chrono workspace deps for mutation hooks"
 ### Task 2: Create `Patch<T>` type
 
 **Files:**
-- Create: `autumn/src/hooks.rs`
-- Modify: `autumn/src/lib.rs` (add `pub mod hooks;`)
-- Test: `autumn/src/hooks.rs` (inline `#[cfg(test)] mod tests`)
+- Create: `crates/autumn-web/src/hooks.rs`
+- Modify: `crates/autumn-web/src/lib.rs` (add `pub mod hooks;`)
+- Test: `crates/autumn-web/src/hooks.rs` (inline `#[cfg(test)] mod tests`)
 
 **Step 1: Write the failing tests**
 
-Create `autumn/src/hooks.rs` with the test module first:
+Create `crates/autumn-web/src/hooks.rs` with the test module first:
 
 ```rust
 //! Repository mutation hooks: lifecycle types for business logic around writes.
@@ -120,7 +120,7 @@ mod tests {
 
 **Step 2: Register the module**
 
-In `autumn/src/lib.rs`, add after `pub mod validation;`:
+In `crates/autumn-web/src/lib.rs`, add after `pub mod validation;`:
 
 ```rust
 #[cfg(feature = "db")]
@@ -134,7 +134,7 @@ Expected: FAIL — `Patch` type doesn't exist yet
 
 **Step 4: Implement `Patch<T>`**
 
-Add to `autumn/src/hooks.rs` above the test module:
+Add to `crates/autumn-web/src/hooks.rs` above the test module:
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -216,7 +216,7 @@ Expected: PASS — all 6 Patch tests green
 **Step 6: Commit**
 
 ```bash
-git add autumn/src/hooks.rs autumn/src/lib.rs
+git add crates/autumn-web/src/hooks.rs crates/autumn-web/src/lib.rs
 git commit -m "feat(hooks): add Patch<T> tri-state sparse update type"
 ```
 
@@ -225,7 +225,7 @@ git commit -m "feat(hooks): add Patch<T> tri-state sparse update type"
 ### Task 3: Create `FieldDiff<T>` type
 
 **Files:**
-- Modify: `autumn/src/hooks.rs`
+- Modify: `crates/autumn-web/src/hooks.rs`
 
 **Step 1: Write the failing tests**
 
@@ -378,7 +378,7 @@ Expected: PASS — all FieldDiff tests green
 **Step 5: Commit**
 
 ```bash
-git add autumn/src/hooks.rs
+git add crates/autumn-web/src/hooks.rs
 git commit -m "feat(hooks): add FieldDiff<T> per-field diff accessor"
 ```
 
@@ -387,7 +387,7 @@ git commit -m "feat(hooks): add FieldDiff<T> per-field diff accessor"
 ### Task 4: Create `MutationOp` enum and `MutationContext`
 
 **Files:**
-- Modify: `autumn/src/hooks.rs`
+- Modify: `crates/autumn-web/src/hooks.rs`
 
 **Step 1: Write the failing tests**
 
@@ -494,7 +494,7 @@ Expected: PASS
 **Step 5: Commit**
 
 ```bash
-git add autumn/src/hooks.rs
+git add crates/autumn-web/src/hooks.rs
 git commit -m "feat(hooks): add MutationOp enum and MutationContext"
 ```
 
@@ -503,7 +503,7 @@ git commit -m "feat(hooks): add MutationOp enum and MutationContext"
 ### Task 5: Create `MutationHooks` trait and `NoHooks` default
 
 **Files:**
-- Modify: `autumn/src/hooks.rs`
+- Modify: `crates/autumn-web/src/hooks.rs`
 
 **Step 1: Write the failing tests**
 
@@ -663,14 +663,14 @@ Expected: PASS
 
 **Step 4: Re-export from lib.rs and prelude**
 
-In `autumn/src/lib.rs`, add public re-exports:
+In `crates/autumn-web/src/lib.rs`, add public re-exports:
 
 ```rust
 #[cfg(feature = "db")]
 pub use hooks::{MutationHooks, MutationContext, MutationOp, NoHooks, Patch, FieldDiff};
 ```
 
-In `autumn/src/prelude.rs`, add:
+In `crates/autumn-web/src/prelude.rs`, add:
 
 ```rust
 #[cfg(feature = "db")]
@@ -685,7 +685,7 @@ Expected: PASS
 **Step 6: Commit**
 
 ```bash
-git add autumn/src/hooks.rs autumn/src/lib.rs autumn/src/prelude.rs
+git add crates/autumn-web/src/hooks.rs crates/autumn-web/src/lib.rs crates/autumn-web/src/prelude.rs
 git commit -m "feat(hooks): add MutationHooks trait and NoHooks default"
 ```
 
@@ -696,7 +696,7 @@ git commit -m "feat(hooks): add MutationHooks trait and NoHooks default"
 ### Task 6: Parse `hooks = Type` in `#[repository]` attribute
 
 **Files:**
-- Modify: `autumn-macros/src/repository.rs`
+- Modify: `crates/autumn-macros/src/repository.rs`
 
 **Step 1: Write the failing test**
 
@@ -788,7 +788,7 @@ Expected: PASS
 **Step 5: Commit**
 
 ```bash
-git add autumn-macros/src/repository.rs
+git add crates/autumn-macros/src/repository.rs
 git commit -m "feat(macros): parse hooks = Type in #[repository] attribute"
 ```
 
@@ -797,13 +797,13 @@ git commit -m "feat(macros): parse hooks = Type in #[repository] attribute"
 ### Task 7: Generate transactional CRUD with hook lifecycle
 
 **Files:**
-- Modify: `autumn-macros/src/repository.rs`
+- Modify: `crates/autumn-macros/src/repository.rs`
 
 This is the biggest task. The generated `save`, `update`, and `delete_by_id` methods must change from "get conn, run query" to the full lifecycle when `hooks` is specified.
 
 **Step 1: Write compile-pass test**
 
-Create `autumn/tests/compile-pass/repository_with_hooks.rs`:
+Create `crates/autumn-web/tests/compile-pass/repository_with_hooks.rs`:
 
 ```rust
 // Compile-pass: #[repository] with hooks = Type should generate valid code
@@ -1028,7 +1028,7 @@ Expected: PASS — generated code compiles
 
 **Step 5: Re-export `tracing` in reexports**
 
-`tracing` is already used in the crate but may not be in `reexports`. Add to `autumn/src/lib.rs`:
+`tracing` is already used in the crate but may not be in `reexports`. Add to `crates/autumn-web/src/lib.rs`:
 
 ```rust
 pub use tracing;
@@ -1044,7 +1044,7 @@ Expected: PASS
 **Step 7: Commit**
 
 ```bash
-git add autumn-macros/src/repository.rs autumn/tests/compile-pass/repository_with_hooks.rs autumn/src/lib.rs
+git add crates/autumn-macros/src/repository.rs crates/autumn-web/tests/compile-pass/repository_with_hooks.rs crates/autumn-web/src/lib.rs
 git commit -m "feat(macros): generate transactional CRUD with mutation hook lifecycle"
 ```
 
@@ -1055,7 +1055,7 @@ git commit -m "feat(macros): generate transactional CRUD with mutation hook life
 ### Task 8: Verify `diesel-async` transaction compatibility
 
 **Files:**
-- Create: `autumn/tests/hooks_lifecycle.rs` (integration test, requires DB)
+- Create: `crates/autumn-web/tests/hooks_lifecycle.rs` (integration test, requires DB)
 
 The `diesel-async` `AsyncConnection::transaction` method has this signature:
 
@@ -1071,7 +1071,7 @@ where
 
 **Step 1: Create integration test**
 
-Create `autumn/tests/hooks_lifecycle.rs`:
+Create `crates/autumn-web/tests/hooks_lifecycle.rs`:
 
 ```rust
 //! Integration tests for mutation hook lifecycle.
@@ -1129,7 +1129,7 @@ Expected: PASS
 **Step 3: Commit**
 
 ```bash
-git add autumn/tests/hooks_lifecycle.rs
+git add crates/autumn-web/tests/hooks_lifecycle.rs
 git commit -m "test: add integration tests for mutation hook types"
 ```
 
@@ -1140,7 +1140,7 @@ git commit -m "test: add integration tests for mutation hook types"
 ### Task 9: Add compile-pass test for repository without hooks (regression)
 
 **Files:**
-- Create: `autumn/tests/compile-pass/repository_no_hooks.rs`
+- Create: `crates/autumn-web/tests/compile-pass/repository_no_hooks.rs`
 
 **Step 1: Create test**
 
@@ -1182,7 +1182,7 @@ Expected: PASS
 **Step 3: Commit**
 
 ```bash
-git add autumn/tests/compile-pass/repository_no_hooks.rs
+git add crates/autumn-web/tests/compile-pass/repository_no_hooks.rs
 git commit -m "test: add compile-pass regression for repository without hooks"
 ```
 
@@ -1191,7 +1191,7 @@ git commit -m "test: add compile-pass regression for repository without hooks"
 ### Task 10: Add compile-fail test for hooks on non-Default type
 
 **Files:**
-- Create: `autumn/tests/compile-fail/repository_hooks_not_default.rs`
+- Create: `crates/autumn-web/tests/compile-fail/repository_hooks_not_default.rs`
 
 **Step 1: Create test**
 
@@ -1234,7 +1234,7 @@ fn main() {}
 
 **Step 2: Create expected error file**
 
-Create `autumn/tests/compile-fail/repository_hooks_not_default.stderr`:
+Create `crates/autumn-web/tests/compile-fail/repository_hooks_not_default.stderr`:
 
 ```
 error[E0277]: the trait bound `BadHooks: Default` is not satisfied
@@ -1250,7 +1250,7 @@ Expected: PASS (test expects the compile error)
 **Step 4: Commit**
 
 ```bash
-git add autumn/tests/compile-fail/
+git add crates/autumn-web/tests/compile-fail/
 git commit -m "test: add compile-fail test for hooks without Default"
 ```
 
@@ -1261,9 +1261,9 @@ git commit -m "test: add compile-fail test for hooks without Default"
 ### Task 11: Update re-exports and add doc comments
 
 **Files:**
-- Modify: `autumn/src/lib.rs` (ensure all types re-exported)
-- Modify: `autumn/src/prelude.rs` (ensure hook types in prelude)
-- Modify: `autumn/src/hooks.rs` (module-level doc comment)
+- Modify: `crates/autumn-web/src/lib.rs` (ensure all types re-exported)
+- Modify: `crates/autumn-web/src/prelude.rs` (ensure hook types in prelude)
+- Modify: `crates/autumn-web/src/hooks.rs` (module-level doc comment)
 
 **Step 1: Verify re-exports are complete**
 
@@ -1327,7 +1327,7 @@ Expected: No changes (or fixes applied)
 **Step 6: Commit**
 
 ```bash
-git add autumn/src/lib.rs autumn/src/prelude.rs autumn/src/hooks.rs
+git add crates/autumn-web/src/lib.rs crates/autumn-web/src/prelude.rs crates/autumn-web/src/hooks.rs
 git commit -m "docs: add hook module documentation and finalize re-exports"
 ```
 

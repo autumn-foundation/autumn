@@ -173,7 +173,7 @@ features (ADR 0027). The daemon starter turns them off, and `psl` leaves its
 build. A default build does not change. On one 4 vCPU box a cold `hello`
 build fell from 118 s to 101 s.
 
-Issue #2309 had raised the budget to p95 130 s / max 160 s. The scheduled
+An earlier change had raised the budget to p95 130 s / max 160 s. The scheduled
 CI runs after ADR 0027 measured 89-104 s. The budget then became p95 125 s /
 max 150 s. The gate checks p95 and max only, and with 3 runs p95 is the slowest
 sample. p95 is about 20% above the slowest sample seen.
@@ -610,8 +610,8 @@ On a CPU-constrained or heavily virtualized runner, firing `ceiling ×
 load_multiplier` concurrent OS threads can itself become the bottleneck,
 inflating *all* measured latencies (including shed responses, which the
 framework rejects in well under a millisecond server-side — verified
-directly, with no network stack involved, by the `autumn/tests/integration/
-load_shed.rs` and `autumn/src/middleware/load_shed.rs` test suites). If
+directly, with no network stack involved, by the `crates/autumn-web/tests/integration/
+load_shed.rs` and `crates/autumn-web/src/middleware/load_shed.rs` test suites). If
 `--overload` reports shed latency far above the 5ms budget on a busy or
 small runner, prefer those in-process tests as the authoritative check of
 the framework's admission-control contract, and treat the live benchmark's

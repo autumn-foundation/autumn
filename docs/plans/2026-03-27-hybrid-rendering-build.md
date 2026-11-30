@@ -32,14 +32,14 @@ autumn build (CLI)
 ```
 
 Key files involved:
-- `autumn-cli/src/main.rs` — Add `Build` command variant
-- `autumn-cli/src/build.rs` — CLI orchestration (cargo build + run binary)
-- `autumn/src/static_gen/mod.rs` — Add `build` submodule export
-- `autumn/src/static_gen/build.rs` — **NEW**: Core render engine
-- `autumn/src/app.rs` — Add `static_routes()` method + build mode detection
-- `autumn-macros/src/static_routes_macro.rs` — **NEW**: `static_routes![]` collector macro
-- `autumn-macros/src/lib.rs` — Export `static_routes` proc macro
-- `autumn/src/lib.rs` — Re-export `static_routes` macro + prelude
+- `crates/autumn-cli/src/main.rs` — Add `Build` command variant
+- `crates/autumn-cli/src/build.rs` — CLI orchestration (cargo build + run binary)
+- `crates/autumn-web/src/static_gen/mod.rs` — Add `build` submodule export
+- `crates/autumn-web/src/static_gen/build.rs` — **NEW**: Core render engine
+- `crates/autumn-web/src/app.rs` — Add `static_routes()` method + build mode detection
+- `crates/autumn-macros/src/static_routes_macro.rs` — **NEW**: `static_routes![]` collector macro
+- `crates/autumn-macros/src/lib.rs` — Export `static_routes` proc macro
+- `crates/autumn-web/src/lib.rs` — Re-export `static_routes` macro + prelude
 - `examples/blog/src/main.rs` — Wire up `.static_routes()`
 
 ---
@@ -49,14 +49,14 @@ Key files involved:
 The build needs to know which handlers are static. Just like `routes![]` calls `__autumn_route_info_*`, we need `static_routes![]` to call `__autumn_static_meta_*`.
 
 **Files:**
-- Create: `autumn-macros/src/static_routes_macro.rs`
-- Modify: `autumn-macros/src/lib.rs` — add `mod static_routes_macro` + proc macro entry
-- Modify: `autumn/src/lib.rs` — re-export + prelude
-- Test: `autumn-macros/src/static_routes_macro.rs` (unit tests in the macro file)
+- Create: `crates/autumn-macros/src/static_routes_macro.rs`
+- Modify: `crates/autumn-macros/src/lib.rs` — add `mod static_routes_macro` + proc macro entry
+- Modify: `crates/autumn-web/src/lib.rs` — re-export + prelude
+- Test: `crates/autumn-macros/src/static_routes_macro.rs` (unit tests in the macro file)
 
 **Step 1: Write the macro**
 
-Create `autumn-macros/src/static_routes_macro.rs`:
+Create `crates/autumn-macros/src/static_routes_macro.rs`:
 
 ```rust
 //! `static_routes![]` collection macro.
@@ -99,7 +99,7 @@ pub fn static_routes_macro(input: TokenStream) -> TokenStream {
 
 **Step 2: Wire into lib.rs and prelude**
 
-In `autumn-macros/src/lib.rs`, add:
+In `crates/autumn-macros/src/lib.rs`, add:
 ```rust
 mod static_routes_macro;
 
@@ -110,16 +110,16 @@ pub fn static_routes(input: TokenStream) -> TokenStream {
 }
 ```
 
-In `autumn/src/lib.rs`, add re-export:
+In `crates/autumn-web/src/lib.rs`, add re-export:
 ```rust
 pub use autumn_macros::static_routes;
 ```
 
-In `autumn/src/prelude.rs`, add `static_routes` to the route macros use line.
+In `crates/autumn-web/src/prelude.rs`, add `static_routes` to the route macros use line.
 
 **Step 3: Write unit test for parse**
 
-Add to `autumn-macros/src/lib.rs` tests section a parse test for the new subcommand.
+Add to `crates/autumn-macros/src/lib.rs` tests section a parse test for the new subcommand.
 
 **Step 4: Run tests**
 
@@ -130,7 +130,7 @@ Expected: all pass (macro compiles, no runtime test yet since we can't invoke pr
 
 **Step 5: Write compile-pass test**
 
-Create `autumn/tests/compile-pass/static_routes_basic.rs`:
+Create `crates/autumn-web/tests/compile-pass/static_routes_basic.rs`:
 ```rust
 use autumn_web::prelude::*;
 
@@ -145,7 +145,7 @@ fn main() {
 }
 ```
 
-Add to `autumn/tests/compile_fail.rs` in `compile_pass_tests()`:
+Add to `crates/autumn-web/tests/compile_fail.rs` in `compile_pass_tests()`:
 ```rust
 t.pass("tests/compile-pass/static_routes_basic.rs");
 ```
@@ -160,9 +160,9 @@ Expected: all pass including new compile-pass test
 **Step 7: Commit**
 
 ```bash
-git add autumn-macros/src/static_routes_macro.rs autumn-macros/src/lib.rs \
-        autumn/src/lib.rs autumn/src/prelude.rs \
-        autumn/tests/compile-pass/static_routes_basic.rs autumn/tests/compile_fail.rs
+git add crates/autumn-macros/src/static_routes_macro.rs crates/autumn-macros/src/lib.rs \
+        crates/autumn-web/src/lib.rs crates/autumn-web/src/prelude.rs \
+        crates/autumn-web/tests/compile-pass/static_routes_basic.rs crates/autumn-web/tests/compile_fail.rs
 git commit -m "feat: add static_routes![] collection macro"
 ```
 
@@ -173,11 +173,11 @@ git commit -m "feat: add static_routes![] collection macro"
 `AppBuilder` needs to accept static route metadata, just like it accepts routes and tasks.
 
 **Files:**
-- Modify: `autumn/src/app.rs` — add `static_metas: Vec<StaticRouteMeta>` field + `.static_routes()` method
+- Modify: `crates/autumn-web/src/app.rs` — add `static_metas: Vec<StaticRouteMeta>` field + `.static_routes()` method
 
 **Step 1: Write test for the builder method**
 
-In `autumn/src/app.rs` tests, add:
+In `crates/autumn-web/src/app.rs` tests, add:
 ```rust
 #[test]
 fn app_builder_accepts_static_routes() {
@@ -248,7 +248,7 @@ Expected: PASS
 **Step 5: Commit**
 
 ```bash
-git add autumn/src/app.rs
+git add crates/autumn-web/src/app.rs
 git commit -m "feat: add AppBuilder::static_routes() method"
 ```
 
@@ -259,12 +259,12 @@ git commit -m "feat: add AppBuilder::static_routes() method"
 The core rendering engine. Takes a built Axum router + list of `StaticRouteMeta`, sends oneshot requests through the router, writes HTML to disk with atomic swap.
 
 **Files:**
-- Create: `autumn/src/static_gen/build.rs`
-- Modify: `autumn/src/static_gen/mod.rs` — add `pub mod build`
+- Create: `crates/autumn-web/src/static_gen/build.rs`
+- Modify: `crates/autumn-web/src/static_gen/mod.rs` — add `pub mod build`
 
 **Step 1: Write tests first**
 
-Create `autumn/src/static_gen/build.rs` with tests at the bottom:
+Create `crates/autumn-web/src/static_gen/build.rs` with tests at the bottom:
 
 ```rust
 #[cfg(test)]
@@ -540,7 +540,7 @@ pub use types::{ManifestEntry, StaticManifest, StaticRouteMeta, url_to_file_path
 
 **Step 5: Add `serde_json` as a non-dev dependency**
 
-In `autumn/Cargo.toml`, ensure `serde_json` is in `[dependencies]` (not just `[dev-dependencies]`), since the build module uses it at runtime.
+In `crates/autumn-web/Cargo.toml`, ensure `serde_json` is in `[dependencies]` (not just `[dev-dependencies]`), since the build module uses it at runtime.
 
 **Step 6: Run tests**
 
@@ -552,7 +552,7 @@ Expected: all 5 tests pass
 **Step 7: Commit**
 
 ```bash
-git add autumn/src/static_gen/build.rs autumn/src/static_gen/mod.rs autumn/Cargo.toml
+git add crates/autumn-web/src/static_gen/build.rs crates/autumn-web/src/static_gen/mod.rs crates/autumn-web/Cargo.toml
 git commit -m "feat: add static build renderer engine"
 ```
 
@@ -563,11 +563,11 @@ git commit -m "feat: add static build renderer engine"
 When `AUTUMN_BUILD_STATIC=1` is set, `AppBuilder::run()` should render static routes instead of starting the HTTP server.
 
 **Files:**
-- Modify: `autumn/src/app.rs` — add build mode branch in `run()`
+- Modify: `crates/autumn-web/src/app.rs` — add build mode branch in `run()`
 
 **Step 1: Write integration test**
 
-Create `autumn/tests/static_build_mode.rs`:
+Create `crates/autumn-web/tests/static_build_mode.rs`:
 
 ```rust
 //! Tests that the build renderer produces correct output end-to-end
@@ -707,7 +707,7 @@ Expected: all pass
 **Step 5: Commit**
 
 ```bash
-git add autumn/src/app.rs autumn/tests/static_build_mode.rs
+git add crates/autumn-web/src/app.rs crates/autumn-web/tests/static_build_mode.rs
 git commit -m "feat: add build mode to AppBuilder (AUTUMN_BUILD_STATIC=1)"
 ```
 
@@ -718,12 +718,12 @@ git commit -m "feat: add build mode to AppBuilder (AUTUMN_BUILD_STATIC=1)"
 The CLI command that orchestrates: `cargo build --release` then runs the binary with `AUTUMN_BUILD_STATIC=1`.
 
 **Files:**
-- Create: `autumn-cli/src/build.rs`
-- Modify: `autumn-cli/src/main.rs` — add `Build` variant
+- Create: `crates/autumn-cli/src/build.rs`
+- Modify: `crates/autumn-cli/src/main.rs` — add `Build` variant
 
 **Step 1: Add the Build command to Clap**
 
-In `autumn-cli/src/main.rs`:
+In `crates/autumn-cli/src/main.rs`:
 
 ```rust
 mod build;
@@ -745,7 +745,7 @@ Commands::Build { debug } => build::run(debug),
 
 **Step 2: Implement `build::run()`**
 
-Create `autumn-cli/src/build.rs`:
+Create `crates/autumn-cli/src/build.rs`:
 
 ```rust
 //! `autumn build` — compile the app and pre-render static routes.
@@ -874,14 +874,14 @@ fn find_binary(debug: bool) -> std::path::PathBuf {
 
 **Step 3: Add serde_json to autumn-cli deps**
 
-In `autumn-cli/Cargo.toml`, add:
+In `crates/autumn-cli/Cargo.toml`, add:
 ```toml
 serde_json = "1"
 ```
 
 **Step 4: Write CLI parse tests**
 
-In `autumn-cli/src/main.rs` tests:
+In `crates/autumn-cli/src/main.rs` tests:
 ```rust
 #[test]
 fn parse_build_subcommand() {
@@ -906,7 +906,7 @@ Expected: parse tests pass
 **Step 6: Commit**
 
 ```bash
-git add autumn-cli/src/build.rs autumn-cli/src/main.rs autumn-cli/Cargo.toml
+git add crates/autumn-cli/src/build.rs crates/autumn-cli/src/main.rs crates/autumn-cli/Cargo.toml
 git commit -m "feat: add 'autumn build' CLI command"
 ```
 
