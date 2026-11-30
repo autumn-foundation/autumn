@@ -614,14 +614,17 @@ async fn extract_tenant_from_parts_inner(
                 validation.validate_aud = false;
             }
 
-            let token_data = ::jsonwebtoken::decode::<serde_json::Value>(
-                token,
-                &::jsonwebtoken::DecodingKey::from_secret(secret.expose_secret().as_bytes()),
-                &validation,
-            )
-            .map_err(|e| {
-                crate::AutumnError::unauthorized_msg(format!("JWT validation failed: {e}"))
-            })?;
+            // An empty secret is refused here, so it fails closed.
+            let decoding_key =
+                ::jsonwebtoken::DecodingKey::from_secret(secret.expose_secret().as_bytes())
+                    .map_err(|e| {
+                        crate::AutumnError::unauthorized_msg(format!("JWT secret is unusable: {e}"))
+                    })?;
+            let token_data =
+                ::jsonwebtoken::decode::<serde_json::Value>(token, &decoding_key, &validation)
+                    .map_err(|e| {
+                        crate::AutumnError::unauthorized_msg(format!("JWT validation failed: {e}"))
+                    })?;
 
             // `set_audience` checks `aud` only when the claim is present and accepts tokens that
             // omit it, so reject a missing `aud` here.
@@ -1125,6 +1128,61 @@ mod tests {
             *self.outcome.lock().unwrap() = Some(rejected);
             Poll::Ready(None)
         }
+    }
+
+    #[cfg(feature = "jwt")]
+    fn jwt_tenancy_config(secret: &str) -> crate::config::AutumnConfig {
+        let mut config = crate::config::AutumnConfig::default();
+        config.tenancy.enabled = true;
+        config.tenancy.source = "jwt".to_string();
+        config.tenancy.jwt_claim = "company".to_string();
+        config.tenancy.jwt_secret = Some(secret.to_string().into());
+        config
+    }
+
+    #[cfg(feature = "jwt")]
+    fn bearer_parts(token: &str) -> axum::http::request::Parts {
+        axum::http::Request::builder()
+            .header("Authorization", format!("Bearer {token}"))
+            .body(())
+            .expect("request")
+            .into_parts()
+            .0
+    }
+
+    #[cfg(feature = "jwt")]
+    fn hs256_token(secret: &[u8]) -> String {
+        jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+            &serde_json::json!({ "company": "acme", "exp": 10_000_000_000_u64 }),
+            &jsonwebtoken::EncodingKey::from_secret(secret).expect("non-empty HMAC key"),
+        )
+        .expect("encode")
+    }
+
+    /// A configured secret verifies a token and yields the tenant claim.
+    #[cfg(feature = "jwt")]
+    #[tokio::test]
+    async fn a_jwt_signed_with_the_secret_yields_its_tenant() {
+        let config = jwt_tenancy_config("s3cret");
+        let mut parts = bearer_parts(&hs256_token(b"s3cret"));
+        let tenant = extract_tenant_from_parts(&mut parts, &config)
+            .await
+            .expect("valid token");
+        assert_eq!(tenant, "acme");
+    }
+
+    /// An empty secret fails closed: jsonwebtoken refuses the key, so no
+    /// token is accepted.
+    #[cfg(feature = "jwt")]
+    #[tokio::test]
+    async fn an_empty_jwt_secret_rejects_every_token() {
+        let config = jwt_tenancy_config("");
+        let mut parts = bearer_parts(&hs256_token(b"s3cret"));
+        let err = extract_tenant_from_parts(&mut parts, &config)
+            .await
+            .expect_err("empty secret");
+        assert!(err.to_string().contains("JWT secret is unusable"), "{err}");
     }
 
     /// A streaming body is in the database bulkhead too (#3072).

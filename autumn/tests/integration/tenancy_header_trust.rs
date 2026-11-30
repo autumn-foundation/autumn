@@ -289,7 +289,7 @@ async fn a_token_for_another_tenant_is_refused() {
     let token = encode(
         &Header::default(),
         &serde_json::json!({ "tenant_id": "tenant-b", "exp": 10_000_000_000_u64 }),
-        &EncodingKey::from_secret(b"secret"),
+        &EncodingKey::from_secret(b"secret").expect("non-empty HMAC key"),
     )
     .expect("token");
     let (mut parts, ()) = Request::builder()

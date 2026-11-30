@@ -3346,6 +3346,9 @@ mod tests {
 
     /// Every flavor gets the same waivers. `managed-pg-bundled` no longer
     /// pulls `instant` (RUSTSEC-2024-0384), so no flavor waives it.
+    /// `RUSTSEC-2023-0071` (`rsa` 0.9) and `RUSTSEC-2026-0387`
+    /// (`crypto-bigint` 0.5) are gone: autumn-web's `jsonwebtoken` 12 uses
+    /// `rsa` 0.10 and the elliptic-curve 0.14 stack.
     /// `RUSTSEC-2026-0459` is gone too: `diesel` 2.4.0 raised its
     /// `libsqlite3-sys` cap, and the framework's own `diesel-async`/
     /// `libsqlite3-sys` pins moved to the fixed versions, so a fresh
@@ -3368,10 +3371,12 @@ mod tests {
             !policy.contains("RUSTSEC-2024-0384"),
             "no flavor reaches `instant` any more:\n{policy}"
         );
-        assert!(
-            policy.contains("RUSTSEC-2023-0071"),
-            "every flavor keeps the default `jwt` feature, so its tree reaches rsa through jsonwebtoken"
-        );
+        for id in ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387"] {
+            assert!(
+                !policy.contains(id),
+                "jsonwebtoken 12 is on rsa 0.10 and crypto-bigint 0.7; no flavor should still waive {id}:\n{policy}"
+            );
+        }
         assert!(
             !policy.contains("RUSTSEC-2026-0459"),
             "diesel 2.4.0 fixed this; no flavor should still waive it:\n{policy}"
