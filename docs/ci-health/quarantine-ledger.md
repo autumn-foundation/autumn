@@ -61,39 +61,14 @@ quarantine, per the rule above.
   signal` / `Process completed with exit code 143`.
 - **Mechanism (if known)**: runner loss (infra), unpinned external service.
   The `Test suite` gate failed only because this shard did.
-- **Linked issue/PR**: none.
-- **Skip mechanism**: none; the test still runs.
-
-### `postgresql_embedded` build script: `version not found for '*'` (observed, not quarantined)
-
-- **Observed**: 2026-10-22, trunk-dev run 39808879528 (head `84cd1e7f`), job
-  `Test (Docker)`, step "Run Docker-dependent tests", 16:35Z. Nothing was
-  skipped or ignored; this entry exists so the signature is on record before
-  it recurs.
-- **Owner**: Semaphore (CI-health routine) — triage only, no fix yet.
-- **Diagnose-by**: 2026-11-06. If still n=1 by then, close as "transient,
-  unreproduced"; if it recurs, root-cause before touching `ci.yml`.
-- **Rerun-rate baseline**: 1 occurrence in the 40 most recent `ci.yml` runs
-  (2026-10-22 13:10Z to 2026-10-23 04:02Z). Not a same-commit rerun rate:
-  the identical commit was not rerun, and trunk-dev `69ea7fe1` (next
-  non-cancelled run) passed the same job. Other failures in the window
-  (Windows `SQLite fleet`, a Dependabot `getrandom` bump failing
-  clippy/MSRV/sqlite build, a `Test (Docker)` failure on run 39812278823
-  whose signature I could not read from the log tail) are NOT shown to share
-  it.
-- **Failure signature**: `failed to run custom build command for
-  `postgresql_embedded v0.19.0``, stderr `Error: version not found for '*'`
-  (`stage_postgresql_archive`), after the build script printed
-  `PostgreSQL version: *`.
-- **Mechanism (if known)**: undiagnosed. It is NOT the 403 rate limit closed
-  below (#2833): `GITHUB_TOKEN` is already set on this step and the error text
-  differs. Hypotheses to test: the GitHub releases listing for
-  `theseus-rs/postgresql-binaries` returned a page with no release matching
-  `x86_64-unknown-linux-gnu`, or a truncated/empty listing; both are an
-  unpinned external service. Pinning `POSTGRESQL_VERSION` (the build script
-  reads it via `rerun-if-env-changed`) would make the build deterministic but
-  was not applied here, since one occurrence is not enough to justify a CI
-  change.
+- **Review 2026-11-30**: the same signature (`The runner has received a
+  shutdown signal`, exit 143) hit `Build tests (ubuntu-latest)` 6 times in
+  the 2026-11-16 to 2026-11-30 window (281 `ci.yml` runs), for example runs 44829112191 and 44934881940, always mid-compile.
+  One trunk-dev run (46013187013, 2026-11-27) lost its whole test verdict
+  to it. Still runner loss, not a test result. Next step: check whether
+  the kache GC line logged just before (`cache or disk pressure`) means the
+  runner ran out of disk; if so it is a resource limit of this job, not
+  GitHub. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
@@ -155,6 +130,16 @@ quarantine, per the rule above.
   Diagnose-by moves to 2026-11-23 and the Windows timing log is still the
   next step.
 
+- **Review 2026-11-30**: no `block_in_place` panic in the 2026-11-16 to 2026-11-30 window (281 `ci.yml` runs), but
+  `SQLite fleet (windows-latest)` failed 3 times on other fleet tests, each
+  once: `a_closing_database_counts_toward_a_hard_cap` (fleet.rs:4041) with
+  `a_database_used_within_min_residency_is_not_closed_by_lru` (fleet.rs:3807)
+  in run 45243542749, `the_wait_policy_answers_503_when_no_room_comes_in_time`
+  (fleet.rs:3969) in 44773671364, and
+  `fleet_replication::tests::the_loop_ticks_until_stopped`
+  (fleet_replication.rs:3326) in 44829112191. Windows only, timing-shaped
+  assertions. Same next step as above: a Windows timing log around open and
+  close. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
@@ -169,6 +154,15 @@ quarantine, per the rule above.
   the routine. The log tail only shows post-job cleanup, so the error text
   was not read.
 - **Mechanism (if known)**: undiagnosed; failed before any repo code ran.
+- **Review 2026-11-30**: recurred. In the 2026-11-16 to 2026-11-30 window (281 `ci.yml` runs), `Build tests (macos-15-intel)`
+  failed twice with `error: could not download file from
+  'https://static.rust-lang.org/dist/channel-rust-1.99.0.toml.sha256'` and
+  twice with `Failed to CreateArtifact: Unable to make request: ENOTFOUND`
+  (runs 44807680262, 45243542749). trunk-dev run 46309778658 also lost this
+  job: `taiki-e/install-action` failed to download (`nodename nor servname
+  provided`) and the job was then cancelled at 72 minutes with no test
+  verdict. Mechanism narrowed to DNS failures on the macOS runner, an
+  external service. Not a test result. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none.
 
@@ -186,6 +180,8 @@ quarantine, per the rule above.
 - **Mechanism (if known)**: undiagnosed. The step installs from published
   crates, so it may depend on an external registry. Read the step log
   before any change.
+- **Review 2026-11-30**: not checked in this pass; the gate is its own
+  workflow and only `ci.yml` was read. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none.
 
@@ -212,10 +208,93 @@ quarantine, per the rule above.
   stall, not one blip. The parser is not shown to be quadratic: the local
   ratio stays near 8 even under oversubscription. Verdict: not made tolerant,
   so `MAX_RATIO` and `FAST_ENOUGH` are unchanged.
+- **Review 2026-11-30**: the same kind of test failed twice more on
+  `macos-15-intel`, each a different test: `pdf::layout::tests::glue_lookahead_over_a_deep_chain_is_linear_not_quadratic`
+  (`render_pages took 2.939s at 200000 and 84.58ms at 25000: 34.8 times`,
+  run 44540678627) and `aeo::markdown::tests::unterminated_tags_parse_in_linear_time`
+  (`4x the input took 10.2x as long`, run 44793285139). All three are
+  wall-clock ratio checks and all three failed only on macOS. That makes the
+  wall-clock ratio, not one parser, the defect: a count of work done
+  (bytes scanned, nodes visited) would test linearity without the runner's
+  load in the measurement. Next step: replace the ratio with a count in
+  these three tests, one PR. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
 ## Closed entries
+
+### `postgresql_embedded` build script: `version not found for '*'` (closed: version pinned)
+
+- **Observed**: 2026-10-22, trunk-dev run 39808879528 (head `84cd1e7f`), job
+  `Test (Docker)`, step "Run Docker-dependent tests", 16:35Z. Nothing was
+  skipped or ignored; this entry exists so the signature is on record before
+  it recurs.
+- **Owner**: Semaphore (CI-health routine) — triage only, no fix yet.
+- **Diagnose-by**: 2026-11-06. If still n=1 by then, close as "transient,
+  unreproduced"; if it recurs, root-cause before touching `ci.yml`.
+- **Rerun-rate baseline**: 1 occurrence in the 40 most recent `ci.yml` runs
+  (2026-10-22 13:10Z to 2026-10-23 04:02Z). Not a same-commit rerun rate:
+  the identical commit was not rerun, and trunk-dev `69ea7fe1` (next
+  non-cancelled run) passed the same job. Other failures in the window
+  (Windows `SQLite fleet`, a Dependabot `getrandom` bump failing
+  clippy/MSRV/sqlite build, a `Test (Docker)` failure on run 39812278823
+  whose signature I could not read from the log tail) are NOT shown to share
+  it.
+- **Failure signature**: `failed to run custom build command for
+  `postgresql_embedded v0.19.0``, stderr `Error: version not found for '*'`
+  (`stage_postgresql_archive`), after the build script printed
+  `PostgreSQL version: *`.
+- **Mechanism (if known)**: undiagnosed. It is NOT the 403 rate limit closed
+  below (#2833): `GITHUB_TOKEN` is already set on this step and the error text
+  differs. Hypotheses to test: the GitHub releases listing for
+  `theseus-rs/postgresql-binaries` returned a page with no release matching
+  `x86_64-unknown-linux-gnu`, or a truncated/empty listing; both are an
+  unpinned external service. Pinning `POSTGRESQL_VERSION` (the build script
+  reads it via `rerun-if-env-changed`) would make the build deterministic but
+  was not applied here, since one occurrence is not enough to justify a CI
+  change.
+- **Linked issue/PR**: none.
+- **Skip mechanism**: none; the test still runs.
+- **Recurrence 2026-11-30 (n=1 to n=7), new signature**: `Error: error
+  decoding response body for url
+  (https://api.github.com/repos/theseus-rs/postgresql-binaries/releases?page=1&per_page=100)`,
+  from the same `stage_postgresql_archive` call. 6 jobs in the `ci.yml`
+  runs created 2026-11-16 to 2026-11-30 (281 runs, read through the Actions
+  API): `Test (Docker)` in runs 43924781742 and 45410964305,
+  `Coverage (db-ignored)` in 45192772613 and 45836066163 (trunk-dev
+  `dd020ffb`), `Coverage (autumn-web)` in 45203976789 and 45813646736.
+  The three job families that build `managed-pg-bundled` ran about 150
+  times in that window, so about 4% of those builds failed here. Run
+  45410964305 is a same-commit flip: attempt 1 failed `Test (Docker)` on
+  this error, attempt 2 of the same commit passed. The rerun button hid it.
+- **Mechanism (confirmed)**: unpinned external service. With
+  `POSTGRESQL_VERSION` unset the build script uses `*`, and
+  `postgresql_archive` 0.22 `GitHub::get_release` then reads every page of
+  the releases list (100 releases with all their assets per page) and keeps
+  the newest match. One truncated page fails the build ("error decoding
+  response body"), an empty first page gives "version not found for '*'",
+  and an unauthenticated call gives the 403 closed below. The Postgres
+  version under test was also whatever theseus-rs published last.
+  Test-vs-product: neither. No Autumn code runs before the failure.
+- **Fix**: `.cargo/config.toml` `[env]` sets `POSTGRESQL_VERSION =
+  "=16.4.0"`. For an exact version the build script asks for one tag
+  (`/releases/tags/16.4.0`) and caches the archive in
+  `~/.theseus/postgresql/`, so a build makes one small request instead of
+  several large ones, and always embeds the same Postgres. 16 is the major
+  the testcontainer suites use. `repo_hygiene`'s
+  `bundled_postgres_version_is_pinned_exactly_for_workspace_builds` fails
+  if the pin is removed or loosened. The Windows Tier 1 journey builds a
+  scaffolded app outside the workspace, so it keeps `*` on purpose: it is
+  the path a user takes.
+- **Verification**: local build of `postgresql_embedded` 0.22.0 with
+  `bundled` inside the workspace prints `PostgreSQL version: =16.4.0` and
+  `Cached file: ".../.theseus/postgresql/postgresql-16.4.0-x86_64-unknown-linux-gnu.tar.gz"`;
+  with `POSTGRESQL_VERSION='*'` exported it prints `PostgreSQL version: *`
+  and goes straight to the paged list. Revert check: setting the pin to
+  `=16` fails the hygiene test with "must be an exact `=MAJOR.MINOR.PATCH`
+  version". The sandbox cannot reach the GitHub API, so the tag download
+  itself is verified by the PR's own `Test (Docker)` and coverage jobs.
+- **Status**: closed 2026-11-30 by the 🚦 Semaphore PR that adds the pin.
 
 ### RUSTSEC-2026-0385 (`ctutils` 0.4.2) fails the advisory gates on every branch
 
