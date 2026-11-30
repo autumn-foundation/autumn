@@ -302,7 +302,7 @@ It proves three rules:
 
 The model assumes that diesel sees every app transaction. A `BEGIN` sent as
 raw SQL is out of scope. The tests in `db_cancelled_tx_release.rs` and the
-`sqlite_*_tx_*` unit tests in `db.rs` check the runtime.
+`sqlite_*` release tests in `db.rs` check the runtime.
 
 ## Billing plan gate
 

@@ -16,7 +16,7 @@
 //! Declare `db: Db` in your handler signature to get a pooled connection.
 //! The connection is automatically returned to the pool when `Db` is dropped
 //! at the end of the request. A `Db` dropped inside a transaction closes its
-//! connection instead, so the locks are released at once (#3844).
+//! connection instead, so Postgres rolls back and releases the locks (#3844).
 //!
 //! ```rust,no_run
 //! use autumn_web::prelude::*;
@@ -3283,18 +3283,49 @@ pub(crate) async fn measure_replica_lag(
     Ok(std::time::Duration::ZERO)
 }
 
-/// The connection a [`Db`] holds. `Db` takes it out only in `Drop`, to close
-/// it instead of returning it to the pool (#3844).
-struct HeldConnection(Option<PooledConnection>);
+/// A pooled connection that closes, not returns to the pool, when it drops
+/// inside an open transaction (#3844).
+///
+/// [`Db`] holds one. Framework code that takes a raw connection from the pool
+/// and opens a transaction on it wraps it in one too.
+pub(crate) struct HeldConnection(Option<PooledConnection>);
+
+impl HeldConnection {
+    pub(crate) const fn new(conn: PooledConnection) -> Self {
+        Self(Some(conn))
+    }
+
+    /// Return the connection to the pool, or close it if
+    /// [`discard_on_release`] is true. Returns `true` if it closed it.
+    fn release(&mut self, test_tx: bool) -> bool {
+        let Some(mut conn) = self.0.take() else {
+            return false;
+        };
+        if discard_on_release(test_tx, tx_broken(&mut conn)) {
+            drop(PooledConnection::take(conn));
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl Drop for HeldConnection {
+    fn drop(&mut self) {
+        if self.release(false) {
+            tracing::warn!("{DISCARDED_MESSAGE}");
+        }
+    }
+}
 
 impl std::ops::Deref for HeldConnection {
     type Target = PooledConnection;
 
     fn deref(&self) -> &PooledConnection {
-        // Only `Db::drop` takes the connection, and nothing reads it after that.
+        // Only `release` takes the connection, and nothing reads it after that.
         self.0
             .as_ref()
-            .expect("Db connection is present until drop")
+            .expect("the connection is present until release")
     }
 }
 
@@ -3302,20 +3333,42 @@ impl std::ops::DerefMut for HeldConnection {
     fn deref_mut(&mut self) -> &mut PooledConnection {
         self.0
             .as_mut()
-            .expect("Db connection is present until drop")
+            .expect("the connection is present until release")
     }
 }
 
-/// `true` when `Db` must close its connection, not return it to the pool
-/// (#3844).
+/// Logged when a connection closes instead of going back to the pool.
+const DISCARDED_MESSAGE: &str =
+    "database connection dropped inside a transaction; closed, not returned to the pool";
+
+/// diesel reports an open app transaction, an error state, or a cancelled
+/// `BEGIN`/`COMMIT`/`ROLLBACK`.
+fn tx_broken(conn: &mut PooledConnection) -> bool {
+    use diesel_async::TransactionManager as _;
+    type Manager = <RuntimeConnection as diesel_async::AsyncConnection>::TransactionManager;
+
+    // The `SQLite` probe panics while a cancelled blocking task still holds
+    // the connection. A panic in an unwind aborts, so keep the old behaviour:
+    // the pool checks the connection at its next checkout.
+    if cfg!(feature = "sqlite") && std::thread::panicking() {
+        return false;
+    }
+    // A probe that panics leaves the state unknown, so close the connection.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Manager::is_broken_transaction_manager(&mut **conn)
+    }))
+    .unwrap_or(true)
+}
+
+/// `true` when the connection must close, not go back to the pool (#3844).
 ///
 /// An idle pooled connection in an open transaction keeps its locks until the
-/// pool hands it out again. A transactional test keeps its connection: all
-/// its data is in that one transaction.
+/// pool gives it to a different request. A transactional test keeps its
+/// connection: all its data is in that one transaction.
 ///
 /// Verus shadow: `verification/db_release.rs`.
-const fn discard_on_release(test_tx: bool, poisoned: bool, tx_broken: bool) -> bool {
-    !test_tx && (poisoned || tx_broken)
+const fn discard_on_release(test_tx: bool, tx_broken: bool) -> bool {
+    !test_tx && tx_broken
 }
 
 struct TxDepthGuard<'a> {
@@ -3339,7 +3392,7 @@ impl Drop for TxDepthGuard<'_> {
 /// connection. The connection is returned to the pool when `Db` is dropped
 /// at the end of the request. A `Db` dropped inside a transaction (for
 /// example, a cancelled [`Db::tx`]) closes its connection instead. Postgres
-/// then rolls back and releases the locks at once (#3844).
+/// then rolls back and releases the locks (#3844).
 ///
 /// `Db` implements [`Deref`](std::ops::Deref) and
 /// [`DerefMut`](std::ops::DerefMut) to [`RuntimeConnection`], so you can use it
@@ -4187,7 +4240,7 @@ impl Db {
             .any(|i| i.is_transactional_test());
 
         Ok(Self {
-            conn: HeldConnection(Some(conn)),
+            conn: HeldConnection::new(conn),
             span,
             tx_depth: 0,
             tx_poisoned: false,
@@ -4539,36 +4592,30 @@ where
 }
 
 impl Db {
-    /// Close the connection if it is in a transaction (#3844).
+    /// Return the connection to the pool, or close it if it is in a
+    /// transaction (#3844).
     ///
-    /// Postgres rolls back when the socket closes and releases the locks at
-    /// once. A connection returned to the pool would keep them.
-    fn close_if_in_transaction(&mut self) {
-        use diesel_async::TransactionManager as _;
-        type Manager = <RuntimeConnection as diesel_async::AsyncConnection>::TransactionManager;
-
-        let tx_broken = self
-            .conn
-            .0
-            .as_mut()
-            .is_some_and(|conn| Manager::is_broken_transaction_manager(&mut **conn));
-        if !discard_on_release(self.is_test_tx, self.tx_poisoned, tx_broken) {
+    /// Postgres rolls back when the socket closes and releases the locks. A
+    /// connection returned to the pool would keep them.
+    fn release_connection(&mut self) {
+        if !self.conn.release(self.is_test_tx) {
             return;
         }
-        let Some(conn) = self.conn.0.take() else {
-            return;
-        };
+        if let Some(metrics) = &self.metrics {
+            metrics.record_db_connection_discarded();
+        }
         let _entered = self.span.enter();
-        tracing::warn!(
-            "database connection dropped inside a transaction; closed, not returned to the pool"
-        );
-        drop(PooledConnection::take(conn));
+        if let Some(route) = &self.route_key {
+            tracing::warn!(route = %route, "{DISCARDED_MESSAGE}");
+        } else {
+            tracing::warn!("{DISCARDED_MESSAGE}");
+        }
     }
 }
 
 impl Drop for Db {
     fn drop(&mut self) {
-        self.close_if_in_transaction();
+        self.release_connection();
         if let (Some(route_key), Some(metrics)) = (&self.route_key, &self.metrics) {
             let elapsed = self
                 .clock
@@ -4752,24 +4799,26 @@ mod tests {
     #[test]
     fn discard_on_release_closes_only_an_app_transaction() {
         use super::discard_on_release;
-        for poisoned in [false, true] {
-            for tx_broken in [false, true] {
-                assert!(
-                    !discard_on_release(true, poisoned, tx_broken),
-                    "a transactional test keeps its connection"
-                );
-                assert_eq!(
-                    discard_on_release(false, poisoned, tx_broken),
-                    poisoned || tx_broken,
-                    "poisoned={poisoned} tx_broken={tx_broken}"
-                );
-            }
-        }
+        assert!(
+            discard_on_release(false, true),
+            "an open app transaction closes"
+        );
+        assert!(
+            !discard_on_release(false, false),
+            "a clean connection goes back"
+        );
+        assert!(
+            !discard_on_release(true, true),
+            "a transactional test keeps its connection"
+        );
+        assert!(!discard_on_release(true, false));
     }
 
-    /// A `SQLite` pool and a `Db` from it.
+    /// A `SQLite` pool and a `Db` from it that records into `metrics`.
     #[cfg(feature = "sqlite")]
-    async fn sqlite_db() -> (super::Pool<super::RuntimeConnection>, super::Db) {
+    async fn sqlite_db(
+        metrics: &crate::middleware::MetricsCollector,
+    ) -> (super::Pool<super::RuntimeConnection>, super::Db) {
         let pool = super::create_pool(&crate::config::DatabaseConfig {
             primary_url: Some("sqlite::memory:".into()),
             ..Default::default()
@@ -4782,9 +4831,9 @@ mod tests {
             shard: None,
             statement_timeout: None,
             idle_in_transaction_timeout: None,
-            route_key: None,
-            metrics: None,
-            slow_query_threshold: std::time::Duration::from_millis(500),
+            route_key: Some(super::RouteKey::Composed("POST /cancel".to_owned())),
+            metrics: Some(metrics.clone()),
+            slow_query_threshold: std::time::Duration::from_secs(60),
             interceptors: Vec::new(),
             clock: std::sync::Arc::clone(&super::DEFAULT_SYSTEM_CLOCK),
         })
@@ -4800,7 +4849,8 @@ mod tests {
         use diesel_async::RunQueryDsl as _;
         use scoped_futures::ScopedFutureExt as _;
 
-        let (pool, mut db) = sqlite_db().await;
+        let metrics = crate::middleware::MetricsCollector::new();
+        let (pool, mut db) = sqlite_db(&metrics).await;
         let (started, on_started) = tokio::sync::oneshot::channel::<()>();
         let tx = db.tx(move |conn| {
             async move {
@@ -4818,6 +4868,90 @@ mod tests {
         drop(db);
 
         assert_eq!(pool.status().size, 0, "the connection must not go back");
+        assert_eq!(metrics.snapshot().db_connections_discarded_total, 1);
+    }
+
+    /// A cancelled `Db::tx_immediate` closes its connection too.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_cancelled_tx_immediate_closes_its_connection() {
+        use diesel_async::RunQueryDsl as _;
+        use scoped_futures::ScopedFutureExt as _;
+
+        let metrics = crate::middleware::MetricsCollector::new();
+        let (pool, mut db) = sqlite_db(&metrics).await;
+        let (started, on_started) = tokio::sync::oneshot::channel::<()>();
+        let tx = db.tx_immediate(move |conn| {
+            async move {
+                diesel::sql_query("SELECT 1").execute(conn).await?;
+                let _ = started.send(());
+                std::future::pending::<()>().await;
+                Ok::<_, diesel::result::Error>(())
+            }
+            .scope_boxed()
+        });
+        tokio::select! {
+            result = tx => panic!("the transaction must not finish: {result:?}"),
+            _ = on_started => {}
+        }
+        drop(db);
+
+        assert_eq!(pool.status().size, 0, "the connection must not go back");
+        assert_eq!(metrics.snapshot().db_connections_discarded_total, 1);
+    }
+
+    /// A poisoned `Db` whose transaction rolled back keeps its connection.
+    /// Closing it would delete an in-memory `SQLite` database.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_rolled_back_panic_keeps_its_connection() {
+        use futures::FutureExt as _;
+        use scoped_futures::ScopedFutureExt as _;
+
+        let metrics = crate::middleware::MetricsCollector::new();
+        let (pool, mut db) = sqlite_db(&metrics).await;
+        let panicked = std::panic::AssertUnwindSafe(db.tx_immediate(|_conn| {
+            async move {
+                assert!(!std::hint::black_box(true), "closure panics");
+                Ok::<_, diesel::result::Error>(())
+            }
+            .scope_boxed()
+        }))
+        .catch_unwind()
+        .await;
+        assert!(panicked.is_err(), "the panic goes on after the rollback");
+        drop(db);
+
+        assert_eq!(pool.status().size, 1, "a clean connection goes back");
+        assert_eq!(metrics.snapshot().db_connections_discarded_total, 0);
+    }
+
+    /// A raw pooled connection in [`super::HeldConnection`] gets the same
+    /// check: an open diesel transaction closes it on drop.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_held_connection_closes_an_open_transaction() {
+        use diesel_async::AsyncConnection as _;
+
+        let metrics = crate::middleware::MetricsCollector::new();
+        let (pool, db) = sqlite_db(&metrics).await;
+        drop(db);
+        assert_eq!(pool.status().size, 1);
+
+        let mut held = super::HeldConnection::new(pool.get().await.expect("checkout"));
+        let (started, on_started) = tokio::sync::oneshot::channel::<()>();
+        let tx = held.transaction(async move |_conn| {
+            let _ = started.send(());
+            std::future::pending::<()>().await;
+            Ok::<_, diesel::result::Error>(())
+        });
+        tokio::select! {
+            result = tx => panic!("the transaction must not finish: {result:?}"),
+            _ = on_started => {}
+        }
+        drop(held);
+
+        assert_eq!(pool.status().size, 0, "the connection must not go back");
     }
 
     /// A `Db` whose transaction finished returns its connection.
@@ -4827,7 +4961,8 @@ mod tests {
         use diesel_async::RunQueryDsl as _;
         use scoped_futures::ScopedFutureExt as _;
 
-        let (pool, mut db) = sqlite_db().await;
+        let metrics = crate::middleware::MetricsCollector::new();
+        let (pool, mut db) = sqlite_db(&metrics).await;
         db.tx(|conn| {
             async move {
                 diesel::sql_query("SELECT 1").execute(conn).await?;
@@ -4840,6 +4975,7 @@ mod tests {
         drop(db);
 
         assert_eq!(pool.status().size, 1, "the connection goes back");
+        assert_eq!(metrics.snapshot().db_connections_discarded_total, 0);
     }
 
     /// The logs of one `Db` that `route` holds for `held` on a ticking clock,

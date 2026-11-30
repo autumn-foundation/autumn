@@ -192,18 +192,29 @@ stays in effect. When neither value is set, no extra statement is sent.
 
 ## A cancelled transaction
 
-A transaction can stop before it ends: a request deadline, a client
-disconnect, or a `tokio::time::timeout` drops its future. If `Db` then drops
-inside the open transaction, it closes the connection. It does not return it
-to the pool. Postgres rolls back and releases the locks at once (#3844).
+A request deadline, a client disconnect, or a `tokio::time::timeout` can drop
+a transaction future before the transaction ends. If the `Db` then drops while
+the transaction is open, `Db` closes the connection. `Db` does not return the
+connection to the pool. The database rolls back the transaction and releases
+its locks (#3844). Each close logs a warning and increments
+`autumn_db_connections_discarded_total`.
 
-- This covers `db.tx`, `db.tx_with`, `db.tx_immediate`, and a diesel
+- The check applies to `db.tx`, `db.tx_with`, `db.tx_immediate`, and a diesel
   `transaction` on `&mut *db`.
 - A transactional `TestApp` keeps its connection, because all its data is in
   one test transaction.
-- A connection taken from the pool directly (`pool.get()`) does not get this
-  check. Neither does a `BEGIN` sent as raw SQL. Use `Db` for these
-  transactions.
+- A connection from `pool.get()` does not get this check. This includes the
+  `pool.get()` + `scoped_transaction` pattern in the outbox docs. A `BEGIN`
+  sent as raw SQL also does not get this check. To get the check, open the
+  transaction through `Db`.
+- If a statement is still running when the connection closes, Postgres
+  continues it to its end. The transaction keeps its locks until then. A
+  `statement_timeout` limits this time.
+- A rollback releases row locks and transaction-level advisory locks
+  (`pg_advisory_xact_lock`). It does not release a session-level advisory lock
+  (`pg_advisory_lock`).
+- An in-memory SQLite pool has one connection. If `Db` closes it, the database
+  is deleted. Use a file database if a transaction can be cancelled.
 
 ## Nesting policy
 

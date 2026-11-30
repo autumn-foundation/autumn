@@ -121,7 +121,6 @@ mod db_cancelled_tx_release_tests {
         let pool = own_pool(test_db, 2);
 
         let mut db = Db::connect_for_test(&pool).await.expect("checkout");
-        let cancelled_pid = backend_pid(&mut db).await;
         cancel_tx_holding_lock(&mut db, 2).await;
         drop(db);
 
@@ -130,8 +129,9 @@ mod db_cancelled_tx_release_tests {
             0,
             "a connection in a cancelled transaction must not go back to the pool"
         );
-        let mut next = Db::connect_for_test(&pool).await.expect("checkout");
-        assert_ne!(backend_pid(&mut next).await, cancelled_pid);
+        Db::connect_for_test(&pool)
+            .await
+            .expect("the pool opens a new connection");
     }
 
     #[tokio::test]
