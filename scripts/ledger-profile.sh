@@ -7,7 +7,7 @@
 #
 # Runs the same `--ignored` sweep as CI's "Run Docker-dependent tests" step,
 # with the `ledger-capture` feature and AUTUMN_LEDGER_CAPTURE_DIR set (see
-# autumn/src/ledger_capture.rs). Docker must be reachable, and `pg_dump` 16+
+# crates/autumn-web/src/ledger_capture.rs). Docker must be reachable, and `pg_dump` 16+
 # must be on PATH. The capture stays
 # in LEDGER_CAPTURE_DIR (default: a new temp directory) for
 # `scripts/perf/ledger_catalog.py report`.

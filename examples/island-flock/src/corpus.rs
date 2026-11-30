@@ -1,8 +1,8 @@
 //! The "food" corpus fed to the flocking simulation.
 //!
 //! This is a **static snapshot** of real Autumn source code — representative
-//! excerpts stitched together from `autumn/src/lib.rs`, `autumn/src/prelude.rs`,
-//! and the macro-heavy `autumn-macros/src/route.rs` — embedded via
+//! excerpts stitched together from `crates/autumn-web/src/lib.rs`, `crates/autumn-web/src/prelude.rs`,
+//! and the macro-heavy `crates/autumn-macros/src/route.rs` — embedded via
 //! `include_str!` so the island crate is fully self-contained and does not
 //! depend on the framework's on-disk file layout at compile time.
 //!

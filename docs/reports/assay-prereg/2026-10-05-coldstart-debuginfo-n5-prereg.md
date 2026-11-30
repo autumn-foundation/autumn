@@ -9,7 +9,7 @@ cold-start time by >= 20% versus the current default (no override)?
 **Prior art:** docs/reports/2026-09-28-prospect-cold-start-debuginfo-real-harness-gap1.md
 (undetermined: -14.48% registered, n=2/side), 2026-09-21 and Onramp 2026-09-17. Changed
 information: this re-charter supplies the n>=5 that report named as the missing input.
-Template unchanged on trunk (verified: no `[profile.dev]` in autumn-cli/src/templates/Cargo*.tmpl).
+Template unchanged on trunk (verified: no `[profile.dev]` in crates/autumn-cli/src/templates/Cargo*.tmpl).
 
 **Lines (fixed now):**
 - Pursue: median relative reduction (debug=1 vs baseline, 5 samples each) >= 20% AND

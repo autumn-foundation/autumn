@@ -13,17 +13,17 @@
 ### Task 1: Webhook Replay Signed Keys (Issue 1)
 
 **Files:**
-- Modify: [autumn/src/webhook.rs](file:///c:/Users/markm/autumn/autumn/src/webhook.rs)
+- Modify: [crates/autumn-web/src/webhook.rs](file:///c:/Users/markm/autumn/autumn/src/webhook.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/signed_webhooks.rs`, write a test where we send a webhook, intercept its body and signature, change the unsigned delivery ID header/JSON field, and verify that it is still rejected as a duplicate.
+In `crates/autumn-web/tests/signed_webhooks.rs`, write a test where we send a webhook, intercept its body and signature, change the unsigned delivery ID header/JSON field, and verify that it is still rejected as a duplicate.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --test signed_webhooks`
 Expected: FAIL (or it gets accepted with the new delivery ID since the replay key changes).
 
 **Step 3: Write minimal implementation**
-In `autumn/src/webhook.rs`, inside `verify_request`, if the provider is `Github` or `Generic`, hash the signature header using SHA-256 and append the hex digest to the `replay_key`.
+In `crates/autumn-web/src/webhook.rs`, inside `verify_request`, if the provider is `Github` or `Generic`, hash the signature header using SHA-256 and append the hex digest to the `replay_key`.
 
 **Step 4: Run test to verify it passes**
 Run: `cargo test --test signed_webhooks`
@@ -31,7 +31,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/webhook.rs autumn/tests/signed_webhooks.rs
+git add crates/autumn-web/src/webhook.rs crates/autumn-web/tests/signed_webhooks.rs
 git commit -m "sec: hash signature header to bind webhook replay key for Github and Generic providers"
 ```
 
@@ -40,7 +40,7 @@ git commit -m "sec: hash signature header to bind webhook replay key for Github 
 ### Task 2: Flags Session Key (Issue 2)
 
 **Files:**
-- Modify: [autumn/src/feature_flags.rs](file:///c:/Users/markm/autumn/autumn/src/feature_flags.rs)
+- Modify: [crates/autumn-web/src/feature_flags.rs](file:///c:/Users/markm/autumn/autumn/src/feature_flags.rs)
 
 **Step 1: Write the failing test**
 Update `feature_flags.rs`'s tests to configure a custom `auth_session_key` (not `"user_id"`) and verify that `from_request_parts` extracts it correctly.
@@ -50,7 +50,7 @@ Run: `cargo test --package autumn-web feature_flags::tests`
 Expected: FAIL
 
 **Step 3: Write minimal implementation**
-In `autumn/src/feature_flags.rs`'s `FromRequestParts` implementation for `Flags`, replace `session.get("user_id")` with `session.get(state.auth_session_key())`.
+In `crates/autumn-web/src/feature_flags.rs`'s `FromRequestParts` implementation for `Flags`, replace `session.get("user_id")` with `session.get(state.auth_session_key())`.
 
 **Step 4: Run test to verify it passes**
 Run: `cargo test --package autumn-web feature_flags::tests`
@@ -58,7 +58,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/feature_flags.rs
+git add crates/autumn-web/src/feature_flags.rs
 git commit -m "fix: use state.auth_session_key() in feature flags FromRequestParts extractor"
 ```
 
@@ -67,7 +67,7 @@ git commit -m "fix: use state.auth_session_key() in feature flags FromRequestPar
 ### Task 3: PgExperimentStore::upsert conflict logging (Issue 3)
 
 **Files:**
-- Modify: [autumn/src/experiments.rs](file:///c:/Users/markm/autumn/autumn/src/experiments.rs)
+- Modify: [crates/autumn-web/src/experiments.rs](file:///c:/Users/markm/autumn/autumn/src/experiments.rs)
 
 **Step 1: Write the failing test**
 Add a test in `experiments.rs` where we upsert an experiment twice, and verify that the first logs `'created'` and the second logs `'updated'` in the history.
@@ -86,7 +86,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/experiments.rs
+git add crates/autumn-web/src/experiments.rs
 git commit -m "fix: correctly log created or updated in PgExperimentStore and InMemoryExperimentStore upsert"
 ```
 
@@ -95,20 +95,20 @@ git commit -m "fix: correctly log created or updated in PgExperimentStore and In
 ### Task 4: Stacked Feature Flag & Idempotency (Issues 4 & 5)
 
 **Files:**
-- Modify: [autumn-macros/src/route.rs](file:///c:/Users/markm/autumn/autumn-macros/src/route.rs)
-- Modify: [autumn-macros/src/feature_flag.rs](file:///c:/Users/markm/autumn/autumn-macros/src/feature_flag.rs)
+- Modify: [crates/autumn-macros/src/route.rs](file:///c:/Users/markm/autumn/autumn-macros/src/route.rs)
+- Modify: [crates/autumn-macros/src/feature_flag.rs](file:///c:/Users/markm/autumn/autumn-macros/src/feature_flag.rs)
 
 **Step 1: Write the failing test**
-Create a test in `autumn/tests/idempotency_middleware.rs` where a primitive-returning handler (e.g. returns `&'static str` or `String`) is annotated with `#[feature_flag]`, and verify that its output is correctly stringified and idempotency replays work early.
+Create a test in `crates/autumn-web/tests/idempotency_middleware.rs` where a primitive-returning handler (e.g. returns `&'static str` or `String`) is annotated with `#[feature_flag]`, and verify that its output is correctly stringified and idempotency replays work early.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --test idempotency_middleware`
 Expected: FAIL / Compile error
 
 **Step 3: Write minimal implementation**
-- In `autumn-macros/src/route.rs`, remove `!has_feature_flag_attr` from the `primitive_wrapper` condition.
+- In `crates/autumn-macros/src/route.rs`, remove `!has_feature_flag_attr` from the `primitive_wrapper` condition.
 - Add `has_feature_flag_attr` to the `body_guarded_replay` condition.
-- In `autumn-macros/src/feature_flag.rs`, in the generated `from_request_parts` for the flag gate, look up `IdempotencyReplayResponse` in extensions, and call `__replay_response` to return the replay response early if present.
+- In `crates/autumn-macros/src/feature_flag.rs`, in the generated `from_request_parts` for the flag gate, look up `IdempotencyReplayResponse` in extensions, and call `__replay_response` to return the replay response early if present.
 
 **Step 4: Run test to verify it passes**
 Run: `cargo test --test idempotency_middleware`
@@ -116,7 +116,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-macros/src/route.rs autumn-macros/src/feature_flag.rs
+git add crates/autumn-macros/src/route.rs crates/autumn-macros/src/feature_flag.rs
 git commit -m "fix: preserve primitive wrapper and early replay check on handlers with feature flags"
 ```
 
@@ -125,8 +125,8 @@ git commit -m "fix: preserve primitive wrapper and early replay check on handler
 ### Task 5: Preserve Catch-all Slashes (Issue 6)
 
 **Files:**
-- Modify: [autumn/src/paths.rs](file:///c:/Users/markm/autumn/autumn/src/paths.rs)
-- Modify: [autumn-macros/src/route.rs](file:///c:/Users/markm/autumn/autumn-macros/src/route.rs)
+- Modify: [crates/autumn-web/src/paths.rs](file:///c:/Users/markm/autumn/autumn/src/paths.rs)
+- Modify: [crates/autumn-macros/src/route.rs](file:///c:/Users/markm/autumn/autumn-macros/src/route.rs)
 
 **Step 1: Write the failing test**
 In `paths.rs`'s tests, test that when formatting a path helper containing a catch-all parameter (starts with `*`), forward slashes in the catch-all parameter are preserved while other characters are percent-encoded.
@@ -136,8 +136,8 @@ Run: `cargo test --package autumn-web paths::tests`
 Expected: FAIL (slashes percent-encoded as `%2F`).
 
 **Step 3: Write minimal implementation**
-- In `autumn/src/paths.rs`, add a public `encode_catch_all_param` helper that splits on `/`, percent-encodes each segment, and joins them back with `/`.
-- In `autumn-macros/src/route.rs`'s `emit_path_helper`, check if the parameter starts with `*` and use `encode_catch_all_param` instead of `encode_path_segment`.
+- In `crates/autumn-web/src/paths.rs`, add a public `encode_catch_all_param` helper that splits on `/`, percent-encodes each segment, and joins them back with `/`.
+- In `crates/autumn-macros/src/route.rs`'s `emit_path_helper`, check if the parameter starts with `*` and use `encode_catch_all_param` instead of `encode_path_segment`.
 
 **Step 4: Run test to verify it passes**
 Run: `cargo test --package autumn-web paths::tests`
@@ -145,7 +145,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/paths.rs autumn-macros/src/route.rs
+git add crates/autumn-web/src/paths.rs crates/autumn-macros/src/route.rs
 git commit -m "fix: preserve forward slashes in catch-all path params for typed route helpers"
 ```
 
@@ -154,20 +154,20 @@ git commit -m "fix: preserve forward slashes in catch-all path params for typed 
 ### Task 6: CLI Temp Files / Secure Credentials File Generation (Issues 7 & 23)
 
 **Files:**
-- Modify: [autumn-cli/Cargo.toml](file:///c:/Users/markm/autumn/autumn-cli/Cargo.toml)
-- Modify: [autumn-cli/src/credentials.rs](file:///c:/Users/markm/autumn/autumn-cli/src/credentials.rs)
-- Modify: [autumn-cli/src/main.rs](file:///c:/Users/markm/autumn/autumn-cli/src/main.rs)
+- Modify: [crates/autumn-cli/Cargo.toml](file:///c:/Users/markm/autumn/autumn-cli/Cargo.toml)
+- Modify: [crates/autumn-cli/src/credentials.rs](file:///c:/Users/markm/autumn/autumn-cli/src/credentials.rs)
+- Modify: [crates/autumn-cli/src/main.rs](file:///c:/Users/markm/autumn/autumn-cli/src/main.rs)
 
 **Step 1: Write the failing test**
-Add a test in `autumn-cli/src/credentials.rs`'s tests showing that the temp file is securely generated with random suffix/prefix and zero-wiped on drop.
+Add a test in `crates/autumn-cli/src/credentials.rs`'s tests showing that the temp file is securely generated with random suffix/prefix and zero-wiped on drop.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --package autumn-cli credentials::tests`
 Expected: FAIL
 
 **Step 3: Write minimal implementation**
-- Move `tempfile = "3"` from dev-dependencies to dependencies in `autumn-cli/Cargo.toml`.
-- In `autumn-cli/src/credentials.rs`, create a `TempFileGuard` wrapper that implements `Drop` to zero-wipe the file and delete it. Use `tempfile::Builder` to create secure randomized temp files.
+- Move `tempfile = "3"` from dev-dependencies to dependencies in `crates/autumn-cli/Cargo.toml`.
+- In `crates/autumn-cli/src/credentials.rs`, create a `TempFileGuard` wrapper that implements `Drop` to zero-wipe the file and delete it. Use `tempfile::Builder` to create secure randomized temp files.
 - Change `run_edit` to return `Result<(), CredentialsError>`. In `main.rs`, catch the error and call `std::process::exit(1)` so destructors are executed on failure paths.
 
 **Step 4: Run test to verify it passes**
@@ -176,7 +176,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-cli/Cargo.toml autumn-cli/src/credentials.rs autumn-cli/src/main.rs
+git add crates/autumn-cli/Cargo.toml crates/autumn-cli/src/credentials.rs crates/autumn-cli/src/main.rs
 git commit -m "fix: secure credentials file editing using NamedTempFile and zero-wiping destructor"
 ```
 
@@ -185,7 +185,7 @@ git commit -m "fix: secure credentials file editing using NamedTempFile and zero
 ### Task 7: Scaffold Attachment URL-Encoding (Issue 8)
 
 **Files:**
-- Modify: [autumn-cli/src/generate/scaffold.rs](file:///c:/Users/markm/autumn/autumn-cli/src/generate/scaffold.rs)
+- Modify: [crates/autumn-cli/src/generate/scaffold.rs](file:///c:/Users/markm/autumn/autumn-cli/src/generate/scaffold.rs)
 
 **Step 1: Write the failing test**
 Write a test in `autumn-cli` scaffolding generators that asserts form fields representing attachments generate hidden inputs for updates.
@@ -203,7 +203,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-cli/src/generate/scaffold.rs
+git add crates/autumn-cli/src/generate/scaffold.rs
 git commit -m "fix: generate hidden inputs for scaffolded attachments to preserve values on updates"
 ```
 
@@ -212,8 +212,8 @@ git commit -m "fix: generate hidden inputs for scaffolded attachments to preserv
 ### Task 8: Private Key Permissions (Issue 9)
 
 **Files:**
-- Modify: [autumn-cli/src/new.rs](file:///c:/Users/markm/autumn/autumn-cli/src/new.rs)
-- Modify: [autumn-cli/src/credentials.rs](file:///c:/Users/markm/autumn/autumn-cli/src/credentials.rs)
+- Modify: [crates/autumn-cli/src/new.rs](file:///c:/Users/markm/autumn/autumn-cli/src/new.rs)
+- Modify: [crates/autumn-cli/src/credentials.rs](file:///c:/Users/markm/autumn/autumn-cli/src/credentials.rs)
 
 **Step 1: Write the failing test**
 Add a test that creates `master.key` and asserts it is created with `0o600` permissions on Unix.
@@ -231,7 +231,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-cli/src/new.rs autumn-cli/src/credentials.rs
+git add crates/autumn-cli/src/new.rs crates/autumn-cli/src/credentials.rs
 git commit -m "sec: create master.key with 0o600 permissions immediately on Unix"
 ```
 
@@ -240,8 +240,8 @@ git commit -m "sec: create master.key with 0o600 permissions immediately on Unix
 ### Task 9: Passkey Script / CSP & CSRF (Issues 10 & 25)
 
 **Files:**
-- Modify: [autumn-cli/src/generate/auth.rs](file:///c:/Users/markm/autumn/autumn-cli/src/generate/auth.rs)
-- Modify: [autumn/src/prelude.rs](file:///c:/Users/markm/autumn/autumn/src/prelude.rs)
+- Modify: [crates/autumn-cli/src/generate/auth.rs](file:///c:/Users/markm/autumn/autumn-cli/src/generate/auth.rs)
+- Modify: [crates/autumn-web/src/prelude.rs](file:///c:/Users/markm/autumn/autumn/src/prelude.rs)
 
 **Step 1: Write the failing test**
 Update tests for Auth templates to ensure they include nonce in `<script>` tags and map CSRF headers dynamically.
@@ -260,7 +260,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-cli/src/generate/auth.rs autumn/src/prelude.rs
+git add crates/autumn-cli/src/generate/auth.rs crates/autumn-web/src/prelude.rs
 git commit -m "fix: add CspNonce and dynamic CSRF header support to passkey templates"
 ```
 
@@ -269,12 +269,12 @@ git commit -m "fix: add CspNonce and dynamic CSRF header support to passkey temp
 ### Task 10: Exclude master.key from Docker (Issue 12)
 
 **Files:**
-- Modify: [autumn-cli/src/templates/.dockerignore.tmpl](file:///c:/Users/markm/autumn/autumn-cli/src/templates/.dockerignore.tmpl)
-- Modify: [autumn-cli/src/templates/release/.dockerignore.tmpl](file:///c:/Users/markm/autumn/autumn-cli/src/templates/release/.dockerignore.tmpl)
-- Modify: [autumn-cli/src/release.rs](file:///c:/Users/markm/autumn/autumn-cli/src/release.rs)
+- Modify: [crates/autumn-cli/src/templates/.dockerignore.tmpl](file:///c:/Users/markm/autumn/autumn-cli/src/templates/.dockerignore.tmpl)
+- Modify: [crates/autumn-cli/src/templates/release/.dockerignore.tmpl](file:///c:/Users/markm/autumn/autumn-cli/src/templates/release/.dockerignore.tmpl)
+- Modify: [crates/autumn-cli/src/release.rs](file:///c:/Users/markm/autumn/autumn-cli/src/release.rs)
 
 **Step 1: Write the failing test**
-In `autumn-cli/src/release.rs`, add a test `dockerignore_excludes_master_key` to assert `/config/master.key` is in `.dockerignore`.
+In `crates/autumn-cli/src/release.rs`, add a test `dockerignore_excludes_master_key` to assert `/config/master.key` is in `.dockerignore`.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --package autumn-cli release::tests::dockerignore_excludes_master_key`
@@ -289,7 +289,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-cli/src/templates/.dockerignore.tmpl autumn-cli/src/templates/release/.dockerignore.tmpl autumn-cli/src/release.rs
+git add crates/autumn-cli/src/templates/.dockerignore.tmpl crates/autumn-cli/src/templates/release/.dockerignore.tmpl crates/autumn-cli/src/release.rs
 git commit -m "sec: ignore config/master.key in Docker builds"
 ```
 
@@ -298,10 +298,10 @@ git commit -m "sec: ignore config/master.key in Docker builds"
 ### Task 11: Rate Limiter Principal Strategy (Issue 13)
 
 **Files:**
-- Modify: [autumn/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
+- Modify: [crates/autumn-web/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
 
 **Step 1: Write the failing test**
-Write a test in `autumn/tests/rate_limit_principal.rs` that checks that requests with a session carrying the configured `auth_session_key` are rate-limited based on that user ID principal.
+Write a test in `crates/autumn-web/tests/rate_limit_principal.rs` that checks that requests with a session carrying the configured `auth_session_key` are rate-limited based on that user ID principal.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --test rate_limit_principal`
@@ -316,7 +316,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/router.rs
+git add crates/autumn-web/src/router.rs
 git commit -m "fix: insert RateLimitPrincipal from session user ID before rate limiter runs"
 ```
 
@@ -325,11 +325,11 @@ git commit -m "fix: insert RateLimitPrincipal from session user ID before rate l
 ### Task 12: Signed Webhooks CSRF Exemption (Issue 14)
 
 **Files:**
-- Modify: [autumn/src/security/csrf.rs](file:///c:/Users/markm/autumn/autumn/src/security/csrf.rs)
-- Modify: [autumn/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
+- Modify: [crates/autumn-web/src/security/csrf.rs](file:///c:/Users/markm/autumn/autumn/src/security/csrf.rs)
+- Modify: [crates/autumn-web/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
 
 **Step 1: Write the failing test**
-Write a test in `autumn/tests/signed_webhooks.rs` that sends a POST request to a webhook path without a CSRF token and asserts that it skips CSRF protection.
+Write a test in `crates/autumn-web/tests/signed_webhooks.rs` that sends a POST request to a webhook path without a CSRF token and asserts that it skips CSRF protection.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --test signed_webhooks`
@@ -345,7 +345,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/security/csrf.rs autumn/src/router.rs
+git add crates/autumn-web/src/security/csrf.rs crates/autumn-web/src/router.rs
 git commit -m "fix: automatically exempt configured webhook endpoints from CSRF verification"
 ```
 
@@ -354,9 +354,9 @@ git commit -m "fix: automatically exempt configured webhook endpoints from CSRF 
 ### Task 13: Release Webhook Replay ID on Failure (Issue 15)
 
 **Files:**
-- Modify: [autumn/src/webhook.rs](file:///c:/Users/markm/autumn/autumn/src/webhook.rs)
-- Modify: [autumn/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
-- Modify: [autumn/tests/signed_webhooks.rs](file:///c:/Users/markm/autumn/autumn/tests/signed_webhooks.rs)
+- Modify: [crates/autumn-web/src/webhook.rs](file:///c:/Users/markm/autumn/autumn/src/webhook.rs)
+- Modify: [crates/autumn-web/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
+- Modify: [crates/autumn-web/tests/signed_webhooks.rs](file:///c:/Users/markm/autumn/autumn/tests/signed_webhooks.rs)
 
 **Step 1: Write the failing test**
 In `tests/signed_webhooks.rs`, write a test where a webhook handler returns a 500 error, and assert that we can resend the same webhook (same delivery ID) again successfully (because the claimed replay key was released).
@@ -377,7 +377,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/webhook.rs autumn/src/router.rs autumn/tests/signed_webhooks.rs
+git add crates/autumn-web/src/webhook.rs crates/autumn-web/src/router.rs crates/autumn-web/tests/signed_webhooks.rs
 git commit -m "fix: release webhook replay key from store if handler returns 5xx server error"
 ```
 
@@ -386,22 +386,22 @@ git commit -m "fix: release webhook replay key from store if handler returns 5xx
 ### Task 14: Install the Maintenance Poller & Trust Forwarded IP Headers (Issues 16 & 17)
 
 **Files:**
-- Modify: [autumn/src/security/proxy.rs](file:///c:/Users/markm/autumn/autumn/src/security/proxy.rs) [NEW]
-- Modify: [autumn/src/security/mod.rs](file:///c:/Users/markm/autumn/autumn/src/security/mod.rs)
-- Modify: [autumn/src/security/rate_limit.rs](file:///c:/Users/markm/autumn/autumn/src/security/rate_limit.rs)
-- Modify: [autumn/src/middleware/maintenance.rs](file:///c:/Users/markm/autumn/autumn/src/middleware/maintenance.rs)
-- Modify: [autumn/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
-- Modify: [autumn/src/app.rs](file:///c:/Users/markm/autumn/autumn/src/app.rs)
+- Modify: [crates/autumn-web/src/security/proxy.rs](file:///c:/Users/markm/autumn/autumn/src/security/proxy.rs) [NEW]
+- Modify: [crates/autumn-web/src/security/mod.rs](file:///c:/Users/markm/autumn/autumn/src/security/mod.rs)
+- Modify: [crates/autumn-web/src/security/rate_limit.rs](file:///c:/Users/markm/autumn/autumn/src/security/rate_limit.rs)
+- Modify: [crates/autumn-web/src/middleware/maintenance.rs](file:///c:/Users/markm/autumn/autumn/src/middleware/maintenance.rs)
+- Modify: [crates/autumn-web/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
+- Modify: [crates/autumn-web/src/app.rs](file:///c:/Users/markm/autumn/autumn/src/app.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/maintenance.rs` (or similar), write a test where maintenance is turned on via file flag, and requests are blocked with 503 unless they match a trusted proxy forwarded IP in the allow list.
+In `crates/autumn-web/tests/maintenance.rs` (or similar), write a test where maintenance is turned on via file flag, and requests are blocked with 503 unless they match a trusted proxy forwarded IP in the allow list.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --test maintenance`
 Expected: FAIL
 
 **Step 3: Write minimal implementation**
-- Create `autumn/src/security/proxy.rs` and move `TrustedProxy` struct definition and implementation there. Export it in `autumn/src/security/mod.rs`.
+- Create `crates/autumn-web/src/security/proxy.rs` and move `TrustedProxy` struct definition and implementation there. Export it in `crates/autumn-web/src/security/mod.rs`.
 - Import and use `TrustedProxy` in `rate_limit.rs`.
 - In `middleware/maintenance.rs`, update `MaintenanceLayer` and `MaintenanceService` to store/pass `trust_forwarded_headers` and `trusted_proxies`. Rewrite `extract_client_ip` using `TrustedProxy`.
 - Register `MaintenanceLayer` automatically in `router.rs` using `config.security.rate_limit` proxy settings.
@@ -413,7 +413,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/security/proxy.rs autumn/src/security/mod.rs autumn/src/security/rate_limit.rs autumn/src/middleware/maintenance.rs autumn/src/router.rs autumn/src/app.rs
+git add crates/autumn-web/src/security/proxy.rs crates/autumn-web/src/security/mod.rs crates/autumn-web/src/security/rate_limit.rs crates/autumn-web/src/middleware/maintenance.rs crates/autumn-web/src/router.rs crates/autumn-web/src/app.rs
 git commit -m "feat: install maintenance mode poller and support trusted proxy forwarded IP headers"
 ```
 
@@ -422,7 +422,7 @@ git commit -m "feat: install maintenance mode poller and support trusted proxy f
 ### Task 15: Keep Experiment Variants Compatible (Issue 18)
 
 **Files:**
-- Modify: [autumn/src/experiments.rs](file:///c:/Users/markm/autumn/autumn/src/experiments.rs)
+- Modify: [crates/autumn-web/src/experiments.rs](file:///c:/Users/markm/autumn/autumn/src/experiments.rs)
 
 **Step 1: Write the failing test**
 Write a test in `experiments.rs` where we assign an actor to a variant in `autumn_experiment_assignments`, then attempt to upsert/update the experiment config without that variant name. Verify it returns an error.
@@ -440,7 +440,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/experiments.rs
+git add crates/autumn-web/src/experiments.rs
 git commit -m "fix: reject updates that remove or rename experiment variants with active assignments"
 ```
 
@@ -449,7 +449,7 @@ git commit -m "fix: reject updates that remove or rename experiment variants wit
 ### Task 16: Generate CspNonce for Custom CSPs (Issue 19)
 
 **Files:**
-- Modify: [autumn/src/security/headers.rs](file:///c:/Users/markm/autumn/autumn/src/security/headers.rs)
+- Modify: [crates/autumn-web/src/security/headers.rs](file:///c:/Users/markm/autumn/autumn/src/security/headers.rs)
 
 **Step 1: Write the failing test**
 Add a test in `headers.rs` where we configure a custom `content_security_policy` and enable `csp_nonce`, and verify that `CspNonce` is still generated in request extensions while the custom CSP header is sent unmodified.
@@ -467,7 +467,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/security/headers.rs
+git add crates/autumn-web/src/security/headers.rs
 git commit -m "fix: always generate and insert CspNonce if enabled even with custom CSP templates"
 ```
 
@@ -476,7 +476,7 @@ git commit -m "fix: always generate and insert CspNonce if enabled even with cus
 ### Task 17: Reuse Existing Master Key (Issue 20)
 
 **Files:**
-- Modify: [autumn-cli/src/credentials.rs](file:///c:/Users/markm/autumn/autumn-cli/src/credentials.rs)
+- Modify: [crates/autumn-cli/src/credentials.rs](file:///c:/Users/markm/autumn/autumn-cli/src/credentials.rs)
 
 **Step 1: Write the failing test**
 Write a test in `credentials.rs` where we have an existing `master.key` file, create credentials for a new environment, and assert that the existing `master.key` is not replaced or truncated.
@@ -494,7 +494,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-cli/src/credentials.rs
+git add crates/autumn-cli/src/credentials.rs
 git commit -m "fix: reuse existing master.key on new credentials environment generation to prevent keys truncation"
 ```
 
@@ -503,7 +503,7 @@ git commit -m "fix: reuse existing master.key on new credentials environment gen
 ### Task 18: Preserve Authorization Checks on Sunsetted Routes (Issue 21)
 
 **Files:**
-- Modify: [autumn/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
+- Modify: [crates/autumn-web/src/router.rs](file:///c:/Users/markm/autumn/autumn/src/router.rs)
 
 **Step 1: Write the failing test**
 Write a test where a sunsetted route marked with `#[secured]` or `#[authorize]` is called, and assert that it returns `401 Unauthorized` / `403 Forbidden` if auth is absent/invalid instead of returning `410 Gone`.
@@ -521,7 +521,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/router.rs
+git add crates/autumn-web/src/router.rs
 git commit -m "fix: enforce authorization checks on sunsetted routes before short-circuiting with 410 Gone"
 ```
 
@@ -530,7 +530,7 @@ git commit -m "fix: enforce authorization checks on sunsetted routes before shor
 ### Task 19: Length-Delimit Upload Signature Fields (Issue 22)
 
 **Files:**
-- Modify: [autumn/src/storage/local.rs](file:///c:/Users/markm/autumn/autumn/src/storage/local.rs)
+- Modify: [crates/autumn-web/src/storage/local.rs](file:///c:/Users/markm/autumn/autumn/src/storage/local.rs)
 
 **Step 1: Write the failing test**
 Write a test in `local.rs` demonstrating that signature collision is impossible between different blob keys and content types (e.g. key `a:b` + type `c` vs key `a` + type `b:c`).
@@ -548,7 +548,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/storage/local.rs
+git add crates/autumn-web/src/storage/local.rs
 git commit -m "sec: length-delimit signature fields in sign_upload to prevent signature collision bypasses"
 ```
 
@@ -557,17 +557,17 @@ git commit -m "sec: length-delimit signature fields in sign_upload to prevent si
 ### Task 20: Record History for Hooked Bulk Deletes (Issue 24)
 
 **Files:**
-- Modify: [autumn-macros/src/repository.rs](file:///c:/Users/markm/autumn/autumn-macros/src/repository.rs)
+- Modify: [crates/autumn-macros/src/repository.rs](file:///c:/Users/markm/autumn/autumn-macros/src/repository.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/repository_bulk_operations.rs` (or similar), write a test calling `delete_many` on a hooked, versioned repository and assert that entries are successfully written to `_autumn_version_history`.
+In `crates/autumn-web/tests/repository_bulk_operations.rs` (or similar), write a test calling `delete_many` on a hooked, versioned repository and assert that entries are successfully written to `_autumn_version_history`.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --test repository_bulk_operations`
 Expected: FAIL (no history records written).
 
 **Step 3: Write minimal implementation**
-In `autumn-macros/src/repository.rs`'s hooked `delete_many_body`, construct `vh_delete_write` and insert it into the transaction block to write history records to the `_autumn_version_history` table.
+In `crates/autumn-macros/src/repository.rs`'s hooked `delete_many_body`, construct `vh_delete_write` and insert it into the transaction block to write history records to the `_autumn_version_history` table.
 
 **Step 4: Run test to verify it passes**
 Run: `cargo test --test repository_bulk_operations`
@@ -575,7 +575,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-macros/src/repository.rs
+git add crates/autumn-macros/src/repository.rs
 git commit -m "fix: write version history entries for hooked delete_many repository calls"
 ```
 
@@ -584,7 +584,7 @@ git commit -m "fix: write version history entries for hooked delete_many reposit
 ### Task 21: Generate a Runnable Mailer Smoke Test (Issue 26)
 
 **Files:**
-- Modify: [autumn-cli/src/generate/mailer.rs](file:///c:/Users/markm/autumn/autumn-cli/src/generate/mailer.rs)
+- Modify: [crates/autumn-cli/src/generate/mailer.rs](file:///c:/Users/markm/autumn/autumn-cli/src/generate/mailer.rs)
 
 **Step 1: Write the failing test**
 Write a generator test asserting that the generated mailer smoke test doesn't contain a `#[cfg(feature = "mail")]` gate so it runs immediately.
@@ -594,7 +594,7 @@ Run: `cargo test --package autumn-cli generate::mailer::tests`
 Expected: FAIL
 
 **Step 3: Write minimal implementation**
-In `autumn-cli/src/generate/mailer.rs`'s `render_smoke_test`, remove the `#[cfg(feature = "mail")]` attribute gate.
+In `crates/autumn-cli/src/generate/mailer.rs`'s `render_smoke_test`, remove the `#[cfg(feature = "mail")]` attribute gate.
 
 **Step 4: Run test to verify it passes**
 Run: `cargo test --package autumn-cli generate::mailer::tests`
@@ -602,7 +602,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-cli/src/generate/mailer.rs
+git add crates/autumn-cli/src/generate/mailer.rs
 git commit -m "fix: remove cfg(feature = \"mail\") gate from scaffolded mailer smoke tests"
 ```
 
@@ -611,17 +611,17 @@ git commit -m "fix: remove cfg(feature = \"mail\") gate from scaffolded mailer s
 ### Task 22: Reject Partial Tenant Upserts (Issue 27)
 
 **Files:**
-- Modify: [autumn-macros/src/repository.rs](file:///c:/Users/markm/autumn/autumn-macros/src/repository.rs)
+- Modify: [crates/autumn-macros/src/repository.rs](file:///c:/Users/markm/autumn/autumn-macros/src/repository.rs)
 
 **Step 1: Write the failing test**
-Write a test in `autumn/tests/repository_bulk_operations.rs` calling `upsert_many` with a mixture of records belonging to the current tenant and another tenant, and assert that the operation returns a `Tenant conflict` error instead of silently omitting the other tenant's records.
+Write a test in `crates/autumn-web/tests/repository_bulk_operations.rs` calling `upsert_many` with a mixture of records belonging to the current tenant and another tenant, and assert that the operation returns a `Tenant conflict` error instead of silently omitting the other tenant's records.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test --test repository_bulk_operations`
 Expected: FAIL (succeeds silently, only upserting current tenant's records).
 
 **Step 3: Write minimal implementation**
-In `autumn-macros/src/repository.rs`'s `upsert_many_body`, in the `size_check` block, change `else if !has_lock && upserted.is_empty() && !records.is_empty()` to `else if !has_lock && upserted.len() != records.len()`.
+In `crates/autumn-macros/src/repository.rs`'s `upsert_many_body`, in the `size_check` block, change `else if !has_lock && upserted.is_empty() && !records.is_empty()` to `else if !has_lock && upserted.len() != records.len()`.
 
 **Step 4: Run test to verify it passes**
 Run: `cargo test --test repository_bulk_operations`
@@ -629,7 +629,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-macros/src/repository.rs
+git add crates/autumn-macros/src/repository.rs
 git commit -m "fix: reject partial upserts in tenant-scoped upsert_many to avoid silent omissions"
 ```
 

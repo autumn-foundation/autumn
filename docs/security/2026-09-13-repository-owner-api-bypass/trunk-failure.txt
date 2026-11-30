@@ -1,7 +1,7 @@
    Compiling autumn-macros v0.7.0 (/home/user/autumn/autumn-macros)
    Compiling autumn-web v0.7.0 (/home/user/autumn/autumn)
 warning: unused import: `autumn_web::prelude`
-  --> autumn/tests/integration/warden_scratch_owner_bypass.rs:11:5
+  --> crates/autumn-web/tests/integration/warden_scratch_owner_bypass.rs:11:5
    |
 11 | use autumn_web::prelude::*;
    |     ^^^^^^^^^^^^^^^^^^^

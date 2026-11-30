@@ -4,7 +4,7 @@ name: Manual job_tracking rerun check (Semaphore rerun harness)
 # job_tracking_stores_integration::postgres_backend_persists_tracked_job_and_expires_it
 # (docs/ci-health/quarantine-ledger.md, "under active investigation" section):
 # n=2 organic hits (2026-09-11, 2026-09-15), panic "record should be past its
-# configured TTL" at autumn/tests/integration/job_tracking_stores_integration.rs:264.
+# configured TTL" at crates/autumn-web/tests/integration/job_tracking_stores_integration.rs:264.
 # Unlike the macOS contention cluster, this test needs no new runner class or
 # CI spend to rerun — it's an ordinary ubuntu-latest + Docker (testcontainers
 # Postgres) job, the same shape `test-docker` already runs on every PR — so

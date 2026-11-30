@@ -390,7 +390,7 @@ order:
 Config-gated layers (Compression, ServerTiming, AccessLog, Timeout, RateLimit,
 CSRF, CORS, LoadShed, …) are absent entirely when their feature is off. The
 canonical, exhaustive list — including the ones this diagram abbreviates — lives
-in a comment in `autumn/src/router.rs`'s `apply_middleware`; that comment is the
+in a comment in `crates/autumn-web/src/router.rs`'s `apply_middleware`; that comment is the
 source of truth if the two ever disagree.
 
 `LogContext` establishes the request-scoped log context (request id
@@ -620,7 +620,7 @@ autumn_web::app()
 ### Custom header injection (legacy system integration)
 
 Write a small `Layer`/`Service` pair (see the pattern in
-`autumn/tests/custom_layer.rs`) that rewrites or inserts request/response
+`crates/autumn-web/tests/custom_layer.rs`) that rewrites or inserts request/response
 headers, then register it with `.layer(MyLayer)`. Because the layer sits
 inside `RequestIdLayer`, you can read the request ID. Note that `http_client`
 already sends it as `x-request-id` on outbound calls.

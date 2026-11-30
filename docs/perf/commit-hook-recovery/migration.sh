@@ -9,10 +9,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 HIST="${1:-1000000}"
 NEW=20261115143207_add_commit_hooks_after_hook_recovery_index
-M="$ROOT/autumn/migrations/$NEW"
+M="$ROOT/crates/autumn-web/migrations/$NEW"
 WORK="$(mktemp -d)"
 SKIP_MIGRATIONS="$NEW" python3 "$HERE/extract_sql.py" "$WORK/full"
-MIGRATIONS_DIR=autumn/repository_commit_hook_migrations python3 "$HERE/extract_sql.py" "$WORK/standalone"
+MIGRATIONS_DIR=crates/autumn-web/repository_commit_hook_migrations python3 "$HERE/extract_sql.py" "$WORK/standalone"
 for set in full standalone; do
   db="ledger_hookmig_$set"
   dropdb --if-exists "$db"; createdb "$db"

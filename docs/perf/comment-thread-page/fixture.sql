@@ -1,6 +1,6 @@
 -- Seeded, deterministic fixture for the paged comment-thread read.
 -- Schema: the shared `comments` table exactly as `autumn generate scaffold
--- ... comments:commentable` writes it (autumn-cli/src/generate/commentable.rs),
+-- ... comments:commentable` writes it (crates/autumn-cli/src/generate/commentable.rs),
 -- plus a `posts` parent with `comment_count`.
 --
 -- Shape (scale = :scale, default 150000):

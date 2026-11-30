@@ -31,7 +31,7 @@ one GitHub Actions PR, both routine, left for ordinary review).
 **Trigger check.** `grep -n review-by` across all five policy files found
 one date due today: `RUSTSEC-2026-0387`, review-by 2026-11-23, in root
 `deny.toml`, `deny-sqlite.toml`, `fuzz/deny.toml`, and
-`autumn-cli/src/templates/deny.toml.tmpl`. `examples/island-flock/deny.toml`
+`crates/autumn-cli/src/templates/deny.toml.tmpl`. `examples/island-flock/deny.toml`
 (review-by 2026-12-05) and the two other `RUSTSEC-2026-0440`/`0441`/
 `RUSTSEC-2023-0071` waivers (all 2026-12-05) are not due.
 
@@ -54,7 +54,7 @@ pairs in the graph.
 
 It is not adoptable today. `jsonwebtoken` 12.0.0 also raises its own `rsa`
 requirement from `^0.9` to `^0.10`. Rehearsal (`cargo update -p jsonwebtoken
--p ed25519-dalek` on this branch, after bumping both in `autumn/Cargo.toml`)
+-p ed25519-dalek` on this branch, after bumping both in `crates/autumn-web/Cargo.toml`)
 failed resolution:
 
 ```
@@ -104,21 +104,21 @@ yet). `Url::origin()` on a `blob:` URL recursed into itself once per nested
 bytes) overflows a 2 MiB thread stack, aborting the process —
 unconditionally, past `catch_unwind()`. Grepped the tree for `.origin()`
 calls to check reachability before treating this as a chore: this codebase
-calls it directly in `autumn/src/http_client.rs` (comparing origins across a
+calls it directly in `crates/autumn-web/src/http_client.rs` (comparing origins across a
 redirect — the server being fetched controls the redirect target),
-`autumn/src/aeo/web_bot_auth.rs` (serializing the request origin for a
-signed header), `autumn/src/aeo/documents.rs` (same-origin check against a
-parsed document reference), `autumn/src/push/store.rs` and
-`autumn/src/push/service.rs` (Web Push subscription endpoint origins — the
+`crates/autumn-web/src/aeo/web_bot_auth.rs` (serializing the request origin for a
+signed header), `crates/autumn-web/src/aeo/documents.rs` (same-origin check against a
+parsed document reference), `crates/autumn-web/src/push/store.rs` and
+`crates/autumn-web/src/push/service.rs` (Web Push subscription endpoint origins — the
 endpoint URL is supplied by whatever push service the browser chose), and
-`autumn-cli/src/generate/tauri.rs`. The `http_client.rs` and push call sites
+`crates/autumn-cli/src/generate/tauri.rs`. The `http_client.rs` and push call sites
 in particular sit on externally-influenced input (a redirect `Location`
 header, a push subscription endpoint), so this is a **reachable** advisory,
 not a chore — verified by code inspection, not assumed from the CVSS text.
 
 Fix: `url` 2.5.9 (published 2026-11-20, same day as the advisory). Checked
 the dependents' own version requirements first: all four manifests that pin
-`url` directly (`autumn/Cargo.toml`, `autumn-cli/Cargo.toml`,
+`url` directly (`crates/autumn-web/Cargo.toml`, `crates/autumn-cli/Cargo.toml`,
 `examples/todo-app/Cargo.toml` at `"2.5.8"`, `examples/reddit-clone/Cargo.toml`
 at `"2"`) already allow 2.5.9 under default caret semantics — no manifest
 *requirement* change was strictly needed, `cargo update -p url` alone
@@ -204,12 +204,12 @@ a documented-pin renewal with the new evidence recorded, not a bump.
   duplicate — see Measurement).
 - `fuzz/Cargo.lock`: same `url`/`form_urlencoded` bump on the satellite
   graph.
-- `autumn/Cargo.toml`, `autumn-cli/Cargo.toml`, `examples/todo-app/Cargo.toml`:
+- `crates/autumn-web/Cargo.toml`, `crates/autumn-cli/Cargo.toml`, `examples/todo-app/Cargo.toml`:
   `url = "2.5.8"` → `"2.5.9"` (floor raised to match; not strictly required
   for resolution, done so a from-scratch lockfile also lands on the patched
   floor).
 - `deny.toml`, `deny-sqlite.toml`, `fuzz/deny.toml`,
-  `autumn-cli/src/templates/deny.toml.tmpl`: `RUSTSEC-2026-0387` waiver
+  `crates/autumn-cli/src/templates/deny.toml.tmpl`: `RUSTSEC-2026-0387` waiver
   `reason`/comment rewritten with this pass's rehearsal evidence (the
   `jsonwebtoken` 12.0.0 fix and the `crypto-glue` `rsa` conflict that blocks
   it), review-by moved 2026-11-23 → 2026-12-05 (aligned with
@@ -283,7 +283,7 @@ cargo test -p autumn-web --lib --features "test-support,webauthn,push" push::
 
 # The RUSTSEC-2026-0387 rehearsal that failed (not landed; shown for the
 # next pass to re-verify without repeating the discovery work):
-# Edit autumn/Cargo.toml: jsonwebtoken "11.1.0" -> "12.0.0",
+# Edit crates/autumn-web/Cargo.toml: jsonwebtoken "11.1.0" -> "12.0.0",
 #                         ed25519-dalek "2" -> "3" (drop the removed "std" feature)
 cargo update -p jsonwebtoken -p ed25519-dalek   # fails: rsa version conflict
 

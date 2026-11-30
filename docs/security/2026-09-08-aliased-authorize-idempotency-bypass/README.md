@@ -13,10 +13,10 @@ and `autumn_macros::route::has_authorize_guard` × `#[authorize]` ×
 `#[autumn_web::authorize(...)]`/`#[authorize(...)]` spelling
 **Affected:** `autumn-web` 0.7.0 and every earlier release that shipped
 `#[authorize]` together with `.idempotent()`
-**Status:** fixed — `autumn-macros/src/authorize.rs`,
-`autumn-macros/src/secured.rs`, `autumn-macros/src/step_up.rs`,
-`autumn-macros/src/throttle.rs`, `autumn-macros/src/route.rs`,
-`autumn-macros/src/feature_flag.rs`, `autumn-macros/src/param_helpers.rs`
+**Status:** fixed — `crates/autumn-macros/src/authorize.rs`,
+`crates/autumn-macros/src/secured.rs`, `crates/autumn-macros/src/step_up.rs`,
+`crates/autumn-macros/src/throttle.rs`, `crates/autumn-macros/src/route.rs`,
+`crates/autumn-macros/src/feature_flag.rs`, `crates/autumn-macros/src/param_helpers.rs`
 
 ## 🎯 Surface
 
@@ -98,7 +98,7 @@ rounds) found the first two fix attempts still unsafe. All three runs are
 preserved below since each is evidence for why the final design looks the
 way it does.
 
-**Round 0 — the original bypass (RED, `autumn/tests/integration/authorization_integration.rs`):**
+**Round 0 — the original bypass (RED, `crates/autumn-web/tests/integration/authorization_integration.rs`):**
 
 ```
 cargo test -p autumn-web --test integration_tests idempotent_replay_bypasses_aliased_authorize_policy_changes -- --nocapture
@@ -162,9 +162,9 @@ cargo test -p autumn-web --test integration_tests integration::compile_fail::com
 
 ## 🔎 Root cause
 
-- `autumn-macros/src/idempotency_guard.rs` — `has_pending_authorize_attr`
+- `crates/autumn-macros/src/idempotency_guard.rs` — `has_pending_authorize_attr`
   compared `attr.path().segments.last() == "authorize"` only.
-- `autumn-macros/src/route.rs` — `has_authorize_guard`, same literal
+- `crates/autumn-macros/src/route.rs` — `has_authorize_guard`, same literal
   comparison, gating `body_guarded_replay` (whether the route keeps the
   standalone `IdempotencyReplayLayer`).
 
@@ -178,7 +178,7 @@ try to guess right; it refuses to guess at all.
 
 ## 🩹 Fix
 
-`autumn-macros/src/authorize.rs`:
+`crates/autumn-macros/src/authorize.rs`:
 
 - `attr_is_authorize_shaped(attr, input_fn) -> bool` — exact-name-only
   (`attr.path()` ends in `"authorize"`). No shape or parameter fallback.
@@ -236,7 +236,7 @@ extract either way.
 ## 📡 Blast radius
 
 Swept every other name-based "is guard X present" scan in
-`autumn-macros/src/` for the same anti-pattern:
+`crates/autumn-macros/src/` for the same anti-pattern:
 
 - `param_helpers::has_any_guard_gate_param` and friends detect an
   *already-expanded* gate by its framework-generated parameter-type prefix
@@ -294,7 +294,7 @@ Fixed by making `feature_flag_macro`'s gate wrap its replay check in
 `should_own_replay(&input_fn)` (the exact pattern the other three gates
 use), wiring `reject_if_ambiguous_authorize_shape` into it too, and adding
 `__AutumnFlagGate_` to `GUARD_GATE_TYPE_PREFIXES`. A sweep of every
-`FromRequestParts` impl generator in `autumn-macros/src/` (`grep -rl "impl.*FromRequestParts"`)
+`FromRequestParts` impl generator in `crates/autumn-macros/src/` (`grep -rl "impl.*FromRequestParts"`)
 confirmed these four gate macros (`secured`, `step_up`, `throttle`,
 `feature_flag`) are the complete set with this shape; `repository.rs`'s and
 `service.rs`'s `FromRequestParts` impls are for unrelated, self-contained

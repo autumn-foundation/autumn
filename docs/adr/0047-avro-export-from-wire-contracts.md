@@ -53,7 +53,7 @@ Option 2.
   binary converts each payload.
 - `autumn contracts check` stays the gate. Avro resolution agrees with it in
   each deploy window, except for the cases that
-  `autumn-cli/src/contracts/avro/agreement.rs` names: read-sets,
+  `crates/autumn-cli/src/contracts/avro/agreement.rs` names: read-sets,
   `deny_unknown_fields`, topics, unit events, opaque events and integer
   widths.
 - `FULL`, `FORWARD` and `BACKWARD` registry modes match the check with no
