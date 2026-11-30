@@ -313,15 +313,31 @@ request and response shapes and the sensitive-mode requirement. And just as
 ### Tests
 
 `TestApp` is the `@SpringBootTest` equivalent: it boots the fully wired app
-in-process, with the `test` profile. `TestClient` is `MockMvc`:
+in-process, with the `test` profile. `TestClient` is `MockMvc`, and `TestDb`
+is `@Testcontainers` with a Postgres container. A `TestApp` has no database
+until you hand it one with `.with_db(...)`, so a route that extracts a
+repository needs it:
 
 ```rust
 use autumn_web::prelude::*;
-use autumn_web::test::TestApp;
+use autumn_web::test::{TestApp, TestDb};
 
 #[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
 async fn lists_posts() {
-    let client = TestApp::new().routes(routes![list]).build();
+    let db = TestDb::shared().await; // one container per test binary
+    db.execute_sql(
+        "CREATE TABLE IF NOT EXISTS posts (
+            id BIGSERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            published BOOLEAN NOT NULL DEFAULT false,
+            created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )",
+    )
+    .await;
+
+    let client = TestApp::new().routes(routes![list]).with_db(db.pool()).build();
     client.get("/api/posts").send().await.assert_ok();
 }
 ```
