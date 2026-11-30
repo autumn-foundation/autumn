@@ -507,5 +507,55 @@ mod tests {
             CatalogueError::BadFixtureId("X".into()).to_string(),
             "fixture id `X` must use only a-z, 0-9 and -"
         );
+        assert_eq!(
+            CatalogueError::DuplicateFixture("a".into()).to_string(),
+            "two fixtures have the id `a`"
+        );
+        assert_eq!(
+            CatalogueError::BadMockPath("a".into()).to_string(),
+            "mock path `a` must start with /"
+        );
+    }
+
+    #[test]
+    fn method_parse_reads_upper_case_words_only() {
+        for (word, method) in [
+            ("GET", Method::Get),
+            ("POST", Method::Post),
+            ("PUT", Method::Put),
+            ("PATCH", Method::Patch),
+            ("DELETE", Method::Delete),
+        ] {
+            assert_eq!(Method::parse(word), Some(method));
+        }
+        assert_eq!(Method::parse("get"), None);
+        assert_eq!(Method::parse("HEAD"), None);
+    }
+
+    #[test]
+    fn debug_names_the_route_and_not_the_function() {
+        let fixture = Fixture::page("home", "Home", |_| maud::html! {}).group("pages");
+        let text = format!("{fixture:?}");
+        assert!(
+            text.contains("\"home\"") && text.contains("\"pages\""),
+            "{text}"
+        );
+        let mock = Mock {
+            method: Method::Delete,
+            path: "/x",
+            respond: |_| maud::html! {},
+        };
+        assert_eq!(
+            format!("{mock:?}"),
+            "Mock { method: Delete, path: \"/x\", .. }"
+        );
+    }
+
+    #[test]
+    fn default_catalogue_is_empty_and_valid() {
+        let catalogue = Catalogue::default();
+        assert!(catalogue.fixtures().is_empty());
+        assert!(catalogue.mocks().is_empty());
+        assert_eq!(catalogue.validate(), Ok(()));
     }
 }

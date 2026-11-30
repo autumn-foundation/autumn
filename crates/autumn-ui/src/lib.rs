@@ -98,4 +98,17 @@ mod concat_tests {
         assert_eq!(crate::concat_const!("x"), "x");
         assert_eq!(crate::concat_const!("", ""), "");
     }
+
+    /// The helpers also run at run time, so a const-only bug cannot hide.
+    #[test]
+    fn helpers_join_at_run_time() {
+        let parts: &[&str] = &["ab", "", "cé"];
+        let len = std::hint::black_box(crate::__concat_len)(parts);
+        assert_eq!(len, 5);
+        let bytes = std::hint::black_box(crate::__concat_bytes::<5>)(parts);
+        assert_eq!(&bytes, "abcé".as_bytes());
+        // A short buffer keeps the first bytes and does not panic.
+        let short = std::hint::black_box(crate::__concat_bytes::<2>)(parts);
+        assert_eq!(&short, b"ab");
+    }
 }
