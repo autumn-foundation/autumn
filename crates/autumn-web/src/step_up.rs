@@ -180,18 +180,29 @@ pub fn validate_return_to(url: &str) -> Result<(), &'static str> {
 /// # Errors
 ///
 /// Returns `Err(String)` when the string is not a valid duration.
+///
+/// Clone class `step_up::max_age_grammar` (linked, not merged): this
+/// function and `parse_max_age_str_at_compile_time` in
+/// `crates/autumn-macros/src/step_up.rs` parse the same `max_age` grammar,
+/// once at runtime and once at macro-expansion time. `autumn-macros` cannot
+/// depend on `autumn-web`, so they stay two copies. Both test modules run the
+/// same `parse_max_age_grammar_table`: change both copies and both tables
+/// together. The multiplications are checked, as in every other duration
+/// parser in the workspace since #236.
 pub fn parse_max_age_str(s: &str) -> Result<u64, String> {
     if let Some(mins) = s.strip_suffix('m') {
         return mins
             .parse::<u64>()
-            .map(|m| m * 60)
-            .map_err(|_| format!("invalid max_age: '{s}' (expected e.g. \"5m\")"));
+            .map_err(|_| format!("invalid max_age: '{s}' (expected e.g. \"5m\")"))?
+            .checked_mul(60)
+            .ok_or_else(|| format!("invalid max_age: '{s}' (overflow)"));
     }
     if let Some(hours) = s.strip_suffix('h') {
         return hours
             .parse::<u64>()
-            .map(|h| h * 3600)
-            .map_err(|_| format!("invalid max_age: '{s}' (expected e.g. \"1h\")"));
+            .map_err(|_| format!("invalid max_age: '{s}' (expected e.g. \"1h\")"))?
+            .checked_mul(3600)
+            .ok_or_else(|| format!("invalid max_age: '{s}' (overflow)"));
     }
     if let Some(secs) = s.strip_suffix('s') {
         return secs
@@ -590,7 +601,7 @@ mod tests {
         assert!(parse_max_age_str("").is_err());
     }
 
-    /// Characterization for the Echo clone class `step_up::max_age_grammar`:
+    /// Characterization for clone class `step_up::max_age_grammar`:
     /// the same table runs against `autumn-macros`' compile-time copy
     /// (`parse_max_age_str_at_compile_time`). Change a row here, change it
     /// there.
@@ -634,6 +645,22 @@ mod tests {
             assert_eq!(
                 parse_max_age_str(input),
                 Err(message.to_owned()),
+                "input {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_max_age_rejects_overflow() {
+        for input in [
+            "307445734561825861m",
+            "18446744073709551615m",
+            "5124095576030432h",
+            "18446744073709551615h",
+        ] {
+            assert_eq!(
+                parse_max_age_str(input),
+                Err(format!("invalid max_age: '{input}' (overflow)")),
                 "input {input:?}"
             );
         }
