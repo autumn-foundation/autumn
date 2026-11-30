@@ -177,6 +177,13 @@ mod tests {
     };
     use super::*;
 
+    /// The tokens ship with LF line ends on every OS (`.gitattributes`). A
+    /// CRLF checkout changes the bytes and the content hash of every page.
+    #[test]
+    fn tokens_css_has_lf_line_ends() {
+        assert!(!TOKENS_CSS.contains('\r'), "tokens.css has a CR byte");
+    }
+
     /// Every color token. Each must have a light and a dark value.
     const COLOR_TOKENS: &[&str] = &[
         "--bg",
