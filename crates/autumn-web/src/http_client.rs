@@ -174,6 +174,12 @@ pub enum ClientError {
     #[error("simulated network: {0}")]
     SimNetwork(String),
 
+    /// A call to an `iroh://` URL failed: the peer could not be reached, the
+    /// exchange broke, the client has no iroh endpoint (see
+    /// [`Client::from_state`]), or the build has no `iroh` feature.
+    #[error("iroh: {0}")]
+    Iroh(String),
+
     /// The request deadline passed before an attempt could start (issue
     /// #3058). See [`crate::deadline`].
     #[error("request deadline exceeded before the outbound request could start")]
@@ -1223,6 +1229,23 @@ pub struct Client {
     entropy: Arc<dyn crate::entropy::Entropy>,
     /// Client-side adaptive throttle (issue #3068). `None` when off.
     throttle: Option<Arc<crate::admission::AdaptiveThrottle>>,
+    /// The iroh endpoint that `iroh://` URLs go through.
+    iroh: IrohLink,
+}
+
+/// The iroh endpoint a client sends `iroh://` requests through, and whether
+/// it may call any peer. Empty without the `iroh` feature.
+#[derive(Clone, Default)]
+struct IrohLink {
+    #[cfg(feature = "iroh")]
+    node: Option<crate::iroh::IrohNode>,
+    /// Set by [`Client::allow_any_iroh_peer`].
+    #[cfg(feature = "iroh")]
+    any_peer: bool,
+    /// On a request: its `iroh://` URL names a peer in the client's base
+    /// URLs.
+    #[cfg(feature = "iroh")]
+    named: bool,
 }
 
 /// The app-wide client-side throttle, so that every `Client::from_state`
@@ -1335,6 +1358,7 @@ impl Client {
             mock: None,
             resilience_config: None,
             sim_net: None,
+            iroh: IrohLink::default(),
             retry: RetrySettings::standalone(),
             entropy: os_entropy(),
             throttle: None,
@@ -1381,6 +1405,7 @@ impl Client {
             mock: None,
             resilience_config: None,
             sim_net: None,
+            iroh: IrohLink::default(),
             // `from_config` and `from_state` set the budgets.
             retry: RetrySettings {
                 budgets: None,
@@ -1404,6 +1429,7 @@ impl Client {
             mock: None,
             resilience_config: None,
             sim_net: None,
+            iroh: IrohLink::default(),
             // `from_state` sets the budgets.
             retry: RetrySettings {
                 budgets: None,
@@ -1495,6 +1521,12 @@ impl Client {
         }
         client.sim_net = state.extension::<crate::sim::SimNet>();
         client.throttle = throttle;
+        #[cfg(feature = "iroh")]
+        {
+            client.iroh.node = state
+                .extension::<crate::iroh::IrohNode>()
+                .map(|node| (*node).clone());
+        }
         // Retry jitter and the automatic key are not made again on capsule
         // replay, so they must not go on the capsule's random tape.
         let entropy = state.entropy_arc();
@@ -1528,6 +1560,7 @@ impl Client {
             retry: self.retry.clone(),
             entropy: self.entropy.clone(),
             throttle: self.throttle.clone(),
+            iroh: self.iroh.clone(),
         }
     }
 
@@ -1546,12 +1579,62 @@ impl Client {
             retry: self.retry.clone(),
             entropy: self.entropy.clone(),
             throttle: self.throttle.clone(),
+            iroh: self.iroh.clone(),
         }
+    }
+
+    /// Send `iroh://` requests through `node`.
+    ///
+    /// [`Client::from_state`] already uses the app's `[iroh]` endpoint. Use
+    /// this for a client built without app state.
+    #[cfg(feature = "iroh")]
+    #[must_use]
+    pub fn with_iroh(&self, node: crate::iroh::IrohNode) -> Self {
+        let mut client = self.clone();
+        client.iroh.node = Some(node);
+        client
+    }
+
+    /// Let this client call any iroh peer.
+    ///
+    /// By default an `iroh://` request goes only to a peer the app named: an
+    /// endpoint id in `[iroh] allowed_peers`, in `[http.client.base_urls]`,
+    /// or in this client's base URL. A request carries this node's identity,
+    /// so a URL that came from a user could otherwise reach any service that
+    /// trusts this node. Call this only when the URL does not come from a
+    /// user.
+    #[cfg(feature = "iroh")]
+    #[must_use]
+    pub fn allow_any_iroh_peer(&self) -> Self {
+        let mut client = self.clone();
+        client.iroh.any_peer = true;
+        client
+    }
+
+    /// Whether the `iroh://` URL `url` names a peer in this client's base
+    /// URLs: `[http.client.base_urls]` or its own base URL.
+    #[cfg(feature = "iroh")]
+    fn names_iroh_peer(&self, url: &str) -> bool {
+        let id = |text: &str| {
+            reqwest::Url::parse(text)
+                .ok()
+                .and_then(|url| crate::iroh::IrohTarget::from_url(&url).ok())
+                .map(|target| target.id)
+        };
+        let Some(wanted) = id(url) else {
+            return false;
+        };
+        let names = |base: &str| is_iroh_url(base) && id(base) == Some(wanted);
+        self.base_url.as_deref().is_some_and(names)
+            || self.base_urls.values().any(|base| names(base))
     }
 
     fn build_request(&self, method: Method, url: impl AsRef<str>) -> RequestBuilder {
         let url_str = url.as_ref();
-        let full_url = if url_str.starts_with("http://") || url_str.starts_with("https://") {
+        let full_url = if url_str.starts_with("http://")
+            || url_str.starts_with("https://")
+            || is_iroh_url(url_str)
+        {
             url_str.to_owned()
         } else if let Some(base) = &self.base_url {
             format!(
@@ -1563,6 +1646,13 @@ impl Client {
             url_str.to_owned()
         };
 
+        #[cfg(feature = "iroh")]
+        let iroh = IrohLink {
+            named: is_iroh_url(&full_url) && self.names_iroh_peer(&full_url),
+            ..self.iroh.clone()
+        };
+        #[cfg(not(feature = "iroh"))]
+        let iroh = self.iroh.clone();
         RequestBuilder {
             client: self.inner.clone(),
             method,
@@ -1584,6 +1674,7 @@ impl Client {
             retry: self.retry.clone(),
             entropy: self.entropy.clone(),
             throttle: self.throttle.clone(),
+            iroh,
             criticality: None,
             web_bot_auth: None,
         }
@@ -1838,6 +1929,12 @@ pub struct RequestBuilder {
     criticality: Option<crate::admission::Criticality>,
     /// Web Bot Auth signer: each attempt sends a fresh signature.
     web_bot_auth: Option<Arc<crate::aeo::web_bot_auth::WebBotAuthSigner>>,
+    /// The iroh endpoint that an `iroh://` URL goes through.
+    #[cfg_attr(
+        not(feature = "iroh"),
+        expect(dead_code, reason = "only the iroh send path reads it")
+    )]
+    iroh: IrohLink,
 }
 
 impl RequestBuilder {
@@ -2269,6 +2366,10 @@ impl RequestBuilder {
             return self.send_inner(false).await;
         }
 
+        if is_iroh_url(&self.url) {
+            return self.send_iroh_guarded().await;
+        }
+
         // The custom path (no_redirect / follow_redirects / pin_to / get_ssrf_safe) handles
         // redirects by hand. It bypasses the per-host breaker registry, since its calls often go
         // to one-off URLs, unless the caller opted in with `breaker_scoped()`.
@@ -2287,26 +2388,127 @@ impl RequestBuilder {
 
         let is_half_open = breaker.state() == crate::circuit_breaker::CircuitState::HalfOpen;
         let res = self.send_inner(is_half_open).await;
-        match &res {
-            Ok(resp) => {
-                let success = resp.status().as_u16() < 500;
-                if success {
-                    guard.success();
-                } else {
-                    guard.failure();
-                }
-            }
-            // A caller deadline (#3058) or a local throttle reject (#3068) says nothing about the
-            // host. Dropping the guard counts the call only past the slow-call threshold and frees
-            // a half-open slot.
-            Err(ClientError::DeadlineExceeded | ClientError::ThrottledLocally { .. }) => {
-                drop(guard);
-            }
-            Err(_) => {
-                guard.failure();
-            }
-        }
+        settle_breaker(guard, &res);
         res
+    }
+
+    /// Send to an `iroh://` URL, with circuit-breaker accounting keyed on
+    /// the peer's endpoint id.
+    async fn send_iroh_guarded(self) -> Result<Response, ClientError> {
+        if self.ssrf_safe
+            || self.pin_addr.is_some()
+            || matches!(self.redirect_mode, RedirectMode::Follow { .. })
+        {
+            return Err(ClientError::Iroh(
+                "pin_to, get_ssrf_safe and follow_redirects do not apply to an iroh:// URL: \
+                 it names the peer's key, not an address to resolve, and a redirect comes \
+                 back unfollowed"
+                    .to_owned(),
+            ));
+        }
+        #[cfg(feature = "iroh")]
+        {
+            let url = reqwest::Url::parse(&self.url)
+                .map_err(|error| ClientError::InvalidUrl(format!("{}: {error}", self.url)))?;
+            let target =
+                crate::iroh::IrohTarget::from_url(&url).map_err(ClientError::InvalidUrl)?;
+            let Some(node) = self.iroh.node.clone() else {
+                return Err(ClientError::Iroh(
+                    "this client has no iroh endpoint: build it with Client::from_state in an \
+                     app with [iroh] enabled = true, or call with_iroh"
+                        .to_owned(),
+                ));
+            };
+            if !self.iroh.any_peer && !self.iroh.named && !node.allowed_peers().contains(&target.id)
+            {
+                return Err(ClientError::Iroh(format!(
+                    "{} is not a peer this app named: put it in [iroh] allowed_peers or \
+                     [http.client.base_urls], or call Client::allow_any_iroh_peer",
+                    target.id
+                )));
+            }
+            let peer = target.id.to_string();
+            let breaker =
+                breaker_for_url(self.resilience_config.as_ref(), &format!("iroh://{peer}"));
+            let Ok(guard) = breaker.admit() else {
+                return Err(ClientError::CircuitBreakerOpen);
+            };
+            let is_half_open = breaker.state() == crate::circuit_breaker::CircuitState::HalfOpen;
+            let res = self
+                .send_attempts(
+                    &url,
+                    &peer,
+                    is_half_open,
+                    Transport::Iroh {
+                        node: &node,
+                        target: &target,
+                    },
+                )
+                .await;
+            settle_breaker(guard, &res);
+            res
+        }
+        #[cfg(not(feature = "iroh"))]
+        {
+            Err(ClientError::Iroh(
+                "an iroh:// URL needs autumn-web's `iroh` feature".to_owned(),
+            ))
+        }
+    }
+
+    /// One attempt to an iroh peer: the request as h3 on its connection.
+    #[cfg(feature = "iroh")]
+    async fn iroh_attempt(
+        &self,
+        node: &crate::iroh::IrohNode,
+        target: &crate::iroh::IrohTarget,
+        url: &reqwest::Url,
+        deadline_header: Option<HeaderValue>,
+    ) -> Result<Response, AttemptError> {
+        use crate::iroh::SendError;
+
+        // h3 sends the authority from the URI: the endpoint id names the peer.
+        // An `iroh://` URL with no path has an empty one; h3 needs `/`.
+        let path = match url.path() {
+            "" => "/",
+            path => path,
+        };
+        let query = url
+            .query()
+            .map_or_else(String::new, |query| format!("?{query}"));
+        let uri = format!("https://{}{path}{query}", target.id);
+        let mut request = outbound_request(self, url, uri, None, deadline_header)
+            .map_err(|error| AttemptError::Fatal(ClientError::Iroh(error)))?;
+        // A `Host` that is not the authority makes h3 close the connection,
+        // which other requests share.
+        request.headers_mut().remove(reqwest::header::HOST);
+        let start = crate::time::ambient_instant();
+        let response = crate::iroh::send_request(node, target, request, self.discard_response_body)
+            .await
+            .map_err(|error| match error {
+                SendError::NotSent(message) => AttemptError::Transient(message),
+                // The peer may have run the request: only an idempotent one is sent again.
+                SendError::Sent(message) if is_idempotent_method(&self.method) => {
+                    AttemptError::Transient(message)
+                }
+                SendError::Sent(message) | SendError::WrongPeer(message) => {
+                    AttemptError::Fatal(ClientError::Iroh(message))
+                }
+            })?;
+        let (parts, body) = response.into_parts();
+        log_request(
+            self.method.as_str(),
+            url,
+            parts.status.as_u16(),
+            crate::time::ambient_instant().saturating_duration_since(start),
+            &self.extra_headers,
+        );
+        Ok(Response {
+            status: parts.status,
+            headers: parts.headers,
+            body,
+            url: Some(url.clone()),
+        })
     }
 
     /// The custom send path (`send_custom`), with breaker accounting exactly
@@ -2668,26 +2870,45 @@ impl RequestBuilder {
         })
     }
 
-    /// Send through the simulated network (issue #2967), with the attempts,
-    /// jittered backoff, `Retry-After` on 429 and 503, and per-attempt
-    /// timeout of the real retry loop.
+    /// Send through the simulated network (issue #2967).
     async fn send_sim(self, net: &crate::sim::SimNet) -> Result<Response, ClientError> {
-        use tracing::Instrument as _;
-
         let url = self.sim_url()?;
         let host = url
             .host_str()
             .ok_or_else(|| ClientError::InvalidUrl(format!("{}: no host", self.url)))?
             .to_owned();
-        let max_attempts = self.max_attempts(false);
-        let gate = self.retry_gate(url_host(url.as_str()).as_deref());
+        self.send_attempts(&url, &host, false, Transport::Sim { net, host: &host })
+            .await
+    }
+
+    /// The attempt loop of the sim and iroh paths, with the attempts,
+    /// jittered backoff, `Retry-After` on 429 and 503, and per-attempt
+    /// timeout of the real retry loop. Each attempt goes over `transport`.
+    async fn send_attempts(
+        self,
+        url: &reqwest::Url,
+        host: &str,
+        suppress_retries: bool,
+        transport: Transport<'_>,
+    ) -> Result<Response, ClientError> {
+        use tracing::Instrument as _;
+
+        let max_attempts = self.max_attempts(suppress_retries);
+        // The sim keys retry budgets on the URL's host, as the real paths do. An
+        // iroh peer's budget is keyed on its endpoint id, as its breaker is.
+        let gate_key = match &transport {
+            Transport::Sim { .. } => url_host(url.as_str()),
+            #[cfg(feature = "iroh")]
+            Transport::Iroh { .. } => Some(host.to_owned()),
+        };
+        let gate = self.retry_gate(gate_key.as_deref());
         let mut last_retry = None;
         let mut delay = Duration::ZERO;
         for attempt in 0..max_attempts {
             if attempt > 0 {
                 tokio::time::sleep(delay).await;
             }
-            let ticket = self.begin_attempt(&gate, Some(&host))?;
+            let ticket = self.begin_attempt(&gate, Some(host))?;
             let last = attempt + 1 == max_attempts;
             // One CLIENT span per attempt, as on the real send paths. The host
             // router sees this span in its `traceparent`.
@@ -2695,7 +2916,7 @@ impl RequestBuilder {
             let timeout = gate.attempt_timeout(self.retry_policy.request_timeout);
             let deadline_header = gate.header(timeout, &self.extra_headers);
             let exchange = self
-                .sim_attempt(net, &host, &url, timeout, deadline_header)
+                .attempt_over(&transport, url, timeout, deadline_header)
                 .instrument(span.clone());
             // Under a deadline, check it before each poll of the attempt, as
             // the real paths' request timeout does: `tokio::time::timeout`
@@ -2706,7 +2927,7 @@ impl RequestBuilder {
                     Some(deadline) => crate::deadline::Bounded::until(deadline, exchange)
                         .await
                         .unwrap_or_else(|crate::deadline::DeadlineExceeded| {
-                            Err(SimAttemptError::Transient(format!(
+                            Err(AttemptError::Transient(format!(
                                 "request to {host} reached the request deadline"
                             )))
                         }),
@@ -2718,7 +2939,7 @@ impl RequestBuilder {
                     tokio::time::timeout(limit, exchange)
                         .await
                         .unwrap_or_else(|_elapsed| {
-                            Err(SimAttemptError::Transient(format!(
+                            Err(AttemptError::Transient(format!(
                                 "request to {host} timed out after {limit:?}"
                             )))
                         })
@@ -2727,14 +2948,14 @@ impl RequestBuilder {
             };
             match &outcome {
                 Ok(response) => record_attempt_status(&span, response.status.as_u16()),
-                Err(SimAttemptError::Transient(_)) => record_attempt_error(&span, "network"),
-                Err(SimAttemptError::Fatal(_)) => record_attempt_error(&span, "request"),
+                Err(AttemptError::Transient(_)) => record_attempt_error(&span, "network"),
+                Err(AttemptError::Fatal(_)) => record_attempt_error(&span, "request"),
             }
             drop(span);
             // A transient failure at the caller's deadline says nothing about
             // the host: its ticket is dropped, which counts as an accept.
             let deadline_stop =
-                matches!(outcome, Err(SimAttemptError::Transient(_))) && gate.expired();
+                matches!(outcome, Err(AttemptError::Transient(_))) && gate.expired();
             if let Some(ticket) = ticket
                 && !deadline_stop
             {
@@ -2744,22 +2965,22 @@ impl RequestBuilder {
                 Ok(response) => response,
                 // A drop or a timeout is transient, like a real connect or
                 // timeout error, so it is retried.
-                Err(SimAttemptError::Transient(_)) if gate.expired() => {
+                Err(AttemptError::Transient(_)) if gate.expired() => {
                     return Err(ClientError::DeadlineExceeded);
                 }
-                Err(SimAttemptError::Transient(message)) if !last => {
+                Err(AttemptError::Transient(message)) if !last => {
                     let wait = self.retry_policy.retry_delay(&*self.entropy, attempt, None);
                     if !gate.allow(RetryKind::Transient, wait) {
-                        return Err(ClientError::SimNetwork(message));
+                        return Err(transport.network_error(message));
                     }
                     delay = wait;
                     last_retry = Some(RetryKind::Transient);
                     continue;
                 }
-                Err(SimAttemptError::Transient(message)) => {
-                    return Err(ClientError::SimNetwork(message));
+                Err(AttemptError::Transient(message)) => {
+                    return Err(transport.network_error(message));
                 }
-                Err(SimAttemptError::Fatal(error)) => return Err(error),
+                Err(AttemptError::Fatal(error)) => return Err(error),
             };
             let status = response.status.as_u16();
             if is_retryable_response(status) && !last {
@@ -2778,7 +2999,28 @@ impl RequestBuilder {
             gate.finish(last_retry, status);
             return Ok(response);
         }
-        unreachable!("the sim retry loop returns on its last attempt")
+        unreachable!("the attempt loop returns on its last attempt")
+    }
+
+    /// One attempt over `transport`.
+    async fn attempt_over(
+        &self,
+        transport: &Transport<'_>,
+        url: &reqwest::Url,
+        timeout: Option<Duration>,
+        deadline_header: Option<HeaderValue>,
+    ) -> Result<Response, AttemptError> {
+        match transport {
+            Transport::Sim { net, host } => {
+                self.sim_attempt(net, host, url, timeout, deadline_header)
+                    .await
+            }
+            #[cfg(feature = "iroh")]
+            // Boxed: the h3 exchange is large, and every send would carry it.
+            Transport::Iroh { node, target } => {
+                Box::pin(self.iroh_attempt(node, target, url, deadline_header)).await
+            }
+        }
     }
 
     /// The absolute URL a sim call goes to. A relative URL on a named client
@@ -2805,16 +3047,16 @@ impl RequestBuilder {
         url: &reqwest::Url,
         timeout: Option<Duration>,
         deadline_header: Option<HeaderValue>,
-    ) -> Result<Response, SimAttemptError> {
+    ) -> Result<Response, AttemptError> {
         net.transmit(host, timeout)
             .await
-            .map_err(|fault| SimAttemptError::Transient(format!("request to {host} {fault}")))?;
+            .map_err(|fault| AttemptError::Transient(format!("request to {host} {fault}")))?;
         match (net.service(host), self.mock.as_ref()) {
             (Some(router), _) => serve_sim_host(router, self, url.clone(), deadline_header)
                 .await
-                .map_err(SimAttemptError::Fatal),
-            (None, Some(mock)) => self.mock_response(mock).map_err(SimAttemptError::Fatal),
-            (None, None) => Err(SimAttemptError::Fatal(ClientError::SimNetwork(format!(
+                .map_err(AttemptError::Fatal),
+            (None, Some(mock)) => self.mock_response(mock).map_err(AttemptError::Fatal),
+            (None, None) => Err(AttemptError::Fatal(ClientError::SimNetwork(format!(
                 "no sim host named {host}"
             )))),
         }
@@ -3233,6 +3475,27 @@ fn ssrf_safe_deadline_error(current: &str) -> ClientError {
     ClientError::InvalidUrl(format!(
         "SSRF-safe resolve/redirect operation exceeded its deadline resolving {current}"
     ))
+}
+
+/// Count a breaker-guarded call: a response under 500 is a success, any
+/// other outcome a failure. A caller deadline (#3058) or a local throttle
+/// reject (#3068) says nothing about the host: dropping the guard counts the
+/// call only past the slow-call threshold and frees a half-open slot.
+fn settle_breaker(
+    guard: crate::circuit_breaker::CircuitBreakerGuard,
+    res: &Result<Response, ClientError>,
+) {
+    match res {
+        Ok(resp) if resp.status().as_u16() < 500 => guard.success(),
+        Err(ClientError::DeadlineExceeded | ClientError::ThrottledLocally { .. }) => drop(guard),
+        _ => guard.failure(),
+    }
+}
+
+/// Whether `url` is an `iroh://` URL.
+fn is_iroh_url(url: &str) -> bool {
+    url.get(..7)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("iroh://"))
 }
 
 /// Resolve (or create) the circuit breaker for `url`'s host, honouring a
@@ -3665,33 +3928,58 @@ fn with_caller_headers(
 
 // ── Custom send-path helpers (redirect / pin / SSRF-safe) ─────────────────────
 
-/// Why one simulated attempt failed.
-enum SimAttemptError {
+/// Where the attempts of [`RequestBuilder::send_attempts`] go.
+enum Transport<'a> {
+    /// The simulated network, to the host named `host`.
+    Sim {
+        net: &'a crate::sim::SimNet,
+        host: &'a str,
+    },
+    /// An iroh peer, through the node's endpoint.
+    #[cfg(feature = "iroh")]
+    Iroh {
+        node: &'a crate::iroh::IrohNode,
+        target: &'a crate::iroh::IrohTarget,
+    },
+}
+
+impl Transport<'_> {
+    /// The error for a transient failure that the retries did not clear.
+    const fn network_error(&self, message: String) -> ClientError {
+        match self {
+            Self::Sim { .. } => ClientError::SimNetwork(message),
+            #[cfg(feature = "iroh")]
+            Self::Iroh { .. } => ClientError::Iroh(message),
+        }
+    }
+}
+
+/// Why one attempt of the sim or iroh path failed.
+enum AttemptError {
     /// A drop, a partition or a timeout: retried while attempts remain.
     Transient(String),
     /// Not retried.
     Fatal(ClientError),
 }
 
-/// Serve one request from a simulated host's router (issue #2967).
-async fn serve_sim_host(
-    router: axum::Router,
+/// The request one attempt of the sim or iroh path sends: the caller's
+/// method, headers and body, the trace context, the deadline header, a
+/// `Content-Length` and a fresh Web Bot Auth signature. `uri` is the request
+/// target. `host`, when given, goes in `Host` unless the caller set one.
+fn outbound_request(
     request: &RequestBuilder,
-    url: reqwest::Url,
+    url: &reqwest::Url,
+    uri: String,
+    host: Option<&str>,
     deadline_header: Option<HeaderValue>,
-) -> Result<Response, ClientError> {
-    let target = url.query().map_or_else(
-        || url.path().to_owned(),
-        |query| format!("{}?{query}", url.path()),
-    );
+) -> Result<axum::http::Request<Bytes>, String> {
     let mut builder = axum::http::Request::builder()
         .method(request.method.clone())
-        .uri(target);
-    if !request.extra_headers.contains_key(reqwest::header::HOST) {
-        // Host and port as the URL writes them, so an IPv6 host keeps its
-        // brackets (`[::1]:8080`).
-        let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
-        builder = builder.header(reqwest::header::HOST, authority);
+        .uri(uri);
+    if let Some(host) = host
+        && !request.extra_headers.contains_key(reqwest::header::HOST)
+    {
+        builder = builder.header(reqwest::header::HOST, host);
     }
     // Trace context first, as on the real send path. A caller header wins.
     for (name, value) in trace_headers_to_send(trace_context_headers(), &request.extra_headers) {
@@ -3738,9 +4026,26 @@ async fn serve_sim_host(
             .header("signature", h.signature);
     }
     let body = request.body.clone().unwrap_or_default();
-    let http_request = builder
-        .body(axum::body::Body::from(body))
-        .map_err(|error| ClientError::SimNetwork(error.to_string()))?;
+    builder.body(body).map_err(|error| error.to_string())
+}
+
+/// Serve one request from a simulated host's router (issue #2967).
+async fn serve_sim_host(
+    router: axum::Router,
+    request: &RequestBuilder,
+    url: reqwest::Url,
+    deadline_header: Option<HeaderValue>,
+) -> Result<Response, ClientError> {
+    let target = url.query().map_or_else(
+        || url.path().to_owned(),
+        |query| format!("{}?{query}", url.path()),
+    );
+    // Host and port as the URL writes them, so an IPv6 host keeps its
+    // brackets (`[::1]:8080`).
+    let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
+    let http_request = outbound_request(request, &url, target, Some(authority), deadline_header)
+        .map_err(ClientError::SimNetwork)?
+        .map(axum::body::Body::from);
     // The host is another process: it must not see the caller's task-local
     // deadline. Only the deadline header goes to it.
     let response = crate::deadline::unscoped(tower::ServiceExt::oneshot(router, http_request))
@@ -4634,6 +4939,37 @@ impl opentelemetry::propagation::Injector for TraceHeaderInjector<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "iroh"))]
+    #[tokio::test]
+    async fn an_iroh_url_needs_the_iroh_feature() {
+        let url = "iroh://af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d/x";
+        let error = Client::new()
+            .get(url)
+            .send()
+            .await
+            .expect_err("no iroh feature");
+        assert!(
+            matches!(&error, ClientError::Iroh(message) if message.contains("`iroh` feature")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_relative_path_joins_an_iroh_base_url_and_an_iroh_url_stays_whole() {
+        let id = "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d";
+        let client = Client::new().with_base_url(format!("iroh://{id}@127.0.0.1:7947/"));
+        assert_eq!(
+            client.get("/orders").url,
+            format!("iroh://{id}@127.0.0.1:7947/orders")
+        );
+        assert_eq!(
+            client.get(format!("IROH://{id}/x")).url,
+            format!("IROH://{id}/x"),
+            "the scheme is case-insensitive"
+        );
+        assert!(is_iroh_url("iroh://x") && !is_iroh_url("iroh:") && !is_iroh_url("https://x"));
+    }
+
     use super::*;
 
     /// Issue #3068: a capsule replays a local throttle reject as the same

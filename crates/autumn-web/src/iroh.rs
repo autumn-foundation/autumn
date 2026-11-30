@@ -44,9 +44,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{IrohAddressLookup, IrohConfig, IrohRelayMode, parse_iroh_peer};
 
+#[cfg(feature = "http-client")]
+mod client;
 mod quic;
 mod serve;
 
+#[cfg(feature = "http-client")]
+pub(crate) use client::{IrohTarget, SendError, send as send_request};
 pub(crate) use serve::spawn_app;
 pub use serve::{APP_ALPN, IrohPeer, OptionalIrohPeer, peer_socket_addr};
 
@@ -294,6 +298,9 @@ struct Inner {
     endpoint: Endpoint,
     handlers: Mutex<BTreeMap<Vec<u8>, Handler>>,
     allowed_peers: BTreeSet<EndpointId>,
+    /// Open h3 connections to the peers this node calls.
+    #[cfg(feature = "http-client")]
+    clients: client::Pool,
 }
 
 /// The process's iroh endpoint and its ALPN registry.
@@ -367,6 +374,8 @@ impl IrohNode {
                 endpoint,
                 handlers: Mutex::new(BTreeMap::new()),
                 allowed_peers,
+                #[cfg(feature = "http-client")]
+                clients: client::Pool::default(),
             }),
         })
     }
