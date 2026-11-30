@@ -264,8 +264,8 @@ fn psl_is_optional_and_owned_by_custom_domains() {
 }
 
 /// `jsonwebtoken` and `p256` compile only when their feature is on. Between
-/// them they bring in `rsa` 0.9 (RUSTSEC-2023-0071) and `crypto-bigint` 0.5
-/// (RUSTSEC-2026-0387), which an app that uses neither should not compile.
+/// them they bring in `rsa` and the elliptic-curve stack, which an app that
+/// uses neither should not compile.
 #[test]
 fn jwt_and_push_crates_are_optional_and_owned_by_their_feature() {
     let m = manifest();
