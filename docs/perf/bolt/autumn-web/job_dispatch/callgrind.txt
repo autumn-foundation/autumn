@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/job_dispatch
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+           3,543   10.3%  __memcpy_avx_unaligned_erms
+           2,546    7.4%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+           2,337    6.8%  _int_free
+           2,150    6.3%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
+           1,947    5.7%  malloc
+           1,217    3.5%  free
+           1,026    3.0%  _int_malloc
+             956    2.8%  core::ptr::drop_glue
+             841    2.5%  job_dispatch::run_one::{closure#0}
+             788    2.3%  <alloc::collections::btree::map::IntoIter>::dying_next
+             726    2.1%  <alloc::string::String as core::clone::Clone>::clone
+             657    1.9%  <tokio::sync::notify::NotifiedProject>::poll_notified
+             634    1.8%  __memcmp_avx2_movbe
+             600    1.7%  <alloc::collections::btree::map::BTreeMap as core::clone::Clone>::clone::clone_subtree
+             440    1.3%  autumn_web::job::run_job_handler_inner::{closure#0}
+             421    1.2%  <core::future::poll_fn::PollFn as core::future::future::Future>::poll
+             413    1.2%  autumn_web::job::first_payload_string
+             396    1.2%  __rustc::__rdl_alloc
+             377    1.1%  autumn_web::job::execute_local_job::{closure#0}
+             374    1.1%  <tokio::task::task_local::TaskLocalFuture as core::future::future::Future>::poll
+             305    0.9%  <autumn_web::state::AppState>::extension
+             296    0.9%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+             291    0.8%  <autumn_web::job::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+             270    0.8%  <autumn_web::job::LocalQueueBuffer>::try_pop
+             246    0.7%  <autumn_web::actuator::JobRegistry>::record_enqueue_at
+             245    0.7%  autumn_web::job::start_local_runtime_inner::{closure#4}
+             236    0.7%  <tracing::instrument::Instrumented as core::future::future::Future>::poll
+             230    0.7%  <jiff::timestamp::Timestamp>::now
+             217    0.6%  <autumn_web::job::JobAdminMemoryBackend>::record_enqueue_due
+             204    0.6%  <str>::trim_matches
+
+          34,322  100.0%  TOTAL

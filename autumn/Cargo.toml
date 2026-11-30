@@ -742,6 +742,13 @@ harness = false
 name = "inspector"
 harness = false
 
+# Background-job workload for profilers: enqueues jobs through the
+# macro-generated `enqueue` helper and runs them on the production local job
+# runtime, so the per-job enqueue -> dispatch -> settle cost is attributable.
+[[bench]]
+name = "job_dispatch"
+harness = false
+
 # Ingress-pipeline workload for profilers (issue #2193): drives real requests
 # through the production router so `valgrind --tool=callgrind|dhat` can attribute
 # the per-request framework overhead. Asserts nothing — see the file header for

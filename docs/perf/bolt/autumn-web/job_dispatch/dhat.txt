@@ -1,0 +1,20 @@
+# Bolt profile: autumn-web/job_dispatch
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 5,961
+blocks allocated: 44
+peak live bytes (whole run): 1,003,915
+
+         bytes      blocks  site
+
+         1,478          13  job_dispatch::run_one::{closure#0}
+         1,385           4  <autumn_web::job::JobAdminMemoryBackend>::record_enqueue_due
+           895           7  autumn_web::job::run_job_handler_inner::{closure#0}
+           718           7  <autumn_web::job::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+           675           5  autumn_web::job::execute_local_job::{closure#0}
+           663           4  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
+            96           1  autumn_web::job::run_job_handler_inner::{closure#0}::{closure#3}
+            36           1  <uuid::Uuid as core::fmt::Display>::fmt
+             8           1  autumn_web::job::first_payload_string
+             7           1  autumn_web::job::normalize_queue_name
