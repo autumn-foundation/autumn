@@ -316,7 +316,14 @@ request and response shapes and the sensitive-mode requirement. And just as
 in-process, with the `test` profile. `TestClient` is `MockMvc`, and `TestDb`
 is `@Testcontainers` with a Postgres container. A `TestApp` has no database
 until you hand it one with `.with_db(...)`, so a route that extracts a
-repository needs it:
+repository needs it. `TestDb` comes from the `test-support` feature, as a
+dev-dependency (with the `sqlite` feature, it is a SQLite file instead of a
+container):
+
+```toml
+[dev-dependencies]
+autumn-web = { version = "0.11", features = ["test-support"] }
+```
 
 ```rust
 use autumn_web::prelude::*;
