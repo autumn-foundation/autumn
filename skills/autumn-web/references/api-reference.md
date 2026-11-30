@@ -1527,7 +1527,7 @@ double-submits and replays.
 
 | Method | Notes |
 |---|---|
-| `routes(Vec<Route>)` | Main route registration |
+| `routes(Vec<Route>)` | Main route registration. Optional: an app with no routes starts and serves `/health` and actuator. A worker, or a plugin that mounts its services with `merge`/`nest` (gRPC), needs no placeholder route (trunk-dev) |
 | `static_routes(Vec<StaticRouteMeta>)` | Static pre-render metadata |
 | `tasks(Vec<TaskInfo>)` | Scheduled tasks |
 | `jobs(Vec<JobInfo>)` | Background jobs |

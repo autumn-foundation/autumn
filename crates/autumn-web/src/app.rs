@@ -4213,7 +4213,8 @@ impl AppBuilder {
     ///
     /// 1. Loads configuration from `autumn.toml` (or defaults).
     /// 2. Initializes the tracing subscriber.
-    /// 3. Validates that at least one route is registered.
+    /// 3. Validates the registered routes (an app with none is allowed: it
+    ///    serves the framework endpoints only).
     /// 4. Creates the database connection pool (if configured).
     /// 5. Builds the Axum router from collected routes.
     /// 6. Mounts built-in routes (health check, htmx JS, static files).
@@ -4221,11 +4222,19 @@ impl AppBuilder {
     /// 8. Serves requests with graceful shutdown on Ctrl+C (or `SIGTERM`
     ///    on Unix).
     ///
+    /// # Zero routes
+    ///
+    /// An app need not call [`.routes()`](Self::routes). A worker or scheduler
+    /// process, or an app whose services a plugin mounts with
+    /// [`.merge()`](Self::merge) or [`.nest()`](Self::nest) (a gRPC plugin,
+    /// for example), starts and serves the framework endpoints (`/health`,
+    /// actuator) plus whatever those routers carry.
+    ///
     /// # Panics
     ///
-    /// Panics if no routes have been registered via [`.routes()`](Self::routes).
-    /// This is intentional -- an application with no routes is always a
-    /// developer error.
+    /// Panics if the configuration or the registered routes fail a startup
+    /// check (for example a duplicate route, or an unguarded repository API
+    /// in production).
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     // Large frame is expected: the caller boxes this long-lived future.
@@ -4608,11 +4617,7 @@ impl AppBuilder {
 
         // Route validation and the `#[repository(api = ...)]` policy audit. Runs
         // before the startup banner so a refusal is not reported after "starting".
-        if let Err(message) =
-            validate_pre_router_preconditions(&all_routes, &scoped_groups, &config)
-        {
-            panic!("{message}");
-        }
+        validate_pre_router_preconditions(&all_routes, &scoped_groups, &config);
 
         // Keep only the route groups this role mounts (#3544). The graph, router,
         // `OpenAPI` and MCP read the filtered lists. `validate_config_preconditions`
@@ -7732,12 +7737,7 @@ impl AppBuilder {
             ));
         }
 
-        if let Err(message) = validate_pre_router_preconditions(&routes, &scoped_groups, &config) {
-            return Err((
-                1,
-                format!("\u{2717} Cannot export a spec for an app that cannot start: {message}"),
-            ));
-        }
+        validate_pre_router_preconditions(&routes, &scoped_groups, &config);
 
         // The document of a role lists only the route groups it mounts
         // (#3544), as the served `/openapi.json` does.
@@ -15402,26 +15402,24 @@ fn validate_config_preconditions(
 ///
 /// That function's own six rules are already shared with the no-boot dump modes
 /// (issue #802). These are the ones `run()` performed itself, inline and in two
-/// separate places, so the export preflight did not have them: an app with no
-/// routes at all, or with a mutating `#[repository(api = ...)]` carrying no
-/// paired `policy`, could not start yet exported a document `--check` would
-/// approve. Collecting them here means a rule added to the serving path is in
+/// separate places, so the export preflight did not have them: an app with a
+/// mutating `#[repository(api = ...)]` carrying no paired `policy` could not
+/// start yet exported a document `--check` would approve. Collecting them here means a rule added to the serving path is in
 /// the exporter by construction rather than by remembering — which is what the
 /// one-at-a-time additions of the last three rounds kept failing to be.
 ///
-/// `Err` carries the message the caller should report; `validate_repository_api_policies`
-/// exits the process itself when it is fatal, exactly as it does at startup, so
-/// an export refuses on the same condition a boot would.
+/// `validate_repository_api_policies` exits the process itself when it is
+/// fatal, exactly as it does at startup, so an export refuses on the same
+/// condition a boot would.
 fn validate_pre_router_preconditions(
     routes: &[Route],
     scoped_groups: &[ScopedGroup],
     config: &AutumnConfig,
-) -> Result<(), String> {
-    if routes.is_empty() {
-        return Err("No routes registered. Did you forget to call .routes()?".to_owned());
-    }
+) {
+    // No route count is checked. An app may register no `.routes()` handlers on
+    // purpose: a worker, a scheduler, or a plugin that mounts its services with
+    // `.merge()`/`.nest()` (gRPC). It still serves the framework endpoints.
     validate_repository_api_policies(routes, scoped_groups, config);
-    Ok(())
 }
 
 fn validate_repository_api_policies(
@@ -20472,6 +20470,33 @@ mount = ["service"]
         for path in ["/landing", "/desk", "/orphan"] {
             assert!(full["paths"][path].is_object(), "{path}: {full}");
         }
+    }
+
+    /// `autumn openapi export` exports a document for an app with no
+    /// `.routes()` handlers, whose only service is a merged router.
+    #[cfg(feature = "openapi")]
+    #[tokio::test]
+    #[allow(
+        clippy::await_holding_lock,
+        reason = "the guard spans the config load, which resets the global metric limits"
+    )]
+    async fn openapi_export_accepts_zero_routes() {
+        let _limits_lock = crate::metrics::LIMITS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let grpc = axum::Router::<AppState>::new().route(
+            "/grpc.health.v1.Health/Check",
+            axum::routing::post(|| async { "serving" }),
+        );
+        let json = app()
+            .with_config_loader(CensusLoader(Ok(AutumnConfig::default())))
+            .merge(grpc)
+            .openapi(crate::openapi::OpenApiConfig::new("Grpc", "1.0.0"))
+            .openapi_export()
+            .await
+            .expect("an app with no routes exports");
+        let doc: serde_json::Value = serde_json::from_str(&json).expect("json");
+        assert_eq!(doc["info"]["title"], "Grpc", "{doc}");
     }
 
     /// The framework rows of a narrow role equal those of a full role. This
