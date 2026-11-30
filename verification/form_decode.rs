@@ -5,7 +5,7 @@ verus! {
 // One step of the form-decode retry loop (issue #3394).
 //
 // The runtime is `decode_pairs_dropping_blank_optional_fields` and
-// `next_retry` in `autumn/src/form.rs`. It decodes the pairs. When serde
+// `next_retry` in `crates/autumn-web/src/form.rs`. It decodes the pairs. When serde
 // fails at a field, it does one of these things:
 //
 // - The field takes one value and the body sent it more than once: it stops

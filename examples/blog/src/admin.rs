@@ -411,15 +411,15 @@ impl AdminModel for PostAdmin {
 
 /// Ledger findings harness for `PostAdmin::import_csv_row` (this file), the
 /// one shipped implementation of `AdminModel::import_csv_row`
-/// (`autumn-admin-plugin/src/traits.rs`) — the trait method
-/// `model_import_csv` (`autumn-admin-plugin/src/routes.rs`,
+/// (`crates/autumn-admin-plugin/src/traits.rs`) — the trait method
+/// `model_import_csv` (`crates/autumn-admin-plugin/src/routes.rs`,
 /// `POST /admin/{slug}/import`) calls once per CSV data row.
 ///
 /// Lives here rather than under `examples/blog/tests/` because `blog` is a
 /// `--bin`-only crate (no `src/lib.rs`, see `Cargo.toml`): `admin::PostAdmin`
 /// isn't `pub` outside the crate, so an external `tests/*.rs` file can't
 /// reach it. A `--bin` unit test is the same home CLAUDE.md already
-/// validates for a crate-private Docker test (`autumn/src/job.rs`'s Redis
+/// validates for a crate-private Docker test (`crates/autumn-web/src/job.rs`'s Redis
 /// job-admin suite). No bare `--ignored` sweep runs over `blog` (unlike
 /// `autumn`/`autumn-cli`, see CLAUDE.md), so this specific test target is
 /// named explicitly in `.github/workflows/ci.yml`'s Docker-dependent step,
@@ -604,7 +604,7 @@ mod ledger_import_csv_batch_profile {
     }
 
     /// One CSV data row, in the exact `(line, column -> value)` shape
-    /// `model_import_csv` (`autumn-admin-plugin/src/routes.rs`) builds from
+    /// `model_import_csv` (`crates/autumn-admin-plugin/src/routes.rs`) builds from
     /// a parsed record before calling `import_csv_row` — this harness skips
     /// only the multipart/CSV decoding step, same as the bulk-delete
     /// harnesses skip only the form decoding for `execute_action`.

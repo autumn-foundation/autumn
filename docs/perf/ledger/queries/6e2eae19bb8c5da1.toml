@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/notifications.rs"
+file = "crates/autumn-web/src/notifications.rs"
 function = "autumn_web::notifications::DbNotificationStore::mark_all_read"
 
 [plan]

@@ -11,9 +11,9 @@
 ### Task 1: Runtime Coordination Types
 
 **Files:**
-- Modify: `autumn/src/task.rs`
-- Create: `autumn/src/scheduler.rs`
-- Modify: `autumn/src/lib.rs`
+- Modify: `crates/autumn-web/src/task.rs`
+- Create: `crates/autumn-web/src/scheduler.rs`
+- Modify: `crates/autumn-web/src/lib.rs`
 
 **Steps:**
 1. Write failing unit tests for default fleet coordination metadata, per-replica opt-out metadata, deterministic tick keys, and in-process coordinator acquisition.
@@ -24,8 +24,8 @@
 ### Task 2: Config Surface
 
 **Files:**
-- Modify: `autumn/src/config.rs`
-- Test: `autumn/src/config.rs`
+- Modify: `crates/autumn-web/src/config.rs`
+- Test: `crates/autumn-web/src/config.rs`
 
 **Steps:**
 1. Write failing tests for `[scheduler] backend = "postgres"`, default `in_process`, `lease_ttl_secs`, `replica_id`, and env overrides.
@@ -36,8 +36,8 @@
 ### Task 3: Macro Metadata
 
 **Files:**
-- Modify: `autumn-macros/src/scheduled.rs`
-- Test: `autumn/tests/compile-pass/task_basic.rs` or a new compile-pass file
+- Modify: `crates/autumn-macros/src/scheduled.rs`
+- Test: `crates/autumn-web/tests/compile-pass/task_basic.rs` or a new compile-pass file
 
 **Steps:**
 1. Add a failing compile-pass test proving `#[scheduled(..., coordination = "per_replica")]` compiles and `tasks![]` returns metadata.
@@ -48,9 +48,9 @@
 ### Task 4: Scheduler Execution And Postgres Locks
 
 **Files:**
-- Modify: `autumn/src/app.rs`
-- Modify: `autumn/src/scheduler.rs`
-- Test: `autumn/src/app.rs`, `autumn/src/scheduler.rs`
+- Modify: `crates/autumn-web/src/app.rs`
+- Modify: `crates/autumn-web/src/scheduler.rs`
+- Test: `crates/autumn-web/src/app.rs`, `crates/autumn-web/src/scheduler.rs`
 
 **Steps:**
 1. Write failing tests showing a skipped lease does not invoke the handler and a per-replica task bypasses fleet locking.
@@ -61,7 +61,7 @@
 ### Task 5: Actuator And Docs
 
 **Files:**
-- Modify: `autumn/src/actuator.rs`
+- Modify: `crates/autumn-web/src/actuator.rs`
 - Modify: `docs/guide/scheduled-multi-replica.md`
 - Modify: `README.md`
 

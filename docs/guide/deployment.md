@@ -1615,7 +1615,7 @@ online-safe snapshot of the file with no external tools.
 
 ### MediaMTX host provisioning (`[media]`)
 
-An app that uses the [autumn-media](../../autumn-media-plugin/README.md) plugin
+An app that uses the [autumn-media](../../crates/autumn-media-plugin/README.md) plugin
 (RTMP/WHIP ingest, HLS/WebRTC playback, recording) can have `autumn deploy`
 provision **MediaMTX** as a host **systemd unit** on the same box — exactly as it
 already provisions kamal-proxy (#2051). It is **opt-in and disabled by default**,
@@ -1724,7 +1724,7 @@ binary, then deploy again.
 Two layers exercise the real `autumn deploy` lifecycle over real ssh/scp +
 systemd + kamal-proxy — nothing is mocked:
 
-- **Container e2e (`Test (Docker deploy)` CI job):** `autumn-cli/tests/deploy_e2e.rs` drives first
+- **Container e2e (`Test (Docker deploy)` CI job):** `crates/autumn-cli/tests/deploy_e2e.rs` drives first
   deploy, zero-downtime redeploy, on-demand rollback, and forced-failure
   auto-rollback against a privileged systemd+sshd container. The same binary also
   drives a **two-host fleet lifecycle** across two containers — rolling both

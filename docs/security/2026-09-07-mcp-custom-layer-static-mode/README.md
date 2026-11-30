@@ -40,7 +40,7 @@ same page's own comparison table lists as covering "every request."
 
 ## 🔎 Root cause
 
-`autumn/src/router.rs`, `try_build_router_with_static_inner` (SSG/ISR path):
+`crates/autumn-web/src/router.rs`, `try_build_router_with_static_inner` (SSG/ISR path):
 `ctx.custom_layers` (the `AppBuilder::layer(...)` registrations) is drained
 out of `RouterContext` *before* `build_router_pre_state` runs, so it can be
 reapplied to the live-serving router *outside* the static-first middleware
@@ -55,7 +55,7 @@ sees it. In the fully-dynamic path (no `dist` manifest) `ctx.custom_layers`
 is never drained — it is baked into the router via `apply_middleware` before
 the same dispatch clone is taken — so parity held there; only the SSG/ISR
 path diverged. The code carried this as a `// Known limitation` comment
-(`autumn/src/router.rs`, next to the `mcp_prepared` clone) rather than a
+(`crates/autumn-web/src/router.rs`, next to the `mcp_prepared` clone) rather than a
 deliberate, documented design decision like `static_gate`'s exclusion.
 
 ## 📡 Blast radius — what's affected vs. not
@@ -81,7 +81,7 @@ path doesn't depend on `redis`/`ws`/`mail`/`i18n`/etc.).
 
 ## 🧪 Reproduction
 
-Test: `autumn/src/router.rs`,
+Test: `crates/autumn-web/src/router.rs`,
 `router::trusted_host_tests::custom_layer_protects_mcp_dispatch_in_static_mode`
 (a `#[cfg(feature = "mcp")]` unit test in `router.rs`'s own test module,
 following the file's existing `try_build_router_with_static_inner` +
@@ -110,7 +110,7 @@ JSON-RPC result comes back `isError: false` with an empty (204-contract)
 success body, i.e. the handler ran with no credential at all:
 
 ```
-thread '...custom_layer_protects_mcp_dispatch_in_static_mode' panicked at autumn/src/router.rs:...:
+thread '...custom_layer_protects_mcp_dispatch_in_static_mode' panicked at crates/autumn-web/src/router.rs:...:
 assertion `left == right` failed: the custom AppBuilder::layer() gate that protects the direct route
 must also protect the MCP tools/call replay in static/ISR mode — an unauthenticated tool call must
 not reach the handler: {"id":1,"jsonrpc":"2.0","result":{"content":[{"text":"","type":"text"}],"isError":false}}
@@ -120,7 +120,7 @@ not reach the handler: {"id":1,"jsonrpc":"2.0","result":{"content":[{"text":"","
 
 ## 🩹 Fix
 
-`autumn/src/router.rs`:
+`crates/autumn-web/src/router.rs`:
 
 - `build_router_pre_state` gains a new parameter, `mcp_dispatch_extra_layers:
   Vec<crate::app::CustomLayerRegistration>` — applied to the MCP dispatch
@@ -241,7 +241,7 @@ Both alternatives are worse than the current gap, which never reopens the
 authn bypass this PR closes (both paths still enforce *something* — the
 failure mode is two independent budgets, not zero).
 
-Documented in `autumn/src/router.rs` at the `mcp_dispatch_extra_layers`
+Documented in `crates/autumn-web/src/router.rs` at the `mcp_dispatch_extra_layers`
 clone site, alongside the existing "Known limitation" comments this function
 already carries for the `AuthenticatedPrincipal`/rate-limit and
 per-route-timeout cases (same class of static/ISR-vs-MCP trade-off, same

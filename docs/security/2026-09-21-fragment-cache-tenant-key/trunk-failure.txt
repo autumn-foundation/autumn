@@ -4,7 +4,7 @@
 
 running 1 test
 
-thread 'fragment_cache_leaks_across_tenants_on_first_row_collision' (7513) panicked at autumn/tests/cache_fragment_tenant_scope.rs:171:5:
+thread 'fragment_cache_leaks_across_tenants_on_first_row_collision' (7513) panicked at crates/autumn-web/tests/cache_fragment_tenant_scope.rs:171:5:
 tenant B received tenant A's cached fragment: "<p>tenant-a-private-sentinel</p>" (cache_fragment_global's key never carried the resolved tenant, and both tenants' first row is id=1, lock_version=1)
 stack backtrace:
    0: __rustc::rust_begin_unwind

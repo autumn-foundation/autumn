@@ -723,7 +723,7 @@ Capture is a hot-path feature: with `enabled = true`, *every* request pays for a
 scope, a request-head snapshot, a body tee, the attribution marker and the wire
 tee. Only failing requests pay for redaction and the write.
 
-Measured by `autumn/tests/integration/failure_capsule_overhead.rs` — 2 000
+Measured by `crates/autumn-web/tests/integration/failure_capsule_overhead.rs` — 2 000
 requests per phase over two interleaved rounds, against a local `PostgreSQL` 16,
 dev profile. **Measured serially: the benchmark awaits each request before
 issuing the next, so there is never more than one request in flight.** Nothing

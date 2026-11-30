@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the Postgres SQL that autumn/src/repository_commit_hooks.rs ships as
+"""Write the Postgres SQL that crates/autumn-web/src/repository_commit_hooks.rs ships as
 pgbench scripts, and the queue schema from the shipped migrations.
 
 Usage: extract_sql.py OUT_DIR [REPO_ROOT]
@@ -7,8 +7,8 @@ Usage: extract_sql.py OUT_DIR [REPO_ROOT]
 Writes:
   OUT_DIR/schema.sql   every migration statement that names
                        autumn_repository_commit_hooks, in migration order, from
-                       $MIGRATIONS_DIR (default autumn/migrations, the full
-                       framework set; autumn/repository_commit_hook_migrations
+                       $MIGRATIONS_DIR (default crates/autumn-web/migrations, the full
+                       framework set; crates/autumn-web/repository_commit_hook_migrations
                        is the standalone set). A DO block is kept whole.
                        $SKIP_MIGRATIONS (comma-separated directory names)
                        are left out.
@@ -27,7 +27,7 @@ from pathlib import Path
 
 out = Path(sys.argv[1])
 root = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[3]
-src = (root / "autumn/src/repository_commit_hooks.rs").read_text()
+src = (root / "crates/autumn-web/src/repository_commit_hooks.rs").read_text()
 
 
 def rust_str(body: str) -> str:
@@ -76,7 +76,7 @@ out.mkdir(parents=True, exist_ok=True)
 
 # Schema: the statements of every shipped migration that touch the queue table.
 stmts = []
-migrations = root / os.environ.get("MIGRATIONS_DIR", "autumn/migrations")
+migrations = root / os.environ.get("MIGRATIONS_DIR", "crates/autumn-web/migrations")
 skip = set(filter(None, os.environ.get("SKIP_MIGRATIONS", "").split(",")))
 for up in sorted(migrations.glob("*/up.sql")):
     if up.parent.name in skip:

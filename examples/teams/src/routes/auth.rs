@@ -152,7 +152,7 @@ pub async fn signup(
             async move {
                 // A duplicate email hits the `users_email_key` UNIQUE
                 // constraint (Postgres's default name for an unnamed
-                // `UNIQUE` column, per `autumn-cli/src/schema/diff.rs`'s own
+                // `UNIQUE` column, per `crates/autumn-cli/src/schema/diff.rs`'s own
                 // brownfield-introspection tests); classified here (rather
                 // than folded into the blanket `?` below) so the handler can
                 // redisplay the signup form inline instead of navigating to

@@ -16,7 +16,7 @@ fn main() {
     // nothing was found yet, fall back to the primary candidate's expected
     // path, so the first `autumn setup` afterwards is still picked up
     // without an unrelated source edit. Mirrors
-    // `autumn-cli/src/templates/build.rs.tmpl` (issue #2694, Codex review on
+    // `crates/autumn-cli/src/templates/build.rs.tmpl` (issue #2694, Codex review on
     // #3107 rounds 2-3).
     match &tailwind {
         Some(path) => println!("cargo:rerun-if-changed={}", path.display()),
@@ -89,7 +89,7 @@ fn tailwind_bin_name() -> &'static str {
 
 /// Candidate Cargo target directories to look for `autumn setup`'s download
 /// in, most-likely first. Mirrors `candidate_target_dirs` in
-/// `autumn-cli/src/templates/build.rs.tmpl`: an absolute `CARGO_TARGET_DIR`
+/// `crates/autumn-cli/src/templates/build.rs.tmpl`: an absolute `CARGO_TARGET_DIR`
 /// (set by the user as an env var) first, then `OUT_DIR`'s ancestors at
 /// offset 4 and 5 (`cargo build` vs `cargo build --target <triple>`, which
 /// inserts an extra path segment).

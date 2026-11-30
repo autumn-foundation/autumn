@@ -36,19 +36,19 @@ ok() {
 
 # Publishable crates: (package-name, manifest-path)
 declare -a CRATES=(
-  "autumn-web:autumn/Cargo.toml"
-  "autumn-macros:autumn-macros/Cargo.toml"
-  "autumn-macros-support:autumn-macros-support/Cargo.toml"
-  "autumn-macros-model:autumn-macros-model/Cargo.toml"
-  "autumn-macros-repository:autumn-macros-repository/Cargo.toml"
-  "autumn-edge:autumn-edge/Cargo.toml"
-  "autumn-cli:autumn-cli/Cargo.toml"
-  "autumn-admin-plugin:autumn-admin-plugin/Cargo.toml"
-  "autumn-storage-s3:autumn-storage-s3/Cargo.toml"
-  "autumn-cache-redis:autumn-cache-redis/Cargo.toml"
-  "autumn-search:autumn-search/Cargo.toml"
-  "autumn-billing:autumn-billing/Cargo.toml"
-  "autumn-sketch:autumn-sketch/Cargo.toml"
+  "autumn-web:crates/autumn-web/Cargo.toml"
+  "autumn-macros:crates/autumn-macros/Cargo.toml"
+  "autumn-macros-support:crates/autumn-macros-support/Cargo.toml"
+  "autumn-macros-model:crates/autumn-macros-model/Cargo.toml"
+  "autumn-macros-repository:crates/autumn-macros-repository/Cargo.toml"
+  "autumn-edge:crates/autumn-edge/Cargo.toml"
+  "autumn-cli:crates/autumn-cli/Cargo.toml"
+  "autumn-admin-plugin:crates/autumn-admin-plugin/Cargo.toml"
+  "autumn-storage-s3:crates/autumn-storage-s3/Cargo.toml"
+  "autumn-cache-redis:crates/autumn-cache-redis/Cargo.toml"
+  "autumn-search:crates/autumn-search/Cargo.toml"
+  "autumn-billing:crates/autumn-billing/Cargo.toml"
+  "autumn-sketch:crates/autumn-sketch/Cargo.toml"
 )
 
 # Required fields that must appear in [package] (inline, quoted, array, or

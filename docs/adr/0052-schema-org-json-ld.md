@@ -61,7 +61,7 @@ Three questions:
   output has no `<`, `>` or `&` byte, so `</script` and `<!--` cannot occur.
   A property test checks the runtime on any string.
 - **The vocabulary is a curated Rust table** (vocabulary option 3), in
-  `autumn-cli/src/schema_org/vocab.rs`. Unit tests check that every parent
+  `crates/autumn-cli/src/schema_org/vocab.rs`. Unit tests check that every parent
   and range entry resolves, every type reaches `Thing`, and every Google list
   names a real property. The audit reports a type outside the table as a
   notice, not an error: it may be a real type the table lacks.

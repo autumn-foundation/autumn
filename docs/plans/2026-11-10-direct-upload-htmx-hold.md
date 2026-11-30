@@ -93,9 +93,9 @@ RED first, in `widgets_direct_upload_browser.rs`:
 
 ## Files
 
-- `autumn/vendor/autumn-widgets.js`: the guard.
-- `autumn/src/htmx.rs`: the static test and the size budget.
-- `autumn/tests/integration/widgets_direct_upload_browser.rs`: browser tests.
-- `autumn/src/storage/form_helper.rs`, `docs/guide/storage.md`,
+- `crates/autumn-web/vendor/autumn-widgets.js`: the guard.
+- `crates/autumn-web/src/htmx.rs`: the static test and the size budget.
+- `crates/autumn-web/tests/integration/widgets_direct_upload_browser.rs`: browser tests.
+- `crates/autumn-web/src/storage/form_helper.rs`, `docs/guide/storage.md`,
   `docs/guide/keyboard.md`: docs.
 - `changelog.d/3601-direct-upload-htmx-hold.md`: the release note.

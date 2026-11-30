@@ -8,13 +8,13 @@
 
 System boundary examined: how N+1/unbounded-scan defects enter this codebase
 and how they're caught, using the compile-time `#[query_budget]` gate
-(`docs/guide/query-budgets.md`, `autumn/tests/compile-fail/query_budget_n_plus_one.rs`)
+(`docs/guide/query-budgets.md`, `crates/autumn-web/tests/compile-fail/query_budget_n_plus_one.rs`)
 as the reference mechanism, against the Ledger persona's own audit history.
 
 Reproduce: `git log --oneline | grep -i ledger` for the fix commits; the
 per-fix write-ups live under `docs/reports/2026-0{8,9}-*-ledger-*`. Scope
 check for the two named adoption gaps:
-`grep -rn 'query_budget\|query_cost\|query_exempt' autumn-cli/src/generate/scaffold.rs autumn-admin-plugin/src` —
+`grep -rn 'query_budget\|query_cost\|query_exempt' crates/autumn-cli/src/generate/scaffold.rs crates/autumn-admin-plugin/src` —
 zero hits in both, confirmed 2026-09-05.
 
 ## 📈 Evidence (Tier 2 — repository record)
