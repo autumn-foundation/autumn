@@ -3677,8 +3677,11 @@ fn build_csrf_layer(
             .csrf
             .token_scan_bytes
             .min(config.security.upload.max_request_size_bytes);
+        // A `WebSocket` handshake carries no token; its `Origin` must be this app or an origin
+        // the app trusts with credentials.
         let mut csrf_layer = crate::security::CsrfLayer::from_config(&config.security.csrf)
-            .with_max_scan_bytes(effective_scan_bytes);
+            .with_max_scan_bytes(effective_scan_bytes)
+            .with_trusted_origins(config.cors.allowed_origins.iter().cloned());
         if let Some(keys) = signing_keys {
             csrf_layer = csrf_layer.with_signing_keys(keys);
         }
