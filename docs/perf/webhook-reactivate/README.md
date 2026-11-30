@@ -1,7 +1,7 @@
 # Webhook delivery: do not rewrite a healthy subscription on every success
 
 Harness: `extract_sql.py` writes the SQL that
-`autumn/src/webhook_outbound/sql_store.rs` ships (schema, the two pgbench
+`crates/autumn-web/src/webhook_outbound/sql_store.rs` ships (schema, the two pgbench
 delivery scripts, `REACTIVATE_SQL`). `fixture.sql`, `run.sh <N>`,
 `report.sql`, `explain.sh`, `lock_probe.sh`, `contention.sh <N>`,
 `equivalence.sh [BASE]`.

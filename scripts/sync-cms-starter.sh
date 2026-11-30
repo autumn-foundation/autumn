@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Regenerate `autumn-cli/src/starters/cms` from `examples/cms`.
+# Regenerate `crates/autumn-cli/src/starters/cms` from `examples/cms`.
 #
 # The two trees are pinned byte-for-byte by `embedded_cms_matches_example_cms`
-# in `autumn-cli/src/starters/mod.rs`, modulo two files the starter does not
+# in `crates/autumn-cli/src/starters/mod.rs`, modulo two files the starter does not
 # ship as-is:
 #
 #   Cargo.toml            -- the starter ships `Cargo.toml.tmpl` instead, with a
@@ -26,7 +26,7 @@ cd "$(dirname "$0")/.."
 
 name="cms"
 src="examples/${name}"
-dst="autumn-cli/src/starters/${name}"
+dst="crates/autumn-cli/src/starters/${name}"
 
 [[ -d "$src" ]] || { echo "no such example: $src" >&2; exit 1; }
 
@@ -46,7 +46,7 @@ while IFS= read -r path; do
     Cargo.toml|tests/system/smoke.rs|static/css/app.css) continue ;;
     target/*|.git/*) continue ;;
     # Same exclusion `assert_starter_matches_example` applies to the example's
-    # stray-file check (autumn-cli/src/starters/mod.rs): a `tests/*_profile.rs`
+    # stray-file check (crates/autumn-cli/src/starters/mod.rs): a `tests/*_profile.rs`
     # is a benchmark harness, not part of the starter, and none of the
     # substitution cases below handle the `cms::` references inside one — the
     # drift test never catches that gap since it excludes these files too, so

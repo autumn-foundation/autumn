@@ -3,8 +3,8 @@
 ## 🎯 Surface
 
 `autumn_web::plugin_sandbox::plugin::SandboxedPlugin::render_slot`
-(`autumn/src/plugin_sandbox/plugin.rs:279-330`) × the KV capability
-(`autumn/src/plugin_sandbox/capability/kv.rs`'s `namespaced_key`). Entry
+(`crates/autumn-web/src/plugin_sandbox/plugin.rs:279-330`) × the KV capability
+(`crates/autumn-web/src/plugin_sandbox/capability/kv.rs`'s `namespaced_key`). Entry
 point investigated: an app that declares a render slot with
 `RenderSlots::declaring(...)`, mounts a sandboxed plugin granted the
 `render` capability for that slot (exactly the pattern
@@ -35,14 +35,14 @@ for.
 
 ## 🧪 Reproduction attempt → negative result
 
-Added `RENDER_KV_WRITE` to `autumn/src/plugin_sandbox/test_guests.rs`: the
+Added `RENDER_KV_WRITE` to `crates/autumn-web/src/plugin_sandbox/test_guests.rs`: the
 only guest in the corpus that issues a `kv-set` capability call *from
 inside a render exchange* (every other render guest in the corpus only
 ever answers with a fragment, so the capability channel's `call`/reply loop
 was never exercised from the render side at all).
 
 Test:
-`autumn/tests/integration/plugin_sandbox_capabilities.rs`'s
+`crates/autumn-web/tests/integration/plugin_sandbox_capabilities.rs`'s
 `the_tenant_a_render_hooks_kv_write_lands_under_is_the_callers_own` — the
 `render_slot` sibling of the existing
 `the_tenant_a_mounted_plugin_binds_to_is_the_requests_own` (the `serve`-side
@@ -101,7 +101,7 @@ would be, with no separate code path to diverge.
 None — no bug found. Regression test and guest added as above, registered
 in the existing `#[cfg(all(feature = "plugin-sandbox", feature =
 "test-support"))] mod plugin_sandbox_capabilities;` block in
-`autumn/tests/integration/mod.rs` (no new module declaration needed — the
+`crates/autumn-web/tests/integration/mod.rs` (no new module declaration needed — the
 test lives in the file already registered there).
 
 Confirmed the test is not vacuous: temporarily reverted `render_slot`'s
@@ -118,7 +118,7 @@ assertion `left == right` failed: one key per tenant, not one shared: ["plugin-k
 Both `alpha` and `beta` collided into the single untenanted key
 (`tenant_segment(None)` is `"-"`). See `non-vacuous-check.txt`. The
 production code was restored immediately after (verified `git diff` is
-empty for `autumn/src/plugin_sandbox/plugin.rs`); only the test and guest
+empty for `crates/autumn-web/src/plugin_sandbox/plugin.rs`); only the test and guest
 additions are committed.
 
 ## ✅ Verification
@@ -132,7 +132,7 @@ additions are committed.
 ## 📡 Blast radius
 
 - Swept every `CURRENT_TENANT` read in `plugin_sandbox/`:
-  `grep -rn "CURRENT_TENANT" autumn/src/plugin_sandbox` finds exactly two
+  `grep -rn "CURRENT_TENANT" crates/autumn-web/src/plugin_sandbox` finds exactly two
   acquisition sites, `plugin.rs:293` (`render_slot`) and `plugin.rs:580`
   (`serve`) — both now have dedicated, passing, cross-tenant behavioral
   coverage. No third site exists to check.
@@ -147,7 +147,7 @@ additions are committed.
   a given manifest grants.
 - Did not find a third caller of `render_slot` or a caller that constructs
   `CapabilityServices` for it outside `SandboxedPlugin` itself
-  (`grep -rn "render_slot" autumn/src` — only the definition and its one
+  (`grep -rn "render_slot" crates/autumn-web/src` — only the definition and its one
   caller in `slots.rs`), so there is no additional embedding surface this
   report missed.
 

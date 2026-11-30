@@ -11,7 +11,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 secs="${1:-120}"
 replicas="${2:-6}"
-src="${SCHEDULER_RS:-$here/../../../autumn/src/scheduler.rs}"
+src="${SCHEDULER_RS:-$here/../../../crates/autumn-web/src/scheduler.rs}"
 work="$(mktemp -d)"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$work"' EXIT; echo "work=$work" >&2
 python3 "$here/extract_sql.py" "$src" "$work" >/dev/null

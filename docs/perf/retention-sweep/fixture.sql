@@ -1,4 +1,4 @@
--- Production-shaped history for the data-retention sweep (`autumn/src/data_retention.rs`).
+-- Production-shaped history for the data-retention sweep (`crates/autumn-web/src/data_retention.rs`).
 -- psql -v n=<rows> -f fixture.sql. Seeded (setseed), so a size is the same table every run.
 --
 -- autumn_jobs: :n rows of finished job history spread over 90 days, newest

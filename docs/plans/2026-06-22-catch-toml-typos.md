@@ -17,10 +17,10 @@
 ### Task 1: Expose levenshtein and implement SchemaExtractor
 
 **Files:**
-- Modify: [autumn/src/config.rs](file:///c:/Users/markm/autumn/autumn/src/config.rs)
+- Modify: [crates/autumn-web/src/config.rs](file:///c:/Users/markm/autumn/autumn/src/config.rs)
 
 **Step 1: Write the failing test**
-We will add unit tests for `SchemaExtractor` in `autumn/src/config.rs` asserting it extracts fields from a test struct and from `AutumnConfig`.
+We will add unit tests for `SchemaExtractor` in `crates/autumn-web/src/config.rs` asserting it extracts fields from a test struct and from `AutumnConfig`.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test -p autumn-web --lib config::tests::test_schema_extractor`
@@ -41,8 +41,8 @@ Expected: PASS
 ### Task 2: Implement Recursive TOML Validator
 
 **Files:**
-- Modify: [autumn-cli/src/doctor.rs](file:///c:/Users/markm/autumn/autumn-cli/src/doctor.rs)
-- Modify: [autumn-cli/Cargo.toml](file:///c:/Users/markm/autumn/autumn-cli/Cargo.toml) (enable more features for schema extraction)
+- Modify: [crates/autumn-cli/src/doctor.rs](file:///c:/Users/markm/autumn/autumn-cli/src/doctor.rs)
+- Modify: [crates/autumn-cli/Cargo.toml](file:///c:/Users/markm/autumn/autumn-cli/Cargo.toml) (enable more features for schema extraction)
 
 **Step 1: Write the failing test**
 Write a test in `doctor.rs` checking `validate_toml_content` with:
@@ -68,9 +68,9 @@ Expected: PASS
 ### Task 3: Support Merged Profiles and CLI Gates
 
 **Files:**
-- Modify: [autumn-cli/src/doctor.rs](file:///c:/Users/markm/autumn/autumn-cli/src/doctor.rs)
-- Modify: [autumn-cli/src/main.rs](file:///c:/Users/markm/autumn/autumn-cli/src/main.rs)
-- Modify: [autumn-cli/src/check.rs](file:///c:/Users/markm/autumn/autumn-cli/src/check.rs)
+- Modify: [crates/autumn-cli/src/doctor.rs](file:///c:/Users/markm/autumn/autumn-cli/src/doctor.rs)
+- Modify: [crates/autumn-cli/src/main.rs](file:///c:/Users/markm/autumn/autumn-cli/src/main.rs)
+- Modify: [crates/autumn-cli/src/check.rs](file:///c:/Users/markm/autumn/autumn-cli/src/check.rs)
 
 **Step 1: Write the failing test**
 Write tests for `autumn check --config` exit status and merged profile validation.

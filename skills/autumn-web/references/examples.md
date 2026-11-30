@@ -78,7 +78,7 @@ Published-user dependency:
 autumn-web = "0.11"
 ```
 
-Workspace examples use `autumn-web = { path = "../../autumn" }` plus the root
+Workspace examples use `autumn-web = { path = "../../crates/autumn-web" }` plus the root
 `[patch.crates-io] autumn-web = { path = "autumn" }`.
 
 ## Blog - static pre-rendering, CRUD, admin routes
@@ -573,7 +573,7 @@ deadlocked `#[sim_test]` into a panic with its replay line.
 than "5% of checkouts fail", author it instead of drawing it:
 `TestApp::new().plugin(app).with_fault_plan(FaultPlan::from_seed(sim.seed).fail_job("charge_card", 1))`,
 drive the run with `sim.run_to_idle()` / `sim.advance(..)`, then
-`sim.client().fault_outcome().await`. `autumn/tests/integration/sim_fault_plan.rs`
+`sim.client().fault_outcome().await`. `crates/autumn-web/tests/integration/sim_fault_plan.rs`
 is the worked shape: the same plan against a `max_attempts = 1` job loses the
 charge and against `max_attempts = 3` records it once, and its 100× replay test
 compares `to_json_string()` byte-for-byte. A plan attached with no `Sim` still

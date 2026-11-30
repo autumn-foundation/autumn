@@ -4,7 +4,7 @@ verus! {
 
 // The format of a one-time code field (issue #3412).
 //
-// The runtime is `OtpFormat` in `autumn/src/form.rs`. `digits(n)` clamps `n`
+// The runtime is `OtpFormat` in `crates/autumn-web/src/form.rs`. `digits(n)` clamps `n`
 // to 4..=10. `group(g)` keeps `g` only when 2 <= g <= 5 and g < n. Here a
 // group of 0 means "no group". `cells()` counts the digit boxes and one
 // separator between two groups. `autumn-widgets.js` builds the grouped

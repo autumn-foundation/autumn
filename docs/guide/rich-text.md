@@ -55,7 +55,7 @@ html! {
 ```
 
 The guarantee is locked down by an adversarial payload corpus in
-`autumn/tests/integration/rich_text.rs`, which parses the rendered output and
+`crates/autumn-web/tests/integration/rich_text.rs`, which parses the rendered output and
 asserts that no non-allowlisted element, no event-handler attribute, and no URL
 outside the scheme allowlist survives.
 

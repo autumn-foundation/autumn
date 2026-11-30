@@ -2,7 +2,7 @@
 
 This is a Ledger run on the bearer-token request path:
 `RequireApiToken` calls `DbApiTokenStore::verify_scoped`
-(`autumn/src/auth.rs`) for every request.
+(`crates/autumn-web/src/auth.rs`) for every request.
 
 `verify_scoped` looked up the live token, then sent a guarded `UPDATE` to stamp
 `last_used_at`. The guard (`last_used_at IS NULL OR last_used_at < now - 5 min`)
@@ -15,7 +15,7 @@ The lookup now also reads `last_used_at`. When the stamp is not due, the
 
 ## Workload and fixture
 
-`autumn/tests/integration/api_token_verify_profile.rs` sends real `GET`
+`crates/autumn-web/tests/integration/api_token_verify_profile.rs` sends real `GET`
 requests with `Authorization: Bearer …` through the `RequireApiToken` layer of
 a `TestApp`, with a `DbApiTokenStore` on the app's pool.
 

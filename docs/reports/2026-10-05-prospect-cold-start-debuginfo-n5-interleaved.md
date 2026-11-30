@@ -97,7 +97,7 @@ debuggability tradeoff, Echo for the docs note.
 ```bash
 S=$(mktemp -d); git archive f830162 | (mkdir $S/ws && tar -x -C $S/ws)
 cd $S/ws && CARGO_TARGET_DIR=$S/tgt cargo build -p autumn-cli --release && cp $S/tgt/release/autumn $S/autumn-base
-printf '\n[profile.dev]\ndebug = 1\n' >> autumn-cli/src/templates/Cargo.toml.tmpl
+printf '\n[profile.dev]\ndebug = 1\n' >> crates/autumn-cli/src/templates/Cargo.toml.tmpl
 CARGO_TARGET_DIR=$S/tgt cargo build -p autumn-cli --release && cp $S/tgt/release/autumn $S/autumn-d1
 # warm CARGO_HOME first (one throwaway run), then, from $S/ws (run baseline once more
 # afterwards if you want a 5th warmed sample like this report):

@@ -522,7 +522,7 @@ Changes:
 New module: `static_gen`
 
 ```
-autumn/src/
+crates/autumn-web/src/
 ├── static_gen/
 │   ├── mod.rs          // StaticRouteMeta, StaticManifest, StaticParams types
 │   ├── middleware.rs    // StaticFileLayer (Tower middleware)
@@ -538,7 +538,7 @@ Changes:
 New command: `autumn build`
 
 ```
-autumn-cli/src/
+crates/autumn-cli/src/
 ├── build.rs    // autumn build implementation
 ```
 
