@@ -82,6 +82,14 @@ mode = "whole"
 
 [[workload]]
 package = "autumn-web"
+bench = "job_dispatch"
+mode = "marginal"
+args = ["--iterations", "{n}"]
+callgrind_n = 2000
+dhat_n = 500
+
+[[workload]]
+package = "autumn-web"
 bench = "ledger_post"
 features = ["sqlite"]
 mode = "marginal"

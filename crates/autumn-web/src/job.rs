@@ -3203,7 +3203,7 @@ async fn run_job_handler_inner(
     handler: JobHandler,
     state: AppState,
     tracked_key: Option<String>,
-    payload: Value,
+    mut payload: Value,
     final_attempt: bool,
     bounds: ExecutionBounds,
 ) -> (JobExecutionOutcome, PendingSettle) {
@@ -3231,7 +3231,13 @@ async fn run_job_handler_inner(
         .extension::<Arc<dyn crate::interceptor::JobInterceptor>>()
         .map(|arc| (*arc).clone());
 
-    let payload_for_handler = payload.clone();
+    // Only the interceptor reads `payload` once the handler has it, so
+    // without one the handler takes it rather than a deep copy.
+    let payload_for_handler = if interceptor.is_some() {
+        payload.clone()
+    } else {
+        std::mem::take(&mut payload)
+    };
     let next = Box::pin(async move {
         let future_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             (handler)(state, payload_for_handler)
@@ -4538,7 +4544,7 @@ impl JobClient {
     async fn enqueue_with_outcome_due_inner(
         &self,
         name: &str,
-        payload: Value,
+        mut payload: Value,
         due_at: Option<Timestamp>,
         now: Timestamp,
         relative_delay: Option<RelativeDelay>,
@@ -4595,7 +4601,13 @@ impl JobClient {
         let deduplicated_clone = deduplicated.clone();
 
         let id_for_enqueue = id.clone();
-        let payload_clone = payload.clone();
+        // Only an interceptor reads `payload` after this point, so without one
+        // the backend takes it rather than a deep copy.
+        let payload_clone = if self.interceptor.is_some() {
+            payload.clone()
+        } else {
+            std::mem::take(&mut payload)
+        };
         let actual_enqueue = async move {
             started_clone.store(true, ::std::sync::atomic::Ordering::SeqCst);
             let outcome = if let Some(sender) = &self.local_sender {
@@ -4616,7 +4628,7 @@ impl JobClient {
                     id: id_for_enqueue.clone(),
                     name: name.to_string(),
                     queue: job_queue.clone(),
-                    payload: payload_clone.clone(),
+                    payload: payload_clone,
                     attempt: 1,
                     max_attempts: job_max_attempts,
                     initial_backoff_ms: job_backoff_ms,
@@ -4698,7 +4710,7 @@ impl JobClient {
                     id_for_enqueue.clone(),
                     name,
                     &job_queue,
-                    payload_clone.clone(),
+                    payload_clone,
                     job_max_attempts,
                     job_backoff_ms,
                     due_at,
@@ -18540,6 +18552,96 @@ mod tests {
             ROLE_GATING_JOB_RUNS.load(std::sync::atomic::Ordering::SeqCst),
             0,
             "web role must not execute jobs"
+        );
+
+        shutdown.cancel();
+        clear_global_job_client();
+    }
+
+    static PAYLOAD_SEEN: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+    fn payload_recording_handler(
+        _state: AppState,
+        payload: Value,
+    ) -> Pin<Box<dyn Future<Output = AutumnResult<()>> + Send + 'static>> {
+        if let Ok(mut seen) = PAYLOAD_SEEN.lock() {
+            *seen = Some(payload);
+        }
+        Box::pin(async move { Ok(()) })
+    }
+
+    // With no interceptor installed the enqueue and run paths move the payload
+    // instead of copying it. The handler and the admin record must still each
+    // see the whole payload.
+    #[tokio::test]
+    async fn local_job_without_interceptor_delivers_the_whole_payload() {
+        let _guard = global_job_runtime_test_lock().lock().await;
+        clear_global_job_client();
+        if let Ok(mut seen) = PAYLOAD_SEEN.lock() {
+            *seen = None;
+        }
+
+        let state = AppState::for_test().with_profile("dev");
+        assert!(
+            state
+                .extension::<Arc<dyn crate::interceptor::JobInterceptor>>()
+                .is_none(),
+            "this test covers the no-interceptor path"
+        );
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        start_runtime(
+            vec![JobInfo::new(
+                "payload_recording",
+                1,
+                10,
+                payload_recording_handler,
+            )],
+            &state,
+            &shutdown,
+            &crate::config::JobConfig::default(),
+            true,
+        )
+        .expect("job runtime should start");
+
+        let payload = serde_json::json!({
+            "user_id": "u-7",
+            "email": "u7@example.com",
+            "tags": ["a", "b"],
+        });
+        crate::job::enqueue("payload_recording", payload.clone())
+            .await
+            .expect("enqueue");
+
+        let mut received = None;
+        for _ in 0..200 {
+            received = PAYLOAD_SEEN.lock().ok().and_then(|seen| seen.clone());
+            if received.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            received.as_ref(),
+            Some(&payload),
+            "handler gets the payload it was enqueued with"
+        );
+
+        let admin = job_admin_backend(&state).expect("local runtime installs a job admin backend");
+        let snapshot = admin
+            .snapshot(JobAdminQuery::default())
+            .await
+            .expect("snapshot");
+        let record = snapshot
+            .completed
+            .records
+            .iter()
+            .chain(snapshot.running.records.iter())
+            .find(|record| record.name == "payload_recording")
+            .expect("admin record for the job");
+        assert_eq!(
+            record.principal_id.as_deref(),
+            Some("u-7"),
+            "admin record keeps the payload too"
         );
 
         shutdown.cancel();

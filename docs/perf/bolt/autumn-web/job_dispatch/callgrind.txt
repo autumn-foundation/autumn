@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/job_dispatch
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+           3,420   11.2%  __memcpy_avx_unaligned_erms
+           2,546    8.3%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+           2,150    7.0%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
+           1,533    5.0%  _int_free
+           1,422    4.6%  malloc
+             845    2.8%  free
+             840    2.7%  job_dispatch::run_one::{closure#0}
+             774    2.5%  _int_malloc
+             691    2.3%  core::ptr::drop_glue
+             657    2.1%  <tokio::sync::notify::NotifiedProject>::poll_notified
+             638    2.1%  __memcmp_avx2_movbe
+             430    1.4%  autumn_web::job::run_job_handler_inner::{closure#0}
+             429    1.4%  <alloc::string::String as core::clone::Clone>::clone
+             421    1.4%  <core::future::poll_fn::PollFn as core::future::future::Future>::poll
+             413    1.4%  autumn_web::job::first_payload_string
+             377    1.2%  autumn_web::job::execute_local_job::{closure#0}
+             374    1.2%  <tokio::task::task_local::TaskLocalFuture as core::future::future::Future>::poll
+             373    1.2%  <alloc::collections::btree::map::IntoIter>::dying_next
+             305    1.0%  <autumn_web::state::AppState>::extension
+             296    1.0%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+             288    0.9%  __rustc::__rdl_alloc
+             280    0.9%  <autumn_web::job::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+             270    0.9%  <autumn_web::job::LocalQueueBuffer>::try_pop
+             246    0.8%  <autumn_web::actuator::JobRegistry>::record_enqueue_at
+             245    0.8%  autumn_web::job::start_local_runtime_inner::{closure#4}
+             240    0.8%  <alloc::collections::btree::map::BTreeMap as core::clone::Clone>::clone::clone_subtree
+             236    0.8%  <tracing::instrument::Instrumented as core::future::future::Future>::poll
+             230    0.8%  <jiff::timestamp::Timestamp>::now
+             217    0.7%  <autumn_web::job::JobAdminMemoryBackend>::record_enqueue_due
+             204    0.7%  <str>::trim_matches
+
+          30,574  100.0%  TOTAL
