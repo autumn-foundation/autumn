@@ -74,51 +74,6 @@ unmaintained = "all"
 unsound = "all"
 yanked = "warn"
 ignore = [
-    # RUSTSEC-2023-0071 — `rsa` "Marvin Attack" timing sidechannel.
-    # https://rustsec.org/advisories/RUSTSEC-2023-0071
-    #
-    # Ships pre-waived because it is unavoidable rather than accepted lightly:
-    # `rsa` reaches an Autumn app through `jsonwebtoken`, which autumn-web
-    # compiles behind its default-on `jwt` feature (and a passkey app through
-    # `webauthn-rs`, for public-key checks only). `rsa` 0.10.0 (final) shipped
-    # the fix in 2026-11, but neither path can take it yet: `jsonwebtoken`
-    # 11.1.0 (latest) still pins `rsa` ^0.9, and `webauthn-rs`'s `crypto-glue`
-    # pins `rsa` "^0.10.0-rc.18" — final 0.10.0 made `rsa`'s `sha2` feature
-    # non-optional, which that requirement can't resolve against, so Cargo
-    # can't unify the two onto one `rsa` version yet either. An app that
-    # turns off default features and leaves out `jwt` and `oauth2` (and
-    # `webauthn`) does not compile `rsa`, and can delete this waiver. The
-    # vulnerable path is RSA-family JWT *signing* with a private key; autumn-web
-    # only ever verifies RSA JWTs against a JWKS public key (no
-    # `EncodingKey::from_rsa*` call exists in the framework), so the Marvin
-    # Attack's private-key timing channel has nothing to leak here regardless
-    # of which `rsa` version is in the graph. Autumn re-triages this every
-    # release and drops the waiver when `jsonwebtoken` or `webauthn-rs` picks
-    # up the fixed `rsa`, so the review-by below is Autumn's cadence: on a
-    # date that has passed, take the newest autumn-web and re-run the audit
-    # before assuming it still stands.
-    # Review-by: 2026-12-05 (reconfirmed unreachable 2026-11-09: `rsa` 0.10.0
-    # final now exists upstream but both consumers are still blocked from
-    # taking it; see docs/reports/2026-11-09-ballast-dependency-ledger-audit.md).
-    { id = "RUSTSEC-2023-0071", reason = "verify-only; reaches this app only through jsonwebtoken's RSA-family JWT verification path (autumn-web `jwt` feature, default-on), never signing; rsa 0.10.0 final now exists; jsonwebtoken 12.0.0 has itself moved to rsa ^0.10 so it no longer blocks this, but webauthn-rs/crypto-glue (rc pin vs. final's mandatory sha2 feature) still does; reconfirmed unreachable 2026-11-23; review-by 2026-12-05" },
-    # RUSTSEC-2026-0387 — `crypto-bigint` has secret-dependent branches in
-    # nominally constant-time operations.
-    # https://rustsec.org/advisories/RUSTSEC-2026-0387
-    #
-    # Ships pre-waived because the fix is only in crypto-bigint >=0.7.6 and the
-    # RustCrypto elliptic-curve stack that autumn-web's `jsonwebtoken`
-    # (ES256/ES384) uses is still on 0.5.x. A microarchitectural timing leak on
-    # ECDSA secrets; no network-reachable signing oracle. Drop this waiver when
-    # `jsonwebtoken` moves to p256 0.14 (crypto-bigint 0.7), or when this app
-    # leaves out autumn-web's `jwt` feature (and `oauth2`, which turns it on).
-    # jsonwebtoken 12.0.0 (2026-11-13) ships that p256/p384 0.14 move, but
-    # autumn-web can't take it yet: 12.0.0 also raises its own `rsa`
-    # requirement to ^0.10, which conflicts with webauthn-rs 0.6.2's
-    # crypto-glue 0.2.2, pinned to `rsa = "^0.10.0-rc.18", features =
-    # ["sha2"]` (a feature the final 0.10.0 release dropped). Rehearsed in
-    # the framework repo 2026-11-23: blocked on exactly that conflict.
-    # Review-by: 2026-12-05 (aligned with RUSTSEC-2023-0071's date below).
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.x via jsonwebtoken ES256/ES384 (autumn-web `jwt` feature, default-on) -> p256/p384 -> elliptic-curve 0.13; fix needs crypto-bigint >=0.7.6; jsonwebtoken 12.0.0 exists and fixes this but is blocked by webauthn-rs/crypto-glue's rsa ^0.10.0-rc.18 + sha2-feature pin (same blocker as RUSTSEC-2023-0071); review-by 2026-12-05" },
     # RUSTSEC-2026-0441 — `pin-utils` is unmaintained: no one fixes a new bug in it.
     # https://rustsec.org/advisories/RUSTSEC-2026-0441
     #

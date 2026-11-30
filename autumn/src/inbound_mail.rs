@@ -470,10 +470,9 @@ mod sns_verify {
         use rsa::pkcs8::DecodePublicKey as _;
         use sha2::Digest as _;
 
-        // `rsa` 0.9 uses `digest` 0.10, and `sha1`/`sha2` use `digest` 0.11, so
-        // `Pkcs1v15Sign::new::<Sha256>()` does not compile. Use
-        // `new_unprefixed()` and put the DigestInfo DER structure
-        // (RFC 8017 §9.2) in front of the hash.
+        // `Pkcs1v15Sign::new::<Sha256>()` needs the `oid` feature of `sha1` and
+        // `sha2`, which this crate does not turn on. Use `new_unprefixed()` and
+        // put the DigestInfo DER structure (RFC 8017 §9.2) in front of the hash.
         //
         // SHA-1 DigestInfo prefix: SEQUENCE { SEQUENCE { OID sha1, NULL }, OCTET STRING }
         const SHA1_DI_PREFIX: &[u8] = &[
@@ -486,7 +485,7 @@ mod sns_verify {
             0x01, 0x05, 0x00, 0x04, 0x20,
         ];
 
-        let public_key = rsa::RsaPublicKey::from_public_key_der(spki_der).map_err(|_| ())?;
+        let public_key = rsa::PublicKey::from_public_key_der(spki_der).map_err(|_| ())?;
         if sig_version == "2" {
             let hash = sha2::Sha256::digest(message);
             let mut digest_info = SHA256_DI_PREFIX.to_vec();

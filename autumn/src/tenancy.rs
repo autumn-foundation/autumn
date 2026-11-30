@@ -614,14 +614,17 @@ async fn extract_tenant_from_parts_inner(
                 validation.validate_aud = false;
             }
 
-            let token_data = ::jsonwebtoken::decode::<serde_json::Value>(
-                token,
-                &::jsonwebtoken::DecodingKey::from_secret(secret.expose_secret().as_bytes()),
-                &validation,
-            )
-            .map_err(|e| {
-                crate::AutumnError::unauthorized_msg(format!("JWT validation failed: {e}"))
-            })?;
+            // An empty secret is refused here, so it fails closed.
+            let decoding_key =
+                ::jsonwebtoken::DecodingKey::from_secret(secret.expose_secret().as_bytes())
+                    .map_err(|e| {
+                        crate::AutumnError::unauthorized_msg(format!("JWT secret is unusable: {e}"))
+                    })?;
+            let token_data =
+                ::jsonwebtoken::decode::<serde_json::Value>(token, &decoding_key, &validation)
+                    .map_err(|e| {
+                        crate::AutumnError::unauthorized_msg(format!("JWT validation failed: {e}"))
+                    })?;
 
             // `set_audience` checks `aud` only when the claim is present and accepts tokens that
             // omit it, so reject a missing `aud` here.
