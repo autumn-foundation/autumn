@@ -190,6 +190,21 @@ same value `Db` and repositories set for the session when none is configured.
 An unset idle timeout is sent as `DEFAULT`, so a role or database default
 stays in effect. When neither value is set, no extra statement is sent.
 
+## A cancelled transaction
+
+A transaction can stop before it ends: a request deadline, a client
+disconnect, or a `tokio::time::timeout` drops its future. If `Db` then drops
+inside the open transaction, it closes the connection. It does not return it
+to the pool. Postgres rolls back and releases the locks at once (#3844).
+
+- This covers `db.tx`, `db.tx_with`, `db.tx_immediate`, and a diesel
+  `transaction` on `&mut *db`.
+- A transactional `TestApp` keeps its connection, because all its data is in
+  one test transaction.
+- A connection taken from the pool directly (`pool.get()`) does not get this
+  check. Neither does a `BEGIN` sent as raw SQL. Use `Db` for these
+  transactions.
+
 ## Nesting policy
 
 Nested `Db::tx` / `Db::tx_with` calls are **rejected at runtime**:
