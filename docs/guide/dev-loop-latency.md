@@ -610,8 +610,8 @@ On a CPU-constrained or heavily virtualized runner, firing `ceiling ×
 load_multiplier` concurrent OS threads can itself become the bottleneck,
 inflating *all* measured latencies (including shed responses, which the
 framework rejects in well under a millisecond server-side — verified
-directly, with no network stack involved, by the `autumn/tests/integration/
-load_shed.rs` and `autumn/src/middleware/load_shed.rs` test suites). If
+directly, with no network stack involved, by the `crates/autumn-web/tests/integration/
+load_shed.rs` and `crates/autumn-web/src/middleware/load_shed.rs` test suites). If
 `--overload` reports shed latency far above the 5ms budget on a busy or
 small runner, prefer those in-process tests as the authoritative check of
 the framework's admission-control contract, and treat the live benchmark's

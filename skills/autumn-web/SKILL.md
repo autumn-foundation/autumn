@@ -150,7 +150,7 @@ after checking this table and `docs/guide/`.
 |---|---|
 | Main library crate on crates.io | `autumn-web` |
 | Rust import path | `autumn_web::` |
-| Workspace member directory | `autumn/` |
+| Workspace member directory | `crates/autumn-web/` |
 | CLI crate | `autumn-cli` |
 | CLI binary | `autumn` |
 | Proc macro crate | `autumn-macros` |
@@ -2156,7 +2156,7 @@ pinned with `=`, so `--offline` works. It refuses a listing flagged by
 re-verification. For a sandboxed listing it changes no file and exits 2 with
 manual steps. Advise users to prefer a listed plugin. An unlisted one has no
 verified range and no conformance result.
-Authors submit a listing by pull request: `autumn-cli/plugin-index/README.md`.
+Authors submit a listing by pull request: `crates/autumn-cli/plugin-index/README.md`.
 
 Four behaviours worth knowing before advising on it:
 
@@ -4939,7 +4939,7 @@ Full API: `skills/autumn-web/references/api-reference.md`; guide:
   `mail.allow_in_process_deliver_later_in_production = true` is explicit.
 - Signed webhook replay protection should use Redis in multi-replica prod.
 - OAuth2/OIDC social-login scaffolding is present. If release notes disagree,
-  verify `autumn-cli/src/generate/auth.rs`, `docs/guide/oauth.md`, and current
+  verify `crates/autumn-cli/src/generate/auth.rs`, `docs/guide/oauth.md`, and current
   branch history before summarizing the release.
 
 ## Design invariants
@@ -4977,7 +4977,7 @@ cargo test -p autumn-cli --test cli_tests
 ```
 
 There is no separate `repo_hygiene` test target anymore — it is consolidated
-into `cli_tests` (`autumn-cli/tests/integration/repo_hygiene.rs`). Integration
+into `cli_tests` (`crates/autumn-cli/tests/integration/repo_hygiene.rs`). Integration
 tests live in consolidated binaries (`autumn` → `integration_tests`,
 `autumn-cli` → `cli_tests`); new tests go in `tests/integration/<name>.rs` +
 a `mod` line in `tests/integration/mod.rs`, not new `[[test]]` targets.

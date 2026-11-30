@@ -60,7 +60,7 @@ Success = Developers can enable CORS for specific origins simply by updating `au
 
 ## Implementation Notes
 
-Delivered in `autumn/src/config.rs` (`CorsConfig`) and `autumn/src/router.rs`
+Delivered in `crates/autumn-web/src/config.rs` (`CorsConfig`) and `crates/autumn-web/src/router.rs`
 (`apply_cors_middleware`, `build_cors_layer`).
 
 - Config struct exposes `allowed_origins`, `allowed_methods`, `allowed_headers`,

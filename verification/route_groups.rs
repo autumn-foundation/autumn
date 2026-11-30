@@ -5,8 +5,8 @@ verus! {
 // Route groups and per-role mounting (issue #3544, ADR 0036).
 //
 // The runtime is `RolePreset::mounts_group`, `Role::mounts_group`,
-// `retain_mounted_groups` in `autumn/src/app.rs` and
-// `groups_mounted_by_no_preset` in `autumn/src/config.rs`. A group is an
+// `retain_mounted_groups` in `crates/autumn-web/src/app.rs` and
+// `groups_mounted_by_no_preset` in `crates/autumn-web/src/config.rs`. A group is an
 // integer here. The proofs show:
 //
 // - A role without `mount` mounts every group.

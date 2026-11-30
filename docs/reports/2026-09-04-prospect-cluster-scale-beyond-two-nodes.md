@@ -8,8 +8,8 @@ every known peer directly, no indirect probing, no quorum anywhere) and says,
 in its own words: *"That is a sound design at two nodes and an unproven one
 beyond that. Treat larger fleets as future work, not as a supported
 configuration."* The only test coverage that exists —
-`autumn/tests/integration/cluster_two_node.rs` (real-socket L2/L3 tests) and
-`autumn/src/cluster/tests.rs` (deterministic virtual-clock unit tests, one
+`crates/autumn-web/tests/integration/cluster_two_node.rs` (real-socket L2/L3 tests) and
+`crates/autumn-web/src/cluster/tests.rs` (deterministic virtual-clock unit tests, one
 `async fn` per behavior) — never spins up more than two real cluster members;
 the one three-party test in `tests.rs` (line 646, "a third node with the
 wrong secret") is about auth rejection, not scale.
@@ -45,8 +45,8 @@ way in a real deployment.
 ## 🔍 Prior art
 
 - `grep -rn` across the repo for cluster test coverage: only
-  `autumn/tests/integration/cluster_two_node.rs` (2-node, real sockets) and
-  `autumn/src/cluster/tests.rs` (2-node, virtual clock) exist. No file
+  `crates/autumn-web/tests/integration/cluster_two_node.rs` (2-node, real sockets) and
+  `crates/autumn-web/src/cluster/tests.rs` (2-node, virtual clock) exist. No file
   anywhere constructs 3+ real cluster members.
 - `docs/adr/` — no ADR covers cluster scale-out; the clustering guide itself
   is the only design record, and it states the open question directly rather
@@ -126,8 +126,8 @@ Committed before any node is ever started or any assertion is written.
   (`TestApp` + `install_from_config` + `ClusterHandle`), just N=5 instead of
   N=2.
 - **Containment:** apparatus is one new, throwaway test file
-  (`autumn/tests/prospect_cluster_scale.rs`) plus a temporary `[[test]]`
-  entry in `autumn/Cargo.toml`, both added on this branch, run only via local
+  (`crates/autumn-web/tests/prospect_cluster_scale.rs`) plus a temporary `[[test]]`
+  entry in `crates/autumn-web/Cargo.toml`, both added on this branch, run only via local
   `cargo test` in this sandbox — never pushed to CI, never added to
   `tests/integration/mod.rs`'s consolidated binary. Both are reverted before
   this report's final commit; only the report and its embedded results
@@ -140,7 +140,7 @@ rather than by softening the claim:
 
 1. **The reproduce recipe pointed at a file that was never committed
    anywhere.** The original Apparatus/Reproduce text said to "restore
-   `autumn/tests/prospect_cluster_scale.rs` from git history" — but per
+   `crates/autumn-web/tests/prospect_cluster_scale.rs` from git history" — but per
    this ledger's own containment rule the file was written, run, and
    reverted *before* the first commit, so no commit on this branch ever
    contained it. Reproduction was actually impossible from the instructions
@@ -406,7 +406,7 @@ and the `members()` implementation before deciding this, not assumed:
 `docs/guide/clustering.md` states the view is *"local: replicated `Alive`
 records, minus peers this node currently considers down... Two nodes can
 briefly disagree about the view — that is exactly what eventually
-consistent means here."* `autumn/src/cluster/mod.rs`'s `members()`
+consistent means here."* `crates/autumn-web/src/cluster/mod.rs`'s `members()`
 confirms `status` is computed per-node from a local monotonic clock read
 and a never-replicated "overlay," not copied from the merged document.
 Comparing it for cross-node equality would test a property the design
@@ -536,8 +536,8 @@ disagreement). Re-ran 4 more times (60 total across all fifteen passes)
 
 ## 🧪 Apparatus
 
-One throwaway test file, `autumn/tests/prospect_cluster_scale.rs` (a
-temporary `[[test]]` entry added to `autumn/Cargo.toml` to build it,
+One throwaway test file, `crates/autumn-web/tests/prospect_cluster_scale.rs` (a
+temporary `[[test]]` entry added to `crates/autumn-web/Cargo.toml` to build it,
 `test-support` feature enabled), copying `cluster_two_node.rs`'s own
 harness conventions (`ClusterConfig`, `install_from_config`, `ClusterHandle`,
 a two-sided `describe()` failure formatter) and scaling them to 5 members.
@@ -1111,7 +1111,7 @@ is reverted before the report is finalized), so its exact source (revision
 15, post all twenty-three Codex corrections above) is embedded below rather
 than referenced by history. This is now the durable artifact.
 
-1. Add this entry to `autumn/Cargo.toml`, immediately after the existing
+1. Add this entry to `crates/autumn-web/Cargo.toml`, immediately after the existing
    `[[test]] name = "integration_tests"` block:
 
    ```toml
@@ -1120,7 +1120,7 @@ than referenced by history. This is now the durable artifact.
    path = "tests/prospect_cluster_scale.rs"
    ```
 
-2. Save the following as `autumn/tests/prospect_cluster_scale.rs`:
+2. Save the following as `crates/autumn-web/tests/prospect_cluster_scale.rs`:
 
    ```rust
    //! PROSPECT ASSAY APPARATUS — throwaway, not for merge.
@@ -1129,7 +1129,7 @@ than referenced by history. This is now the durable artifact.
    //! `docs/reports/2026-09-04-prospect-cluster-scale-beyond-two-nodes.md`:
    //! does the full-broadcast, no-quorum gossip cluster converge correctly at
    //! N=5? Deliberately copies the existing 2-node test's harness conventions
-   //! (`autumn/tests/integration/cluster_two_node.rs`) scaled up to 5 members,
+   //! (`crates/autumn-web/tests/integration/cluster_two_node.rs`) scaled up to 5 members,
    //! star-seeded from node 1. No production code changes; this file and its
    //! `[[test]]` Cargo.toml entry are reverted after the assay runs — its
    //! source is embedded verbatim in the report's Reproduce section instead.
@@ -1611,6 +1611,6 @@ than referenced by history. This is now the durable artifact.
      --test prospect_cluster_scale -- --nocapture   # the N=5 assay, repeat 3-4x
    ```
 
-4. Revert `autumn/Cargo.toml` and delete
-   `autumn/tests/prospect_cluster_scale.rs` afterward — per this ledger's
+4. Revert `crates/autumn-web/Cargo.toml` and delete
+   `crates/autumn-web/tests/prospect_cluster_scale.rs` afterward — per this ledger's
    containment rule, the apparatus does not merge.

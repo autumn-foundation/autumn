@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-autumn-web = { path = "../../autumn" }
+autumn-web = { path = "../../crates/autumn-web" }
 # The maud `html!` macro expands to `::maud::` paths, so any crate that calls it
 # needs `maud` as a direct dependency (used by the `/` WASM-island page).
 maud = { version = "0.27", features = ["axum"] }

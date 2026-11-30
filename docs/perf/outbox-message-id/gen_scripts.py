@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the Postgres SQL that autumn/src/outbox.rs issues as a psql
+"""Write the Postgres SQL that crates/autumn-web/src/outbox.rs issues as a psql
 workload, plus the outbox/inbox schema it ships.
 
 Usage: [MSG_ID=v4|v7] gen_scripts.py OUT_DIR MESSAGES [REPO_ROOT]
@@ -33,7 +33,7 @@ from pathlib import Path
 out = Path(sys.argv[1])
 messages = int(sys.argv[2])
 root = Path(sys.argv[3]) if len(sys.argv) > 3 else Path(__file__).resolve().parents[3]
-src = (root / "autumn/src/outbox.rs").read_text()
+src = (root / "crates/autumn-web/src/outbox.rs").read_text()
 out.mkdir(parents=True, exist_ok=True)
 
 

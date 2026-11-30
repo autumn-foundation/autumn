@@ -215,6 +215,6 @@ with only form tools gets no `404`.
 - The tool derivation needs no browser. Test `tools.json` with `TestApp`
   and `.mount_webmcp()`.
 - Node runs the test cases for the script
-  (`autumn/tests/fixtures/webmcp/shim_harness.js`).
+  (`crates/autumn-web/tests/fixtures/webmcp/shim_harness.js`).
 - The browser cases need Chromium and the `system-tests` feature. Use
   `SystemTest::new().mount_webmcp()`.

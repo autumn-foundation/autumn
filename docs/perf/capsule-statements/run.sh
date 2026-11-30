@@ -14,7 +14,7 @@ export LEDGER_GATE=$gate
 # Job control puts the background job in its own process group (pgid = pid),
 # so the trap below can stop cargo AND the test binary it spawned.
 set -m
-(cd "$(git rev-parse --show-toplevel)/autumn" && cargo test --features ledger-profile --test integration_tests ledger_capsule_profile -- --ignored --nocapture >"$log" 2>&1) &
+(cd "$(git rev-parse --show-toplevel)/crates/autumn-web" && cargo test --features ledger-profile --test integration_tests ledger_capsule_profile -- --ignored --nocapture >"$log" 2>&1) &
 pid=$!
 # If the driver exits for any reason (a failed psql under `set -e`, Ctrl-C),
 # do not leave the gated test polling for an ack that will never come: kill the

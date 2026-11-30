@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/db/fleet_ownership.rs"
+file = "crates/autumn-web/src/db/fleet_ownership.rs"
 function = "autumn_web::db::fleet_ownership::PgSlotOwnership::ensure_schema"
 
 [plan]

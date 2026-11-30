@@ -81,13 +81,13 @@
 #
 # TRUTH SET — three mechanical sources, no hand-written key list:
 #
-#   1. `autumn/tests/fixtures/schema_keys.snapshot` (484 leaves) — the compiled
+#   1. `crates/autumn-web/tests/fixtures/schema_keys.snapshot` (484 leaves) — the compiled
 #      `AutumnConfig` schema. Normally a checked-in snapshot is the wrong
 #      authority for a drift gate: it is one forgotten regeneration away from
 #      gating the docs against a config that no longer exists, which is the very
 #      failure this script is for. This one is safe because it does not depend on
 #      anyone remembering. `schema_keys_snapshot_guard`
-#      (`autumn/tests/integration/schema_drift_guard.rs`) asserts the snapshot
+#      (`crates/autumn-web/tests/integration/schema_drift_guard.rs`) asserts the snapshot
 #      BOTH ways against `AutumnConfig::schema_leaf_paths()` on every CI run —
 #      keys removed without a `DEPRECATED_CONFIG_KEYS` entry fail, and keys added
 #      without regenerating fail too. The file cannot drift from the compiled
@@ -114,7 +114,7 @@
 #      config; the runtime carries the same `val.is_table()` guard for exactly
 #      that reason.
 #
-#   3. `autumn-cli/src/dev.rs`'s `DevConfig` struct — the `[dev]` keys the CLI
+#   3. `crates/autumn-cli/src/dev.rs`'s `DevConfig` struct — the `[dev]` keys the CLI
 #      reads from `autumn.toml` itself, outside `AutumnConfig`. `watch_dirs` is
 #      documented in README.md and is genuinely read (`load_dev_config`), so it is
 #      a real key the framework schema cannot see. The FIELDS are parsed from that
@@ -285,7 +285,7 @@
 #     Extracting a schema for them is also not the cheap fix it looks like: the
 #     `[media]` subtree is owned by TWO structs in two crates — the runtime
 #     `autumn-media-plugin::MediaConfig` and the deploy-side host config in
-#     `autumn-cli/src/deploy/media.rs` — and a naive single-file extraction
+#     `crates/autumn-cli/src/deploy/media.rs` — and a naive single-file extraction
 #     reported 13 correct lines in `deployment.md` (`api_port`, `unit_name`,
 #     `binary_path`, …) as drift, because they live in the other struct. The
 #     real fix is one line in the plugin (`deny_unknown_fields` on `MediaConfig`,
@@ -337,7 +337,7 @@ ROOT = sys.argv[2]
 
 # ── Truth set 1: the compiled config schema ───────────────────────────────────
 
-SNAPSHOT = os.path.join(ROOT, "autumn", "tests", "fixtures", "schema_keys.snapshot")
+SNAPSHOT = os.path.join(ROOT, "crates", "autumn-web", "tests", "fixtures", "schema_keys.snapshot")
 
 
 def load_schema():
@@ -399,7 +399,7 @@ def plugin_roots():
 
 # ── Truth set 3: `[dev]` keys owned by the CLI, not by AutumnConfig ───────────
 
-DEV_CONFIG_SOURCE = os.path.join(ROOT, "autumn-cli", "src", "dev.rs")
+DEV_CONFIG_SOURCE = os.path.join(ROOT, "crates", "autumn-cli", "src", "dev.rs")
 DEV_CONFIG_STRUCT = re.compile(r"struct\s+DevConfig\s*\{(.*?)\n\}", re.S)
 STRUCT_FIELD = re.compile(r"^\s*(?:pub\s+)?([a-z_][a-z0-9_]*)\s*:", re.M)
 
@@ -559,7 +559,7 @@ TOML_FILE_NAME = re.compile(r"\b([A-Za-z0-9_.\-]+\.(?:toml|lock)(?:\.example)?)\
 # `autumn-docker`, `autumn-capsules`, `autumn-split-web`. So the NAME cannot tell
 # an overlay from the two other Autumn-branded TOML formats, which are different
 # schemas entirely and must not be judged against the config:
-#   `autumn-starter.toml`  — the starter manifest (`autumn-cli/src/starters/manifest.rs`)
+#   `autumn-starter.toml`  — the starter manifest (`crates/autumn-cli/src/starters/manifest.rs`)
 #   `autumn.generate.toml` — the scaffold intent file (`docs/guide/generators.md`)
 NOT_CONFIG_TOML = {"autumn-starter.toml", "autumn.generate.toml"}
 # Both separators: the loader reads `autumn-<profile>.toml`, and the container
@@ -1592,7 +1592,7 @@ Fix each one where it lives:
   - renamed key    -> use the current name (the `did you mean` hint is the
                       closest key in the same section)
   - key that never existed -> drop the line, or document the key that does the
-                      job (`autumn/tests/fixtures/schema_keys.snapshot` is the
+                      job (`crates/autumn-web/tests/fixtures/schema_keys.snapshot` is the
                       full list of 484)
   - not an autumn.toml fence -> say which file it IS, with a `# fly.toml`
                       marker comment in the fence or a lead-in sentence naming

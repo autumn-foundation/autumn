@@ -57,15 +57,15 @@ const MIGRATION_FILES: &[&str] = &[
     include_str!("../migrations/20260524000000_add_search_to_pages/up.sql"),
     include_str!("../migrations/20260601000000_add_api_credentials/up.sql"),
     include_str!("../migrations/20260721000000_add_collections/up.sql"),
-    // Framework migration (autumn/repository_commit_hook_migrations): the
+    // Framework migration (crates/autumn-web/repository_commit_hook_migrations): the
     // durable queue `commit_hooks = true` (src/repositories.rs) stages
     // `PageHooks`'s `after_*_commit` intents into. Normally applied
     // automatically alongside `FRAMEWORK_MIGRATIONS` when an app boots via
     // `.run()`; `TestApp::with_db` does not run it, so — same convention as
-    // `autumn/tests/integration/sharding_commit_hooks.rs` — it is applied
+    // `crates/autumn-web/tests/integration/sharding_commit_hooks.rs` — it is applied
     // here by hand.
     include_str!(
-        "../../../autumn/repository_commit_hook_migrations/20260515000000_create_repository_commit_hook_queue/up.sql"
+        "../../../crates/autumn-web/repository_commit_hook_migrations/20260515000000_create_repository_commit_hook_queue/up.sql"
     ),
 ];
 

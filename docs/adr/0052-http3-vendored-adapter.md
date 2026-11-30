@@ -27,7 +27,7 @@ the app directly on the internet wants HTTP/3 without a proxy.
 1. Use `axum-h3` as it is. Rejected: blocker 2 is a security hole.
 2. Send the fixes upstream and wait for a release. Rejected: a 0.0.x crate
    with one maintainer would gate a security-relevant path.
-3. Vendor the adapter into `autumn/src/http3.rs`, on `h3` and `h3-quinn`
+3. Vendor the adapter into `crates/autumn-web/src/http3.rs`, on `h3` and `h3-quinn`
    directly, without `h3-util`.
 
 ## Decision

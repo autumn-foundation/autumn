@@ -206,7 +206,7 @@ pub fn lint() -> Lane {
             Step::cmd(
                 "widget-runtime-parses",
                 "Check the widget runtime parses",
-                "node --check autumn/vendor/autumn-widgets.js",
+                "node --check crates/autumn-web/vendor/autumn-widgets.js",
             )
             .in_shard(GATES),
             // The search family's runtime (#3408) is its own file. The server
@@ -214,7 +214,7 @@ pub fn lint() -> Lane {
             Step::cmd(
                 "widget-search-runtime-parses",
                 "Check the search widget runtime parses",
-                "node --check autumn/vendor/autumn-widgets-search.js",
+                "node --check crates/autumn-web/vendor/autumn-widgets-search.js",
             )
             .in_shard(GATES),
             panic_gate().in_shard(GATES),

@@ -15,7 +15,7 @@ describe.
 
 ## Door class and reversal cost
 
-**Two-way door.** Adding one repo-hygiene test (`autumn-cli/tests/integration/`
+**Two-way door.** Adding one repo-hygiene test (`crates/autumn-cli/tests/integration/`
 or a root-level script check) that parses both TOML files and asserts the three
 sections are structurally equal is additive and reversible by deleting the test
 — under a day either way. Per this framework's own rule, a door this cheap is
@@ -38,7 +38,7 @@ moving on.
    the file that came second.
 2. **No test checks it.** The one test that touches both files,
    `the_frameworks_own_waivers_carry_a_reason`
-   (`autumn-cli/tests/integration/dependency_audit.rs:898-914`), loops over
+   (`crates/autumn-cli/tests/integration/dependency_audit.rs:898-914`), loops over
    `["deny.toml", "deny-sqlite.toml"]` independently and asserts each waiver
    has a `reason =`; it never compares the two files' entries to each other.
    No other test, script, or CI step (`.github/workflows/ci.yml`,
@@ -115,7 +115,7 @@ entry points — `scripts/check-advisories.sh` runs both configs, and the
 has an obvious home there: a repo-hygiene test parsing both TOML files and
 asserting `[advisories].ignore`, `[licenses].allow`, and `[sources]` match
 field-for-field, without restructuring anything that exists today. `autumn
-doctor`'s `dependencies` check (#1633) is not such a seam: `autumn-cli/src/deps.rs`
+doctor`'s `dependencies` check (#1633) is not such a seam: `crates/autumn-cli/src/deps.rs`
 hard-codes `POLICY_FILE = "deny.toml"` and never reads `deny-sqlite.toml`, so
 it audits only one of the two graphs this ADR is about.
 
@@ -143,7 +143,7 @@ grep -n "IN SYNC\|share the same advisories" deny-sqlite.toml CONTRIBUTING.md
 grep -n "IN SYNC\|keep.*sync" deny.toml   # deny.toml itself asserts no such obligation
 
 # The only test touching both files checks reasons, not cross-file equality
-sed -n '898,914p' autumn-cli/tests/integration/dependency_audit.rs
+sed -n '898,914p' crates/autumn-cli/tests/integration/dependency_audit.rs
 
 # No script or CI step diffs the two files against each other
 grep -rn "deny-sqlite" .github/workflows/ci.yml scripts/check-advisories.sh

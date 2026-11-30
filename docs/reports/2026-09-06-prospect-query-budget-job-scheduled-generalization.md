@@ -33,8 +33,8 @@ memo next (maintainer, or the Ledger/Bolt personas it names).
   `#[job]`/`#[scheduled]` and `#[query_budget]`) — evidence the original
   scope-out is load-bearing and real engineering is needed.
 - **Conditions:** trybuild fixtures added to the existing consolidated
-  `integration_tests` binary (`autumn/tests/compile-fail/`,
-  `autumn/tests/compile-pass/`), run via `cargo test -p autumn-web --test
+  `integration_tests` binary (`crates/autumn-web/tests/compile-fail/`,
+  `crates/autumn-web/tests/compile-pass/`), run via `cargo test -p autumn-web --test
   integration_tests query_budget_compile_fail_tests` / `compile_pass_tests`,
   matching every other `#[query_budget]` fixture's convention (local stub
   types, pinned `.stderr` snapshot). No changes to `autumn-macros` itself.
@@ -42,7 +42,7 @@ memo next (maintainer, or the Ledger/Bolt personas it names).
   Riskiest assumption first: whether the walker's accessor check is
   receiver-type-agnostic (works on *any* `.db()`/`.repo()` call, not just one
   rooted in a signature-typed handle) — read from
-  `autumn-macros/src/query_budget.rs` before writing any fixture, then
+  `crates/autumn-macros/src/query_budget.rs` before writing any fixture, then
   confirmed by compiling one.
 - **Containment:** additive test fixtures only, on this session's designated
   branch; no production code path touched; the prototype is the fixtures
@@ -60,7 +60,7 @@ memo next (maintainer, or the Ledger/Bolt personas it names).
   boundary. The same page's "Scope of the first slice" lists "background
   jobs, `#[scheduled]` tasks" as deliberately excluded — the tension between
   these two statements is exactly what item 3 asked to resolve.
-- Reading `autumn-macros/src/job.rs` and `autumn-macros/src/scheduled.rs`:
+- Reading `crates/autumn-macros/src/job.rs` and `crates/autumn-macros/src/scheduled.rs`:
   both re-emit the annotated `ItemFn` completely unchanged (`quote! {
   #input_fn ... }`), with no wrapping `async` block or closure — unlike
   `#[secured]`/`#[step_up]`/`#[authorize]`/`#[throttle]` (which wrap the body)
@@ -70,7 +70,7 @@ memo next (maintainer, or the Ledger/Bolt personas it names).
   `#[query_budget]` and `#[job]`/`#[scheduled]` — that half of item 3's
   framing was already answered by inspection, not worth spending apparatus
   on.
-- Reading `autumn-macros/src/query_budget.rs` directly: `signature_handles`
+- Reading `crates/autumn-macros/src/query_budget.rs` directly: `signature_handles`
   (line 1499) seeds the tracked-handle set only from parameters whose *type*
   matches `HANDLE_TYPES`/`…Db`/`…Repository` — `AppState` does not qualify,
   confirming a `#[job]`/`#[scheduled]` handler's own parameter is never
@@ -83,9 +83,9 @@ memo next (maintainer, or the Ledger/Bolt personas it names).
   read as handle-producing regardless of what `state` is, or what macro
   wraps the function that contains it.
 - Checked 3 of the 5 named background-job defects directly
-  (`Mailer::send_list_mail` — `autumn/src/mail.rs:2096`,
-  `PgSyncBackend::gc_tombstones` — `autumn/src/sync/server.rs:780`,
-  `PostgresSearchStore::write_documents` — `autumn-search/src/postgres.rs:338`):
+  (`Mailer::send_list_mail` — `crates/autumn-web/src/mail.rs:2096`,
+  `PgSyncBackend::gc_tombstones` — `crates/autumn-web/src/sync/server.rs:780`,
+  `PostgresSearchStore::write_documents` — `crates/autumn-search/src/postgres.rs:338`):
   none is itself a `#[job]`- or `#[scheduled]`-decorated function. All three
   are plain `&self` trait methods called from job/scheduled dispatch code
   elsewhere. `docs/guide/query-budgets.md` already states `#[query_budget]`
@@ -104,16 +104,16 @@ memo next (maintainer, or the Ledger/Bolt personas it names).
 Three trybuild fixtures, added to the existing consolidated suite exactly
 where every other `#[query_budget]` fixture lives (no new test harness):
 
-- `autumn/tests/compile-fail/query_budget_accessor_handle_n_plus_one.rs` —
+- `crates/autumn-web/tests/compile-fail/query_budget_accessor_handle_n_plus_one.rs` —
   control: an arbitrary two-argument function (non-`#[job]`-shaped) taking a
   local stub `AppState` (deliberately named so it does **not** match
   `HANDLE_TYPES`/`…Db`/`…Repository`), calling `state.db().find_author(id)`
   inside a `for` loop. `#[query_budget(1)]`.
-- `autumn/tests/compile-fail/query_budget_job_shaped_accessor_n_plus_one.rs`
+- `crates/autumn-web/tests/compile-fail/query_budget_job_shaped_accessor_n_plus_one.rs`
   — the real target: identical accessor pattern, but the signature is
   exactly the shape `#[job]` enforces — `async fn(state: AppState, args:
   SendDigestArgs)` — with the loop reading `args.recipient_ids`. `#[query_budget(1)]`.
-- `autumn/tests/compile-pass/query_budget_job_shaped_accessor_batched.rs` —
+- `crates/autumn-web/tests/compile-pass/query_budget_job_shaped_accessor_batched.rs` —
   control: the same job-shaped signature and accessor, with the per-row
   lookup batched ahead of the loop (`state.db().find_recipients(&ids)`).
   Must build clean — proves the analysis is counting, not just always
@@ -136,7 +136,7 @@ where every other `#[query_budget]` fixture lives (no new test harness):
   every other fixture in this family. `db()` is added to the real
   `AppState` via a local extension trait rather than a real connection
   pool — the walker's accessor check is a syntactic name match
-  (`autumn-macros/src/query_budget.rs`'s `expr_is_handle`), not a type
+  (`crates/autumn-macros/src/query_budget.rs`'s `expr_is_handle`), not a type
   resolution, so this is a faithful stand-in without pulling the `db`
   feature's runtime into a compile-time-only fixture. This was the one
   remaining instrument gap named below; it is now closed.
@@ -148,7 +148,7 @@ where every other `#[query_budget]` fixture lives (no new test harness):
   assay — only that the walker mechanism itself is not the blocker.
 - **Update (second Codex review round) — a real soundness bug found and
   fixed, not just a documentation gap.** Checking one of the 3 defects named
-  above against real code (`autumn-search/src/postgres.rs:365`,
+  above against real code (`crates/autumn-search/src/postgres.rs:365`,
   `PostgresSearchStore::write_documents`), the review pointed out its handle
   binds as `let mut conn = self.conn().await?;` — an async, fallible
   accessor — and that neither `expr_is_handle` nor `chain_root_is_handle`
@@ -164,7 +164,7 @@ where every other `#[query_budget]` fixture lives (no new test harness):
   query-free") — this case was neither read nor reported, just silently
   dropped.
 
-  Fixed in `autumn-macros/src/query_budget.rs`: `expr_is_handle` now peels
+  Fixed in `crates/autumn-macros/src/query_budget.rs`: `expr_is_handle` now peels
   `Expr::Await`/`Expr::Try` through a new, deliberately *narrower* helper
   (`awaited_expr_is_fresh_handle`) rather than recursing into the full
   `expr_is_handle`. The narrower helper matters — the first attempt at this
@@ -243,7 +243,7 @@ where every other `#[query_budget]` fixture lives (no new test harness):
 
 - **Update (fifth Codex review round) — the same gap, a different unwrap
   spelling, in a real named file.** `expr_is_handle`'s new `Expr::Try` arm
-  covers the `?` operator, but `autumn/src/seed.rs` documents its own
+  covers the `?` operator, but `crates/autumn-web/src/seed.rs` documents its own
   canonical usage as `let mut db = ctx.conn().await.expect("db
   connection");` — `.expect(...)`, not `?`. Verified against the actual
   file: both the module doc example and `SeedContext::conn`'s own doc
@@ -272,7 +272,7 @@ where every other `#[query_budget]` fixture lives (no new test harness):
   reverted rather than patched further.** The review correctly identified
   that `db.pool().get().await?` (a deadpool/bb8-style connection checkout —
   `autumn-cli`'s own generated scaffold tests emit exactly this at
-  `autumn-cli/src/generate/scaffold.rs:14419`) is still not caught: `get`
+  `crates/autumn-cli/src/generate/scaffold.rs:14419`) is still not caught: `get`
   is not a recognized accessor name, and `awaited_expr_is_fresh_handle`
   only checked the outermost method name, never the receiver. A fix was
   written — recurse into the receiver for any non-accessor terminal name,
@@ -446,17 +446,17 @@ cargo test -p autumn-web --test integration_tests compile_pass_tests -- --nocapt
 cargo test -p autumn-macros --lib
 ```
 
-Fixtures: `autumn/tests/compile-fail/query_budget_accessor_handle_n_plus_one.rs`,
-`autumn/tests/compile-fail/query_budget_job_shaped_accessor_n_plus_one.rs`,
-`autumn/tests/compile-fail/query_budget_real_job_accessor_n_plus_one.rs`,
-`autumn/tests/compile-fail/query_budget_real_scheduled_accessor_n_plus_one.rs`,
-`autumn/tests/compile-fail/query_budget_await_try_accessor_n_plus_one.rs`,
-`autumn/tests/compile-fail/query_budget_expect_accessor_n_plus_one.rs`
+Fixtures: `crates/autumn-web/tests/compile-fail/query_budget_accessor_handle_n_plus_one.rs`,
+`crates/autumn-web/tests/compile-fail/query_budget_job_shaped_accessor_n_plus_one.rs`,
+`crates/autumn-web/tests/compile-fail/query_budget_real_job_accessor_n_plus_one.rs`,
+`crates/autumn-web/tests/compile-fail/query_budget_real_scheduled_accessor_n_plus_one.rs`,
+`crates/autumn-web/tests/compile-fail/query_budget_await_try_accessor_n_plus_one.rs`,
+`crates/autumn-web/tests/compile-fail/query_budget_expect_accessor_n_plus_one.rs`
 (all six with pinned `.stderr` snapshots), and
-`autumn/tests/compile-pass/query_budget_job_shaped_accessor_batched.rs`,
-`autumn/tests/compile-pass/query_budget_bare_await_not_promoted.rs`,
-`autumn/tests/compile-pass/query_budget_awaited_builder_name_not_promoted.rs`.
-Wired into `autumn/tests/integration/compile_fail.rs`'s existing
+`crates/autumn-web/tests/compile-pass/query_budget_job_shaped_accessor_batched.rs`,
+`crates/autumn-web/tests/compile-pass/query_budget_bare_await_not_promoted.rs`,
+`crates/autumn-web/tests/compile-pass/query_budget_awaited_builder_name_not_promoted.rs`.
+Wired into `crates/autumn-web/tests/integration/compile_fail.rs`'s existing
 `query_budget_compile_fail_tests` / `compile_pass_tests` functions. The
 `autumn-macros` fix itself is `expr_is_handle`'s `Expr::Try` arm (no
 `Expr::Await` arm at that level — see the third-review-round update above),
@@ -466,7 +466,7 @@ fifth-review-round update above), plus the new
 names only — no `HANDLE_BUILDERS` branch, see the fourth-review-round
 update above) and `chain_root_is_handle`'s comment explaining why it
 deliberately does *not* peel the same way, all in
-`autumn-macros/src/query_budget.rs`.
+`crates/autumn-macros/src/query_budget.rs`.
 
 ## 🗄️ Dismantle
 

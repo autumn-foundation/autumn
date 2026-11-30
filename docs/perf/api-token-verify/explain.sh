@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS) of the statements
 # DbApiTokenStore::verify_scoped sends for one request, on the database the
-# harness (autumn/tests/integration/api_token_verify_profile.rs) left behind.
+# harness (crates/autumn-web/tests/integration/api_token_verify_profile.rs) left behind.
 # The token was last used a minute ago, so its last_used_at stamp is not due.
 # Writes run in a transaction that rolls back. Uses the PG* environment.
 set -euo pipefail

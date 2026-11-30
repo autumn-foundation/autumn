@@ -2,14 +2,14 @@
 
 ## 🎯 Workload
 
-`PostgresSearchStore::write_documents` (`autumn-search/src/postgres.rs`) is the
+`PostgresSearchStore::write_documents` (`crates/autumn-search/src/postgres.rs`) is the
 **single write path** behind both `SearchBackend::index` and
 `SearchBackend::index_unless_newer` — the doc comment says so explicitly, "so
 the conditional and unconditional forms cannot drift apart." It is what
-`SearchClient::backfill` (`autumn-search/src/client.rs`) calls once per batch
+`SearchClient::backfill` (`crates/autumn-search/src/client.rs`) calls once per batch
 of up to `DEFAULT_BACKFILL_BATCH` (500) documents, and `backfill` is itself
 the body of the framework's own `autumn_search_backfill` background job
-(`autumn-search/src/jobs.rs`) — the job that rebuilds a search index end to
+(`crates/autumn-search/src/jobs.rs`) — the job that rebuilds a search index end to
 end, the exact workload a large table's full reindex runs through.
 
 Before this fix, `write_documents` looped over its `documents` slice and
@@ -124,7 +124,7 @@ plain multi-row `VALUES` when unconditional."
 
 ## 🔧 Change
 
-`autumn-search/src/postgres.rs`: `write_documents` now builds one
+`crates/autumn-search/src/postgres.rs`: `write_documents` now builds one
 `UpsertRow` (a rendered column-value list plus that row's own `record_id`
 placeholder) per document, using the *exact same* per-field SQL generation
 as before (same `setweight`/`to_tsvector` expression, same casts, same
