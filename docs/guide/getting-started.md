@@ -94,7 +94,7 @@ For local development only, from an Autumn source checkout, install the CLI you
 just built:
 
 ```bash
-cargo install --path autumn-cli
+cargo install --path crates/autumn-cli
 ```
 
 Between releases the workspace can be ahead of the published crates while the
