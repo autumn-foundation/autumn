@@ -1194,8 +1194,8 @@ fn job_scope_id() -> String {
 
 /// Live scopes by capsule id, weakly held so a finished request's scope is
 /// freed even if deregistration is skipped.
-static REGISTRY: LazyLock<Mutex<HashMap<String, Weak<CaptureScope>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static REGISTRY: LazyLock<Mutex<HashMap<String, Weak<CaptureScope>, foldhash::fast::RandomState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::default()));
 
 /// Look a live scope up by the capsule id a connection marker carried.
 #[must_use]

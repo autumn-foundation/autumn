@@ -4,7 +4,7 @@
 
 bytes allocated: 3,972
 blocks allocated: 32
-peak live bytes (whole run): 1,003,915
+peak live bytes (whole run): 1,003,859
 
          bytes      blocks  site
 
