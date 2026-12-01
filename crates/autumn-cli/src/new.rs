@@ -435,6 +435,18 @@ pub fn framework_owned_files(
         );
     }
 
+    if opts.with_ui {
+        use std::fmt::Write as _;
+        // Plain `autumn dev` rebuilds the app on a save in the UI crate too.
+        let _ = write!(
+            autumn_toml,
+            "\n# The app's markup is in the UI crate (`autumn new --ui`).\n\
+             [dev]\n\
+             watch_dirs = [\"{}-ui/src\"]\n",
+            vars.project_name
+        );
+    }
+
     let dockerfile = if opts.with_api {
         // Resolve the i18n `COPY` anchors: copy `i18n/` for `--with-i18n`, else strip them so a
         // build context without `i18n/` still builds.
@@ -3842,6 +3854,14 @@ mod tests {
             "{docker}"
         );
 
+        let autumn_toml = &files["autumn.toml"];
+        assert!(
+            autumn_toml.contains("[dev]\nwatch_dirs = [\"demo-ui/src\"]\n"),
+            "plain `autumn dev` must rebuild on a UI crate save:\n{autumn_toml}"
+        );
+        let parsed: toml::Value = toml::from_str(autumn_toml).expect("autumn.toml parses");
+        assert_eq!(parsed["dev"]["watch_dirs"][0].as_str(), Some("demo-ui/src"));
+
         let build_rs = &files["build.rs"];
         assert!(
             build_rs.contains("cargo:rerun-if-changed=demo-ui/src/"),
@@ -3850,6 +3870,7 @@ mod tests {
 
         let plain = owned(GenerateOptions::default());
         assert!(!plain["build.rs"].contains("demo-ui"));
+        assert!(!plain["autumn.toml"].contains("demo-ui"));
         assert!(!plain["static/css/input.css"].contains("@source"));
         assert!(!plain["Dockerfile"].contains("demo-ui"));
     }
