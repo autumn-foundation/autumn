@@ -106,6 +106,7 @@ mod data_classification;
 #[cfg(feature = "db")]
 mod db_cancelled_tx_release;
 mod db_telemetry_tests;
+mod devtools;
 #[cfg(feature = "db")]
 mod directory_shard_router;
 #[cfg(feature = "db")]
@@ -296,6 +297,8 @@ mod model_derivation;
 mod model_field_attrs;
 #[cfg(feature = "db")]
 mod model_votable;
+#[cfg(feature = "db")]
+mod money_ledger_post_perf;
 #[cfg(feature = "db")]
 mod money_ledger_postgres;
 mod named_roles;

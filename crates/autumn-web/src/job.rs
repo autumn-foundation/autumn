@@ -1671,14 +1671,15 @@ impl JobAdminStoredRecord {
 
 #[derive(Debug)]
 struct JobAdminMemoryInner {
-    records: HashMap<String, JobAdminStoredRecord>,
+    records: HashMap<String, JobAdminStoredRecord, foldhash::fast::RandomState>,
     order: VecDeque<String>,
     history_limit: usize,
     /// Cancellation tokens for in-flight local delayed timers, keyed by job id.
     /// When a Scheduled local job is canceled via the admin API, the token is
     /// fired so the spawned timer task exits immediately and releases the unique
     /// lock rather than holding it until the original due time fires.
-    delay_cancelers: HashMap<String, tokio_util::sync::CancellationToken>,
+    delay_cancelers:
+        HashMap<String, tokio_util::sync::CancellationToken, foldhash::fast::RandomState>,
     /// Attempts of each job this process started and has not yet balanced in
     /// the `in_flight` gauge. Unlike `records`, it covers jobs another
     /// replica enqueued. Each attempt is balanced once: by the worker's
@@ -1709,10 +1710,10 @@ impl JobAdminMemoryBackend {
     pub fn with_history_limit(history_limit: usize) -> Self {
         Self {
             inner: Arc::new(RwLock::new(JobAdminMemoryInner {
-                records: HashMap::new(),
+                records: HashMap::default(),
                 order: VecDeque::new(),
                 history_limit: history_limit.max(1),
-                delay_cancelers: HashMap::new(),
+                delay_cancelers: HashMap::default(),
                 #[cfg(any(feature = "db", feature = "redis"))]
                 local_claims: HashMap::new(),
             })),
@@ -5892,6 +5893,10 @@ impl Default for LocalJobCoordination {
 
 #[derive(Default)]
 struct LocalJobCoordinationInner {
+    // These maps are keyed by unique keys and concurrency groups built from
+    // job payload fields, which can come from request data, so they keep
+    // std's DoS-resistant hasher. The other job maps are keyed by job names,
+    // queue names and framework-generated ids, and use foldhash.
     unique_holds: HashMap<String, LocalUniqueHold>,
     running_slots: HashMap<String, u32>,
     waiting: HashMap<String, VecDeque<QueuedJob>>,
@@ -6564,17 +6569,21 @@ const LOCAL_QUEUE_WARN_THRESHOLD: usize = 10_000;
 /// non-empty queue according to their [`QueueCursor`]. A fallback sweep ensures
 /// a job whose queue is somehow outside the drain order is never stranded.
 struct LocalQueueBuffer {
-    inner: std::sync::Mutex<HashMap<String, VecDeque<QueuedJob>>>,
+    inner: std::sync::Mutex<HashMap<String, VecDeque<QueuedJob>, foldhash::fast::RandomState>>,
     /// With `[jobs.tenants]` (#3072): each queue served round-robin by
     /// tenant, in place of `inner`.
-    fair: Option<std::sync::Mutex<HashMap<String, tenant_lanes::FairBucket<QueuedJob>>>>,
+    fair: Option<
+        std::sync::Mutex<
+            HashMap<String, tenant_lanes::FairBucket<QueuedJob>, foldhash::fast::RandomState>,
+        >,
+    >,
     notify: tokio::sync::Notify,
 }
 
 impl LocalQueueBuffer {
     fn new() -> Self {
         Self {
-            inner: std::sync::Mutex::new(HashMap::new()),
+            inner: std::sync::Mutex::new(HashMap::default()),
             fair: None,
             notify: tokio::sync::Notify::new(),
         }
@@ -6583,7 +6592,7 @@ impl LocalQueueBuffer {
     /// A buffer that serves each queue round-robin by tenant (#3072).
     fn with_tenant_fairness() -> Self {
         Self {
-            fair: Some(std::sync::Mutex::new(HashMap::new())),
+            fair: Some(std::sync::Mutex::new(HashMap::default())),
             ..Self::new()
         }
     }

@@ -190,6 +190,8 @@ GATED_MODULES=(
   crates/autumn-web/src/deadline.rs:default
   crates/autumn-web/src/idempotency.rs:default
   crates/autumn-web/src/inspector.rs:default
+  # The devtools recorder times each request through the ambient clock.
+  crates/autumn-web/src/devtools/recorder.rs:default
   crates/autumn-web/src/job_tracking.rs:default
   crates/autumn-web/src/lock.rs:default
   crates/autumn-web/src/log/capture.rs:default

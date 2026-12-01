@@ -147,8 +147,9 @@ vendor_in_tree_autumn_web() {
   # `autumn-macros-repository` as optional path dependencies, and each of those
   # (and autumn-macros itself) path-depends on autumn-macros-support, so cargo
   # reads all three manifests whatever the feature state. autumn-ui is a
-  # required path dependency of autumn-web. autumn-sketch is a required path
-  # dependency of autumn-cli (`autumn canary verdict`). The shared target/
+  # required path dependency of autumn-web, and so is autumn-devtools-core.
+  # autumn-sketch is a required path dependency of autumn-cli (`autumn canary
+  # verdict`). The shared target/
   # lives at the workspace root, so these crate dirs are source-only and cheap
   # to copy.
   local vendored=(
@@ -161,6 +162,7 @@ vendor_in_tree_autumn_web() {
     autumn-schema-core
     autumn-edge
     autumn-ui
+    autumn-devtools-core
     autumn-sketch
   )
   local crate

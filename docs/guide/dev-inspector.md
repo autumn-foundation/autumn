@@ -195,3 +195,12 @@ The inspector flags an N+1 only on a path you actually browse.
 of waiting to be clicked. Use both: the gate proves the upper bound, the
 inspector shows you the SQL.
 
+---
+
+## The same records in Chrome devtools
+
+With `[dev] devtools = true`, the records this page lists are also served as
+JSON and Server-Sent Events at `/_autumn/devtools`, for the Autumn panel in
+Chrome devtools. That feed captures every SQL statement a request runs through
+`Db`, not only the ones recorded with `RequestInspector`. See
+[Devtools Protocol](devtools.md).

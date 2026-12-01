@@ -932,6 +932,15 @@ pub(crate) fn append_framework_routes_with_env(
         }
     }
 
+    if crate::devtools::is_mounted(config) {
+        for (path, handler) in crate::devtools::endpoint_paths()
+            .into_iter()
+            .zip(crate::devtools::ENDPOINT_HANDLERS)
+        {
+            infos.push(RouteInfo::framework_get(path, handler));
+        }
+    }
+
     #[cfg(feature = "job-tracking")]
     if config.jobs.tracking.route_enabled {
         infos.push(RouteInfo::framework_get(

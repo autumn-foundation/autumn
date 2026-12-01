@@ -775,6 +775,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "autumn-devtools-core"
+version = "0.11.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "autumn-edge"
 version = "0.11.0"
 dependencies = [
@@ -919,6 +928,9 @@ dependencies = [
 [[package]]
 name = "autumn-sketch"
 version = "0.11.0"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "autumn-storage-s3"
@@ -952,6 +964,7 @@ dependencies = [
  "aes-gcm 0.11.1",
  "allocation-counter",
  "ammonia",
+ "autumn-devtools-core",
  "autumn-edge",
  "autumn-macros",
  "autumn-macros-model",

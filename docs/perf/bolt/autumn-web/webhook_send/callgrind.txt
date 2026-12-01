@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/webhook_send
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          12,166    8.9%  __memcpy_avx_unaligned_erms
+           6,619    4.8%  _int_free
+           6,097    4.4%  <url::parser::Parser>::after_double_slash
+           4,629    3.4%  malloc
+           3,955    2.9%  <url::parser::Parser>::parse_host
+           3,528    2.6%  <std::hash::random::DefaultHasher as core::hash::Hasher>::write
+           3,193    2.3%  free
+           3,155    2.3%  _int_malloc
+           2,996    2.2%  core::ptr::drop_glue
+           2,105    1.5%  http::header::map::hash_elem_using
+           2,105    1.5%  httparse::parse_headers_iter_uninit
+           2,000    1.5%  <alloc::string::String as core::fmt::Write>::write_char
+           1,961    1.4%  <alloc::borrow::Cow as core::convert::From>::from
+           1,916    1.4%  <http::header::map::HeaderMap>::try_append2
+           1,774    1.3%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
+           1,750    1.3%  <alloc::vec::Vec as core::clone::Clone>::clone
+           1,708    1.2%  <idna::uts46::Uts46>::to_ascii_from_cow
+           1,690    1.2%  <http::header::name::HeaderName>::from_bytes
+           1,232    0.9%  <url::parser::Parser>::parse_path
+           1,122    0.8%  core::fmt::write
+           1,107    0.8%  <hyper::proto::h1::role::Server as hyper::proto::h1::Http1Transaction>::parse
+           1,065    0.8%  <hyper::proto::h1::io::Buffered>::poll_flush
+           1,057    0.8%  <url::parser::Parser>::parse_scheme
+           1,043    0.8%  <url::parser::Parser>::parse_url
+             999    0.7%  <alloc::string::String as core::fmt::Write>::write_str
+             964    0.7%  <autumn_web::http_client::RequestBuilder>::header
+             940    0.7%  <core::fmt::Formatter>::pad_integral
+             935    0.7%  core::slice::memchr::memrchr
+             927    0.7%  __rustc::__rdl_alloc
+             922    0.7%  realloc
+
+         137,124  100.0%  TOTAL
