@@ -406,6 +406,10 @@ autumn-macros = { version = "0.11.0", path = "../autumn-macros", default-feature
 # build never compiles their codegen. Optional: enabled by the `db` feature.
 autumn-macros-model = { version = "0.11.0", path = "../autumn-macros-model", optional = true }
 autumn-macros-repository = { version = "0.11.0", path = "../autumn-macros-repository", optional = true }
+# The devtools protocol types, ring buffer, redaction and localhost guard,
+# shared with the browser panel. Pure data and `serde` only; mounted by the
+# `dev` profile of a debug build (see `src/devtools/`).
+autumn-devtools-core = { version = "0.11.0", path = "../autumn-devtools-core" }
 axum.workspace = true
 # 1.9 for `Bytes::from_owner`, which is what lets a response buffer own the
 # sandbox concurrency permit and release it exactly when the last handle drops.
@@ -750,6 +754,13 @@ harness = false
 # runtime, so the per-job enqueue -> dispatch -> settle cost is attributable.
 [[bench]]
 name = "job_dispatch"
+harness = false
+
+# Outbound webhook transport workload for profilers: POSTs webhook-shaped
+# requests to an in-process receiver through the pinned send a delivery makes,
+# or through the pooled send as a reference. See the file header.
+[[bench]]
+name = "webhook_send"
 harness = false
 
 # Ingress-pipeline workload for profilers (issue #2193): drives real requests

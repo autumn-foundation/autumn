@@ -23711,55 +23711,60 @@ mount = ["service"]
 
     #[tokio::test]
     async fn build_mode_static_rendering_bypasses_startup_barrier() {
-        temp_env::async_with_vars([("AUTUMN_BUILD_STATIC", Some("1"))], async {
-            let config = AutumnConfig::default();
-            let state = AppState::for_test().with_startup_complete(false);
-            let router = crate::router::build_router(
-                vec![Route {
-                    method: http::Method::GET,
-                    path: "/about",
-                    handler: axum::routing::get(|| async { "About Page Content" }),
-                    name: "about",
-                    api_doc: crate::openapi::ApiDoc {
-                        method: "GET",
+        // Boxed: the future holds the whole `AutumnConfig`, past clippy's
+        // `large_futures` limit.
+        Box::pin(temp_env::async_with_vars(
+            [("AUTUMN_BUILD_STATIC", Some("1"))],
+            async {
+                let config = AutumnConfig::default();
+                let state = AppState::for_test().with_startup_complete(false);
+                let router = crate::router::build_router(
+                    vec![Route {
+                        method: http::Method::GET,
                         path: "/about",
-                        operation_id: "about",
-                        success_status: 200,
-                        ..Default::default()
-                    },
-                    repository: None,
-                    idempotency: crate::route::RouteIdempotency::Direct,
-                    timeout: crate::route::RouteTimeout::Inherit,
-                    criticality: crate::admission::Criticality::Default,
-                    seo: crate::seo::SeoRouteDefaults::EMPTY,
-                    api_version: None,
-                    sunset_opt_out: false,
-                    group: None,
-                }],
-                &config,
-                state,
-            );
-            let tmp = tempfile::tempdir().unwrap();
-            let dist = tmp.path().join("dist");
+                        handler: axum::routing::get(|| async { "About Page Content" }),
+                        name: "about",
+                        api_doc: crate::openapi::ApiDoc {
+                            method: "GET",
+                            path: "/about",
+                            operation_id: "about",
+                            success_status: 200,
+                            ..Default::default()
+                        },
+                        repository: None,
+                        idempotency: crate::route::RouteIdempotency::Direct,
+                        timeout: crate::route::RouteTimeout::Inherit,
+                        criticality: crate::admission::Criticality::Default,
+                        seo: crate::seo::SeoRouteDefaults::EMPTY,
+                        api_version: None,
+                        sunset_opt_out: false,
+                        group: None,
+                    }],
+                    &config,
+                    state,
+                );
+                let tmp = tempfile::tempdir().unwrap();
+                let dist = tmp.path().join("dist");
 
-            let result = crate::static_gen::render_static_routes(
-                router,
-                &[crate::static_gen::StaticRouteMeta {
-                    path: "/about",
-                    name: "about",
-                    revalidate: None,
-                    params_fn: None,
-                    seo: crate::seo::SeoRouteDefaults::EMPTY,
-                    content_type: None,
-                }],
-                &dist,
-            )
-            .await;
+                let result = crate::static_gen::render_static_routes(
+                    router,
+                    &[crate::static_gen::StaticRouteMeta {
+                        path: "/about",
+                        name: "about",
+                        revalidate: None,
+                        params_fn: None,
+                        seo: crate::seo::SeoRouteDefaults::EMPTY,
+                        content_type: None,
+                    }],
+                    &dist,
+                )
+                .await;
 
-            assert!(result.is_ok(), "build failed: {:?}", result.err());
-            let html = std::fs::read_to_string(dist.join("about/index.html")).unwrap();
-            assert_eq!(html, "About Page Content");
-        })
+                assert!(result.is_ok(), "build failed: {:?}", result.err());
+                let html = std::fs::read_to_string(dist.join("about/index.html")).unwrap();
+                assert_eq!(html, "About Page Content");
+            },
+        ))
         .await;
     }
 

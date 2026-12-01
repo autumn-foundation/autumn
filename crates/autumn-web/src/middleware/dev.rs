@@ -29,6 +29,18 @@ pub fn is_enabled_with_env(env: &dyn crate::config::Env) -> bool {
     env.var(DEV_RELOAD_ENV).is_ok() && env.var(DEV_RELOAD_STATE_ENV).is_ok()
 }
 
+/// The reload-state file `autumn dev` writes, when this process runs under it.
+/// The devtools build relay reads it.
+pub fn reload_state_path(env: &dyn crate::config::Env) -> Option<std::path::PathBuf> {
+    if !is_enabled_with_env(env) {
+        return None;
+    }
+    env.var(DEV_RELOAD_STATE_ENV)
+        .ok()
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 pub async fn live_reload_state_handler() -> impl IntoResponse {
     let body = read_reload_state_body_with_env(&crate::config::OsEnv)
         .await
@@ -197,6 +209,27 @@ mod tests {
     use axum::body::to_bytes;
     use axum::http::header::ACCEPT;
     use tower::ServiceExt;
+
+    #[test]
+    fn reload_state_path_needs_both_env_vars_and_a_path() {
+        assert_eq!(reload_state_path(&MockEnv::new()), None);
+        assert_eq!(
+            reload_state_path(&MockEnv::new().with(DEV_RELOAD_STATE_ENV, "/tmp/state.json")),
+            None,
+            "without AUTUMN_DEV_RELOAD the app is not under autumn dev"
+        );
+        let both = MockEnv::new()
+            .with(DEV_RELOAD_ENV, "1")
+            .with(DEV_RELOAD_STATE_ENV, "/tmp/state.json");
+        assert_eq!(
+            reload_state_path(&both),
+            Some(std::path::PathBuf::from("/tmp/state.json"))
+        );
+        let empty = MockEnv::new()
+            .with(DEV_RELOAD_ENV, "1")
+            .with(DEV_RELOAD_STATE_ENV, "");
+        assert_eq!(reload_state_path(&empty), None);
+    }
 
     #[test]
     fn is_enabled_requires_both_env_vars() {

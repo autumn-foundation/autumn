@@ -229,6 +229,10 @@
 //! | `AUTUMN_DEV__INSPECTOR_PATH` | `dev.inspector_path` | `String` |
 //! | `AUTUMN_DEV__INSPECTOR_CAPACITY` | `dev.inspector_capacity` | `usize` |
 //! | `AUTUMN_DEV__INSPECTOR_N_PLUS_ONE_THRESHOLD` | `dev.inspector_n_plus_one_threshold` | `usize` |
+//! | `AUTUMN_DEV__DEVTOOLS` | `dev.devtools` | `bool` |
+//! | `AUTUMN_DEV__DEVTOOLS_SQL_PARAMS` | `dev.devtools_sql_params` | `"hide"` or `"show"` |
+//! | `AUTUMN_DEV__DEVTOOLS_ALLOWED_HOSTS` | `dev.devtools_allowed_hosts` | comma-separated `String` |
+//! | `AUTUMN_DEV__DEVTOOLS_EXTENSION_IDS` | `dev.devtools_extension_ids` | comma-separated `String` |
 //! | `AUTUMN_OBSERVABILITY__SERVER_TIMING` | `observability.server_timing` | `bool` |
 //! | `AUTUMN_COST__ENABLED` | `cost.enabled` | `bool` |
 //! | `AUTUMN_COST__DEFER_THRESHOLD` | `cost.defer_threshold` | `f64` |
@@ -2695,6 +2699,7 @@ const fn default_failure_capture_max_capsules() -> usize {
 /// inspector_path = "/_autumn/inspect"
 /// inspector_capacity = 200
 /// inspector_n_plus_one_threshold = 3
+/// devtools = true
 /// ```
 #[derive(Debug, Clone, Deserialize)]
 pub struct DevConfig {
@@ -2718,6 +2723,36 @@ pub struct DevConfig {
     /// Default: `5`. Set to `0` to disable N+1 detection.
     #[serde(default = "default_inspector_n_plus_one_threshold")]
     pub inspector_n_plus_one_threshold: usize,
+
+    /// Serve the Autumn devtools protocol at `/_autumn/devtools`, which the
+    /// Chrome devtools extension reads.
+    ///
+    /// Default: `false`. Takes effect only in the `dev` profile of a debug
+    /// build; a release build never mounts it. See `docs/guide/devtools.md`.
+    #[serde(default)]
+    pub devtools: bool,
+
+    /// Whether SQL bind values leave the server in devtools records.
+    ///
+    /// Default: `"hide"`. A bind value has no key name the parameter filter
+    /// could match, so a password in an `INSERT` would reach the panel. Set
+    /// `"show"` to see them.
+    #[serde(default)]
+    pub devtools_sql_params: crate::devtools::SqlParams,
+
+    /// Host names, besides the local defaults (`localhost`, `127.0.0.1`,
+    /// `[::1]`, `*.localhost`, `*.test`), that may read the devtools protocol.
+    ///
+    /// Default: empty.
+    #[serde(default)]
+    pub devtools_allowed_hosts: Vec<String>,
+
+    /// Chrome extension ids allowed to read the devtools protocol.
+    ///
+    /// Default: empty, which allows any extension the developer installed
+    /// with access to the page's origin. List ids to pin the extension.
+    #[serde(default)]
+    pub devtools_extension_ids: Vec<String>,
 }
 
 impl Default for DevConfig {
@@ -2726,6 +2761,10 @@ impl Default for DevConfig {
             inspector_path: default_inspector_path(),
             inspector_capacity: default_inspector_capacity(),
             inspector_n_plus_one_threshold: default_inspector_n_plus_one_threshold(),
+            devtools: false,
+            devtools_sql_params: crate::devtools::SqlParams::default(),
+            devtools_allowed_hosts: Vec::new(),
+            devtools_extension_ids: Vec::new(),
         }
     }
 }
@@ -8610,6 +8649,22 @@ impl AutumnConfig {
             env,
             "AUTUMN_DEV__INSPECTOR_N_PLUS_ONE_THRESHOLD",
             &mut self.dev.inspector_n_plus_one_threshold,
+        );
+        parse_env_bool(env, "AUTUMN_DEV__DEVTOOLS", &mut self.dev.devtools);
+        parse_env(
+            env,
+            "AUTUMN_DEV__DEVTOOLS_SQL_PARAMS",
+            &mut self.dev.devtools_sql_params,
+        );
+        parse_env_csv(
+            env,
+            "AUTUMN_DEV__DEVTOOLS_ALLOWED_HOSTS",
+            &mut self.dev.devtools_allowed_hosts,
+        );
+        parse_env_csv(
+            env,
+            "AUTUMN_DEV__DEVTOOLS_EXTENSION_IDS",
+            &mut self.dev.devtools_extension_ids,
         );
     }
 

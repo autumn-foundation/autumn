@@ -332,6 +332,8 @@ mod tests {
         "crates/autumn-sketch",
         // Markup, tokens and theme for autumn-web; it registers no plugin.
         "crates/autumn-ui",
+        // The devtools protocol core for autumn-web; it registers no plugin.
+        "crates/autumn-devtools-core",
         "crates/autumn-plugin-reference",
         // The maintainer task runner (`cargo xtask`); `publish = false`.
         "xtask",
@@ -350,6 +352,7 @@ mod tests {
         "crates/autumn-edge",
         "crates/autumn-sketch",
         "crates/autumn-ui",
+        "crates/autumn-devtools-core",
     ];
 
     /// The exclusion list above is the one way a genuinely installable
