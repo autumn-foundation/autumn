@@ -22,7 +22,8 @@ fn shell(title: &str, body: Markup) -> Document {
 fn todo_list(_: &dyn AssetUrls) -> Markup {
     html! { main {
         form hx-post="/todos" hx-target="#todos" hx-swap="beforeend" {
-            input name="title" placeholder="New todo";
+            label for="title" { "New todo" }
+            input id="title" name="title";
             button { "Add" }
         }
         ul id="todos" { li { "Water the plants" } }
