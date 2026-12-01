@@ -834,6 +834,10 @@ pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
         None
     };
 
+    // The app build writes its stylesheet; with no app build, write it here.
+    if !mode.runs_app() && Path::new(TAILWIND_INPUT).is_file() {
+        tailwind_build();
+    }
     let mut preview = ui::start(preview, reload_state.as_mut());
 
     // Dependency audit (#1633). cargo-deny runs `cargo metadata`, which contends for Cargo's
@@ -1949,11 +1953,14 @@ fn build_tailwind_command() -> Option<Command> {
     Some(build_tailwind_command_for(&tailwind))
 }
 
+/// The Tailwind input file, from the app directory.
+const TAILWIND_INPUT: &str = "static/css/input.css";
+
 fn build_tailwind_command_for(tailwind: &Path) -> Command {
     let mut cmd = Command::new(tailwind);
     cmd.args([
         "-i",
-        "static/css/input.css",
+        TAILWIND_INPUT,
         "-o",
         "static/css/autumn.css",
         "--content",
