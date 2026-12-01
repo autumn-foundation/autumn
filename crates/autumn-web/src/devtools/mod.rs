@@ -19,8 +19,8 @@
 //!
 //! # Never outside dev
 //!
-//! The router and the recorder exist only behind a [`DevProof`], and only
-//! [`DevProof::mint`] makes one: it needs the `dev` profile, a build with
+//! The router and the recorder exist only behind a `DevProof`, and only
+//! `DevProof::mint` makes one: it needs the `dev` profile, a build with
 //! `debug_assertions`, and `[dev] devtools = true`. A production or release
 //! build has no route under `/_autumn/devtools` and no recorder layer.
 //!

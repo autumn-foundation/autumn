@@ -624,7 +624,9 @@ async fn compression_enabled_does_not_deepen_the_framework_cascade() {
         ..AutumnConfig::default()
     };
     config.compression.enabled = true;
-    let with_compression = ingress_traversals_with_config(config).await;
+    // Boxed: the future holds the whole `AutumnConfig`, past clippy's
+    // `large_futures` limit.
+    let with_compression = Box::pin(ingress_traversals_with_config(config)).await;
 
     assert_eq!(
         with_compression, bare,
