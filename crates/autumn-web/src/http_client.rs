@@ -1231,6 +1231,8 @@ pub struct Client {
     throttle: Option<Arc<crate::admission::AdaptiveThrottle>>,
     /// The iroh endpoint that `iroh://` URLs go through.
     iroh: IrohLink,
+    /// Clients of pinned sends, kept so repeat sends reuse a connection.
+    pinned_clients: PinnedClients,
 }
 
 /// The iroh endpoint a client sends `iroh://` requests through, and whether
@@ -1362,6 +1364,7 @@ impl Client {
             retry: RetrySettings::standalone(),
             entropy: os_entropy(),
             throttle: None,
+            pinned_clients: PinnedClients::default(),
         }
     }
 
@@ -1413,6 +1416,7 @@ impl Client {
             },
             entropy: os_entropy(),
             throttle: throttle_from_config(config),
+            pinned_clients: PinnedClients::default(),
         }
     }
 
@@ -1437,6 +1441,7 @@ impl Client {
             },
             entropy: os_entropy(),
             throttle: None,
+            pinned_clients: PinnedClients::default(),
         }
     }
 
@@ -1561,6 +1566,7 @@ impl Client {
             entropy: self.entropy.clone(),
             throttle: self.throttle.clone(),
             iroh: self.iroh.clone(),
+            pinned_clients: self.pinned_clients.clone(),
         }
     }
 
@@ -1580,6 +1586,7 @@ impl Client {
             entropy: self.entropy.clone(),
             throttle: self.throttle.clone(),
             iroh: self.iroh.clone(),
+            pinned_clients: self.pinned_clients.clone(),
         }
     }
 
@@ -1677,6 +1684,7 @@ impl Client {
             iroh,
             criticality: None,
             web_bot_auth: None,
+            pinned_clients: self.pinned_clients.clone(),
         }
     }
 
@@ -1935,6 +1943,8 @@ pub struct RequestBuilder {
         expect(dead_code, reason = "only the iroh send path reads it")
     )]
     iroh: IrohLink,
+    /// The client's pinned clients (see [`PinnedClients`]).
+    pinned_clients: PinnedClients,
 }
 
 impl RequestBuilder {
@@ -3162,9 +3172,8 @@ impl RequestBuilder {
 
         // Only `no_redirect` and pin-only calls reach here. A 3xx is returned unfollowed: on the
         // pin-only path, following it would re-resolve the new host via DNS and escape the pin.
-        let policy = reqwest::redirect::Policy::none();
         let resolve = self.pin_resolve()?;
-        let client = build_oneshot_client(resolve, policy, timeout)?;
+        let client = self.pinned_clients.client(resolve, Some(timeout))?;
         send_one(
             &client,
             &self.method,
@@ -3234,7 +3243,7 @@ impl RequestBuilder {
             let client = match hop_client {
                 HopClient::Pooled(client) => client.clone(),
                 HopClient::OneShot(timeout) => {
-                    build_oneshot_client(resolve, reqwest::redirect::Policy::none(), timeout)?
+                    self.pinned_clients.client(resolve, Some(timeout))?
                 }
             };
             // Each hop uses the retry budget of its own host.
@@ -3378,14 +3387,12 @@ impl RequestBuilder {
                 .await
                 .map_err(|_| gate.classify(ssrf_safe_deadline_error(&current)))??;
             let host = host_of(&current)?;
-            // Re-measured after the lookup, so slow DNS shrinks the connect/response budget.
-            let remaining_for_connect = deadline_remaining_or_timeout(deadline, &current)
+            // Checked again after the lookup: a lookup that used up the deadline ends the send.
+            deadline_remaining_or_timeout(deadline, &current)
                 .map_err(|error| gate.classify(error))?;
-            let client = build_oneshot_client(
-                Some((host, addrs)),
-                reqwest::redirect::Policy::none(),
-                remaining_for_connect,
-            )?;
+            // No client timeout: `send_one` gets `deadline` and gives every attempt a request
+            // timeout of what is left of it, so slow DNS shrinks the connect/response budget.
+            let client = self.pinned_clients.client(Some((host, addrs)), None)?;
             // Drop credential-bearing headers on a cross-origin hop; once stripped they stay so.
             if hop > 0 {
                 strip_sensitive_headers_if_cross_origin(&mut headers, &original, &current)?;
@@ -4079,8 +4086,8 @@ async fn serve_sim_host(
     })
 }
 
-/// Build a one-shot `reqwest::Client` for the custom send path, with the given
-/// redirect policy, per-request timeout, and optional DNS `resolve` override.
+/// Build a `reqwest::Client` for the custom send path: no redirects, the
+/// given client timeout, and an optional DNS `resolve` override.
 ///
 /// **Proxy bypass on pinned clients.** When a `resolve` override is present the
 /// client is built with `.no_proxy()` so the request connects DIRECTLY to the
@@ -4092,12 +4099,13 @@ async fn serve_sim_host(
 /// (`resolve == None`) keep reqwest's default proxy behaviour untouched.
 fn build_oneshot_client(
     resolve: Option<(String, Vec<SocketAddr>)>,
-    policy: reqwest::redirect::Policy,
-    timeout: Duration,
+    timeout: Option<Duration>,
 ) -> Result<reqwest::Client, ClientError> {
-    let mut builder = crate::reqwest_tls::client_builder()
-        .timeout(timeout)
-        .redirect(policy);
+    let mut builder =
+        crate::reqwest_tls::client_builder().redirect(reqwest::redirect::Policy::none());
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
     if let Some((host, addrs)) = resolve
         && !addrs.is_empty()
     {
@@ -4107,6 +4115,68 @@ fn build_oneshot_client(
         builder = builder.no_proxy().resolve_to_addrs(&host, &addrs);
     }
     builder.build().map_err(ClientError::Request)
+}
+
+/// Most pinned clients one [`Client`] keeps. A send that would add one more
+/// drops them all first.
+const MAX_PINNED_CLIENTS: usize = 64;
+
+/// The key of a pinned client: the host, the addresses its connections go
+/// to, and the client timeout.
+#[derive(PartialEq, Eq, Hash)]
+struct PinnedClientKey {
+    host: String,
+    addrs: Vec<SocketAddr>,
+    timeout: Option<Duration>,
+}
+
+/// The clients of the custom send path that pin a host to addresses
+/// (`pin_to`, `ssrf_safe()`), shared by the clones of one [`Client`].
+///
+/// Each one is built with [`build_oneshot_client`]. A new client has an empty
+/// connection pool, so a client per send opens a new connection (and, for
+/// `https`, makes a new TLS handshake) for every request. Keeping the client
+/// for its key lets repeat sends to one host reuse a kept-alive connection.
+///
+/// Reuse keeps the pin: a client only connects to the addresses in its key,
+/// and the SSRF-safe path checks the addresses before it looks the client up,
+/// so a key is only ever a set that passed the check of the current send.
+#[derive(Clone, Default)]
+struct PinnedClients(Arc<Mutex<HashMap<PinnedClientKey, reqwest::Client>>>);
+
+impl PinnedClients {
+    /// The client for `resolve` and `timeout`. A send without a pin gets a new
+    /// client, as before: it has no address set to key it by.
+    fn client(
+        &self,
+        resolve: Option<(String, Vec<SocketAddr>)>,
+        timeout: Option<Duration>,
+    ) -> Result<reqwest::Client, ClientError> {
+        let Some((host, addrs)) = resolve.filter(|(_, addrs)| !addrs.is_empty()) else {
+            return build_oneshot_client(None, timeout);
+        };
+        let key = PinnedClientKey {
+            host,
+            addrs,
+            timeout,
+        };
+        if let Some(client) = self.lock().get(&key) {
+            return Ok(client.clone());
+        }
+        // Built outside the lock. Two sends that race here keep the first client.
+        let client = build_oneshot_client(Some((key.host.clone(), key.addrs.clone())), timeout)?;
+        let mut clients = self.lock();
+        if clients.len() >= MAX_PINNED_CLIENTS && !clients.contains_key(&key) {
+            clients.clear();
+        }
+        Ok(clients.entry(key).or_insert(client).clone())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PinnedClientKey, reqwest::Client>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// The retries a redirect chain shares (see `follow_pooled`).
@@ -7522,6 +7592,104 @@ mod tests {
         assert!(
             matches!(result, Err(ClientError::InvalidUrl(_))),
             "{result:?}"
+        );
+    }
+
+    // A pinned send used to build a new reqwest client, so every request opened a new
+    // connection. The client's pinned clients keep it: the receiver sees one peer port.
+    #[tokio::test]
+    async fn pinned_sends_of_one_client_reuse_the_connection() {
+        use axum::extract::ConnectInfo;
+        use axum::{Router, routing::post};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new().route(
+            "/hook",
+            post(
+                |ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.port().to_string() },
+            ),
+        );
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+
+        let client = Client::new();
+        let mut peers = Vec::new();
+        for _ in 0..3 {
+            let resp = client
+                .post(format!("http://hooks.invalid:{}/hook", addr.port()))
+                .pin_to(addr)
+                .text_body("{}")
+                .send()
+                .await
+                .expect("the pinned send reaches the listener");
+            peers.push(resp.text());
+        }
+        assert!(
+            peers.iter().all(|p| p == &peers[0]),
+            "peer ports: {peers:?}"
+        );
+
+        // Another pin for the same host is another client, so another connection.
+        let other = client
+            .post(format!("http://hooks.invalid:{}/hook", addr.port()))
+            .pin_to_addrs([
+                SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), addr.port()),
+                addr,
+            ])
+            .text_body("{}")
+            .send()
+            .await
+            .expect("the pinned send reaches the listener");
+        assert_ne!(other.text(), peers[0]);
+    }
+
+    #[test]
+    fn pinned_clients_are_keyed_by_host_addresses_and_timeout() {
+        let clients = PinnedClients::default();
+        let a = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14)), 443);
+        let b = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 215, 15)), 443);
+        let host = || "hooks.example.com".to_owned();
+        let len = || clients.0.lock().unwrap().len();
+
+        clients.client(Some((host(), vec![a])), None).unwrap();
+        clients.client(Some((host(), vec![a])), None).unwrap();
+        assert_eq!(len(), 1, "one key, one client");
+        clients.client(Some((host(), vec![b])), None).unwrap();
+        clients.client(Some((host(), vec![a, b])), None).unwrap();
+        clients
+            .client(Some(("other.example.com".to_owned(), vec![a])), None)
+            .unwrap();
+        clients
+            .client(Some((host(), vec![a])), Some(Duration::from_secs(5)))
+            .unwrap();
+        assert_eq!(len(), 5, "every part of the key makes a new client");
+
+        // No pin, or an empty one, has no key: those clients are not kept.
+        clients.client(None, None).unwrap();
+        clients.client(Some((host(), Vec::new())), None).unwrap();
+        assert_eq!(len(), 5);
+    }
+
+    #[test]
+    fn pinned_clients_stay_bounded() {
+        let clients = PinnedClients::default();
+        for port in 0..=u16::try_from(MAX_PINNED_CLIENTS).unwrap() {
+            let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14)), 1000 + port);
+            clients
+                .client(Some(("hooks.example.com".to_owned(), vec![addr])), None)
+                .unwrap();
+            assert!(clients.0.lock().unwrap().len() <= MAX_PINNED_CLIENTS);
+        }
+        assert_eq!(
+            clients.0.lock().unwrap().len(),
+            1,
+            "the full map was dropped"
         );
     }
 
