@@ -748,3 +748,35 @@ It proves that the ranges are released at most once, only after every fleet
 voted ready, that one vote that is not ready keeps them for good, and that
 one fleet alone keeps the old rule. The tests in
 `crates/autumn-web/src/fleet/ownership/` check the runtime.
+
+## Devtools protocol
+
+Four models cover the pure core of the devtools protocol
+(`crates/autumn-devtools-core`, ADR 0055). Verify them with:
+
+```sh
+verus verification/devtools_ring.rs
+verus verification/devtools_redact.rs
+verus verification/devtools_join.rs
+verus verification/devtools_guard.rs
+```
+
+- `devtools_ring.rs` models `RingBuffer`. It proves I1: the buffer holds at
+  most its capacity, each push gets the next number, and a full buffer drops
+  only its oldest; the held numbers are one contiguous run. It proves I6: a
+  client resuming after a cursor gets exactly the held numbers above it, and a
+  gap exactly when a number above the cursor is no longer held.
+- `devtools_redact.rs` models `redact_pairs`. It proves I3: same keys in the
+  same order, every filtered value becomes `[FILTERED]`, every other value is
+  unchanged, and redacting twice equals redacting once.
+- `devtools_join.rs` models `Row::merge` and `RowTable::ingest`. It proves I4:
+  rows of two keys never merge, merge is commutative on disjoint rows,
+  associative and idempotent, and two facts from two sources commute.
+- `devtools_guard.rs` models `guard::check`. It proves I5: the decision equals
+  "local host and marker and allowed origin", the refusal names the first rule
+  that failed, the suffix check decides `*.localhost` and `*.test`, and a
+  rebinding name such as `localhost.evil.example` is not local.
+
+The proptests in `autumn-devtools-core` (`i1_…` to `i7_…`) check the same
+rules on the runtime code. The header parsing the guard depends on is covered
+by its table tests.

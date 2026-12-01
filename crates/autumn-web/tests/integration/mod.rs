@@ -104,6 +104,7 @@ mod data_capsule_pg;
 #[cfg(feature = "db")]
 mod data_classification;
 mod db_telemetry_tests;
+mod devtools;
 #[cfg(feature = "db")]
 mod directory_shard_router;
 #[cfg(feature = "db")]

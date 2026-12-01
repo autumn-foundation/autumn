@@ -229,6 +229,7 @@ pub mod seo;
 #[cfg(feature = "i18n")]
 pub use crate::i18n::t;
 pub(crate) mod accept_drain;
+pub mod devtools;
 #[cfg(feature = "inbound-mail")]
 pub mod inbound_mail;
 pub mod inspector;

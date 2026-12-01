@@ -505,6 +505,29 @@ tokio::task_local! {
     pub(crate) static REQUEST_QUERY_CAPTURE: Arc<Mutex<Vec<crate::inspector::QueryRecord>>>;
 }
 
+tokio::task_local! {
+    /// Task-local sink for the devtools recorder ([`crate::devtools`]), a
+    /// fourth lane beside timing, test capture and cost metering.
+    ///
+    /// Scoped by the recorder layer around each request when the devtools
+    /// protocol is mounted (the `dev` profile of a debug build with
+    /// `[dev] devtools = true`). Kept apart from [`REQUEST_QUERY_CAPTURE`] so a
+    /// test harness that scopes its own capture around the same request sees
+    /// every statement too.
+    #[cfg(feature = "db")]
+    pub(crate) static REQUEST_DEVTOOLS_CAPTURE: Arc<crate::devtools::QuerySink>;
+}
+
+/// Split diesel's `DebugQuery` text into the statement and the rendered bind
+/// list that follows its `-- binds:` marker. See [`strip_bind_annotation`].
+#[cfg(feature = "db")]
+fn split_bind_annotation(sql: &str) -> (&str, Option<&str>) {
+    sql.rfind("-- binds:").map_or((sql, None), |idx| {
+        let binds = sql[idx + "-- binds:".len()..].trim();
+        (sql[..idx].trim_end(), Some(binds))
+    })
+}
+
 /// Strip the trailing `-- binds: [...]` annotation that diesel's `DebugQuery`
 /// `Display` appends to a query's SQL text.
 ///
@@ -534,8 +557,7 @@ tokio::task_local! {
 /// full statement.
 #[cfg(feature = "db")]
 fn strip_bind_annotation(sql: &str) -> &str {
-    sql.rfind("-- binds:")
-        .map_or(sql, |idx| sql[..idx].trim_end())
+    split_bind_annotation(sql).0
 }
 
 /// Record one instrumented DB query into the current request's
@@ -554,6 +576,15 @@ pub(crate) fn record_request_db_query(elapsed: Duration, sql: Option<&str>) {
     // Lane 3: per-request cost metering (#1720).
     #[cfg(feature = "db")]
     crate::cost::record_db_query();
+
+    // Lane 4: the devtools recorder, active only when it scoped a sink.
+    #[cfg(feature = "db")]
+    if let Some(sql) = sql {
+        let _ = REQUEST_DEVTOOLS_CAPTURE.try_with(|sink| {
+            let (statement, binds) = split_bind_annotation(sql);
+            sink.record(statement, binds, elapsed);
+        });
+    }
 
     // Lane 2: SQL capture, active only when a test scoped `REQUEST_QUERY_CAPTURE`.
     // Each lane may be active without the other.
@@ -604,12 +635,13 @@ pub(crate) fn request_query_capture_active() -> bool {
 }
 
 /// Whether any per-request DB lane is active: `Server-Timing` timing, test
-/// query capture, or cost metering (issue #1720).
+/// query capture, cost metering (issue #1720), or the devtools recorder.
 #[cfg(feature = "db")]
 fn request_db_lane_active() -> bool {
     request_db_timing_active()
         || request_query_capture_active()
         || crate::cost::request_cost_active()
+        || REQUEST_DEVTOOLS_CAPTURE.try_with(|_| ()).is_ok()
 }
 
 /// diesel-async [`Instrumentation`](diesel::connection::Instrumentation)

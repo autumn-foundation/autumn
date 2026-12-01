@@ -857,6 +857,21 @@ fn build_router_pre_state(
             .with_session_cookie_name(config.session.cookie_name.clone());
         router = router.layer(layer);
     }
+    // The devtools protocol. `DevProof::mint` is the only way in: the `dev`
+    // profile, a debug build and `[dev] devtools = true`.
+    if let Some(proof) = crate::devtools::DevProof::mint(config) {
+        let mounted = crate::devtools::mount(proof, config, state);
+        // Merged after `apply_middleware` like the inspector, so the app's CORS
+        // and session layers do not wrap it; the mTLS requirement still does.
+        let mut devtools = mounted.router;
+        if let Some(require_client_cert) = build_client_cert_requirement_layer(config) {
+            devtools = devtools.layer(require_client_cert);
+        }
+        router = router.merge(devtools);
+        // Outermost of all, so it sees `X-Request-Id` and the error metadata
+        // on every response, the inspector's included.
+        router = router.layer(mounted.layer);
+    }
 
     #[cfg(feature = "oauth2")]
     let http_interceptor = HttpInterceptorLayer::new(state.clone());
@@ -1625,6 +1640,9 @@ fn collect_framework_get_paths(config: &AutumnConfig) -> std::collections::HashS
         claimed.extend(crate::inspector::inspector_endpoint_paths(
             &config.dev.inspector_path,
         ));
+    }
+    if crate::devtools::is_mounted(config) {
+        claimed.extend(crate::devtools::endpoint_paths());
     }
     #[cfg(feature = "mail")]
     if config

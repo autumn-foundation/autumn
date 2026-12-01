@@ -30,6 +30,18 @@ pub fn is_enabled_with_env(env: &dyn crate::config::Env) -> bool {
     env.var(DEV_RELOAD_ENV).is_ok() && env.var(DEV_RELOAD_STATE_ENV).is_ok()
 }
 
+/// The reload-state file `autumn dev` writes, when this process runs under it.
+/// The devtools build relay reads it.
+pub fn reload_state_path(env: &dyn crate::config::Env) -> Option<std::path::PathBuf> {
+    if !is_enabled_with_env(env) {
+        return None;
+    }
+    env.var(DEV_RELOAD_STATE_ENV)
+        .ok()
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 pub async fn live_reload_state_handler() -> impl IntoResponse {
     let body = read_reload_state_body_with_env(&crate::config::OsEnv)
         .await
