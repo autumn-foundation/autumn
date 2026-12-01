@@ -521,9 +521,16 @@ tokio::task_local! {
 
 /// Split diesel's `DebugQuery` text into the statement and the rendered bind
 /// list that follows its `-- binds:` marker. See [`strip_bind_annotation`].
+///
+/// Splits at the **first** marker. Diesel writes the statement, then the
+/// marker, then the bind values, so a bind value may itself contain
+/// `-- binds:`; splitting at the last marker would move that value's text
+/// into the statement, where a caller that hides bind values would still
+/// publish it. The statement holds `$N` placeholders, not values, so the
+/// first marker is diesel's own.
 #[cfg(feature = "db")]
 fn split_bind_annotation(sql: &str) -> (&str, Option<&str>) {
-    sql.rfind("-- binds:").map_or((sql, None), |idx| {
+    sql.find("-- binds:").map_or((sql, None), |idx| {
         let binds = sql[idx + "-- binds:".len()..].trim();
         (sql[..idx].trim_end(), Some(binds))
     })
@@ -554,8 +561,9 @@ fn split_bind_annotation(sql: &str) -> (&str, Option<&str>) {
 ///
 /// Robust to input without the marker (transaction-control SQL diesel runs via
 /// `batch_execute`, or synthetic test input): returns the input unchanged. Uses
-/// the last occurrence, since diesel always appends the annotation after the
-/// full statement.
+/// the first occurrence: a bind value can contain the marker text, and the
+/// statement before diesel's annotation cannot (its values are `$N`
+/// placeholders).
 #[cfg(feature = "db")]
 fn strip_bind_annotation(sql: &str) -> &str {
     split_bind_annotation(sql).0
@@ -6140,6 +6148,11 @@ mod tests {
         );
         // No marker (transaction-control / synthetic input) → unchanged.
         assert_eq!(strip_bind_annotation("SELECT 1"), "SELECT 1");
+        // A bind value holding the marker text stays out of the statement.
+        assert_eq!(
+            strip_bind_annotation(r#"SELECT $1 -- binds: ["a -- binds: b"]"#),
+            "SELECT $1"
+        );
         assert_eq!(strip_bind_annotation("BEGIN"), "BEGIN");
 
         // A classic N+1: one parent query, then the same per-row child query

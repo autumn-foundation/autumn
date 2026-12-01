@@ -172,9 +172,15 @@ impl Stream {
             tokio::select! {
                 received = self.rx.recv() => match received {
                     Ok(record) => {
-                        if record.summary.seq > self.cursor {
-                            self.cursor = record.summary.seq;
+                        let seq = record.summary.seq;
+                        if self.cursor.next() == Some(seq) {
+                            self.cursor = seq;
                             push_record(&record, &mut self.pending);
+                        } else if seq > self.cursor {
+                            // A record between the cursor and this one never
+                            // reached this stream. Take it from the buffer,
+                            // or report it as a gap, rather than skip it.
+                            self.cursor = replay(&self.hub, self.cursor, &mut self.pending);
                         }
                     }
                     Err(RecvError::Lagged(_)) => {

@@ -308,17 +308,23 @@ impl Hub {
     }
 
     /// Store a record under the next sequence number and tell every stream.
+    ///
+    /// The send happens under the ring's lock, so the channel carries records
+    /// in sequence order even when requests finish on several threads at
+    /// once. A stream drops a record numbered at or below its cursor, so an
+    /// out-of-order send would lose one silently (I6). `send` never waits.
     fn publish(&self, build: impl FnOnce(protocol::Seq) -> RequestRecord) {
-        let pushed = {
-            let mut ring = self.ring();
-            ring.push_with(|seq| Arc::new(build(seq)))
-                .ok()
-                .and_then(|seq| ring.get(seq).cloned())
-        };
+        let mut ring = self.ring();
+        let pushed = ring
+            .push_with(|seq| Arc::new(build(seq)))
+            .ok()
+            .and_then(|seq| ring.get(seq).cloned());
         if let Some(record) = pushed {
             // No subscriber is not an error: the panel may be closed.
             let _ = self.tx.send(record);
+            drop(ring);
         } else {
+            drop(ring);
             tracing::warn!("devtools sequence numbers are exhausted; request not recorded");
         }
     }
@@ -461,6 +467,52 @@ mod tests {
         assert_eq!(hub.ring().newest_seq(), Some(protocol::Seq(2)));
         let first = rx.try_recv().expect("first");
         assert_eq!(first.summary.seq, protocol::Seq(1));
+    }
+
+    /// Concurrent publishers still put records on the channel in sequence
+    /// order, because each sends under the ring's lock.
+    #[test]
+    fn concurrent_publishers_broadcast_in_sequence_order() {
+        let hub = Arc::new(Hub::new(&config("dev", true), &AppState::for_test()));
+        let mut rx = hub.tx.subscribe();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let hub = Arc::clone(&hub);
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        hub.publish(|seq| record(&hub, seq));
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().expect("publisher");
+        }
+        let mut seen = Vec::new();
+        while let Ok(record) = rx.try_recv() {
+            seen.push(record.summary.seq.0);
+        }
+        assert_eq!(seen, (1..=160).collect::<Vec<u64>>());
+    }
+
+    /// A bind value that contains diesel's marker text stays out of the
+    /// statement, so hidden bind values are not published through `sql`.
+    #[cfg(feature = "db")]
+    #[tokio::test]
+    async fn a_bind_value_holding_the_marker_does_not_leak_when_hidden() {
+        let sink = Arc::new(QuerySink::new(false));
+        crate::db::REQUEST_DEVTOOLS_CAPTURE
+            .scope(Arc::clone(&sink), async {
+                crate::db::record_request_db_query(
+                    Duration::from_millis(1),
+                    Some(r#"SELECT $1 -- binds: ["my-secret -- binds: x"]"#),
+                );
+            })
+            .await;
+        let (queries, _, _) = sink.take();
+        assert_eq!(queries[0].sql, "SELECT $1");
+        assert_eq!(queries[0].binds, None);
+        assert!(!format!("{queries:?}").contains("my-secret"));
     }
 
     fn record(hub: &Hub, seq: protocol::Seq) -> RequestRecord {
