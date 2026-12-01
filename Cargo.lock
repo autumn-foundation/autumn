@@ -723,6 +723,7 @@ dependencies = [
  "autumn-macros-support",
  "autumn-schema-core",
  "autumn-sketch",
+ "autumn-ui",
  "autumn-web",
  "base64 0.23.1",
  "clap",
@@ -10252,6 +10253,14 @@ dependencies = [
  "tokio",
  "url",
  "validator",
+]
+
+[[package]]
+name = "todo-app-ui"
+version = "0.1.0"
+dependencies = [
+ "autumn-ui",
+ "maud",
 ]
 
 [[package]]

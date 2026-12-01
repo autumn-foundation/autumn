@@ -64,6 +64,8 @@ acme = ["tls", "autumn-web/acme"]
 sqlite = ["autumn-web/sqlite", "diesel_migrations/sqlite"]
 
 [dependencies]
+# The env names the UI preview reads, for `autumn dev --ui`. std and maud only.
+autumn-ui = { version = "0.11.0", path = "../autumn-ui", features = ["preview"] }
 autumn-web = { version = "0.11.0", path = "../autumn-web", default-features = false, features = [
     # Enable `postgres` with `db`. All CLI builds, including `sqlite`, call the
     # Postgres migrate API (#2605).
