@@ -1126,8 +1126,7 @@ fn process_events(
             match preview {
                 // `--ui`: the preview is the only process.
                 Some(preview) if !preview.runs_app() => {
-                    let css = has_css_change(&events, custom_watch_dirs);
-                    ui::execute_only(plan, css, preview, reload_state);
+                    ui::execute_only(plan, preview, reload_state);
                 }
                 Some(preview) => {
                     let ui_errors = ui::execute_alongside(plan, preview);
@@ -1347,21 +1346,6 @@ fn plan_changes(
         plan.register(classify_change(&event.path, event.kind, custom_watch_dirs));
     }
     plan.finalize()
-}
-
-/// True when a change in `events` needs Tailwind. The plan drops its
-/// Tailwind step when it builds the app, because the app's build script
-/// compiles the CSS. A UI-only build does not, so `--ui` asks here.
-fn has_css_change(
-    events: &[notify_debouncer_mini::DebouncedEvent],
-    custom_watch_dirs: &[CustomWatchDir],
-) -> bool {
-    events.iter().any(|event| {
-        matches!(
-            classify_change(&event.path, event.kind, custom_watch_dirs),
-            ChangeEffect::TailwindOnly
-        )
-    })
 }
 
 /// Build a `cargo build` command for the given package.
@@ -3953,19 +3937,6 @@ mod tests {
                 reload: ReloadKind::Full,
             }
         );
-    }
-
-    #[test]
-    fn a_rust_and_css_batch_still_reports_its_css_change() {
-        let event = |path: &str| notify_debouncer_mini::DebouncedEvent {
-            path: PathBuf::from(path),
-            kind: DebouncedEventKind::Any,
-        };
-        let mixed = [event("src/main.rs"), event("static/css/input.css")];
-        assert!(!plan_changes(&mixed, &[]).tailwind);
-        assert!(has_css_change(&mixed, &[]));
-        assert!(has_css_change(&[event("tailwind.config.js")], &[]));
-        assert!(!has_css_change(&[event("src/main.rs")], &[]));
     }
 
     #[test]

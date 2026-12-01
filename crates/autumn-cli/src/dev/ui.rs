@@ -429,16 +429,13 @@ pub(super) fn start(
 /// page.
 pub(super) fn execute_only(
     plan: ChangePlan,
-    css: bool,
     ui: &mut UiPreview,
     mut reload_state: Option<&mut DevReloadState>,
 ) {
     if plan.build {
-        // The plan drops Tailwind when it builds, but only the app's build
-        // script compiles CSS. Run it here for a UI-only build.
-        if css {
-            ui.tailwind_build();
-        }
+        // The app's build script compiles the CSS, and no app builds here. A
+        // markup edit can use a new class, so every UI build runs Tailwind.
+        ui.tailwind_build();
         match ui.rebuild() {
             Ok(()) => {
                 if let Some(state) = reload_state.as_mut() {

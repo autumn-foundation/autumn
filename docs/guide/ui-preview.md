@@ -99,8 +99,9 @@ ends in `-ui`. It builds only that crate, starts its binary and watches its
 directory. A `.rs` save rebuilds and restarts the preview, and the page
 reloads. A compile error shows in the same overlay as an app build error. A
 CSS save runs Tailwind, and a `static/` save reloads the page. With `--ui`
-there is no app build to write the stylesheet, so the loop runs Tailwind once
-at start when `static/css/input.css` exists. Tailwind scans the app
+there is no app build to write the stylesheet, so the loop runs Tailwind at
+start and after each UI build when `static/css/input.css` exists. A new
+class in the markup gets its style on the next save. Tailwind scans the app
 directory; for a UI crate beside it, add `@source "../my-app-ui/src";` to
 `input.css`.
 
