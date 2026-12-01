@@ -243,6 +243,16 @@ pub fn lint() -> Lane {
                 &["self-test"],
             )
             .in_shard(GATES),
+            // The from-source `cargo install --path ...` lines in README.md and
+            // getting-started.md name the autumn-cli crate directory. No build;
+            // quickstart-gate.yml runs the commands themselves.
+            Step::script(
+                "local-dev-install-paths",
+                "Documented from-source CLI install names autumn-cli",
+                "check-local-dev-install.sh",
+                &["paths"],
+            )
+            .in_shard(GATES),
             Step::cmd("clippy-workspace", "Clippy", CLIPPY_WORKSPACE).in_shard("clippy-workspace"),
             Step::cmd(
                 "clippy-gated",
