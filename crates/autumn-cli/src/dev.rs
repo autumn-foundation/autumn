@@ -58,6 +58,15 @@ struct DevConfig {
     /// Paths are relative to the project root.
     #[serde(default)]
     watch_dirs: Vec<String>,
+    /// The UI crate for `--ui` and `--with-ui`. Default: `<app>-ui`.
+    #[serde(default)]
+    ui_package: Option<String>,
+    /// The address of the UI preview. Default: `127.0.0.1:7878`.
+    #[serde(default)]
+    ui_addr: Option<String>,
+    /// Plugin asset directories the UI preview serves, by namespace.
+    #[serde(default)]
+    ui_plugin_assets: std::collections::BTreeMap<String, String>,
 }
 
 /// Minimal slice of `autumn.toml` used to extract the `[dev]` section without
@@ -1162,11 +1171,11 @@ fn changed_since(path: &Path, since: Option<std::time::SystemTime>) -> bool {
     let Some(since) = since else {
         return true;
     };
-    match std::fs::metadata(path).and_then(|meta| meta.modified()) {
-        Ok(modified) => modified >= since,
-        // Deleted, or a platform with no modification time.
-        Err(_) => true,
-    }
+    // A file that is gone, or a platform with no modification time, counts.
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .is_none_or(|modified| modified >= since)
 }
 
 /// Execute a computed change plan.
@@ -4777,6 +4786,7 @@ watch_dirs = ["views", "locales"]
     fn sanitize_drops_default_dirs() {
         let dirs = sanitize_custom_watch_dirs(DevConfig {
             watch_dirs: vec!["src".into(), "static".into(), "views".into()],
+            ..DevConfig::default()
         });
         assert_eq!(dirs, vec!["views"]);
     }
@@ -4791,6 +4801,7 @@ watch_dirs = ["views", "locales"]
                 "  locales  ".into(),
                 String::new(),
             ],
+            ..DevConfig::default()
         });
         assert_eq!(dirs, vec!["views", "locales"]);
     }
@@ -5078,6 +5089,7 @@ watch_dirs = ["views", "locales"]
                 "views".into(),
                 "./locales".into(),
             ],
+            ..DevConfig::default()
         });
         let expected_locales = "locales".to_owned();
         assert_eq!(dirs, vec!["views".to_owned(), expected_locales]);

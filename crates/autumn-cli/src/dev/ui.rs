@@ -62,19 +62,9 @@ pub(super) struct UiSettings {
 #[derive(Debug, Default, Deserialize)]
 struct TomlSlice {
     #[serde(default)]
-    dev: DevSlice,
+    dev: super::DevConfig,
     #[serde(default)]
     security: SecuritySlice,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DevSlice {
-    #[serde(rename = "ui_package")]
-    package: Option<String>,
-    #[serde(rename = "ui_addr")]
-    addr: Option<String>,
-    #[serde(default, rename = "ui_plugin_assets")]
-    plugin_assets: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -98,9 +88,9 @@ impl UiSettings {
     pub fn parse(toml_str: &str) -> Result<Self, toml::de::Error> {
         let slice: TomlSlice = toml::from_str(toml_str)?;
         Ok(Self {
-            package: slice.dev.package,
-            addr: slice.dev.addr,
-            plugin_assets: slice.dev.plugin_assets,
+            package: slice.dev.ui_package,
+            addr: slice.dev.ui_addr,
+            plugin_assets: slice.dev.ui_plugin_assets,
             csp: slice.security.headers.content_security_policy,
         })
     }
