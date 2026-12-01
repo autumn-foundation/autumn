@@ -197,6 +197,18 @@ impl QuerySink {
         });
     }
 
+    /// A sink for the database layer's tests.
+    #[cfg(test)]
+    pub(crate) fn for_test(keep_binds: bool) -> Self {
+        Self::new(keep_binds)
+    }
+
+    /// [`Self::take`] for the database layer's tests.
+    #[cfg(test)]
+    pub(crate) fn take_for_test(&self) -> (Vec<QueryRecord>, usize, Duration) {
+        self.take()
+    }
+
     /// Everything recorded: the kept statements, how many were dropped, and
     /// the time all of them took.
     fn take(&self) -> (Vec<QueryRecord>, usize, Duration) {
