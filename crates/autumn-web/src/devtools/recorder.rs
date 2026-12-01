@@ -135,22 +135,30 @@ fn record(hub: &Hub, pending: Pending, response: &mut Response) {
         .and_then(|value| value.to_str().ok())
         .map(RequestId::from);
 
-    let (mut queries, dropped, db_time) = pending.sink.take();
-    let captured = queries.len();
-    // Statements a handler recorded by hand through `RequestInspector`.
+    let (mut queries, mut dropped, db_time) = pending.sink.take();
+    // Statements a handler recorded by hand through `RequestInspector`. They
+    // share the record's cap: past it they are counted and timed, not kept.
+    let mut manual_ms = 0.0;
     if let Some(manual) = response
         .extensions()
         .get::<crate::inspector::RequestQueryList>()
     {
         let keep_binds = hub.sql_params == protocol::SqlParams::Show;
-        queries.extend(manual.snapshot().into_iter().map(|q| QueryRecord {
-            binds: (keep_binds && !q.params.is_empty()).then(|| format!("{:?}", q.params)),
-            duration_ms: f64::from(u32::try_from(q.elapsed_ms).unwrap_or(u32::MAX)),
-            location: (!q.location.is_empty()).then_some(q.location),
-            sql: q.sql,
-        }));
+        for q in manual.snapshot() {
+            let duration_ms = f64::from(u32::try_from(q.elapsed_ms).unwrap_or(u32::MAX));
+            manual_ms += duration_ms;
+            if queries.len() >= protocol::MAX_QUERIES_PER_RECORD {
+                dropped = dropped.saturating_add(1);
+                continue;
+            }
+            queries.push(QueryRecord {
+                binds: (keep_binds && !q.params.is_empty()).then(|| format!("{:?}", q.params)),
+                duration_ms,
+                location: (!q.location.is_empty()).then_some(q.location),
+                sql: q.sql,
+            });
+        }
     }
-    let manual_ms: f64 = queries.iter().skip(captured).map(|q| q.duration_ms).sum();
     let db_ms = db_time.as_secs_f64().mul_add(1000.0, manual_ms);
     let n_plus_one = crate::inspector::detect_n_plus_one_in(
         queries.iter().map(|q| q.sql.as_str()),

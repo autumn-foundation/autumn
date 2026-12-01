@@ -48,6 +48,19 @@ async fn n_plus_one(inspector: RequestInspector) -> &'static str {
     "listed"
 }
 
+#[get("/dt/many")]
+async fn many_queries(inspector: RequestInspector) -> &'static str {
+    for id in 0..502 {
+        inspector.record_query(QueryRecord {
+            sql: format!("SELECT {id}"),
+            params: Vec::new(),
+            elapsed_ms: 1,
+            location: String::new(),
+        });
+    }
+    "many"
+}
+
 fn dev_config(adjust: impl FnOnce(&mut AutumnConfig)) -> AutumnConfig {
     let mut config = AutumnConfig {
         profile: Some("dev".to_owned()),
@@ -60,7 +73,7 @@ fn dev_config(adjust: impl FnOnce(&mut AutumnConfig)) -> AutumnConfig {
 
 fn app(config: AutumnConfig) -> TestClient {
     TestApp::new()
-        .routes(routes![ok, item, fail, n_plus_one])
+        .routes(routes![ok, item, fail, n_plus_one, many_queries])
         .config(config)
         .build()
 }
@@ -355,6 +368,24 @@ async fn repeated_statements_raise_the_n_plus_one_banner_without_binds() {
         "bind values are hidden by default"
     );
     assert!(record.summary.db_ms >= 12.0);
+}
+
+#[tokio::test]
+async fn hand_recorded_statements_share_the_per_record_cap() {
+    let client = app(dev_config(|_| {}));
+    let resp = client.get("/dt/many").send().await;
+    let request_id = resp.header("x-request-id").expect("id").to_owned();
+    let record: RequestRecord = devtools(&client, &format!("/requests/{request_id}"))
+        .await
+        .json();
+    assert_eq!(record.queries.len(), 500);
+    assert_eq!(record.queries_dropped, 2);
+    assert_eq!(record.summary.query_count, 502);
+    assert!(
+        record.summary.db_ms >= 502.0,
+        "dropped statements are still timed: {}",
+        record.summary.db_ms
+    );
 }
 
 #[tokio::test]
