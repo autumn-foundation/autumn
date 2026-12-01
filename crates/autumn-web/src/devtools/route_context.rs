@@ -21,10 +21,16 @@ fn handler_name(node: &GraphNode) -> String {
 }
 
 /// Every mounted `(METHOD, pattern)` the graph knows, with its handler.
+///
+/// The graph also keeps routes that are declared but not mounted here (a
+/// handler left out of `routes![]`, or one only another process role serves).
+/// Those never answer a request in this app, so they are left out.
 pub(super) fn handler_index(graph: &ArchitectureGraph) -> HashMap<(String, String), String> {
     let mut index = HashMap::new();
     for node in &graph.nodes {
-        let Some(route) = &node.route else { continue };
+        let Some(route) = node.route.as_ref().filter(|route| route.mounted) else {
+            continue;
+        };
         let method = route.method.to_ascii_uppercase();
         for path in std::iter::once(&route.path).chain(&route.also_mounted_at) {
             index
@@ -35,7 +41,8 @@ pub(super) fn handler_index(graph: &ArchitectureGraph) -> HashMap<(String, Strin
     index
 }
 
-/// The route node serving `method` at `pattern`.
+/// The mounted route node serving `method` at `pattern`. An unmounted
+/// declaration of the same route is not the one serving requests.
 fn find_route<'g>(
     graph: &'g ArchitectureGraph,
     method: &str,
@@ -43,7 +50,8 @@ fn find_route<'g>(
 ) -> Option<&'g GraphNode> {
     graph.nodes.iter().find(|node| {
         node.route.as_ref().is_some_and(|route| {
-            route.method.eq_ignore_ascii_case(method)
+            route.mounted
+                && route.method.eq_ignore_ascii_case(method)
                 && (route.path == pattern || route.also_mounted_at.iter().any(|p| p == pattern))
         })
     })
@@ -220,6 +228,43 @@ mod tests {
             None
         );
         assert_eq!(route_context(&graph(), "POST", "/nope", "/g"), None);
+    }
+
+    /// An unmounted declaration of the same route, listed first, is not the
+    /// route that serves requests.
+    #[test]
+    fn an_unmounted_declaration_never_answers_for_the_route() {
+        let mut graph = graph();
+        let mut stale = node("route:app::old::upvote", NodeKind::Route, "upvote");
+        stale.module = "app::old".to_owned();
+        stale.route = Some(RouteFacts {
+            method: "POST".to_owned(),
+            path: "/posts/{post_id}/upvote".to_owned(),
+            mounted: false,
+            auth: None,
+            also_mounted_at: Vec::new(),
+            generated_by: None,
+        });
+        graph.nodes.insert(0, stale);
+
+        let context =
+            route_context(&graph, "POST", "/posts/{post_id}/upvote", "/g").expect("route");
+        assert_eq!(context.handler.as_deref(), Some("app::posts::upvote"));
+        assert!(context.auth.is_some_and(|auth| auth.secured));
+        assert_eq!(
+            handler_index(&graph).get(&("POST".to_owned(), "/posts/{post_id}/upvote".to_owned())),
+            Some(&"app::posts::upvote".to_owned())
+        );
+
+        // With only the unmounted declaration, the route has no context.
+        graph
+            .nodes
+            .retain(|n| n.module == "app::old" || n.route.is_none());
+        assert_eq!(
+            route_context(&graph, "POST", "/posts/{post_id}/upvote", "/g"),
+            None
+        );
+        assert!(handler_index(&graph).is_empty());
     }
 
     #[test]
