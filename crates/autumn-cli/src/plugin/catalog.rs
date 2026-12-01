@@ -330,6 +330,8 @@ mod tests {
         "crates/autumn-edge",
         // A plain library of stream sketches; it registers no plugin.
         "crates/autumn-sketch",
+        // Markup, tokens and theme for autumn-web; it registers no plugin.
+        "crates/autumn-ui",
         "crates/autumn-plugin-reference",
         // The maintainer task runner (`cargo xtask`); `publish = false`.
         "xtask",
@@ -347,6 +349,7 @@ mod tests {
         "crates/autumn-schema-core",
         "crates/autumn-edge",
         "crates/autumn-sketch",
+        "crates/autumn-ui",
     ];
 
     /// The exclusion list above is the one way a genuinely installable

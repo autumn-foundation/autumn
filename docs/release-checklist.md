@@ -20,8 +20,9 @@ SemVer contract.
 | `autumn-macros-repository` | `crates/autumn-macros-repository/` | 2 | Depends on `autumn-macros-support`. `autumn-web` pins it **optionally**, so it must precede `autumn-web`. |
 | `autumn-schema-core` | `crates/autumn-schema-core/` | 3 | No Autumn runtime deps. `autumn-cli` pins it. |
 | `autumn-sketch` | `crates/autumn-sketch/` | 3 | No dependencies at all. Nothing pins it; apps add it themselves. |
+| `autumn-ui` | `crates/autumn-ui/` | 3 | Depends on `maud` only (plus optional `axum-core`/`http`). `autumn-web` pins it, so it must precede `autumn-web`. |
 | `autumn-edge` | `crates/autumn-edge/` | 4 | Depends on `autumn-macros`. `autumn-web` pins it — **optionally**, but cargo still requires an optional dependency to resolve on crates.io, so it must precede `autumn-web`. |
-| `autumn-web` | `crates/autumn-web/` | 5 | Depends on `autumn-macros`, the two macro shards and `autumn-edge`. |
+| `autumn-web` | `crates/autumn-web/` | 5 | Depends on `autumn-macros`, the two macro shards, `autumn-ui` and `autumn-edge`. |
 | `autumn-cli` | `crates/autumn-cli/` | 6 | Depends on `autumn-schema-core`. Independent of `autumn-web` at crate level. |
 | `autumn-admin-plugin` | `crates/autumn-admin-plugin/` | 7 | Depends on `autumn-web`. |
 | `autumn-media-plugin` | `crates/autumn-media-plugin/` | 7 | Depends on `autumn-web`. |

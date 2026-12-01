@@ -235,6 +235,7 @@ CRATES = {
     'autumn_search': 'crates/autumn-search/src',
     'autumn_billing': 'crates/autumn-billing/src',
     'autumn_sketch': 'crates/autumn-sketch/src',
+    'autumn_ui': 'crates/autumn-ui/src',
     'autumn_storage_s3': 'crates/autumn-storage-s3/src',
     'autumn_cache_redis': 'crates/autumn-cache-redis/src',
     'autumn_admin_plugin': 'crates/autumn-admin-plugin/src',

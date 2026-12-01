@@ -98,7 +98,8 @@ pub const WIDGETS_COMPONENT_CSS: &str = component_css!();
 ///
 /// A single `<link>` to [`WIDGETS_CSS_PATH`] styles every widget with no
 /// other stylesheet — Tailwind or otherwise — required.
-pub const WIDGETS_CSS: &str = concat!(include_str!("tokens.css"), "\n", component_css!());
+pub const WIDGETS_CSS: &str =
+    autumn_ui::concat_const!(crate::ui::tokens::TOKENS_CSS, "\n", WIDGETS_COMPONENT_CSS);
 
 /// URL of the framework-served widget stylesheet.
 ///
@@ -110,7 +111,7 @@ pub const WIDGETS_CSS_PATH: &str = "/static/css/autumn-widgets.css";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::tokens::test_support::{Scheme, color, contrast};
+    use crate::ui::tokens::inspect::{Scheme, color, contrast};
     use std::fmt::Write as _;
 
     /// The core rules and every widget family file, whatever the features
