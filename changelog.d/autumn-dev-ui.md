@@ -14,4 +14,5 @@
 - **CLI:** `autumn dev` on Linux no longer rebuilds in a loop. The file
   watcher reports a file that was only opened, and Cargo opens each manifest
   on every build. The loop now counts an event only when the file is gone or
-  its modification time changed since the loop last acted on it.
+  its modification or status change time moved since the loop last acted on
+  it. A file moved or unpacked into the tree with an old time still counts.

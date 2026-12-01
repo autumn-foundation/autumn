@@ -835,8 +835,8 @@ pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
     };
 
     // The app build writes its stylesheet; with no app build, write it here.
-    if !mode.runs_app() && Path::new(TAILWIND_INPUT).is_file() {
-        tailwind_build();
+    if let Some(preview) = preview.as_ref().filter(|preview| !preview.runs_app()) {
+        preview.tailwind_build();
     }
     let mut preview = ui::start(preview, reload_state.as_mut());
 
@@ -1166,9 +1166,11 @@ fn process_events(
 ///
 /// On Linux the watcher reports a file that was only opened, and Cargo opens
 /// each manifest on every build: counted as changes, those rebuild in a loop.
-/// A file counts when its modification time differs from the last one acted
-/// on. A file not acted on yet counts when it was modified after the loop
-/// started. Each file keeps its own time, so a change that arrives in a later
+/// A file counts when its change time differs from the last one acted on. A
+/// file not acted on yet counts when it changed after the loop started. The
+/// change time is the later of the modification time and, on Unix, the
+/// status change time, so a file moved or unpacked into the tree with an old
+/// modification time still counts. Each file keeps its own time, so a change that arrives in a later
 /// batch still counts.
 #[derive(Debug)]
 struct ChangeFilter {
@@ -1188,8 +1190,8 @@ impl ChangeFilter {
     /// platform with no modification time, gives `None`, which counts once.
     fn is_change(&mut self, path: &Path) -> bool {
         let modified = std::fs::metadata(path)
-            .and_then(|meta| meta.modified())
-            .ok();
+            .ok()
+            .and_then(|meta| change_time(&meta));
         let changed = self.seen.get(path).map_or_else(
             || modified.is_none_or(|time| time >= self.started),
             |previous| *previous != modified,
@@ -1199,6 +1201,26 @@ impl ChangeFilter {
         }
         changed
     }
+}
+
+/// The later of the modification time and, on Unix, the status change time.
+/// A read changes neither. A rename or an unpack sets the status change time.
+fn change_time(meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    meta.modified().ok().max(status_change_time(meta))
+}
+
+#[cfg(unix)]
+fn status_change_time(meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    use std::os::unix::fs::MetadataExt;
+    u64::try_from(meta.ctime())
+        .ok()
+        .zip(u32::try_from(meta.ctime_nsec()).ok())
+        .map(|(secs, nanos)| std::time::UNIX_EPOCH + Duration::new(secs, nanos))
+}
+
+#[cfg(not(unix))]
+const fn status_change_time(_meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    None
 }
 
 static CHANGE_FILTER: std::sync::Mutex<Option<ChangeFilter>> = std::sync::Mutex::new(None);
@@ -1274,7 +1296,7 @@ fn execute_plan(
 
     let mut applied_reload = ReloadKind::None;
 
-    if plan.tailwind && tailwind_build() {
+    if plan.tailwind && tailwind_build(Path::new(".")) {
         applied_reload = applied_reload.max(ReloadKind::Css);
     }
 
@@ -1939,8 +1961,9 @@ fn restart_server(
     child.is_some()
 }
 
-fn tailwind_build() -> bool {
-    let Some(mut cmd) = build_tailwind_command() else {
+/// Run Tailwind for the app in `app_dir`.
+fn tailwind_build(app_dir: &Path) -> bool {
+    let Some(mut cmd) = build_tailwind_command(app_dir) else {
         eprintln!(
             "  \u{2717} Tailwind CSS CLI not found. Run `autumn setup` or install `tailwindcss`."
         );
@@ -1964,16 +1987,17 @@ fn tailwind_build() -> bool {
     }
 }
 
-fn build_tailwind_command() -> Option<Command> {
+fn build_tailwind_command(app_dir: &Path) -> Option<Command> {
     let tailwind = find_tailwind_cli()?;
-    Some(build_tailwind_command_for(&tailwind))
+    Some(build_tailwind_command_for(&tailwind, app_dir))
 }
 
 /// The Tailwind input file, from the app directory.
 const TAILWIND_INPUT: &str = "static/css/input.css";
 
-fn build_tailwind_command_for(tailwind: &Path) -> Command {
+fn build_tailwind_command_for(tailwind: &Path, app_dir: &Path) -> Command {
     let mut cmd = Command::new(tailwind);
+    cmd.current_dir(app_dir);
     cmd.args([
         "-i",
         TAILWIND_INPUT,
@@ -2769,6 +2793,26 @@ mod tests {
             .set_modified(later)
             .unwrap();
         assert!(filter.is_change(&source), "a new save counts again");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_moved_in_with_an_old_time_is_a_change() {
+        let outside = tempfile::TempDir::new().unwrap();
+        let watched = tempfile::TempDir::new().unwrap();
+        let source = outside.path().join("page.rs");
+        std::fs::write(&source, "fn page() {}").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .unwrap();
+        let mut filter = ChangeFilter::new(std::time::SystemTime::now() - Duration::from_secs(1));
+        let moved = watched.path().join("page.rs");
+        std::fs::rename(&source, &moved).unwrap();
+        assert!(filter.is_change(&moved), "a moved-in file counts");
+        assert!(!filter.is_change(&moved), "once");
     }
 
     #[test]
@@ -4150,9 +4194,10 @@ mod tests {
 
     #[test]
     fn build_tailwind_command_for_sets_expected_args() {
-        let cmd = build_tailwind_command_for(Path::new("tailwindcss"));
+        let cmd = build_tailwind_command_for(Path::new("tailwindcss"), Path::new("examples/app"));
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(cmd.get_program(), "tailwindcss");
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("examples/app")));
         assert_eq!(
             args,
             &[

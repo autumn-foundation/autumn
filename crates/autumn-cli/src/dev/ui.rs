@@ -298,6 +298,12 @@ impl UiPreview {
         self.mode.runs_app()
     }
 
+    /// Write the app's stylesheet with Tailwind, from the app directory.
+    /// Does nothing when the app has no Tailwind input. True when it wrote it.
+    pub fn tailwind_build(&self) -> bool {
+        self.app_dir.join(super::TAILWIND_INPUT).is_file() && super::tailwind_build(&self.app_dir)
+    }
+
     /// The UI crate's directory, to watch.
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
@@ -431,7 +437,7 @@ pub(super) fn execute_only(
         // The plan drops Tailwind when it builds, but only the app's build
         // script compiles CSS. Run it here for a UI-only build.
         if css {
-            super::tailwind_build();
+            ui.tailwind_build();
         }
         match ui.rebuild() {
             Ok(()) => {
@@ -448,7 +454,7 @@ pub(super) fn execute_only(
         }
         return;
     }
-    let mut applied = if plan.tailwind && super::tailwind_build() {
+    let mut applied = if plan.tailwind && ui.tailwind_build() {
         ReloadKind::Css
     } else {
         ReloadKind::None
