@@ -145,23 +145,26 @@ pub fn catalogue_with(
                 .map(Problem::Catalogue),
         );
     }
-    let mut followed = BTreeSet::new();
     for fixture in catalogue.fixtures() {
         let html = catalogue.render(fixture, &Unhashed).into_string();
         let page = scan(&html);
+        // A fragment is checked against the stylesheets of each page that
+        // loads it, so the visited set is per fixture.
         let classes = stylesheet_classes(&page.stylesheets, fetch);
+        let mut followed = BTreeSet::new();
         let mut queue = vec![(Source::Fixture(fixture.id.to_owned()), page)];
         while let Some((source, found)) = queue.pop() {
             for (method, url) in &found.hx {
-                let path = url.split(['?', '#']).next().unwrap_or(url);
+                let target = url.split('#').next().unwrap_or(url);
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
                 if !catalogue.answers(*method, path) {
                     problems.insert(Problem::Unanswered(source.clone(), *method, url.clone()));
-                } else if followed.insert((*method, path.to_owned())) {
+                } else if followed.insert((*method, target.to_owned())) {
                     let fragment = catalogue
-                        .respond(&MockRequest::new(*method, path))
+                        .respond(&MockRequest::new(*method, path).query(query))
                         .map(maud::Markup::into_string)
                         .unwrap_or_default();
-                    queue.push((Source::Mock(*method, path.to_owned()), scan(&fragment)));
+                    queue.push((Source::Mock(*method, target.to_owned()), scan(&fragment)));
                 }
             }
             problems.extend(found.problems(&source, classes.as_ref(), fetch));
@@ -637,6 +640,61 @@ mod tests {
             Err(vec![Problem::UnstyledClass(
                 Source::Fixture("u".to_owned()),
                 "text-sm".to_owned()
+            )])
+        );
+    }
+
+    fn bare_page(_: &dyn AssetUrls) -> Markup {
+        Document::new("Bare", good(&Unhashed)).render(&Unhashed)
+    }
+
+    fn styled_page(_: &dyn AssetUrls) -> Markup {
+        Document::new("Styled", good(&Unhashed))
+            .stylesheet("/static/css/app.css")
+            .render(&Unhashed)
+    }
+
+    #[test]
+    fn a_shared_mock_is_checked_in_each_page_that_loads_it() {
+        // The styled page comes first; the bare page has no stylesheet, so
+        // its `card` and the mock's `row` have no rule there.
+        let catalogue = Catalogue::new()
+            .fixture(Fixture::page("styled", "Styled", styled_page))
+            .fixture(Fixture::page("bare", "Bare", bare_page))
+            .mock(Method::Get, "/rows", rows);
+        let problems = catalogue_with(&catalogue, &fetch).expect_err("bare page");
+        assert!(
+            problems.contains(&Problem::UnstyledClass(
+                Source::Mock(Method::Get, "/rows".to_owned()),
+                "row".to_owned()
+            )),
+            "{problems:?}"
+        );
+    }
+
+    fn by_state(_: &dyn AssetUrls) -> Markup {
+        html! { button class="card" hx-get="/rows?state=empty" { "Load" } }
+    }
+
+    fn rows_by_state(request: &MockRequest<'_>) -> Markup {
+        if request.param("state").as_deref() == Some("empty") {
+            html! { p class="nothing" { "No rows" } }
+        } else {
+            rows(request)
+        }
+    }
+
+    #[test]
+    fn a_mock_gets_the_query_of_the_url() {
+        let catalogue = Catalogue::new()
+            .shell(shell)
+            .fixture(Fixture::fragment("q", "Q", by_state))
+            .mock(Method::Get, "/rows", rows_by_state);
+        assert_eq!(
+            catalogue_with(&catalogue, &fetch),
+            Err(vec![Problem::UnstyledClass(
+                Source::Mock(Method::Get, "/rows?state=empty".to_owned()),
+                "nothing".to_owned()
             )])
         );
     }
