@@ -35,4 +35,4 @@
              927    0.7%  __rustc::__rdl_alloc
              922    0.7%  realloc
 
-         137,125  100.0%  TOTAL
+         137,124  100.0%  TOTAL

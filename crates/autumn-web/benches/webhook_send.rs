@@ -93,7 +93,7 @@ async fn send_one(client: &Client, path: Path, addr: SocketAddr, body: &str, i: 
     };
     let timestamp = 1_764_581_400 + i;
     let response = request
-        .header("Autumn-Signature", format!("t={timestamp},v1={:064x}", i))
+        .header("Autumn-Signature", format!("t={timestamp},v1={i:064x}"))
         .header("Content-Type", "application/json")
         .header("webhook-id", format!("7d0b5b4e-3f2a-4c1d-9e8f-{i:012x}"))
         .header(
