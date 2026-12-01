@@ -475,6 +475,9 @@ pub(super) fn execute_alongside(
     ui: &mut UiPreview,
 ) -> Option<Vec<BuildDiagnostic>> {
     if plan.build {
+        // The app's build script does not watch the UI crate, so a new class
+        // in its markup needs Tailwind here.
+        ui.tailwind_build();
         return match ui.rebuild() {
             Ok(()) => None,
             Err(diagnostics) => {
