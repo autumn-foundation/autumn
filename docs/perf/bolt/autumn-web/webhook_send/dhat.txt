@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/webhook_send
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 108,088
+blocks allocated: 193
+peak live bytes (whole run): 165,728
+
+         bytes      blocks  site
+
+        40,960           4  <hyper::proto::h1::io::Buffered>::poll_read_from_io
+        11,262          37  autumn_web::http_client::send_one::{closure#0}
+         8,992           1  tokio::sync::mpsc::chan::channel
+         8,512           2  <hyper::server::conn::http1::Builder>::serve_connection
+         8,192           1  <hyper::proto::h1::io::Buffered>::new
+         3,528           1  <hyper_util::client::legacy::connect::http::HttpConnector as tower_service::Service>::call
+         3,456           6  __rustc::__rdl_alloc
+         2,344           2  <axum::routing::Router>::into_inner
+         2,344           2  <axum::routing::path_router::PathRouter>::with_state
+         2,311          21  autumn_web::http_client::build_oneshot_client
+         1,392           1  <futures_util::fns::MapOkFn as futures_util::fns::FnOnce1>::call_once
+         1,312           2  <http::header::map::HeaderMap>::try_reserve
+         1,208           1  <reqwest::connect::ConnectorService as tower_service::Service>::call
+         1,159           8  webhook_send::send_one::{closure#0}
+         1,104           1  <reqwest::connect::verbose::Wrapper>::wrap
+           928           2  <tower::util::map_future::MapFuture as tower_service::Service>::call
+           905          11  <autumn_web::http_client::RequestBuilder>::header
+           872          11  autumn_web::http_client::with_caller_headers
+           857           1  <webhook_send::main::{closure#1}::{closure#0} as axum::handler::Handler>::call::{closure#0}
+           736           2  <hyper_util::client::legacy::client::Client>::connect_to::{closure#0}::{closure#1}::{closure#0}
