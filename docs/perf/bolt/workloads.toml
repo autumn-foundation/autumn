@@ -90,6 +90,14 @@ dhat_n = 500
 
 [[workload]]
 package = "autumn-web"
+bench = "webhook_send"
+mode = "marginal"
+args = ["--iterations", "{n}"]
+callgrind_n = 500
+dhat_n = 200
+
+[[workload]]
+package = "autumn-web"
 bench = "ledger_post"
 features = ["sqlite"]
 mode = "marginal"

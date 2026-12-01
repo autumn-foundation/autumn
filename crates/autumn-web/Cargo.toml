@@ -752,6 +752,13 @@ harness = false
 name = "job_dispatch"
 harness = false
 
+# Outbound webhook transport workload for profilers: POSTs webhook-shaped
+# requests to an in-process receiver through the pinned send a delivery makes,
+# or through the pooled send as a reference. See the file header.
+[[bench]]
+name = "webhook_send"
+harness = false
+
 # Ingress-pipeline workload for profilers (issue #2193): drives real requests
 # through the production router so `valgrind --tool=callgrind|dhat` can attribute
 # the per-request framework overhead. Asserts nothing — see the file header for
