@@ -52,45 +52,25 @@ pub(super) async fn events(
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.trim().parse::<u64>().ok());
-    let other_boot = query
-        .boot
-        .as_deref()
-        .is_some_and(|boot| boot != hub.boot.as_str());
-    let cursor = if other_boot {
-        Seq::ZERO
-    } else {
-        Seq(query.since_seq.or(last_event_id).unwrap_or(0))
-    };
-
-    // Subscribe before reading the buffer, so a record published in between
-    // arrives on the channel; the cursor drops the copy the replay already sent.
-    let rx = hub.tx.subscribe();
-    let mut pending = VecDeque::new();
-    pending.push_back(Event::Boot(BootEvent {
-        boot: hub.boot.clone(),
-        protocol: PROTOCOL.to_owned(),
-    }));
-    let cursor = replay(&hub, cursor, &mut pending);
-    let build_tick = hub.build_state_path.as_ref().map(|_| {
-        let mut interval = tokio::time::interval(BUILD_POLL);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        interval
-    });
-
-    let stream = futures::stream::unfold(
-        Stream {
-            hub,
-            rx,
-            pending,
-            cursor,
-            build_tick,
-            build_version: None,
-        },
-        Stream::next,
+    let cursor = start_cursor(
+        &hub,
+        query.since_seq.or(last_event_id),
+        query.boot.as_deref(),
     );
+    let stream = futures::stream::unfold(Stream::open(hub, cursor), Stream::next);
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
         .into_response()
+}
+
+/// Where a new stream starts: after the client's cursor, or from the first
+/// held record when the client names another server run.
+fn start_cursor(hub: &Hub, after: Option<u64>, boot: Option<&str>) -> Seq {
+    if boot.is_some_and(|boot| boot != hub.boot.as_str()) {
+        Seq::ZERO
+    } else {
+        Seq(after.unwrap_or(0))
+    }
 }
 
 /// Queue the events of every held record after `cursor`, and a gap for the
@@ -153,13 +133,50 @@ struct Stream {
 }
 
 impl Stream {
+    /// A stream that opens with `boot`, replays what is held after `cursor`,
+    /// and then follows live records and, under `autumn dev`, builds.
+    fn open(hub: Arc<Hub>, cursor: Seq) -> Self {
+        // Subscribe before reading the buffer, so a record published in between
+        // arrives on the channel; the cursor drops the copy the replay already sent.
+        let rx = hub.tx.subscribe();
+        let mut pending = VecDeque::new();
+        pending.push_back(Event::Boot(BootEvent {
+            boot: hub.boot.clone(),
+            protocol: PROTOCOL.to_owned(),
+        }));
+        let cursor = replay(&hub, cursor, &mut pending);
+        let build_tick = hub.build_state_path.as_ref().map(|_| {
+            let mut interval = tokio::time::interval(BUILD_POLL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval
+        });
+        Self {
+            hub,
+            rx,
+            pending,
+            cursor,
+            build_tick,
+            build_version: None,
+        }
+    }
+
+    /// The next SSE frame, for `futures::stream::unfold`. An event that
+    /// fails to serialize is skipped.
     async fn next(mut self) -> Option<(Result<sse::Event, Infallible>, Self)> {
         loop {
+            let event = self.next_event().await?;
+            if let Some(out) = to_sse(&event) {
+                return Some((Ok(out), self));
+            }
+        }
+    }
+
+    /// The next protocol event: a queued one, or the next live record or
+    /// build. `None` once the hub is gone.
+    async fn next_event(&mut self) -> Option<Event> {
+        loop {
             if let Some(event) = self.pending.pop_front() {
-                if let Some(out) = to_sse(&event) {
-                    return Some((Ok(out), self));
-                }
-                continue;
+                return Some(event);
             }
             let tick = async {
                 match self.build_tick.as_mut() {
@@ -202,5 +219,129 @@ impl Stream {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AutumnConfig;
+    use crate::state::AppState;
+    use autumn_devtools_core::protocol::{RequestId, RequestSummary};
+
+    fn hub(capacity: usize) -> Hub {
+        let mut config = AutumnConfig {
+            profile: Some("dev".to_owned()),
+            ..AutumnConfig::default()
+        };
+        config.dev.devtools = true;
+        config.dev.inspector_capacity = capacity;
+        Hub::new(&config, &AppState::for_test())
+    }
+
+    fn publish(hub: &Hub) {
+        hub.publish(|seq| RequestRecord {
+            summary: RequestSummary {
+                id: RequestId(format!("r{seq}")),
+                boot: hub.boot.clone(),
+                seq,
+                method: "GET".to_owned(),
+                path: "/".to_owned(),
+                route: None,
+                handler: None,
+                status: 200,
+                total_ms: 0.0,
+                db_ms: 0.0,
+                query_count: 0,
+                n_plus_one: None,
+                is_htmx: false,
+                error_message: None,
+                recorded_at_ms: 0,
+            },
+            queries: Vec::new(),
+            queries_dropped: 0,
+            htmx: None,
+            error: None,
+            content_type: None,
+        });
+    }
+
+    /// The next event the stream yields, within five seconds.
+    async fn next_event(stream: &mut Stream) -> Event {
+        tokio::time::timeout(Duration::from_secs(5), stream.next_event())
+            .await
+            .expect("an event in time")
+            .expect("stream open")
+    }
+
+    #[test]
+    fn another_boot_or_no_cursor_starts_from_the_beginning() {
+        let hub = hub(10);
+        let own = hub.boot.as_str().to_owned();
+        assert_eq!(start_cursor(&hub, Some(7), Some("someone-else")), Seq::ZERO);
+        assert_eq!(start_cursor(&hub, Some(7), Some(&own)), Seq(7));
+        assert_eq!(start_cursor(&hub, Some(7), None), Seq(7));
+        assert_eq!(start_cursor(&hub, None, None), Seq::ZERO);
+    }
+
+    /// A subscriber that falls more than the channel's capacity behind is
+    /// resumed from the buffer, with a gap for what the buffer no longer has
+    /// (I6), and then never sees a record twice.
+    #[tokio::test]
+    async fn a_lagging_stream_resumes_from_the_buffer_with_a_gap() {
+        let hub = Arc::new(hub(100));
+        let mut stream = Stream::open(Arc::clone(&hub), Seq::ZERO);
+        for _ in 0..(super::super::BROADCAST_CAPACITY + 50) {
+            publish(&hub);
+        }
+        assert!(matches!(next_event(&mut stream).await, Event::Boot(_)));
+        let gap = next_event(&mut stream).await;
+        let newest = (super::super::BROADCAST_CAPACITY + 50) as u64;
+        assert_eq!(
+            gap,
+            Event::Gap(autumn_devtools_core::protocol::Gap {
+                from: Seq(1),
+                to: Seq(newest - 100),
+            })
+        );
+        let mut seen = Vec::new();
+        while seen.len() < 100 {
+            if let Event::Request(summary) = next_event(&mut stream).await {
+                seen.push(summary.seq.0);
+            }
+        }
+        assert_eq!(seen, ((newest - 99)..=newest).collect::<Vec<u64>>());
+    }
+
+    /// Under `autumn dev`, a stream sends the current build state, then a new
+    /// one only when `autumn dev` writes a new version.
+    #[tokio::test]
+    async fn the_build_relay_sends_each_new_build_version_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("live-reload.json");
+        std::fs::write(
+            &path,
+            r#"{"version":4,"kind":"full","build_error":{"stale":true,"diagnostics":[{"message":"boom"}]}}"#,
+        )
+        .expect("write state");
+        let mut hub = hub(10);
+        hub.build_state_path = Some(path.clone());
+        let mut stream = Stream::open(Arc::new(hub), Seq::ZERO);
+
+        assert!(matches!(next_event(&mut stream).await, Event::Boot(_)));
+        let failed = next_event(&mut stream).await;
+        let Event::Build(failed) = failed else {
+            panic!("expected a build event, got {failed:?}");
+        };
+        assert_eq!((failed.version, failed.ok, failed.stale), (4, false, true));
+        assert_eq!(failed.diagnostics[0].message, "boom");
+
+        std::fs::write(&path, r#"{"version":5,"kind":"full"}"#).expect("write state");
+        let passed = next_event(&mut stream).await;
+        let Event::Build(passed) = passed else {
+            panic!("expected a build event, got {passed:?}");
+        };
+        assert_eq!((passed.version, passed.ok), (5, true));
+        assert!(passed.diagnostics.is_empty());
     }
 }
