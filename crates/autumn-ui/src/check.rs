@@ -1,7 +1,8 @@
 //! A check over every fixture, for one test in a UI crate.
 //!
-//! [`catalogue`] renders each fixture as the preview serves it, follows each
-//! `hx-*` URL to its mock route, and fails on:
+//! `catalogue` (feature `preview`) and [`catalogue_with`] render each
+//! fixture as the preview serves it, follow each `hx-*` URL to its mock
+//! route, and fail on:
 //!
 //! - an inline `style` attribute or `<style>` element,
 //! - an inline `<script>` or an `on*` handler attribute,
@@ -54,7 +55,7 @@ impl fmt::Display for Source {
     }
 }
 
-/// One thing [`catalogue`] finds.
+/// One thing [`catalogue_with`] finds.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Problem {
     /// A fixture id or mock route is malformed or repeated.
