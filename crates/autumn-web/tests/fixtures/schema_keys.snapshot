@@ -251,6 +251,10 @@ deploy.tls.enabled
 deploy.tls.host
 deploy.user
 dev
+dev.devtools
+dev.devtools_allowed_hosts
+dev.devtools_extension_ids
+dev.devtools_sql_params
 dev.inspector_capacity
 dev.inspector_n_plus_one_threshold
 dev.inspector_path
