@@ -1602,6 +1602,12 @@ enum Commands {
         /// Log all registered routes, tasks, middleware, and config at startup
         #[arg(long)]
         show_config: bool,
+        /// Run only the app's UI preview (its `-ui` crate, or `[dev] ui_package`)
+        #[arg(long, conflicts_with = "with_ui")]
+        ui: bool,
+        /// Run the app and its UI preview side by side
+        #[arg(long)]
+        with_ui: bool,
     },
     /// Run the app as a production (non-watch) server, optionally as a daemon.
     ///
@@ -5719,7 +5725,13 @@ fn run_command(command: Commands) {
         Commands::Dev {
             package,
             show_config,
-        } => dev::run(package.as_deref(), show_config),
+            ui,
+            with_ui,
+        } => dev::run(
+            package.as_deref(),
+            show_config,
+            dev::ui::UiMode::from_flags(ui, with_ui),
+        ),
         Commands::Serve {
             action,
             daemon,
@@ -8950,9 +8962,34 @@ mod tests {
             cli.command,
             Commands::Dev {
                 package: None,
-                show_config: false
+                show_config: false,
+                ui: false,
+                with_ui: false,
             }
         ));
+    }
+
+    #[test]
+    fn parse_dev_ui_flags() {
+        let cli = Cli::try_parse_from(["autumn", "dev", "--ui"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Dev {
+                ui: true,
+                with_ui: false,
+                ..
+            }
+        ));
+        let cli = Cli::try_parse_from(["autumn", "dev", "--with-ui", "-p", "app"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Dev {
+                ui: false,
+                with_ui: true,
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(["autumn", "dev", "--ui", "--with-ui"]).is_err());
     }
 
     #[test]
@@ -9181,6 +9218,7 @@ mod tests {
             Commands::Dev {
                 package,
                 show_config,
+                ..
             } => {
                 assert_eq!(package.as_deref(), Some("hello"));
                 assert!(!show_config);
@@ -9196,7 +9234,8 @@ mod tests {
             cli.command,
             Commands::Dev {
                 package: None,
-                show_config: true
+                show_config: true,
+                ..
             }
         ));
     }

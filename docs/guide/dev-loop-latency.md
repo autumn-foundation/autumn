@@ -30,6 +30,7 @@ budget covers what the user can actually see.
 | Static asset edit to browser reload | 300 | **1 000** | 2 000 | File-copy + SSE push, no compile |
 | Config edit (`autumn.toml`) to restarted server | 3 000 | 8 000 | 15 000 | Process restart; no Rust recompile |
 | Custom `dev.watch_dirs` edit to restarted server | 3 000 | 8 000 | 15 000 | Same as config edit |
+| Markup edit in a UI crate to reloaded preview | 1 500 | **3 000** | 6 000 | `autumn dev --ui`: builds the UI crate only (autumn-ui and maud). See [UI Preview](ui-preview.md) |
 
 **Bolded p95 values are the enforced gates** referenced in the success metric
 and checked by `autumn dev-loop-bench --fail-on-regression`.
@@ -302,6 +303,7 @@ For each change class the tool:
 | CSS/Tailwind edit | `Content-Length` or `ETag` of the stylesheet URL changes |
 | Static asset edit | `ETag` of the asset URL changes |
 | Config/watch_dirs edit | HTTP 200 response after restart (liveness probe) |
+| UI crate markup edit | The preview's fixture page contains the changed text |
 | Initial boot | First HTTP 200 on root route |
 
 ---

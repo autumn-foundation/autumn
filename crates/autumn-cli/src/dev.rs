@@ -12,6 +12,11 @@
 //!
 //! Debounces rapid file changes (e.g. editor save + format) to avoid
 //! unnecessary rebuilds.
+//!
+//! `--ui` runs the app's UI preview instead of the app, and `--with-ui` runs
+//! both. See [`ui`].
+
+pub mod ui;
 
 use notify_debouncer_mini::{DebouncedEventKind, new_debouncer};
 use serde::{Deserialize, Serialize};
@@ -319,9 +324,9 @@ static WATCH_ROOTS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new
 
 /// Record the watched roots, in the plain and the canonical form: the watcher
 /// may report either.
-fn register_watch_roots(cwd: &Path, member_dir: Option<&Path>) {
+fn register_watch_roots(cwd: &Path, extra: &[&Path]) {
     let mut roots = Vec::new();
-    for dir in std::iter::once(cwd).chain(member_dir) {
+    for dir in std::iter::once(cwd).chain(extra.iter().copied()) {
         roots.push(dir.to_path_buf());
         if let Ok(canonical) = dir.canonicalize() {
             roots.push(canonical);
@@ -771,7 +776,7 @@ impl Drop for DependencyAudit {
 }
 
 /// Run the dev server with file watching.
-pub fn run(package: Option<&str>, show_config: bool) {
+pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
     eprintln!("\u{1F342} autumn dev\n");
 
     // Maintenance mode makes the app answer 503; say so up front.
@@ -791,6 +796,7 @@ pub fn run(package: Option<&str>, show_config: bool) {
         eprintln!("  Warning: failed to set Ctrl-C handler: {err}");
     }
 
+    mark_action();
     let mut reload_state = match DevReloadState::initialize() {
         Ok(state) => Some(state),
         Err(error) => {
@@ -798,26 +804,13 @@ pub fn run(package: Option<&str>, show_config: bool) {
             None
         }
     };
-    // Cold start: no server is up to render the overlay, so the terminal errors are the
-    // feedback. The state file still records a failure; the first green build dismisses it.
-    let (built, diagnostics) = cargo_build_capturing(package);
+    let mut child = if mode.runs_app() {
+        start_app(package, reload_state.as_mut(), show_config)
+    } else {
+        None
+    };
 
-    if !built {
-        eprintln!("\u{2717} Initial build failed. Fix errors and save to retry.\n");
-        if let Some(state) = reload_state.as_mut()
-            && let Err(error) = state.signal_build_error(&diagnostics, false)
-        {
-            eprintln!("  Warning: live reload signal failed: {error}");
-        }
-    }
-
-    let binary = find_binary(package, false);
-    let mut child = start_server(
-        &binary,
-        package,
-        reload_state.as_ref().map(DevReloadState::path),
-        show_config,
-    );
+    let mut preview = ui::start(mode, package, &package_dir(package), reload_state.as_mut());
 
     // Dependency audit (#1633). cargo-deny runs `cargo metadata`, which contends for Cargo's
     // package-cache lock, so it starts after every synchronous Cargo step: the build,
@@ -829,7 +822,9 @@ pub fn run(package: Option<&str>, show_config: bool) {
     let normalized_dirs = sanitize_custom_watch_dirs(load_dev_config(Path::new(AUTUMN_TOML)));
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let custom_watch_dirs = resolve_custom_watch_dirs(&normalized_dirs, &cwd);
-    register_watch_roots(&cwd, member_dir.as_deref());
+    let ui_dir = preview.as_ref().and_then(ui::UiPreview::dir);
+    let extra_roots: Vec<&Path> = member_dir.as_deref().into_iter().chain(ui_dir).collect();
+    register_watch_roots(&cwd, &extra_roots);
 
     let (tx, rx) = mpsc::channel();
     let mut debouncer = new_debouncer(Duration::from_millis(DEBOUNCE_MS), tx)
@@ -868,6 +863,13 @@ pub fn run(package: Option<&str>, show_config: bool) {
         eprintln!("  Warning: could not watch {}: {e}", dir.display());
     }
 
+    // The UI crate may sit beside the app, outside the watched directories.
+    if let Some(dir) = ui_dir.filter(|dir| !dir.starts_with(&cwd))
+        && let Err(e) = watcher.watch(dir, notify::RecursiveMode::Recursive)
+    {
+        eprintln!("  Warning: could not watch {}: {e}", dir.display());
+    }
+
     eprintln!("  Watching for changes... (press Ctrl+C to stop)\n");
 
     // Poll the shutdown flag so Ctrl+C breaks the loop and stops the server gracefully.
@@ -886,12 +888,42 @@ pub fn run(package: Option<&str>, show_config: bool) {
             &mut child,
             reload_state.as_mut(),
             show_config,
+            preview.as_mut(),
         ) {
             break;
         }
     }
 
     stop_server(&mut child, package);
+}
+
+/// Build and start the app. A failed first build is recorded for the overlay,
+/// and the old binary, if any, still starts.
+fn start_app(
+    package: Option<&str>,
+    mut reload_state: Option<&mut DevReloadState>,
+    show_config: bool,
+) -> Option<Child> {
+    // Cold start: no server is up to render the overlay, so the terminal errors are the
+    // feedback. The state file still records a failure; the first green build dismisses it.
+    let (built, diagnostics) = cargo_build_capturing(package);
+
+    if !built {
+        eprintln!("\u{2717} Initial build failed. Fix errors and save to retry.\n");
+        if let Some(state) = reload_state.as_mut()
+            && let Err(error) = state.signal_build_error(&diagnostics, false)
+        {
+            eprintln!("  Warning: live reload signal failed: {error}");
+        }
+    }
+
+    let binary = find_binary(package, false);
+    start_server(
+        &binary,
+        package,
+        reload_state.as_ref().map(|state| state.path()),
+        show_config,
+    )
 }
 
 /// Read `[dev]` from `autumn.toml`. Missing file or unparseable content
@@ -1037,9 +1069,17 @@ fn process_events(
     child: &mut Option<Child>,
     reload_state: Option<&mut DevReloadState>,
     show_config: bool,
+    preview: Option<&mut ui::UiPreview>,
 ) -> bool {
     match rx.recv_timeout(Duration::from_millis(SHUTDOWN_CHECK_INTERVAL_MS)) {
         Ok(Ok(events)) => {
+            // On Linux the watcher reports a file that was only opened, as Cargo opens each
+            // manifest on every build. Such an event would rebuild in a loop.
+            let since = last_action();
+            let events: Vec<_> = events
+                .into_iter()
+                .filter(|event| changed_since(&event.path, since))
+                .collect();
             let plan = plan_changes(&events, custom_watch_dirs);
             if plan.is_empty() {
                 return true;
@@ -1052,8 +1092,32 @@ fn process_events(
 
             eprintln!("\n  Changed: {}", changed.join(", "));
             eprintln!("  Action: {}", describe_plan(plan));
+            mark_action();
 
-            execute_plan(plan, package, child, reload_state, show_config);
+            match preview {
+                // `--ui`: the preview is the only process.
+                Some(preview) if !preview.runs_app() => {
+                    ui::execute_only(plan, preview, reload_state);
+                }
+                Some(preview) => {
+                    let ui_errors = ui::execute_alongside(plan, preview);
+                    let mut reload_state = reload_state;
+                    execute_plan(
+                        plan,
+                        package,
+                        child,
+                        reload_state.as_deref_mut(),
+                        show_config,
+                    );
+                    // A broken UI crate shows its errors even when the app built.
+                    if let (Some(errors), Some(state)) = (ui_errors, reload_state)
+                        && let Err(error) = state.signal_build_error(&errors, preview.is_running())
+                    {
+                        eprintln!("  Warning: live reload signal failed: {error}");
+                    }
+                }
+                None => execute_plan(plan, package, child, reload_state, show_config),
+            }
             true
         }
         Ok(Err(error)) => {
@@ -1065,6 +1129,34 @@ fn process_events(
             eprintln!("  Watch channel error: channel disconnected");
             false
         }
+    }
+}
+
+/// When the loop last started to act: the first build, or the last plan.
+static LAST_ACTION: std::sync::Mutex<Option<std::time::SystemTime>> = std::sync::Mutex::new(None);
+
+/// Record that the loop starts to act now.
+fn mark_action() {
+    if let Ok(mut last) = LAST_ACTION.lock() {
+        *last = Some(std::time::SystemTime::now());
+    }
+}
+
+fn last_action() -> Option<std::time::SystemTime> {
+    LAST_ACTION.lock().ok().and_then(|last| *last)
+}
+
+/// Whether `path` changed at or after `since`: it is gone, or its
+/// modification time is not older. A file that was only read keeps its
+/// time and does not count. With no `since`, every event counts.
+fn changed_since(path: &Path, since: Option<std::time::SystemTime>) -> bool {
+    let Some(since) = since else {
+        return true;
+    };
+    match std::fs::metadata(path).and_then(|meta| meta.modified()) {
+        Ok(modified) => modified >= since,
+        // Deleted, or a platform with no modification time.
+        Err(_) => true,
     }
 }
 
@@ -2560,6 +2652,27 @@ pub fn find_binary(package: Option<&str>, release: bool) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_only_read_since_the_last_action_is_not_a_change() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let manifest = tmp.path().join("Cargo.toml");
+        std::fs::write(&manifest, "[package]").unwrap();
+        let since = std::time::SystemTime::now() + Duration::from_secs(60);
+        let _ = std::fs::read_to_string(&manifest).unwrap();
+        assert!(!changed_since(&manifest, Some(since)));
+        assert!(changed_since(&manifest, None), "no action yet");
+    }
+
+    #[test]
+    fn a_file_written_or_deleted_since_the_last_action_is_a_change() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("lib.rs");
+        let since = std::time::SystemTime::now() - Duration::from_secs(60);
+        std::fs::write(&file, "fn main() {}").unwrap();
+        assert!(changed_since(&file, Some(since)));
+        assert!(changed_since(&tmp.path().join("gone.rs"), Some(since)));
+    }
+
     // ── Cooperative child shutdown (#1616) ─────────────────────────────────
     //
     // `Child::kill` on Windows skips the app's `on_shutdown` hooks and orphans a managed
@@ -4986,16 +5099,16 @@ watch_dirs = ["views", "locales"]
         // module's own code, or the needles would match this test's assertions.
         let source = include_str!("dev.rs");
         let code = &source[..source.find("#[cfg(test)]").expect("test module")];
-        let build = code
-            .find("let (built, diagnostics) = cargo_build_capturing(package);")
-            .expect("initial build");
         let start = code
             .find("let mut dependency_audit = DependencyAudit::start(")
             .expect("audit start");
-        assert!(
-            build < start,
-            "the audit must start after the initial build"
-        );
+        for initial_build in ["start_app(package,", "ui::start(mode,"] {
+            let build = code.find(initial_build).expect("initial build");
+            assert!(
+                build < start,
+                "the audit must start after the initial build: {initial_build}"
+            );
+        }
         assert!(
             !code.contains("await_evaluation"),
             "the dev loop must poll the audit, never await it"
