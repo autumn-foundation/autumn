@@ -1995,7 +1995,9 @@ fn build_tailwind_command_for(tailwind: &Path, app_dir: &Path) -> Command {
 }
 
 fn find_tailwind_cli() -> Option<PathBuf> {
-    let local = resolve_target_directory().ok().map(|dir| {
+    // The tolerant resolver: a manifest saved with an error must fail the
+    // build, not end the dev loop.
+    let local = try_resolve_target_directory().map(|dir| {
         dir.join("autumn").join(if cfg!(windows) {
             "tailwindcss.exe"
         } else {
