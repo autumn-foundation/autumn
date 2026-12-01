@@ -813,7 +813,7 @@ pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
         eprintln!("  Warning: failed to set Ctrl-C handler: {err}");
     }
 
-    mark_action();
+    begin_change_filter();
     let mut reload_state = match DevReloadState::initialize() {
         Ok(state) => Some(state),
         Err(error) => {
@@ -821,13 +821,20 @@ pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
             None
         }
     };
+    // Resolve the UI crate first: a missing one exits before the app starts.
+    let preview = ui::resolve(
+        mode,
+        package,
+        &package_dir(package),
+        reload_state.as_ref().map(DevReloadState::path),
+    );
     let mut child = if mode.runs_app() {
         start_app(package, reload_state.as_mut(), show_config)
     } else {
         None
     };
 
-    let mut preview = ui::start(mode, package, &package_dir(package), reload_state.as_mut());
+    let mut preview = ui::start(preview, reload_state.as_mut());
 
     // Dependency audit (#1633). cargo-deny runs `cargo metadata`, which contends for Cargo's
     // package-cache lock, so it starts after every synchronous Cargo step: the build,
@@ -1091,12 +1098,13 @@ fn process_events(
 ) -> bool {
     match rx.recv_timeout(Duration::from_millis(SHUTDOWN_CHECK_INTERVAL_MS)) {
         Ok(Ok(events)) => {
-            // On Linux the watcher reports a file that was only opened, as Cargo opens each
-            // manifest on every build. Such an event would rebuild in a loop.
-            let since = last_action();
+            // Only a settled event is acted on. Judging an `AnyContinuous` one would use
+            // up its change, and the settled event that follows would read as a read.
             let events: Vec<_> = events
                 .into_iter()
-                .filter(|event| changed_since(&event.path, since))
+                .filter(|event| {
+                    matches!(event.kind, DebouncedEventKind::Any) && is_change(&event.path)
+                })
                 .collect();
             let plan = plan_changes(&events, custom_watch_dirs);
             if plan.is_empty() {
@@ -1110,7 +1118,6 @@ fn process_events(
 
             eprintln!("\n  Changed: {}", changed.join(", "));
             eprintln!("  Action: {}", describe_plan(plan));
-            mark_action();
 
             match preview {
                 // `--ui`: the preview is the only process.
@@ -1150,32 +1157,61 @@ fn process_events(
     }
 }
 
-/// When the loop last started to act: the first build, or the last plan.
-static LAST_ACTION: std::sync::Mutex<Option<std::time::SystemTime>> = std::sync::Mutex::new(None);
+/// Tells a real file change from an event for a file that was only opened.
+///
+/// On Linux the watcher reports a file that was only opened, and Cargo opens
+/// each manifest on every build: counted as changes, those rebuild in a loop.
+/// A file counts when its modification time differs from the last one acted
+/// on. A file not acted on yet counts when it was modified after the loop
+/// started. Each file keeps its own time, so a change that arrives in a later
+/// batch still counts.
+#[derive(Debug)]
+struct ChangeFilter {
+    started: std::time::SystemTime,
+    seen: std::collections::HashMap<PathBuf, Option<std::time::SystemTime>>,
+}
 
-/// Record that the loop starts to act now.
-fn mark_action() {
-    if let Ok(mut last) = LAST_ACTION.lock() {
-        *last = Some(std::time::SystemTime::now());
+impl ChangeFilter {
+    fn new(started: std::time::SystemTime) -> Self {
+        Self {
+            started,
+            seen: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Whether the event for `path` is a change. A file that is gone, or a
+    /// platform with no modification time, gives `None`, which counts once.
+    fn is_change(&mut self, path: &Path) -> bool {
+        let modified = std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok();
+        let changed = self.seen.get(path).map_or_else(
+            || modified.is_none_or(|time| time >= self.started),
+            |previous| *previous != modified,
+        );
+        if changed {
+            self.seen.insert(path.to_path_buf(), modified);
+        }
+        changed
     }
 }
 
-fn last_action() -> Option<std::time::SystemTime> {
-    LAST_ACTION.lock().ok().and_then(|last| *last)
+static CHANGE_FILTER: std::sync::Mutex<Option<ChangeFilter>> = std::sync::Mutex::new(None);
+
+/// Start telling changes from reads: files modified from now on count.
+fn begin_change_filter() {
+    if let Ok(mut filter) = CHANGE_FILTER.lock() {
+        *filter = Some(ChangeFilter::new(std::time::SystemTime::now()));
+    }
 }
 
-/// Whether `path` changed at or after `since`: it is gone, or its
-/// modification time is not older. A file that was only read keeps its
-/// time and does not count. With no `since`, every event counts.
-fn changed_since(path: &Path, since: Option<std::time::SystemTime>) -> bool {
-    let Some(since) = since else {
-        return true;
-    };
-    // A file that is gone, or a platform with no modification time, counts.
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
+/// Whether the event for `path` is a change. With no filter, every event is.
+fn is_change(path: &Path) -> bool {
+    CHANGE_FILTER
+        .lock()
         .ok()
-        .is_none_or(|modified| modified >= since)
+        .and_then(|mut filter| filter.as_mut().map(|f| f.is_change(path)))
+        .unwrap_or(true)
 }
 
 /// Execute a computed change plan.
@@ -2680,24 +2716,45 @@ mod tests {
     }
 
     #[test]
-    fn a_file_only_read_since_the_last_action_is_not_a_change() {
+    fn a_file_only_read_is_not_a_change() {
         let tmp = tempfile::TempDir::new().unwrap();
         let manifest = tmp.path().join("Cargo.toml");
         std::fs::write(&manifest, "[package]").unwrap();
-        let since = std::time::SystemTime::now() + Duration::from_secs(60);
+        let mut filter = ChangeFilter::new(std::time::SystemTime::now() + Duration::from_secs(60));
         let _ = std::fs::read_to_string(&manifest).unwrap();
-        assert!(!changed_since(&manifest, Some(since)));
-        assert!(changed_since(&manifest, None), "no action yet");
+        assert!(!filter.is_change(&manifest), "older than the start");
     }
 
     #[test]
-    fn a_file_written_or_deleted_since_the_last_action_is_a_change() {
+    fn each_file_counts_once_per_modification() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let file = tmp.path().join("lib.rs");
-        let since = std::time::SystemTime::now() - Duration::from_secs(60);
-        std::fs::write(&file, "fn main() {}").unwrap();
-        assert!(changed_since(&file, Some(since)));
-        assert!(changed_since(&tmp.path().join("gone.rs"), Some(since)));
+        let mut filter = ChangeFilter::new(std::time::SystemTime::now() - Duration::from_secs(60));
+        let asset = tmp.path().join("app.js");
+        let source = tmp.path().join("lib.rs");
+        std::fs::write(&asset, "1").unwrap();
+        std::fs::write(&source, "fn a() {}").unwrap();
+        // Two batches: acting on the first must not hide the second.
+        assert!(filter.is_change(&asset));
+        assert!(filter.is_change(&source));
+        // Cargo opens the source while it builds: the same time, no change.
+        assert!(!filter.is_change(&source));
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(filter.is_change(&source), "a new save counts again");
+    }
+
+    #[test]
+    fn a_deleted_file_counts_once() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut filter = ChangeFilter::new(std::time::SystemTime::now());
+        let gone = tmp.path().join("gone.rs");
+        assert!(filter.is_change(&gone));
+        assert!(!filter.is_change(&gone));
     }
 
     // ── Cooperative child shutdown (#1616) ─────────────────────────────────
@@ -5132,7 +5189,7 @@ watch_dirs = ["views", "locales"]
         let start = code
             .find("let mut dependency_audit = DependencyAudit::start(")
             .expect("audit start");
-        for initial_build in ["start_app(package,", "ui::start(mode,"] {
+        for initial_build in ["start_app(package,", "ui::start(preview,"] {
             let build = code.find(initial_build).expect("initial build");
             assert!(
                 build < start,

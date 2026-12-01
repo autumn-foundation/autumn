@@ -387,21 +387,23 @@ fn report(result: Result<(), String>) {
     }
 }
 
-/// Resolve, build and start the preview for `mode`, or `None` for
-/// [`UiMode::Off`]. A failed first build shows in the overlay.
-pub(super) fn start(
+/// Find the preview for `mode`, or `None` for [`UiMode::Off`]. Exits with a
+/// message when there is no UI crate, so call it before the app starts.
+pub(super) fn resolve(
     mode: UiMode,
     app_package: Option<&str>,
     app_dir: &Path,
+    reload_state: Option<&Path>,
+) -> Option<UiPreview> {
+    (mode != UiMode::Off).then(|| UiPreview::resolve(mode, app_package, app_dir, reload_state))
+}
+
+/// Build and start `preview`. A failed first build shows in the overlay.
+pub(super) fn start(
+    preview: Option<UiPreview>,
     mut reload_state: Option<&mut DevReloadState>,
 ) -> Option<UiPreview> {
-    if mode == UiMode::Off {
-        return None;
-    }
-    let reload_path = reload_state
-        .as_ref()
-        .map(|state| state.path().to_path_buf());
-    let mut preview = UiPreview::resolve(mode, app_package, app_dir, reload_path.as_deref());
+    let mut preview = preview?;
     match preview.build() {
         Ok(()) => {
             preview.start();
