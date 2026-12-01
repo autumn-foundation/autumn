@@ -16,6 +16,7 @@
 - **CLI:** the layout of `autumn new` linked `/static/css/app.css`, which
   nothing writes, so no Tailwind class reached the page. It now links
   `/static/css/autumn.css`, the file `build.rs` writes.
-- **CLI:** `autumn dev` in a workspace with a binary member below the app
-  could start that member instead of the app. It now starts the package in
-  the current directory first.
+- **CLI:** `autumn dev`, `autumn build` and `autumn routes`, in a workspace
+  with a binary member below the app, could pick that member's binary
+  instead of the app's. They now take the package in the current directory
+  first.

@@ -2654,21 +2654,7 @@ fn resolve_binary_from_metadata(
         .ok_or("missing packages array in metadata")?;
 
     let matching_packages: Vec<_> = package.map_or_else(
-        || {
-            let dir_of = |pkg: &&serde_json::Value| {
-                Path::new(pkg["manifest_path"].as_str().unwrap_or(""))
-                    .parent()
-                    .map(Path::to_path_buf)
-            };
-            // The package in `cwd` first: a member below it, such as the
-            // `<app>-ui` crate of `autumn new --ui`, has a binary of its own.
-            let mut found: Vec<_> = packages
-                .iter()
-                .filter(|pkg| dir_of(pkg).is_some_and(|dir| dir.starts_with(cwd)))
-                .collect();
-            found.sort_by_key(|pkg| dir_of(pkg).is_none_or(|dir| dir != cwd));
-            found
-        },
+        || packages_under(packages, cwd),
         |pkg_name| {
             packages
                 .iter()
@@ -2710,6 +2696,26 @@ fn resolve_binary_from_metadata(
     }
 
     Ok(path)
+}
+
+/// The directory of a `cargo metadata` package.
+pub fn manifest_dir_of(pkg: &serde_json::Value) -> Option<&Path> {
+    Path::new(pkg["manifest_path"].as_str()?).parent()
+}
+
+/// The packages at or below `cwd`, the one in `cwd` first. A member below
+/// it, such as the `<app>-ui` crate of `autumn new --ui`, has a binary of
+/// its own, and Cargo can list it first.
+pub fn packages_under<'a>(
+    packages: &'a [serde_json::Value],
+    cwd: &Path,
+) -> Vec<&'a serde_json::Value> {
+    let mut found: Vec<_> = packages
+        .iter()
+        .filter(|pkg| manifest_dir_of(pkg).is_some_and(|dir| dir.starts_with(cwd)))
+        .collect();
+    found.sort_by_key(|pkg| manifest_dir_of(pkg) != Some(cwd));
+    found
 }
 
 /// Locate the compiled binary using `cargo metadata`.
