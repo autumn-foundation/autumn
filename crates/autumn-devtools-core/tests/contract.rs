@@ -196,9 +196,14 @@ fn the_wire_format_matches_the_committed_fixture() {
         std::fs::write(FIXTURE, &actual).expect("write fixture");
         return;
     }
-    let expected = std::fs::read_to_string(FIXTURE).expect(
-        "missing fixture; run UPDATE_DEVTOOLS_FIXTURES=1 cargo test -p autumn-devtools-core --test contract",
-    );
+    // Compared on LF endings: `.gitattributes` keeps the fixture LF, and a
+    // checkout made before that rule (or with `core.autocrlf`) must not fail
+    // on line endings alone.
+    let expected = std::fs::read_to_string(FIXTURE)
+        .expect(
+            "missing fixture; run UPDATE_DEVTOOLS_FIXTURES=1 cargo test -p autumn-devtools-core --test contract",
+        )
+        .replace("\r\n", "\n");
     assert_eq!(
         actual, expected,
         "the autumn-devtools/1 wire format changed. Additive changes: regenerate the fixture \
