@@ -411,10 +411,13 @@ fn css_classes(css: &str) -> BTreeSet<String> {
                 continue;
             }
             let mut class = String::new();
+            // An unescaped digit cannot start a class. An escaped one can:
+            // Tailwind writes `2xl:block` as `.\\32 xl\\:block`.
+            let starts_with_digit = chars.peek().is_some_and(char::is_ascii_digit);
             while let Some(&c) = chars.peek() {
                 if c == '\\' {
                     chars.next();
-                    if let Some(escaped) = chars.next() {
+                    if let Some(escaped) = unescape_css(&mut chars) {
                         class.push(escaped);
                     }
                 } else if c.is_alphanumeric() || c == '-' || c == '_' {
@@ -424,12 +427,32 @@ fn css_classes(css: &str) -> BTreeSet<String> {
                     break;
                 }
             }
-            if class.starts_with(|c: char| !c.is_ascii_digit()) {
+            if !class.is_empty() && !starts_with_digit {
                 classes.insert(class);
             }
         }
     }
     classes
+}
+
+/// The character after a `\\` in a selector: up to six hex digits and one
+/// optional whitespace, or the next character as is.
+fn unescape_css(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<char> {
+    let mut hex = String::new();
+    while hex.len() < 6 && chars.peek().is_some_and(char::is_ascii_hexdigit) {
+        hex.extend(chars.next());
+    }
+    if hex.is_empty() {
+        return chars.next();
+    }
+    if chars.peek().is_some_and(char::is_ascii_whitespace) {
+        chars.next();
+    }
+    u32::from_str_radix(&hex, 16)
+        .ok()
+        .and_then(char::from_u32)
+        .filter(|&c| c != '\0')
+        .or(Some('\u{fffd}'))
 }
 
 #[cfg(test)]
@@ -453,6 +476,16 @@ mod tests {
         assert_eq!(
             css_classes(css),
             set(&["card", "hover:bg-red", "link", "w-1/2", "wide", "x-y"])
+        );
+    }
+
+    #[test]
+    fn css_classes_decode_hex_escapes() {
+        let css = ".\\32 xl\\:block { display: block; }\n\
+                   .\\31 0 { } .a\\2c b {} .md\\:w-1\\/2 {}";
+        assert_eq!(
+            css_classes(css),
+            set(&["10", "2xl:block", "a,b", "md:w-1/2"])
         );
     }
 

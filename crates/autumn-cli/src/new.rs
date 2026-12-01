@@ -451,6 +451,8 @@ pub fn framework_owned_files(
 
     let build_rs = if opts.with_api {
         render(templates::BUILD_API_RS)
+    } else if opts.with_ui {
+        inject_ui_rerun(&render(templates::BUILD_RS), vars.project_name)
     } else {
         render(templates::BUILD_RS)
     };
@@ -1179,6 +1181,9 @@ fn render_cargo_toml(
             r#"autumn-web = {{ version = "{autumn_version}", default-features = false, features = [{features_str}] }}"#
         );
         cargo_toml = cargo_toml.replace(&plain_dep, &dep);
+        if opts.with_ui {
+            cargo_toml = inject_ui_member(&cargo_toml, project_name);
+        }
         cargo_toml = cargo_toml.replace("diesel_migrations = \"2\"\n", "");
         return cargo_toml;
     }
@@ -1319,6 +1324,18 @@ fn inject_ui_source(input_css: &str, project_name: &str) -> String {
             "@import \"tailwindcss\";\n\
              /* The markup lives in the UI crate. Paths are from this file. */\n\
              @source \"../../{project_name}-ui/src\";\n"
+        ),
+    )
+}
+
+/// Tailwind reads the UI crate's classes, so a change there reruns it.
+fn inject_ui_rerun(build_rs: &str, project_name: &str) -> String {
+    replace_anchor(
+        build_rs,
+        "    println!(\"cargo:rerun-if-changed=src/\");\n",
+        &format!(
+            "    println!(\"cargo:rerun-if-changed=src/\");\n    \
+             println!(\"cargo:rerun-if-changed={project_name}-ui/src/\");\n"
         ),
     )
 }
@@ -3825,7 +3842,14 @@ mod tests {
             "{docker}"
         );
 
+        let build_rs = &files["build.rs"];
+        assert!(
+            build_rs.contains("cargo:rerun-if-changed=demo-ui/src/"),
+            "a new class in the UI crate must rerun Tailwind:\n{build_rs}"
+        );
+
         let plain = owned(GenerateOptions::default());
+        assert!(!plain["build.rs"].contains("demo-ui"));
         assert!(!plain["static/css/input.css"].contains("@source"));
         assert!(!plain["Dockerfile"].contains("demo-ui"));
     }
@@ -3861,6 +3885,24 @@ mod tests {
             "the layout must link the Tailwind output"
         );
         assert!(!templates::MAIN_RS.contains("app.css"));
+    }
+
+    #[test]
+    fn ui_flag_wires_the_db_free_daemon_manifest_too() {
+        let (_tmp, dir) = ui_project(
+            "shop",
+            GenerateOptions {
+                with_daemon: true,
+                ..GenerateOptions::default()
+            },
+        );
+        let cargo = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("members = [\"shop-ui\"]"), "{cargo}");
+        assert!(
+            cargo.contains("shop-ui = { path = \"shop-ui\" }"),
+            "{cargo}"
+        );
+        assert!(!cargo.contains("diesel_migrations"), "{cargo}");
     }
 
     #[test]
