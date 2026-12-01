@@ -666,4 +666,143 @@ content_security_policy = "default-src 'self'"
             vec![(ADDR_ENV, "127.0.0.1:9100".to_owned())]
         );
     }
+
+    /// A preview over `binary` for an app in `app_dir`, with no UI crate.
+    fn preview_over(mode: UiMode, binary: PathBuf, app_dir: &Path) -> UiPreview {
+        UiPreview {
+            mode,
+            package: "shop-ui".to_owned(),
+            dir: None,
+            binary,
+            app_dir: app_dir.to_path_buf(),
+            reload_state: None,
+            child: None,
+        }
+    }
+
+    /// A script that stays up until it is killed.
+    #[cfg(unix)]
+    fn long_running_script(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("preview.sh");
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").expect("write script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("make script executable");
+        script
+    }
+
+    fn reload_state_in(dir: &Path) -> DevReloadState {
+        DevReloadState {
+            path: dir.join("reload.json"),
+            version: 0,
+            active_build_error: None,
+        }
+    }
+
+    #[test]
+    fn off_resolves_no_preview_and_starts_none() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        assert!(resolve(UiMode::Off, None, tmp.path(), None).is_none());
+        assert!(start(None, None).is_none());
+    }
+
+    #[test]
+    fn a_missing_binary_does_not_start() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut preview = preview_over(UiMode::Only, tmp.path().join("absent"), tmp.path());
+        assert!(!preview.start());
+        assert!(!preview.is_running());
+        assert!(!preview.runs_app());
+        assert!(preview.dir().is_none());
+    }
+
+    #[test]
+    fn no_tailwind_input_writes_no_stylesheet() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let preview = preview_over(UiMode::Only, tmp.path().join("absent"), tmp.path());
+        assert!(!preview.tailwind_build());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_preview_starts_restarts_and_stops() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let script = long_running_script(tmp.path());
+        let mut preview = preview_over(UiMode::Alongside, script, tmp.path());
+        assert!(preview.runs_app());
+        assert!(preview.start());
+        let first = preview.child.as_ref().map(Child::id);
+        preview.restart();
+        assert!(preview.is_running());
+        assert_ne!(
+            preview.child.as_ref().map(Child::id),
+            first,
+            "a new process"
+        );
+        preview.stop();
+        assert!(!preview.is_running());
+        preview.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_change_restarts_the_preview_and_reloads_the_page() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let script = long_running_script(tmp.path());
+        let mut preview = preview_over(UiMode::Only, script, tmp.path());
+        assert!(preview.start());
+        let first = preview.child.as_ref().map(Child::id);
+        let mut state = reload_state_in(tmp.path());
+        let plan = ChangePlan {
+            restart: true,
+            reload: ReloadKind::Full,
+            ..ChangePlan::default()
+        };
+        execute_only(plan, &mut preview, Some(&mut state));
+        assert_ne!(preview.child.as_ref().map(Child::id), first);
+        assert_eq!(
+            std::fs::read_to_string(&state.path).unwrap(),
+            r#"{"kind":"full","version":1}"#
+        );
+    }
+
+    #[test]
+    fn a_static_save_reloads_the_page_with_no_restart() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut preview = preview_over(UiMode::Only, tmp.path().join("absent"), tmp.path());
+        let mut state = reload_state_in(tmp.path());
+        let plan = ChangePlan {
+            reload: ReloadKind::Full,
+            ..ChangePlan::default()
+        };
+        execute_only(plan, &mut preview, Some(&mut state));
+        assert!(!preview.is_running());
+        assert_eq!(state.version, 1);
+
+        // A CSS change with no Tailwind input applies nothing.
+        let css = ChangePlan {
+            tailwind: true,
+            reload: ReloadKind::Css,
+            ..ChangePlan::default()
+        };
+        execute_only(css, &mut preview, Some(&mut state));
+        assert_eq!(state.version, 1, "nothing to reload");
+        execute_only(ChangePlan::default(), &mut preview, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn alongside_a_config_change_restarts_only_the_preview() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let script = long_running_script(tmp.path());
+        let mut preview = preview_over(UiMode::Alongside, script, tmp.path());
+        let plan = ChangePlan {
+            restart: true,
+            reload: ReloadKind::Full,
+            ..ChangePlan::default()
+        };
+        assert!(execute_alongside(plan, &mut preview).is_none());
+        assert!(preview.is_running());
+        assert!(execute_alongside(ChangePlan::default(), &mut preview).is_none());
+    }
 }
