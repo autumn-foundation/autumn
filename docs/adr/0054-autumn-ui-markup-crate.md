@@ -81,3 +81,18 @@ lives in autumn-web.
   `tests/boundary.rs` exempts `src/preview/` and checks the feature gate.
 - It serves `/static/css/autumn-widgets.css` with the tokens only until the
   widget styles move here.
+
+## Amendment 2: `autumn dev --ui`
+
+- A UI crate has a binary that calls `autumn_ui::preview::run(catalogue())`.
+  `run` reads its address, the app's `static/` directory, plugin asset
+  directories, the policy and the live-reload state from `AUTUMN_UI_*` and
+  `AUTUMN_DEV_RELOAD_STATE`. The CLI and the crate share those names through
+  `autumn_ui::preview`, so autumn-cli depends on autumn-ui directly.
+- `autumn dev --ui` builds and runs only that binary. It is a mode of the
+  existing loop, so change routing, Tailwind, live reload and the build-error
+  overlay are the same code. `--with-ui` runs the app and the preview side
+  by side; a broken UI crate shows its errors even when the app built.
+- The preview has no state to drain, so the loop stops it with a kill.
+- `dev-loop-bench` has a `ui_markup_edit` row with a p95 of 3 s, under the
+  5 s of a warm route edit in `examples/hello`.

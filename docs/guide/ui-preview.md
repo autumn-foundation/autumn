@@ -74,6 +74,61 @@ Open `http://127.0.0.1:7878/`. The index lists every fixture by group.
 `crates/autumn-ui/examples/preview.rs` is a complete example:
 `cargo run -p autumn-ui --features preview --example preview`.
 
+## Run it in `autumn dev`
+
+Give the UI crate a binary that calls `autumn_ui::preview::run`, with the
+catalogue in its library:
+
+```rust
+// ui/src/main.rs
+fn main() -> std::io::Result<()> {
+    autumn_ui::preview::run(my_app_ui::catalogue())
+}
+```
+
+Then, in the app's directory:
+
+```sh
+autumn dev --ui        # the preview only: no app build, no database
+autumn dev --with-ui   # the app and the preview side by side
+```
+
+`autumn dev` finds the UI crate in this order: `ui_package` under `[dev]` in
+`autumn.toml`, the member named `<app>-ui`, then the one member whose name
+ends in `-ui`. It builds only that crate, starts its binary and watches its
+directory. A `.rs` save rebuilds and restarts the preview, and the page
+reloads. A compile error shows in the same overlay as an app build error. A
+CSS save runs Tailwind, and a `static/` save reloads the page. With `--ui`
+there is no app build to write the stylesheet, so the loop runs Tailwind at
+start. With either flag it runs Tailwind on each UI build when
+`static/css/input.css` exists, so a new class in the markup gets its style on
+the same save. Tailwind scans the app
+directory; for a UI crate beside it, add `@source "../my-app-ui/src";` to
+`input.css`.
+
+`run` reads its settings from the environment that `autumn dev` sets:
+
+| Variable | From | Use |
+| --- | --- | --- |
+| `AUTUMN_UI_ADDR` | `[dev] ui_addr`, else `127.0.0.1:7878` | The address to listen on. |
+| `AUTUMN_UI_STATIC_DIR` | The app's `static/` directory | Served at `/static/`. |
+| `AUTUMN_UI_PLUGIN_ASSETS` | `[dev.ui_plugin_assets]` | Each plugin's assets, one `namespace=dir` per line. |
+| `AUTUMN_UI_CSP` | `[security.headers] content_security_policy` | The policy each response carries. |
+| `AUTUMN_DEV_RELOAD_STATE` | The live-reload state file | Live reload and the error overlay. |
+
+```toml
+# autumn.toml
+[dev]
+ui_package = "shop-ui"      # only when the name is not <app>-ui
+ui_addr = "127.0.0.1:7878"
+
+[dev.ui_plugin_assets]
+motion = "../plugins/motion/assets"   # relative to this file
+```
+
+`examples/todo-app-ui` is the todo list as a UI crate. Run `autumn dev --ui`
+in `examples/todo-app`.
+
 ## What the preview serves
 
 | Path | Content |

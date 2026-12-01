@@ -48,6 +48,14 @@ To log all registered routes, tasks, middleware, and config at startup:
 autumn dev --show-config
 ```
 
+To iterate on markup with no app build and no database, run the app's UI
+crate (`<app>-ui`, or `[dev] ui_package`) as a live preview, alone or beside
+the app. See `docs/guide/ui-preview.md`:
+```bash
+autumn dev --ui
+autumn dev --with-ui
+```
+
 `autumn dev` uses the `dev` profile automatically in debug builds
 (`AUTUMN_ENV=dev` is the default).
 

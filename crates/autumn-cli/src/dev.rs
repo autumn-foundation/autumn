@@ -12,6 +12,11 @@
 //!
 //! Debounces rapid file changes (e.g. editor save + format) to avoid
 //! unnecessary rebuilds.
+//!
+//! `--ui` runs the app's UI preview instead of the app, and `--with-ui` runs
+//! both. See [`ui`].
+
+pub mod ui;
 
 use notify_debouncer_mini::{DebouncedEventKind, new_debouncer};
 use serde::{Deserialize, Serialize};
@@ -53,6 +58,15 @@ struct DevConfig {
     /// Paths are relative to the project root.
     #[serde(default)]
     watch_dirs: Vec<String>,
+    /// The UI crate for `--ui` and `--with-ui`. Default: `<app>-ui`.
+    #[serde(default)]
+    ui_package: Option<String>,
+    /// The address of the UI preview. Default: `127.0.0.1:7878`.
+    #[serde(default)]
+    ui_addr: Option<String>,
+    /// Plugin asset directories the UI preview serves, by namespace.
+    #[serde(default)]
+    ui_plugin_assets: std::collections::BTreeMap<String, String>,
 }
 
 /// Minimal slice of `autumn.toml` used to extract the `[dev]` section without
@@ -319,9 +333,9 @@ static WATCH_ROOTS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new
 
 /// Record the watched roots, in the plain and the canonical form: the watcher
 /// may report either.
-fn register_watch_roots(cwd: &Path, member_dir: Option<&Path>) {
+fn register_watch_roots(cwd: &Path, extra: &[&Path]) {
     let mut roots = Vec::new();
-    for dir in std::iter::once(cwd).chain(member_dir) {
+    for dir in std::iter::once(cwd).chain(extra.iter().copied()) {
         roots.push(dir.to_path_buf());
         if let Ok(canonical) = dir.canonicalize() {
             roots.push(canonical);
@@ -340,6 +354,14 @@ fn strip_watch_root<'a>(path: &'a Path, roots: &[PathBuf]) -> &'a Path {
         .filter_map(|root| path.strip_prefix(root).ok())
         .min_by_key(|rest| rest.components().count())
         .unwrap_or(path)
+}
+
+/// Whether two paths name the same directory.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 /// The member directory to watch for `.env` edits, if it is not the project
@@ -771,7 +793,7 @@ impl Drop for DependencyAudit {
 }
 
 /// Run the dev server with file watching.
-pub fn run(package: Option<&str>, show_config: bool) {
+pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
     eprintln!("\u{1F342} autumn dev\n");
 
     // Maintenance mode makes the app answer 503; say so up front.
@@ -791,6 +813,7 @@ pub fn run(package: Option<&str>, show_config: bool) {
         eprintln!("  Warning: failed to set Ctrl-C handler: {err}");
     }
 
+    begin_change_filter();
     let mut reload_state = match DevReloadState::initialize() {
         Ok(state) => Some(state),
         Err(error) => {
@@ -798,26 +821,24 @@ pub fn run(package: Option<&str>, show_config: bool) {
             None
         }
     };
-    // Cold start: no server is up to render the overlay, so the terminal errors are the
-    // feedback. The state file still records a failure; the first green build dismisses it.
-    let (built, diagnostics) = cargo_build_capturing(package);
-
-    if !built {
-        eprintln!("\u{2717} Initial build failed. Fix errors and save to retry.\n");
-        if let Some(state) = reload_state.as_mut()
-            && let Err(error) = state.signal_build_error(&diagnostics, false)
-        {
-            eprintln!("  Warning: live reload signal failed: {error}");
-        }
-    }
-
-    let binary = find_binary(package, false);
-    let mut child = start_server(
-        &binary,
+    // Resolve the UI crate first: a missing one exits before the app starts.
+    let preview = ui::resolve(
+        mode,
         package,
+        &package_dir(package),
         reload_state.as_ref().map(DevReloadState::path),
-        show_config,
     );
+    let mut child = if mode.runs_app() {
+        start_app(package, reload_state.as_mut(), show_config)
+    } else {
+        None
+    };
+
+    // The app build writes its stylesheet; with no app build, write it here.
+    if let Some(preview) = preview.as_ref().filter(|preview| !preview.runs_app()) {
+        preview.tailwind_build();
+    }
+    let mut preview = ui::start(preview, reload_state.as_mut());
 
     // Dependency audit (#1633). cargo-deny runs `cargo metadata`, which contends for Cargo's
     // package-cache lock, so it starts after every synchronous Cargo step: the build,
@@ -829,7 +850,9 @@ pub fn run(package: Option<&str>, show_config: bool) {
     let normalized_dirs = sanitize_custom_watch_dirs(load_dev_config(Path::new(AUTUMN_TOML)));
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let custom_watch_dirs = resolve_custom_watch_dirs(&normalized_dirs, &cwd);
-    register_watch_roots(&cwd, member_dir.as_deref());
+    let ui_dir = preview.as_ref().and_then(ui::UiPreview::dir);
+    let extra_roots: Vec<&Path> = member_dir.as_deref().into_iter().chain(ui_dir).collect();
+    register_watch_roots(&cwd, &extra_roots);
 
     let (tx, rx) = mpsc::channel();
     let mut debouncer = new_debouncer(Duration::from_millis(DEBOUNCE_MS), tx)
@@ -868,6 +891,14 @@ pub fn run(package: Option<&str>, show_config: bool) {
         eprintln!("  Warning: could not watch {}: {e}", dir.display());
     }
 
+    // The UI crate: beside the app, or in a directory of it such as `ui/` that
+    // no watch above covers. Its own root is the one case already watched.
+    if let Some(dir) = ui_dir.filter(|dir| !same_dir(dir, &cwd))
+        && let Err(e) = watcher.watch(dir, notify::RecursiveMode::Recursive)
+    {
+        eprintln!("  Warning: could not watch {}: {e}", dir.display());
+    }
+
     eprintln!("  Watching for changes... (press Ctrl+C to stop)\n");
 
     // Poll the shutdown flag so Ctrl+C breaks the loop and stops the server gracefully.
@@ -886,12 +917,42 @@ pub fn run(package: Option<&str>, show_config: bool) {
             &mut child,
             reload_state.as_mut(),
             show_config,
+            preview.as_mut(),
         ) {
             break;
         }
     }
 
     stop_server(&mut child, package);
+}
+
+/// Build and start the app. A failed first build is recorded for the overlay,
+/// and the old binary, if any, still starts.
+fn start_app(
+    package: Option<&str>,
+    mut reload_state: Option<&mut DevReloadState>,
+    show_config: bool,
+) -> Option<Child> {
+    // Cold start: no server is up to render the overlay, so the terminal errors are the
+    // feedback. The state file still records a failure; the first green build dismisses it.
+    let (built, diagnostics) = cargo_build_capturing(package);
+
+    if !built {
+        eprintln!("\u{2717} Initial build failed. Fix errors and save to retry.\n");
+        if let Some(state) = reload_state.as_mut()
+            && let Err(error) = state.signal_build_error(&diagnostics, false)
+        {
+            eprintln!("  Warning: live reload signal failed: {error}");
+        }
+    }
+
+    let binary = find_binary(package, false);
+    start_server(
+        &binary,
+        package,
+        reload_state.as_ref().map(|state| state.path()),
+        show_config,
+    )
 }
 
 /// Read `[dev]` from `autumn.toml`. Missing file or unparseable content
@@ -1037,9 +1098,18 @@ fn process_events(
     child: &mut Option<Child>,
     reload_state: Option<&mut DevReloadState>,
     show_config: bool,
+    preview: Option<&mut ui::UiPreview>,
 ) -> bool {
     match rx.recv_timeout(Duration::from_millis(SHUTDOWN_CHECK_INTERVAL_MS)) {
         Ok(Ok(events)) => {
+            // Only a settled event is acted on. Judging an `AnyContinuous` one would use
+            // up its change, and the settled event that follows would read as a read.
+            let events: Vec<_> = events
+                .into_iter()
+                .filter(|event| {
+                    matches!(event.kind, DebouncedEventKind::Any) && is_change(&event.path)
+                })
+                .collect();
             let plan = plan_changes(&events, custom_watch_dirs);
             if plan.is_empty() {
                 return true;
@@ -1053,7 +1123,30 @@ fn process_events(
             eprintln!("\n  Changed: {}", changed.join(", "));
             eprintln!("  Action: {}", describe_plan(plan));
 
-            execute_plan(plan, package, child, reload_state, show_config);
+            match preview {
+                // `--ui`: the preview is the only process.
+                Some(preview) if !preview.runs_app() => {
+                    ui::execute_only(plan, preview, reload_state);
+                }
+                Some(preview) => {
+                    let ui_errors = ui::execute_alongside(plan, preview);
+                    let mut reload_state = reload_state;
+                    execute_plan(
+                        plan,
+                        package,
+                        child,
+                        reload_state.as_deref_mut(),
+                        show_config,
+                    );
+                    // A broken UI crate shows its errors even when the app built.
+                    if let (Some(errors), Some(state)) = (ui_errors, reload_state)
+                        && let Err(error) = state.signal_build_error(&errors, preview.is_running())
+                    {
+                        eprintln!("  Warning: live reload signal failed: {error}");
+                    }
+                }
+                None => execute_plan(plan, package, child, reload_state, show_config),
+            }
             true
         }
         Ok(Err(error)) => {
@@ -1066,6 +1159,85 @@ fn process_events(
             false
         }
     }
+}
+
+/// Tells a real file change from an event for a file that was only opened.
+///
+/// On Linux the watcher reports a file that was only opened, and Cargo opens
+/// each manifest on every build: counted as changes, those rebuild in a loop.
+/// A file counts when its change time differs from the last one acted on. A
+/// file not acted on yet counts when it changed after the loop started. The
+/// change time is the later of the modification time and, on Unix, the
+/// status change time, so a file moved or unpacked into the tree with an old
+/// modification time still counts. Each file keeps its own time, so a change that arrives in a later
+/// batch still counts.
+#[derive(Debug)]
+struct ChangeFilter {
+    started: std::time::SystemTime,
+    seen: std::collections::HashMap<PathBuf, Option<std::time::SystemTime>>,
+}
+
+impl ChangeFilter {
+    fn new(started: std::time::SystemTime) -> Self {
+        Self {
+            started,
+            seen: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Whether the event for `path` is a change. A file that is gone, or a
+    /// platform with no modification time, gives `None`, which counts once.
+    fn is_change(&mut self, path: &Path) -> bool {
+        let modified = std::fs::metadata(path)
+            .ok()
+            .and_then(|meta| change_time(&meta));
+        let changed = self.seen.get(path).map_or_else(
+            || modified.is_none_or(|time| time >= self.started),
+            |previous| *previous != modified,
+        );
+        if changed {
+            self.seen.insert(path.to_path_buf(), modified);
+        }
+        changed
+    }
+}
+
+/// The later of the modification time and, on Unix, the status change time.
+/// A read changes neither. A rename or an unpack sets the status change time.
+fn change_time(meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    meta.modified().ok().max(status_change_time(meta))
+}
+
+#[cfg(unix)]
+fn status_change_time(meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    use std::os::unix::fs::MetadataExt;
+    u64::try_from(meta.ctime())
+        .ok()
+        .zip(u32::try_from(meta.ctime_nsec()).ok())
+        .map(|(secs, nanos)| std::time::UNIX_EPOCH + Duration::new(secs, nanos))
+}
+
+#[cfg(not(unix))]
+const fn status_change_time(_meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    None
+}
+
+static CHANGE_FILTER: std::sync::Mutex<Option<ChangeFilter>> = std::sync::Mutex::new(None);
+
+/// Start telling changes from reads: files modified from now on count.
+fn begin_change_filter() {
+    if let Ok(mut filter) = CHANGE_FILTER.lock() {
+        *filter = Some(ChangeFilter::new(std::time::SystemTime::now()));
+    }
+}
+
+/// Whether the event for `path` is a change. With no filter, every event is.
+fn is_change(path: &Path) -> bool {
+    CHANGE_FILTER
+        .lock()
+        .ok()
+        .and_then(|mut filter| filter.as_mut().map(|f| f.is_change(path)))
+        .unwrap_or(true)
 }
 
 /// Execute a computed change plan.
@@ -1123,7 +1295,7 @@ fn execute_plan(
 
     let mut applied_reload = ReloadKind::None;
 
-    if plan.tailwind && tailwind_build() {
+    if plan.tailwind && tailwind_build(Path::new(".")) {
         applied_reload = applied_reload.max(ReloadKind::Css);
     }
 
@@ -1773,8 +1945,9 @@ fn restart_server(
     child.is_some()
 }
 
-fn tailwind_build() -> bool {
-    let Some(mut cmd) = build_tailwind_command() else {
+/// Run Tailwind for the app in `app_dir`.
+fn tailwind_build(app_dir: &Path) -> bool {
+    let Some(mut cmd) = build_tailwind_command(app_dir) else {
         eprintln!(
             "  \u{2717} Tailwind CSS CLI not found. Run `autumn setup` or install `tailwindcss`."
         );
@@ -1798,16 +1971,20 @@ fn tailwind_build() -> bool {
     }
 }
 
-fn build_tailwind_command() -> Option<Command> {
+fn build_tailwind_command(app_dir: &Path) -> Option<Command> {
     let tailwind = find_tailwind_cli()?;
-    Some(build_tailwind_command_for(&tailwind))
+    Some(build_tailwind_command_for(&tailwind, app_dir))
 }
 
-fn build_tailwind_command_for(tailwind: &Path) -> Command {
+/// The Tailwind input file, from the app directory.
+const TAILWIND_INPUT: &str = "static/css/input.css";
+
+fn build_tailwind_command_for(tailwind: &Path, app_dir: &Path) -> Command {
     let mut cmd = Command::new(tailwind);
+    cmd.current_dir(app_dir);
     cmd.args([
         "-i",
-        "static/css/input.css",
+        TAILWIND_INPUT,
         "-o",
         "static/css/autumn.css",
         "--content",
@@ -1818,7 +1995,9 @@ fn build_tailwind_command_for(tailwind: &Path) -> Command {
 }
 
 fn find_tailwind_cli() -> Option<PathBuf> {
-    let local = resolve_target_directory().ok().map(|dir| {
+    // The tolerant resolver: a manifest saved with an error must fail the
+    // build, not end the dev loop.
+    let local = try_resolve_target_directory().map(|dir| {
         dir.join("autumn").join(if cfg!(windows) {
             "tailwindcss.exe"
         } else {
@@ -2560,6 +2739,77 @@ pub fn find_binary(package: Option<&str>, release: bool) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn same_dir_compares_canonical_paths() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let ui = tmp.path().join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        assert!(same_dir(&ui, &tmp.path().join("ui/../ui")));
+        assert!(!same_dir(&ui, tmp.path()));
+    }
+
+    #[test]
+    fn a_file_only_read_is_not_a_change() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let manifest = tmp.path().join("Cargo.toml");
+        std::fs::write(&manifest, "[package]").unwrap();
+        let mut filter = ChangeFilter::new(std::time::SystemTime::now() + Duration::from_secs(60));
+        let _ = std::fs::read_to_string(&manifest).unwrap();
+        assert!(!filter.is_change(&manifest), "older than the start");
+    }
+
+    #[test]
+    fn each_file_counts_once_per_modification() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut filter = ChangeFilter::new(std::time::SystemTime::now() - Duration::from_secs(60));
+        let asset = tmp.path().join("app.js");
+        let source = tmp.path().join("lib.rs");
+        std::fs::write(&asset, "1").unwrap();
+        std::fs::write(&source, "fn a() {}").unwrap();
+        // Two batches: acting on the first must not hide the second.
+        assert!(filter.is_change(&asset));
+        assert!(filter.is_change(&source));
+        // Cargo opens the source while it builds: the same time, no change.
+        assert!(!filter.is_change(&source));
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(filter.is_change(&source), "a new save counts again");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_moved_in_with_an_old_time_is_a_change() {
+        let outside = tempfile::TempDir::new().unwrap();
+        let watched = tempfile::TempDir::new().unwrap();
+        let source = outside.path().join("page.rs");
+        std::fs::write(&source, "fn page() {}").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .unwrap();
+        let mut filter = ChangeFilter::new(std::time::SystemTime::now() - Duration::from_secs(1));
+        let moved = watched.path().join("page.rs");
+        std::fs::rename(&source, &moved).unwrap();
+        assert!(filter.is_change(&moved), "a moved-in file counts");
+        assert!(!filter.is_change(&moved), "once");
+    }
+
+    #[test]
+    fn a_deleted_file_counts_once() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut filter = ChangeFilter::new(std::time::SystemTime::now());
+        let gone = tmp.path().join("gone.rs");
+        assert!(filter.is_change(&gone));
+        assert!(!filter.is_change(&gone));
+    }
+
     // ── Cooperative child shutdown (#1616) ─────────────────────────────────
     //
     // `Child::kill` on Windows skips the app's `on_shutdown` hooks and orphans a managed
@@ -3917,9 +4167,10 @@ mod tests {
 
     #[test]
     fn build_tailwind_command_for_sets_expected_args() {
-        let cmd = build_tailwind_command_for(Path::new("tailwindcss"));
+        let cmd = build_tailwind_command_for(Path::new("tailwindcss"), Path::new("examples/app"));
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(cmd.get_program(), "tailwindcss");
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("examples/app")));
         assert_eq!(
             args,
             &[
@@ -4646,6 +4897,7 @@ watch_dirs = ["views", "locales"]
     fn sanitize_drops_default_dirs() {
         let dirs = sanitize_custom_watch_dirs(DevConfig {
             watch_dirs: vec!["src".into(), "static".into(), "views".into()],
+            ..DevConfig::default()
         });
         assert_eq!(dirs, vec!["views"]);
     }
@@ -4660,6 +4912,7 @@ watch_dirs = ["views", "locales"]
                 "  locales  ".into(),
                 String::new(),
             ],
+            ..DevConfig::default()
         });
         assert_eq!(dirs, vec!["views", "locales"]);
     }
@@ -4947,6 +5200,7 @@ watch_dirs = ["views", "locales"]
                 "views".into(),
                 "./locales".into(),
             ],
+            ..DevConfig::default()
         });
         let expected_locales = "locales".to_owned();
         assert_eq!(dirs, vec!["views".to_owned(), expected_locales]);
@@ -4986,16 +5240,16 @@ watch_dirs = ["views", "locales"]
         // module's own code, or the needles would match this test's assertions.
         let source = include_str!("dev.rs");
         let code = &source[..source.find("#[cfg(test)]").expect("test module")];
-        let build = code
-            .find("let (built, diagnostics) = cargo_build_capturing(package);")
-            .expect("initial build");
         let start = code
             .find("let mut dependency_audit = DependencyAudit::start(")
             .expect("audit start");
-        assert!(
-            build < start,
-            "the audit must start after the initial build"
-        );
+        for initial_build in ["start_app(package,", "ui::start(preview,"] {
+            let build = code.find(initial_build).expect("initial build");
+            assert!(
+                build < start,
+                "the audit must start after the initial build: {initial_build}"
+            );
+        }
         assert!(
             !code.contains("await_evaluation"),
             "the dev loop must poll the audit, never await it"

@@ -66,6 +66,23 @@ pub const WIDGETS_CSS_PATH: &str = "/static/css/autumn-widgets.css";
 /// The environment variable `autumn dev` sets to the live-reload state file.
 pub const RELOAD_STATE_ENV: &str = "AUTUMN_DEV_RELOAD_STATE";
 
+/// The address [`run`] listens on. `autumn dev --ui` sets it.
+pub const ADDR_ENV: &str = "AUTUMN_UI_ADDR";
+
+/// The address [`run`] listens on when [`ADDR_ENV`] is not set.
+pub const DEFAULT_ADDR: &str = "127.0.0.1:7878";
+
+/// The app's `static/` directory. `autumn dev --ui` sets it.
+pub const STATIC_DIR_ENV: &str = "AUTUMN_UI_STATIC_DIR";
+
+/// Plugin asset directories, one `namespace=dir` per line. `autumn dev --ui`
+/// sets it from `[dev.ui_plugin_assets]` in `autumn.toml`.
+pub const PLUGIN_ASSETS_ENV: &str = "AUTUMN_UI_PLUGIN_ASSETS";
+
+/// The app's `Content-Security-Policy`. `autumn dev --ui` sets it from
+/// `security.headers.content_security_policy` in `autumn.toml`.
+pub const CSP_ENV: &str = "AUTUMN_UI_CSP";
+
 const HTML: &str = "text/html; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 
@@ -127,6 +144,34 @@ impl Preview {
     #[must_use]
     pub fn reload_state_file(mut self, file: impl Into<PathBuf>) -> Self {
         self.reload_state = Some(file.into());
+        self
+    }
+
+    /// A preview of `catalogue` with the settings `autumn dev --ui` passes:
+    /// [`STATIC_DIR_ENV`], [`PLUGIN_ASSETS_ENV`], [`CSP_ENV`] and
+    /// [`RELOAD_STATE_ENV`]. A variable that is not set keeps the default.
+    #[must_use]
+    pub fn from_env(catalogue: Catalogue) -> Self {
+        Self::new(catalogue).configure(|key| std::env::var(key).ok())
+    }
+
+    fn configure(mut self, get: impl Fn(&str) -> Option<String>) -> Self {
+        if let Some(dir) = get(STATIC_DIR_ENV) {
+            self = self.static_dir(dir);
+        }
+        if let Some(list) = get(PLUGIN_ASSETS_ENV) {
+            for (namespace, dir) in list.lines().filter_map(|line| line.split_once('=')) {
+                if !namespace.is_empty() && !dir.is_empty() {
+                    self = self.plugin_assets(namespace, dir);
+                }
+            }
+        }
+        if let Some(policy) = get(CSP_ENV) {
+            self = self.csp(&policy);
+        }
+        if let Some(file) = get(RELOAD_STATE_ENV) {
+            self = self.reload_state_file(file);
+        }
         self
     }
 
@@ -328,6 +373,44 @@ impl Server {
     }
 }
 
+/// Serve `catalogue` as `autumn dev --ui` expects: settings from
+/// [`Preview::from_env`], on [`ADDR_ENV`] or [`DEFAULT_ADDR`]. A UI crate's
+/// preview binary calls only this.
+///
+/// ```no_run
+/// fn main() -> std::io::Result<()> {
+///     autumn_ui::preview::run(autumn_ui::fixture::Catalogue::new())
+/// }
+/// ```
+///
+/// # Errors
+///
+/// Returns an error when the catalogue is not valid, the address cannot be
+/// bound, or accepting a connection fails.
+pub fn run(catalogue: Catalogue) -> io::Result<()> {
+    let server = bind_from(catalogue, |key| std::env::var(key).ok())?;
+    eprintln!("  UI preview at http://{}/", server.local_addr()?);
+    server.run()
+}
+
+/// Check `catalogue`, then bind a preview with the settings `get` reads.
+fn bind_from(catalogue: Catalogue, get: impl Fn(&str) -> Option<String>) -> io::Result<Server> {
+    if let Err(errors) = catalogue.validate() {
+        let message = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+    }
+    let addr = addr_from(&get);
+    Preview::new(catalogue).configure(get).bind(addr)
+}
+
+fn addr_from(get: impl Fn(&str) -> Option<String>) -> String {
+    get(ADDR_ENV).unwrap_or_else(|| DEFAULT_ADDR.to_owned())
+}
+
 fn serve(preview: &Preview, stream: TcpStream) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
@@ -344,6 +427,43 @@ fn serve(preview: &Preview, stream: TcpStream) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixture::Fixture;
+
+    fn hello(_: &dyn crate::AssetUrls) -> maud::Markup {
+        maud::html! { p { "Hello" } }
+    }
+
+    #[test]
+    fn an_invalid_catalogue_is_not_served() {
+        let catalogue = Catalogue::new()
+            .fixture(Fixture::fragment("hello", "Hello", hello))
+            .fixture(Fixture::fragment("hello", "Again", hello));
+        let Err(error) = bind_from(catalogue, |_| None) else {
+            panic!("an invalid catalogue must be refused");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("`hello`"));
+    }
+
+    #[test]
+    fn the_preview_binds_the_address_it_is_given() {
+        let catalogue = Catalogue::new().fixture(Fixture::fragment("hello", "Hello", hello));
+        let server = bind_from(catalogue, |key| {
+            (key == ADDR_ENV).then(|| "127.0.0.1:0".to_owned())
+        })
+        .expect("binds");
+        assert!(server.local_addr().expect("address").ip().is_loopback());
+        let bad = bind_from(Catalogue::new(), |key| {
+            (key == ADDR_ENV).then(|| "not an address".to_owned())
+        });
+        assert!(bad.is_err());
+    }
+
+    #[test]
+    fn from_env_reads_the_process_environment() {
+        let preview = Preview::from_env(Catalogue::new());
+        assert_eq!(preview.handle(&Request::new("GET", "/")).status, 200);
+    }
 
     #[test]
     fn page_adds_the_reload_client_to_the_head_or_the_end() {
@@ -361,6 +481,55 @@ mod tests {
         assert_eq!(
             framework_file(scripts::HTMX_JS_PATH).map(|r| r.body.len()),
             Some(scripts::HTMX_JS.len())
+        );
+    }
+
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        move |key| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn settings_from_the_environment() {
+        let preview = Preview::new(Catalogue::new()).configure(env(&[
+            (STATIC_DIR_ENV, "app/static"),
+            (
+                PLUGIN_ASSETS_ENV,
+                "motion=plugins/motion/assets\n\nbad\n=x\nmaps=m",
+            ),
+            (CSP_ENV, "default-src 'none'"),
+            (RELOAD_STATE_ENV, "target/autumn/live-reload.json"),
+        ]));
+        assert_eq!(preview.static_dir, Some(PathBuf::from("app/static")));
+        assert_eq!(
+            preview.plugins,
+            vec![
+                ("motion".to_owned(), PathBuf::from("plugins/motion/assets")),
+                ("maps".to_owned(), PathBuf::from("m")),
+            ]
+        );
+        assert_eq!(preview.csp, "default-src 'none'");
+        assert_eq!(
+            preview.reload_state,
+            Some(PathBuf::from("target/autumn/live-reload.json"))
+        );
+    }
+
+    #[test]
+    fn an_empty_environment_keeps_the_defaults() {
+        let preview = Preview::new(Catalogue::new())
+            .static_dir("static")
+            .configure(env(&[]));
+        assert_eq!(preview.static_dir, Some(PathBuf::from("static")));
+        assert!(preview.plugins.is_empty());
+        assert_eq!(preview.csp, DEFAULT_CSP);
+        assert_eq!(addr_from(env(&[])), DEFAULT_ADDR);
+        assert_eq!(
+            addr_from(env(&[(ADDR_ENV, "127.0.0.1:9000")])),
+            "127.0.0.1:9000"
         );
     }
 }
