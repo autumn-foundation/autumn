@@ -388,6 +388,13 @@ impl Server {
 /// Returns an error when the catalogue is not valid, the address cannot be
 /// bound, or accepting a connection fails.
 pub fn run(catalogue: Catalogue) -> io::Result<()> {
+    let server = bind_from(catalogue, |key| std::env::var(key).ok())?;
+    eprintln!("  UI preview at http://{}/", server.local_addr()?);
+    server.run()
+}
+
+/// Check `catalogue`, then bind a preview with the settings `get` reads.
+fn bind_from(catalogue: Catalogue, get: impl Fn(&str) -> Option<String>) -> io::Result<Server> {
     if let Err(errors) = catalogue.validate() {
         let message = errors
             .iter()
@@ -396,9 +403,8 @@ pub fn run(catalogue: Catalogue) -> io::Result<()> {
             .join("; ");
         return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
     }
-    let server = Preview::from_env(catalogue).bind(addr_from(|key| std::env::var(key).ok()))?;
-    eprintln!("  UI preview at http://{}/", server.local_addr()?);
-    server.run()
+    let addr = addr_from(&get);
+    Preview::new(catalogue).configure(get).bind(addr)
 }
 
 fn addr_from(get: impl Fn(&str) -> Option<String>) -> String {
@@ -421,6 +427,43 @@ fn serve(preview: &Preview, stream: TcpStream) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixture::Fixture;
+
+    fn hello(_: &dyn crate::AssetUrls) -> maud::Markup {
+        maud::html! { p { "Hello" } }
+    }
+
+    #[test]
+    fn an_invalid_catalogue_is_not_served() {
+        let catalogue = Catalogue::new()
+            .fixture(Fixture::fragment("hello", "Hello", hello))
+            .fixture(Fixture::fragment("hello", "Again", hello));
+        let Err(error) = bind_from(catalogue, |_| None) else {
+            panic!("an invalid catalogue must be refused");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("`hello`"));
+    }
+
+    #[test]
+    fn the_preview_binds_the_address_it_is_given() {
+        let catalogue = Catalogue::new().fixture(Fixture::fragment("hello", "Hello", hello));
+        let server = bind_from(catalogue, |key| {
+            (key == ADDR_ENV).then(|| "127.0.0.1:0".to_owned())
+        })
+        .expect("binds");
+        assert!(server.local_addr().expect("address").ip().is_loopback());
+        let bad = bind_from(Catalogue::new(), |key| {
+            (key == ADDR_ENV).then(|| "not an address".to_owned())
+        });
+        assert!(bad.is_err());
+    }
+
+    #[test]
+    fn from_env_reads_the_process_environment() {
+        let preview = Preview::from_env(Catalogue::new());
+        assert_eq!(preview.handle(&Request::new("GET", "/")).status, 200);
+    }
 
     #[test]
     fn page_adds_the_reload_client_to_the_head_or_the_end() {
