@@ -13,12 +13,15 @@
 //! - a bare number of milliseconds (`12.5`);
 //! - a JSON object with a `duration_ms` field at the top level or under
 //!   `fields` (Autumn's access log in JSON format);
-//! - a text line with a `duration_ms=12.5` pair (Autumn's access log in text
-//!   format, with or without ANSI colours).
+//! - a text line with `duration_ms: 12.5` (Autumn's pretty text log format)
+//!   or `duration_ms=12.5` (tracing's compact and full formats), with or
+//!   without ANSI colours.
 //!
-//! Blank lines and lines that start with `#` are skipped. Any other line is
-//! counted as unreadable and reported. Logs are streamed, so memory stays at
-//! the size of the two sketches whatever the length of the logs.
+//! Blank lines and lines that start with `#` are skipped, and so are the
+//! `at …` and `in …` lines the pretty format writes under each event. Any
+//! other line is counted as having no latency and reported. Logs are
+//! streamed, so memory stays at the size of the two sketches whatever the
+//! length of the logs.
 //!
 //! Exit codes: `0` the canary is not slower, `2` it is slower than chance
 //! allows at the chosen significance, `1` an input could not be read.
@@ -98,7 +101,7 @@ impl fmt::Display for VerdictError {
             Self::Empty { which } => write!(
                 f,
                 "the {which} log holds no latency (expected a number, a JSON line \
-                 with `duration_ms`, or a `duration_ms=` pair per line)"
+                 with `duration_ms`, or a `duration_ms: ` / `duration_ms=` pair per line)"
             ),
         }
     }
@@ -120,12 +123,26 @@ pub fn read_samples(reader: impl BufRead, accuracy: f64) -> std::io::Result<Samp
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
+        if is_pretty_continuation(trimmed) {
+            continue;
+        }
         match latency_ms(trimmed) {
             Some(ms) if ms.is_finite() && ms >= 0.0 => sketch.observe(ms),
             _ => unreadable = unreadable.saturating_add(1),
         }
     }
     Ok(Samples { sketch, unreadable })
+}
+
+/// The `at <file>:<line>` and `in <span>` lines the pretty format writes
+/// under each event: part of the event above, not a line of their own.
+fn is_pretty_continuation(line: &str) -> bool {
+    let plain = if line.contains('\u{1b}') {
+        std::borrow::Cow::Owned(strip_ansi(line))
+    } else {
+        std::borrow::Cow::Borrowed(line)
+    };
+    plain.starts_with("at ") || plain.starts_with("in ")
 }
 
 /// The latency in milliseconds on one non-blank line, if it holds one.
@@ -146,9 +163,11 @@ fn latency_ms(line: &str) -> Option<f64> {
     pair_value(line)
 }
 
-/// The number after a `duration_ms=` key that starts a word.
+/// The number after a `duration_ms` key that starts a word: `duration_ms=12.5`
+/// (the compact and full text formats) or `duration_ms: 12.5` (the pretty
+/// format).
 fn pair_value(line: &str) -> Option<f64> {
-    const KEY: &str = "duration_ms=";
+    const KEY: &str = "duration_ms";
     let mut from = 0;
     while let Some(at) = line.get(from..)?.find(KEY) {
         let start = from + at;
@@ -156,8 +175,9 @@ fn pair_value(line: &str) -> Option<f64> {
             .chars()
             .next_back()
             .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '.'));
-        let rest = &line[start + KEY.len()..];
-        if starts_word {
+        let after = &line[start + KEY.len()..];
+        let rest = after.strip_prefix('=').or_else(|| after.strip_prefix(": "));
+        if starts_word && let Some(rest) = rest {
             let end = rest
                 .find(|c: char| c.is_whitespace() || c == ',' || c == '}')
                 .unwrap_or(rest.len());
@@ -249,7 +269,7 @@ pub fn render(verdict: &Verdict) -> String {
         if samples.unreadable > 0 {
             let _ = writeln!(
                 out,
-                "   ({} unreadable line(s) skipped in the {name} log)",
+                "   ({} line(s) without a latency skipped in the {name} log)",
                 samples.unreadable
             );
         }
@@ -362,6 +382,26 @@ not a latency
         assert_eq!(s.unreadable, 2);
         assert_eq!(s.sketch.min(), Some(3.25));
         assert_eq!(s.sketch.max(), Some(40.0));
+    }
+
+    #[test]
+    fn reads_the_pretty_format_autumn_logs_in() {
+        // Captured from `fmt::layer().pretty()` (the `Pretty` log format in
+        // `autumn_web::telemetry`), plain and with ANSI colours. Each event
+        // is followed by an `at <file>:<line>` line and a blank line.
+        let log = "  2026-12-01T10:46:24.037518Z  INFO autumn::access: request served, \
+method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id: \"abc\"
+    at src/main.rs:6
+
+  \u{1b}[2m2026-12-01T10:46:24.099957Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m \u{1b}[1;32mautumn::access\u{1b}[0m\u{1b}[32m: \u{1b}[32mrequest served, \u{1b}[1;32mmethod\u{1b}[0m\u{1b}[32m: GET, \u{1b}[1;32mroute\u{1b}[0m\u{1b}[32m: \"/items/{id}\", \u{1b}[1;32mstatus\u{1b}[0m\u{1b}[32m: 200, \u{1b}[1;32mduration_ms\u{1b}[0m\u{1b}[32m: 40, \u{1b}[1;32mrequest_id\u{1b}[0m\u{1b}[32m: \"abc\"\u{1b}[0m
+    \u{1b}[2;3mat\u{1b}[0m src/main.rs:6
+";
+        let s = samples(log);
+        assert_eq!(s.sketch.count(), 2);
+        assert_eq!(s.sketch.min(), Some(12.5));
+        assert_eq!(s.sketch.max(), Some(40.0));
+        // The `at` lines hold no latency, and are not counted against the log.
+        assert_eq!(s.unreadable, 0);
     }
 
     #[test]

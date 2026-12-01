@@ -363,7 +363,7 @@ autumn canary verdict --baseline stable.log --candidate canary.log
 
 Each log line is a number of milliseconds, a JSON access-log line with a
 `duration_ms` field (top level or under `fields`), or a text access-log line
-with `duration_ms=`. Point it at the access logs of the two cohorts, or at a
+with `duration_ms: ` (the pretty format) or `duration_ms=`. Point it at the access logs of the two cohorts, or at a
 file of latencies you exported from anywhere else. Each log is streamed into a
 fixed-memory `DdSketch` from `autumn-sketch`, and
 the two are compared with a one-sided Kolmogorov-Smirnov test

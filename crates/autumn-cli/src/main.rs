@@ -4301,7 +4301,7 @@ enum CanaryCommands {
     ///
     /// Reads two request logs (one latency per line: a number of
     /// milliseconds, a JSON access-log line with `duration_ms`, or a text
-    /// access-log line with `duration_ms=`), sketches each one in fixed
+    /// access-log line with `duration_ms: ` or `=`), sketches each one in fixed
     /// memory and runs a one-sided Kolmogorov-Smirnov test. A canary whose
     /// median doubled under an unchanged p99 fails; a faster canary never
     /// does. Exits 0 when the canary is not slower, 2 when it is, 1 when a
