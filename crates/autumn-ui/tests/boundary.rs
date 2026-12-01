@@ -2,9 +2,11 @@
 
 use std::path::Path;
 
+/// A file of this crate, with LF line ends: a Windows checkout may use CRLF.
 fn read(rel: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
         .unwrap_or_else(|e| panic!("read {rel}: {e}"))
+        .replace("\r\n", "\n")
 }
 
 /// The names in one manifest table, such as `[dependencies]`.
