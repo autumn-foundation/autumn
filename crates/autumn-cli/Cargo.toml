@@ -94,6 +94,9 @@ autumn-web = { version = "0.11.0", path = "../autumn-web", default-features = fa
     "openapi"
 ] }
 autumn-schema-core = { version = "0.11.0", path = "../autumn-schema-core" }
+# `autumn canary verdict` sketches two request logs and compares them with
+# `autumn_sketch::drift`. std only, no dependencies of its own.
+autumn-sketch = { version = "0.11.0", path = "../autumn-sketch" }
 # The wire descriptor types the macros write. `autumn contracts` reads them.
 autumn-macros-support = { version = "0.11.0", path = "../autumn-macros-support" }
 # `autumn edge serve` / `autumn edge ttfb` (#1790). `node` is the native edge

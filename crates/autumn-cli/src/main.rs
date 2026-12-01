@@ -16,6 +16,7 @@ mod build;
 mod built_artifact;
 mod cache_audit;
 mod canary;
+mod canary_verdict;
 mod capacity;
 mod capacity_driver;
 mod capsule;
@@ -4295,6 +4296,42 @@ enum CanaryCommands {
     Promote,
     /// Report whether a canary rollback is currently pending.
     Status,
+    /// Decide whether the canary is slower than stable, by its whole latency
+    /// distribution rather than one percentile.
+    ///
+    /// Reads two request logs (one latency per line: a number of
+    /// milliseconds, a JSON access-log line with `duration_ms`, or a text
+    /// access-log line with `duration_ms=`), sketches each one in fixed
+    /// memory and runs a one-sided Kolmogorov-Smirnov test. A canary whose
+    /// median doubled under an unchanged p99 fails; a faster canary never
+    /// does. Exits 0 when the canary is not slower, 2 when it is, 1 when a
+    /// log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --significance 0.001 --rollback
+    #[command(verbatim_doc_comment)]
+    Verdict {
+        /// Request log of the stable version.
+        #[arg(long, value_name = "FILE")]
+        baseline: PathBuf,
+        /// Request log of the canary.
+        #[arg(long, value_name = "FILE")]
+        candidate: PathBuf,
+        /// False-alarm rate of the test: the chance that a canary drawn from
+        /// stable's distribution is called slower.
+        #[arg(long, value_name = "ALPHA", default_value_t = 0.01)]
+        significance: f64,
+        /// Relative accuracy of the latency sketches.
+        #[arg(long, value_name = "FRACTION", default_value_t = 0.01)]
+        accuracy: f64,
+        /// When the canary is slower, also write the rollback flag (as
+        /// `autumn canary rollback` does) so the canary replica drains.
+        #[arg(long)]
+        rollback: bool,
+    },
 }
 
 /// Subcommands for `autumn alert`.
@@ -5959,6 +5996,25 @@ fn run_command(command: Commands) {
             }
             CanaryCommands::Promote => canary::run_promote(None),
             CanaryCommands::Status => canary::run_status(None),
+            CanaryCommands::Verdict {
+                baseline,
+                candidate,
+                significance,
+                accuracy,
+                rollback,
+            } => {
+                let code = canary_verdict::run(&canary_verdict::VerdictOptions {
+                    baseline: &baseline,
+                    candidate: &candidate,
+                    significance,
+                    accuracy,
+                    rollback,
+                    flag_file: None,
+                });
+                if code != 0 {
+                    std::process::exit(code);
+                }
+            }
         },
         Commands::Monitor { url, interval } => monitor::run(&url, interval),
         Commands::Export { url, output } => export::run(&url, &output),

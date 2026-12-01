@@ -2996,6 +2996,12 @@ if let Some(drift) = drift::compare(&baseline, &canary.snapshot())? {
 }
 ```
 
+A canary gate asks one direction only: `drift.is_significant_slowdown(0.01)`
+is the one-sided test on `slowdown()`, which a faster candidate never fails
+(`speedup()` is the other side). From two request logs, the CLI runs it:
+`autumn canary verdict --baseline stable.log --candidate canary.log` exits 2
+when the canary is slower.
+
 ### A fair sample of a stream — `reservoir` (unreleased)
 
 To keep a few examples of a stream (requests to an endpoint, payloads that
@@ -3689,6 +3695,13 @@ autumn canary rollback --reason "p99 latency exceeded" --by ci-controller
 # The replica flips /ready → 503 and drains cleanly (same as SIGTERM).
 autumn canary status    # check flag state
 autumn canary promote   # clear the rollback flag after traffic is moved
+```
+
+**Verdict** — decide from the whole latency distribution of two logs (bare ms
+per line, or access-log lines with `duration_ms`); exits 2 when the canary is
+slower, 0 when not; `--rollback` writes the flag on a slowdown:
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --rollback
 ```
 
 The rollback flag file lives at `tmp/autumn-canary-rollback.json`. A controller

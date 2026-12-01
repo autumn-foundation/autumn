@@ -59,6 +59,8 @@ use crate::quantiles::{DdSketch, IncompatibleSketch};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Drift {
     distance: f64,
+    slowdown: f64,
+    speedup: f64,
     baseline: u64,
     candidate: u64,
 }
@@ -68,6 +70,22 @@ impl Drift {
     #[must_use]
     pub const fn distance(&self) -> f64 {
         self.distance
+    }
+
+    /// How far the candidate moved toward **larger** values: the largest
+    /// amount by which the baseline's cumulative distribution sits above the
+    /// candidate's, in `0..=1`. For latencies, this is the slowdown. Like
+    /// [`distance`](Self::distance), it is never larger than the exact value.
+    #[must_use]
+    pub const fn slowdown(&self) -> f64 {
+        self.slowdown
+    }
+
+    /// How far the candidate moved toward **smaller** values: the mirror of
+    /// [`slowdown`](Self::slowdown). `distance` is the larger of the two.
+    #[must_use]
+    pub const fn speedup(&self) -> f64 {
+        self.speedup
     }
 
     /// The number of values in the baseline sketch.
@@ -88,17 +106,34 @@ impl Drift {
     /// NaN is taken as `0.05`.
     #[must_use]
     pub fn critical_distance(&self, significance: f64) -> f64 {
-        let alpha = if significance.is_nan() {
-            0.05
-        } else {
-            significance.clamp(1e-12, 1.0)
-        };
+        self.critical(clamp_significance(significance) / 2.0)
+    }
+
+    /// The one-sided form of [`critical_distance`](Self::critical_distance):
+    /// the slowdown (or speedup) that samples of these sizes, drawn from one
+    /// distribution, exceed with probability `significance`. It is smaller
+    /// than the two-sided distance, because it watches one direction only.
+    #[must_use]
+    pub fn one_sided_critical_distance(&self, significance: f64) -> f64 {
+        self.critical(clamp_significance(significance))
+    }
+
+    /// Whether the candidate is slower than chance allows at `significance`:
+    /// the one-sided test, which a faster candidate never fails. This is the
+    /// question a canary gate asks.
+    #[must_use]
+    pub fn is_significant_slowdown(&self, significance: f64) -> bool {
+        self.slowdown > self.one_sided_critical_distance(significance)
+    }
+
+    /// `c(tail) * sqrt((n + m) / (n * m))`, with `c(tail) = sqrt(-ln(tail) / 2)`.
+    fn critical(&self, tail: f64) -> f64 {
         #[allow(
             clippy::cast_precision_loss,
             reason = "a count past 2^53 samples is approximate either way"
         )]
         let (n, m) = (self.baseline as f64, self.candidate as f64);
-        let c = (-(alpha / 2.0).ln() / 2.0).sqrt();
+        let c = (-tail.ln() / 2.0).sqrt();
         c * ((n + m) / (n * m)).sqrt()
     }
 
@@ -108,6 +143,15 @@ impl Drift {
     #[must_use]
     pub fn is_significant(&self, significance: f64) -> bool {
         self.distance > self.critical_distance(significance)
+    }
+}
+
+/// `significance` clamped to `1e-12..=1`, with NaN read as `0.05`.
+const fn clamp_significance(significance: f64) -> f64 {
+    if significance.is_nan() {
+        0.05
+    } else {
+        significance.clamp(1e-12, 1.0)
     }
 }
 
@@ -134,9 +178,11 @@ pub fn compare(
     }
     #[allow(clippy::cast_precision_loss, reason = "as in critical_distance")]
     let (nf, mf) = (n as f64, m as f64);
-    let fraction = |seen_a: u64, seen_b: u64| {
+    // Positive when the baseline has seen more of its values by this point:
+    // the candidate sits higher, so it is slower.
+    let gap = |seen_a: u64, seen_b: u64| {
         #[allow(clippy::cast_precision_loss, reason = "as above")]
-        let gap = (seen_a as f64 / nf - seen_b as f64 / mf).abs();
+        let gap = seen_a as f64 / nf - seen_b as f64 / mf;
         gap
     };
 
@@ -147,7 +193,8 @@ pub fn compare(
 
     let mut seen_a = baseline.zero_count();
     let mut seen_b = candidate.zero_count();
-    let mut distance = fraction(seen_a, seen_b);
+    let first = gap(seen_a, seen_b);
+    let (mut slowdown, mut speedup) = (first.max(0.0), (-first).max(0.0));
     let mut a = baseline.buckets().peekable();
     let mut b = candidate.buckets().peekable();
     loop {
@@ -166,11 +213,16 @@ pub fn compare(
         // At or below the floor the two sketches do not share bucket bounds,
         // so the gap is read only once everything up to the floor is counted.
         if floor.is_none_or(|floor| key >= floor) {
-            distance = distance.max(fraction(seen_a, seen_b));
+            let here = gap(seen_a, seen_b);
+            slowdown = slowdown.max(here);
+            speedup = speedup.max(-here);
         }
     }
+    let (slowdown, speedup) = (slowdown.clamp(0.0, 1.0), speedup.clamp(0.0, 1.0));
     Ok(Some(Drift {
-        distance: distance.clamp(0.0, 1.0),
+        distance: slowdown.max(speedup),
+        slowdown,
+        speedup,
         baseline: n,
         candidate: m,
     }))
@@ -432,11 +484,15 @@ mod tests {
     fn the_critical_distance_shrinks_with_more_samples() {
         let small = Drift {
             distance: 0.0,
+            slowdown: 0.0,
+            speedup: 0.0,
             baseline: 100,
             candidate: 100,
         };
         let large = Drift {
             distance: 0.0,
+            slowdown: 0.0,
+            speedup: 0.0,
             baseline: 10_000,
             candidate: 10_000,
         };
@@ -449,6 +505,101 @@ mod tests {
             small.critical_distance(f64::NAN),
             small.critical_distance(0.05)
         );
+    }
+
+    #[test]
+    fn a_slower_candidate_reads_as_a_slowdown_not_a_speedup() {
+        let fast = sketch_of((1..=1_000).map(f64::from));
+        let slow = sketch_of((1..=1_000).map(|ms| f64::from(ms) * 1.5));
+        let drift = compare(&fast, &slow).unwrap().unwrap();
+        assert!(drift.slowdown() > 0.3, "slowdown {}", drift.slowdown());
+        assert_eq!(drift.speedup(), 0.0);
+        assert_eq!(drift.distance(), drift.slowdown());
+        assert!(drift.is_significant_slowdown(0.01));
+
+        // The same pair the other way round is a speedup, never a slowdown.
+        let reversed = compare(&slow, &fast).unwrap().unwrap();
+        assert_eq!(reversed.slowdown(), 0.0);
+        assert_eq!(reversed.speedup(), drift.slowdown());
+        assert!(!reversed.is_significant_slowdown(0.01));
+        assert!(reversed.is_significant(0.01));
+    }
+
+    #[test]
+    fn a_change_both_ways_reports_both_sides() {
+        // The candidate's fast quarter got faster and its slow quarter slower.
+        let baseline: Vec<f64> = (1..=1_000).map(f64::from).collect();
+        let candidate: Vec<f64> = baseline
+            .iter()
+            .map(|&x| {
+                if x <= 250.0 {
+                    x / 10.0
+                } else if x > 750.0 {
+                    x * 4.0
+                } else {
+                    x
+                }
+            })
+            .collect();
+        let drift = compare(
+            &sketch_of(baseline.iter().copied()),
+            &sketch_of(candidate.iter().copied()),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(drift.slowdown() > 0.2 && drift.speedup() > 0.2);
+        assert_eq!(drift.distance(), drift.slowdown().max(drift.speedup()));
+    }
+
+    #[test]
+    fn the_one_sided_critical_distance_is_the_textbook_value() {
+        let drift = Drift {
+            distance: 0.0,
+            slowdown: 0.0,
+            speedup: 0.0,
+            baseline: 100,
+            candidate: 100,
+        };
+        // One-sided c(0.05) = sqrt(-ln(0.05) / 2) = 1.2239, times sqrt(2 / 100).
+        assert!((drift.one_sided_critical_distance(0.05) - 0.173_1).abs() < 1e-3);
+        // A one-sided test needs a smaller gap than the two-sided one.
+        assert!(drift.one_sided_critical_distance(0.05) < drift.critical_distance(0.05));
+        assert_eq!(
+            drift.one_sided_critical_distance(f64::NAN),
+            drift.one_sided_critical_distance(0.05)
+        );
+    }
+
+    #[test]
+    fn the_sketched_slowdown_never_exceeds_the_exact_one() {
+        for seed in 0..25 {
+            let mut rng = Uniform(seed);
+            let shift = rng.next().mul_add(0.2, 1.0);
+            let a: Vec<f64> = (0..1_000).map(|_| rng.latency(0.05)).collect();
+            let b: Vec<f64> = (0..1_500).map(|_| rng.latency(0.05) * shift).collect();
+            let drift = compare(&sketch_of(a.iter().copied()), &sketch_of(b.iter().copied()))
+                .unwrap()
+                .unwrap();
+            let (slowdown, speedup) = exact_one_sided(&a, &b);
+            assert!(drift.slowdown() <= slowdown + 1e-12, "seed {seed}");
+            assert!(drift.speedup() <= speedup + 1e-12, "seed {seed}");
+        }
+    }
+
+    /// The exact one-sided distances: how far the baseline's CDF rises above
+    /// the candidate's (slowdown), and the reverse (speedup).
+    fn exact_one_sided(baseline: &[f64], candidate: &[f64]) -> (f64, f64) {
+        let mut points: Vec<f64> = baseline.iter().chain(candidate).copied().collect();
+        points.sort_by(f64::total_cmp);
+        let cdf = |values: &[f64], at: f64| {
+            #[allow(clippy::cast_precision_loss)]
+            let share = values.iter().filter(|&&v| v <= at).count() as f64 / values.len() as f64;
+            share
+        };
+        points.iter().fold((0.0f64, 0.0f64), |(up, down), &at| {
+            let gap = cdf(baseline, at) - cdf(candidate, at);
+            (up.max(gap), down.max(-gap))
+        })
     }
 
     #[test]
