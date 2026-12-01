@@ -640,7 +640,6 @@ const BROWSER_GATE_PATHS: &[&str] = &[
     "crates/autumn-web/vendor/autumn-widgets-search.js",
     "crates/autumn-web/src/stories/**",
     "crates/autumn-web/src/htmx.rs",
-    "crates/autumn-web/vendor/htmx.min.js",
     "crates/autumn-web/tests/integration/widgets_toast_browser.rs",
     "crates/autumn-web/tests/integration/widgets_popover_browser.rs",
     "crates/autumn-web/tests/integration/widgets_tooltip_browser.rs",

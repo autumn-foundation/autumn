@@ -34,16 +34,16 @@ use std::convert::Infallible;
 /// served automatically by the framework at `/static/js/htmx.min.js`
 /// (revalidated) and at the content-hashed URL `asset_url("js/htmx.min.js")`
 /// returns (cached `immutable`).
-pub const HTMX_JS: &[u8] = include_bytes!("../vendor/htmx.min.js");
+pub const HTMX_JS: &[u8] = autumn_ui::scripts::HTMX_JS;
 
 /// Same-origin path where Autumn serves embedded htmx.
-pub const HTMX_JS_PATH: &str = "/static/js/htmx.min.js";
+pub const HTMX_JS_PATH: &str = autumn_ui::scripts::HTMX_JS_PATH;
 
 /// htmx SSE extension JavaScript, embedded at compile time.
-pub const HTMX_SSE_JS: &[u8] = include_bytes!("../vendor/sse.js");
+pub const HTMX_SSE_JS: &[u8] = autumn_ui::scripts::HTMX_SSE_JS;
 
 /// Same-origin path where Autumn serves embedded htmx SSE extension.
-pub const HTMX_SSE_JS_PATH: &str = "/static/js/sse.js";
+pub const HTMX_SSE_JS_PATH: &str = autumn_ui::scripts::HTMX_SSE_JS_PATH;
 
 // The search runtime when `widgets-search` is on, else `""` (#3408).
 // `concat!` expands it, so the bundle stays `const`.
@@ -93,7 +93,7 @@ pub const AUTUMN_WIDGETS_JS_PATH: &str = "/static/js/autumn-widgets.js";
 ///
 /// The request header defaults to `X-CSRF-Token`; override it with
 /// `data-header="..."` on the meta tag when using a custom CSRF header name.
-pub const HTMX_CSRF_JS_PATH: &str = "/static/js/autumn-htmx-csrf.js";
+pub const HTMX_CSRF_JS_PATH: &str = autumn_ui::scripts::HTMX_CSRF_JS_PATH;
 
 /// Idiomorph DOM-morphing library, embedded at compile time.
 ///
@@ -106,29 +106,17 @@ pub const HTMX_CSRF_JS_PATH: &str = "/static/js/autumn-htmx-csrf.js";
 /// <script src="/static/js/idiomorph.min.js"></script>
 /// ```
 #[cfg(feature = "htmx")]
-pub const IDIOMORPH_JS: &[u8] = include_bytes!("../vendor/idiomorph.min.js");
+pub const IDIOMORPH_JS: &[u8] = autumn_ui::scripts::IDIOMORPH_JS;
 
 /// Same-origin path where Autumn serves the idiomorph library.
 #[cfg(feature = "htmx")]
-pub const IDIOMORPH_JS_PATH: &str = "/static/js/idiomorph.min.js";
+pub const IDIOMORPH_JS_PATH: &str = autumn_ui::scripts::IDIOMORPH_JS_PATH;
 
 /// CSP-compatible htmx CSRF helper JavaScript.
 ///
 /// Served as an external same-origin script so applications do not need inline
 /// JavaScript under Autumn's default `script-src 'self'` policy.
-pub const HTMX_CSRF_JS: &str = r#"(function () {
-  document.addEventListener("htmx:configRequest", function (evt) {
-    var meta = document.querySelector('meta[name="csrf-token"], meta[name="autumn-csrf-token"]');
-
-    if (!meta || !evt.detail || !evt.detail.headers) {
-      return;
-    }
-
-    var header = meta.getAttribute("data-header") || "X-CSRF-Token";
-    evt.detail.headers[header] = meta.getAttribute("content") || "";
-  });
-})();
-"#;
+pub const HTMX_CSRF_JS: &str = autumn_ui::scripts::HTMX_CSRF_JS;
 
 /// The framework's own scripts as a fingerprinted bundle mounted at
 /// `/static/`, so each keeps its historical plain path and also gets a
@@ -181,7 +169,7 @@ pub(crate) fn is_framework_script_fingerprint(rel_path: &str) -> bool {
 ///
 /// Corresponds to the version of the embedded htmx JS file.
 /// Re-exported at the crate root as [`HTMX_VERSION`].
-pub const HTMX_VERSION: &str = "2.0.4";
+pub const HTMX_VERSION: &str = autumn_ui::scripts::HTMX_VERSION;
 
 /// Extractor for htmx request headers.
 ///

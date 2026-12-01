@@ -16,6 +16,8 @@ so the preview and the production app render the same functions.
 | `document` | `Document`: `<html>`, `<head>` and `<body>` with no inline script or style |
 | `fixture` | `Catalogue`, `Fixture` and `Mock`: every layout and state from mock data, and fragments that answer htmx requests |
 | `assets` | `AssetUrls`: markup names an asset by its served path; production hashes it, a preview does not |
+| `scripts` | htmx, its SSE extension, idiomorph, the CSRF helper and the live-reload client, with their served paths, and `DEFAULT_CSP` |
+| `preview` | `Preview`: a std-only local server for a catalogue (feature `preview`) |
 
 ```rust
 use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
@@ -49,3 +51,7 @@ same view model by hand. See `docs/adr/0054-autumn-ui-markup-crate.md`.
 - `maud` (default): `document` and `fixture`.
 - `axum`: `Theme` as a request extractor and `Theme::from_headers`.
   `autumn-web` turns it on. A UI crate leaves it off, so it does not build axum.
+- `preview`: `Preview`, a local server for a catalogue, with `std` only. It
+  serves the fixtures, the framework scripts, the app's `static/` tree and
+  plugin assets, answers htmx requests from the mock routes, sends the app's
+  CSP and reloads the page on a rebuild. See `docs/guide/ui-preview.md`.
