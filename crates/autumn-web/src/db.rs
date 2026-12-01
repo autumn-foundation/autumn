@@ -781,10 +781,20 @@ pub(crate) struct RequestQueryTimer {
     ///
     /// A `SQLite` statement runs on a blocking thread, where the request's
     /// [`REQUEST_DEVTOOLS_CAPTURE`] scope is not visible, so the timer carries
-    /// the sink itself. It is weak: once the request's record is published the
-    /// recorder drops the sink, and a timer left on a pooled connection records
-    /// nothing more into it.
-    devtools: Option<std::sync::Weak<crate::devtools::QuerySink>>,
+    /// the sink itself. Both handles are weak, and the link is valid only while
+    /// the [`Db`] that installed it holds its lease: `Db` drops the lease
+    /// before the connection goes back to the pool, so another task that reuses
+    /// the connection while the request is still running cannot record into
+    /// the request.
+    devtools: Option<DevtoolsLink>,
+}
+
+/// A timer's link to one checkout's devtools sink. See
+/// [`RequestQueryTimer::devtools`].
+#[cfg(feature = "db")]
+struct DevtoolsLink {
+    sink: std::sync::Weak<crate::devtools::QuerySink>,
+    lease: std::sync::Weak<()>,
 }
 
 #[cfg(feature = "db")]
@@ -828,24 +838,39 @@ struct PendingQuery {
 impl RequestQueryTimer {
     /// A timer reading its instants from `clock` (the app's injected clock).
     ///
-    /// Takes the current request's devtools sink, if one is scoped, so a
-    /// statement run on a blocking thread still reaches it.
-    fn with_clock(clock: std::sync::Arc<dyn crate::time::ClockSource>) -> Self {
+    /// With a `lease`, takes the current request's devtools sink, if one is
+    /// scoped, so a statement run on a blocking thread still reaches it for as
+    /// long as the lease is held.
+    fn with_clock(
+        clock: std::sync::Arc<dyn crate::time::ClockSource>,
+        lease: Option<&Arc<()>>,
+    ) -> Self {
+        let devtools = lease.and_then(|lease| {
+            REQUEST_DEVTOOLS_CAPTURE
+                .try_with(|sink| DevtoolsLink {
+                    sink: Arc::downgrade(sink),
+                    lease: Arc::downgrade(lease),
+                })
+                .ok()
+        });
         Self {
             pending: None,
             clock,
             turn: crate::sim::gate::QueryTurn::default(),
-            devtools: REQUEST_DEVTOOLS_CAPTURE.try_with(Arc::downgrade).ok(),
+            devtools,
         }
     }
 
-    /// The carried devtools sink, while its request is still recording and
-    /// the request's own scope is not visible here (a blocking thread).
+    /// The carried devtools sink, while the checkout that installed it still
+    /// holds the connection, its request is still recording, and the request's
+    /// own scope is not visible here (a blocking thread).
     fn detached_devtools_sink(&self) -> Option<Arc<crate::devtools::QuerySink>> {
         if REQUEST_DEVTOOLS_CAPTURE.try_with(|_| ()).is_ok() {
             return None;
         }
-        self.devtools.as_ref()?.upgrade()
+        let link = self.devtools.as_ref()?;
+        link.lease.upgrade()?;
+        link.sink.upgrade()
     }
 
     /// Whether `sql` is a statement that must **not** be counted as an
@@ -3596,6 +3621,10 @@ pub struct Db {
     is_test_tx: bool,
     /// Set with `SET LOCAL` at the start of each transaction (#3057).
     tx_timeouts: TxTimeouts,
+    /// Keeps the devtools link of this checkout's query timer valid. Released
+    /// before the connection returns to the pool, so a timer left on it stops
+    /// recording into this request. `None` off a devtools request.
+    devtools_lease: Option<Arc<()>>,
     /// The tenant's `tenancy.max_db_connections` permit (#3072). Last, so it
     /// drops after the connection.
     _tenant_permit: Option<crate::bulkhead::TenantPermit>,
@@ -4340,6 +4369,9 @@ impl Db {
         #[cfg(not(feature = "sqlite"))]
         let timeout_ms = pg_timeout_ms(params.statement_timeout);
 
+        // A devtools request leases its sink to this checkout's timer; see `Db::devtools_lease`.
+        let devtools_lease = REQUEST_DEVTOOLS_CAPTURE.try_with(|_| Arc::new(())).ok();
+
         // Install the timer only when a lane (Server-Timing, test capture, cost metering)
         // is active: `set_instrumentation` replaces the connection's instrumentation and
         // would clobber an app's `set_default_instrumentation`. A fresh timer also replaces
@@ -4350,9 +4382,10 @@ impl Db {
         {
             use diesel_async::AsyncConnection as _;
             if request_db_lane_active() {
-                conn.set_instrumentation(RequestQueryTimer::with_clock(std::sync::Arc::clone(
-                    &params.clock,
-                )));
+                conn.set_instrumentation(RequestQueryTimer::with_clock(
+                    std::sync::Arc::clone(&params.clock),
+                    devtools_lease.as_ref(),
+                ));
             }
         }
 
@@ -4402,6 +4435,7 @@ impl Db {
                 params.statement_timeout,
                 params.idle_in_transaction_timeout,
             ),
+            devtools_lease,
             _tenant_permit: tenant_permit,
         })
     }
@@ -4746,6 +4780,8 @@ impl Db {
     /// Postgres rolls back when the socket closes and releases the locks. A
     /// connection returned to the pool would keep them.
     fn release_connection(&mut self) {
+        // First, so no statement on the pooled connection reaches this request.
+        self.devtools_lease = None;
         if !self.conn.release(self.is_test_tx) {
             return;
         }
@@ -5948,9 +5984,10 @@ mod tests {
     #[tokio::test]
     async fn request_query_timer_reaches_the_devtools_sink_off_task() {
         let sink = Arc::new(crate::devtools::QuerySink::for_test(false));
+        let lease = Arc::new(());
         let timer = REQUEST_DEVTOOLS_CAPTURE
             .scope(Arc::clone(&sink), async {
-                RequestQueryTimer::with_clock(Arc::new(crate::time::SystemClock))
+                RequestQueryTimer::with_clock(Arc::new(crate::time::SystemClock), Some(&lease))
             })
             .await;
         let t0 = crate::time::MonotonicInstant::ORIGIN;
@@ -5973,6 +6010,31 @@ mod tests {
             panic!("an unobserved statement must not be formatted")
         });
         timer.on_finish(t0);
+    }
+
+    /// The `Db` returned its connection while the request still runs. Another
+    /// task that reuses the connection must not record into the request.
+    #[cfg(feature = "db")]
+    #[tokio::test]
+    async fn a_released_lease_stops_the_timer_while_the_request_runs() {
+        let sink = Arc::new(crate::devtools::QuerySink::for_test(false));
+        let lease = Arc::new(());
+        let mut timer = REQUEST_DEVTOOLS_CAPTURE
+            .scope(Arc::clone(&sink), async {
+                RequestQueryTimer::with_clock(Arc::new(crate::time::SystemClock), Some(&lease))
+            })
+            .await;
+        drop(lease);
+        let t0 = crate::time::MonotonicInstant::ORIGIN;
+        timer.on_start(t0, || {
+            panic!("a statement after release must not be formatted")
+        });
+        timer.on_finish(t0.saturating_add(Duration::from_millis(1)));
+        let (queries, _, _) = sink.take_for_test();
+        assert!(
+            queries.is_empty(),
+            "the sink is still alive but the lease is gone"
+        );
     }
 
     #[tokio::test]
