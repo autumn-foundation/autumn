@@ -1,0 +1,70 @@
+# ADR 0054: autumn-ui, the Design Layer as a maud-only Crate
+
+- Status: Accepted
+- Date: 2026-11-29
+- Deciders: Autumn maintainers
+- Tags: ui, dev-loop, compile-time, design-tokens, htmx
+
+## Context
+
+To see a markup or style change, a developer rebuilds the app, which links
+autumn-web (36 default features, 78 direct dependencies, about 686k lines of
+source), starts its database and finds the page. A warm route edit has a p95
+budget of 5 s for `examples/hello` and 10 s for a database example
+(`docs/guide/dev-loop-latency.md`). A large app is far past that. A designer
+pays the whole cost for a color change.
+
+The tokens, theme, widgets and story gallery all live inside autumn-web. The
+gallery at `/_stories` needs a running app. A state that is hard to reach, such
+as an empty list or a read-only viewer, is hard to see at all.
+
+A large Autumn app solved this for itself with a crate whose only dependency
+is maud. Its markup is pure functions of plain data, and a catalogue shows
+every layout from fixtures with no server. Its htmx was inert, because htmx
+lives in autumn-web.
+
+## Options
+
+1. **Each app copies the pattern.** Every app writes its own crate, preview
+   server and asset trait, and htmx stays inert. Rejected.
+2. **A `ui-only` feature on autumn-web.** The proc macros and core still
+   build, and Cargo feature unification turns the full set back on in any
+   workspace that also builds the app. Rejected.
+3. **A faster `/_stories`.** The full app build is the problem. Rejected.
+4. **A new crate, `autumn-ui`, that depends on maud only, re-exported by
+   autumn-web.** Chosen.
+
+## Decision
+
+1. `crates/autumn-ui` holds what a designer iterates on: design tokens, theme
+   and density, the document shell, fixtures and mock routes. Later changes
+   move the htmx files, a preview server and the widgets into it.
+2. The default build depends on `maud` only. The optional `axum` feature adds
+   `axum-core` and `http` for the `Theme` request extractor. Only autumn-web
+   turns it on. `tests/boundary.rs` pins the manifest and bans file, network,
+   environment and clock access, `tokio`, `diesel`, `autumn_web` and
+   `.await` in `src/`.
+3. autumn-web depends on it with `default-features = false` and re-exports
+   it at the old paths (`ui::tokens`, `ui::theme`), so no app code changes.
+   Its `maud` feature turns on `autumn-ui/maud`.
+4. Markup names each asset by its served path and asks an `AssetUrls` for
+   the URL. autumn-web hashes; a preview serves the bare path.
+5. A `Catalogue` holds `Fixture`s (a page, or a fragment the catalogue's shell
+   wraps) and `Mock` routes (`{name}` path segments, query and form
+   parameters), so htmx requests get answers with no backend.
+6. `concat_const!` joins `const` text at compile time, because `concat!`
+   takes literals only and the tokens now live in another crate.
+7. The crate sits under `crates/`, where the workspace crates are moving.
+
+## Consequences
+
+- A token, theme or layout edit in an app's UI crate rebuilds that crate and
+  maud only.
+- `autumn_web::ui::tokens::TOKENS_CSS`, `WIDGETS_CSS`, `Theme` and its
+  extractor keep their paths and behavior. `ui::tokens::inspect` is public:
+  it reads a token and checks WCAG contrast.
+- The theme POST route stays in autumn-web: it needs the redirect checks and
+  the CSRF layer.
+- Next: the htmx files and a std-only preview server that serves the app's
+  `static/` tree and each plugin's assets, then `autumn dev --ui`, then
+  scaffolding, then the widgets.

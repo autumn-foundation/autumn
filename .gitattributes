@@ -56,4 +56,5 @@ crates/autumn-web/tests/fixtures/axe-core/axe.min.js -diff linguist-vendored
 # hash and size budget as Linux.
 crates/autumn-web/vendor/*.js text eol=lf
 crates/autumn-web/src/ui/**/*.css text eol=lf
+crates/autumn-ui/src/**/*.css text eol=lf
 examples/mesh-catalog/tests/proto_consumer/** text eol=lf

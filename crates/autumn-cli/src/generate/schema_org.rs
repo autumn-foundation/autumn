@@ -532,16 +532,19 @@ fn seeded_properties(t: &SchemaType) -> Vec<(&'static str, bool)> {
 /// Field DSL tokens for a scaffold of `t` given no fields: one column per
 /// required or recommended property, and for a property that holds a node,
 /// one column per required (else recommended) property of that node.
-/// Required properties are `NOT NULL`. The rest are `Option<…>`.
+/// Required properties are `NOT NULL`. The rest are `Option<…>`. A required
+/// node can have no required property. Then its first column is `NOT NULL`.
 #[must_use]
 pub fn seed_field_tokens(t: &'static SchemaType) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let mut push = |tokens: &mut Vec<String>, column: String, tok: String| {
-        if column != "created_at" && !seen.contains(&column) {
+        let new = column != "created_at" && !seen.contains(&column);
+        if new {
             seen.push(column);
             tokens.push(tok);
         }
+        new
     };
     for (name, required) in seeded_properties(t) {
         let Some(r) = vocab::property(t, name) else {
@@ -551,6 +554,9 @@ pub fn seed_field_tokens(t: &'static SchemaType) -> Vec<String> {
             Some(Pick::Nested(inner)) => {
                 let subs = seeded_properties(inner);
                 let required_subs: Vec<_> = subs.iter().filter(|(_, req)| *req).copied().collect();
+                // A required node can have no required property. Then its
+                // first column is `NOT NULL`, so each row writes the node (#3835).
+                let mut anchor = required && required_subs.is_empty();
                 let subs = if required_subs.is_empty() {
                     subs
                 } else {
@@ -565,8 +571,10 @@ pub fn seed_field_tokens(t: &'static SchemaType) -> Vec<String> {
                     };
                     let column = nested_column_for(name, sub_name);
                     let ty = dsl_type(sub.property, sub_pick);
-                    let tok = token(&column, ty, required && sub_required);
-                    push(&mut tokens, column, tok);
+                    let tok = token(&column, ty, anchor || (required && sub_required));
+                    if push(&mut tokens, column, tok) {
+                        anchor = false;
+                    }
                 }
             }
             Some(p) => {
@@ -787,12 +795,13 @@ mod tests {
             tokens.contains(&"start_date:Timestamp".to_owned()),
             "{tokens:?}"
         );
+        // `location` is required, so its first column is `NOT NULL` (#3835).
         assert!(
-            tokens.contains(&"location_name:Option<String>".to_owned()),
+            tokens.contains(&"location_address:String".to_owned()),
             "{tokens:?}"
         );
         assert!(
-            tokens.contains(&"location_address:Option<String>".to_owned()),
+            tokens.contains(&"location_name:Option<String>".to_owned()),
             "{tokens:?}"
         );
         assert!(
@@ -800,6 +809,111 @@ mod tests {
             "{tokens:?}"
         );
         parse_fields(&tokens).expect("seeded tokens parse");
+    }
+
+    #[test]
+    fn a_required_node_with_no_required_parts_gets_one_not_null_column() {
+        let tokens = seed_field_tokens(ty("JobPosting"));
+        assert!(
+            tokens.contains(&"job_location_address:String".to_owned()),
+            "{tokens:?}"
+        );
+        assert!(
+            tokens.contains(&"job_location_name:Option<String>".to_owned()),
+            "{tokens:?}"
+        );
+        for name in ["LocalBusiness", "FoodEstablishment", "Restaurant", "Store"] {
+            let tokens = seed_field_tokens(ty(name));
+            assert!(
+                tokens.contains(&"address_street_address:String".to_owned()),
+                "{name}: {tokens:?}"
+            );
+            assert!(
+                tokens.contains(&"address_locality:Option<String>".to_owned()),
+                "{name}: {tokens:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_optional_node_keeps_all_columns_nullable() {
+        // `offers` is only recommended on `Event`.
+        let tokens = seed_field_tokens(ty("Event"));
+        let offers: Vec<_> = tokens.iter().filter(|t| t.starts_with("offers_")).collect();
+        assert!(!offers.is_empty(), "{tokens:?}");
+        assert!(offers.iter().all(|t| t.contains("Option<")), "{offers:?}");
+    }
+
+    /// The JSON-LD of a row that sets only its `NOT NULL` columns. It copies
+    /// the generated `json_ld` function.
+    fn minimal_row_json_ld(t: &SchemaType, bindings: &[Binding]) -> serde_json::Value {
+        use serde_json::{Map, Value, json};
+        let value = |b: &Binding| match b.shape {
+            Shape::Scalar => json!("x"),
+            Shape::Lines => json!(["x"]),
+            Shape::Named(named) => json!({"@type": named, "name": "x"}),
+        };
+        let mut top = Map::new();
+        top.insert("@context".into(), json!("https://schema.org"));
+        top.insert("@type".into(), json!(t.name));
+        for b in bindings.iter().filter(|b| !b.nullable) {
+            match b.nested {
+                None => {
+                    top.insert(b.property.into(), value(b));
+                }
+                Some((inner, sub)) => {
+                    let node = top
+                        .entry(b.property)
+                        .or_insert_with(|| json!({"@type": inner}));
+                    if let Value::Object(node) = node {
+                        node.insert(sub.into(), value(b));
+                    }
+                }
+            }
+        }
+        Value::Object(top)
+    }
+
+    #[test]
+    fn a_row_with_only_not_null_columns_passes_the_audit() {
+        use crate::schema_org::audit::{Severity, audit_html};
+        let mut failed = Vec::new();
+        for t in vocab::TYPES.iter().filter(|t| !t.is_enumeration()) {
+            let tokens = seed_field_tokens(t);
+            let fields = parse_fields(&tokens).expect("parse");
+            let bindings = bind(t, &Column::from_fields(&fields), &[]).expect("bind");
+            let json = minimal_row_json_ld(t, &bindings);
+            let html = format!(r#"<script type="application/ld+json">{json}</script>"#);
+            let report = audit_html(t.name, &html);
+            let missing: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|f| f.rule == "missing-required" && f.severity == Severity::Error)
+                .map(|f| f.message.clone())
+                .collect();
+            if !missing.is_empty() {
+                failed.push((t.name, missing));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    #[test]
+    fn a_required_node_is_always_written_by_the_generated_fn() {
+        let t = ty("Event");
+        let fields = parse_fields(&seed_field_tokens(t)).expect("parse");
+        let bindings = bind(t, &Column::from_fields(&fields), &[]).expect("bind");
+        let src = render_json_ld_fn(t, &bindings, "Event", "event").expect("fn");
+        // A `NOT NULL` part is set with no condition, so the node always has
+        // a property and passes the `has_properties` filter.
+        assert!(
+            src.contains(".set(\"address\", &row.location_address)"),
+            "{src}"
+        );
+        assert!(
+            src.contains(".set_opt(\"location\", Some(location).filter(JsonLd::has_properties))"),
+            "{src}"
+        );
     }
 
     #[test]

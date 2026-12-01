@@ -232,12 +232,14 @@ impl DbIdempotencyStore {
         to: &str,
         to_owner: &str,
     ) -> Result<bool, IdempotencyStoreError> {
-        let mut conn = self.conn().await?;
+        // The copy below holds a row lock in a transaction. A client
+        // disconnect can cancel it, so close, not return, an open one (#3844).
+        let mut conn = crate::db::HeldConnection::new(self.conn().await?);
         let held: Option<(Option<String>, Option<Vec<u8>>, i64)> = keys::autumn_idempotency_keys
             .filter(keys::storage_key.eq(from))
             .filter(keys::locked_by.eq(from_owner))
             .select((keys::recovery_point, keys::recovery_body_hash, keys::ttl_ms))
-            .first(&mut conn)
+            .first(&mut *conn)
             .await
             .optional()
             .map_err(|e| db_error("read idempotency recovery point", e))?;

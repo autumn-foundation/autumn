@@ -39,6 +39,7 @@ CRATES=(
   autumn-schema-core
   autumn-devtools-core
   autumn-sketch
+  autumn-ui
   autumn-edge
   autumn-web
   autumn-cli

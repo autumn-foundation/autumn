@@ -50,6 +50,7 @@ declare -a CRATES=(
   "autumn-search:crates/autumn-search/Cargo.toml"
   "autumn-billing:crates/autumn-billing/Cargo.toml"
   "autumn-sketch:crates/autumn-sketch/Cargo.toml"
+  "autumn-ui:crates/autumn-ui/Cargo.toml"
 )
 
 # Required fields that must appear in [package] (inline, quoted, array, or

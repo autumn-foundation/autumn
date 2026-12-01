@@ -100,7 +100,9 @@ autumn generate scaffold Recipe --schema-org Recipe
 
 With no fields, the type's required and recommended properties become the
 fields. `autumn schema-org show Recipe` lists them. Required properties are
-`NOT NULL`. The rest are `Option<…>`:
+`NOT NULL`. The rest are `Option<…>`. A required node can have no required
+property of its own. Then its first column is `NOT NULL`: `location_address`
+on an `Event`, and `address_street_address` on a `LocalBusiness`.
 
 ```text
 name:String
