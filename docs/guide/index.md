@@ -60,6 +60,7 @@ Looking for the API reference instead? That is
 - [Popover and Dropdown Menu](popover-and-menu.md) — native popover and APG menu button: anchor positioning, items, keys
 - [Widget Styling](widget-styling.md) — restyling the shipped widgets to match your design
 - [Widget Stories](stories.md) — the `/_stories` gallery for previewing widgets in isolation
+- [UI Preview](ui-preview.md) — fixtures and mock htmx routes served with no database or app build
 - [Rich Text](rich-text.md) — accepting and safely rendering user-authored markup
 - [Accessibility](accessibility.md) — the accessibility guarantees of the shipped widgets, and `autumn a11y verify`
 - [Generated UI (Constela)](constela.md) — server-rendering an interface a language model produced

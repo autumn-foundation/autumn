@@ -68,3 +68,16 @@ lives in autumn-web.
 - Next: the htmx files and a std-only preview server that serves the app's
   `static/` tree and each plugin's assets, then `autumn dev --ui`, then
   scaffolding, then the widgets.
+
+## Amendment 1: scripts and the preview server
+
+- `autumn_ui::scripts` holds htmx, its SSE extension, idiomorph, the htmx
+  CSRF helper and the live-reload client, with their served paths, and
+  `DEFAULT_CSP`. autumn-web serves those bytes and sends that policy from
+  there, so the preview and production cannot drift.
+- `autumn_ui::preview` (feature `preview`) is a local server with `std` only:
+  one thread and one request per connection, no new dependency. It is the
+  one part of the crate that reads files, the network and the environment;
+  `tests/boundary.rs` exempts `src/preview/` and checks the feature gate.
+- It serves `/static/css/autumn-widgets.css` with the tokens only until the
+  widget styles move here.

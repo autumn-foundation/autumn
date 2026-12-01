@@ -1585,15 +1585,7 @@ fn default_referrer_policy() -> String {
 /// - `base-uri 'self'` -- prevents `<base>` hijacking
 #[must_use]
 pub fn default_content_security_policy() -> String {
-    "default-src 'self'; \
-     img-src 'self' data:; \
-     style-src 'self' 'unsafe-inline'; \
-     script-src 'self'; \
-     connect-src 'self'; \
-     form-action 'self'; \
-     frame-ancestors 'none'; \
-     base-uri 'self'"
-        .to_owned()
+    autumn_ui::scripts::DEFAULT_CSP.to_owned()
 }
 
 pub(super) fn default_csrf_header() -> String {
