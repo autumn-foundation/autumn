@@ -125,6 +125,9 @@ struct MetricsInner {
     /// Replica reads redirected to the primary by the RYWW pin.
     /// Exposed as `autumn_read_your_writes_pins_total`.
     read_your_writes_pins_total: AtomicU64,
+    /// `Db` connections closed inside a transaction (#3844).
+    /// Exposed as `autumn_db_connections_discarded_total`.
+    db_connections_discarded: AtomicU64,
     /// Requests rejected by the admission-control (load-shedding) layer
     /// because `server.max_concurrent_requests` was at its ceiling.
     /// Exposed as `autumn_requests_shed_total`.
@@ -383,6 +386,7 @@ impl MetricsCollector {
                 idempotency_conflicts: AtomicU64::new(0),
                 shutdown_aborted_requests: AtomicU64::new(0),
                 request_timeouts_total: AtomicU64::new(0),
+                db_connections_discarded: AtomicU64::new(0),
                 read_your_writes_pins_total: AtomicU64::new(0),
                 requests_shed_total: AtomicU64::new(0),
                 db_pool_wait: AtomicHistogram::default(),
@@ -438,6 +442,14 @@ impl MetricsCollector {
     pub(crate) fn record_tenant_request_rejection(&self) {
         self.inner
             .tenant_request_rejections
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Count a `Db` connection closed inside a transaction
+    /// (`autumn_db_connections_discarded_total`, #3844).
+    pub(crate) fn record_db_connection_discarded(&self) {
+        self.inner
+            .db_connections_discarded
             .fetch_add(1, Ordering::Relaxed);
     }
 
@@ -802,6 +814,10 @@ impl MetricsCollector {
                 .inner
                 .read_your_writes_pins_total
                 .load(Ordering::Relaxed),
+            db_connections_discarded_total: self
+                .inner
+                .db_connections_discarded
+                .load(Ordering::Relaxed),
         }
     }
 }
@@ -873,6 +889,10 @@ pub struct MetricsSnapshot {
     /// Read-your-own-writes: number of replica reads redirected to the primary
     /// due to an active RYWW pin. Zero when `read_your_writes = "off"`.
     pub read_your_writes_pins_total: u64,
+    /// `Db` connections closed, not returned to the pool, because they
+    /// dropped inside a transaction (`autumn_db_connections_discarded_total`,
+    /// #3844).
+    pub db_connections_discarded_total: u64,
 }
 
 /// Idempotency-key middleware counters.
@@ -1662,6 +1682,17 @@ mod tests {
         let snap = collector.snapshot();
         assert_eq!(snap.http.requests_total, 1);
         assert_eq!(snap.http.request_timeouts_total, 1);
+    }
+
+    // ── db_connections_discarded_total (#3844) ───────────────────────────────
+
+    #[test]
+    fn collector_counts_discarded_db_connections() {
+        let collector = MetricsCollector::new();
+        assert_eq!(collector.snapshot().db_connections_discarded_total, 0);
+        collector.record_db_connection_discarded();
+        collector.record_db_connection_discarded();
+        assert_eq!(collector.snapshot().db_connections_discarded_total, 2);
     }
 
     // ── requests_shed_total (#1006) ─────────────────────────────────────────

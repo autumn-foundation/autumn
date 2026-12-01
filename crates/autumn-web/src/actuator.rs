@@ -3523,7 +3523,7 @@ pub(crate) const BREAKER_SLOW_CALL_RATIO_FAMILY: &str = "autumn_circuit_breaker_
 /// `emitted_families` set with it so a plugin [`MetricsSource`] cannot shadow a
 /// built-in family, and [`crate::metrics`] refuses to register an app metric
 /// under any of these names.
-pub(crate) const BUILTIN_METRIC_FAMILY_NAMES: [&str; 46] = [
+pub(crate) const BUILTIN_METRIC_FAMILY_NAMES: [&str; 47] = [
     "autumn_http_requests_total",
     "autumn_http_requests_active",
     "autumn_http_responses_total",
@@ -3540,6 +3540,7 @@ pub(crate) const BUILTIN_METRIC_FAMILY_NAMES: [&str; 46] = [
     "autumn_shutdown_aborted_requests_total",
     "autumn_request_timeouts_total",
     "autumn_read_your_writes_pins_total",
+    "autumn_db_connections_discarded_total",
     "autumn_requests_shed_total",
     "autumn_admission_limit",
     "autumn_admission_shed_total",
@@ -3869,6 +3870,17 @@ fn write_builtin_http_metrics(
         out,
         "autumn_read_your_writes_pins_total{{{labels}}} {}",
         snapshot.read_your_writes_pins_total
+    );
+
+    out.push_str(
+        "# HELP autumn_db_connections_discarded_total \
+         Database connections closed, not returned to the pool, because they dropped inside a transaction\n",
+    );
+    out.push_str("# TYPE autumn_db_connections_discarded_total counter\n");
+    let _ = writeln!(
+        out,
+        "autumn_db_connections_discarded_total{{{labels}}} {}",
+        snapshot.db_connections_discarded_total
     );
 
     write_admission_metrics(out, labels, &snapshot.http);
@@ -8970,6 +8982,10 @@ autumn_circuit_breaker_slow_call_ratio{version=\"stable\",name=\"b\\\"slow\"} 1
         assert!(text.contains("# HELP autumn_read_your_writes_pins_total"));
         assert!(text.contains("# TYPE autumn_read_your_writes_pins_total counter"));
         assert!(text.contains("autumn_read_your_writes_pins_total{version=\"stable\"} 0"));
+
+        assert!(text.contains("# HELP autumn_db_connections_discarded_total"));
+        assert!(text.contains("# TYPE autumn_db_connections_discarded_total counter"));
+        assert!(text.contains("autumn_db_connections_discarded_total{version=\"stable\"} 0"));
 
         assert!(text.contains("# HELP autumn_requests_shed_total"));
         assert!(text.contains("# TYPE autumn_requests_shed_total counter"));

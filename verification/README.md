@@ -284,6 +284,26 @@ The model is for loss only. Versions and tombstones, which stop duplicates,
 are not in it. The tests in `mod moves` of `crates/autumn-web/src/db/fleet_ownership.rs`
 check the runtime.
 
+## Db connection release
+
+`db_release.rs` models what `Db` does with its connection when it drops
+(`discard_on_release` in `crates/autumn-web/src/db.rs`, issue #3844). Verify
+it with:
+
+```sh
+verus verification/db_release.rs
+```
+
+It proves three rules:
+
+- The idle queue never gets a connection with an open app transaction.
+- A clean connection always goes back to the queue.
+- A transactional-test connection always goes back to the queue.
+
+The model assumes that diesel sees every app transaction. A `BEGIN` sent as
+raw SQL is out of scope. The tests in `db_cancelled_tx_release.rs` and the
+`sqlite_*` release tests in `db.rs` check the runtime.
+
 ## Billing plan gate
 
 `billing_gate.rs` models the plan gate selection in
