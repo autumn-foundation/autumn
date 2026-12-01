@@ -41,6 +41,7 @@ on:
       - "crates/autumn-web/src/**"
       - "crates/autumn-web/Cargo.toml"
       - "crates/autumn-ui/**"
+      - "crates/autumn-devtools-core/**"
   pull_request:
     branches: [trunk, trunk-dev]
     # Keep this list in sync with push.paths above — GitHub Actions YAML does
@@ -56,6 +57,7 @@ on:
       - "crates/autumn-web/src/**"
       - "crates/autumn-web/Cargo.toml"
       - "crates/autumn-ui/**"
+      - "crates/autumn-devtools-core/**"
   schedule:
     # Weekly on Monday at 05:00 UTC — catches base-image / crate rot that does
     # not touch the path-filtered files above.

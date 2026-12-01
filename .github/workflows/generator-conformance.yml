@@ -81,6 +81,7 @@ on:
       - "crates/autumn-macros-support/**"
       # autumn-web's tokens, theme and document shell (ADR 0054).
       - "crates/autumn-ui/**"
+      - "crates/autumn-devtools-core/**"
       # The `autumn plugin add` install gate (#1606) compiles each
       # first-party plugin into a fresh scaffold, so a change to any of
       # them can break the mount this workflow is the only proof of.
@@ -166,6 +167,7 @@ on:
       - "crates/autumn-macros-support/**"
       # autumn-web's tokens, theme and document shell (ADR 0054).
       - "crates/autumn-ui/**"
+      - "crates/autumn-devtools-core/**"
       # The `autumn plugin add` install gate (#1606) compiles each
       # first-party plugin into a fresh scaffold, so a change to any of
       # them can break the mount this workflow is the only proof of.

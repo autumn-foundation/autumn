@@ -3151,6 +3151,23 @@ null git provenance because the Docker build context excludes `.git` (tracked in
 - Doc + browser DevTools walk-through:
   `docs/guide/observability/server-timing.md`.
 
+Unreleased — devtools protocol (`[dev] devtools = true`):
+
+- When a user asks "which queries/handler/error is behind this htmx request",
+  turn on `[dev] devtools = true` (or `AUTUMN_DEV__DEVTOOLS=true`) and read
+  the feed at `/_autumn/devtools` instead of hand-adding logging or
+  `RequestInspector::record_query` calls. It captures every `Db` statement,
+  the N+1 template, htmx headers and the framework error per request, keyed
+  by `X-Request-Id`. Dev profile of a debug build only; never mounted in prod.
+- Every read needs `X-Autumn-Devtools: 1` and a local `Host`:
+  `curl -H 'X-Autumn-Devtools: 1' localhost:3000/_autumn/devtools/requests`,
+  then `/_autumn/devtools/requests/{x-request-id}` for SQL and stack frames,
+  or stream `/_autumn/devtools/events` (SSE, resumable with `Last-Event-ID`).
+- SQL bind values are hidden by default; `devtools_sql_params = "show"` is
+  the explicit opt-in. Query strings go through `[log] filter_parameters`.
+- Doc: `docs/guide/devtools.md`; types in the `autumn-devtools-core` crate
+  (re-exported as `autumn_web::devtools::protocol`).
+
 ## Resilience: load shedding (0.6.0)
 
 Admission control caps concurrent in-flight requests; excess is shed

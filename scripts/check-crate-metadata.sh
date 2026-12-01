@@ -42,6 +42,7 @@ declare -a CRATES=(
   "autumn-macros-model:crates/autumn-macros-model/Cargo.toml"
   "autumn-macros-repository:crates/autumn-macros-repository/Cargo.toml"
   "autumn-edge:crates/autumn-edge/Cargo.toml"
+  "autumn-devtools-core:crates/autumn-devtools-core/Cargo.toml"
   "autumn-cli:crates/autumn-cli/Cargo.toml"
   "autumn-admin-plugin:crates/autumn-admin-plugin/Cargo.toml"
   "autumn-storage-s3:crates/autumn-storage-s3/Cargo.toml"
