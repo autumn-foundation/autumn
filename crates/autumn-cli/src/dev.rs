@@ -347,6 +347,14 @@ fn strip_watch_root<'a>(path: &'a Path, roots: &[PathBuf]) -> &'a Path {
         .unwrap_or(path)
 }
 
+/// Whether two paths name the same directory.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 /// The member directory to watch for `.env` edits, if it is not the project
 /// root, which is already watched.
 fn member_dir_to_watch(member_dir: &Path, cwd: &Path) -> Option<PathBuf> {
@@ -863,8 +871,9 @@ pub fn run(package: Option<&str>, show_config: bool, mode: ui::UiMode) {
         eprintln!("  Warning: could not watch {}: {e}", dir.display());
     }
 
-    // The UI crate may sit beside the app, outside the watched directories.
-    if let Some(dir) = ui_dir.filter(|dir| !dir.starts_with(&cwd))
+    // The UI crate: beside the app, or in a directory of it such as `ui/` that
+    // no watch above covers. Its own root is the one case already watched.
+    if let Some(dir) = ui_dir.filter(|dir| !same_dir(dir, &cwd))
         && let Err(e) = watcher.watch(dir, notify::RecursiveMode::Recursive)
     {
         eprintln!("  Warning: could not watch {}: {e}", dir.display());
@@ -2652,6 +2661,15 @@ pub fn find_binary(package: Option<&str>, release: bool) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn same_dir_compares_canonical_paths() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let ui = tmp.path().join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        assert!(same_dir(&ui, &tmp.path().join("ui/../ui")));
+        assert!(!same_dir(&ui, tmp.path()));
+    }
+
     #[test]
     fn a_file_only_read_since_the_last_action_is_not_a_change() {
         let tmp = tempfile::TempDir::new().unwrap();

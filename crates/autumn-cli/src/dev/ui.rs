@@ -239,6 +239,15 @@ pub(super) fn preview_env(
     env
 }
 
+/// The preview environment from the app's `autumn.toml` as it is now.
+pub(super) fn current_env(
+    app_dir: &Path,
+    reload_state: Option<&Path>,
+) -> Vec<(&'static str, String)> {
+    let settings = UiSettings::load(&app_dir.join(super::AUTUMN_TOML));
+    preview_env(&settings, app_dir, reload_state)
+}
+
 /// The UI preview process and how to rebuild it.
 #[derive(Debug)]
 pub(super) struct UiPreview {
@@ -246,7 +255,8 @@ pub(super) struct UiPreview {
     package: String,
     dir: Option<PathBuf>,
     binary: PathBuf,
-    env: Vec<(&'static str, String)>,
+    app_dir: PathBuf,
+    reload_state: Option<PathBuf>,
     child: Option<Child>,
 }
 
@@ -287,7 +297,8 @@ impl UiPreview {
             dir: package_dir(&metadata, &package),
             package,
             binary,
-            env: preview_env(&settings, app_dir, reload_state),
+            app_dir: app_dir.to_path_buf(),
+            reload_state: reload_state.map(Path::to_path_buf),
             child: None,
         }
     }
@@ -319,9 +330,11 @@ impl UiPreview {
     pub fn start(&mut self) -> bool {
         // Cargo reports the real path after a build, under `build.target` too.
         let binary = crate::built_artifact::prefer_built(self.binary.clone());
+        // Read `autumn.toml` again, so a config save takes effect on restart.
+        let env = current_env(&self.app_dir, self.reload_state.as_deref());
         let mut command = Command::new(&binary);
         command
-            .envs(self.env.iter().map(|(k, v)| (*k, v)))
+            .envs(env.iter().map(|(k, v)| (*k, v)))
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
         match command.spawn() {
@@ -613,6 +626,28 @@ content_security_policy = "default-src 'self'"
         );
         assert_eq!(get(CSP_ENV).as_deref(), Some("default-src 'self'"));
         assert_eq!(get(RELOAD_STATE_ENV), Some(state.display().to_string()));
+    }
+
+    #[test]
+    fn each_start_reads_the_current_autumn_toml() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let toml = tmp.path().join("autumn.toml");
+        std::fs::write(&toml, "[dev]\nui_addr = \"127.0.0.1:9001\"\n").unwrap();
+        let before = current_env(tmp.path(), None);
+        std::fs::write(
+            &toml,
+            "[dev]\nui_addr = \"127.0.0.1:9002\"\n[security.headers]\ncontent_security_policy = \"default-src 'none'\"\n",
+        )
+        .unwrap();
+        let after = current_env(tmp.path(), None);
+        assert_eq!(before, vec![(ADDR_ENV, "127.0.0.1:9001".to_owned())]);
+        assert_eq!(
+            after,
+            vec![
+                (ADDR_ENV, "127.0.0.1:9002".to_owned()),
+                (CSP_ENV, "default-src 'none'".to_owned()),
+            ]
+        );
     }
 
     #[test]
