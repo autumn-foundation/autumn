@@ -2146,6 +2146,12 @@ allowed_peers = []                           # endpoint ids that may connect
   `autumn_web::iroh::IrohPeer { endpoint_id, .. }` (403 off iroh) or
   `OptionalIrohPeer`. `ConnectInfo` is a per-peer `fd00::/8` address;
   forwarded headers are removed.
+- `http::Client` sends `iroh://<endpoint-id>[@<ip:port>]/path` as HTTP/3
+  through the app's endpoint (`Client::from_state`, or `with_iroh(node)`),
+  so `[http.client.base_urls]` and `wire_client!` work over iroh. Only to a
+  peer the app named (`allowed_peers`, `base_urls`, the client's base URL)
+  unless `allow_any_iroh_peer()`. The handshake proves the callee's key. No
+  redirect following, `pin_to` or `get_ssrf_safe` (`ClientError::Iroh`).
 - `autumn_web::iroh::IrohNode` is on `AppState` when enabled:
   `register(alpn)` (applies `allowed_peers`), `connect(peer, alpn)`, `id()`,
   `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.

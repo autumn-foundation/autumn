@@ -274,7 +274,8 @@ where
     }
 }
 
-/// Opens server-side streams on the inner connection `O`.
+/// Opens streams on the inner connection `O`.
+#[derive(Clone)]
 pub struct LimitedOpenStreams<O> {
     inner: O,
     limit: u64,

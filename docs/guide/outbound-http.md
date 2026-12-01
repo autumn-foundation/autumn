@@ -61,6 +61,10 @@ alias in handlers and tests:
 let resp = client.named("stripe").post("/v1/charges").send().await?;
 ```
 
+A base URL can also be `iroh://<endpoint-id>@<ip:port>`: the client then
+calls another Autumn service over the app's iroh endpoint, with no public
+URL or certificate. See [iroh: Call a service over iroh](iroh.md#call-a-service-over-iroh).
+
 ## Retries
 
 By default, `GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS`, and `TRACE` (idempotent
