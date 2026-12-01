@@ -175,6 +175,25 @@ impl Preview {
         self
     }
 
+    /// The bytes this preview serves at `path` with a `GET`, or `None` when
+    /// it answers with an error.
+    #[must_use]
+    pub fn fetch(&self, path: &str) -> Option<Vec<u8>> {
+        self.get(path)
+            .filter(|response| response.status == 200)
+            .map(|response| response.body)
+    }
+
+    /// Run [`check::catalogue_with`](crate::check::catalogue_with) over
+    /// this preview's catalogue, with the files it serves.
+    ///
+    /// # Errors
+    ///
+    /// Returns every problem found, sorted.
+    pub fn check(&self) -> Result<(), Vec<crate::check::Problem>> {
+        crate::check::catalogue_with(&self.catalogue, &|path| self.fetch(path))
+    }
+
     /// Listen on `addr`. Use a loopback address: the preview has no
     /// authentication.
     ///

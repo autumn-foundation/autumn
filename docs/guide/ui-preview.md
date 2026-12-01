@@ -6,6 +6,72 @@ each layout and state as a fixture, and each htmx endpoint as a mock route.
 The preview serves them with real htmx, the app's own `static/` files and the
 app's Content Security Policy.
 
+## Start with `autumn new --ui`
+
+```sh
+autumn new shop --ui
+cd shop
+autumn dev --with-ui   # the app on :3000, the preview on :7878
+```
+
+`--ui` adds a `shop-ui` workspace member with maud and autumn-ui only:
+
+| File | What it holds |
+| --- | --- |
+| `shop-ui/src/lib.rs` | `shell` (the app's stylesheets and scripts), `welcome` (the `/` page body) and `catalogue()` |
+| `shop-ui/src/main.rs` | The preview binary: `autumn_ui::preview::run(shop_ui::catalogue())` |
+| `shop-ui/src/components/` | One module for each component: a view model, the markup, fixtures and mock routes |
+| `shop-ui/tests/catalogue.rs` | The catalogue check (see below) |
+
+The app depends on `shop-ui`, and its `/` handler calls
+`shop_ui::welcome(..)`. `static/css/input.css` has
+`@source "../../shop-ui/src";`, so Tailwind builds the classes of the UI crate
+too. The Dockerfile copies `shop-ui/` for the release build.
+
+`--ui` does not go with `--api`, which has no pages.
+
+## Add a component
+
+```sh
+autumn generate ui price_tag
+```
+
+This writes `shop-ui/src/components/price_tag.rs` with `PriceTagView`, the
+function `price_tag(&PriceTagView) -> Markup` and a `price-tag` fixture. It
+adds `pub mod price_tag;` and `price_tag::register(catalogue)` to
+`components/mod.rs`, above the `// autumn:ui-modules` and
+`// autumn:ui-register` lines. Run it in the app or in the UI crate. `autumn
+destroy ui price_tag` removes the file and both lines.
+
+## Check the catalogue
+
+`autumn_ui::check::catalogue(&catalogue, static_dir)` renders every fixture
+and follows each `hx-get`, `hx-post`, `hx-put`, `hx-patch` and `hx-delete`
+URL to its mock route, then checks what a page needs under the default
+policy:
+
+- No `style` attribute, no inline `<script>` and no `on*` handler: the
+  default CSP blocks them.
+- Each `/static/` and `/__autumn/` file that a page links exists.
+- Each htmx URL has a mock route for its method.
+- Each class has a rule in a linked stylesheet. This rule runs only when every
+  linked stylesheet exists, so build the CSS first (`cargo build` in the app).
+  A missing `/static/css/autumn.css` is not a problem: Tailwind writes it.
+
+```rust
+// shop-ui/tests/catalogue.rs
+#[test]
+fn every_fixture_passes_the_catalogue_check() {
+    let static_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../static");
+    if let Err(problems) = autumn_ui::check::catalogue(&shop_ui::catalogue(), static_dir) {
+        panic!("{}", autumn_ui::check::report(&problems));
+    }
+}
+```
+
+`check::catalogue_with(&catalogue, fetch)` is the same check with a function
+that returns a file's bytes, for a test with no files.
+
 ## The parts
 
 | Part | What it is |
@@ -103,8 +169,9 @@ there is no app build to write the stylesheet, so the loop runs Tailwind at
 start. With either flag it runs Tailwind on each UI build when
 `static/css/input.css` exists, so a new class in the markup gets its style on
 the same save. Tailwind scans the app
-directory; for a UI crate beside it, add `@source "../my-app-ui/src";` to
-`input.css`.
+directory; for a UI crate beside it, add `@source "../../my-app-ui/src";` to
+`static/css/input.css` (the path is from that file). `autumn new --ui` adds
+it.
 
 `run` reads its settings from the environment that `autumn dev` sets:
 

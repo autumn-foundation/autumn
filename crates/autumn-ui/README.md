@@ -17,6 +17,7 @@ so the preview and the production app render the same functions.
 | `fixture` | `Catalogue`, `Fixture` and `Mock`: every layout and state from mock data, and fragments that answer htmx requests |
 | `assets` | `AssetUrls`: markup names an asset by its served path; production hashes it, a preview does not |
 | `scripts` | htmx, its SSE extension, idiomorph, the CSRF helper and the live-reload client, with their served paths, and `DEFAULT_CSP` |
+| `check` | `catalogue`: render every fixture, follow its htmx URLs to the mock routes, and report an inline style or script, a class with no rule, a missing `/static/` file or an unanswered URL |
 | `preview` | `Preview`: a std-only local server for a catalogue, and `run`, the one call a UI crate's binary makes for `autumn dev --ui` (feature `preview`) |
 
 ```rust

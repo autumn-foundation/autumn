@@ -109,7 +109,7 @@ impl Fixture {
 }
 
 /// An HTTP method a mock route answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Method {
     /// `GET`
     Get,
@@ -417,6 +417,14 @@ impl Catalogue {
                 request.path_params = params;
                 Some((mock.respond)(&request))
             })
+    }
+
+    /// Whether a mock route answers `method` on `path`. It calls no route.
+    #[must_use]
+    pub fn answers(&self, method: Method, path: &str) -> bool {
+        self.mocks
+            .iter()
+            .any(|mock| mock.method == method && mock.matches(path).is_some())
     }
 
     /// Every problem with ids and routes, or `Ok` for none.

@@ -44,6 +44,7 @@ pub mod task;
 pub mod tauri;
 pub mod tauri_mobile;
 pub mod teams;
+pub mod ui;
 pub mod webhook;
 pub mod wizard;
 

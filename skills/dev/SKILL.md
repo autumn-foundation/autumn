@@ -56,6 +56,11 @@ autumn dev --ui
 autumn dev --with-ui
 ```
 
+`autumn new my-app --ui` writes that UI crate, `autumn generate ui <name>`
+adds a component to it, and `autumn_ui::check::catalogue` in its
+`tests/catalogue.rs` fails on an inline style or script, a class with no rule,
+a missing `/static/` file or an htmx URL with no mock route.
+
 `autumn dev` uses the `dev` profile automatically in debug builds
 (`AUTUMN_ENV=dev` is the default).
 

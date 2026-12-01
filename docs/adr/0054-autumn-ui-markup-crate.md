@@ -96,3 +96,17 @@ lives in autumn-web.
 - The preview has no state to drain, so the loop stops it with a kill.
 - `dev-loop-bench` has a `ui_markup_edit` row with a p95 of 3 s, under the
   5 s of a warm route edit in `examples/hello`.
+
+## Amendment 3: the catalogue check and the scaffold
+
+- `autumn_ui::check` is pure: it takes a function that returns a file's
+  bytes. `check::catalogue` passes the preview's own file lookup, so the check
+  and the preview serve the same tree. It needs no browser.
+- The class rule reads only the stylesheets a page links, and runs only when
+  all of them exist. A rule over a partial set would report classes that are
+  styled.
+- `autumn new --ui` writes the UI crate as a workspace member and a path
+  dependency, so `cargo build` in the app builds both and the app renders the
+  same function the preview shows. `autumn generate ui` edits only the
+  components module, between two marker lines, so the generator never parses
+  Rust.

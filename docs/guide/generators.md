@@ -8,6 +8,7 @@ single command. Four subcommands cover the cases you actually hit:
 | `autumn generate model`              | A `#[model]` struct, a Diesel `up.sql`/`down.sql` pair, a `schema.rs` entry      |
 | `autumn generate migration`          | A Diesel migration directory; columns are inferred when the name matches a verb |
 | `autumn generate task`               | A one-off operational `#[task]` skeleton under `tasks/`                         |
+| `autumn generate ui`                 | A component in the UI crate of `autumn new --ui`: view model, markup, fixture, and its registration (see [UI preview](ui-preview.md)) |
 | `autumn generate job`                | A `#[job]` background-job handler with args struct, `registered_jobs()` aggregator, and `.jobs(…)` wiring in `src/main.rs` |
 | `autumn generate channel`            | A real-time broadcast channel over the `Channels` API — an htmx SSE live view by default, or a raw `#[ws]` handler with `--ws` |
 | `autumn generate webhook`            | A signature-verified, replay-protected inbound provider webhook (Stripe/GitHub/Slack/generic) — handler, event dispatch, `autumn.toml` endpoint config, and tests |
@@ -798,6 +799,20 @@ pub async fn cleanup_users(TaskArgs(args): TaskArgs<CleanupUsersArgs>) -> Autumn
 
 Register the function with `.one_off_tasks(one_off_tasks![...])` before running
 it with `autumn task cleanup_users --dry-run`.
+
+## `autumn generate ui`
+
+```sh
+autumn generate ui price_tag
+```
+
+Needs the UI crate that `autumn new <name> --ui` writes: a directory with
+`src/components/mod.rs` that holds the `// autumn:ui-modules` and
+`// autumn:ui-register` lines. Run it in the app or in the UI crate. It
+writes `src/components/price_tag.rs` (`PriceTagView`, `price_tag(&view)` and a
+`price-tag` fixture) and adds the module and its `register` call above those
+lines. `autumn dev --ui` shows the new fixture on the next save. See
+[UI preview](ui-preview.md).
 
 ## `autumn generate job`
 
