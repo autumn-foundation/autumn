@@ -757,7 +757,9 @@ pub const TYPES: &[SchemaType] = &[
             p("hasMap", URL, "A map of the place."),
         ],
     )
-    .recommended(&["name", "address"])
+    // `address` is first: a scaffold makes it `NOT NULL` where the place is
+    // required, and Google wants it on an event or job location (#3835).
+    .recommended(&["address", "name"])
     .nameable(),
     SchemaType::new(
         "PostalAddress",
