@@ -1,6 +1,6 @@
 -- Seeds _autumn_version_history with :n production-shaped rows.
 -- usage: psql -v n=<rows> -v lag=<0..1> -v variant_ddl='<extra DDL>' -f fixture.sql
--- The DDL is autumn/migrations/20260526000000_create_version_history/up.sql.
+-- The DDL is crates/autumn-web/migrations/20260526000000_create_version_history/up.sql.
 \set ON_ERROR_STOP 1
 DROP TABLE IF EXISTS _autumn_version_history;
 CREATE TABLE _autumn_version_history (

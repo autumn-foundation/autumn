@@ -1,5 +1,5 @@
 -- 10,000 appends with the exact PG_INSERT_SQL text of
--- autumn/src/version_history.rs, one statement each (each repository write
+-- crates/autumn-web/src/version_history.rs, one statement each (each repository write
 -- appends its own row inside its own transaction). recorded_at takes its
 -- NOW() default. Runs right after a CHECKPOINT, so the first touch of every
 -- page pays its full-page image, as the first writes after any checkpoint do.

@@ -1,5 +1,5 @@
 -- One version_history() call = the generated COUNT then the page, with the
--- exact SQL text of autumn-macros-repository/src/repository.rs (Postgres arm).
+-- exact SQL text of crates/autumn-macros-repository/src/repository.rs (Postgres arm).
 -- Output rows are printed so run.sh can hash them for result equivalence.
 \set ON_ERROR_STOP 1
 -- diesel's SqlQuery marks itself unsafe to cache, so diesel-async sends each
