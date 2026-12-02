@@ -8802,14 +8802,26 @@ mod tests {
             let mut client = Client::new();
             client.entropy = Arc::new(FixedDraw(100));
             let budget = client.retry.budgets.clone().unwrap().for_host(&host);
-            let cancelled = tokio::time::timeout(
-                Duration::from_millis(50),
-                client.get(&url).retries(3).send(),
-            )
-            .await;
-            assert!(cancelled.is_err(), "cancelled in the backoff");
-            assert_eq!(hits.load(Ordering::SeqCst), 1);
             let full = f64::from(RetryBudgetConfig::default().capacity);
+            // Cancel once the retry's tokens are taken: that happens when the
+            // first attempt has failed and the backoff starts, however long
+            // the first attempt took. A fixed wall-clock timeout fired before
+            // the first attempt finished on a slow runner.
+            let in_backoff = async {
+                loop {
+                    if (budget.available() - full).abs() >= f64::EPSILON {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            };
+            tokio::select! {
+                result = client.get(&url).retries(3).send() => {
+                    panic!("the send finished instead of being cancelled: {result:?}");
+                }
+                () = in_backoff => {}
+            }
+            assert_eq!(hits.load(Ordering::SeqCst), 1, "cancelled in the backoff");
             assert!(
                 (budget.available() - full).abs() < f64::EPSILON,
                 "no retry ran, so none is paid for: {}",

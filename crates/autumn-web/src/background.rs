@@ -1360,7 +1360,11 @@ base = "web"
 
     /// `drain` returns only after an aborted task has stopped, so the later
     /// shutdown phases do not run beside it.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    ///
+    /// Paused time keeps the budget virtual: on wall time a loaded runner
+    /// could leave the aborted task unscheduled past the 100 ms abort reserve,
+    /// and the drain would then rightly give up on it.
+    #[tokio::test(start_paused = true)]
     async fn drain_returns_after_an_aborted_task_stops() {
         let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let guard = DropFlag(Arc::clone(&dropped));
@@ -1376,8 +1380,6 @@ base = "web"
                 }),
             )],
         };
-        // 400 ms: the abort reserve (a quarter) is well above the 15 ms timer
-        // resolution of Windows.
         assert_eq!(runtime.drain(Duration::from_millis(400)).await, 1);
         assert!(
             dropped.load(std::sync::atomic::Ordering::SeqCst),

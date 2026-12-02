@@ -1420,6 +1420,63 @@ async fn a_cross_tenant_foreign_key_moves_no_counter() {
     );
 }
 
+/// A tenant-scoped `save_many` folds the children of one parent into one
+/// `+ n` per tenant, and the fold must not carry a cross-tenant child along:
+/// the batch's own posts count every comment, the other tenant's post none.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_tenant_scoped_save_many_folds_per_parent_without_crossing_tenants() {
+    let (pool, _container) = setup_pool().await;
+    let repo = PgCcTenantCommentRepository::with_pool_untracked(pool.clone());
+    let mut conn = pool.get().await.expect("conn");
+
+    let mine = seed_tenant_post(&mut conn, "acme", "mine").await;
+    let also_mine = seed_tenant_post(&mut conn, "acme", "also mine").await;
+    let theirs = seed_tenant_post(&mut conn, "globex", "theirs").await;
+
+    let comment = |post_id: i64| NewCcTenantComment {
+        body: "batch".into(),
+        post_id,
+        tenant_id: "acme".into(),
+    };
+    CURRENT_TENANT
+        .scope(Some("acme".to_owned()), async {
+            repo.save_many(&[
+                comment(mine),
+                comment(theirs),
+                comment(also_mine),
+                comment(mine),
+                comment(theirs),
+                comment(mine),
+            ])
+            .await
+            .expect("save_many");
+        })
+        .await;
+
+    for (post, expected, why) in [
+        (mine, 3, "three comments, one parent"),
+        (also_mine, 1, "one comment"),
+        (
+            theirs,
+            0,
+            "a cross-tenant foreign key in the batch must not move the other tenant's counter",
+        ),
+    ] {
+        assert_eq!(
+            counter(
+                &mut conn,
+                "cc_tenant_posts",
+                "cc_tenant_comment_count",
+                post
+            )
+            .await,
+            expected,
+            "{why}"
+        );
+    }
+}
+
 // ── The documented escape hatch for hand-written inserts ────────────────────
 
 /// A hand-written insert inside the caller's own transaction can opt into the
