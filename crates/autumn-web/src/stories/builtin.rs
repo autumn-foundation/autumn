@@ -1221,7 +1221,7 @@ fn search_stories() -> Vec<Story> {
                 use autumn_web::form::Changeset;
                 use autumn_web::widgets::{
                     AutocompleteConfig, autocomplete_create_option, autocomplete_input_for,
-                    autocomplete_option,
+                    autocomplete_input_with_values, autocomplete_option,
                 };
 
                 // Tags mode (#3410). Each chip submits one `tags=…` input.
@@ -1245,6 +1245,14 @@ fn search_stories() -> Vec<Story> {
                         p { em { "This box is live only with the htmx feature." } }
                     }
                     (autocomplete_input_for(&changeset, "tag-list", "Tags", &config))
+                    p { em { "A UI crate passes the values and errors itself:" } }
+                    (autocomplete_input_with_values(
+                        "tag-list-errors",
+                        "Tags (with an error)",
+                        &config,
+                        &["rust", "web"],
+                        &["Add at most two tags.".to_owned()],
+                    ))
                     p { em { "For reference, not live: what your handler returns." } }
                     div role="listbox" aria-label="Example tag options" {
                         (autocomplete_option("web", "web"))

@@ -1593,7 +1593,7 @@ pub(super) fn default_csrf_header() -> String {
 }
 
 pub(super) fn default_csrf_field() -> String {
-    "_csrf".to_owned()
+    autumn_ui::csrf::DEFAULT_CSRF_FIELD.to_owned()
 }
 
 fn default_csrf_cookie() -> String {

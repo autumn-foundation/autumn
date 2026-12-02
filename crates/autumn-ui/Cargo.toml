@@ -25,9 +25,9 @@ axum = ["dep:axum-core", "dep:http"]
 preview = ["maud"]
 # Each opt-in widget family (#3408): its widgets and its CSS in
 # `WIDGETS_CSS`. autumn-web turns on the feature of each family it builds.
-widgets-search = []
+widgets-search = ["maud"]
 widgets-social = []
-widgets-workflow = []
+widgets-workflow = ["maud"]
 widgets-charts = ["maud"]
 
 [dependencies]

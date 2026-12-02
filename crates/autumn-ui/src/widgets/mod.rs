@@ -15,6 +15,8 @@
 //!
 //! | Feature | Widgets |
 //! |---------|---------|
+//! | `widgets-search` | `active_search`, `autocomplete_input` (single or tags mode) |
+//! | `widgets-workflow` | `transition_controls`, `bulk_actions_form` |
 //! | `widgets-charts` | `sparkline`, `bar_chart`, `line_chart` |
 
 #[cfg(feature = "widgets-charts")]
@@ -25,6 +27,12 @@ mod data;
 mod feedback;
 #[cfg(feature = "maud")]
 mod layout;
+// `nav` also holds `localized_path`, which needs no `maud`.
+mod nav;
+#[cfg(feature = "widgets-search")]
+mod search;
+#[cfg(feature = "widgets-workflow")]
+mod workflow;
 
 #[cfg(feature = "widgets-charts")]
 pub use charts::*;
@@ -34,8 +42,13 @@ pub use data::*;
 pub use feedback::*;
 #[cfg(feature = "maud")]
 pub use layout::*;
+pub use nav::*;
+#[cfg(feature = "widgets-search")]
+pub use search::*;
 #[cfg(feature = "maud")]
 use support::{assert_named, merge_class, selector_to_id};
+#[cfg(feature = "widgets-workflow")]
+pub use workflow::*;
 
 // The toast constants need no `maud`: an app without `maud` can still target the
 // region in an OOB swap or an `HX-Trigger`.

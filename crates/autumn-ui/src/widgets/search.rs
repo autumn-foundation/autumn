@@ -22,7 +22,7 @@ pub enum SearchMethod {
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{ActiveSearchConfig, active_search};
+/// use autumn_ui::widgets::{ActiveSearchConfig, active_search};
 ///
 /// let config = ActiveSearchConfig::new("/users/search", "#user-results")
 ///     .debounce(500)
@@ -172,7 +172,7 @@ pub struct AutocompleteConfig<'a> {
     /// The `(value, label)` chips that show first in multiple mode, for
     /// example from the database on an edit form. Default: none.
     ///
-    /// [`autocomplete_input_for`] uses these pairs only to find labels.
+    /// [`autocomplete_input_with_values`] uses these pairs only to find labels.
     pub selected: &'a [(&'a str, &'a str)],
     /// The `aria-label` of each chip's remove button. `{label}` is replaced
     /// by the chip label. Default: `"Remove {label}"`.
@@ -285,10 +285,22 @@ impl<'a> AutocompleteConfig<'a> {
         self
     }
 
+    /// The name of the submitted field.
+    #[must_use]
+    pub const fn value_name(&self) -> &'a str {
+        self.value_name
+    }
+
+    /// Whether the input takes many values ([`multiple`](Self::multiple)).
+    #[must_use]
+    pub const fn is_multiple(&self) -> bool {
+        self.multiple
+    }
+
     /// Show these `(value, label)` chips first (multiple mode).
     ///
-    /// To pre-fill from a [`Changeset`](crate::form::Changeset), use
-    /// [`autocomplete_input_for`]. It uses these pairs to find labels, in
+    /// To pre-fill from submitted values, use
+    /// [`autocomplete_input_with_values`]. It uses these pairs to find labels, in
     /// both modes.
     #[must_use]
     pub const fn selected(mut self, chips: &'a [(&'a str, &'a str)]) -> Self {
@@ -422,7 +434,7 @@ pub fn active_search_results(id: &str) -> maud::Markup {
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{ActiveSearchConfig, active_search};
+/// use autumn_ui::widgets::{ActiveSearchConfig, active_search};
 ///
 /// let config = ActiveSearchConfig::new("/bookmarks/search", "#bookmark-search-results")
 ///     .placeholder("Search bookmarks…");
@@ -535,7 +547,7 @@ pub fn active_search_empty_state(message: &str) -> maud::Markup {
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{AutocompleteConfig, autocomplete_input};
+/// use autumn_ui::widgets::{AutocompleteConfig, autocomplete_input};
 ///
 /// let config = AutocompleteConfig::new("/tags/autocomplete", "tag_id")
 ///     .placeholder("Search tags…");
@@ -560,50 +572,51 @@ pub fn autocomplete_input(id: &str, label: &str, config: &AutocompleteConfig<'_>
     render_autocomplete(id, label, config, &seed)
 }
 
-/// Render an [`autocomplete_input`] that is pre-filled from `changeset`.
+/// Render an [`autocomplete_input`] that is pre-filled from submitted
+/// values, with the field errors below it.
 ///
-/// The field is [`AutocompleteConfig::value_name`]. The changeset is the
-/// source of the values. Thus a user who removes every chip gets no chips
-/// after a 422.
+/// `values` are the values of [`AutocompleteConfig::value_name`] that the
+/// form sent. They are the source of the chips, so a user who removes every
+/// chip gets no chips after a 422.
 ///
-/// - In multiple mode, each
-///   [`Changeset::field_values`](crate::form::Changeset::field_values)
-///   entry is a chip.
-/// - In single mode,
-///   [`Changeset::field_value`](crate::form::Changeset::field_value) fills
-///   the hidden input. The visible input shows its label.
+/// - In multiple mode, each value is a chip.
+/// - In single mode, the first value fills the hidden input. The visible
+///   input shows its label.
 ///
 /// The label of a value comes from [`AutocompleteConfig::selected`], then
 /// from [`AutocompleteConfig::fallback_options`]. If no label is found, the
 /// label is the value. This is correct for tags.
 ///
-/// The field errors show below the input, as in the form helpers. The
-/// input gets `aria-invalid` and `aria-describedby`.
+/// The `errors` show below the input, as in the form helpers. The input
+/// then gets `aria-invalid` and `aria-describedby`. autumn-web's
+/// `autocomplete_input_for` reads both from a `Changeset`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use autumn_web::widgets::{AutocompleteConfig, autocomplete_input_for};
+/// ```rust
+/// use autumn_ui::widgets::{AutocompleteConfig, autocomplete_input_with_values};
 ///
-/// // `PostForm { #[serde(default)] tags: Vec<String>, .. }`
 /// let config = AutocompleteConfig::new("/tags/autocomplete", "tags")
 ///     .multiple()
 ///     .free_text();
-/// html! { (autocomplete_input_for(&changeset, "tags", "Tags", &config)) }
+/// let errors = vec!["Add one more tag.".to_owned()];
+/// let html = autocomplete_input_with_values("tags", "Tags", &config, &["rust"], &errors)
+///     .into_string();
+/// assert!(html.contains(">rust<"));
+/// assert!(html.contains("Add one more tag."));
 /// ```
 #[must_use]
-pub fn autocomplete_input_for<T: serde::Serialize>(
-    changeset: &crate::form::Changeset<T>,
+pub fn autocomplete_input_with_values(
     id: &str,
     label: &str,
     config: &AutocompleteConfig<'_>,
+    values: &[&str],
+    errors: &[String],
 ) -> maud::Markup {
-    let errors = changeset.errors_for(config.value_name);
     if config.multiple {
-        let values = changeset.field_values(config.value_name);
         let chips: Vec<(&str, &str)> = values
             .iter()
-            .map(|value| (value.as_str(), label_of(config, value)))
+            .map(|value| (*value, label_of(config, value)))
             .collect();
         let seed = Seed {
             query: "",
@@ -613,10 +626,10 @@ pub fn autocomplete_input_for<T: serde::Serialize>(
         };
         return render_autocomplete(id, label, config, &seed);
     }
-    let value = changeset.field_value(config.value_name);
+    let value = values.first().copied();
     let seed = Seed {
-        query: value.as_deref().map_or("", |v| label_of(config, v)),
-        value: value.as_deref(),
+        query: value.map_or("", |v| label_of(config, v)),
+        value,
         chips: &[],
         errors,
     };
@@ -835,7 +848,7 @@ fn chip(config: &AutocompleteConfig<'_>, value: &str, label: &str, server: bool)
 /// # Example response fragment
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::autocomplete_option;
+/// use autumn_ui::widgets::autocomplete_option;
 ///
 /// html! {
 ///     @for tag in &tags {
@@ -866,7 +879,7 @@ pub fn autocomplete_option(value: &str, label: &str) -> maud::Markup {
 /// # Example response fragment
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{autocomplete_create_option, autocomplete_option};
+/// use autumn_ui::widgets::{autocomplete_create_option, autocomplete_option};
 ///
 /// html! {
 ///     @for tag in &tags { (autocomplete_option(&tag.name, &tag.name)) }
@@ -1766,139 +1779,6 @@ mod tests {
             "{html}"
         );
         assert!(!html.contains("blank"), "{html}");
-    }
-
-    // ── autocomplete_input_for (#3410) ─────────────────────────────────
-
-    #[derive(serde::Serialize)]
-    struct Post {
-        tags: Vec<String>,
-        tag_ids: Vec<i64>,
-        category_id: Option<i64>,
-    }
-
-    fn post() -> crate::form::Changeset<Post> {
-        crate::form::Changeset::new(Post {
-            tags: vec!["rust".to_owned(), "new-tag".to_owned()],
-            tag_ids: vec![13, 42],
-            category_id: Some(7),
-        })
-    }
-
-    #[test]
-    fn input_for_prefills_chips_from_a_sequence_field() {
-        let config = AutocompleteConfig::new("/ac", "tags").multiple();
-        let html = autocomplete_input_for(&post(), "x", "Tags", &config).into_string();
-        let chips = chips(&html);
-        assert_eq!(chips.len(), 2, "{html}");
-        // No fallback label: the value is the label (tags mode).
-        assert!(chips[0].contains(">rust<"), "{}", chips[0]);
-        assert!(chips[0].contains(r#"value="rust""#), "{}", chips[0]);
-        assert!(chips[1].contains(">new-tag<"), "{}", chips[1]);
-    }
-
-    #[test]
-    fn input_for_finds_chip_labels_in_the_fallback_options() {
-        let opts: &[(&str, &str)] = &[("42", "rust"), ("13", "axum")];
-        let config = AutocompleteConfig::new("/ac", "tag_ids")
-            .multiple()
-            .fallback_options(opts);
-        let html = autocomplete_input_for(&post(), "x", "Tags", &config).into_string();
-        let chips = chips(&html);
-        assert_eq!(chips.len(), 2, "{html}");
-        assert!(chips[0].contains(">axum<"), "{}", chips[0]);
-        assert!(chips[0].contains(r#"value="13""#), "{}", chips[0]);
-        assert!(chips[1].contains(">rust<"), "{}", chips[1]);
-        assert!(html.contains(r#"value="42" selected"#), "{html}");
-    }
-
-    #[test]
-    fn input_for_finds_chip_labels_in_the_selected_pairs() {
-        let config = AutocompleteConfig::new("/ac", "tag_ids")
-            .multiple()
-            .selected(&[("42", "rust")]);
-        let html = autocomplete_input_for(&post(), "x", "Tags", &config).into_string();
-        let chips = chips(&html);
-        // The changeset is the source of truth: 13 and 42, not only 42.
-        assert_eq!(chips.len(), 2, "{html}");
-        assert!(chips[0].contains(">13<"), "{}", chips[0]);
-        assert!(chips[1].contains(">rust<"), "{}", chips[1]);
-    }
-
-    #[test]
-    fn input_for_an_empty_vec_ignores_the_selected_pairs() {
-        // The user removed every chip, then the form came back with a 422.
-        // The old chips must not come back.
-        let empty = crate::form::Changeset::new(Post {
-            tags: Vec::new(),
-            tag_ids: Vec::new(),
-            category_id: None,
-        });
-        let config = AutocompleteConfig::new("/ac", "tags")
-            .multiple()
-            .selected(&[("rust", "rust")]);
-        let html = autocomplete_input_for(&empty, "x", "Tags", &config).into_string();
-        assert!(chips(&html).is_empty(), "{html}");
-    }
-
-    #[test]
-    fn input_for_shows_the_field_errors() {
-        let mut errors = std::collections::HashMap::new();
-        errors.insert("tags".to_owned(), vec!["Add a tag.".to_owned()]);
-        let changeset = crate::form::Changeset::from_errors(
-            Post {
-                tags: Vec::new(),
-                tag_ids: Vec::new(),
-                category_id: None,
-            },
-            errors,
-        );
-        let config = AutocompleteConfig::new("/ac", "tags").multiple();
-        let html = autocomplete_input_for(&changeset, "x", "Tags", &config).into_string();
-        let input = tag_with(&html, r#"id="x-query""#);
-        assert!(input.contains(r#"aria-invalid="true""#), "{input}");
-        assert!(input.contains(r#"aria-describedby="x-error""#), "{input}");
-        let alert = tag_with(&html, r#"id="x-error""#);
-        assert!(alert.contains(r#"role="alert""#), "{alert}");
-        assert!(
-            html.contains(r#"<p class="autumn-field__error">Add a tag.</p>"#),
-            "{html}"
-        );
-    }
-
-    #[test]
-    fn input_for_a_valid_field_has_no_error_markup() {
-        let config = AutocompleteConfig::new("/ac", "tags").multiple();
-        let html = autocomplete_input_for(&post(), "x", "Tags", &config).into_string();
-        assert!(!html.contains("aria-invalid"), "{html}");
-        assert!(!html.contains("x-error"), "{html}");
-    }
-
-    #[test]
-    fn input_for_single_mode_with_no_value_is_blank() {
-        let config = AutocompleteConfig::new("/ac", "missing").initial_value("old");
-        let html = autocomplete_input_for(&post(), "x", "Category", &config).into_string();
-        let hidden = tag_with(&html, r#"type="hidden" id="x-value""#);
-        assert!(hidden.contains(r#"value="""#), "{hidden}");
-    }
-
-    #[test]
-    fn input_for_an_empty_field_renders_no_chips() {
-        let config = AutocompleteConfig::new("/ac", "missing").multiple();
-        let html = autocomplete_input_for(&post(), "x", "Tags", &config).into_string();
-        assert!(chips(&html).is_empty(), "{html}");
-    }
-
-    #[test]
-    fn input_for_single_mode_prefills_the_value_and_its_label() {
-        let opts: &[(&str, &str)] = &[("7", "News"), ("8", "Blog")];
-        let config = AutocompleteConfig::new("/ac", "category_id").fallback_options(opts);
-        let html = autocomplete_input_for(&post(), "x", "Category", &config).into_string();
-        let hidden = tag_with(&html, r#"type="hidden" id="x-value""#);
-        assert!(hidden.contains(r#"value="7""#), "{hidden}");
-        let query = tag_with(&html, r#"id="x-query""#);
-        assert!(query.contains(r#"value="News""#), "{query}");
-        assert!(html.contains(r#"value="7" selected"#), "{html}");
     }
 
     // ── autocomplete_create_option (#3410) ─────────────────────────────

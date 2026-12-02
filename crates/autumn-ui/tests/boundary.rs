@@ -114,8 +114,9 @@ fn source_does_no_io_and_no_async() {
                     found.push(format!("{name}:{}: {word}", n + 1));
                 }
             }
-            // The axum extractor is the one `async fn`: it reads headers only.
-            if line.contains("async fn") && name != "theme.rs" {
+            // The axum extractors are the only `async fn`: they read the
+            // headers and the extensions only.
+            if line.contains("async fn") && name != "theme.rs" && name != "csrf.rs" {
                 found.push(format!("{name}:{}: async fn", n + 1));
             }
         }

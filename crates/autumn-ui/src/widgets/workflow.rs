@@ -55,7 +55,7 @@
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::transition_controls;
+/// use autumn_ui::widgets::transition_controls;
 ///
 /// // `Order::__AUTUMN_SM_STATUS_TRANSITIONS` would supply this at a call site.
 /// let transitions: &[(&str, &str, Option<&str>)] = &[
@@ -85,8 +85,8 @@ pub fn transition_controls(
     current: &str,
     transitions: &[(&str, &str, Option<&str>)],
     can: impl Fn(&str) -> bool,
-    csrf: Option<&crate::security::CsrfToken>,
-    csrf_field: Option<&crate::security::CsrfFormField>,
+    csrf: Option<&crate::csrf::CsrfToken>,
+    csrf_field: Option<&crate::csrf::CsrfFormField>,
 ) -> maud::Markup {
     transition_controls_with_labels(
         action,
@@ -169,8 +169,8 @@ pub fn transition_controls_with_labels(
     current: &str,
     transitions: &[(&str, &str, Option<&str>)],
     can: impl Fn(&str) -> bool,
-    csrf: Option<&crate::security::CsrfToken>,
-    csrf_field: Option<&crate::security::CsrfFormField>,
+    csrf: Option<&crate::csrf::CsrfToken>,
+    csrf_field: Option<&crate::csrf::CsrfFormField>,
     labels: &TransitionLabels<'_>,
 ) -> maud::Markup {
     let csrf_field_name = csrf_field.map_or("_csrf", |f| f.0.as_str());
@@ -250,8 +250,8 @@ impl<'a> BulkActionsConfig<'a> {
 /// ([`BulkActionsConfig::field_name`], default `"ids"`), so a browser submits
 /// the checked rows as repeated `ids=<value>` pairs — no JavaScript, no
 /// per-row form. The server side reads them into a `Vec` field with
-/// [`ChangesetForm`](crate::form::ChangesetForm) or
-/// [`from_urlencoded`](crate::form::from_urlencoded) (the scaffold's
+/// autumn-web's `ChangesetForm` or
+/// `from_urlencoded` (the scaffold's
 /// `BulkSelection { ids: Vec<i64> }` also accepts the `ids[]` spelling).
 ///
 /// `value` is anything [`Display`](std::fmt::Display) — typically the row's
@@ -268,7 +268,7 @@ impl<'a> BulkActionsConfig<'a> {
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{BulkActionsConfig, Column, bulk_select_checkbox};
+/// use autumn_ui::widgets::{BulkActionsConfig, Column, bulk_select_checkbox};
 ///
 /// let action = paths::bulk_delete();
 /// let cfg = BulkActionsConfig::new(&action);
@@ -280,7 +280,7 @@ impl<'a> BulkActionsConfig<'a> {
 /// ```
 ///
 /// ```rust
-/// use autumn_web::widgets::{BulkActionsConfig, bulk_select_checkbox};
+/// use autumn_ui::widgets::{BulkActionsConfig, bulk_select_checkbox};
 ///
 /// let cfg = BulkActionsConfig::new("/posts/bulk_delete");
 /// let html = bulk_select_checkbox(42, &cfg).into_string();
@@ -319,7 +319,7 @@ pub fn bulk_select_checkbox(
 /// This widget deliberately emits **no** confirmation prompt. The framework's
 /// answer to `window.confirm()` is [`confirm_action`](super::confirm_action), whose dialog is
 /// server-rendered and therefore assertable from a
-/// [`TestClient`](crate::test::TestClient) test — but it submits its own
+/// `TestClient` test — but it submits its own
 /// single-action `<form>`, so it cannot carry a bulk form's checkbox
 /// selection (HTML forbids nesting one form in another). An inline
 /// `onclick="return confirm(..)"` is not an option either: Autumn's default
@@ -339,7 +339,7 @@ pub fn bulk_select_checkbox(
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{BulkActionsConfig, bulk_actions_toolbar};
+/// use autumn_ui::widgets::{BulkActionsConfig, bulk_actions_toolbar};
 ///
 /// let cfg = BulkActionsConfig::new("/posts/bulk_delete")
 ///     .submit_label("Delete selected");
@@ -347,7 +347,7 @@ pub fn bulk_select_checkbox(
 /// ```
 ///
 /// ```rust
-/// use autumn_web::widgets::{BulkActionsConfig, bulk_actions_toolbar};
+/// use autumn_ui::widgets::{BulkActionsConfig, bulk_actions_toolbar};
 ///
 /// let cfg = BulkActionsConfig::new("/posts/bulk_delete");
 /// let html = bulk_actions_toolbar(&cfg).into_string();
@@ -390,7 +390,7 @@ pub fn bulk_actions_toolbar(config: &BulkActionsConfig<'_>) -> maud::Markup {
 ///
 /// # Double-submit protection
 ///
-/// Pass the handler's [`SubmitToken`](crate::security::SubmitToken) as
+/// Pass the handler's `SubmitToken` as
 /// `submit_token` and the configured field name as `submit_field` (again both
 /// `Option<&str>`). `SubmitTokenLayer` consumes the token once and replays the
 /// first response for any repeat, so a double-click or a Back→resubmit deletes
@@ -415,7 +415,7 @@ pub fn bulk_actions_toolbar(config: &BulkActionsConfig<'_>) -> maud::Markup {
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{BulkActionsConfig, bulk_actions_form, data_table, DataTableConfig};
+/// use autumn_ui::widgets::{BulkActionsConfig, bulk_actions_form, data_table, DataTableConfig};
 ///
 /// let action = paths::bulk_delete();
 /// let cfg = BulkActionsConfig::new(&action);
@@ -435,7 +435,7 @@ pub fn bulk_actions_toolbar(config: &BulkActionsConfig<'_>) -> maud::Markup {
 /// ```
 ///
 /// ```rust
-/// use autumn_web::widgets::{BulkActionsConfig, bulk_actions_form};
+/// use autumn_ui::widgets::{BulkActionsConfig, bulk_actions_form};
 ///
 /// let cfg = BulkActionsConfig::new("/posts/bulk_delete");
 /// let html = bulk_actions_form(
@@ -623,7 +623,7 @@ mod tests {
 
     #[test]
     fn transition_controls_csrf_hidden_input_present_when_token_supplied() {
-        let token = crate::security::CsrfToken::new("secret-token".to_string());
+        let token = crate::csrf::CsrfToken::new("secret-token".to_string());
         let html = transition_controls(
             "/orders/42/transitions/status",
             "status",
@@ -657,8 +657,8 @@ mod tests {
 
     #[test]
     fn transition_controls_honors_custom_csrf_field_name() {
-        let token = crate::security::CsrfToken::new("secret-token".to_string());
-        let field = crate::security::CsrfFormField("csrf_custom".to_string());
+        let token = crate::csrf::CsrfToken::new("secret-token".to_string());
+        let field = crate::csrf::CsrfFormField("csrf_custom".to_string());
         let html = transition_controls(
             "/orders/42/transitions/status",
             "status",
