@@ -414,31 +414,51 @@ fn render_fn_sources() -> Vec<String> {
     files
 }
 
-/// Every `.rs` file in `src/widgets/` (#3408). The gate lists the directory,
-/// so a new module is scanned without an edit here.
+/// The directories that hold widget modules, from the autumn-web root. The
+/// widgets are moving to autumn-ui, so the gate reads both.
+const WIDGET_DIRS: &[&str] = &["src/widgets", "../autumn-ui/src/widgets"];
+
+/// Every `.rs` file in each of [`WIDGET_DIRS`] (#3408). The gate lists the
+/// directories, so a new module is scanned without an edit here.
 fn widget_module_files() -> Vec<String> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/widgets");
-    let mut files: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|err| panic!("read {}: {err}", dir.display()))
-        .map(|entry| entry.expect("dir entry").path())
-        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
-        .map(|path| {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .expect("file name");
-            format!("src/widgets/{name}")
-        })
-        .collect();
+    let mut files = Vec::new();
+    for dir_name in WIDGET_DIRS {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir_name);
+        files.extend(
+            std::fs::read_dir(&dir)
+                .unwrap_or_else(|err| panic!("read {}: {err}", dir.display()))
+                .map(|entry| entry.expect("dir entry").path())
+                .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
+                .map(|path| {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .expect("file name");
+                    format!("{dir_name}/{name}")
+                }),
+        );
+    }
     files.sort();
     files
 }
 
-/// The family feature (`widgets-*`) that gates `src/widgets/<module>.rs`,
-/// read from the `#[cfg(feature = "...")]` line above `mod <module>;` in
-/// `mod.rs`. A core module has only the `maud` gate, so it has none.
-fn widget_module_feature(module: &str) -> Option<String> {
-    let mod_rs = read_crate_file("src/widgets/mod.rs");
+/// The widget directory and module of `file`, when it is a widget module.
+fn widget_module(file: &str) -> Option<(&'static str, &str)> {
+    WIDGET_DIRS.iter().find_map(|dir| {
+        let module = file
+            .strip_prefix(dir)?
+            .strip_prefix('/')?
+            .strip_suffix(".rs")?;
+        Some((*dir, module))
+    })
+}
+
+/// The family feature (`widgets-*`) that gates `<dir>/<module>.rs`, read
+/// from the `#[cfg(feature = "...")]` line above `mod <module>;` in that
+/// directory's `mod.rs`. A core module has only the `maud` gate, so it has
+/// none.
+fn widget_module_feature((dir, module): (&str, &str)) -> Option<String> {
+    let mod_rs = read_crate_file(&format!("{dir}/mod.rs"));
     let lines: Vec<&str> = mod_rs.lines().collect();
     let decl = format!("mod {module};");
     let at = lines.iter().position(|l| l.trim() == decl)?;
@@ -473,9 +493,7 @@ fn every_public_widget_fn_is_exercised_by_a_story() {
     let mut widget_fns = 0;
     for file in render_fn_sources() {
         let fns = top_level_items(&read_crate_file(&file), "pub fn ");
-        let module = file
-            .strip_prefix("src/widgets/")
-            .and_then(|f| f.strip_suffix(".rs"));
+        let module = widget_module(&file);
         if module.is_some() {
             widget_fns += fns.len();
         }
@@ -503,7 +521,7 @@ fn every_public_widget_fn_is_exercised_by_a_story() {
     // 79 widget fns when the split landed (#3408).
     assert!(
         widget_fns >= 79,
-        "src/widgets/ scan looks broken; found only {widget_fns} pub fns"
+        "the widget module scan looks broken; found only {widget_fns} pub fns"
     );
 }
 

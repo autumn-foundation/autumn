@@ -131,10 +131,6 @@
 
 // The core modules compile with `maud`. `nav` also holds `localized_path`,
 // which needs no `maud`. Each opt-in family has its own feature.
-#[cfg(feature = "widgets-charts")]
-mod charts;
-#[cfg(feature = "maud")]
-mod data;
 #[cfg(feature = "maud")]
 mod feedback;
 #[cfg(feature = "maud")]
@@ -147,10 +143,11 @@ mod social;
 #[cfg(feature = "widgets-workflow")]
 mod workflow;
 
-#[cfg(feature = "widgets-charts")]
-pub use charts::*;
+// The chart and data widgets, `SortDir`, and the shared helpers are in
+// autumn-ui, so a UI crate renders the same markup.
 #[cfg(feature = "maud")]
-pub use data::*;
+use autumn_ui::widgets::support::{assert_named, merge_class, selector_to_id};
+pub use autumn_ui::widgets::*;
 #[cfg(feature = "maud")]
 pub use feedback::*;
 #[cfg(feature = "maud")]
@@ -208,25 +205,6 @@ pub const DEFAULT_TOAST_REGION_ID: &str = "toast-region";
 /// `ToastConfig::duration`. The stylesheet default (`5s`) must match.
 pub const DEFAULT_TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Strip a leading `#` from a CSS ID selector to get a bare element ID.
-///
-/// `aria-controls` takes an ID (no `#`), while `hx-target` takes a CSS selector.
-#[cfg(feature = "maud")]
-fn selector_to_id(selector: &str) -> &str {
-    selector.strip_prefix('#').unwrap_or(selector)
-}
-
-/// Build a root element's `class` string, merging `base` with any
-/// caller-supplied extra class. Shared by every widget with a `.class()`
-/// escape hatch (`card`, `hero`, ...).
-#[cfg(feature = "maud")]
-fn merge_class(base: &str, extra: Option<&str>) -> String {
-    match extra {
-        Some(e) if !e.is_empty() => format!("{base} {e}"),
-        _ => base.to_string(),
-    }
-}
-
 /// Render `content` inside the `<h1>`–`<h6>` element selected by `level`, with
 /// `class` applied and an optional `id` (used by [`modal`] so `aria-labelledby`
 /// has a target). Shared by every widget with a configurable heading level
@@ -249,29 +227,4 @@ fn heading(
             HeadingLevel::H6 => h6 id=[id] class=(class) { (content) },
         }
     }
-}
-
-// ── Deterministic hashing (badge/avatar colors) ────────────────────────────
-
-/// FNV-1a 64-bit hash of `s`. Deterministic across processes and platforms
-/// (unlike `std`'s `DefaultHasher`), so the same input always maps to the same
-/// badge variant / avatar color on every render and every machine.
-#[cfg(feature = "maud")]
-fn fnv1a_hash(s: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in s.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
-
-/// Panic in a debug build when `label` gives no accessible name.
-#[cfg(feature = "maud")]
-#[track_caller]
-fn assert_named(widget: &str, label: &str) {
-    debug_assert!(
-        !crate::a11y::is_blank(label),
-        "{widget}: the label is empty or blank, so the element has no accessible name"
-    );
 }

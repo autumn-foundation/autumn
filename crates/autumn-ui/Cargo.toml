@@ -23,12 +23,12 @@ axum = ["dep:axum-core", "dep:http"]
 # A std-only local server for a fixture catalogue. It is the one part of the
 # crate that reads files, the network and the environment.
 preview = ["maud"]
-# The CSS of each opt-in widget family (#3408) in `WIDGETS_CSS`. autumn-web
-# turns on the feature of each family it builds.
+# Each opt-in widget family (#3408): its widgets and its CSS in
+# `WIDGETS_CSS`. autumn-web turns on the feature of each family it builds.
 widgets-search = []
 widgets-social = []
 widgets-workflow = []
-widgets-charts = []
+widgets-charts = ["maud"]
 
 [dependencies]
 # No `axum` feature on maud: autumn-web turns that on for its own build.

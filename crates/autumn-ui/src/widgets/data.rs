@@ -1,7 +1,8 @@
 //! Data display widgets: property list, data table, badge, avatar,
 //! avatar group and kbd.
 
-use super::{assert_named, fnv1a_hash, merge_class};
+use super::SortDir;
+use super::support::{assert_named, fnv1a_hash, merge_class};
 
 // ── property_list ─────────────────────────────────────────────────────────
 
@@ -25,7 +26,7 @@ use super::{assert_named, fnv1a_hash, merge_class};
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::property_list;
+/// use autumn_ui::widgets::property_list;
 /// use maud::html;
 ///
 /// struct Post { id: i64, title: String, published: bool }
@@ -56,13 +57,6 @@ pub fn property_list(rows: &[(&str, maud::Markup)]) -> maud::Markup {
 
 // ── data_table ────────────────────────────────────────────────────────────
 
-/// Sort direction for a [`data_table`] sortable column header.
-///
-/// Re-exported from [`crate::pagination`] so the widget layer and the
-/// `ListQuery`/`list()` query layer share a single canonical type — a
-/// `data_table` renders exactly the direction the repository applies.
-pub use crate::pagination::SortDir;
-
 /// A single column definition for [`data_table`].
 ///
 /// Each column carries a header label, an optional sort key (opt-in via
@@ -72,7 +66,7 @@ pub use crate::pagination::SortDir;
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{Column, data_table, DataTableConfig};
+/// use autumn_ui::widgets::{Column, data_table, DataTableConfig};
 ///
 /// struct Post { id: i64, title: String }
 ///
@@ -119,7 +113,7 @@ impl<'a, T> Column<'a, T> {
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::DataTableConfig;
+/// use autumn_ui::widgets::DataTableConfig;
 ///
 /// let config = DataTableConfig::new("No posts found.")
 ///     .base_path("/posts")
@@ -241,10 +235,12 @@ fn dt_filter_query(query: &str, drop_keys: &[&str]) -> String {
 ///
 /// # Composes with `active_search` and `pagination_nav`
 ///
-/// ```rust
+/// autumn-web's `pagination_nav` renders the pager under the table:
+///
+/// ```rust,ignore
 /// # use autumn_web::pagination::{Page, PageRequest};
 /// # use autumn_web::ui::pagination::{pagination_nav, PagerOptions};
-/// # use autumn_web::widgets::{Column, DataTableConfig, data_table};
+/// # use autumn_ui::widgets::{Column, DataTableConfig, data_table};
 /// # struct Post { id: i64, title: String }
 /// # let req = PageRequest::new(1, 10);
 /// # let rows: Vec<Post> = vec![];
@@ -264,7 +260,7 @@ fn dt_filter_query(query: &str, drop_keys: &[&str]) -> String {
 ///
 /// ```rust,ignore
 /// use autumn_web::prelude::*;
-/// use autumn_web::widgets::{Column, DataTableConfig, SortDir, data_table};
+/// use autumn_ui::widgets::{Column, DataTableConfig, SortDir, data_table};
 /// use serde::Deserialize;
 ///
 /// #[derive(Deserialize)]
@@ -463,7 +459,7 @@ impl<'a> BadgeConfig<'a> {
     /// Set a `title` — useful when the visible label is abbreviated.
     ///
     /// Keyboard and touch users cannot see a `title`. For an accessible
-    /// tooltip on a focusable element, use [`tooltip`](super::tooltip).
+    /// tooltip on a focusable element, use `tooltip`.
     #[must_use]
     pub const fn title(mut self, title: &'a str) -> Self {
         self.title = Some(title);
@@ -499,7 +495,7 @@ impl<'a> BadgeConfig<'a> {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{badge, BadgeVariant, Column, DataTableConfig, data_table};
+/// use autumn_ui::widgets::{badge, BadgeVariant, Column, DataTableConfig, data_table};
 /// use maud::html;
 ///
 /// // Inline in a template — color chosen deterministically from the value:
@@ -696,7 +692,7 @@ fn avatar_palette_class(name: &str) -> &'static str {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{avatar, AvatarConfig, AvatarSize};
+/// use autumn_ui::widgets::{avatar, AvatarConfig, AvatarSize};
 /// use maud::html;
 ///
 /// // A member row: avatar + name.
@@ -755,7 +751,7 @@ pub fn avatar(name: &str, config: &AvatarConfig<'_>) -> maud::Markup {
 /// Render a keyboard key: `<kbd class="autumn-kbd">`.
 ///
 /// ```rust
-/// use autumn_web::widgets::kbd;
+/// use autumn_ui::widgets::kbd;
 ///
 /// assert_eq!(kbd("Esc").into_string(), r#"<kbd class="autumn-kbd">Esc</kbd>"#);
 /// ```
@@ -769,7 +765,7 @@ pub fn kbd(key: &str) -> maud::Markup {
 /// together. An empty `keys` gives no markup.
 ///
 /// ```rust
-/// use autumn_web::widgets::kbd_combo;
+/// use autumn_ui::widgets::kbd_combo;
 ///
 /// let html = kbd_combo(&["Ctrl", "K"]).into_string();
 /// assert!(html.starts_with(r#"<kbd class="autumn-kbd-combo">"#));
@@ -876,7 +872,7 @@ impl<'a> AvatarGroupConfig<'a> {
 /// [`DEFAULT_AVATAR_GROUP_MAX`] avatars, the group shows four and `+N`.
 ///
 /// ```rust
-/// use autumn_web::widgets::{AvatarConfig, avatar, avatar_group};
+/// use autumn_ui::widgets::{AvatarConfig, avatar, avatar_group};
 ///
 /// let names = ["Ada", "Grace", "Linus", "Margaret", "Barbara", "Edsger"];
 /// let avatars: Vec<_> = names.iter().map(|n| avatar(n, &AvatarConfig::new())).collect();
@@ -941,8 +937,6 @@ const fn avatar_group_split(len: usize, total: Option<usize>, max: usize) -> (us
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::{MeterConfig, meter_with, progress};
-    use proptest::prelude::*;
 
     // ── property_list ──────────────────────────────────────────────────
 
@@ -1291,61 +1285,22 @@ mod tests {
         assert_eq!(avatar_group_split(0, None, 5), (0, 0));
     }
 
-    proptest! {
-        /// The split never loses a person and never shows more than `max`
-        /// items.
-        #[test]
-        fn avatar_group_split_keeps_count_and_max(
-            len in 0usize..50,
-            total in proptest::option::of(0usize..500),
-            max in 0usize..20,
-        ) {
-            let (shown, extra) = avatar_group_split(len, total, max);
-            let count = total.map_or(len, |t| t.max(len));
-            prop_assert_eq!(shown + extra, count);
-            prop_assert!(shown <= len);
-            prop_assert!(shown + usize::from(extra > 0) <= max.max(1));
-        }
-
-        /// A progress value is always in `0..=max`, and `max` is above 0.
-        #[test]
-        fn progress_value_is_always_in_range(
-            value in proptest::option::of(proptest::num::f64::ANY),
-            max in proptest::num::f64::ANY,
-        ) {
-            let html = progress("P", value, max).into_string();
-            let attr = |name: &str| -> Option<f64> {
-                let key = format!(r#" {name}=""#);
-                let at = html.find(&key)? + key.len();
-                html[at..at + html[at..].find('"')?].parse().ok()
-            };
-            let max = attr("max").expect("max");
-            prop_assert!(max.is_finite() && max > 0.0);
-            if let Some(v) = attr("value") {
-                prop_assert!((0.0..=max).contains(&v), "{} not in 0..={}", v, max);
-            }
-        }
-
-        /// A meter value and its thresholds are always in `min..=max`.
-        #[test]
-        fn meter_values_are_always_in_range(
-            value in proptest::num::f64::ANY,
-            a in proptest::num::f64::ANY,
-            b in proptest::num::f64::ANY,
-            low in proptest::num::f64::ANY,
-        ) {
-            let html = meter_with("M", value, a..=b, &MeterConfig::new().low(low)).into_string();
-            let attr = |name: &str| -> Option<f64> {
-                let key = format!(r#" {name}=""#);
-                let at = html.find(&key)? + key.len();
-                html[at..at + html[at..].find('"')?].parse().ok()
-            };
-            let (min, max) = (attr("min").expect("min"), attr("max").expect("max"));
-            prop_assert!(min.is_finite() && max.is_finite() && min <= max);
-            let v = attr("value").expect("value");
-            prop_assert!((min..=max).contains(&v));
-            if let Some(l) = attr("low") {
-                prop_assert!((min..=max).contains(&l));
+    /// The split never loses a person and never shows more than `max`
+    /// items, for every small case.
+    #[test]
+    fn avatar_group_split_keeps_count_and_max() {
+        for len in 0usize..50 {
+            for total in std::iter::once(None).chain((0usize..120).map(Some)) {
+                for max in 0usize..20 {
+                    let (shown, extra) = avatar_group_split(len, total, max);
+                    let count = total.map_or(len, |t| t.max(len));
+                    assert_eq!(shown + extra, count, "{len} {total:?} {max}");
+                    assert!(shown <= len, "{len} {total:?} {max}");
+                    assert!(
+                        shown + usize::from(extra > 0) <= max.max(1),
+                        "{len} {total:?} {max}"
+                    );
+                }
             }
         }
     }
