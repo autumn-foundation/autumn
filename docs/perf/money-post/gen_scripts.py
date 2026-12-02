@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the Postgres SQL that autumn/src/money/ledger.rs `post` issues as
+"""Write the Postgres SQL that crates/autumn-web/src/money/ledger.rs `post` issues as
 pgbench scripts, plus the schema from the shipped migrations.
 
 Usage: [TXN_ID=v4|v7] gen_scripts.py OUT_DIR [REPO_ROOT]
@@ -26,8 +26,8 @@ from pathlib import Path
 
 out = Path(sys.argv[1])
 root = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[3]
-src = (root / "autumn/src/money/ledger.rs").read_text()
-mig = root / "autumn/migrations"
+src = (root / "crates/autumn-web/src/money/ledger.rs").read_text()
+mig = root / "crates/autumn-web/migrations"
 out.mkdir(parents=True, exist_ok=True)
 (out / "schema.sql").write_text(
     (mig / "20260917120000_create_money_ledger/up.sql").read_text()

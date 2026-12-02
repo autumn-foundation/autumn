@@ -46,6 +46,30 @@ quarantine, per the rule above.
 
 ## Open entries
 
+### `Test (Docker deploy)`: fixture `docker build` cannot reach the Ubuntu apt mirror (observed, external, not quarantined)
+
+- **Observed**: 4 times: trunk-dev run 46240500276 (2026-11-29), runs
+  46239853670 and 46422279467 (PR #3842, 2026-11-30), plus one more in the
+  2026-11-16..30 census. All three tests in `deploy_e2e` fail at
+  `build_fixture_image` (`deploy_e2e.rs:80`).
+- **Owner**: Semaphore (CI-health routine).
+- **Diagnose-by**: 2026-12-14.
+- **Rerun-rate baseline**: no same-commit rerun yet. The same job passed on
+  the PR's previous head 30 minutes earlier, so this tracks the mirror, not
+  the code.
+- **Failure signature**: `Could not connect to archive.ubuntu.com:80 (...),
+  connection timed out`, then `E: Package 'openssh-server' has no
+  installation candidate` / `E: Unable to locate package curl` in the
+  fixture Dockerfile's `RUN apt-get update && apt-get install ...`.
+- **Mechanism (if known)**: unpinned external service. Every run builds the
+  systemd-ubuntu fixture image from scratch and needs a live Ubuntu mirror
+  over HTTP. Candidate fix: build the fixture from an image that already has
+  `openssh-server` and `curl`, or cache the built image, so a run does not
+  depend on the mirror. Not applied yet: it changes the deploy fixture, which
+  needs a look at what the tests rely on in it.
+- **Linked issue/PR**: #3842 comment.
+- **Skip mechanism**: none; the test still runs.
+
 ### `Trybuild rest`: runner shutdown signal (observed, infra, not quarantined)
 
 - **Observed**: 2026-10-26, trunk-dev run 40364710727 (head `900dd93c`), job
@@ -61,39 +85,14 @@ quarantine, per the rule above.
   signal` / `Process completed with exit code 143`.
 - **Mechanism (if known)**: runner loss (infra), unpinned external service.
   The `Test suite` gate failed only because this shard did.
-- **Linked issue/PR**: none.
-- **Skip mechanism**: none; the test still runs.
-
-### `postgresql_embedded` build script: `version not found for '*'` (observed, not quarantined)
-
-- **Observed**: 2026-10-22, trunk-dev run 39808879528 (head `84cd1e7f`), job
-  `Test (Docker)`, step "Run Docker-dependent tests", 16:35Z. Nothing was
-  skipped or ignored; this entry exists so the signature is on record before
-  it recurs.
-- **Owner**: Semaphore (CI-health routine) — triage only, no fix yet.
-- **Diagnose-by**: 2026-11-06. If still n=1 by then, close as "transient,
-  unreproduced"; if it recurs, root-cause before touching `ci.yml`.
-- **Rerun-rate baseline**: 1 occurrence in the 40 most recent `ci.yml` runs
-  (2026-10-22 13:10Z to 2026-10-23 04:02Z). Not a same-commit rerun rate:
-  the identical commit was not rerun, and trunk-dev `69ea7fe1` (next
-  non-cancelled run) passed the same job. Other failures in the window
-  (Windows `SQLite fleet`, a Dependabot `getrandom` bump failing
-  clippy/MSRV/sqlite build, a `Test (Docker)` failure on run 39812278823
-  whose signature I could not read from the log tail) are NOT shown to share
-  it.
-- **Failure signature**: `failed to run custom build command for
-  `postgresql_embedded v0.19.0``, stderr `Error: version not found for '*'`
-  (`stage_postgresql_archive`), after the build script printed
-  `PostgreSQL version: *`.
-- **Mechanism (if known)**: undiagnosed. It is NOT the 403 rate limit closed
-  below (#2833): `GITHUB_TOKEN` is already set on this step and the error text
-  differs. Hypotheses to test: the GitHub releases listing for
-  `theseus-rs/postgresql-binaries` returned a page with no release matching
-  `x86_64-unknown-linux-gnu`, or a truncated/empty listing; both are an
-  unpinned external service. Pinning `POSTGRESQL_VERSION` (the build script
-  reads it via `rerun-if-env-changed`) would make the build deterministic but
-  was not applied here, since one occurrence is not enough to justify a CI
-  change.
+- **Review 2026-11-30**: the same signature (`The runner has received a
+  shutdown signal`, exit 143) hit `Build tests (ubuntu-latest)` 6 times in
+  the 2026-11-16 to 2026-11-30 window (281 `ci.yml` runs), for example runs 44829112191 and 44934881940, always mid-compile.
+  One trunk-dev run (46013187013, 2026-11-27) lost its whole test verdict
+  to it. Still runner loss, not a test result. Next step: check whether
+  the kache GC line logged just before (`cache or disk pressure`) means the
+  runner ran out of disk; if so it is a resource limit of this job, not
+  GitHub. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
@@ -155,6 +154,16 @@ quarantine, per the rule above.
   Diagnose-by moves to 2026-11-23 and the Windows timing log is still the
   next step.
 
+- **Review 2026-11-30**: no `block_in_place` panic in the 2026-11-16 to 2026-11-30 window (281 `ci.yml` runs), but
+  `SQLite fleet (windows-latest)` failed 3 times on other fleet tests, each
+  once: `a_closing_database_counts_toward_a_hard_cap` (fleet.rs:4041) with
+  `a_database_used_within_min_residency_is_not_closed_by_lru` (fleet.rs:3807)
+  in run 45243542749, `the_wait_policy_answers_503_when_no_room_comes_in_time`
+  (fleet.rs:3969) in 44773671364, and
+  `fleet_replication::tests::the_loop_ticks_until_stopped`
+  (fleet_replication.rs:3326) in 44829112191. Windows only, timing-shaped
+  assertions. Same next step as above: a Windows timing log around open and
+  close. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
@@ -169,6 +178,15 @@ quarantine, per the rule above.
   the routine. The log tail only shows post-job cleanup, so the error text
   was not read.
 - **Mechanism (if known)**: undiagnosed; failed before any repo code ran.
+- **Review 2026-11-30**: recurred. In the 2026-11-16 to 2026-11-30 window (281 `ci.yml` runs), `Build tests (macos-15-intel)`
+  failed twice with `error: could not download file from
+  'https://static.rust-lang.org/dist/channel-rust-1.99.0.toml.sha256'` and
+  twice with `Failed to CreateArtifact: Unable to make request: ENOTFOUND`
+  (runs 44807680262, 45243542749). trunk-dev run 46309778658 also lost this
+  job: `taiki-e/install-action` failed to download (`nodename nor servname
+  provided`) and the job was then cancelled at 72 minutes with no test
+  verdict. Mechanism narrowed to DNS failures on the macOS runner, an
+  external service. Not a test result. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none.
 
@@ -186,6 +204,8 @@ quarantine, per the rule above.
 - **Mechanism (if known)**: undiagnosed. The step installs from published
   crates, so it may depend on an external registry. Read the step log
   before any change.
+- **Review 2026-11-30**: not checked in this pass; the gate is its own
+  workflow and only `ci.yml` was read. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none.
 
@@ -205,17 +225,171 @@ quarantine, per the rule above.
   needs `--features pdf`; without it the filter matches 0 tests and exits 0.
 - **Failure signature**: `decode_entities took 664.92915ms at 200000 and
   18.396818ms at 25000: 36.1 times for 8 times the input. That looks
-  quadratic again.` (`autumn/src/pdf/linear.rs:56`). The large input ran
+  quadratic again.` (`crates/autumn-web/src/pdf/linear.rs:56`). The large input ran
   about 13x slower than the local 51 ms, the small one about 2.8x slower.
 - **Mechanism (if known)**: hypothesis. Resource contention on the macOS
   runner during the large run: all three best-of runs were slow, so a sustained
   stall, not one blip. The parser is not shown to be quadratic: the local
   ratio stays near 8 even under oversubscription. Verdict: not made tolerant,
   so `MAX_RATIO` and `FAST_ENOUGH` are unchanged.
+- **Review 2026-11-30**: the same kind of test failed twice more on
+  `macos-15-intel`, each a different test: `pdf::layout::tests::glue_lookahead_over_a_deep_chain_is_linear_not_quadratic`
+  (`render_pages took 2.939s at 200000 and 84.58ms at 25000: 34.8 times`,
+  run 44540678627) and `aeo::markdown::tests::unterminated_tags_parse_in_linear_time`
+  (`4x the input took 10.2x as long`, run 44793285139). All three are
+  wall-clock ratio checks and all three failed only on macOS. That makes the
+  wall-clock ratio, not one parser, the defect: a count of work done
+  (bytes scanned, nodes visited) would test linearity without the runner's
+  load in the measurement. Next step: replace the ratio with a count in
+  these three tests, one PR. Diagnose-by 2026-12-14.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
 ## Closed entries
+
+### `shard_local_jobs::shard_local_job_tests::enqueue_in_tx_commits_and_rolls_back_with_the_shard_write`: `connection closed` (closed: product bug in `TestDb`, fixed)
+
+- **Observed**: 3 times in the `ci.yml` runs created 2026-11-16 to
+  2026-11-30, all in `Coverage (db-ignored)`: runs 43933060585,
+  45410964305 and 46350525013, each on a different commit. Run 45410964305
+  is a same-commit flip: attempt 1 failed, attempt 2 passed. Nothing was
+  skipped.
+- **Owner**: Semaphore (CI-health routine).
+- **Failure signature**: `create database: DatabaseError(UnableToSendCommand,
+  "connection closed")` at `shard_local_jobs.rs:65`, the `CREATE DATABASE`
+  right after a `DROP DATABASE IF EXISTS` that succeeded on the same pooled
+  connection of `TestDb::shared()`.
+- **Mechanism (confirmed)**: shared state across test runtimes, in the
+  product. `TestDb` is public test-support API. `diesel-async` 0.10
+  `AsyncPgConnection` spawns the task that drives its socket on the runtime
+  that opens it (`drive_connection`, `tokio::spawn`). Each
+  `#[tokio::test]` has its own runtime, and `TestDb::shared()` gives one
+  pool to all tests in the binary. A connection opened by test A, returned
+  to the pool, and checked out by test B stops working when test A
+  returns, even mid-way through B. The Docker sweep runs a binary's tests
+  in parallel, so whether B hits it depends on when A finishes. Verdict:
+  product bug in `autumn_web::test::TestDb`; the test was right to fail, and
+  an app's own suite on `TestDb::shared()` would flake the same way.
+- **Fix**: `TestDb::new()` builds its pool with a `custom_setup` that opens
+  each connection on one process-lifetime runtime (`pool_runtime`), so the
+  socket task lives as long as the pool holds the connection.
+- **Measurement**: harness `crates/autumn-web/tests/integration/testdb_cross_runtime.rs`
+  (test A on its own thread and current-thread runtime opens and returns a
+  connection, test B checks it out and queries before and after A returns).
+  Run against the pool setup before the fix, standalone against a local
+  Postgres: 0/50 passed. With the fix: 50/50 passed. The regression test
+  itself, through `TestDb::new()` and testcontainers: 50/50 passed with the
+  fix; with `crates/autumn-web/src/test.rs` reverted it fails with
+  `Ok(Err(DatabaseError(UnableToSendCommand, "connection closed")))`, the CI
+  signature.
+- **Second bug the fix exposed**: with pooled connections now alive
+  across tests, `query_count_asserts::server_timing_enabled_still_captures_queries`
+  failed on the PR's `Test (Docker)` with 2 queries instead of 1: the pool's
+  recycle ping `SELECT $1`, run inside `pool.get()` on a connection still
+  carrying a previous request's `RequestQueryTimer`, was counted as an
+  application query (in `Server-Timing` and cost metering too). The dead
+  connections had hidden it: a fresh connection skips recycling. Fix:
+  `Db::checkout` scopes `pool.get()` in the `POOL_CHECKOUT` task-local and
+  the timer records nothing inside it. Run sequentially against
+  testcontainers, `query_count_asserts` failed 2 of 3 tests without this fix;
+  with it, 20/20 sequential and 20/20 parallel runs passed. Unit test
+  `request_query_timer_ignores_the_pool_recycle_ping`.
+- **Third defect the fix exposed**: the PR's `Test (Docker)` then timed
+  out at 90 minutes in the `cms` suite, on
+  `deleting_an_author_takes_the_hierarchy_lock`. Reproduced locally: alone
+  it passes, in the full suite (`--test-threads=1`) it hangs. `pg_locks`
+  during the hang: the test's `worker` connection sat `idle in transaction`
+  holding the page-hierarchy advisory lock, and the final `delete_user`
+  waited on it. The test drops `delete_user` on a 750 ms timeout inside its
+  transaction, with the lock request already sent; once the test releases
+  the lock, that request is granted to the abandoned transaction, and the
+  connection goes back to the pool still holding it. It passed before only
+  because the pool's idle queue was full of dead connections, so the next
+  checkout walked past them and recycled `worker` (closing it). With live
+  connections the pool hands out an older idle one and `worker` keeps the
+  lock. Fix (in `examples/cms` and the synced starter): the test ends the
+  abandoned transaction with `ROLLBACK` before returning `worker`. Full
+  `cms` suite: hung before, 221/221 passed after. The same pool behaviour
+  in an app (a request cancelled inside `Db::tx` returns a connection that
+  holds its locks until it is next checked out) is filed as #3844.
+- **Status**: closed 2026-11-30 by the 🚦 Semaphore PR that adds the
+  `pool_runtime` fix. Watch `Coverage (db-ignored)` for the signature over
+  the next two weeks.
+- **Linked issue/PR**: this ledger's PR.
+- **Skip mechanism**: none; the test still runs.
+
+### `postgresql_embedded` build script: `version not found for '*'` (closed: version pinned)
+
+- **Observed**: 2026-10-22, trunk-dev run 39808879528 (head `84cd1e7f`), job
+  `Test (Docker)`, step "Run Docker-dependent tests", 16:35Z. Nothing was
+  skipped or ignored; this entry exists so the signature is on record before
+  it recurs.
+- **Owner**: Semaphore (CI-health routine) — triage only, no fix yet.
+- **Diagnose-by**: 2026-11-06. If still n=1 by then, close as "transient,
+  unreproduced"; if it recurs, root-cause before touching `ci.yml`.
+- **Rerun-rate baseline**: 1 occurrence in the 40 most recent `ci.yml` runs
+  (2026-10-22 13:10Z to 2026-10-23 04:02Z). Not a same-commit rerun rate:
+  the identical commit was not rerun, and trunk-dev `69ea7fe1` (next
+  non-cancelled run) passed the same job. Other failures in the window
+  (Windows `SQLite fleet`, a Dependabot `getrandom` bump failing
+  clippy/MSRV/sqlite build, a `Test (Docker)` failure on run 39812278823
+  whose signature I could not read from the log tail) are NOT shown to share
+  it.
+- **Failure signature**: `failed to run custom build command for
+  `postgresql_embedded v0.19.0``, stderr `Error: version not found for '*'`
+  (`stage_postgresql_archive`), after the build script printed
+  `PostgreSQL version: *`.
+- **Mechanism (if known)**: undiagnosed. It is NOT the 403 rate limit closed
+  below (#2833): `GITHUB_TOKEN` is already set on this step and the error text
+  differs. Hypotheses to test: the GitHub releases listing for
+  `theseus-rs/postgresql-binaries` returned a page with no release matching
+  `x86_64-unknown-linux-gnu`, or a truncated/empty listing; both are an
+  unpinned external service. Pinning `POSTGRESQL_VERSION` (the build script
+  reads it via `rerun-if-env-changed`) would make the build deterministic but
+  was not applied here, since one occurrence is not enough to justify a CI
+  change.
+- **Linked issue/PR**: none.
+- **Skip mechanism**: none; the test still runs.
+- **Recurrence 2026-11-30 (n=1 to n=7), new signature**: `Error: error
+  decoding response body for url
+  (https://api.github.com/repos/theseus-rs/postgresql-binaries/releases?page=1&per_page=100)`,
+  from the same `stage_postgresql_archive` call. 6 jobs in the `ci.yml`
+  runs created 2026-11-16 to 2026-11-30 (281 runs, read through the Actions
+  API): `Test (Docker)` in runs 43924781742 and 45410964305,
+  `Coverage (db-ignored)` in 45192772613 and 45836066163 (trunk-dev
+  `dd020ffb`), `Coverage (autumn-web)` in 45203976789 and 45813646736.
+  The three job families that build `managed-pg-bundled` ran about 150
+  times in that window, so about 4% of those builds failed here. Run
+  45410964305 is a same-commit flip: attempt 1 failed `Test (Docker)` on
+  this error, attempt 2 of the same commit passed. The rerun button hid it.
+- **Mechanism (confirmed)**: unpinned external service. With
+  `POSTGRESQL_VERSION` unset the build script uses `*`, and
+  `postgresql_archive` 0.22 `GitHub::get_release` then reads every page of
+  the releases list (100 releases with all their assets per page) and keeps
+  the newest match. One truncated page fails the build ("error decoding
+  response body"), an empty first page gives "version not found for '*'",
+  and an unauthenticated call gives the 403 closed below. The Postgres
+  version under test was also whatever theseus-rs published last.
+  Test-vs-product: neither. No Autumn code runs before the failure.
+- **Fix**: `.cargo/config.toml` `[env]` sets `POSTGRESQL_VERSION =
+  "=16.4.0"`. For an exact version the build script asks for one tag
+  (`/releases/tags/16.4.0`) and caches the archive in
+  `~/.theseus/postgresql/`, so a build makes one small request instead of
+  several large ones, and always embeds the same Postgres. 16 is the major
+  the testcontainer suites use. `repo_hygiene`'s
+  `bundled_postgres_version_is_pinned_exactly_for_workspace_builds` fails
+  if the pin is removed or loosened. The Windows Tier 1 journey builds a
+  scaffolded app outside the workspace, so it keeps `*` on purpose: it is
+  the path a user takes.
+- **Verification**: local build of `postgresql_embedded` 0.22.0 with
+  `bundled` inside the workspace prints `PostgreSQL version: =16.4.0` and
+  `Cached file: ".../.theseus/postgresql/postgresql-16.4.0-x86_64-unknown-linux-gnu.tar.gz"`;
+  with `POSTGRESQL_VERSION='*'` exported it prints `PostgreSQL version: *`
+  and goes straight to the paged list. Revert check: setting the pin to
+  `=16` fails the hygiene test with "must be an exact `=MAJOR.MINOR.PATCH`
+  version". The sandbox cannot reach the GitHub API, so the tag download
+  itself is verified by the PR's own `Test (Docker)` and coverage jobs.
+- **Status**: closed 2026-11-30 by the 🚦 Semaphore PR that adds the pin.
 
 ### RUSTSEC-2026-0385 (`ctutils` 0.4.2) fails the advisory gates on every branch
 
@@ -262,7 +436,7 @@ quarantine, per the rule above.
   (`claude/*` and `vesper/bugbash-*`, no shared code change). Every one of
   the `autumn-cli` `cli_tests` occurrences checked (run IDs 34668965068,
   34681578354, 34650506433, 34641243320, 34647320725, and others) panics
-  identically at `autumn-cli/tests/integration/offsite_backup.rs:213:10`:
+  identically at `crates/autumn-cli/tests/integration/offsite_backup.rs:213:10`:
   `"start MinIO — is Docker running?: Client(PullImage { descriptor:
   \"minio/minio:RELEASE.2025-02-28T09-55-16Z\", err:
   DockerResponseServerError { status_code: 404, message: \"pull access
@@ -296,8 +470,8 @@ quarantine, per the rule above.
   keeping the crate's existing default tag unchanged (same verified
   manifest digest, so container behavior is identical — only the registry
   changes). Applied to all three affected call sites:
-  `autumn-cli/tests/integration/offsite_backup.rs` (both tests),
-  `autumn/tests/integration/sqlite_replication_s3.rs`, and
+  `crates/autumn-cli/tests/integration/offsite_backup.rs` (both tests),
+  `crates/autumn-web/tests/integration/sqlite_replication_s3.rs`, and
   `examples/reddit-clone/tests/avatar_s3_integration.rs` (not part of
   either CI Docker sweep, but the same defect, so fixed for consistency
   rather than left to fail identically whenever someone runs it).
@@ -323,8 +497,8 @@ quarantine, per the rule above.
   (Docker)` check run (job 103543584136, part of workflow run
   34688787858) completed `success` at 2026-09-12T11:55:09Z, and that run
   does exercise the real `quay.io/minio/minio` pull for
-  `autumn-cli/tests/integration/offsite_backup.rs` (via the `autumn-cli`
-  Docker sweep) and `autumn/tests/integration/sqlite_replication_s3.rs`
+  `crates/autumn-cli/tests/integration/offsite_backup.rs` (via the `autumn-cli`
+  Docker sweep) and `crates/autumn-web/tests/integration/sqlite_replication_s3.rs`
   (via the `autumn` Docker sweep) — both confirmed CI-natively, not just
   locally clippy-clean. **`examples/reddit-clone/tests/avatar_s3_integration.rs`
   is not part of either sweep** (per this repo's own `AGENTS.md`: only the
@@ -352,7 +526,7 @@ quarantine, per the rule above.
   merges** — no file changes at all, because by the time each squash-merge
   landed, `trunk-dev` already carried equivalent content from a different,
   concurrently-merging branch. #2752 (`1c5312e`) touches
-  `autumn-cli/src/generate/auth.rs`/`schema_edit.rs`/`CHANGELOG.md` only —
+  `crates/autumn-cli/src/generate/auth.rs`/`schema_edit.rs`/`CHANGELOG.md` only —
   nothing MinIO-related. Corrected below from the actual diffs (`git show
   --stat`/`-p` on every commit that touched the three affected test
   files), not from any commit's own self-description — even the commit
@@ -481,7 +655,7 @@ quarantine, per the rule above.
     specifically so a future regression "surfaces as a red job naming a
     registry rather than the file that forgot" (its own doc comment).
 
-  Confirmed directly against `autumn-cli/tests/integration/offsite_backup.rs`
+  Confirmed directly against `crates/autumn-cli/tests/integration/offsite_backup.rs`
   at `trunk-dev`'s current tip (`6e71bfb`, post-#2729's later refactor):
   `start_minio()` calls `minio_image()`, both tests call `start_minio()`,
   and `minio_image_pulls_from_the_public_registry` passes — one source of
@@ -502,7 +676,7 @@ quarantine, per the rule above.
   coordination gap's scale, not additional dead-code victims, so they are
   not counted in this blast-radius figure.) Two distinct signatures, both
   dead-code, both in MinIO-related test files: `` error: function
-  `minio_image` is never used `` (`autumn-cli/tests/integration/offsite_backup.rs:216`,
+  `minio_image` is never used `` (`crates/autumn-cli/tests/integration/offsite_backup.rs:216`,
   from #2720's copy) and `` error: constant `MINIO_IMAGE` is never used ``
   (`examples/reddit-clone/tests/avatar_s3_integration.rs:22`, from #2743's
   unwired constant). Every hit failed only `Lint`/`Clippy` (and the `Test
@@ -703,16 +877,16 @@ quarantine, per the rule above.
   `integration_tests` binary), 2026-09-10T19:24–20:01Z. `test result:
   FAILED. 369 passed; 1 failed` — a single failure among the whole Docker
   sweep. Panic at
-  `autumn/tests/integration/job_tracking_stores_integration.rs:264:5`:
+  `crates/autumn-web/tests/integration/job_tracking_stores_integration.rs:264:5`:
   `"record should be past its configured TTL"`.
 - **Mechanism**: the test (lines 216-264) configures `ttl_secs: 1`, calls
   `job::enqueue_tracked` (which stamps `expires_at = self.clock.now() +
   1s` using the *application's* `SystemClock`,
   `PgJobTrackingStore::expires_at` in
-  `autumn/src/job_tracking.rs:1874-1878`), reads the row back once, then
+  `crates/autumn-web/src/job_tracking.rs:1874-1878`), reads the row back once, then
   `tokio::time::sleep(Duration::from_millis(1_200))` before asserting
   `expires_at <= NOW()`, evaluated by Postgres
-  (`autumn/tests/integration/job_tracking_stores_integration.rs:256-258`).
+  (`crates/autumn-web/tests/integration/job_tracking_stores_integration.rs:256-258`).
   `tokio::time::sleep` is `Instant`-backed and cannot fire early, so at
   least 1200ms of real host time elapses before the check — comfortably
   over the 1000ms TTL if `expires_at` is never rewritten after the initial
@@ -742,12 +916,12 @@ quarantine, per the rule above.
   **Correction (post-review, via a first Codex review comment on PR
   #2711): the "only way" framing was wrong regardless — a second,
   actually well-supported mechanism requires no clock disagreement at
-  all.** `run_job_handler_inner` (`autumn/src/job.rs:2266-2286`) calls
+  all.** `run_job_handler_inner` (`crates/autumn-web/src/job.rs:2266-2286`) calls
   `store.mark_running(key)` immediately once the enqueued no-op job is
   picked up by the running job runtime this test starts, and on
-  completion calls `ctx.settle_success()` (`autumn/src/job.rs:2346`); both
+  completion calls `ctx.settle_success()` (`crates/autumn-web/src/job.rs:2346`); both
   route through `PgJobTrackingStore::update`
-  (`autumn/src/job_tracking.rs:1927-1936`), which unconditionally
+  (`crates/autumn-web/src/job_tracking.rs:1927-1936`), which unconditionally
   rewrites `expires_at` to *that write's own* `now + ttl`, all on the same
   clock. If either write lands roughly 200-1000ms after the test's
   initial read — well within reach of ordinary worker dispatch latency,
@@ -766,12 +940,12 @@ quarantine, per the rule above.
   #2711): "production never compares against Postgres's own `NOW()`" was
   flatly wrong — a separate production code path does exactly that,
   deliberately.** `pg_cleanup_expired_tracking_rows`
-  (`autumn/src/job.rs:9333-9358`), run periodically off a
+  (`crates/autumn-web/src/job.rs:9333-9358`), run periodically off a
   `tracking_cleanup_interval.tick()`, executes `DELETE FROM
   autumn_job_tracking WHERE expires_at <= NOW()` — the same cross-process
   shape (an app-clock-stamped `expires_at` against Postgres's own `NOW()`)
   this test's assertion uses, and the codebase's own test comments
-  (`autumn/src/job.rs:16704-16707`) already document the choice
+  (`crates/autumn-web/src/job.rs:16704-16707`) already document the choice
   explicitly. So this test doesn't invent a comparison production never
   makes; it re-derives one production already makes elsewhere.
   **Correction (post-review, via a seventh Codex review comment on PR
@@ -790,7 +964,7 @@ quarantine, per the rule above.
   does not widen any margin around that point, and a fixed clock
   disagreement (e.g. Postgres leading the stamping host by 50ms) shaves
   the same 50ms off the effective TTL whether it is 1 second or 24 hours.
-  `JobTrackingConfig::ttl_secs` (`autumn/src/config.rs:3943-3966`) also has
+  `JobTrackingConfig::ttl_secs` (`crates/autumn-web/src/config.rs:3943-3966`) also has
   no enforced minimum — it is operator-configurable with a 24-hour
   default and nothing stopping a much smaller value — so "production TTLs
   are presumably chosen with margin" was an assumption, not a bound.
@@ -807,14 +981,14 @@ quarantine, per the rule above.
   backend: a `web` replica's `job::enqueue_tracked` can stamp `expires_at`
   from its own `SystemClock`, while a different `worker` replica's
   `mark_running`/`settle_success` later calls
-  `PgJobTrackingStore::update` (`autumn/src/job_tracking.rs:1896-1902`)
+  `PgJobTrackingStore::update` (`crates/autumn-web/src/job_tracking.rs:1896-1902`)
   using *that host's* `self.clock.now()` — genuinely two independent
   clocks in that supported topology, the same shape as the cleanup sweep,
   not a same-clock comparison at all. Only this test's own `combined`
   (single-process) shape makes it same-clock; a discrete clock step is
   not the only way the read path can disagree with an `expires_at` stamped
   elsewhere — ordinary inter-host skew across `web`/`worker` replicas can
-  too, with no step required. `autumn/src/time.rs:105-108`'s point about
+  too, with no step required. `crates/autumn-web/src/time.rs:105-108`'s point about
   wall-clock comparisons lacking a monotonic guarantee still applies and
   still matters for the single-host clock-step case, but it is no longer
   the only source of read-path risk. A backward host clock step between a
@@ -861,7 +1035,7 @@ quarantine, per the rule above.
   job `Test (Docker)`, completed 2026-09-15T07:08:43Z): `test result:
   FAILED. 378 passed; 1 failed` in the same consolidated `integration_tests`
   binary, panic at the identical site,
-  `autumn/tests/integration/job_tracking_stores_integration.rs:264:5`:
+  `crates/autumn-web/tests/integration/job_tracking_stores_integration.rs:264:5`:
   `"record should be past its configured TTL"` — same message, same line, as
   the 2026-09-11 first occurrence (run 34517281816). ~4 days apart, both
   organic, neither triggering PR touches job-tracking code. This does not by
@@ -932,14 +1106,14 @@ quarantine, per the rule above.
   The one failure, iteration 26 (log fetched via `get_job_logs` on job
   105665441315), is the identical signature already tracked: panic
   `"record should be past its configured TTL"` at
-  `autumn/tests/integration/job_tracking_stores_integration.rs:264:5`, inside
+  `crates/autumn-web/tests/integration/job_tracking_stores_integration.rs:264:5`, inside
   a fresh testcontainers Postgres container built for that iteration alone —
   confirming the flake is reproducible in isolation, not an artifact of
   running inside the full `integration_tests` binary alongside 2000+ other
   tests.
 
   **Mechanism, now confirmed by direct source reading rather than left as a
-  hypothesis**: `PgJobTrackingStore::update` (`autumn/src/job_tracking.rs`,
+  hypothesis**: `PgJobTrackingStore::update` (`crates/autumn-web/src/job_tracking.rs`,
   the `update` method) unconditionally executes
   `UPDATE autumn_job_tracking SET record = ..., updated_at = $3, expires_at =
   $4 WHERE key = $1` with `expires_at = self.expires_at(now) = now +
@@ -970,7 +1144,7 @@ quarantine, per the rule above.
   and waits for `status` to reach a terminal value (`"succeeded"` or
   `"failed"`) before starting the TTL sleep. Once the job reaches a terminal
   status, `mark_running`/`settle_success` have made their last write for that
-  key (confirmed via `run_job_handler_inner` in `autumn/src/job.rs`: exactly
+  key (confirmed via `run_job_handler_inner` in `crates/autumn-web/src/job.rs`: exactly
   one `mark_running` call, one settle call, `max_attempts: 1` on the `noop`
   job used here, no retry path), so nothing further touches `expires_at` and
   the subsequent 1200ms sleep is racing nothing. This awaits the actual
@@ -1132,7 +1306,7 @@ quarantine, per the rule above.
   spawned with an explicit `--manifest-path`, not by reading the env var a
   second time — so this crate's own cache is not the mechanism.
 - **The actual mechanism is in this repo's own test helper, not the
-  dependency.** `with_fixture_manifest` (`autumn-macros-support/src/crate_path.rs`,
+  dependency.** `with_fixture_manifest` (`crates/autumn-macros-support/src/crate_path.rs`,
   then lines 621-627) calls `tempfile_dir()` and `std::fs::write`s the
   fixture `Cargo.toml` to it **before** entering `temp_env::with_var`'s
   serializing lock — so two of this module's four `with_fixture_manifest`
@@ -1186,7 +1360,7 @@ quarantine, per the rule above.
     I/O), deterministic regression test —
     `crate_path::tests::unique_fixture_dir_name_never_collides_under_concurrency`
     (64 threads × 2,000 iterations, asserting no two generated names
-    collide) — added directly to `autumn-macros-support/src/crate_path.rs`
+    collide) — added directly to `crates/autumn-macros-support/src/crate_path.rs`
     alongside the fix, so this failure mode is now guarded by ordinary
     `cargo test`, not left to the Docker/macOS sweep's luck.
   - **Revert check, run for real, not inferred structurally**: temporarily
@@ -1215,7 +1389,7 @@ quarantine, per the rule above.
   enqueue failed: ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE
   constraint"), ... }
   ```
-  at `autumn/tests/sqlite_jobs_scheduler_e2e.rs:1301:6`.
+  at `crates/autumn-web/tests/sqlite_jobs_scheduler_e2e.rs:1301:6`.
   - Run 106158118450 (run 35540844428, branch `claude/friendly-ritchie-d36hku`,
     PR #2842 "Folio: make Autumn's log settings findable" — **docs-only**, "0
     pages added" by its own title, merged as `4a448ab`), 2026-09-20T22:20:48Z.
@@ -1230,7 +1404,7 @@ quarantine, per the rule above.
   `trunk-dev` itself (in the product code, the test, or both) rather than WIP.
 - **Mechanism — confirmed source location, unconfirmed cause.** The panic
   originates in `SqliteJobBackend`'s enqueue path
-  (`autumn/src/job/sqlite.rs:429-432`): the `INSERT ... ON CONFLICT (name,
+  (`crates/autumn-web/src/job/sqlite.rs:429-432`): the `INSERT ... ON CONFLICT (name,
   unique_key) WHERE unique_key IS NOT NULL AND status IN ('enqueued',
   'running') DO NOTHING` targets a **partial unique index** unconditionally,
   for every job — including this test's `sqlite_tracked_job`, which declares
@@ -1246,18 +1420,18 @@ quarantine, per the rule above.
   between the fresh per-test SQLite pool's migrations and
   `start_runtime`/`enqueue_tracked` being able to submit work before that
   migration completed — is wrong, and contradicted by the queue path itself,
-  not merely unconfirmed.** `enqueue_job_at` (`autumn/src/job/sqlite.rs:391`)
+  not merely unconfirmed.** `enqueue_job_at` (`crates/autumn-web/src/job/sqlite.rs:391`)
   calls `let pool = queue_handle.ready().await?;` *before* obtaining a
   connection or executing the insert. `SqliteJobQueue::ready`
-  (`autumn/src/job/sqlite.rs:253-258`) awaits
+  (`crates/autumn-web/src/job/sqlite.rs:253-258`) awaits
   `self.schema.get_or_try_init(|| ensure_schema(&self.pool))` — a
   `tokio::sync::OnceCell` — and `ensure_schema`
-  (`autumn/src/job/sqlite.rs:269-305`) is what creates
+  (`crates/autumn-web/src/job/sqlite.rs:269-305`) is what creates
   `idx_autumn_jobs_unique_inflight`, the exact partial unique index this
   clause's `ON CONFLICT (name, unique_key) WHERE unique_key IS NOT NULL AND
   status IN ('enqueued', 'running')` target names, via a synchronously
   awaited `CREATE UNIQUE INDEX IF NOT EXISTS`. Read and confirmed directly
-  against `autumn/src/job/sqlite.rs` (not taken on the reviewer's word
+  against `crates/autumn-web/src/job/sqlite.rs` (not taken on the reviewer's word
   alone): every enqueue through this queue handle awaits schema creation
   first, so an enqueue cannot structurally overtake it. **This rules out
   migration/readiness ordering as the mechanism, not just leaves it
@@ -1271,7 +1445,7 @@ quarantine, per the rule above.
   **Ruled out**: cross-test interference via the process-global
   `GLOBAL_JOB_CLIENT` this test depends on
   (`autumn_web::job_tracking::enqueue_tracked` routes through
-  `job::global_job_client()`, per `autumn/src/job_tracking.rs:1134`). Checked
+  `job::global_job_client()`, per `crates/autumn-web/src/job_tracking.rs:1134`). Checked
   every test in this same file (`sqlite_jobs_scheduler_e2e.rs`) that calls
   `job::start_runtime`: all of them hold `global_job_runtime_test_lock()`
   first. The tests that do *not* hold that lock
@@ -1373,7 +1547,7 @@ quarantine, per the rule above.
   second, unaudited SQLite `INSERT ... ON CONFLICT` path" as a candidate —
   it does not exist.** `grep -rn "sqlite job enqueue failed"` across the
   whole repo finds exactly one call site
-  (`autumn/src/job/sqlite.rs:461`), immediately after the file's sole
+  (`crates/autumn-web/src/job/sqlite.rs:461`), immediately after the file's sole
   `INSERT INTO autumn_jobs ... ON CONFLICT` (lines 428-458), and that
   function unconditionally awaits `queue_handle.ready()` first
   (`sqlite.rs:392`) — the same readiness-gate call already confirmed above
@@ -1435,7 +1609,7 @@ quarantine, per the rule above.
   (post-review, via a fourth Codex review comment on PR #2904)**, each test
   builds its own `tempfile::TempDir` and `build_sqlite_pool` places
   `jobs_scheduler.db` under that unique directory
-  (`autumn/tests/sqlite_jobs_scheduler_e2e.rs:78-80`), so sibling tests
+  (`crates/autumn-web/tests/sqlite_jobs_scheduler_e2e.rs:78-80`), so sibling tests
   cannot collide on a shared database file even under default parallelism —
   that candidate is excluded by per-test isolation, not by the lock. What
   remains open is a different process-global the lock doesn't cover, or
@@ -1483,7 +1657,7 @@ quarantine, per the rule above.
 
 - **2026-09-23 — root cause: a pooled connection whose cached schema predates
   the queue index.** With a repro in hand, the enqueue error path in
-  `autumn/src/job/sqlite.rs` was instrumented (temporary, not merged) to dump
+  `crates/autumn-web/src/job/sqlite.rs` was instrumented (temporary, not merged) to dump
   state at the moment of the failure. Five instrumented runs, each stopping at
   the first failure, give this chain:
 
@@ -1518,7 +1692,7 @@ quarantine, per the rule above.
   both connections and does not contradict this.)
 
   **Why this test and why under parallelism.** `enqueue_tracked`
-  (`autumn/src/job_tracking.rs:1147`) calls `store.create(...)` **before**
+  (`crates/autumn-web/src/job_tracking.rs:1147`) calls `store.create(...)` **before**
   `client.enqueue_with_outcome(...)`. The tracking store takes a pooled
   connection and runs its own DDL on it first; the queue's `ensure_schema`
   then runs on whichever connection the pool hands **it**. When those are two
@@ -1533,12 +1707,12 @@ quarantine, per the rule above.
   connection**. Any Autumn app on SQLite whose pool holds a connection older
   than the queue's first `ensure_schema` can fail its first enqueue the same
   way; the test only makes it likely by opening a connection for the tracking
-  record first. A fix belongs in `autumn/src/job/sqlite.rs`, not in
+  record first. A fix belongs in `crates/autumn-web/src/job/sqlite.rs`, not in
   `sqlite_jobs_scheduler_e2e.rs`. Not written in this pass — recorded here so
   the fix is a separate, reviewable change.
 
 - **2026-09-23 — fixed and closed.** PR #2925 merged the fix in
-  `autumn/src/job/sqlite.rs`: `ensure_schema` now drops every idle pooled
+  `crates/autumn-web/src/job/sqlite.rs`: `ensure_schema` now drops every idle pooled
   connection once it has created the schema, so the pool serves only
   connections opened after `idx_autumn_jobs_unique_inflight` exists. It runs
   once per process, behind the schema cell.
@@ -1546,7 +1720,7 @@ quarantine, per the rule above.
   **Verified by the reproduction this entry established**, not by a clean rerun
   of a lane the defect never lived in: the loop that failed 4 of 50 before the
   change passed 100 of 100 after it, same machine, same command. A unit test in
-  `autumn/src/job/sqlite.rs` asserts the pool holds no connection opened before
+  `crates/autumn-web/src/job/sqlite.rs` asserts the pool holds no connection opened before
   `ensure_schema`, and fails with the change reverted.
 
   **Known residual, recorded rather than hidden**: a connection checked out by
@@ -1788,7 +1962,7 @@ without also filling in the intake form above.
   the top of this entry)*: whether the line-567 signature is a
   runner-class/contention timing dependence in the test's load-window
   design, a genuine narrow race in the hot-upgrade handoff
-  (`autumn/src/upgrade.rs`) that slow execution merely exposes more
+  (`crates/autumn-web/src/upgrade.rs`) that slow execution merely exposes more
   reliably, or an unrelated failure mode from the 3 macOS connection-error
   hits entirely. All three remain open. **Superseded 2026-09-10**: PR
   #2645's mechanism 2 names this exact signature in its own commit message
@@ -1933,7 +2107,7 @@ without also filling in the intake form above.
   later) had `Test (ubuntu-latest)` and `Test (windows-latest)` both
   complete with conclusion `failure` first, on the identical test on both
   platforms: `starters::tests::embedded_cms_matches_example_cms`
-  (`autumn-cli/src/starters/mod.rs:664:13`), `` assertion `left == right`
+  (`crates/autumn-cli/src/starters/mod.rs:664:13`), `` assertion `left == right`
   failed: drift between embedded cms starter and examples/cms at
   src/routes/front.rs `` — a repo-hygiene drift-check between the embedded
   CMS starter template and `examples/cms`'s actual source, firing
@@ -2301,11 +2475,11 @@ without also filling in the intake form above.
   that PR's own dependency bump, unmerged); `dependabot/cargo/jsonwebtoken-11.1.0`
   failing `Lint`/`MSRV` from its own bump (jsonwebtoken 11.1's
   `AlgorithmParameters` enum gained a non-exhaustive variant, breaking an
-  existing `match` in `autumn/src/auth.rs:1447` — again that PR's own
+  existing `match` in `crates/autumn-web/src/auth.rs:1447` — again that PR's own
   subject matter) plus the same `Supply chain` staleness; two runs on
   `claude/bold-heisenberg-t5yxtw` (branch-owned WIP — a `cargo fmt` failure
   on one run, a genuine `autumn-web` lib compile error near
-  `autumn/src/auth.rs:804` on the other, both this branch's own in-progress
+  `crates/autumn-web/src/auth.rs:804` on the other, both this branch's own in-progress
   diff); and `claude/intelligent-wright-vvhnue`'s `Windows Tier 1 journey`
   job, whose logs 404'd (`get_job_logs` — likely log-retention/eviction,
   not investigated further) — n=1, no matching signature, logged as a gap
@@ -2373,7 +2547,7 @@ without also filling in the intake form above.
   - Run 35909966810 (`vesper/bugbash-2881-busy-timeout-shared-cache`,
     `SQLite runtime (feature=sqlite)`, 2026-09-23T19:32:07Z): `E0061`,
     `reject_sqlite_statement_timeout` called with 1 argument instead of 2 at
-    `autumn/src/app.rs:11164` and `:11248` — that branch's own in-progress
+    `crates/autumn-web/src/app.rs:11164` and `:11248` — that branch's own in-progress
     statement-timeout work, unmerged, not a flake.
   - Run 35894739084 (`vesper/bugbash-2921-create-project-submit-token`,
     `Lint`/`Test suite`, 2026-09-23T17:18:51Z): `E0308`,
@@ -2515,7 +2689,7 @@ without also filling in the intake form above.
 - **Second organic hit, 2026-09-09 — now a repeat signature, not a
   one-off**: run 34297324354 (branch `dependabot/cargo/validator-0.21.0`),
   job `Test (macos-latest)`, same test, same assertion, same line:
-  `autumn/tests/integration/cache_stampede.rs:501:6`, `"background refresh
+  `crates/autumn-web/tests/integration/cache_stampede.rs:501:6`, `"background refresh
   must publish the new value after it finishes computing"`. Six days apart,
   same exact panic site, both on `macos-latest` — this is no longer
   "suggestive," it is a confirmed-repeat failure signature. Still not a
@@ -2638,8 +2812,8 @@ measured fix, and verification; not repeated here.
   Client(PullImage { descriptor: "quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z",
   err: DockerResponseServerError { status_code: 500, message: "unauthorized:
   access to the requested resource is not authorized" } }) `` at
-  `autumn-cli/tests/integration/offsite_backup.rs:82:10` (and the identical
-  shape at `autumn/tests/integration/sqlite_replication_s3.rs`'s own
+  `crates/autumn-cli/tests/integration/offsite_backup.rs:82:10` (and the identical
+  shape at `crates/autumn-web/tests/integration/sqlite_replication_s3.rs`'s own
   `MinIO::default()` call site).
 - **Mechanism**: unpinned/vanished external dependency — the same category as
   the closed MinIO/Docker-Hub entry above, recurring against the fallback
@@ -2745,8 +2919,8 @@ measured fix, and verification; not repeated here.
   or `autumn-cli`'s cargo-metadata helpers — both are unrelated feature
   branches (a `commentable` author-name fix, a multipart type-case fix).
 - **Mechanism: unconfirmed — this is itself the finding.** `autumn setup`
-  (via `autumn-cli/src/build.rs:875`'s `read_cargo_metadata`, and the near-
-  identical helpers at `autumn-cli/src/routes.rs:280`/`autumn-cli/src/dev.rs:1916`)
+  (via `crates/autumn-cli/src/build.rs:875`'s `read_cargo_metadata`, and the near-
+  identical helpers at `crates/autumn-cli/src/routes.rs:280`/`crates/autumn-cli/src/dev.rs:1916`)
   ran `cargo metadata --format-version=1 --no-deps`, got a non-zero exit, and
   the CI log shows only the helper's own generic `"✗ Failed to read cargo
   metadata"` — **`cargo`'s own stderr was never captured or printed**, so
@@ -2807,9 +2981,9 @@ measured fix, and verification; not repeated here.
 
   **Mechanism, confirmed by source, not just the error string.** Every
   scaffolded app's `rust-toolchain.toml` pins `channel = "1.88.0"`
-  literally — `autumn-cli/src/templates/rust-toolchain.toml.tmpl`:
+  literally — `crates/autumn-cli/src/templates/rust-toolchain.toml.tmpl`:
   `channel = "{{rust_version}}"`, substituted from `Cargo.toml`'s
-  `rust-version = "1.88.0"` (`autumn-cli/src/new.rs:227`,
+  `rust-version = "1.88.0"` (`crates/autumn-cli/src/new.rs:227`,
   `option_env!("CARGO_PKG_RUST_VERSION").unwrap_or("1.88.0")`) — a
   *different* rustup toolchain identity than `"stable"`. The
   `windows-tier1` job's own toolchain-install step
@@ -2822,7 +2996,7 @@ measured fix, and verification; not repeated here.
   1.88.0"`), rustup treats them as two distinct named toolchains. The
   first `cargo`/`autumn` invocation inside the freshly-scaffolded
   `tier1_app` directory (`autumn setup`, which shells out to `cargo
-  metadata` per `autumn-cli/src/build.rs:875`'s `read_cargo_metadata`) hits
+  metadata` per `crates/autumn-cli/src/build.rs:875`'s `read_cargo_metadata`) hits
   that directory's `rust-toolchain.toml` override and makes rustup
   auto-install the separate `1.88.0-x86_64-pc-windows-msvc` toolchain on
   the fly — a network operation happening implicitly mid-command, with no
@@ -2842,7 +3016,7 @@ measured fix, and verification; not repeated here.
   generated `rust-toolchain.toml`, or the app it builds is wrong — pinning
   the exact MSRV in every scaffolded project is deliberate, correct
   behavior (the same file the `rust_toolchain_pins_channel_to_msrv` unit
-  test in `autumn-cli/src/new.rs` guards). The defect is entirely in this
+  test in `crates/autumn-cli/src/new.rs` guards). The defect is entirely in this
   one CI job's own toolchain provisioning: it installs `stable` for
   itself and then lets a *different* pinned toolchain get resolved
   implicitly, mid-journey, with no explicit install step.

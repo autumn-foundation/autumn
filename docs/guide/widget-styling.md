@@ -32,12 +32,12 @@ their own feature. All four are in `default`.
 
 | Feature | Widgets | CSS file |
 | --- | --- | --- |
-| `widgets-search` | `active_search`, `autocomplete_input` | `ui/widgets/search.css` |
-| `widgets-social` | `reaction_controls`, `comment_thread`, `infinite_feed` | `ui/widgets/social.css` |
-| `widgets-workflow` | `transition_controls`, `bulk_actions_form` | `ui/widgets/workflow.css` |
-| `widgets-charts` | `sparkline`, `bar_chart`, `line_chart` | `ui/widgets/charts.css` |
+| `widgets-search` | `active_search`, `autocomplete_input` | `autumn-ui/src/widgets/search.css` |
+| `widgets-social` | `reaction_controls`, `comment_thread`, `infinite_feed` | `autumn-ui/src/widgets/social.css` |
+| `widgets-workflow` | `transition_controls`, `bulk_actions_form` | `autumn-ui/src/widgets/workflow.css` |
+| `widgets-charts` | `sparkline`, `bar_chart`, `line_chart` | `autumn-ui/src/widgets/charts.css` |
 
-The server joins the core rules (`ui/widgets.css`) and the CSS of each enabled
+The server joins the core rules (`autumn-ui/src/widgets.css`) and the CSS of each enabled
 family into the one stylesheet. The URL does not change. The script bundle
 (`/static/js/autumn-widgets.js`) works the same way: the search runtime is in
 it only with `widgets-search`.
@@ -231,7 +231,7 @@ See the [migration guide](../migrations/0.10.0.md) for the full map.
 
 ## Coverage
 
-A build-time test (`autumn/tests/integration/widget_css_coverage.rs`) scans
+A build-time test (`crates/autumn-web/tests/integration/widget_css_coverage.rs`) scans
 each widget source file for `autumn-*` classes. Each class must have a rule in
 the stylesheet. A new class without a rule fails the build. A second test
 fails when a widget emits, or the stylesheet styles, an old unprefixed class.

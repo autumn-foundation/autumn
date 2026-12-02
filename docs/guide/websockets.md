@@ -52,6 +52,17 @@ Returning an error (or short-circuiting with `?`) from the outer function
 rejects the upgrade with a standard HTTP status before the socket is ever
 opened.
 
+## Cross-origin handshakes
+
+A browser sends the session cookie with a WebSocket handshake, and a page can
+add no CSRF token to it. So with `security.csrf.enabled = true`, the CSRF layer
+checks the handshake's `Origin` instead. A handshake from this app's own
+origin, or from an origin in `[cors] allowed_origins`, opens. A handshake from
+any other origin gets `403`, so a page on another site cannot open a socket
+as the signed-in user. A client that is not a browser sends no `Origin` and is
+not checked. A `*` in `allowed_origins` trusts no origin here: to accept any
+origin on one socket path, list the path in `security.csrf.exempt_paths`.
+
 ## Using extractors
 
 Any Axum extractor that works on a `GET` handler also works on `#[ws]`:
@@ -204,7 +215,7 @@ async fn upload(ws: WebSocketUpgrade) -> axum::response::Response {
 ## Testing
 
 See `examples/reddit-clone/src/routes/live.rs` for a runnable WebSocket live-feed
-implementation and `autumn/tests/ws_integration.rs` for end-to-end tests that
+implementation and `crates/autumn-web/tests/ws_integration.rs` for end-to-end tests that
 drive real WebSocket traffic against an Autumn app using `tokio-tungstenite`.
 
 ## Out of scope

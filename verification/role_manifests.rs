@@ -4,9 +4,9 @@ verus! {
 
 // Release manifests and fleet groups per role (ADR 0043).
 //
-// The runtime is `manifest_roles` in `autumn-cli/src/release_roles.rs`,
-// `DeployConfig::group_hosts` in `autumn/src/config.rs` and
-// `grade_group_roles` in `autumn-cli/src/deploy.rs`. A role name is an
+// The runtime is `manifest_roles` in `crates/autumn-cli/src/release_roles.rs`,
+// `DeployConfig::group_hosts` in `crates/autumn-web/src/config.rs` and
+// `grade_group_roles` in `crates/autumn-cli/src/deploy.rs`. A role name is an
 // integer here. The built-in names are 0 (`combined`), 1 (`web`) and
 // 2 (`worker`). A preset name is greater than 2, because a preset cannot use
 // a built-in name. The proofs show:

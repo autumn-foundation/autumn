@@ -1,4 +1,4 @@
-=== fixture: hist=100000, T=2000, migrations: autumn/migrations, skipped: none
+=== fixture: hist=100000, T=2000, migrations: crates/autumn-web/migrations, skipped: none
         status        | count 
 ----------------------+-------
  after_hook_failed    |  2882

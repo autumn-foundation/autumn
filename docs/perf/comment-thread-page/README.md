@@ -25,7 +25,7 @@ them, then the author names.
 `run.sh` runs pages 1 to 3 (where they exist) of seven threads, five times
 each: 90 requests, 260 statements.
 
-The SQL is what `autumn/src/commentable.rs` formats for a spec with table
+The SQL is what `crates/autumn-web/src/commentable.rs` formats for a spec with table
 `comments`, parent `posts` (no tenant, no soft delete), a soft-deleting
 comments table, and `by = User, author_name = username`, with Postgres
 `$n` binds. `pg_stat_statements` normalizes it the same way the framework's
@@ -107,7 +107,7 @@ Two other ideas were ruled out by the profile:
 
 ## Change
 
-`page_statement` (`autumn/src/commentable.rs`): both CTEs carry `id`,
+`page_statement` (`crates/autumn-web/src/commentable.rs`): both CTEs carry `id`,
 `parent_id`, `author_id`, `body` and `created_at`. The outer query reads
 them from the CTE and joins only the author table. Bind order, row order
 (`created_at, id`), the parent-visibility `EXISTS`, and the recursion guard

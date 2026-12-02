@@ -903,19 +903,23 @@ The framework then:
 1. Stores the current `lock_version` as a counter column in the database.
 2. Requires the client to send the expected version alongside its update
    payload (the generated `UpdateArticle` struct carries this automatically).
-3. On write, issues an atomic `UPDATE … WHERE id = $1 AND lock_version = $2`
-   and increments the counter only if the row matched.
+3. On write, reads the row inside the update's transaction (locked with
+   `SELECT … FOR UPDATE` on Postgres; SQLite's write transaction already
+   holds out other writers), compares its stored version with the expected
+   one, and writes the change with `lock_version = lock_version + 1` only if
+   they match.
 
 If the row was updated between the client's read and its write — i.e. the
-stored version is no longer what the client expected — the UPDATE matches zero
-rows and the repository returns `RepositoryError::Conflict`, which the
-framework maps to HTTP 409 with an RFC 7807 problem body:
+stored version is no longer what the client expected — nothing is written and
+`update` returns an `AutumnError` with status 409 that wraps
+`RepositoryError::Conflict`. Returned from a handler, it becomes an RFC 7807
+problem body:
 
 ```json
-{"type": "about:blank", "status": 409, "title": "Conflict", "detail": "..."}
+{"type": "https://autumn.dev/problems/conflict", "status": 409, "title": "Conflict", "detail": "..."}
 ```
 
-For htmx clients, the framework also emits the response header:
+Every 409 response also carries this header, for htmx clients:
 
 ```
 HX-Trigger: {"autumn:conflict":true}
@@ -924,21 +928,30 @@ HX-Trigger: {"autumn:conflict":true}
 Your client-side script can listen for that event and re-fetch the current
 version before letting the user resubmit.
 
-A handler that catches the conflict and signals a retry:
+A handler that catches the conflict and signals a retry. `update` returns an
+`AutumnError`, so the handler tells a conflict apart with `downcast_ref`.
+`edit_form` stands for your own edit view:
 
 ```rust
+use autumn_web::prelude::*;
+use autumn_web::RepositoryError;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+
 async fn update_article(
-    State(repo): State<ArticleRepository>,
+    repo: PgArticleRepository,
     Path(id): Path<i64>,
     Form(input): Form<UpdateArticle>,
 ) -> Response {
-    match repo.update(id, input).await {
+    match repo.update(id, &input).await {
         Ok(article) => Redirect::to(&format!("/articles/{}", article.id)).into_response(),
-        Err(RepositoryError::Conflict { .. }) => {
-            // Re-fetch the current version and tell the user to retry
-            let current = repo.find(id).await.unwrap();
-            (StatusCode::CONFLICT, EditTemplate { article: current, conflict: true })
-                .into_response()
+        Err(e) if e.downcast_ref::<RepositoryError>().is_some() => {
+            // Someone saved first. Re-read the row and show the form again.
+            match repo.find_by_id(id).await {
+                Ok(Some(current)) => (StatusCode::CONFLICT, edit_form(&current, true)).into_response(),
+                Ok(None) => StatusCode::NOT_FOUND.into_response(),
+                Err(e) => e.into_response(),
+            }
         }
         Err(e) => e.into_response(),
     }

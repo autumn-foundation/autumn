@@ -520,12 +520,49 @@ Notes for the plugins. These are not part of this decision:
 4. Add `LakeSink` and port the SQLite lake to it. Then the DuckDB plugin adds
    the Parquet sink.
 
+### Notes from issue #3826: more than one fleet
+
+An app could run only one fleet. Every place a fleet shares with another
+was keyed by the tenant or the slot alone: the replica keys, the tombstone
+rows, the ownership rows and the health names. So the second
+`install_replication` refused with `RootInUse`, and the rest would have
+collided. Issue #3826 changed this:
+
+- **A fleet has a name.** `FleetName` (`fleet_layout`), set with
+  `DatabaseFleet::named`. The fleet with no name is the default fleet. It
+  keeps every key it had, so an app with one fleet sees no change.
+- **Replica keys.** A named fleet ships under `<root>/fleets/<name>/fleet/`.
+  The source refuses a second fleet of one name (`RootInUse`) and two
+  fleets on one fleet root (`FleetRootShared`).
+  `verification/fleet_names.rs` proves that the prefixes of two fleets never
+  meet, and `fleet_replication_install.rs` the install rule.
+- **Tombstones.** The rows get a `fleet` column, and the key of a named
+  fleet is `<name>/<key name>`. A store reads and lists only its own rows.
+  An old table gets the column at first use. `fleet_names.rs` proves that
+  two fleets never write one key.
+- **Ownership.** All fleets of an app share one `FleetOwnership`
+  (`fleet::join_ownership`). A slot has one owner and one epoch for every
+  engine, so a tenant's databases move together and the fence matches. At
+  shutdown each fleet votes once in `release_ownership`. The last vote
+  releases, and only when every vote was ready; a ready vote holds its
+  exclusive volume lock until the release ends. Concurrent refreshes from
+  the loops of the fleets run one at a time.
+  `verification/fleet_shared_ownership.rs` proves the vote. Ownership
+  rows with a fleet column, for fleets that move apart, are not in scope.
+- **Lookup.** `insert_fleet`, `fleet_named`, `resolve_named` and
+  `resolve_key_named` tell two fleets of one engine apart.
+- **Health.** `replication:fleet:<name>` for a named fleet.
+  `fleet:ownership` stays one indicator: there is one ownership.
+
 ## Open questions
 
 - Should `SqliteEngine` leave core later, as a plugin like the others? The
   control database needs some SQLite code in core either way. WAL shipping
   and the SQLite lake sink are the main candidates to move.
 - Can one fleet hold two engines for one key, or is that always a sidecar?
-  This ADR allows only the sidecar.
-- Does the memory budget belong to each fleet or to the process? Two fleets
-  on one host share its memory.
+  This ADR allows only the sidecar. Issue #3826 lets two fleets of two
+  engines run side by side instead: each has its own keys, budget and
+  replica, and they share the owner of each slot.
+- Does the memory budget belong to each fleet or to the process? It is
+  still per fleet. Two fleets on one host share its memory: size their
+  budgets together. A process-wide budget is not built yet.

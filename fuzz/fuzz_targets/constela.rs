@@ -14,7 +14,7 @@ use libfuzzer_sys::fuzz_target;
 use serde_json::{Map, Value};
 
 /// Fixed headroom for one render: its allocation budget, its output, buffer
-/// growth slack, and escape copies. Same as `autumn/tests/constela_memory.rs`.
+/// growth slack, and escape copies. Same as `crates/autumn-web/tests/constela_memory.rs`.
 const FIXED: u64 = 40 * 1024 * 1024;
 
 /// Bytes the pipeline may use for each byte of input.

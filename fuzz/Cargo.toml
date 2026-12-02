@@ -16,7 +16,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 # The `constela` target measures peak live bytes. Safe API over a counting
-# global allocator, as in `autumn/tests/constela_memory.rs`.
+# global allocator, as in `crates/autumn-web/tests/constela_memory.rs`.
 allocation-counter = "0.8.1"
 serde_json = "1"
 
@@ -24,7 +24,7 @@ serde_json = "1"
 # name via a path dependency so the fuzz targets `use autumn::__fuzz`. Only the
 # features needed to reach the fuzzed request-path surfaces are enabled.
 [dependencies.autumn]
-path = "../autumn"
+path = "../crates/autumn-web"
 package = "autumn-web"
 # Keep the crate's default features (maud/htmx/db/… — the normal build posture
 # the parsing seams live in) and add the extra surfaces the fuzz targets reach:

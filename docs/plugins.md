@@ -122,7 +122,7 @@ autumn_web::app()
 ## The plugin index
 
 The plugin index is a curated list of plugins in this repository:
-[`autumn-cli/plugin-index/index.toml`](../autumn-cli/plugin-index/index.toml).
+[`crates/autumn-cli/plugin-index/index.toml`](../crates/autumn-cli/plugin-index/index.toml).
 Maintainers review each listing in a pull request. The CLI embeds the file.
 The index holds no plugin code. A listing points at crates.io, or at the
 repository of a sandboxed plugin.
@@ -610,7 +610,7 @@ framework (see [The framework-side gate](#the-framework-side-gate)).
 | `background` | stable | `BackgroundTask`, `PluginCapability`, `BackgroundCapability` and `Role::runs_plugin`: role-aware background work. |
 | `db::Pool` | stable | The pool type `DatabasePoolProvider::create_pool` returns, re-exported so a plugin need not depend on `diesel-async` itself (requires the `db` feature). |
 | `db::fleet_engine` | experimental | `FleetEngine`, `ShipMode` and `DatabaseFleet::with_engine`: one database engine of a fleet, and how core ships it (`ship_now`, `restore_latest`, `replication::FencedDestination`). Requires the `db` feature. `DatabaseFleet::install_replication` and `ShipMode::Generations` need the `sqlite` feature. Experimental: the trait may change in any release while the fleet seams land (ADR 0040). |
-| `fleet` | experimental | `resolve`, `resolve_key`, `FleetLease`, `fleet_of` and `ownership_store`: the request path an engine plugin's fleet extractor calls. `install_replication` (with the `sqlite` feature): connects the fleet to `[replication]` at boot. Also `FleetDatabase::sidecar_replica` and `replication::ScopedDestination` for a sidecar engine (requires the `db` feature). Experimental while the fleet seams land (ADR 0040). |
+| `fleet` | experimental | `resolve`, `resolve_key`, `FleetLease`, `fleet_of` and `ownership_store`: the request path an engine plugin's fleet extractor calls. `insert_fleet`, `fleet_named`, `fleet_names`, `resolve_named` and `resolve_key_named` for an app with several fleets, and `join_ownership`, `JoinedOwnership` and `shared_ownership` for the one slot ownership they share (issue #3826). `install_replication` (with the `sqlite` feature): connects the fleet to `[replication]` at boot. Also `FleetDatabase::sidecar_replica` and `replication::ScopedDestination` for a sidecar engine (requires the `db` feature). Experimental while the fleet seams land (ADR 0040). |
 | `form::FieldRenderer` | stable | Bind a plugin form control to `Changeset<T>` (`custom_input_with`) and `form_for` (`FieldControl::custom`), with `FieldContext` and `CustomControl` (requires the `maud` feature). |
 | `plugin_conformance` | stable | The library-level conformance harness plugin authors run in their own test suite. `plugin_conformance::widgets` checks a widget pack (requires the `plugin-conformance` feature, on by default). |
 | `plugin_conformance::fleet` | experimental | `run_fleet_conformance` and `FleetFixture`: the conformance kit of a fleet engine (requires the `db` feature). Experimental: checks may change in any release with the engine trait. |
@@ -916,7 +916,7 @@ Work through this list, then publish and submit for listing:
 A published crate is not yet listed. Users see it only as an unlisted,
 unverified crates.io result. To list it, open a pull request that adds it to
 the [plugin index](#the-plugin-index). Follow
-[`autumn-cli/plugin-index/README.md`](../autumn-cli/plugin-index/README.md).
+[`crates/autumn-cli/plugin-index/README.md`](../crates/autumn-cli/plugin-index/README.md).
 
 The index grants a listing only when:
 
@@ -929,7 +929,7 @@ The index grants a listing only when:
 ### Reference example: `autumn-admin-plugin`
 
 `autumn-admin-plugin` is the first-party reference for the conformance
-workflow.  See `autumn-admin-plugin/src/lib.rs` for the library-level
+workflow.  See `crates/autumn-admin-plugin/src/lib.rs` for the library-level
 conformance test that runs as part of `cargo test`.
 
 To run the CLI conformance check against the admin plugin's example app:

@@ -164,7 +164,7 @@ jobs:
     runs-on: ubuntu-latest
     # This is the OTHER install path README.md and
     # docs/guide/getting-started.md document alongside the published-CLI
-    # quickstart above: `cargo install --path autumn-cli` from a source
+    # quickstart above: `cargo install --path crates/autumn-cli` from a source
     # checkout ("Local development"), then `autumn new`.
     #
     # The `quickstart` job above always pairs the published CLI with the
@@ -176,7 +176,7 @@ jobs:
     # real pairing a local-development user actually gets: a source-built
     # CLI (today's trunk-dev) scaffolding a project that stays pinned to
     # whatever autumn-web is *published* (`autumn new` writes the CLI's own
-    # `CARGO_PKG_VERSION` as the pin — see `autumn-cli/src/new.rs`) — and
+    # `CARGO_PKG_VERSION` as the pin — see `crates/autumn-cli/src/new.rs`) — and
     # that version string is frozen at the last release tag until a
     # maintainer explicitly cuts the next one (CLAUDE.md, "Never bump the
     # workspace version"). Any commit that changes a public autumn-web API
@@ -211,7 +211,7 @@ jobs:
     # one `autumn doctor`'s own docs already describe: point the generated
     # `Cargo.toml` at the checkout with a `[patch.crates-io]` override (see
     # `generated_project_compiles_against_published_autumn_web`'s doc comment
-    # in autumn-cli/tests/e2e.rs for the mechanism). A maintainer only needs
+    # in crates/autumn-cli/tests/e2e.rs for the mechanism). A maintainer only needs
     # to act on the build step at release-cut time (docs/release-checklist.md),
     # not on every red run in between.
     #
@@ -226,11 +226,18 @@ jobs:
     # from turning an otherwise-green candidate gate into a false release
     # blocker.
     if: github.event_name != 'workflow_dispatch'
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@1.99.0
+      - name: "Documented from-source install, verbatim (cargo install --path)"
+        # Runs each `cargo install --path ...` line in README.md and
+        # getting-started.md as written, then `autumn new my-app` with the
+        # binary it installed. The steps below build the CLI through
+        # `cargo test`, which never ran the documented command: it broke when
+        # the crates moved into crates/ (#3828) and this job stayed green.
+        run: ./scripts/check-local-dev-install.sh
       - name: "autumn new my-app against published autumn-web"
         # Hard-gated, deliberately no continue-on-error: `autumn new` has no
         # version pin to drift against, so a failure here is always a real

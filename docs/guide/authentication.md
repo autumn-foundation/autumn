@@ -574,10 +574,10 @@ flow. Manage them with `autumn token` — run any of these with `--help` for the
 full argument list.
 
 **This lifecycle is PostgreSQL-only.** Every `autumn token` subcommand shells
-out to `psql`, and [`DbApiTokenStore`](../../autumn/src/auth.rs) is backed by a
+out to `psql`, and [`DbApiTokenStore`](../../crates/autumn-web/src/auth.rs) is backed by a
 Postgres pool. On a [SQLite](./sqlite-in-production.md) app neither is
 available: use `InMemoryApiTokenStore` for local work, or implement the
-[`ApiTokenStore`](../../autumn/src/auth.rs) trait against your own table and
+[`ApiTokenStore`](../../crates/autumn-web/src/auth.rs) trait against your own table and
 manage tokens through it.
 
 ```bash
@@ -630,9 +630,9 @@ either the id or the name as a stable handle across rotations.
 
 In Rust, the same four operations are
 [`issue_scoped_api_token`, `list_api_tokens`, `rotate_api_token` and
-`revoke_api_token`](../../autumn/src/auth.rs) — one per CLI subcommand.
+`revoke_api_token`](../../crates/autumn-web/src/auth.rs) — one per CLI subcommand.
 `issue_scoped_api_token` takes its name, scopes and expiry as an
-[`IssueTokenSpec`](../../autumn/src/auth.rs).
+[`IssueTokenSpec`](../../crates/autumn-web/src/auth.rs).
 
 ### `RequireAuth` and `Auth<T>`
 
@@ -1148,10 +1148,10 @@ indistinguishable, and that logout makes the old cookie unusable. See the
 - [Coming from other frameworks](./coming-from-other-frameworks.md) — Devise,
   `authenticate_user!`, Spring Security, and `@login_required` mapped onto
   Autumn.
-- Rustdoc: [`autumn_web::session`](../../autumn/src/session.rs),
-  [`autumn_web::auth`](../../autumn/src/auth.rs),
-  [`autumn_web::auth::password`](../../autumn/src/auth/password.rs),
-  [`autumn_web::auth::remember`](../../autumn/src/auth/remember.rs).
+- Rustdoc: [`autumn_web::session`](../../crates/autumn-web/src/session.rs),
+  [`autumn_web::auth`](../../crates/autumn-web/src/auth.rs),
+  [`autumn_web::auth::password`](../../crates/autumn-web/src/auth/password.rs),
+  [`autumn_web::auth::remember`](../../crates/autumn-web/src/auth/remember.rs).
 
 ## Sessions as authoritative edge identity
 

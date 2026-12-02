@@ -1,7 +1,7 @@
 # Money ledger `post`: a time-ordered transaction id
 
 Harness: `gen_scripts.py` writes the Postgres SQL that
-`autumn/src/money/ledger.rs` `post` issues as pgbench scripts (it fails if a
+`crates/autumn-web/src/money/ledger.rs` `post` issues as pgbench scripts (it fails if a
 format string it copies is no longer in the source), and the schema from the
 two shipped money migrations. `fixture.sql`, `uuid_v7.sql`, `report.sql`,
 `run.sh [T] [txns]`, `explain.sh v4|v7`, `equivalence.sh [T] [txns]`.

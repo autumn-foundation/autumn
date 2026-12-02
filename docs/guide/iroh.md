@@ -4,9 +4,10 @@ iroh gives each process a QUIC endpoint whose address is an ed25519 public
 key: the **endpoint id**. A peer dials the id. The TLS handshake proves that
 the remote end holds the key. With a relay, iroh also goes through NAT.
 
-Autumn uses one iroh endpoint per process. In this release, the cluster
-(`[cluster] transport = "iroh"`) runs on it. Serving the app and calling
-services over iroh come later (#3818).
+Autumn uses one iroh endpoint per process. The cluster
+(`[cluster] transport = "iroh"`) can run on it, and the app can serve iroh
+peers over it. Calling services over iroh (`iroh://` base URLs) comes later
+(#3818).
 
 Build with the `iroh` feature:
 
@@ -43,6 +44,8 @@ The endpoint id is public. Give it to the peers that dial this node.
 | `allowed_peers` | `[]` | Endpoint ids that may connect. Empty means no list. |
 | `allow_readable_secret_key` | `false` | Boot with a key file that group or others can access, and warn. |
 | `allow_http_relay` | `false` | Accept `http://` relay URLs, for a local or test relay. |
+| `serve_app` | `false` | Serve the app to iroh peers, as HTTP/3 on ALPN `h3`. |
+| `serve_app_to_any_peer` | `false` | With `serve_app`, serve any peer, with no `allowed_peers` list. |
 
 Each key has an `AUTUMN_IROH__<KEY>` env override. `relay_urls` and
 `allowed_peers` take comma-separated values.
@@ -103,6 +106,101 @@ handshakes are in progress. A flood from spoofed addresses then holds no
 handshake slot.
 
 An unknown protocol (ALPN) fails the handshake.
+
+## Serve the app over iroh
+
+Browsers cannot dial iroh, so this does not replace the TCP or UDP
+listeners. It is a second entry to the same app, for iroh peers: other
+Autumn services, the `autumn` CLI, agents.
+
+```toml
+[iroh]
+enabled = true
+serve_app = true
+allowed_peers = ["af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d"]
+```
+
+- The endpoint serves HTTP/3 on ALPN `h3`. The requests go through the same
+  service as TCP requests, with the same middleware.
+- `serve_app` needs `allowed_peers`. To serve any peer that can dial the
+  endpoint, set `serve_app_to_any_peer = true`.
+- Each request carries the peer's endpoint id. Take it with the `IrohPeer`
+  extractor, which refuses a request that did not come over iroh with `403`,
+  or with `OptionalIrohPeer`:
+
+  ```rust
+  use autumn_web::iroh::IrohPeer;
+
+  async fn whoami(IrohPeer { endpoint_id, .. }: IrohPeer) -> String {
+      endpoint_id.to_string()
+  }
+  ```
+
+- `ConnectInfo<SocketAddr>` holds an IPv6 unique local address (`fd00::/8`)
+  made from the endpoint id. Per-address rate limits and logs see each peer
+  as its own client. The address routes nowhere.
+- `Forwarded`, `X-Forwarded-*` and `X-Real-IP` are removed from each request.
+  An iroh peer is never a trusted proxy.
+- The request limits of `[server.http]` apply: head size and time, idle
+  connections, `max_connections`. At shutdown, in-flight requests get
+  `shutdown_timeout_secs` to finish, as on TCP.
+- **0-RTT.** The endpoint accepts TLS early data, and iroh 1.5 has no
+  switch to refuse it. rustls makes each session ticket single-use, so a
+  captured early request can run at most once more, in a race. Autumn's own
+  clients never send early data. A route that changes state and must not
+  run twice uses an idempotency key (the `idempotency` feature).
+
+## Call a service over iroh
+
+`autumn_web::http::Client` sends a request to an `iroh://` URL as HTTP/3
+on ALPN `h3`, through the app's `[iroh]` endpoint. It is the client half of
+`serve_app`. Put the URL in `[http.client.base_urls]` and a named client,
+or a `wire_client!` on it, calls the service:
+
+```toml
+[iroh]
+enabled = true
+
+[http.client.base_urls]
+orders = "iroh://af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d@10.0.0.5:7947"
+```
+
+```rust
+use autumn_web::http::Client;
+use autumn_web::AppState;
+
+async fn order_count(state: &AppState) -> Result<String, autumn_web::http::ClientError> {
+    let client = Client::from_state(state).named("orders");
+    Ok(client.get("/orders/count").send().await?.text())
+}
+```
+
+- `iroh://<endpoint-id>@<ip:port>/path` dials that address.
+  `iroh://<endpoint-id>/path` dials by id only, so it needs a relay or
+  address lookup (see [Peer addresses](#peer-addresses)).
+- A call goes only to a peer the app named: an endpoint id in
+  `[iroh] allowed_peers`, in `[http.client.base_urls]`, or in the client's
+  base URL. A request carries this node's identity, so a URL from a user
+  could otherwise reach any service that trusts this node.
+  `Client::allow_any_iroh_peer()` removes the limit. Use it only for URLs
+  that do not come from a user.
+- The handshake proves that the peer holds the key of the endpoint id in the
+  URL. A different key at the address fails the call, with no retry.
+- The callee lists this node's endpoint id in its `allowed_peers`, or sets
+  `serve_app_to_any_peer = true`.
+- `Client::from_state` uses the app's endpoint. A client built in another
+  way calls `with_iroh(node)`. Without an endpoint, or without the `iroh`
+  feature, the call fails with `ClientError::Iroh`.
+- One connection per peer stays open and carries all requests to it. A
+  closed connection is dialed again.
+- Retries, the request deadline, the client throttle and the circuit
+  breaker apply as on HTTPS. Retry budgets and the breaker are keyed on the
+  endpoint id. A request that failed after it was sent is retried only when
+  its method is idempotent.
+- The client sends the endpoint id as the authority, so a `Host` header is
+  dropped. A `3xx` comes back as it is: the client does not follow
+  redirects on iroh. `pin_to`, `get_ssrf_safe` and `follow_redirects` fail
+  with `ClientError::Iroh`.
 
 ## The cluster on iroh
 

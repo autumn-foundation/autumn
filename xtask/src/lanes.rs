@@ -206,7 +206,7 @@ pub fn lint() -> Lane {
             Step::cmd(
                 "widget-runtime-parses",
                 "Check the widget runtime parses",
-                "node --check autumn/vendor/autumn-widgets.js",
+                "node --check crates/autumn-web/vendor/autumn-widgets.js",
             )
             .in_shard(GATES),
             // The search family's runtime (#3408) is its own file. The server
@@ -214,7 +214,7 @@ pub fn lint() -> Lane {
             Step::cmd(
                 "widget-search-runtime-parses",
                 "Check the search widget runtime parses",
-                "node --check autumn/vendor/autumn-widgets-search.js",
+                "node --check crates/autumn-web/vendor/autumn-widgets-search.js",
             )
             .in_shard(GATES),
             panic_gate().in_shard(GATES),
@@ -233,6 +233,24 @@ pub fn lint() -> Lane {
                 "Bolt profile gate (every workload has a profile)",
                 "check-perf-profiles.py",
                 &["bolt"],
+            )
+            .in_shard(GATES),
+            // The Ledger plan readers, on fixed Postgres and SQLite plans.
+            Step::script(
+                "ledger-catalog-self-test",
+                "Ledger plan reader (self-test)",
+                "perf/ledger_catalog.py",
+                &["self-test"],
+            )
+            .in_shard(GATES),
+            // The from-source `cargo install --path ...` lines in README.md and
+            // getting-started.md name the autumn-cli crate directory. No build;
+            // quickstart-gate.yml runs the commands themselves.
+            Step::script(
+                "local-dev-install-paths",
+                "Documented from-source CLI install names autumn-cli",
+                "check-local-dev-install.sh",
+                &["paths"],
             )
             .in_shard(GATES),
             Step::cmd("clippy-workspace", "Clippy", CLIPPY_WORKSPACE).in_shard("clippy-workspace"),

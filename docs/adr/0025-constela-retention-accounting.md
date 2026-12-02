@@ -88,7 +88,7 @@ We compared these options:
 ## Consequences
 
 - A new path that copies or keeps a value must call the budget. The memory
-  property test (`autumn/tests/constela_memory.rs`) and the `constela` fuzz
+  property test (`crates/autumn-web/tests/constela_memory.rs`) and the `constela` fuzz
   target can find a path that does not. They do not prove that each path
   charges.
 - Copies now count against the budget. A read that only shows a value does

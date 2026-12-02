@@ -23,7 +23,7 @@
 //!   This is the issue's success metric: zero divergence across >= 10k
 //!   requests.
 //! - **Tier J** (JS host vs wasm edge): the web-standard JS host
-//!   (`autumn-edge/js`, ADR-0024) runs the same artifact over the corpus and
+//!   (`crates/autumn-edge/js`, ADR-0024) runs the same artifact over the corpus and
 //!   the generated requests, synchronously and with replay-on-miss KV. Its
 //!   outcomes must equal the reference host's. Needs Node 18+.
 //!
@@ -796,7 +796,7 @@ fn the_capsule_imports_nothing_that_could_reach_a_filesystem_or_a_socket() {
             IMPORT_ALLOWLIST.contains(&import.as_str()),
             "`{import}` is not in the edge sandbox allowlist. If a toolchain \
              update added a genuinely inert import, add it here *and* to the \
-             shim in autumn-edge/src/host.rs — deliberately, not reflexively."
+             shim in crates/autumn-edge/src/host.rs — deliberately, not reflexively."
         );
         for fragment in FORBIDDEN_IMPORT_FRAGMENTS {
             assert!(
@@ -1447,7 +1447,7 @@ async fn tier_d_a_generated_corpus_shows_zero_divergence_across_every_lane() {
 
 // ── Tier J: the JS host vs the reference host ────────────────────────
 
-/// Run `cases` through `autumn-edge/js/autumn-edge-host.mjs` under Node and
+/// Run `cases` through `crates/autumn-edge/js/autumn-edge-host.mjs` under Node and
 /// return, per case, its synchronous and its replay-on-miss outcome.
 fn run_js_host(cases: &[Generated]) -> Vec<(EdgeOutcome, EdgeOutcome)> {
     let node = std::env::var("NODE").unwrap_or_else(|_| "node".to_owned());
@@ -1482,8 +1482,8 @@ fn run_js_host(cases: &[Generated]) -> Vec<(EdgeOutcome, EdgeOutcome)> {
     let job_path = dir.join("job.json");
     std::fs::write(&job_path, job.to_string()).expect("write the job");
 
-    let driver =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../autumn-edge/js/conformance-driver.mjs");
+    let driver = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/autumn-edge/js/conformance-driver.mjs");
     let output = Command::new(&node)
         .arg(driver)
         .arg(&job_path)

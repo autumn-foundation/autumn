@@ -1,0 +1,61 @@
+# autumn-ui
+
+The design layer of the [Autumn](https://github.com/autumn-foundation/autumn)
+web framework: design tokens, theme and density, the HTML document shell, and a
+catalogue of fixtures and mock routes. It depends on
+[maud](https://maud.lambda.xyz) only, so a UI crate built on it rebuilds in
+seconds, with no database and no app build.
+
+`autumn-web` re-exports it (`autumn_web::ui::tokens`, `autumn_web::ui::theme`),
+so the preview and the production app render the same functions.
+
+| Module | What it holds |
+| --- | --- |
+| `tokens` | `TOKENS_CSS` (colors in light and dark, space, type, radius, z-index, breakpoints), `FLASH_CSS`, and `inspect` to read a token or check contrast |
+| `theme` | `Theme` (system, light, dark) from the `autumn.theme` cookie, and `Density` |
+| `document` | `Document`: `<html>`, `<head>` and `<body>` with no inline script or style |
+| `fixture` | `Catalogue`, `Fixture` and `Mock`: every layout and state from mock data, and fragments that answer htmx requests |
+| `assets` | `AssetUrls`: markup names an asset by its served path; production hashes it, a preview does not |
+| `scripts` | htmx, its SSE extension, idiomorph, the CSRF helper and the live-reload client, with their served paths, and `DEFAULT_CSP` |
+| `check` | `catalogue`: render every fixture, follow its htmx URLs to the mock routes, and report an inline style or script, a class with no rule, a missing `/static/` file or an unanswered URL |
+| `preview` | `Preview`: a std-only local server for a catalogue, and `run`, the one call a UI crate's binary makes for `autumn dev --ui` (feature `preview`) |
+
+```rust
+use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
+use autumn_ui::{AssetUrls, Document};
+use maud::{Markup, html};
+
+fn page(assets: &dyn AssetUrls) -> Markup {
+    Document::new("Contacts", html! { main { input name="q" hx-get="/search" hx-target="#hits"; ul id="hits" {} } })
+        .stylesheet("/static/css/app.css")
+        .script("/static/js/htmx.min.js")
+        .render(assets)
+}
+
+fn hits(req: &MockRequest<'_>) -> Markup {
+    html! { li { "Match for " (req.param("q").unwrap_or_default()) } }
+}
+
+pub fn catalogue() -> Catalogue {
+    Catalogue::new()
+        .fixture(Fixture::page("contacts", "Contacts", page))
+        .mock(Method::Get, "/search", hits)
+}
+```
+
+Keep markup a pure function of its inputs: a handler in the app loads data,
+checks permissions and builds a view model, then calls in. A fixture builds the
+same view model by hand. See `docs/adr/0054-autumn-ui-markup-crate.md`.
+
+## Features
+
+- `maud` (default): `document` and `fixture`.
+- `axum`: `Theme` as a request extractor and `Theme::from_headers`.
+  `autumn-web` turns it on. A UI crate leaves it off, so it does not build axum.
+- `preview`: `Preview`, a local server for a catalogue, with `std` only. It
+  serves the fixtures, the framework scripts, the app's `static/` tree and
+  plugin assets, answers htmx requests from the mock routes, sends the app's
+  CSP and reloads the page on a rebuild. See `docs/guide/ui-preview.md`.
+- `widgets-search`, `widgets-social`, `widgets-workflow`, `widgets-charts`:
+  the rules of that widget family in `widgets_css::WIDGETS_CSS`. autumn-web
+  turns on the families it builds. The preview serves every family.

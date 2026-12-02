@@ -37,7 +37,7 @@ for that same "ship the app, not the plumbing" shape in Rust.
 cargo install autumn-cli --version 0.11.0 --locked
 
 # Local development only, from an Autumn checkout:
-# cargo install --path autumn-cli
+# cargo install --path crates/autumn-cli
 
 # Create a new project
 autumn new my-app
@@ -102,7 +102,7 @@ Prefer a manual download? Grab the zip plus its `.sha256`:
 
 Verify with `Get-FileHash autumn-x86_64-pc-windows-msvc.zip -Algorithm SHA256` and compare against the `.sha256` file, then extract `autumn.exe` and put it on your `PATH`.
 
-Prefer building from source? `cargo install --path autumn-cli` still works.
+Prefer building from source? From a checkout, `cargo install --path crates/autumn-cli` still works.
 
 ### Watching custom directories
 

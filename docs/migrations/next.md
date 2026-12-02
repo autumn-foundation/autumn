@@ -103,7 +103,7 @@ is a configuration or behaviour change, it is only reachable inside a macro, …
 For a change `autumn upgrade` *does* rewrite, use `auto` (safe by construction:
 renames and import moves) or `review` (rewritten, every site flagged for a
 human) instead, and name the shipped codemod id from
-`autumn-cli/src/upgrade/migrations.rs` in this paragraph.}
+`crates/autumn-cli/src/upgrade/migrations.rs` in this paragraph.}
 
 Every breaking change carries this label — `scripts/check-migration-guides.sh`
 fails without it, and fails an `auto`/`review` label that names no shipped
@@ -132,6 +132,16 @@ Everything here is addressed to someone maintaining an `autumn-plugin-*` /
   fleet gets the replica of `[replication]`, as `[database.fleet]` does.
   Replace a hand-built `FleetReplication` with it. Without it, a fleet with
   ownership logs a warning at its first open.
+- **Experimental surface changed:** `fleet` lets an app run several fleets
+  (issue #3826). Name your plugin's fleet with `DatabaseFleet::named` when
+  the app may also run `[database.fleet]`, or the second
+  `install_replication` returns `RootInUse`. `RootInUse` has a new `name`
+  field, and the new `FleetRootShared` refuses two fleets on one root.
+  Replace a hand-built `FleetOwnership` with
+  `fleet::join_ownership(&state, &fleet, ownership_config)`: two
+  `FleetOwnership`s on one store share their rows, so the release of one
+  ended the lease of the other. Stop the fleet's `spawn_ownership` loop
+  before `release_ownership`: the last fleet to call it releases the ranges.
 - **New stable surface:** {additive APIs plugin authors can now rely on — or
   "none". These are not breaking; they are why a plugin author reads this
   section for the good news too.}
@@ -180,7 +190,7 @@ appeared so users can see how much warning they had.
 ### Config-key removals
 
 Config keys removed in this major release were registered in
-`DEPRECATED_CONFIG_KEYS` (`autumn/src/config.rs`) with `remove_in = "{X+1}.0.0"`.
+`DEPRECATED_CONFIG_KEYS` (`crates/autumn-web/src/config.rs`) with `remove_in = "{X+1}.0.0"`.
 Startup issued a `WARN` log entry for each deprecated key detected in the config
 (via `since = "{X.Y}"`), and `autumn doctor` surfaced them in the
 `deprecated_keys` check.

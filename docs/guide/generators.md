@@ -8,6 +8,7 @@ single command. Four subcommands cover the cases you actually hit:
 | `autumn generate model`              | A `#[model]` struct, a Diesel `up.sql`/`down.sql` pair, a `schema.rs` entry      |
 | `autumn generate migration`          | A Diesel migration directory; columns are inferred when the name matches a verb |
 | `autumn generate task`               | A one-off operational `#[task]` skeleton under `tasks/`                         |
+| `autumn generate ui`                 | A component in the UI crate of `autumn new --ui`: view model, markup, fixture, and its registration (see [UI preview](ui-preview.md)) |
 | `autumn generate job`                | A `#[job]` background-job handler with args struct, `registered_jobs()` aggregator, and `.jobs(…)` wiring in `src/main.rs` |
 | `autumn generate channel`            | A real-time broadcast channel over the `Channels` API — an htmx SSE live view by default, or a raw `#[ws]` handler with `--ws` |
 | `autumn generate webhook`            | A signature-verified, replay-protected inbound provider webhook (Stripe/GitHub/Slack/generic) — handler, event dispatch, `autumn.toml` endpoint config, and tests |
@@ -555,8 +556,8 @@ pub struct Post {
 
 | Generated file                   | Existing concept it maps to                            |
 | -------------------------------- | ------------------------------------------------------ |
-| `src/models/post.rs`             | The [`#[autumn_web::model]`](../../autumn-macros-model/src/model.rs) macro |
-| `migrations/.../up.sql`          | Diesel migrations consumed by [`autumn migrate`](../../autumn-cli/src/migrate.rs) |
+| `src/models/post.rs`             | The [`#[autumn_web::model]`](../../crates/autumn-macros-model/src/model.rs) macro |
+| `migrations/.../up.sql`          | Diesel migrations consumed by [`autumn migrate`](../../crates/autumn-cli/src/migrate.rs) |
 | `src/schema.rs`                  | The Diesel `table!` block referenced by `#[model]`     |
 | `src/models/mod.rs`              | Standard Rust module aggregator                        |
 
@@ -798,6 +799,20 @@ pub async fn cleanup_users(TaskArgs(args): TaskArgs<CleanupUsersArgs>) -> Autumn
 
 Register the function with `.one_off_tasks(one_off_tasks![...])` before running
 it with `autumn task cleanup_users --dry-run`.
+
+## `autumn generate ui`
+
+```sh
+autumn generate ui price_tag
+```
+
+Needs the UI crate that `autumn new <name> --ui` writes: a directory with
+`src/components/mod.rs` that holds the `// autumn:ui-modules` and
+`// autumn:ui-register` lines. Run it in the app or in the UI crate. It
+writes `src/components/price_tag.rs` (`PriceTagView`, `price_tag(&view)` and a
+`price-tag` fixture) and adds the module and its `register` call above those
+lines. `autumn dev --ui` shows the new fixture on the next save. See
+[UI preview](ui-preview.md).
 
 ## `autumn generate job`
 
@@ -1189,7 +1204,7 @@ a `POST` carrying `_method=PUT|PATCH|DELETE` into the declared method
 handlers as `#[put]` / `#[delete]` and still serve clients with
 JavaScript disabled — no parallel POST-only routes required.
 
-Use [`autumn_web::form::method_input`](../../autumn/src/form.rs)
+Use [`autumn_web::form::method_input`](../../crates/autumn-web/src/form.rs)
 (or `ChangesetForm::form_tag` with `"delete"` / `"put"` /
 `"patch"`) inside generated edit views and any custom edit/delete
 buttons you add later:
@@ -1292,7 +1307,7 @@ JavaScript at all. Autumn's default CSP is `script-src 'self'` with no
 `'unsafe-inline'`, so an inline `onclick="return confirm(..)"` is blocked
 by the browser — the form would submit with no prompt, which is worse
 than not promising one. The framework's server-rendered replacement for
-`window.confirm()`, [`confirm_action`](../../autumn/src/widgets/feedback.rs), submits
+`window.confirm()`, [`confirm_action`](../../crates/autumn-web/src/widgets/feedback.rs), submits
 its own single-action form and so cannot carry a bulk form's checkbox
 selection (HTML forbids nesting forms). To confirm a batch, post the
 selection to an interstitial page that lists the affected rows and asks
@@ -1725,7 +1740,7 @@ methods were waiting for (issue #1332) — zero lines of user code:
 - Per row: a **Restore** submit posting to
   `POST /<plural>/{id}/restore`, and a **Purge** control posting to
   `POST /<plural>/{id}/purge` behind
-  [`confirm_action`](../../autumn/src/widgets/feedback.rs)'s server-rendered dialog
+  [`confirm_action`](../../crates/autumn-web/src/widgets/feedback.rs)'s server-rendered dialog
   (titled per row, so the person confirming an irreversible delete can see
   which record it is). Both carry the CSRF hidden field.
 - A `Deleted At` column showing each row's `deleted_at` stamp, so the page
@@ -1860,7 +1875,7 @@ Notes and limits:
 - **`{ $count }` positions a number; it does not pluralize.** The bundle
   loader substitutes `{ $name }` placeables and nothing else — Fluent
   selectors (`{ $count -> [one] … *[other] … }`), terms and `NUMBER()` are
-  carried through as literal text, not evaluated (`autumn/src/i18n.rs`).
+  carried through as literal text, not evaluated (`crates/autumn-web/src/i18n.rs`).
   So `post.flash.bulk_deleted` can put the count wherever a language needs
   it, but a translator cannot vary the noun with it, and a language with
   more than two plural categories — Russian, Polish, Arabic — has no form
@@ -1980,10 +1995,10 @@ autumn generate scaffold Bookmark url:String title:String tag:String alive:bool 
 
 | Generated file                        | Existing concept it maps to                                                                |
 | ------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `src/models/<name>.rs`                | [`#[autumn_web::model]`](../../autumn-macros-model/src/model.rs)                                 |
-| `src/repositories/<name>.rs`          | [`#[autumn_web::repository]`](../../autumn-macros-repository/src/repository.rs)                       |
-| `src/routes/<plural>.rs`              | [`#[get]`/`#[post]` route macros](../../autumn-macros/src/route.rs) returning `Maud Markup` |
-| `src/main.rs` `routes![…]`            | The [`routes!` collection macro](../../autumn-macros/src/routes_macro.rs)                  |
+| `src/models/<name>.rs`                | [`#[autumn_web::model]`](../../crates/autumn-macros-model/src/model.rs)                                 |
+| `src/repositories/<name>.rs`          | [`#[autumn_web::repository]`](../../crates/autumn-macros-repository/src/repository.rs)                       |
+| `src/routes/<plural>.rs`              | [`#[get]`/`#[post]` route macros](../../crates/autumn-macros/src/route.rs) returning `Maud Markup` |
+| `src/main.rs` `routes![…]`            | The [`routes!` collection macro](../../crates/autumn-macros/src/routes_macro.rs)                  |
 | `migrations/<ts>_create_<plural>/`    | Diesel migrations                                                                          |
 | `src/schema.rs`                       | Diesel `table!` blocks                                                                     |
 | `tests/<name>.rs`                     | Standard `cargo test` integration test                                                     |

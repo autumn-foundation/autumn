@@ -1,0 +1,687 @@
+//! Live-reload and development middleware.
+//!
+//! When you run `autumn dev`, you don't want to manually refresh your browser every time
+//! you tweak some CSS or HTML. This module provides the magical "live reload" functionality
+//! that automatically injects a tiny JavaScript snippet into your HTML responses.
+//!
+//! It also explicitly disables caching for static files during development so you never
+//! get stuck looking at yesterday's CSS.
+
+use axum::body::Body;
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, EXPIRES, PRAGMA,
+};
+use axum::http::{HeaderValue, Request, Response, StatusCode};
+use axum::middleware::Next;
+use axum::response::IntoResponse;
+
+pub use autumn_ui::scripts::{LIVE_RELOAD_PATH, LIVE_RELOAD_SCRIPT_PATH};
+const DEV_RELOAD_ENV: &str = "AUTUMN_DEV_RELOAD";
+const DEV_RELOAD_STATE_ENV: &str = "AUTUMN_DEV_RELOAD_STATE";
+const DEV_RELOAD_CACHE_CONTROL: &str = "no-store, no-cache, must-revalidate";
+
+#[allow(dead_code)]
+pub fn is_enabled() -> bool {
+    is_enabled_with_env(&crate::config::OsEnv)
+}
+
+pub fn is_enabled_with_env(env: &dyn crate::config::Env) -> bool {
+    env.var(DEV_RELOAD_ENV).is_ok() && env.var(DEV_RELOAD_STATE_ENV).is_ok()
+}
+
+/// The reload-state file `autumn dev` writes, when this process runs under it.
+/// The devtools build relay reads it.
+pub fn reload_state_path(env: &dyn crate::config::Env) -> Option<std::path::PathBuf> {
+    if !is_enabled_with_env(env) {
+        return None;
+    }
+    env.var(DEV_RELOAD_STATE_ENV)
+        .ok()
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+pub async fn live_reload_state_handler() -> impl IntoResponse {
+    let body = read_reload_state_body_with_env(&crate::config::OsEnv)
+        .await
+        .unwrap_or_else(|| r#"{"version":0,"kind":"full"}"#.to_owned());
+    let mut response = Response::new(Body::from(body));
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    apply_no_store(headers);
+    response
+}
+
+/// Serves the live-reload polling client as an external JavaScript file.
+///
+/// The script is served as a same-origin `<script src="...">` rather than
+/// injected inline so that it passes a `script-src 'self'` Content Security
+/// Policy (the framework-default CSP). See [`LIVE_RELOAD_SCRIPT_PATH`].
+pub async fn live_reload_script_handler() -> impl IntoResponse {
+    let mut response = Response::new(Body::from(live_reload_script_body()));
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/javascript; charset=utf-8"),
+    );
+    apply_no_store(headers);
+    response
+}
+
+pub async fn disable_static_cache(request: Request<Body>, next: Next) -> Response<Body> {
+    let is_static = is_static_path(request.uri().path());
+    let mut response = next.run(request).await;
+    if is_static {
+        apply_no_store(response.headers_mut());
+    }
+    response
+}
+
+pub async fn inject_live_reload(request: Request<Body>, next: Next) -> Response<Body> {
+    let response = next.run(request).await;
+    inject_live_reload_into_response(response).await
+}
+
+async fn inject_live_reload_into_response(response: Response<Body>) -> Response<Body> {
+    if !is_html_response(&response) {
+        return response;
+    }
+
+    let (mut parts, body) = response.into_parts();
+    // Dev-only, and only HTML page bodies reach here, so an unbounded read is acceptable.
+    let body = axum::body::to_bytes(body, usize::MAX)
+        .await
+        .expect("live reload middleware should only wrap infallible HTML bodies");
+    let updated = inject_snippet(&body);
+
+    if updated == body {
+        return Response::from_parts(parts, Body::from(body));
+    }
+
+    parts
+        .headers
+        .insert(CONTENT_LENGTH, HeaderValue::from(updated.len()));
+
+    Response::from_parts(parts, Body::from(updated))
+}
+
+async fn read_reload_state_body_with_env<E: crate::config::Env + Sync + ?Sized>(
+    env: &E,
+) -> Option<String> {
+    let path = env.var(DEV_RELOAD_STATE_ENV).ok()?;
+    tokio::fs::read_to_string(path).await.ok()
+}
+
+fn is_html_response(response: &Response<Body>) -> bool {
+    if response.headers().contains_key(CONTENT_ENCODING) {
+        return false;
+    }
+
+    response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|content_type| content_type.contains("text/html"))
+}
+
+fn is_static_path(path: &str) -> bool {
+    path == "/static" || path.starts_with("/static/")
+}
+
+fn apply_no_store(headers: &mut axum::http::HeaderMap) {
+    headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static(DEV_RELOAD_CACHE_CONTROL),
+    );
+    headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    headers.insert(EXPIRES, HeaderValue::from_static("0"));
+}
+
+fn inject_snippet(body: &[u8]) -> Vec<u8> {
+    let html = String::from_utf8_lossy(body);
+    let snippet = live_reload_script();
+
+    if let Some(index) = html.rfind("</body>") {
+        let mut html = html.into_owned();
+        html.insert_str(index, &snippet);
+        return html.into_bytes();
+    }
+
+    if html.contains("<html") || html.contains("</html>") {
+        let mut html = html.into_owned();
+        html.push_str(&snippet);
+        return html.into_bytes();
+    }
+
+    body.to_vec()
+}
+
+/// Returns the `<script src=...>` tag injected into HTML responses.
+///
+/// The actual JavaScript lives at [`LIVE_RELOAD_SCRIPT_PATH`] so the tag
+/// has no inline body and works under a same-origin-only CSP
+/// (`script-src 'self'`). Tests and internal callers may still ask for
+/// the bare tag via this function.
+fn live_reload_script() -> String {
+    format!(r#"<script src="{LIVE_RELOAD_SCRIPT_PATH}"></script>"#)
+}
+
+/// Extension type stored in response extensions by [`capture_matched_path_middleware`].
+///
+/// The outer [`ErrorPageContextLayer`] reads this to include the matched route
+/// pattern in the dev error overlay.
+///
+/// [`ErrorPageContextLayer`]: crate::middleware::error_page_filter::ErrorPageContextLayer
+#[derive(Clone, Debug)]
+pub struct DevMatchedPath(pub String);
+
+/// Axum `from_fn` middleware that captures the matched route pattern, storing
+/// it in response extensions for the dev error overlay.
+///
+/// Applied via `router.route_layer(...)` in dev profile so it runs *after*
+/// route matching (where `MatchedPath` is available).
+pub async fn capture_matched_path_middleware(
+    matched_path: Option<axum::extract::MatchedPath>,
+    request: Request<Body>,
+    next: Next,
+) -> Response<Body> {
+    let pattern = matched_path.map(|mp| mp.as_str().to_owned());
+    let mut response = next.run(request).await;
+    if let Some(p) = pattern {
+        response.extensions_mut().insert(DevMatchedPath(p));
+    }
+    response
+}
+
+fn live_reload_script_body() -> String {
+    autumn_ui::scripts::LIVE_RELOAD_JS.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::MockEnv;
+    use axum::body::to_bytes;
+    use axum::http::header::ACCEPT;
+    use tower::ServiceExt;
+
+    #[test]
+    fn reload_state_path_needs_both_env_vars_and_a_path() {
+        assert_eq!(reload_state_path(&MockEnv::new()), None);
+        assert_eq!(
+            reload_state_path(&MockEnv::new().with(DEV_RELOAD_STATE_ENV, "/tmp/state.json")),
+            None,
+            "without AUTUMN_DEV_RELOAD the app is not under autumn dev"
+        );
+        let both = MockEnv::new()
+            .with(DEV_RELOAD_ENV, "1")
+            .with(DEV_RELOAD_STATE_ENV, "/tmp/state.json");
+        assert_eq!(
+            reload_state_path(&both),
+            Some(std::path::PathBuf::from("/tmp/state.json"))
+        );
+        let empty = MockEnv::new()
+            .with(DEV_RELOAD_ENV, "1")
+            .with(DEV_RELOAD_STATE_ENV, "");
+        assert_eq!(reload_state_path(&empty), None);
+    }
+
+    #[test]
+    fn is_enabled_requires_both_env_vars() {
+        {
+            let env = MockEnv::new();
+            assert!(!is_enabled_with_env(&env));
+        }
+
+        {
+            let env = MockEnv::new().with(DEV_RELOAD_ENV, "1");
+            assert!(!is_enabled_with_env(&env));
+        }
+
+        {
+            let env = MockEnv::new()
+                .with(DEV_RELOAD_ENV, "1")
+                .with(DEV_RELOAD_STATE_ENV, "state.json");
+            assert!(is_enabled_with_env(&env));
+        }
+    }
+
+    #[tokio::test]
+    async fn read_reload_state_body_defaults_when_state_missing() {
+        let env = MockEnv::new().with(DEV_RELOAD_ENV, "1");
+
+        let body = read_reload_state_body_with_env(&env)
+            .await
+            .unwrap_or_else(|| r#"{"version":0,"kind":"full"}"#.to_owned());
+        let mut response = Response::new(Body::from(body));
+        *response.status_mut() = StatusCode::OK;
+        let headers = response.headers_mut();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        apply_no_store(headers);
+        let response = response.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(CACHE_CONTROL).unwrap(),
+            DEV_RELOAD_CACHE_CONTROL
+        );
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        assert_eq!(&body[..], br#"{"version":0,"kind":"full"}"#);
+    }
+
+    #[tokio::test]
+    async fn read_reload_state_body_reads_file_when_present() {
+        let tmp_file = tempfile::NamedTempFile::new().expect("failed to create temp file");
+        let content = r#"{"version":42,"kind":"css"}"#;
+        std::fs::write(tmp_file.path(), content).expect("failed to write to temp file");
+        let env = MockEnv::new()
+            .with(DEV_RELOAD_ENV, "1")
+            .with(DEV_RELOAD_STATE_ENV, tmp_file.path().to_str().unwrap());
+
+        let body = read_reload_state_body_with_env(&env).await.unwrap();
+        let mut response = Response::new(Body::from(body));
+        *response.status_mut() = StatusCode::OK;
+        let headers = response.headers_mut();
+        apply_no_store(headers);
+        let response = response.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(CACHE_CONTROL).unwrap(),
+            DEV_RELOAD_CACHE_CONTROL
+        );
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        assert_eq!(&body[..], content.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn disable_static_cache_only_marks_static_paths() {
+        let app = axum::Router::new()
+            .route("/static/demo.txt", axum::routing::get(|| async { "demo" }))
+            .route("/page", axum::routing::get(|| async { "page" }))
+            .layer(axum::middleware::from_fn(disable_static_cache));
+
+        let static_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/static/demo.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("static response");
+        assert_eq!(
+            static_response.headers().get(CACHE_CONTROL).unwrap(),
+            DEV_RELOAD_CACHE_CONTROL
+        );
+
+        let page_response = app
+            .oneshot(Request::builder().uri("/page").body(Body::empty()).unwrap())
+            .await
+            .expect("page response");
+        assert!(page_response.headers().get(CACHE_CONTROL).is_none());
+    }
+
+    #[tokio::test]
+    async fn inject_live_reload_into_response_updates_html_and_length() {
+        let mut response = Response::new(Body::from("<html><body><main>ok</main></body></html>"));
+        response.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+        response
+            .headers_mut()
+            .insert(CONTENT_LENGTH, HeaderValue::from_static("1"));
+
+        let response = inject_live_reload_into_response(response).await;
+        let content_length = response
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .expect("content-length header")
+            .to_owned();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        let html = std::str::from_utf8(&body).expect("utf-8 html");
+
+        assert!(html.contains(LIVE_RELOAD_PATH));
+        assert_eq!(content_length, body.len().to_string());
+    }
+
+    #[tokio::test]
+    async fn inject_live_reload_into_response_skips_encoded_html() {
+        let mut response = Response::new(Body::from("<html><body>ok</body></html>"));
+        response.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+        response
+            .headers_mut()
+            .insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+
+        let response = inject_live_reload_into_response(response).await;
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        assert_eq!(&body[..], b"<html><body>ok</body></html>");
+    }
+
+    #[tokio::test]
+    async fn inject_live_reload_middleware_leaves_non_html_responses_alone() {
+        let app = axum::Router::new()
+            .route(
+                "/data",
+                axum::routing::get(|| async {
+                    ([(CONTENT_TYPE, "application/json")], r#"{"status":"ok"}"#)
+                }),
+            )
+            .layer(axum::middleware::from_fn(inject_live_reload));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/data")
+                    .header(ACCEPT, "application/json")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("json response");
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        assert_eq!(&body[..], br#"{"status":"ok"}"#);
+    }
+
+    #[test]
+    fn inject_snippet_inserts_before_body_or_appends_to_html_shell() {
+        let with_body = inject_snippet(b"<html><body><main>ok</main></body></html>");
+        let with_body = std::str::from_utf8(&with_body).expect("utf-8 html");
+        assert!(with_body.contains(LIVE_RELOAD_SCRIPT_PATH));
+        assert!(with_body.contains("</script></body>"));
+
+        let html_shell = inject_snippet(b"<html><main>ok</main></html>");
+        let html_shell = std::str::from_utf8(&html_shell).expect("utf-8 html");
+        assert!(html_shell.ends_with("</script>"));
+
+        let plain = inject_snippet(b"not html");
+        assert_eq!(&plain[..], b"not html");
+    }
+
+    #[test]
+    fn injected_snippet_uses_external_src_no_inline_js() {
+        // The default CSP is `script-src 'self'` with no 'unsafe-inline', so an inline script
+        // body would be refused and live reload would silently break.
+        let injected = inject_snippet(b"<html><body>ok</body></html>");
+        let html = std::str::from_utf8(&injected).expect("utf-8 html");
+
+        assert!(
+            html.contains(&format!(
+                r#"<script src="{LIVE_RELOAD_SCRIPT_PATH}"></script>"#
+            )),
+            "expected external-src script tag, got: {html}"
+        );
+        assert!(
+            !html.contains("setInterval"),
+            "inline JS leaked into HTML: {html}"
+        );
+        assert!(
+            !html.contains("fetch("),
+            "inline JS leaked into HTML: {html}"
+        );
+    }
+
+    #[tokio::test]
+    async fn live_reload_script_handler_serves_js_with_correct_content_type() {
+        let response = live_reload_script_handler().await.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/javascript; charset=utf-8")
+        );
+        assert_eq!(
+            response.headers().get(CACHE_CONTROL).unwrap(),
+            DEV_RELOAD_CACHE_CONTROL
+        );
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes");
+        let js = std::str::from_utf8(&body).expect("utf-8");
+        assert!(js.contains("fetch("), "expected polling client, got: {js}");
+        assert!(
+            !js.contains("<script"),
+            "JS body must not contain HTML tags"
+        );
+    }
+
+    #[test]
+    fn inject_snippet_edge_cases() {
+        // Multiple </body> tags: insert before the last one.
+        let multi_body = inject_snippet(b"<html><body>text</body> <!-- </body> --> </html>");
+        let multi_body_str = std::str::from_utf8(&multi_body).expect("utf-8");
+        assert!(multi_body_str.ends_with("</script></body> --> </html>"));
+
+        // <html tag with attributes.
+        let html_attr = inject_snippet(b"<html lang=\"en\"><main>ok</main>");
+        let html_attr_str = std::str::from_utf8(&html_attr).expect("utf-8");
+        assert!(html_attr_str.ends_with("</script>"));
+
+        // Only </html> tag.
+        let html_close = inject_snippet(b"<div>content</div></html>");
+        let html_close_str = std::str::from_utf8(&html_close).expect("utf-8");
+        assert!(html_close_str.ends_with("</script>"));
+
+        // Invalid UTF-8 sequence, but containing </body>.
+        let invalid_utf8 = b"<html><body>\xFF\xFE</body></html>".to_vec();
+        let invalid_result = inject_snippet(&invalid_utf8);
+        assert!(String::from_utf8_lossy(&invalid_result).contains("</script></body></html>"));
+    }
+
+    #[test]
+    fn is_static_path_matches_root_and_nested_assets() {
+        assert!(is_static_path("/static"));
+        assert!(is_static_path("/static/css/autumn.css"));
+        assert!(!is_static_path("/assets/autumn.css"));
+    }
+
+    #[test]
+    fn inject_snippet_edge_cases_empty_body() {
+        let empty = inject_snippet(b"");
+        assert_eq!(empty, b"");
+    }
+
+    #[test]
+    fn inject_snippet_edge_cases_case_insensitivity() {
+        // Matching is case-sensitive: uppercase tags get no injection, and no panic.
+        let upper_body = inject_snippet(b"<HTML><BODY>ok</BODY></HTML>");
+        let upper_result = std::str::from_utf8(&upper_body).expect("utf-8");
+        assert_eq!(upper_result, "<HTML><BODY>ok</BODY></HTML>");
+    }
+
+    #[test]
+    fn inject_snippet_edge_cases_malformed_but_matching() {
+        let malformed = inject_snippet(b"<html<body>");
+        let result = std::str::from_utf8(&malformed).expect("utf-8");
+        assert!(result.ends_with("</script>"));
+    }
+
+    #[tokio::test]
+    async fn live_reload_state_handler_returns_json_and_headers() {
+        let response = super::live_reload_state_handler().await.into_response();
+
+        assert_eq!(response.status(), StatusCode::OK);
+
+        assert_eq!(
+            response.headers().get(CONTENT_TYPE).unwrap(),
+            "application/json; charset=utf-8"
+        );
+
+        assert_eq!(
+            response.headers().get(CACHE_CONTROL).unwrap(),
+            DEV_RELOAD_CACHE_CONTROL
+        );
+
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body_str = std::str::from_utf8(&body_bytes).unwrap();
+
+        assert!(body_str.contains(r#""version""#));
+        assert!(body_str.contains(r#""kind""#));
+    }
+
+    #[tokio::test]
+    async fn live_reload_state_handler_passes_build_error_through() {
+        // The CLI writes a `build_error` object on a failed rebuild; the browser client needs it
+        // verbatim to render the compile-error overlay.
+        let tmp_file = tempfile::NamedTempFile::new().expect("failed to create temp file");
+        let content = r#"{"version":7,"kind":"full","build_error":{"stale":true,"diagnostics":[{"code":"E0425","message":"boom","file":"src/main.rs","line":3,"column":5,"rendered":"error[E0425]: boom"}]}}"#;
+        std::fs::write(tmp_file.path(), content).expect("failed to write to temp file");
+
+        temp_env::async_with_vars(
+            [
+                (DEV_RELOAD_ENV, Some("1")),
+                (
+                    DEV_RELOAD_STATE_ENV,
+                    Some(tmp_file.path().to_str().unwrap()),
+                ),
+            ],
+            async {
+                let response = super::live_reload_state_handler().await.into_response();
+                assert_eq!(response.status(), axum::http::StatusCode::OK);
+
+                let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body_str = std::str::from_utf8(&body_bytes).unwrap();
+
+                assert_eq!(body_str, content, "build_error must pass through verbatim");
+            },
+        )
+        .await;
+    }
+
+    #[test]
+    fn live_reload_script_body_renders_build_error_overlay_safely() {
+        // Compiler output is arbitrary text: it goes in via `textContent`, never `innerHTML`.
+        let js = live_reload_script_body();
+
+        assert!(
+            js.contains("__autumn_build_error"),
+            "overlay element id missing"
+        );
+        assert!(js.contains("build_error"), "build_error handling missing");
+        assert!(
+            js.contains("textContent"),
+            "diagnostics must be set via textContent"
+        );
+        assert!(
+            !js.contains("innerHTML"),
+            "diagnostics must not be rendered via innerHTML"
+        );
+
+        // CSSOM per-property assignments (`element.style.<prop> = value`) are not governed by
+        // CSP `style-src`. Style attributes, `cssText` and `setAttribute("style", ...)` are
+        // blocked under a nonce-based `style-src`, so with `security.headers.csp_nonce` they
+        // would leave the overlay unstyled.
+        assert!(
+            !js.contains(r#"setAttribute("style""#),
+            "overlay must not set styles via a literal style attribute"
+        );
+        assert!(
+            !js.contains(".cssText"),
+            "overlay must not set styles via cssText"
+        );
+        assert!(
+            !js.contains(" style="),
+            "overlay markup must not contain an inline style= attribute"
+        );
+        assert!(
+            js.contains(".style."),
+            "overlay must apply styling via CSSOM .style.<prop> assignments"
+        );
+    }
+
+    #[test]
+    fn live_reload_script_body_guards_overlay_rebuild_by_version() {
+        // A rebuild resets scroll and text selection, and the client polls every 700ms, so an
+        // unchanged `state.version` must not rebuild the overlay or the errors cannot be read.
+        let js = live_reload_script_body();
+
+        assert!(
+            js.contains("dataset.autumnBuildErrorVersion"),
+            "overlay must record the rendered build-error version on its dataset"
+        );
+        assert!(
+            js.contains(
+                "existingOverlay.dataset.autumnBuildErrorVersion === String(state.version)"
+            ),
+            "overlay rebuild must be guarded by a version comparison"
+        );
+        assert!(
+            js.contains("renderBuildErrorOverlay(state.build_error)"),
+            "overlay must still render on first appearance / new build"
+        );
+    }
+
+    #[test]
+    fn build_error_overlay_is_gated_behind_dev_env() {
+        // The client, and so the overlay, is served only when both dev-reload env vars are set.
+        assert!(!is_enabled_with_env(&MockEnv::new()));
+        assert!(!is_enabled_with_env(
+            &MockEnv::new().with(DEV_RELOAD_ENV, "1")
+        ));
+
+        let enabled = MockEnv::new()
+            .with(DEV_RELOAD_ENV, "1")
+            .with(DEV_RELOAD_STATE_ENV, "state.json");
+        assert!(is_enabled_with_env(&enabled));
+
+        assert!(live_reload_script_body().contains("__autumn_build_error"));
+    }
+
+    #[tokio::test]
+    async fn live_reload_state_handler_reads_state_from_file_with_env() {
+        let tmp_file = tempfile::NamedTempFile::new().expect("failed to create temp file");
+        let content = r#"{"version":123,"kind":"css"}"#;
+        std::fs::write(tmp_file.path(), content).expect("failed to write to temp file");
+
+        temp_env::async_with_vars(
+            [
+                (DEV_RELOAD_ENV, Some("1")),
+                (
+                    DEV_RELOAD_STATE_ENV,
+                    Some(tmp_file.path().to_str().unwrap()),
+                ),
+            ],
+            async {
+                let response = super::live_reload_state_handler().await.into_response();
+
+                assert_eq!(response.status(), axum::http::StatusCode::OK);
+
+                let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body_str = std::str::from_utf8(&body_bytes).unwrap();
+
+                assert_eq!(body_str, content);
+            },
+        )
+        .await;
+    }
+}
