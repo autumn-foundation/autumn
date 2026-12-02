@@ -338,7 +338,43 @@ async fn handler(canary: CanaryRoute) -> String {
 The extractor never fails — a missing or non-truthy header means
 `routed_to_canary == false`.
 
-### 4. Roll back cleanly
+### 4. Decide from the latency distribution
+
+One percentile hides a lot: a canary can keep stable's p99 while its median
+doubles, or grow a second hump of slow requests under p99.
+`autumn canary verdict` compares the whole latency distribution of two request
+logs and tells you whether the canary is slower:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log
+```
+
+```text
+🍂 Canary verdict
+                requests        p50        p90        p99
+   stable          20000     53.0ms     90.9ms     98.5ms
+   canary           1000     61.0ms     90.9ms     98.5ms
+
+   Slowdown 0.159  (chance allows 0.049 at significance 0.01)
+   Speedup  0.019
+
+   ❌ SLOWER: at some latency, 15.9% fewer of the canary's requests had finished than stable's. Roll back.
+```
+
+Each log line is a number of milliseconds, a JSON access-log line with a
+`duration_ms` field (top level or under `fields`), or a text access-log line
+with `duration_ms: ` (the pretty format) or `duration_ms=`. Point it at the access logs of the two cohorts, or at a
+file of latencies you exported from anywhere else. Each log is streamed into a
+fixed-memory `DdSketch` from `autumn-sketch`, and
+the two are compared with a one-sided Kolmogorov-Smirnov test
+(`autumn_sketch::drift`). A canary that got *faster* never fails it.
+
+The command exits `0` when the canary is not slower, `2` when it is, and `1`
+when a log cannot be read, so a pipeline step can gate on it. `--significance`
+sets the false-alarm rate (default `0.01`). `--rollback` also writes the
+rollback flag below when the canary is slower.
+
+### 5. Roll back cleanly
 
 When the controller decides the canary is unhealthy, it triggers a rollback. The
 running replica notices within ~500 ms and runs the **same graceful-shutdown

@@ -14,7 +14,7 @@ latencies) in memory you pick up front, whatever the traffic does.
 | `reservoir` | `Reservoir` (`Sampler`) | A fair sample of `k` items |
 | `bloom` | `BloomFilter` (`SeenFilter`) | Have we seen this key before? |
 | `minhash` | `MinHash` | How alike are these two sets? |
-| `drift` | `compare` → `Drift` | Did this latency distribution move? |
+| `drift` | `compare` → `Drift` | Did this latency distribution move, and which way? |
 
 Each shared form is a mutex around the plain sketch, to put in an `Arc` and
 record from every handler. Sketches of one shape merge, so each replica records

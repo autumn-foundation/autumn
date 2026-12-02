@@ -722,6 +722,7 @@ dependencies = [
  "autumn-edge",
  "autumn-macros-support",
  "autumn-schema-core",
+ "autumn-sketch",
  "autumn-ui",
  "autumn-web",
  "base64 0.23.1",

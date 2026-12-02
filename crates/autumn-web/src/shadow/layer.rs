@@ -1837,6 +1837,7 @@ mod tests {
         let mut settings = settings();
         settings.max_in_flight = 1;
         let mirror = layer(transport.clone(), &registry, settings);
+        let in_flight = Arc::clone(&mirror.ctx.in_flight);
 
         for expected in 1..=3 {
             let service = mirror.clone().layer(primary(r#"{"ok":true}"#));
@@ -1846,8 +1847,15 @@ mod tests {
                 .expect("request");
             let response = service.oneshot(request).await.expect("response");
             let _ = read_body(response).await;
-            settle("the slot to be released", || {
+            settle("the comparison to be recorded", || {
                 registry.stats().matched == expected
+            })
+            .await;
+            // The comparison records on the blocking pool; the slot frees only once the mirror
+            // task has joined it. Sending the next request between the two would find the
+            // slot still taken.
+            settle("the slot to be released", || {
+                in_flight.load(Ordering::Acquire) == 0
             })
             .await;
         }

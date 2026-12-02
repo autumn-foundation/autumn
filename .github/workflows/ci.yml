@@ -3284,6 +3284,11 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- assets:: \
             | tee "$RUNNER_TEMP/cli-assets-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-assets-cov.log"
+          # Same gap for `autumn canary verdict` (`canary_verdict::`): the log
+          # parser, the verdict and the exit codes. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: \
+            | tee "$RUNNER_TEMP/cli-canary-verdict-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           # PR #3774: same gap for `routes::run_dump_mode`, which runs through
           # the `cli_tests` binary (it spawns the real `autumn` binary, which no
           # other lane instruments). Check the count.
