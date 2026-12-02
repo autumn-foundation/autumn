@@ -268,9 +268,19 @@ pub fn run_override(opts: &OverrideOptions) {
 pub fn run_srm(opts: &SrmOptions) {
     let db_url = resolve_database_url();
     let (config_rows, count_rows) = pg::block_on_or_die("experiments srm", async {
-        let client = pg::connect("experiments srm", &db_url).await?;
-        let config = client.query(SRM_CONFIG_SQL, &[&opts.name]).await.pg()?;
-        let counts = client.query(SRM_COUNTS_SQL, &[&opts.name]).await.pg()?;
+        let mut client = pg::connect("experiments srm", &db_url).await?;
+        // One snapshot for both reads: a weight change committed between them
+        // would otherwise test new-split counts against the old weights.
+        let txn = client
+            .build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await
+            .pg()?;
+        let config = txn.query(SRM_CONFIG_SQL, &[&opts.name]).await.pg()?;
+        let counts = txn.query(SRM_COUNTS_SQL, &[&opts.name]).await.pg()?;
+        txn.commit().await.pg()?;
         Ok((config, counts))
     });
     let Some(config) = config_rows.first().map(pg::row_to_strings) else {

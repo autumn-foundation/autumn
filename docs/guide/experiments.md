@@ -257,8 +257,14 @@ Sample ratio check: checkout_v2 (all assignments, overrides excluded)
   or `set_weights` entry in the change log. Replicas pick up new weights
   within seconds, so a few assignments right after a change may still follow
   the old split; on a busy experiment this is noise.
-- **An assignment to a zero-weight or unknown variant is always a mismatch.**
-  Bucketing cannot produce one.
+- **Expected counts come from the bucketer, not the weight ratio.** Actors
+  hash into 10,000 buckets, and each variant's share is the buckets the
+  framework actually gives it. Weights that do not divide 10,000 evenly (say
+  `1` and `99999`) get a share that differs from the ratio, and the check uses
+  the real one.
+- **An assignment to a variant with no bucket, or to an unknown variant, is
+  always a mismatch.** Bucketing cannot produce one. A zero weight has no
+  bucket, and neither does a weight too small for one bucket's width.
 - **Too few assignments is inconclusive, not healthy.** The test needs an
   expected count of at least 5 in every variant.
 

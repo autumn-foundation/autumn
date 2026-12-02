@@ -70,6 +70,8 @@ pub struct ArmReport {
     pub name: String,
     /// The variant's relative weight.
     pub weight: u32,
+    /// How many of the bucketer's 10,000 buckets map to it.
+    pub buckets: u64,
     /// Actors assigned to it.
     pub observed: u64,
     /// Actors the weights predict for it.
@@ -108,34 +110,35 @@ pub struct Report {
 /// configured at all, cannot come from bucketing under these weights, so any
 /// such assignment is a mismatch whatever the p-value says.
 pub fn judge(arms: &[Arm], unknown: &[(String, u64)], alpha: f64) -> Report {
-    let total_weight: u64 = arms.iter().map(|a| u64::from(a.weight)).sum();
+    let weights: Vec<u32> = arms.iter().map(|a| a.weight).collect();
+    let buckets = bucket_counts(&weights);
     let total: u64 = arms
         .iter()
-        .filter(|a| a.weight > 0)
-        .map(|a| a.observed)
+        .zip(&buckets)
+        .filter(|(_, b)| **b > 0)
+        .map(|(a, _)| a.observed)
         .sum();
     let stray: u64 = arms
         .iter()
-        .filter(|a| a.weight == 0)
-        .map(|a| a.observed)
+        .zip(&buckets)
+        .filter(|(_, b)| **b == 0)
+        .map(|(a, _)| a.observed)
         .chain(unknown.iter().map(|(_, n)| *n))
         .sum();
 
     let arm_reports: Vec<ArmReport> = arms
         .iter()
-        .map(|a| ArmReport {
+        .zip(&buckets)
+        .map(|(a, b)| ArmReport {
             name: a.name.clone(),
             weight: a.weight,
+            buckets: *b,
             observed: a.observed,
-            expected: if total_weight == 0 {
-                0.0
-            } else {
-                total as f64 * f64::from(a.weight) / total_weight as f64
-            },
+            expected: total as f64 * *b as f64 / BUCKETS as f64,
         })
         .collect();
 
-    let positive: Vec<&ArmReport> = arm_reports.iter().filter(|a| a.weight > 0).collect();
+    let positive: Vec<&ArmReport> = arm_reports.iter().filter(|a| a.buckets > 0).collect();
     let chi_square: f64 = positive
         .iter()
         .filter(|a| a.expected > 0.0)
@@ -155,14 +158,14 @@ pub fn judge(arms: &[Arm], unknown: &[(String, u64)], alpha: f64) -> Report {
         (
             Verdict::Mismatch,
             format!(
-                "{stray} assignment(s) went to variants the weights give no traffic, \
+                "{stray} assignment(s) went to variants the bucketer gives no buckets, \
                  which bucketing cannot do"
             ),
         )
     } else if positive.len() < 2 {
         (
             Verdict::Inconclusive,
-            "fewer than two variants have a weight, so there is no split to test".to_owned(),
+            "fewer than two variants receive buckets, so there is no split to test".to_owned(),
         )
     } else if min_expected < MIN_EXPECTED {
         (
@@ -198,6 +201,39 @@ pub fn judge(arms: &[Arm], unknown: &[(String, u64)], alpha: f64) -> Report {
         verdict,
         reason,
     }
+}
+
+/// Buckets in the framework's assignment space (`experiment_bucket` in
+/// autumn-web hashes each actor into `[0, 10_000)`).
+const BUCKETS: u64 = 10_000;
+
+/// How many of the [`BUCKETS`] buckets each weight receives, by the
+/// framework's own rule (`select_variant` in autumn-web): bucket `b` goes to
+/// the first variant whose cumulative weight exceeds
+/// `b * total_weight / 10_000`, in integer arithmetic. Weights that do not
+/// divide the space evenly get a share that differs from `weight / total`,
+/// and a tiny weight can get no bucket at all, so the test's expectation
+/// comes from this count rather than from the weight ratio.
+pub fn bucket_counts(weights: &[u32]) -> Vec<u64> {
+    let mut counts = vec![0; weights.len()];
+    let total_weight: u64 = weights.iter().copied().map(u64::from).sum();
+    if total_weight == 0 {
+        return counts;
+    }
+    for bucket in 0..BUCKETS {
+        let threshold = bucket * total_weight / BUCKETS;
+        let mut cumulative = 0u64;
+        let mut chosen = weights.len() - 1;
+        for (i, w) in weights.iter().enumerate() {
+            cumulative += u64::from(*w);
+            if threshold < cumulative {
+                chosen = i;
+                break;
+            }
+        }
+        counts[chosen] += 1;
+    }
+    counts
 }
 
 /// Render `report` for a terminal. `experiment` and `window` head it.
@@ -275,6 +311,7 @@ pub fn render_json(experiment: &str, since: Option<&str>, report: &Report) -> se
         "variants": report.arms.iter().map(|a| serde_json::json!({
             "name": a.name,
             "weight": a.weight,
+            "buckets": a.buckets,
             "observed": a.observed,
             "expected": a.expected,
         })).collect::<Vec<_>>(),
@@ -549,7 +586,7 @@ mod tests {
             DEFAULT_ALPHA,
         );
         assert_eq!(r.verdict, Verdict::Mismatch);
-        assert!(r.reason.contains("no traffic"), "{}", r.reason);
+        assert!(r.reason.contains("no buckets"), "{}", r.reason);
         // The stray actor is not in the tested total.
         assert_eq!(r.total, 1_000);
     }
@@ -667,6 +704,50 @@ mod tests {
         assert!(parse_alpha("-0.1").is_err());
         assert!(parse_alpha("NaN").is_err());
         assert!(parse_alpha("lots").unwrap_err().contains("not a number"));
+    }
+
+    #[test]
+    fn bucket_counts_follow_the_framework_bucketer() {
+        assert_eq!(bucket_counts(&[50, 50]), vec![5_000, 5_000]);
+        assert_eq!(bucket_counts(&[1, 1, 1]), vec![3_334, 3_333, 3_333]);
+        assert_eq!(bucket_counts(&[90, 0, 10]), vec![9_000, 0, 1_000]);
+        assert_eq!(bucket_counts(&[0, 0]), vec![0, 0]);
+        assert_eq!(bucket_counts(&[]), Vec::<u64>::new());
+        // A weight too small for one bucket's width gets none, and the
+        // rounding moves its share to the neighbour.
+        assert_eq!(bucket_counts(&[1, 99_999]), vec![1, 9_999]);
+        assert_eq!(bucket_counts(&[1, 999_999]), vec![1, 9_999]);
+        assert_eq!(bucket_counts(&[999_999, 1]), vec![10_000, 0]);
+        for weights in [&[1u32, 2, 3][..], &[7, 13], &[1, 99_999], &[33, 33, 34]] {
+            assert_eq!(bucket_counts(weights).iter().sum::<u64>(), 10_000);
+        }
+    }
+
+    #[test]
+    fn expectations_use_the_bucket_share_not_the_weight_ratio() {
+        // Weights 1:99,999 give the first arm 1 bucket in 10,000 (0.01%), not
+        // 0.001%. A healthy million assignments follows the buckets.
+        let r = judge(
+            &[arm("rare", 1, 100), arm("common", 99_999, 999_900)],
+            &[],
+            DEFAULT_ALPHA,
+        );
+        assert_eq!(r.arms[0].buckets, 1);
+        assert!(close(r.arms[0].expected, 100.0, 1e-12));
+        assert_eq!(r.verdict, Verdict::Healthy, "{}", r.reason);
+    }
+
+    #[test]
+    fn a_positive_weight_with_no_bucket_is_stray() {
+        // 999,999:1 gives the second arm no bucket, so bucketing cannot reach it.
+        let r = judge(
+            &[arm("a", 999_999, 10_000), arm("b", 1, 1)],
+            &[],
+            DEFAULT_ALPHA,
+        );
+        assert_eq!(r.arms[1].buckets, 0);
+        assert_eq!(r.verdict, Verdict::Mismatch);
+        assert!(r.reason.contains("no buckets"), "{}", r.reason);
     }
 
     #[test]
