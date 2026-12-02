@@ -442,7 +442,11 @@ pub fn framework_owned_files(
             autumn_toml,
             "\n# The app's markup is in the UI crate (`autumn new --ui`).\n\
              [dev]\n\
-             watch_dirs = [\"{}-ui/src\"]\n",
+             watch_dirs = [\"{}-ui/src\"]\n\
+             \n\
+             # `/_stories` shows the UI crate's fixtures under `autumn dev`.\n\
+             [profile.dev.stories]\n\
+             enabled = true\n",
             vars.project_name
         );
     }
@@ -1311,13 +1315,23 @@ fn inject_ui_member(cargo_toml: &str, project_name: &str) -> String {
 
 /// The `/` page renders the UI crate's `welcome`.
 fn inject_ui_welcome(main_rs: &str, vars: &TemplateVars<'_>) -> String {
+    // `/_stories` shows the UI crate's fixtures beside the built-in widgets.
+    let main_rs = replace_anchor(
+        main_rs,
+        "    let app = autumn_web::app()\n",
+        &format!(
+            "    let app = autumn_web::app()\n        \
+             .with_story_gallery(StoryGallery::builtin().catalogue({crate_name}_ui::catalogue()))\n",
+            crate_name = vars.crate_name
+        ),
+    );
     let body = format!(
         "        h1 {{ \"Welcome to {project}!\" }}\n        \
          p {{ \"Edit \" code {{ \"src/main.rs\" }} \" to get started.\" }}\n",
         project = vars.project_name
     );
     replace_anchor(
-        main_rs,
+        &main_rs,
         &body,
         &format!(
             "        ({crate_name}_ui::welcome(\"{project}\"))\n",
@@ -3861,6 +3875,15 @@ mod tests {
         );
         let parsed: toml::Value = toml::from_str(autumn_toml).expect("autumn.toml parses");
         assert_eq!(parsed["dev"]["watch_dirs"][0].as_str(), Some("demo-ui/src"));
+        assert_eq!(
+            parsed["profile"]["dev"]["stories"]["enabled"].as_bool(),
+            Some(true),
+            "`/_stories` shows the UI crate's fixtures under `autumn dev`:\n{autumn_toml}"
+        );
+        assert!(
+            !plain_toml_has_stories(),
+            "a plain app keeps the gallery off"
+        );
 
         let build_rs = &files["build.rs"];
         assert!(
@@ -3873,6 +3896,22 @@ mod tests {
         assert!(!plain["autumn.toml"].contains("demo-ui"));
         assert!(!plain["static/css/input.css"].contains("@source"));
         assert!(!plain["Dockerfile"].contains("demo-ui"));
+    }
+
+    fn plain_toml_has_stories() -> bool {
+        owned(GenerateOptions::default())["autumn.toml"].contains("stories")
+    }
+
+    #[test]
+    fn ui_flag_puts_the_fixtures_in_the_story_gallery() {
+        let (_tmp, dir) = ui_project("shop", GenerateOptions::default());
+        let main_rs = fs::read_to_string(dir.join("src/main.rs")).unwrap();
+        assert!(
+            main_rs.contains(
+                ".with_story_gallery(StoryGallery::builtin().catalogue(shop_ui::catalogue()))"
+            ),
+            "{main_rs}"
+        );
     }
 
     #[test]

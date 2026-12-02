@@ -228,6 +228,17 @@ after a rebuild. With `AUTUMN_DEV_RELOAD_STATE` set (`autumn dev` sets it), or
 `.reload_state_file(path)`, the preview answers with that file. A `"css"`
 change then reloads only the stylesheets.
 
+## Show the fixtures in `/_stories`
+
+The running app can show the same fixtures in its widget gallery, beside the
+built-in widgets:
+
+```rust
+autumn_web::app().with_story_gallery(StoryGallery::builtin().catalogue(shop_ui::catalogue()));
+```
+
+See [Widget stories](stories.md#stories-from-a-ui-crate).
+
 ## Limits
 
 - The preview has no authentication. Bind it to a loopback address.

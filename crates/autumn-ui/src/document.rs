@@ -99,6 +99,12 @@ impl Document {
         self
     }
 
+    /// The served paths of the linked stylesheets, in link order.
+    #[must_use]
+    pub fn stylesheets(&self) -> &[&'static str] {
+        &self.stylesheets
+    }
+
     /// Load a script by its served path. It blocks parsing.
     #[must_use]
     pub fn script(mut self, path: &'static str) -> Self {

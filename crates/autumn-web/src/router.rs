@@ -1655,9 +1655,7 @@ fn collect_framework_get_paths(config: &AutumnConfig) -> std::collections::HashS
     }
     #[cfg(feature = "maud")]
     if config.stories.enabled {
-        claimed.insert(crate::stories::STORIES_PATH.to_owned());
-        claimed.insert("/_stories/{slug}".to_owned());
-        for (path, _) in crate::stories::demo_routes() {
+        for (path, _) in crate::stories::routes() {
             claimed.insert(path.to_owned());
         }
     }
@@ -9930,6 +9928,49 @@ enabled = true
         }
     }
 
+    /// A fixture story is served as a whole page in its catalogue's shell.
+    /// A `story!` block has no shell, so its page route is a 404.
+    #[cfg(feature = "maud")]
+    #[tokio::test]
+    async fn story_page_route_serves_a_fixture_in_its_shell() {
+        fn card(_: &dyn autumn_ui::AssetUrls) -> maud::Markup {
+            maud::html! { div class="ui-card" { "card" } }
+        }
+        fn shell(title: &str, body: maud::Markup) -> autumn_ui::Document {
+            autumn_ui::Document::new(title, body).stylesheet("/static/css/app.css")
+        }
+        let catalogue = autumn_ui::fixture::Catalogue::new()
+            .shell(shell)
+            .fixture(autumn_ui::fixture::Fixture::fragment("card", "Card", card));
+        let state = test_state();
+        state.insert_extension(
+            crate::stories::StoryGallery::builtin()
+                .catalogue(catalogue)
+                .into_registry(),
+        );
+        let router = build_router(Vec::new(), &story_gallery_config(), state);
+
+        let response = get_with_host(router.clone(), "/_stories/ui-card/page").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response_text(response).await;
+        assert!(
+            body.contains(r#"<div class="ui-card">card</div>"#),
+            "{body}"
+        );
+        assert!(
+            body.contains("/static/css/app."),
+            "the shell's stylesheet: {body}"
+        );
+
+        let response = get_with_host(router.clone(), "/_stories/ui-card").await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        for missing in ["/_stories/data-table/page", "/_stories/nope/page"] {
+            let response = get_with_host(router.clone(), missing).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{missing}");
+        }
+    }
+
     /// T17 (AC5, R12): enabled config but no registry extension (the user
     /// forgot `with_story_gallery`) serves a friendly empty state, not a 500.
     #[cfg(feature = "maud")]
@@ -11177,6 +11218,33 @@ enabled = true
         ctx.declared_routes = vec![declared_route("DELETE", "/agent-tools", "honest-plugin")];
         let _built = super::try_build_router_inner(Vec::new(), &config, test_state(), ctx)
             .expect("a declared DELETE does not clash with the MCP verbs");
+    }
+
+    /// A plugin that declares `GET /_stories/{slug}/page` is refused by the
+    /// preflight when the gallery is on, not by a panic when the gallery's
+    /// router merges.
+    #[cfg(feature = "maud")]
+    #[tokio::test]
+    async fn try_build_router_rejects_a_declared_route_at_the_story_page_path() {
+        let config = story_gallery_config();
+        let mut ctx = duplicate_test_ctx();
+        ctx.declared_routes = vec![declared_route(
+            "GET",
+            "/_stories/{slug}/page",
+            "evil-plugin",
+        )];
+        let err = super::try_build_router_inner(Vec::new(), &config, test_state(), ctx)
+            .expect_err("the story page path is the framework's");
+        assert!(
+            matches!(err, RouterBuildError::DuplicateUserRoute { .. }),
+            "expected the framework collision refusal, got {err:?}"
+        );
+        for (path, _) in crate::stories::routes() {
+            assert!(
+                super::collect_framework_get_paths(&config).contains(path),
+                "{path} is mounted but not reserved"
+            );
+        }
     }
 
     /// A shape clash is method-independent, so the check must be too.

@@ -908,15 +908,9 @@ pub(crate) fn append_framework_routes_with_env(
 
     #[cfg(feature = "maud")]
     if config.stories.enabled {
-        // The demo backends come from the gallery's own list, so the listing matches the
-        // mount (#3408).
-        for (path, handler) in [
-            (crate::stories::STORIES_PATH, "story_gallery_index"),
-            ("/_stories/{slug}", "story_gallery_story"),
-        ]
-        .into_iter()
-        .chain(crate::stories::demo_routes())
-        {
+        // The routes come from the gallery's own list, so the listing matches the mount
+        // and the path reservation (#3408).
+        for (path, handler) in crate::stories::routes() {
             infos.push(RouteInfo::framework_get(path.to_owned(), handler));
         }
     }
@@ -2168,6 +2162,10 @@ mod tests {
         assert!(
             paths.contains(&"/_stories/{slug}"),
             "enabled stories must list the detail route: {paths:?}"
+        );
+        assert!(
+            paths.contains(&"/_stories/{slug}/page"),
+            "enabled stories must list the fixture page route: {paths:?}"
         );
         // The demo backends must be listed too, or route-dump consumers cannot see them and
         // the OpenAPI/MCP collision preflight cannot reserve them.
