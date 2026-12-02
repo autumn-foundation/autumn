@@ -1,7 +1,7 @@
 //! `link_to` / `button_to`: safe, method-aware link helpers (issue #1138).
 //!
 //! The helpers are in [`autumn_ui::links`]. This module re-exports them.
-//! The method is a string or an [`http::Method`]. The CSRF token comes from
+//! The method is a string or an `http::Method`. The CSRF token comes from
 //! [`CsrfToken::token()`](crate::security::CsrfToken::token), and a hidden
 //! `_method` field goes to the
 //! [`MethodOverrideLayer`](crate::middleware::MethodOverrideLayer).
