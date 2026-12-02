@@ -20,6 +20,7 @@
 //! Start with [`Document`] and
 //! [`Catalogue`](fixture::Catalogue).
 
+pub mod a11y;
 pub mod assets;
 #[cfg(feature = "maud")]
 pub mod check;
@@ -32,6 +33,7 @@ pub mod preview;
 pub mod scripts;
 pub mod theme;
 pub mod tokens;
+pub mod widgets;
 pub mod widgets_css;
 
 pub use assets::{AssetUrls, Unhashed};

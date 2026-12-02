@@ -122,5 +122,22 @@ lives in autumn-web.
 - The preview serves `WIDGETS_CSS_ALL`, the tokens and every family, at
   `/static/css/autumn-widgets.css`. A UI crate's own features do not decide
   which widgets a fixture can show.
-- The widget markup stays in autumn-web for now: it uses autumn-web's form,
-  link and security types.
+- The widget markup moves to `autumn_ui::widgets` in steps (amendment 5).
+
+## Amendment 5: the widget markup
+
+- The widgets move to `autumn_ui::widgets`, one group per PR: charts, data
+  views and `SortDir` first; then layout, feedback and the a11y
+  primitives; then navigation, search, workflow and social.
+- autumn-web re-exports each moved widget at `autumn_web::widgets`, and
+  `SortDir` at `autumn_web::pagination`, so app code does not change.
+- A widget that takes an autumn-web type (a CSRF token, a changeset, a
+  comment) takes plain data in autumn-ui. autumn-web keeps a function with
+  the current signature that converts and calls it.
+- A family's widgets build only with the autumn-ui feature of the same name,
+  as its CSS does.
+- autumn-ui keeps no dev-dependencies. A property test of a moved widget is
+  an exhaustive loop over small inputs in autumn-ui, or stays in autumn-web
+  when it tests the public API.
+- The source gates (story coverage, CSS coverage, family features) read the
+  widget modules in both crates until the move ends.

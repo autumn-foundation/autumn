@@ -1,6 +1,7 @@
 //! Spec for the widget family features (#3408).
 //!
-//! Each opt-in family is one module in `src/widgets/`. Its feature gates the
+//! Each opt-in family is one widget module (in `src/widgets/` or in
+//! autumn-ui's `src/widgets/`). Its feature gates the
 //! module, its CSS file and its JS part. Every family is default-on, so a
 //! default build does not change.
 
@@ -12,7 +13,7 @@ use std::path::Path;
 struct Family {
     /// The Cargo feature.
     feature: &'static str,
-    /// The module in `src/widgets/`.
+    /// The widget module.
     module: &'static str,
     /// The JS part in `vendor/`, if the family has one.
     js: Option<&'static str>,
@@ -59,6 +60,19 @@ fn crate_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The directories that hold widget modules, from the autumn-web root. The
+/// widgets are moving to autumn-ui, so the spec reads both.
+const WIDGET_DIRS: &[&str] = &["src/widgets", "../autumn-ui/src/widgets"];
+
+/// The widget directory that holds `module`.
+fn module_dir(module: &str) -> &'static str {
+    WIDGET_DIRS
+        .iter()
+        .copied()
+        .find(|dir| crate_root().join(format!("{dir}/{module}.rs")).is_file())
+        .unwrap_or_else(|| panic!("no widget module `{module}` in {WIDGET_DIRS:?}"))
+}
+
 /// Read a file relative to the crate root, with LF line ends.
 fn read(path: &str) -> String {
     std::fs::read_to_string(crate_root().join(path))
@@ -102,6 +116,12 @@ fn every_family_is_a_default_feature_that_enables_maud() {
             "`{}` must enable `maud`",
             family.feature
         );
+        let forward = format!("autumn-ui/{}", family.feature);
+        assert!(
+            feature_list(&features, family.feature).contains(&forward),
+            "`{}` must turn on `{forward}`, which gates the family in autumn-ui",
+            family.feature
+        );
     }
 }
 
@@ -111,31 +131,38 @@ fn widgets_is_a_directory_module() {
         !crate_root().join("src/widgets.rs").exists(),
         "src/widgets.rs must be split into src/widgets/"
     );
-    assert!(crate_root().join("src/widgets/mod.rs").is_file());
+    for dir in WIDGET_DIRS {
+        assert!(
+            crate_root().join(format!("{dir}/mod.rs")).is_file(),
+            "{dir}"
+        );
+    }
     for module in CORE_MODULES
         .iter()
         .chain(FAMILIES.iter().map(|f| &f.module))
     {
-        let path = format!("src/widgets/{module}.rs");
-        assert!(crate_root().join(&path).is_file(), "missing {path}");
+        // `module_dir` panics on a missing module.
+        let _ = module_dir(module);
     }
 }
 
 #[test]
 fn every_module_file_is_a_known_module() {
-    let dir = crate_root().join("src/widgets");
-    for entry in std::fs::read_dir(&dir).expect("read src/widgets") {
-        let path = entry.expect("dir entry").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-            continue;
+    for dir_name in WIDGET_DIRS {
+        let dir = crate_root().join(dir_name);
+        for entry in std::fs::read_dir(&dir).expect("read a widget directory") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let stem = path.file_stem().and_then(|s| s.to_str()).expect("stem");
+            assert!(
+                stem == "mod"
+                    || CORE_MODULES.contains(&stem)
+                    || FAMILIES.iter().any(|f| f.module == stem),
+                "{dir_name}/{stem}.rs is not in CORE_MODULES or FAMILIES of this spec"
+            );
         }
-        let stem = path.file_stem().and_then(|s| s.to_str()).expect("stem");
-        assert!(
-            stem == "mod"
-                || CORE_MODULES.contains(&stem)
-                || FAMILIES.iter().any(|f| f.module == stem),
-            "src/widgets/{stem}.rs is not in CORE_MODULES or FAMILIES of this spec"
-        );
     }
 }
 
@@ -145,7 +172,7 @@ fn attrs_above(source: &str, line: &str) -> Vec<String> {
     let at = lines
         .iter()
         .position(|l| l.trim() == line)
-        .unwrap_or_else(|| panic!("no `{line}` in src/widgets/mod.rs"));
+        .unwrap_or_else(|| panic!("no `{line}` in the widget module's mod.rs"));
     lines[..at]
         .iter()
         .rev()
@@ -156,8 +183,8 @@ fn attrs_above(source: &str, line: &str) -> Vec<String> {
 
 #[test]
 fn every_family_module_is_gated_and_reexported() {
-    let mod_rs = read("src/widgets/mod.rs");
     for family in FAMILIES {
+        let mod_rs = read(&format!("{}/mod.rs", module_dir(family.module)));
         let gate = format!("#[cfg(feature = \"{}\")]", family.feature);
         for line in [
             format!("mod {};", family.module),
@@ -170,6 +197,7 @@ fn every_family_module_is_gated_and_reexported() {
         }
     }
     for module in CORE_MODULES {
+        let mod_rs = read(&format!("{}/mod.rs", module_dir(module)));
         for line in [format!("mod {module};"), format!("pub use {module}::*;")] {
             let attrs = attrs_above(&mod_rs, &line);
             assert!(

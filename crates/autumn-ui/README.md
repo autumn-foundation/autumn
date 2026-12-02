@@ -57,5 +57,14 @@ same view model by hand. See `docs/adr/0054-autumn-ui-markup-crate.md`.
   plugin assets, answers htmx requests from the mock routes, sends the app's
   CSP and reloads the page on a rebuild. See `docs/guide/ui-preview.md`.
 - `widgets-search`, `widgets-social`, `widgets-workflow`, `widgets-charts`:
-  the rules of that widget family in `widgets_css::WIDGETS_CSS`. autumn-web
-  turns on the families it builds. The preview serves every family.
+  that widget family in `widgets` and its rules in `widgets_css::WIDGETS_CSS`.
+  autumn-web turns on the families it builds. The preview serves every
+  family's CSS.
+
+## Widgets
+
+`autumn_ui::widgets` holds the framework widgets as pure functions:
+`property_list`, `data_table`, `badge`, `avatar`, `kbd` and, with
+`widgets-charts`, `sparkline`, `bar_chart` and `line_chart`. autumn-web
+re-exports them at `autumn_web::widgets`. The other widgets move here next
+(see ADR 0054, amendment 5).

@@ -2,7 +2,7 @@
 //!
 //! Needs the `widgets-charts` feature (on by default).
 
-use super::merge_class;
+use super::support::merge_class;
 
 /// Rendering options shared by [`sparkline_with`], [`bar_chart_with`], and
 /// [`line_chart_with`].
@@ -305,7 +305,7 @@ fn chart_root(
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::sparkline;
+/// use autumn_ui::widgets::sparkline;
 ///
 /// let html = sparkline(&[("Mon", 3.0), ("Tue", 5.0), ("Wed", 4.0)]).into_string();
 /// assert!(html.contains(r#"role="img""#));
@@ -363,7 +363,7 @@ fn polyline_points(coords: &[(f64, f64)]) -> String {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::bar_chart;
+/// use autumn_ui::widgets::bar_chart;
 ///
 /// let html = bar_chart(&[("Q1", 12.0), ("Q2", 19.0), ("Q3", 7.0)]).into_string();
 /// assert!(html.contains("autumn-chart--bar"));
@@ -431,7 +431,7 @@ pub fn bar_chart_with(series: &[(&str, f64)], config: &ChartConfig<'_>) -> maud:
 /// script-free inline SVG:
 ///
 /// ```rust
-/// use autumn_web::widgets::line_chart;
+/// use autumn_ui::widgets::line_chart;
 ///
 /// // Build 30 points with a loop — a smooth demo trend.
 /// let owned: Vec<(String, f64)> = (0..30)
@@ -460,7 +460,7 @@ pub fn bar_chart_with(series: &[(&str, f64)], config: &ChartConfig<'_>) -> maud:
 ///
 /// ```rust,ignore
 /// use autumn_web::aggregate::DateBucket;
-/// use autumn_web::widgets::line_chart;
+/// use autumn_ui::widgets::line_chart;
 ///
 /// // A day-bucketed signup time series.
 /// let per_day: Vec<(autumn_web::time::civil::DateTime, i64)> = repo

@@ -2058,4 +2058,48 @@ mod tests {
             "{html}"
         );
     }
+
+    proptest::proptest! {
+        /// A progress value is always in `0..=max`, and `max` is above 0.
+        #[test]
+        fn progress_value_is_always_in_range(
+            value in proptest::option::of(proptest::num::f64::ANY),
+            max in proptest::num::f64::ANY,
+        ) {
+            let html = progress("P", value, max).into_string();
+            let attr = |name: &str| -> Option<f64> {
+                let key = format!(r#" {name}=""#);
+                let at = html.find(&key)? + key.len();
+                html[at..at + html[at..].find('"')?].parse().ok()
+            };
+            let max = attr("max").expect("max");
+            proptest::prop_assert!(max.is_finite() && max > 0.0);
+            if let Some(v) = attr("value") {
+                proptest::prop_assert!((0.0..=max).contains(&v), "{} not in 0..={}", v, max);
+            }
+        }
+
+        /// A meter value and its thresholds are always in `min..=max`.
+        #[test]
+        fn meter_values_are_always_in_range(
+            value in proptest::num::f64::ANY,
+            a in proptest::num::f64::ANY,
+            b in proptest::num::f64::ANY,
+            low in proptest::num::f64::ANY,
+        ) {
+            let html = meter_with("M", value, a..=b, &MeterConfig::new().low(low)).into_string();
+            let attr = |name: &str| -> Option<f64> {
+                let key = format!(r#" {name}=""#);
+                let at = html.find(&key)? + key.len();
+                html[at..at + html[at..].find('"')?].parse().ok()
+            };
+            let (min, max) = (attr("min").expect("min"), attr("max").expect("max"));
+            proptest::prop_assert!(min.is_finite() && max.is_finite() && min <= max);
+            let v = attr("value").expect("value");
+            proptest::prop_assert!((min..=max).contains(&v));
+            if let Some(l) = attr("low") {
+                proptest::prop_assert!((min..=max).contains(&l));
+            }
+        }
+    }
 }
