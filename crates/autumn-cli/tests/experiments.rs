@@ -401,10 +401,24 @@ async fn experiments_srm_flags_a_lopsided_split_and_reopens_the_window_on_new_we
     assert_eq!(report["total"], 0);
     assert!(report["since"].is_string(), "{report}");
 
-    // 600/400 under the new 60/40 weights is healthy.
+    // 600/400 under the new 60/40 weights.
     seed_assignments(&url, "checkout_flow", "control", "c2", 600).await;
     seed_assignments(&url, "checkout_flow", "treatment", "t2", 400).await;
-    let (stdout, _) = run_autumn_ok(tmp.path(), &["experiments", "srm", "checkout_flow"], &envs);
+    // Inside the default settle time they do not count yet: a replica may
+    // still have been bucketing with the old weights.
+    let (stdout, _) = run_autumn_ok(
+        tmp.path(),
+        &["experiments", "srm", "checkout_flow", "--json"],
+        &envs,
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["total"], 0, "{report}");
+    // With no settle time they count, and the split is healthy.
+    let (stdout, _) = run_autumn_ok(
+        tmp.path(),
+        &["experiments", "srm", "checkout_flow", "--settle", "0"],
+        &envs,
+    );
     assert!(
         stdout.contains("No sample ratio mismatch"),
         "stdout: {stdout}"

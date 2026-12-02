@@ -254,9 +254,11 @@ Sample ratio check: checkout_v2 (all assignments, overrides excluded)
 - **Only assignments since the weights were last set count.** Sticky
   assignments made under older weights were bucketed against a split the
   experiment no longer has. The window opens at the last `created`, `updated`
-  or `set_weights` entry in the change log. Replicas pick up new weights
-  within seconds, so a few assignments right after a change may still follow
-  the old split; on a busy experiment this is noise.
+  or `set_weights` entry in the change log, plus a settle time (`--settle`,
+  default 300 seconds). Replicas serve their cached weights while they reload,
+  so an assignment made just after a change can still follow the old split.
+  One of those landing in a variant the new weights turned off would otherwise
+  read as a mismatch forever.
 - **Expected counts come from the bucketer, not the weight ratio.** Actors
   hash into 10,000 buckets, and each variant's share is the buckets the
   framework actually gives it. Weights that do not divide 10,000 evenly (say

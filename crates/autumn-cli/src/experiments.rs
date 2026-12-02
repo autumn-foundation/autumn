@@ -60,6 +60,8 @@ pub struct SrmOptions {
     pub alpha: f64,
     /// Print the report as JSON instead of a table.
     pub json: bool,
+    /// Seconds after the last weight change before assignments count.
+    pub settle_secs: u32,
 }
 
 // ── SQL helpers ──────────────────────────────────────────────────────────────
@@ -77,15 +79,22 @@ const STATUS_SQL: &str = "SELECT name, description, state::text, variants::text,
 // The SRM window opens at the last change that could have set the weights. Sticky assignments
 // made under earlier weights were bucketed against a split the experiment no longer has, so they
 // are left out. `created` and `updated` come from the app and the admin plugin, `set_weights` from
-// the app (bare) and this CLI (`set_weights=<json>`). A macro, so `concat!` can splice it into both
-// queries below.
+// the app (bare) and this CLI (`set_weights=<json>`). Replicas serve a cached config while they
+// reload, so the window opens `$2` seconds after the change: an assignment bucketed under the old
+// weights in that gap would otherwise count against the new ones for good. A macro, so `concat!`
+// can splice it into both queries below.
 macro_rules! srm_window_start {
     () => {
-        "SELECT MAX(changed_at) FROM autumn_experiment_changes \
+        "SELECT MAX(changed_at) + make_interval(secs => $2::float8) \
+         FROM autumn_experiment_changes \
          WHERE experiment = $1 \
          AND (mutation IN ('created', 'updated') OR left(mutation, 11) = 'set_weights')"
     };
 }
+
+/// How long after a weight change the SRM window opens when the caller gives
+/// no `--settle`: well past the seconds a replica takes to reload.
+pub const DEFAULT_SRM_SETTLE_SECS: u32 = 300;
 
 const SRM_CONFIG_SQL: &str = concat!(
     "SELECT state::text, variants::text, (",
@@ -278,8 +287,15 @@ pub fn run_srm(opts: &SrmOptions) {
             .start()
             .await
             .pg()?;
-        let config = txn.query(SRM_CONFIG_SQL, &[&opts.name]).await.pg()?;
-        let counts = txn.query(SRM_COUNTS_SQL, &[&opts.name]).await.pg()?;
+        let settle = f64::from(opts.settle_secs);
+        let config = txn
+            .query(SRM_CONFIG_SQL, &[&opts.name, &settle])
+            .await
+            .pg()?;
+        let counts = txn
+            .query(SRM_COUNTS_SQL, &[&opts.name, &settle])
+            .await
+            .pg()?;
         txn.commit().await.pg()?;
         Ok((config, counts))
     });
@@ -304,7 +320,7 @@ pub fn run_srm(opts: &SrmOptions) {
     } else {
         let window = since.as_deref().map_or_else(
             || "all assignments".to_owned(),
-            |s| format!("assignments since the weights were last set, {s}"),
+            |s| format!("assignments from {s}, once the last weight change settled"),
         );
         print!("{}", srm::render_text(&opts.name, &window, &report));
     }
@@ -410,6 +426,7 @@ mod tests {
             assert!(sql.contains("autumn_experiment_changes"), "{sql}");
             assert!(sql.contains("'set_weights'"), "{sql}");
             assert!(sql.contains("'created', 'updated'"), "{sql}");
+            assert!(sql.contains("make_interval(secs => $2"), "{sql}");
             assert!(!sql.contains(":'"), "{sql}");
         }
     }

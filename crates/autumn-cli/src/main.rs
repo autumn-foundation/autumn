@@ -4618,6 +4618,10 @@ enum ExperimentsCommands {
     /// duplicating actors on one side, and the experiment's results cannot be
     /// trusted until it is found. Run it before reading any results.
     ///
+    /// Assignments in the first --settle seconds after a weight change are
+    /// left out: replicas may still bucket with the old weights while they
+    /// reload.
+    ///
     /// Exits 0 when healthy or inconclusive, 3 on a mismatch.
     ///
     /// # Example
@@ -4634,6 +4638,9 @@ enum ExperimentsCommands {
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
+        /// Seconds after the last weight change before assignments count.
+        #[arg(long, value_name = "SECS", default_value_t = experiments::DEFAULT_SRM_SETTLE_SECS)]
+        settle: u32,
     },
 }
 
@@ -6944,8 +6951,18 @@ fn run_command(command: Commands) {
                     actor,
                 });
             }
-            ExperimentsCommands::Srm { name, alpha, json } => {
-                experiments::run_srm(&experiments::SrmOptions { name, alpha, json });
+            ExperimentsCommands::Srm {
+                name,
+                alpha,
+                json,
+                settle,
+            } => {
+                experiments::run_srm(&experiments::SrmOptions {
+                    name,
+                    alpha,
+                    json,
+                    settle_secs: settle,
+                });
             }
         },
         Commands::DevLoopBench {
