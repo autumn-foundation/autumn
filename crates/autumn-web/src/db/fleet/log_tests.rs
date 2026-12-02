@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::generations::{self, Manifest, RemoteRecord};
-use super::generations_tests::{HOUR, Host, acme, complete, host_with, objects, own, read, write};
+use super::generations_tests::{
+    HOUR, Host, acme, complete, host_with, install, objects, own, read, replication_on, write,
+};
 use super::test_engine::TextEngine;
 use crate::db::fleet_engine::LogPosition;
 use crate::db::fleet_ownership::MemoryOwnership;
@@ -365,4 +367,92 @@ async fn stats_and_health_report_the_log_mode_and_its_rpo() {
     assert_eq!(health.details["ship_mode"], "log");
     assert_eq!(health.details["rpo_seconds"], HOUR.as_secs());
     a.fleet.close_all().await;
+}
+
+/// A clock the test sets, also back.
+#[derive(Debug)]
+struct SetClock(std::sync::Mutex<crate::time::Timestamp>);
+
+impl SetClock {
+    fn at(ms: i64) -> Arc<Self> {
+        Arc::new(Self(std::sync::Mutex::new(
+            crate::time::Timestamp::from_millisecond(ms).unwrap(),
+        )))
+    }
+
+    fn set(&self, ms: i64) {
+        *self.0.lock().unwrap() = crate::time::Timestamp::from_millisecond(ms).unwrap();
+    }
+}
+
+impl crate::time::ClockSource for SetClock {
+    fn now(&self) -> crate::time::Timestamp {
+        *self.0.lock().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_clock_step_back_keeps_the_records_and_bases_in_ship_order() {
+    const T: i64 = 1_800_000_000_000;
+    let tmp = tempfile::tempdir().unwrap();
+    let clock = SetClock::at(T + 100);
+    let destination: Arc<dyn crate::replication::ReplicaDestination> =
+        Arc::new(crate::replication::FileDestination::new(tmp.path().join("replicas")).unwrap());
+    let replication = replication_on(
+        tmp.path(),
+        "control.db",
+        false,
+        Duration::ZERO,
+        destination,
+        Arc::clone(&clock) as _,
+    );
+    let a = install(
+        tmp.path(),
+        "vol-a",
+        log_engine(),
+        false,
+        Duration::ZERO,
+        replication,
+    );
+    let key = acme(&a.fleet);
+    write(&a, &key, "plan").await;
+    let base = a.fleet.ship_now(&key).await.unwrap().generation.unwrap();
+    clock.set(T + 200);
+    write(&a, &key, "ship").await;
+    a.fleet.ship_now(&key).await.unwrap();
+    // The clock steps back below the first record.
+    clock.set(T + 150);
+    write(&a, &key, "run").await;
+    a.fleet.ship_now(&key).await.unwrap();
+    let shipped = records(&a, &key, &base);
+    let times: Vec<i64> = shipped.iter().map(|record| record.created_ms - T).collect();
+    assert_eq!(
+        times,
+        [200, 200],
+        "a later record is not dated before an earlier one"
+    );
+    // A restore to the time of the first record takes both: the second is
+    // dated with it.
+    let chain = generations::log_chain(&shipped, LogPosition::new(1), T + 200);
+    assert_eq!(spans(&chain), [(1, 2), (2, 3)]);
+
+    // A gap forces a base while the clock is still behind: it is dated at
+    // or after the records it holds.
+    a.fleet.engine().log_gap.store(true, Ordering::Release);
+    write(&a, &key, "after").await;
+    let next = a.fleet.ship_now(&key).await.unwrap().generation.unwrap();
+    let created = segment_ms(&next);
+    assert!(
+        created >= T + 200,
+        "the base at {} is before a record it holds",
+        created - T
+    );
+    a.fleet.close_all().await;
+}
+
+/// The creation time of generation `id`.
+fn segment_ms(id: &str) -> i64 {
+    crate::replication::segment::parse_generation_id(id)
+        .unwrap()
+        .created_ms
 }

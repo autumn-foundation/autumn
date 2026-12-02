@@ -585,6 +585,10 @@ pub struct LogTail {
     pub created_ms: i64,
     /// The last change in the replica: the base, or the last record.
     pub through: LogPosition,
+    /// When the base or the last record shipped, epoch milliseconds. A later
+    /// record or base is never dated before it, also after a clock step
+    /// back: a restore to a time then keeps the ship order.
+    pub last_ms: i64,
     /// When the base shipped, or was found unchanged.
     pub base_at: Timestamp,
 }
@@ -1278,9 +1282,13 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         let record = RemoteRecord {
             from: tail.through,
             through,
-            // Never before its base: a restore to a time takes the base
-            // first.
-            created_ms: replication.now().as_millisecond().max(tail.created_ms),
+            // Never before its base or the record before it: a restore to a
+            // time takes them in ship order.
+            created_ms: replication
+                .now()
+                .as_millisecond()
+                .max(tail.created_ms)
+                .max(tail.last_ms),
             sha256,
         };
         let root = replication.root_for(key);
@@ -1290,6 +1298,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             .map_err(|e| ship_error(key, e))?;
         target.slot.set_log_tail(Some(LogTail {
             through,
+            last_ms: record.created_ms,
             ..tail.clone()
         }));
         self.inner.engine.log_shipped(&target.handle, through);
@@ -1330,10 +1339,14 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             .newest_generation(key)
             .map_err(unavailable)?
             .map(Timestamp::as_millisecond);
+        // After the last base, and after the last record of this open: a
+        // new base holds the records before it.
+        let record_floor = slot.log_tail().map_or(i64::MIN, |tail| tail.last_ms);
         let created_ms = replication
             .now()
             .as_millisecond()
-            .max(floor_ms.map_or(i64::MIN, |ms| ms.saturating_add(1)));
+            .max(floor_ms.map_or(i64::MIN, |ms| ms.saturating_add(1)))
+            .max(record_floor);
         let id = segment::generation_id(created_ms, replication.entropy().next_u64());
         let unchanged = ShipReport {
             generation: None,
@@ -1388,6 +1401,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
                 generation: id.clone(),
                 created_ms,
                 through: position,
+                last_ms: created_ms,
                 base_at: replication.now(),
             }));
             self.inner.engine.log_shipped(&target.handle, position);
@@ -2100,6 +2114,7 @@ mod tests {
             generation: "g".to_owned(),
             created_ms: 0,
             through: LogPosition::new(0),
+            last_ms: 0,
             base_at: at,
         };
         let every = Duration::from_mins(1);

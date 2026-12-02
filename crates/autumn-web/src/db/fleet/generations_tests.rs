@@ -107,6 +107,25 @@ fn replication(
     destination: Arc<dyn ReplicaDestination>,
 ) -> FleetReplication {
     let clock: Arc<dyn crate::time::ClockSource> = Arc::new(crate::time::SystemClock);
+    replication_on(
+        dir,
+        control_db,
+        restore_missing,
+        retention,
+        destination,
+        clock,
+    )
+}
+
+/// As [`replication`], on `clock`.
+pub(super) fn replication_on(
+    dir: &Path,
+    control_db: &str,
+    restore_missing: bool,
+    retention: Duration,
+    destination: Arc<dyn ReplicaDestination>,
+    clock: Arc<dyn crate::time::ClockSource>,
+) -> FleetReplication {
     let tombstones = Arc::new(FleetTombstones::new(
         control(dir, control_db),
         Arc::clone(&clock),
@@ -139,7 +158,7 @@ fn volume_seed(volume: &str) -> u64 {
 }
 
 /// A fleet on volume `volume` with `replication` installed.
-fn install(
+pub(super) fn install(
     dir: &Path,
     volume: &str,
     engine: TextEngine,
