@@ -142,6 +142,17 @@ Everything here is addressed to someone maintaining an `autumn-plugin-*` /
   `FleetOwnership`s on one store share their rows, so the release of one
   ended the lease of the other. Stop the fleet's `spawn_ownership` loop
   before `release_ownership`: the last fleet to call it releases the ranges.
+- **Experimental surface changed:** `db::fleet_engine` adds
+  `ShipMode::Log { every, base_every }`, continuous replication for an
+  engine plugin, and the `FleetEngine` methods `log_base`, `read_log`,
+  `log_shipped` and `replay_log` with the types `LogPosition`, `LogBase`,
+  `LogRead` and `LogRecord`. The new methods have defaults that refuse
+  with `NotReplicated`, so an engine in `Generations` or `Rebuild` mode
+  needs no change. To replicate an engine's own log, implement the four
+  methods and return `ShipMode::Log`. See "Log mode" in
+  `docs/guide/sqlite-fleet.md`. A lake sink for such an engine replays
+  `LakeMember::log` on the restored base before it reads it. The
+  conformance kit adds `fleet-log-replay`, which skips outside `Log` mode.
 - **New stable surface:** {additive APIs plugin authors can now rely on — or
   "none". These are not breaking; they are why a plugin author reads this
   section for the good news too.}

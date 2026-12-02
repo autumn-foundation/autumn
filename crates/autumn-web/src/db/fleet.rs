@@ -74,7 +74,9 @@ use std::time::Duration;
 use tokio::sync::{Notify, OnceCell};
 use tokio_util::sync::CancellationToken;
 
-pub use super::fleet_engine::{ContinuousShipper, FleetEngine, ShipMode};
+pub use super::fleet_engine::{
+    ContinuousShipper, FleetEngine, LogBase, LogPosition, LogRead, LogRecord, ShipMode,
+};
 use crate::config::DatabaseFleetConfig;
 use crate::error::AutumnError;
 use crate::fleet_layout::{FleetDbKey, FleetLayoutError, FleetMode, FleetPathTemplate, TenantDbId};
@@ -208,7 +210,7 @@ mod replica {
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
-/// Generation shipping: `ShipMode::Generations`.
+/// Generation shipping: `ShipMode::Generations` and `ShipMode::Log`.
 #[cfg(feature = "sqlite")]
 pub(crate) mod generations;
 
@@ -925,11 +927,12 @@ pub struct FleetStats {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct ShipReport {
-    /// The id of the new generation in `generations` mode. `None` when
-    /// nothing changed, or in `continuous` mode.
+    /// The id of the new generation in `generations` mode, or of a new base
+    /// in `log` mode. `None` when nothing changed, for a log record, or in
+    /// `continuous` mode.
     pub generation: Option<String>,
-    /// Objects with new data: files of a generation, or WAL segments and a
-    /// base snapshot.
+    /// Objects with new data: files of a generation, one log record, or WAL
+    /// segments and a base snapshot.
     pub shipped: usize,
     /// Files whose hash the previous generation holds. They are not
     /// shipped again.
@@ -3026,15 +3029,17 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     }
 
     /// Ship the open database of `key` now: one generation in
-    /// `generations` mode, one WAL tick in `continuous` mode. Core checks
-    /// the fence before each write.
+    /// `generations` mode, one WAL tick in `continuous` mode, and in `log`
+    /// mode the log since the last record (or a base when one is due).
+    /// Core checks the fence before each write.
     ///
     /// # Errors
     ///
     /// [`FleetError::NotReplicated`] with no replica, or in `rebuild` mode.
     /// [`FleetError::Fenced`] when a newer epoch owns the replica.
     /// [`FleetError::Unavailable`] when the database is not open in this
-    /// process, or the ship failed. The error of [`FleetEngine::snapshot`].
+    /// process, or the ship failed. The error of [`FleetEngine::snapshot`],
+    /// [`FleetEngine::log_base`] or [`FleetEngine::read_log`].
     pub async fn ship_now(&self, key: &FleetDbKey) -> Result<ShipReport, FleetError> {
         self.check_key(key)?;
         self.ship_replica(key).await
@@ -3042,7 +3047,8 @@ impl<E: FleetEngine> DatabaseFleet<E> {
 
     /// Bring the database of `key` back from its newest replica, as an
     /// operator does after a loss. `generations`: the newest generation.
-    /// `continuous`: the latest WAL state. `rebuild`: the engine builds it
+    /// `log`: the newest base and the log records after it, replayed by
+    /// [`FleetEngine::replay_log`]. `continuous`: the latest WAL state. `rebuild`: the engine builds it
     /// again ([`FleetEngine::rebuild`]).
     ///
     /// It takes the tombstone row of a delete, so it undoes a delete within
@@ -6580,6 +6586,9 @@ mod engine_tests;
 
 #[cfg(all(test, feature = "sqlite"))]
 mod generations_tests;
+
+#[cfg(all(test, feature = "sqlite"))]
+mod log_tests;
 
 #[cfg(all(test, feature = "sqlite"))]
 mod local_restore_tests;

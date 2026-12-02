@@ -184,8 +184,9 @@ Issue #3642 changed the sketch in these ways:
 - The memory budget keeps one database open, and closes only a database
   that holds memory.
 - An open checks and writes the epoch stamp in one transaction.
-- `ShipMode` has `Continuous` and `Rebuild`. Step 3 adds `Generations`. The
-  enum is `#[non_exhaustive]`.
+- `ShipMode` has `Continuous` and `Rebuild`. Step 3 adds `Generations`.
+  `Log` came later (see "Notes on log shipping"). The enum is
+  `#[non_exhaustive]`.
 - The name `DatabaseFleet` stays through a default type parameter, not a
   type alias. An alias cannot have the name of the generic type in the same
   module. With `sqlite`, `DatabaseFleet` is `DatabaseFleet<SqliteEngine>`.
@@ -290,7 +291,8 @@ pub enum ShipMode {
 Step 3 changed this section in these ways:
 
 - `ContinuousShipper` is sealed. Core has one continuous shipper, `SQLite`
-  WAL shipping, and drives it. A plugin engine uses `Generations`.
+  WAL shipping, and drives it. A plugin engine uses `Generations`, or `Log`
+  for continuous replication of its own log.
 - `install_replication` is on `DatabaseFleet<E>`. The ship mode decides
   what it starts. `Rebuild` starts nothing, and the tombstones still apply.
 - The fence is `ShipFence` in `replication/fence.rs`. Before each `put` it
@@ -343,6 +345,39 @@ Step 3 changed this section in these ways:
   A fleet with ownership and no replica logs one warning, at boot or at its
   first open. `verification/fleet_replication_install.rs` models the
   installer and the warning.
+
+##### Notes on log shipping
+
+`ContinuousShipper` stays sealed: it streams SQLite WAL frames, and core
+drives it. A plugin engine gets continuous replication through a new mode,
+`ShipMode::Log { every, base_every }`, built on the generation layout:
+
+- A base is a generation. Its manifest records the log position its files
+  hold (`log`). Core ships one at the first ship of each open, every
+  `base_every`, and when the engine reports a gap in its log
+  (`LogRead::Gap`).
+- Between bases, core calls `read_log(from)` every `every` and ships what
+  is new as one object, `generations/<id>/log/<from>-<through>-<ms>-<sha256>`,
+  through the fence. Then it calls `log_shipped(through)`, so the engine may
+  drop its log. No change ships nothing.
+- A restore takes the newest base (the same epoch and time order), then the
+  records that follow its position without a gap and at or before the
+  target, checks each hash, and calls `replay_log` on the staged copy before
+  it publishes it. Of two records at one position, the longer one wins.
+- The prune, the tombstones, the epoch markers and `purge_replica` need no
+  change: records sit under their base's prefix.
+- The close ships the last record. A failed close is kept as unshipped
+  work, and its retry ships a whole base.
+- The lake gives a base's records to the sink (`LakeMember::log`). Core has
+  no engine there, so a sink for the engine replays them.
+- `plugin_conformance::fleet` adds `fleet-log-replay`.
+  `verification/fleet_generations.rs` proves that the restore walk gives a
+  contiguous chain and that a replay of it holds exactly the log through its
+  end.
+
+The engine methods (`log_base`, `read_log`, `log_shipped`, `replay_log`)
+have defaults that refuse with `NotReplicated`, so engines in other modes
+do not change.
 
 #### 6. `LakeSink`
 

@@ -16,7 +16,7 @@ use crate::fleet_layout::{FleetDbKey, FleetMode};
 use crate::replication::{FileDestination, ReplicaDestination, ReplicationSettings, segment};
 
 const BASE: &str = "app/gen";
-const HOUR: Duration = Duration::from_hours(1);
+pub(super) const HOUR: Duration = Duration::from_hours(1);
 const TTL: Duration = Duration::from_secs(30);
 
 fn config(root: &Path, restore_missing: bool, retention: Duration) -> DatabaseFleetConfig {
@@ -55,14 +55,14 @@ fn control(
     .unwrap()
 }
 
-struct Host {
-    fleet: DatabaseFleet<TextEngine>,
-    replication: Arc<FleetReplication>,
+pub(super) struct Host {
+    pub(super) fleet: DatabaseFleet<TextEngine>,
+    pub(super) replication: Arc<FleetReplication>,
 }
 
 /// A host with volume `volume` and control database `control_db`. Every
 /// host shares the replica directory `dir/replicas`.
-fn host_with(
+pub(super) fn host_with(
     dir: &Path,
     volume: &str,
     control_db: &str,
@@ -190,12 +190,12 @@ fn host(dir: &Path, volume: &str, restore_missing: bool) -> Host {
     )
 }
 
-fn acme<E: super::FleetEngine>(fleet: &DatabaseFleet<E>) -> FleetDbKey {
+pub(super) fn acme<E: super::FleetEngine>(fleet: &DatabaseFleet<E>) -> FleetDbKey {
     fleet.key_for("acme").unwrap()
 }
 
 /// Every object of the replica of `key`.
-fn objects(host: &Host, key: &FleetDbKey) -> Vec<String> {
+pub(super) fn objects(host: &Host, key: &FleetDbKey) -> Vec<String> {
     let root = host.replication.root_for(key);
     host.replication
         .destination()
@@ -204,7 +204,7 @@ fn objects(host: &Host, key: &FleetDbKey) -> Vec<String> {
 }
 
 /// The ids of the complete generations of `key`, oldest first.
-fn complete(host: &Host, key: &FleetDbKey) -> Vec<String> {
+pub(super) fn complete(host: &Host, key: &FleetDbKey) -> Vec<String> {
     let root = host.replication.root_for(key);
     super::generations::complete_generations(&root, &objects(host, key))
         .into_iter()
@@ -212,21 +212,25 @@ fn complete(host: &Host, key: &FleetDbKey) -> Vec<String> {
         .collect()
 }
 
-async fn write(host: &Host, key: &FleetDbKey, value: &str) {
+pub(super) async fn write(host: &Host, key: &FleetDbKey, value: &str) {
     let db = host.fleet.open(key).await.unwrap();
     TextEngine::write(db.handle(), value).unwrap();
 }
 
-async fn read(host: &Host, key: &FleetDbKey) -> Vec<String> {
+pub(super) async fn read(host: &Host, key: &FleetDbKey) -> Vec<String> {
     let db = host.fleet.open(key).await.unwrap();
     TextEngine::read(db.handle()).unwrap()
 }
 
-fn owner(name: &str) -> OwnerId {
+pub(super) fn owner(name: &str) -> OwnerId {
     OwnerId::new(name).unwrap()
 }
 
-async fn own(host: &Host, store: &Arc<MemoryOwnership>, name: &str) -> Arc<FleetOwnership> {
+pub(super) async fn own(
+    host: &Host,
+    store: &Arc<MemoryOwnership>,
+    name: &str,
+) -> Arc<FleetOwnership> {
     let ownership = Arc::new(
         FleetOwnership::new(
             Arc::clone(store) as _,
