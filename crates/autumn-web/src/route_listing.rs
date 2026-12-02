@@ -908,16 +908,9 @@ pub(crate) fn append_framework_routes_with_env(
 
     #[cfg(feature = "maud")]
     if config.stories.enabled {
-        // The demo backends come from the gallery's own list, so the listing matches the
-        // mount (#3408).
-        for (path, handler) in [
-            (crate::stories::STORIES_PATH, "story_gallery_index"),
-            ("/_stories/{slug}", "story_gallery_story"),
-            ("/_stories/{slug}/page", "story_gallery_page"),
-        ]
-        .into_iter()
-        .chain(crate::stories::demo_routes())
-        {
+        // The routes come from the gallery's own list, so the listing matches the mount
+        // and the path reservation (#3408).
+        for (path, handler) in crate::stories::routes() {
             infos.push(RouteInfo::framework_get(path.to_owned(), handler));
         }
     }

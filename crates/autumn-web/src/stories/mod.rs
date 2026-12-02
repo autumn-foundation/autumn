@@ -582,6 +582,19 @@ pub struct StoriesConfig {
     pub enabled: bool,
 }
 
+/// Path and handler name of each route that [`story_router`] mounts: the
+/// index, a story, a fixture page, then the demo backends. The route listing
+/// and the router's path reservation read this list.
+pub(crate) fn routes() -> Vec<(&'static str, &'static str)> {
+    let mut routes = vec![
+        (STORIES_PATH, "story_gallery_index"),
+        (STORY_DETAIL_PATH, "story_gallery_story"),
+        (STORY_PAGE_PATH, "story_gallery_page"),
+    ];
+    routes.extend(demo_routes());
+    routes
+}
+
 /// Path and handler name of each demo backend that [`story_router`] mounts.
 /// The route listing and the router's path reservation read this list. A
 /// router test checks that each path in it is mounted. A family's demo routes
