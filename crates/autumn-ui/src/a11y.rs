@@ -23,9 +23,40 @@ pub fn is_blank(text: &str) -> bool {
     })
 }
 
+/// The `type` of a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ButtonType {
+    /// `type="button"`: an inert button driven by JavaScript or htmx.
+    #[default]
+    Button,
+    /// `type="submit"`: submits the enclosing form.
+    Submit,
+    /// `type="reset"`: resets the enclosing form.
+    Reset,
+}
+
+impl ButtonType {
+    /// The value of the `type` attribute.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Submit => "submit",
+            Self::Reset => "reset",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_blank;
+    use super::{ButtonType, is_blank};
+
+    #[test]
+    fn button_type_is_the_attribute_value() {
+        assert_eq!(ButtonType::default().as_str(), "button");
+        assert_eq!(ButtonType::Submit.as_str(), "submit");
+        assert_eq!(ButtonType::Reset.as_str(), "reset");
+    }
 
     #[test]
     fn blank_is_white_space_and_zero_width_only() {

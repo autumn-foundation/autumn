@@ -131,10 +131,6 @@
 
 // The core modules compile with `maud`. `nav` also holds `localized_path`,
 // which needs no `maud`. Each opt-in family has its own feature.
-#[cfg(feature = "maud")]
-mod feedback;
-#[cfg(feature = "maud")]
-mod layout;
 mod nav;
 #[cfg(feature = "widgets-search")]
 mod search;
@@ -143,15 +139,13 @@ mod social;
 #[cfg(feature = "widgets-workflow")]
 mod workflow;
 
-// The chart and data widgets, `SortDir`, and the shared helpers are in
-// autumn-ui, so a UI crate renders the same markup.
+// The layout, feedback, chart and data widgets, `SortDir`, and the shared
+// helpers are in autumn-ui, so a UI crate renders the same markup.
 #[cfg(feature = "maud")]
-use autumn_ui::widgets::support::{assert_named, merge_class, selector_to_id};
+use autumn_ui::widgets::support::merge_class;
+#[cfg(feature = "widgets-search")]
+use autumn_ui::widgets::support::selector_to_id;
 pub use autumn_ui::widgets::*;
-#[cfg(feature = "maud")]
-pub use feedback::*;
-#[cfg(feature = "maud")]
-pub use layout::*;
 pub use nav::*;
 #[cfg(feature = "widgets-search")]
 pub use search::*;
@@ -160,6 +154,48 @@ pub use social::*;
 
 #[cfg(feature = "widgets-workflow")]
 pub use workflow::*;
+
+/// Render an [`AlertVariant::Error`] alert that lists every field error in
+/// a [`Changeset`](crate::form::Changeset), or `None` when the changeset is
+/// valid.
+///
+/// This calls [`autumn_ui::widgets::error_summary`] with the changeset's
+/// errors. See there for the markup, the field links and the focus rule.
+///
+/// # Example
+///
+/// ```rust
+/// use std::collections::HashMap;
+/// use autumn_web::form::Changeset;
+/// use autumn_web::widgets::error_summary;
+///
+/// let valid = Changeset::new(());
+/// assert!(error_summary(&valid).is_none());
+///
+/// let mut errs = HashMap::new();
+/// errs.insert("email".to_string(), vec!["is invalid".to_string()]);
+/// errs.insert("name".to_string(), vec!["must be <set>".to_string()]);
+/// let invalid = Changeset::from_errors((), errs);
+/// let out = error_summary(&invalid).unwrap().into_string();
+/// assert!(out.contains(r#"class="autumn-alert autumn-alert--error""#));
+/// assert!(out.contains(r##"<a href="#email">is invalid</a>"##));
+/// assert!(out.contains("must be &lt;set&gt;")); // caller text escaped
+/// assert!(out.contains(r#"tabindex="-1""#));
+/// assert!(out.contains(" autofocus"));
+/// ```
+#[cfg(feature = "maud")]
+#[must_use]
+pub fn error_summary<T>(changeset: &crate::form::Changeset<T>) -> Option<maud::Markup> {
+    if changeset.is_valid() {
+        return None;
+    }
+    autumn_ui::widgets::error_summary(
+        changeset
+            .all_errors()
+            .iter()
+            .map(|(field, messages)| (field.as_str(), messages.as_slice())),
+    )
+}
 
 /// `url` with its comment-page cursor set to `after`.
 ///
@@ -191,40 +227,53 @@ pub(crate) fn with_page_cursor(url: &str, after: Option<i64>) -> String {
     out
 }
 
-// The toast constants need no `maud`: an app without `maud` can still target the
-// region in an OOB swap or an `HX-Trigger`.
+// Property tests for widgets that live in autumn-ui, which has no
+// dev-dependencies.
+#[cfg(all(test, feature = "maud"))]
+mod proptests {
+    use super::{MeterConfig, meter_with, progress};
 
-/// The default id for the `toast_region` container, and the OOB target
-/// `toast` appends into.
-///
-/// Drop `toast_region(DEFAULT_TOAST_REGION_ID)` once in your base layout;
-/// `toast(msg, variant)` then appends into it out-of-band.
-pub const DEFAULT_TOAST_REGION_ID: &str = "toast-region";
+    proptest::proptest! {
+        /// A progress value is always in `0..=max`, and `max` is above 0.
+        #[test]
+        fn progress_value_is_always_in_range(
+            value in proptest::option::of(proptest::num::f64::ANY),
+            max in proptest::num::f64::ANY,
+        ) {
+            let html = progress("P", value, max).into_string();
+            let attr = |name: &str| -> Option<f64> {
+                let key = format!(r#" {name}=""#);
+                let at = html.find(&key)? + key.len();
+                html[at..at + html[at..].find('"')?].parse().ok()
+            };
+            let max = attr("max").expect("max");
+            proptest::prop_assert!(max.is_finite() && max > 0.0);
+            if let Some(v) = attr("value") {
+                proptest::prop_assert!((0.0..=max).contains(&v), "{} not in 0..={}", v, max);
+            }
+        }
 
-/// The time a toast shows before it fades out, when you do not set
-/// `ToastConfig::duration`. The stylesheet default (`5s`) must match.
-pub const DEFAULT_TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Render `content` inside the `<h1>`–`<h6>` element selected by `level`, with
-/// `class` applied and an optional `id` (used by [`modal`] so `aria-labelledby`
-/// has a target). Shared by every widget with a configurable heading level
-/// (`card`, `hero`, `modal`, ...) so an `HeadingLevel` variant is matched in
-/// one place.
-#[cfg(feature = "maud")]
-fn heading(
-    level: HeadingLevel,
-    id: Option<&str>,
-    class: &str,
-    content: &maud::Markup,
-) -> maud::Markup {
-    maud::html! {
-        @match level {
-            HeadingLevel::H1 => h1 id=[id] class=(class) { (content) },
-            HeadingLevel::H2 => h2 id=[id] class=(class) { (content) },
-            HeadingLevel::H3 => h3 id=[id] class=(class) { (content) },
-            HeadingLevel::H4 => h4 id=[id] class=(class) { (content) },
-            HeadingLevel::H5 => h5 id=[id] class=(class) { (content) },
-            HeadingLevel::H6 => h6 id=[id] class=(class) { (content) },
+        /// A meter value and its thresholds are always in `min..=max`.
+        #[test]
+        fn meter_values_are_always_in_range(
+            value in proptest::num::f64::ANY,
+            a in proptest::num::f64::ANY,
+            b in proptest::num::f64::ANY,
+            low in proptest::num::f64::ANY,
+        ) {
+            let html = meter_with("M", value, a..=b, &MeterConfig::new().low(low)).into_string();
+            let attr = |name: &str| -> Option<f64> {
+                let key = format!(r#" {name}=""#);
+                let at = html.find(&key)? + key.len();
+                html[at..at + html[at..].find('"')?].parse().ok()
+            };
+            let (min, max) = (attr("min").expect("min"), attr("max").expect("max"));
+            proptest::prop_assert!(min.is_finite() && max.is_finite() && min <= max);
+            let v = attr("value").expect("value");
+            proptest::prop_assert!((min..=max).contains(&v));
+            if let Some(l) = attr("low") {
+                proptest::prop_assert!((min..=max).contains(&l));
+            }
         }
     }
 }

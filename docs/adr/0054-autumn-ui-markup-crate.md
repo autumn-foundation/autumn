@@ -141,3 +141,18 @@ lives in autumn-web.
   when it tests the public API.
 - The source gates (story coverage, CSS coverage, family features) read the
   widget modules in both crates until the move ends.
+
+## Amendment 6: layout, feedback and links
+
+- The layout and feedback widgets, `ButtonType`, and the link helpers
+  (`link_to`, `button_to`, `method_input`) are in autumn-ui.
+  `autumn_web::links`, `autumn_web::form::method_input` and
+  `autumn_web::a11y::ButtonType` re-export them.
+- `button_to`, `button_to_with` and `confirm_action` take the method as
+  `impl AsRef<str>`. An `http::Method` still works, so app code does not
+  change. autumn-ui does not depend on `http` for markup.
+- `autumn_ui::widgets::error_summary` takes the field errors as pairs.
+  `autumn_web::widgets::error_summary` keeps its `&Changeset` signature and
+  calls it.
+- The form helpers that write escaped attributes are shared: autumn-web's
+  form builder uses them from `autumn_ui::widgets::support`.
