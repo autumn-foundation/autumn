@@ -82,6 +82,7 @@ mod service;
 mod setup;
 mod shard;
 mod slo;
+mod srm;
 mod starters;
 mod task;
 mod test_cmd;
@@ -4609,6 +4610,31 @@ enum ExperimentsCommands {
         #[arg(long, value_name = "ACTOR")]
         actor: Option<String>,
     },
+    /// Check that assignment follows the weights (sample ratio mismatch).
+    ///
+    /// Counts the actors bucketed into each variant since the weights were
+    /// last set (overrides excluded) and runs a chi-square test against the
+    /// split the weights predict. A mismatch means something is losing or
+    /// duplicating actors on one side, and the experiment's results cannot be
+    /// trusted until it is found. Run it before reading any results.
+    ///
+    /// Exits 0 when healthy or inconclusive, 3 on a mismatch.
+    ///
+    /// # Example
+    ///
+    ///   autumn experiments srm checkout_v2
+    ///   autumn experiments srm checkout_v2 --alpha 0.001 --json
+    #[command(verbatim_doc_comment)]
+    Srm {
+        /// Experiment name.
+        name: String,
+        /// Significance level: flag a mismatch when p is below this.
+        #[arg(long, value_name = "P", default_value_t = srm::DEFAULT_ALPHA, value_parser = srm::parse_alpha)]
+        alpha: f64,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// Subcommands for `autumn release`.
@@ -6917,6 +6943,9 @@ fn run_command(command: Commands) {
                     variant,
                     actor,
                 });
+            }
+            ExperimentsCommands::Srm { name, alpha, json } => {
+                experiments::run_srm(&experiments::SrmOptions { name, alpha, json });
             }
         },
         Commands::DevLoopBench {
