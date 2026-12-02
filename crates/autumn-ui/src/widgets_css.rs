@@ -1,23 +1,28 @@
-//! Framework-owned widget component CSS (issue #1215).
+//! Widget component CSS (issue #1215).
 //!
-//! Every `autumn-*` semantic class emitted by [`crate::form`], [`crate::widgets`],
-//! [`crate::wizard`], [`crate::ui::pagination`], [`crate::storage::form_helper`],
-//! and [`crate::job_tracking`] is backed by a rule here, so widgets render
-//! styled out of the box — Tailwind or not — instead of shipping an unbacked
-//! class hook the app must style itself.
+//! Every `autumn-*` class that an autumn-web widget, form, wizard, pager,
+//! upload field or job tracker emits has a rule here. Widgets render styled
+//! out of the box, with Tailwind or without it. The rules live in this crate,
+//! so a UI crate's preview and production serve the same bytes.
 //!
 //! # Example
 //!
-//! Link the bundle from your base layout to style every widget with a single
-//! `<link>`, no Tailwind build required:
+//! Link the bundle from your base layout. One `<link>` styles every widget:
 //!
 //! ```html
 //! <link rel="stylesheet" href="/static/css/autumn-widgets.css">
 //! ```
 //!
-//! Re-theme by overriding the [`crate::ui::tokens`] custom properties on
-//! `:root` in your own stylesheet (loaded after this one) — not by forking
-//! these rules.
+//! Re-theme by overriding the [`crate::tokens`] custom properties on `:root`
+//! in your own stylesheet, loaded after this one. Do not fork these rules.
+//!
+//! # Families
+//!
+//! The core rules are always in the bundle. The rules of each opt-in widget
+//! family (#3408) are in it only when its feature is on: `widgets-search`,
+//! `widgets-social`, `widgets-workflow`, `widgets-charts`. autumn-web turns
+//! on the feature of each family it builds. [`WIDGETS_CSS_ALL`] holds every
+//! family, whatever the features; the preview serves it.
 
 // One macro for each opt-in widget family (#3408). It gives the family's CSS
 // file when its feature is on and `""` when it is off. `concat!` expands
@@ -87,42 +92,51 @@ macro_rules! component_css {
 /// Component rules only: `.autumn-field`, `.autumn-nav`, `.autumn-modal`, etc.
 /// It holds the rules of each enabled widget family (#3408).
 ///
-/// References the [`crate::ui::tokens`] custom properties (`var(--primary)`,
-/// `var(--border)`, `var(--radius)`, …) rather than hard-coded colors, so an
-/// app re-themes by overriding tokens. Does not itself define those
-/// variables — see [`WIDGETS_CSS`] for the self-contained bundle.
+/// The rules use the [`crate::tokens`] custom properties (`var(--primary)`,
+/// `var(--border)`, `var(--radius)`, …), not fixed colors, so an app
+/// re-themes by overriding tokens. It does not define those variables: see
+/// [`WIDGETS_CSS`] for the self-contained bundle.
 pub const WIDGETS_COMPONENT_CSS: &str = component_css!();
 
-/// Self-contained bundle: [`WIDGETS_COMPONENT_CSS`] prefixed with the shared
-/// design tokens ([`crate::ui::tokens::TOKENS_CSS`]).
+/// Self-contained bundle: the design tokens ([`crate::tokens::TOKENS_CSS`]),
+/// then [`WIDGETS_COMPONENT_CSS`].
 ///
 /// A single `<link>` to [`WIDGETS_CSS_PATH`] styles every widget with no
-/// other stylesheet — Tailwind or otherwise — required.
+/// other stylesheet.
 pub const WIDGETS_CSS: &str =
-    autumn_ui::concat_const!(crate::ui::tokens::TOKENS_CSS, "\n", WIDGETS_COMPONENT_CSS);
+    crate::concat_const!(crate::tokens::TOKENS_CSS, "\n", WIDGETS_COMPONENT_CSS);
 
-/// URL of the framework-served widget stylesheet.
+/// The core rules and the rules of every widget family, whatever the
+/// features.
+pub const WIDGETS_COMPONENT_CSS_ALL: &str = concat!(
+    include_str!("widgets.css"),
+    include_str!("widgets/search.css"),
+    include_str!("widgets/social.css"),
+    include_str!("widgets/workflow.css"),
+    include_str!("widgets/charts.css")
+);
+
+/// The tokens, then [`WIDGETS_COMPONENT_CSS_ALL`]. The preview serves this at
+/// [`WIDGETS_CSS_PATH`], so a fixture can show a widget of any family.
+pub const WIDGETS_CSS_ALL: &str =
+    crate::concat_const!(crate::tokens::TOKENS_CSS, "\n", WIDGETS_COMPONENT_CSS_ALL);
+
+/// URL of the widget stylesheet.
 ///
-/// The default Autumn server mounts this asset automatically. Link it from
-/// your base layout — `link rel="stylesheet" href=(autumn_web::ui::WIDGETS_CSS_PATH);`
-/// — so every `autumn-*` widget class renders styled with zero app-authored CSS.
+/// The default Autumn server and the preview serve this path. Link it from
+/// your base layout so every `autumn-*` widget class renders styled with no
+/// app-authored CSS.
 pub const WIDGETS_CSS_PATH: &str = "/static/css/autumn-widgets.css";
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::tokens::inspect::{Scheme, color, contrast};
+    use crate::tokens::inspect::{Scheme, color, contrast};
     use std::fmt::Write as _;
 
     /// The core rules and every widget family file, whatever the features
     /// (#3408). The rule tests read this, so they cover each family file.
-    const ALL_CSS: &str = concat!(
-        include_str!("widgets.css"),
-        include_str!("widgets/search.css"),
-        include_str!("widgets/social.css"),
-        include_str!("widgets/workflow.css"),
-        include_str!("widgets/charts.css")
-    );
+    const ALL_CSS: &str = WIDGETS_COMPONENT_CSS_ALL;
 
     /// Each CSS file that the server can join into the bundle (#3408).
     const CSS_FILES: [(&str, &str); 5] = [
@@ -134,8 +148,17 @@ mod tests {
     ];
 
     #[test]
+    fn the_all_bundle_holds_every_family_whatever_the_features() {
+        for (name, file) in CSS_FILES {
+            assert!(WIDGETS_COMPONENT_CSS_ALL.contains(file), "{name}");
+        }
+        assert!(WIDGETS_CSS_ALL.starts_with(crate::tokens::TOKENS_CSS));
+        assert!(WIDGETS_CSS_ALL.ends_with(WIDGETS_COMPONENT_CSS_ALL));
+    }
+
+    #[test]
     fn widgets_css_bundles_tokens_and_components() {
-        assert!(WIDGETS_CSS.contains(crate::ui::tokens::TOKENS_CSS));
+        assert!(WIDGETS_CSS.contains(crate::tokens::TOKENS_CSS));
         assert!(WIDGETS_CSS.contains(WIDGETS_COMPONENT_CSS));
     }
 

@@ -2621,7 +2621,7 @@ mod tests {
     // and exactly the "style away focus outlines without an equal-or-better
     // replacement" anti-pattern this persona is instructed never to ship.
     // The framework already has a real convention for this everywhere else
-    // (`crates/autumn-web/src/ui/widgets.css` uses `outline: 2px solid var(--primary);
+    // (`crates/autumn-ui/src/widgets.css` uses `outline: 2px solid var(--primary);
     // outline-offset: 2px;` on 8 separate focus states, and this same file's
     // skip-link at line ~53 does too) — these two rules were the outliers.
     // Fix: restore that same outline (forced-colors mode renders any

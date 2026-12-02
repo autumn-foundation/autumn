@@ -30,7 +30,7 @@ export CARGO_TERM_COLOR=never
 
 FAMILIES=(widgets-search widgets-social widgets-workflow widgets-charts)
 # Files that the family gates touch. A warning in one of these fails the run.
-WATCHED='--> crates/autumn-web/src/(widgets/|ui/widgets_css\.rs|htmx\.rs|stories/|commentable\.rs|prelude\.rs|route_listing\.rs)'
+WATCHED='--> crates/(autumn-ui/src/widgets_css\.rs|autumn-web/src/(widgets/|htmx\.rs|stories/|commentable\.rs|prelude\.rs|route_listing\.rs))'
 
 LOG=$(mktemp)
 trap 'rm -f "$LOG"' EXIT

@@ -110,3 +110,17 @@ lives in autumn-web.
   same function the preview shows. `autumn generate ui` edits only the
   components module, between two marker lines, so the generator never parses
   Rust.
+
+## Amendment 4: the widget styles
+
+- The widget CSS (`widgets.css` and one file per opt-in family) is in
+  `autumn_ui::widgets_css`. autumn-web re-exports `WIDGETS_CSS`,
+  `WIDGETS_COMPONENT_CSS` and `WIDGETS_CSS_PATH` from there, so the paths
+  apps use do not change.
+- Each family's rules join `WIDGETS_CSS` under an autumn-ui feature of the
+  same name (`widgets-search`, …). autumn-web's family feature turns it on.
+- The preview serves `WIDGETS_CSS_ALL`, the tokens and every family, at
+  `/static/css/autumn-widgets.css`. A UI crate's own features do not decide
+  which widgets a fixture can show.
+- The widget markup stays in autumn-web for now: it uses autumn-web's form,
+  link and security types.

@@ -203,7 +203,7 @@ in `examples/todo-app`.
 | `/` | The fixture index. |
 | `/_autumn/ui/fixtures/{id}` | One fixture as a whole page. A fragment is shown in the catalogue's shell. |
 | `/static/js/htmx.min.js`, `sse.js`, `idiomorph.min.js`, `autumn-htmx-csrf.js` | The same bytes autumn-web serves at these paths. |
-| `/static/css/autumn-widgets.css` | The design tokens. The widget styles follow when the widgets move to `autumn-ui`. |
+| `/static/css/autumn-widgets.css` | The design tokens and the rules of every widget family, the same rules autumn-web serves. |
 | `/static/...` | The directory given to `static_dir`, custom JavaScript included. A file there wins over a framework file at the same path. |
 | `/static/_plugins/{namespace}/...` | The directory given to `plugin_assets`, where autumn-web mounts that plugin's bundle. |
 | `/__autumn/live-reload`, `/__autumn/live-reload.js` | Live reload, the same client `autumn dev` uses. |
