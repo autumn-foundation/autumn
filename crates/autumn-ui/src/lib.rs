@@ -28,6 +28,8 @@ pub mod check;
 pub mod document;
 #[cfg(feature = "maud")]
 pub mod fixture;
+#[cfg(feature = "maud")]
+pub mod links;
 #[cfg(feature = "preview")]
 pub mod preview;
 pub mod scripts;

@@ -63,8 +63,14 @@ same view model by hand. See `docs/adr/0054-autumn-ui-markup-crate.md`.
 
 ## Widgets
 
-`autumn_ui::widgets` holds the framework widgets as pure functions:
-`property_list`, `data_table`, `badge`, `avatar`, `kbd` and, with
-`widgets-charts`, `sparkline`, `bar_chart` and `line_chart`. autumn-web
-re-exports them at `autumn_web::widgets`. The other widgets move here next
-(see ADR 0054, amendment 5).
+`autumn_ui::widgets` holds the framework widgets as pure functions: the
+layout widgets (`card`, `hero`, `modal`, `drawer`, `tabs`, `accordion`,
+`button`, ...), the feedback widgets (`alert`, `error_summary`, `toast`,
+`tooltip`, `progress`, `meter`, `confirm_action`, ...), the data widgets
+(`property_list`, `data_table`, `badge`, `avatar`, `kbd`) and, with
+`widgets-charts`, `sparkline`, `bar_chart` and `line_chart`.
+`autumn_ui::links` holds `link_to`, `button_to` and `method_input`. A
+method is a string or an `http::Method`. autumn-web re-exports all of them
+at `autumn_web::widgets` and `autumn_web::links`. The navigation, search,
+workflow and social widgets move here next (see ADR 0054, amendments 5
+and 6).

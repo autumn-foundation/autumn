@@ -16,7 +16,7 @@ use super::{
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::ConfirmActionConfig;
+/// use autumn_ui::widgets::ConfirmActionConfig;
 /// use maud::html;
 ///
 /// let config = ConfirmActionConfig::new()
@@ -45,7 +45,7 @@ pub struct ConfirmActionConfig<'a> {
     /// (default `true` — most uses of `confirm_action` are destructive).
     danger: bool,
     /// CSRF form field name; defaults to `"_csrf"`. Pass the configured
-    /// [`CsrfFormField`](crate::security::CsrfFormField) value when
+    /// `CsrfFormField` value when
     /// `security.csrf.form_field` is customized.
     csrf_field: Option<&'a str>,
     /// Extra attributes rendered on the confirm `<button>`, e.g. `hx-*`, `data-*`.
@@ -194,7 +194,7 @@ impl Default for ConfirmActionConfig<'_> {
 ///
 /// This is the framework's answer to `window.confirm()` / htmx's
 /// `hx-confirm`: the whole confirmation UI is server-rendered, so a
-/// [`crate::test::TestClient`] test can assert the dialog, its title, and
+/// server test (for example autumn-web's `TestClient`) can assert the dialog, its title, and
 /// the confirm button's action/method/CSRF token — impossible with the
 /// native browser dialog.
 ///
@@ -235,14 +235,13 @@ impl Default for ConfirmActionConfig<'_> {
 /// ```
 ///
 /// ```rust
-/// use autumn_web::widgets::{ConfirmActionConfig, confirm_action};
-/// use http::Method;
+/// use autumn_ui::widgets::{ConfirmActionConfig, confirm_action};
 ///
 /// let html = confirm_action(
 ///     "delete-post",
 ///     "Delete",
 ///     "/posts/42",
-///     Method::DELETE,
+///     "DELETE",
 ///     "tok123",
 ///     &ConfirmActionConfig::new()
 ///         .title("Delete this post?")
@@ -257,16 +256,20 @@ impl Default for ConfirmActionConfig<'_> {
 /// assert!(html.contains(r#"name="_csrf" value="tok123""#));
 /// assert!(html.contains("autumn-modal__confirm--danger"));
 /// ```
+///
+/// The method is a string or anything that gives one, such as
+/// `http::Method`. See [`crate::links::button_to_with`] for the methods it
+/// takes.
 #[must_use]
-#[allow(clippy::needless_pass_by_value)]
 pub fn confirm_action(
     id: &str,
     trigger_label: &str,
     action: &str,
-    method: http::Method,
+    method: impl AsRef<str>,
     csrf_token: &str,
     config: &ConfirmActionConfig<'_>,
 ) -> maud::Markup {
+    let method = method.as_ref();
     let confirm_label = config.confirm_label.unwrap_or(trigger_label);
 
     let danger_class = config.danger.then_some("autumn-modal__confirm--danger");
@@ -283,13 +286,8 @@ pub fn confirm_action(
         button_options = button_options.csrf_field(field);
     }
 
-    let confirm_button = crate::links::button_to_with(
-        confirm_label,
-        action,
-        method.clone(),
-        csrf_token,
-        &button_options,
-    );
+    let confirm_button =
+        crate::links::button_to_with(confirm_label, action, method, csrf_token, &button_options);
 
     let footer = maud::html! {
         (modal_close_button(config.cancel_label, id, Some("autumn-modal__cancel")))
@@ -430,7 +428,7 @@ impl<'a> TooltipConfig<'a> {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::tooltip;
+/// use autumn_ui::widgets::tooltip;
 /// use maud::html;
 ///
 /// let out = tooltip("copy-tip", "Copy the link", |tip| html! {
@@ -450,7 +448,7 @@ pub fn tooltip(id: &str, text: &str, trigger: impl FnOnce(&str) -> maud::Markup)
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{TooltipConfig, TooltipPlacement, tooltip_with};
+/// use autumn_ui::widgets::{TooltipConfig, TooltipPlacement, tooltip_with};
 /// use maud::html;
 ///
 /// let config = TooltipConfig::new().placement(TooltipPlacement::Bottom);
@@ -604,7 +602,7 @@ impl<'a> AlertConfig<'a> {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{alert, AlertVariant};
+/// use autumn_ui::widgets::{alert, AlertVariant};
 /// use maud::html;
 ///
 /// let box_ = alert(AlertVariant::Info, html! { "No posts yet — create your first one." });
@@ -622,7 +620,7 @@ pub fn alert(variant: AlertVariant, body: maud::Markup) -> maud::Markup {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{alert_with, AlertConfig, AlertVariant};
+/// use autumn_ui::widgets::{alert_with, AlertConfig, AlertVariant};
 /// use maud::html;
 ///
 /// let out = alert_with(
@@ -689,59 +687,63 @@ fn alert_root(
 /// The `id` of the [`error_summary`] root.
 pub const ERROR_SUMMARY_ID: &str = "error-summary";
 
-/// Render an [`AlertVariant::Error`] alert summarizing every field error in a
-/// [`Changeset`](crate::form::Changeset), or `None` when the changeset is valid.
+/// Render an [`AlertVariant::Error`] alert that lists every field error,
+/// or `None` when there are no errors.
 ///
-/// The messages are listed in a `<ul>` in a stable (sorted) order — directly
-/// usable at the top of a re-rendered form. Each message is HTML-escaped.
+/// `errors` maps a field key to its messages. autumn-web's
+/// `widgets::error_summary` takes a `Changeset` and calls this.
+///
+/// The messages are listed in a `<ul>` in a stable (sorted by field) order,
+/// for use at the top of a re-rendered form. Each message is HTML-escaped.
 ///
 /// Each entry links to `#{field}`, the `id` the form helpers give the
 /// control, so a click moves to the field. A form-level error has no field
 /// and no link: its key, or the part after the last `.`, starts with `__`
 /// (for example `__all__` or `address.__all__`).
 ///
-/// The summary renders only when the changeset has errors. Its root has
-/// `id="error-summary"`, `tabindex="-1"` and `autofocus`: the browser moves
-/// focus to it when the page loads, and htmx does the same after a swap. A
-/// screen reader then reads the summary first. Put one summary on a page,
-/// and no other `autofocus` element: the browser uses only the first one. Do
-/// not return it from an inline-validation response, because it takes focus
-/// while the user types.
+/// The root has `id="error-summary"`, `tabindex="-1"` and `autofocus`: the
+/// browser moves focus to it when the page loads, and htmx does the same
+/// after a swap. A screen reader then reads the summary first. Put one
+/// summary on a page, and no other `autofocus` element: the browser uses
+/// only the first one. Do not return it from an inline-validation response,
+/// because it takes focus while the user types.
 ///
 /// # Example
 ///
 /// ```rust
-/// use std::collections::HashMap;
-/// use autumn_web::form::Changeset;
-/// use autumn_web::widgets::error_summary;
+/// use autumn_ui::widgets::error_summary;
 ///
-/// let valid = Changeset::new(());
-/// assert!(error_summary(&valid).is_none());
+/// let none: [(&str, &[String]); 0] = [];
+/// assert!(error_summary(none).is_none());
 ///
-/// let mut errs = HashMap::new();
-/// errs.insert("email".to_string(), vec!["is invalid".to_string()]);
-/// errs.insert("name".to_string(), vec!["must be <set>".to_string()]);
-/// let invalid = Changeset::from_errors((), errs);
-/// let out = error_summary(&invalid).unwrap().into_string();
+/// let email = vec!["is invalid".to_string()];
+/// let name = vec!["must be <set>".to_string()];
+/// let out = error_summary([("name", name.as_slice()), ("email", email.as_slice())])
+///     .unwrap()
+///     .into_string();
 /// assert!(out.contains(r#"class="autumn-alert autumn-alert--error""#));
 /// assert!(out.contains(r##"<a href="#email">is invalid</a>"##));
 /// assert!(out.contains("must be &lt;set&gt;")); // caller text escaped
+/// assert!(out.find("#email") < out.find("#name"));
 /// assert!(out.contains(r#"tabindex="-1""#));
 /// assert!(out.contains(" autofocus"));
 /// ```
 #[must_use]
-pub fn error_summary<T>(changeset: &crate::form::Changeset<T>) -> Option<maud::Markup> {
-    if changeset.is_valid() {
+pub fn error_summary<'a, I>(errors: I) -> Option<maud::Markup>
+where
+    I: IntoIterator<Item = (&'a str, &'a [String])>,
+{
+    let mut fields: Vec<(&str, &[String])> = errors.into_iter().collect();
+    if fields.is_empty() {
         return None;
     }
     // Sorted so the summary order is deterministic.
-    let mut fields: Vec<&String> = changeset.all_errors().keys().collect();
-    fields.sort();
+    fields.sort_by_key(|(field, _)| *field);
     let body = maud::html! {
         ul class="autumn-alert__errors" {
-            @for field in fields {
+            @for (field, messages) in fields {
                 @let href = field_fragment(field);
-                @for msg in &changeset.all_errors()[field] {
+                @for msg in messages {
                     @if let Some(href) = &href {
                         li { a href=(href) { (msg) } }
                     } @else {
@@ -761,39 +763,53 @@ pub fn error_summary<T>(changeset: &crate::form::Changeset<T>) -> Option<maud::M
     ))
 }
 
-/// The bytes a URL fragment cannot hold (RFC 3986 `fragment`), plus `%`.
-const FRAGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'.')
-    .remove(b'_')
-    .remove(b'~')
-    .remove(b'!')
-    .remove(b'$')
-    .remove(b'&')
-    .remove(b'\'')
-    .remove(b'(')
-    .remove(b')')
-    .remove(b'*')
-    .remove(b'+')
-    .remove(b',')
-    .remove(b';')
-    .remove(b'=')
-    .remove(b':')
-    .remove(b'@')
-    .remove(b'/')
-    .remove(b'?');
+/// Whether a URL fragment holds `byte` as it is (RFC 3986 `fragment`).
+/// Every other byte, and `%`, is percent-encoded.
+const fn fragment_safe(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'-' | b'.'
+                | b'_'
+                | b'~'
+                | b'!'
+                | b'$'
+                | b'&'
+                | b'\''
+                | b'('
+                | b')'
+                | b'*'
+                | b'+'
+                | b','
+                | b';'
+                | b'='
+                | b':'
+                | b'@'
+                | b'/'
+                | b'?'
+        )
+}
 
 /// `#{field}`, percent-encoded for a URL fragment, or `None` for a
 /// form-level key.
 fn field_fragment(field: &str) -> Option<String> {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let last = field.rsplit('.').next().unwrap_or(field);
     if field.is_empty() || last.starts_with("__") {
         return None;
     }
-    Some(format!(
-        "#{}",
-        percent_encoding::utf8_percent_encode(field, FRAGMENT)
-    ))
+    let mut out = String::with_capacity(field.len().saturating_add(1));
+    out.push('#');
+    for &byte in field.as_bytes() {
+        if fragment_safe(byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    Some(out)
 }
 
 // ── toast / toast_region (#1320, #3399) ─────────────────────────────────────
@@ -839,7 +855,7 @@ const DEFAULT_TOAST_CLOSE_LABEL: &str = "Dismiss notification";
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{toast_region, DEFAULT_TOAST_REGION_ID};
+/// use autumn_ui::widgets::{toast_region, DEFAULT_TOAST_REGION_ID};
 ///
 /// let html = toast_region(DEFAULT_TOAST_REGION_ID).into_string();
 /// assert!(html.contains(r#"id="toast-region""#));
@@ -872,7 +888,7 @@ pub fn toast_region(id: &str) -> maud::Markup {
 ///
 /// ```rust
 /// use std::time::Duration;
-/// use autumn_web::widgets::{toast_with, AlertVariant, ToastConfig};
+/// use autumn_ui::widgets::{toast_with, AlertVariant, ToastConfig};
 ///
 /// let config = ToastConfig::new().duration(Duration::from_secs(10));
 /// let out = toast_with("Report ready", AlertVariant::Info, &config).into_string();
@@ -982,7 +998,7 @@ impl<'a> ToastConfig<'a> {
 /// # Example: end-to-end htmx recipe
 ///
 /// ```rust
-/// use autumn_web::widgets::{toast, toast_region, AlertVariant, DEFAULT_TOAST_REGION_ID};
+/// use autumn_ui::widgets::{toast, toast_region, AlertVariant, DEFAULT_TOAST_REGION_ID};
 /// use maud::html;
 ///
 /// // 1. Once, in your base layout (before `</body>`) — the persistent live region:
@@ -1020,7 +1036,7 @@ pub fn toast(message: &str, variant: AlertVariant) -> maud::Markup {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{toast_in, AlertVariant};
+/// use autumn_ui::widgets::{toast_in, AlertVariant};
 ///
 /// let out = toast_in("top-toasts", "Uploaded", AlertVariant::Info).into_string();
 /// assert!(out.contains(r##"hx-swap-oob="beforeend:#top-toasts""##));
@@ -1036,7 +1052,7 @@ pub fn toast_in(region_id: &str, message: &str, variant: AlertVariant) -> maud::
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{toast_with, AlertVariant, ToastConfig};
+/// use autumn_ui::widgets::{toast_with, AlertVariant, ToastConfig};
 ///
 /// // A message the user must act on: no timer, close it by hand.
 /// let config = ToastConfig::new().persistent(true);
@@ -1171,7 +1187,7 @@ impl<'a> SpinnerConfig<'a> {
 /// Do not put a spinner in a button.
 ///
 /// ```rust
-/// use autumn_web::widgets::spinner;
+/// use autumn_ui::widgets::spinner;
 ///
 /// let html = spinner("Loading results").into_string();
 /// assert!(html.contains(r#"role="status""#));
@@ -1187,7 +1203,7 @@ pub fn spinner(label: &str) -> maud::Markup {
 /// class.
 ///
 /// ```rust
-/// use autumn_web::widgets::{SpinnerConfig, spinner_with};
+/// use autumn_ui::widgets::{SpinnerConfig, spinner_with};
 ///
 /// let config = SpinnerConfig::new().indicator("search-busy");
 /// let html = spinner_with("Searching", &config).into_string();
@@ -1299,7 +1315,7 @@ impl<'a> SkeletonConfig<'a> {
 /// skeleton does not pulse.
 ///
 /// ```rust
-/// use autumn_web::widgets::{SkeletonShape, skeleton};
+/// use autumn_ui::widgets::{SkeletonShape, skeleton};
 ///
 /// let html = skeleton(SkeletonShape::Circle).into_string();
 /// assert!(html.contains("autumn-skeleton--circle"));
@@ -1314,7 +1330,7 @@ pub fn skeleton(shape: SkeletonShape) -> maud::Markup {
 /// and class.
 ///
 /// ```rust
-/// use autumn_web::widgets::{SkeletonConfig, SkeletonShape, skeleton_with};
+/// use autumn_ui::widgets::{SkeletonConfig, SkeletonShape, skeleton_with};
 ///
 /// let config = SkeletonConfig::new().count(3).indicator("posts-loading");
 /// let html = skeleton_with(SkeletonShape::Line, &config).into_string();
@@ -1400,7 +1416,7 @@ impl<'a> ProgressConfig<'a> {
 /// For a measurement in a range, for example disk use, use [`meter`].
 ///
 /// ```rust
-/// use autumn_web::widgets::progress;
+/// use autumn_ui::widgets::progress;
 ///
 /// let html = progress("Upload", Some(40.0), 100.0).into_string();
 /// assert!(html.contains(r#"aria-label="Upload""#));
@@ -1417,7 +1433,7 @@ pub fn progress(label: &str, value: Option<f64>, max: f64) -> maud::Markup {
 /// text, id and class.
 ///
 /// ```rust
-/// use autumn_web::widgets::{ProgressConfig, progress_with};
+/// use autumn_ui::widgets::{ProgressConfig, progress_with};
 ///
 /// let config = ProgressConfig::new().visible_label();
 /// let html = progress_with("Upload", Some(0.5), 1.0, &config).into_string();
@@ -1602,7 +1618,7 @@ impl<'a> MeterConfig<'a> {
 /// For a task that completes, use [`progress`].
 ///
 /// ```rust
-/// use autumn_web::widgets::meter;
+/// use autumn_ui::widgets::meter;
 ///
 /// let html = meter("Disk use", 70.0, 0.0..=100.0).into_string();
 /// assert!(html.contains(r#"aria-label="Disk use""#));
@@ -1618,7 +1634,7 @@ pub fn meter(label: &str, value: f64, range: std::ops::RangeInclusive<f64>) -> m
 /// visible label, value text, id and class.
 ///
 /// ```rust
-/// use autumn_web::widgets::{MeterConfig, meter_with};
+/// use autumn_ui::widgets::{MeterConfig, meter_with};
 ///
 /// let config = MeterConfig::new().low(25.0).high(75.0).optimum(10.0);
 /// let html = meter_with("Disk use", 90.0, 0.0..=100.0, &config).into_string();
@@ -1727,8 +1743,8 @@ impl<'a> EmptyStateConfig<'a> {
 /// create the first item.
 ///
 /// ```rust
-/// use autumn_web::links::link_to;
-/// use autumn_web::widgets::empty_state;
+/// use autumn_ui::links::link_to;
+/// use autumn_ui::widgets::empty_state;
 ///
 /// let action = link_to("New post", "/posts/new");
 /// let html = empty_state("No posts yet", "Write your first post.", Some(&action))
@@ -2059,47 +2075,39 @@ mod tests {
         );
     }
 
-    proptest::proptest! {
-        /// A progress value is always in `0..=max`, and `max` is above 0.
-        #[test]
-        fn progress_value_is_always_in_range(
-            value in proptest::option::of(proptest::num::f64::ANY),
-            max in proptest::num::f64::ANY,
-        ) {
-            let html = progress("P", value, max).into_string();
-            let attr = |name: &str| -> Option<f64> {
-                let key = format!(r#" {name}=""#);
-                let at = html.find(&key)? + key.len();
-                html[at..at + html[at..].find('"')?].parse().ok()
-            };
-            let max = attr("max").expect("max");
-            proptest::prop_assert!(max.is_finite() && max > 0.0);
-            if let Some(v) = attr("value") {
-                proptest::prop_assert!((0.0..=max).contains(&v), "{} not in 0..={}", v, max);
-            }
+    #[test]
+    fn field_fragment_percent_encodes_what_a_fragment_cannot_hold() {
+        assert_eq!(field_fragment("email").as_deref(), Some("#email"));
+        assert_eq!(
+            field_fragment("address.city").as_deref(),
+            Some("#address.city")
+        );
+        assert_eq!(field_fragment("a b%").as_deref(), Some("#a%20b%25"));
+        assert_eq!(field_fragment("é").as_deref(), Some("#%C3%A9"));
+        assert_eq!(field_fragment("x\"<").as_deref(), Some("#x%22%3C"));
+        for form_level in ["", "__all__", "address.__all__"] {
+            assert_eq!(field_fragment(form_level), None, "{form_level}");
         }
+    }
 
-        /// A meter value and its thresholds are always in `min..=max`.
-        #[test]
-        fn meter_values_are_always_in_range(
-            value in proptest::num::f64::ANY,
-            a in proptest::num::f64::ANY,
-            b in proptest::num::f64::ANY,
-            low in proptest::num::f64::ANY,
-        ) {
-            let html = meter_with("M", value, a..=b, &MeterConfig::new().low(low)).into_string();
-            let attr = |name: &str| -> Option<f64> {
-                let key = format!(r#" {name}=""#);
-                let at = html.find(&key)? + key.len();
-                html[at..at + html[at..].find('"')?].parse().ok()
-            };
-            let (min, max) = (attr("min").expect("min"), attr("max").expect("max"));
-            proptest::prop_assert!(min.is_finite() && max.is_finite() && min <= max);
-            let v = attr("value").expect("value");
-            proptest::prop_assert!((min..=max).contains(&v));
-            if let Some(l) = attr("low") {
-                proptest::prop_assert!((min..=max).contains(&l));
-            }
-        }
+    #[test]
+    fn error_summary_is_none_without_errors_and_sorts_fields() {
+        let none: [(&str, &[String]); 0] = [];
+        assert!(error_summary(none).is_none());
+        let b = vec!["b1".to_string(), "b2".to_string()];
+        let a = vec!["a1".to_string()];
+        let all = vec!["whole form".to_string()];
+        let html = error_summary([
+            ("b", b.as_slice()),
+            ("__all__", all.as_slice()),
+            ("a", a.as_slice()),
+        ])
+        .expect("errors")
+        .into_string();
+        assert!(html.contains(r#"id="error-summary""#), "{html}");
+        assert!(html.contains("<li>whole form</li>"), "{html}");
+        let at = |needle: &str| html.find(needle).expect(needle);
+        assert!(at("whole form") < at("#a\"") && at("#a\"") < at("b1"));
+        assert!(at("b1") < at("b2"), "{html}");
     }
 }

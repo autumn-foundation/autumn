@@ -33,7 +33,7 @@ pub enum HeadingLevel {
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{CardConfig, HeadingLevel, card};
+/// use autumn_ui::widgets::{CardConfig, HeadingLevel, card};
 /// use maud::html;
 ///
 /// let action = html! { a class="btn" href="/posts/new" { "+ New" } };
@@ -134,7 +134,7 @@ impl<'a> CardConfig<'a> {
 /// All class names (`autumn-card`, `autumn-card__header`, `autumn-card__title`,
 /// `autumn-card__body`, `autumn-card__footer`) live in the framework's
 /// `autumn-*` namespace and are backed by rules in the widget stylesheet
-/// ([`crate::ui::WIDGETS_CSS`]), so the card renders styled out of the box.
+/// ([`crate::widgets_css::WIDGETS_CSS`]), so the card renders styled out of the box.
 /// These names replaced the unprefixed `card`, `card-header`, … classes in
 /// 0.8.0 — see `changelog.d/2354-widget-class-namespace.md`.
 ///
@@ -151,7 +151,7 @@ impl<'a> CardConfig<'a> {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{
+/// use autumn_ui::widgets::{
 ///     card, CardConfig, property_list, data_table, Column, DataTableConfig,
 /// };
 /// use maud::html;
@@ -207,7 +207,7 @@ pub fn card(body: &maud::Markup, config: &CardConfig<'_>) -> maud::Markup {
 ///
 /// Emits a `<div class="autumn-stat-card">` matching the pattern used by the admin
 /// dashboard for model-count tiles, backed by the widget stylesheet
-/// ([`crate::ui::WIDGETS_CSS`]). Both `label` and `value` are HTML-escaped.
+/// ([`crate::widgets_css::WIDGETS_CSS`]). Both `label` and `value` are HTML-escaped.
 ///
 /// `link` is `(href, link_text)`; omit with `None` to render without the link row.
 ///
@@ -227,7 +227,7 @@ pub fn card(body: &maud::Markup, config: &CardConfig<'_>) -> maud::Markup {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::stat_card;
+/// use autumn_ui::widgets::stat_card;
 ///
 /// let html = stat_card("Users", "1 024", Some(("/users", "View all →"))).into_string();
 /// assert!(html.contains(r#"class="autumn-stat-card""#));
@@ -308,7 +308,7 @@ impl Cta {
 /// # Example
 ///
 /// ```rust,ignore
-/// use autumn_web::widgets::{Cta, HeroConfig, hero};
+/// use autumn_ui::widgets::{Cta, HeroConfig, hero};
 ///
 /// let config = HeroConfig::new("Welcome to the Blog")
 ///     .subtitle("Thoughts, tutorials, and stories.")
@@ -419,7 +419,7 @@ impl HeroConfig {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{Cta, HeroConfig, hero};
+/// use autumn_ui::widgets::{Cta, HeroConfig, hero};
 ///
 /// let config = HeroConfig::new("Welcome to the Blog")
 ///     .subtitle("Thoughts, tutorials, and stories.")
@@ -467,7 +467,7 @@ pub fn hero(config: &HeroConfig) -> maud::Markup {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{ModalConfig, modal};
+/// use autumn_ui::widgets::{ModalConfig, modal};
 /// use maud::html;
 ///
 /// let body = html! { p { "Are you sure you want to continue?" } };
@@ -584,7 +584,7 @@ impl ModalConfig {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{ModalConfig, modal};
+/// use autumn_ui::widgets::{ModalConfig, modal};
 /// use maud::html;
 ///
 /// let body = html! { p { "This action cannot be undone." } };
@@ -630,7 +630,7 @@ pub fn modal(id: &str, title: &str, body: &maud::Markup, config: &ModalConfig) -
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::modal_trigger;
+/// use autumn_ui::widgets::modal_trigger;
 ///
 /// let html = modal_trigger("Delete", "delete-confirm", Some("btn btn-danger")).into_string();
 /// assert!(html.contains(r#"commandfor="delete-confirm""#));
@@ -654,7 +654,7 @@ pub fn modal_trigger(label: &str, dialog_id: &str, class: Option<&str>) -> maud:
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::modal_close_button;
+/// use autumn_ui::widgets::modal_close_button;
 ///
 /// let html = modal_close_button("Cancel", "delete-confirm", None).into_string();
 /// assert!(html.contains(r#"command="close""#));
@@ -740,7 +740,7 @@ impl DrawerSide {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{DialogSize, DrawerConfig, DrawerSide, drawer};
+/// use autumn_ui::widgets::{DialogSize, DrawerConfig, DrawerSide, drawer};
 /// use maud::html;
 ///
 /// let config = DrawerConfig::new()
@@ -881,7 +881,7 @@ impl DrawerConfig {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{DrawerConfig, drawer, drawer_trigger};
+/// use autumn_ui::widgets::{DrawerConfig, drawer, drawer_trigger};
 /// use maud::html;
 ///
 /// let config = DrawerConfig::new();
@@ -934,7 +934,7 @@ pub fn drawer(id: &str, title: &str, body: &maud::Markup, config: &DrawerConfig)
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{DrawerConfig, drawer_trigger};
+/// use autumn_ui::widgets::{DrawerConfig, drawer_trigger};
 ///
 /// let html = drawer_trigger("Menu", "menu", &DrawerConfig::new().modal(false), None)
 ///     .into_string();
@@ -1038,7 +1038,7 @@ pub fn drawer_trigger(
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::tabs;
+/// use autumn_ui::widgets::tabs;
 /// use maud::html;
 ///
 /// let panels = [
@@ -1110,7 +1110,7 @@ pub fn tabs(
 /// `name` close each other.
 ///
 /// ```rust
-/// use autumn_web::widgets::{AccordionConfig, HeadingLevel};
+/// use autumn_ui::widgets::{AccordionConfig, HeadingLevel};
 ///
 /// let config = AccordionConfig::new("faq").multiple().open(0).level(HeadingLevel::H2);
 /// ```
@@ -1192,7 +1192,7 @@ impl<'a> AccordionConfig<'a> {
 /// omits the `name`.
 ///
 /// ```rust
-/// use autumn_web::widgets::{AccordionConfig, accordion};
+/// use autumn_ui::widgets::{AccordionConfig, accordion};
 /// use maud::html;
 ///
 /// let items = [("Shipping", html! { p { "2 days." } })];
@@ -1234,13 +1234,13 @@ pub fn accordion(items: &[(&str, maud::Markup)], config: &AccordionConfig<'_>) -
             }
         }
     };
-    crate::form::widget_element("div", &attrs, &crate::form::FieldOptions::new(), body)
+    super::support::element("div", &attrs, body)
 }
 
 /// Settings for a [`collapsible_with`].
 ///
 /// ```rust
-/// use autumn_web::widgets::CollapsibleConfig;
+/// use autumn_ui::widgets::CollapsibleConfig;
 ///
 /// let config = CollapsibleConfig::new().open(true).class("card");
 /// ```
@@ -1296,7 +1296,7 @@ impl<'a> CollapsibleConfig<'a> {
 /// toggle. The summary is escaped.
 ///
 /// ```rust
-/// use autumn_web::widgets::collapsible;
+/// use autumn_ui::widgets::collapsible;
 /// use maud::html;
 ///
 /// let html = collapsible("More", &html! { p { "Body" } }).into_string();
@@ -1325,7 +1325,7 @@ pub fn collapsible_with(
         summary class="autumn-collapsible__summary" { (summary) }
         div class="autumn-collapsible__body" { (body) }
     };
-    crate::form::widget_element("details", &attrs, &crate::form::FieldOptions::new(), inner)
+    super::support::element("details", &attrs, inner)
 }
 
 // ── button / button_group (#3406) ───────────────────────────────────────────
@@ -1554,7 +1554,7 @@ impl<'a> ButtonConfig<'a> {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{ButtonConfig, ButtonVariant, button};
+/// use autumn_ui::widgets::{ButtonConfig, ButtonVariant, button};
 ///
 /// let config = ButtonConfig::new()
 ///     .variant(ButtonVariant::Destructive)
@@ -1612,7 +1612,7 @@ pub fn button(label: &str, config: &ButtonConfig<'_>) -> maud::Markup {
     // too. Only a malformed name, or a name the widget sets, is dropped.
     let mut out = String::from("<button");
     for (name, value) in &attrs {
-        crate::form::push_attr(&mut out, name, value);
+        super::support::push_attr(&mut out, name, value);
     }
     for &(name, value) in config.attrs {
         let well_formed = name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
@@ -1620,7 +1620,7 @@ pub fn button(label: &str, config: &ButtonConfig<'_>) -> maud::Markup {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':' | b'.'));
         if well_formed && !attrs.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
-            crate::form::push_attr(&mut out, name, value);
+            super::support::push_attr(&mut out, name, value);
             attrs.push((name, value));
         }
     }
@@ -1669,7 +1669,7 @@ impl<'a> ButtonGroupConfig<'a> {
 /// touch, and the outer corners are round.
 ///
 /// ```rust
-/// use autumn_web::widgets::{ButtonConfig, ButtonVariant, button, button_group};
+/// use autumn_ui::widgets::{ButtonConfig, ButtonVariant, button, button_group};
 ///
 /// let secondary = ButtonConfig::new().variant(ButtonVariant::Secondary);
 /// let html = button_group(
@@ -1756,7 +1756,7 @@ impl<'a> SeparatorConfig<'a> {
 /// Render a horizontal separator: `<hr class="autumn-separator">`.
 ///
 /// ```rust
-/// use autumn_web::widgets::separator;
+/// use autumn_ui::widgets::separator;
 ///
 /// assert_eq!(separator().into_string(), r#"<hr class="autumn-separator">"#);
 /// ```
@@ -1769,7 +1769,7 @@ pub fn separator() -> maud::Markup {
 /// and class.
 ///
 /// ```rust
-/// use autumn_web::widgets::{SeparatorConfig, separator_with};
+/// use autumn_ui::widgets::{SeparatorConfig, separator_with};
 ///
 /// let html = separator_with(&SeparatorConfig::new().vertical()).into_string();
 /// assert!(html.contains(r#"role="separator""#));
@@ -1793,7 +1793,7 @@ pub fn separator_with(config: &SeparatorConfig<'_>) -> maud::Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::{property_list, selector_to_id};
+    use crate::widgets::{property_list, support::selector_to_id};
     use maud::html;
 
     // ── selector_to_id ─────────────────────────────────────────────────

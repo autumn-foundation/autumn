@@ -184,26 +184,7 @@ impl Render for Img {
 }
 
 /// The `type` of a [`Button`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ButtonType {
-    /// `type="button"` — an inert button driven by JavaScript/htmx.
-    #[default]
-    Button,
-    /// `type="submit"` — submits the enclosing form.
-    Submit,
-    /// `type="reset"` — resets the enclosing form.
-    Reset,
-}
-
-impl ButtonType {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Button => "button",
-            Self::Submit => "submit",
-            Self::Reset => "reset",
-        }
-    }
-}
+pub use autumn_ui::a11y::ButtonType;
 
 /// A button with a mandatory accessible name (WCAG 4.1.2 Name, Role, Value).
 ///

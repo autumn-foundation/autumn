@@ -21,11 +21,59 @@
 mod charts;
 #[cfg(feature = "maud")]
 mod data;
+#[cfg(feature = "maud")]
+mod feedback;
+#[cfg(feature = "maud")]
+mod layout;
 
 #[cfg(feature = "widgets-charts")]
 pub use charts::*;
 #[cfg(feature = "maud")]
 pub use data::*;
+#[cfg(feature = "maud")]
+pub use feedback::*;
+#[cfg(feature = "maud")]
+pub use layout::*;
+#[cfg(feature = "maud")]
+use support::{assert_named, merge_class, selector_to_id};
+
+// The toast constants need no `maud`: an app without `maud` can still target the
+// region in an OOB swap or an `HX-Trigger`.
+
+/// The default id for the `toast_region` container, and the OOB target
+/// `toast` appends into.
+///
+/// Drop `toast_region(DEFAULT_TOAST_REGION_ID)` once in your base layout;
+/// `toast(msg, variant)` then appends into it out-of-band.
+pub const DEFAULT_TOAST_REGION_ID: &str = "toast-region";
+
+/// The time a toast shows before it fades out, when you do not set
+/// `ToastConfig::duration`. The stylesheet default (`5s`) must match.
+pub const DEFAULT_TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Render `content` inside the `<h1>`–`<h6>` element selected by `level`, with
+/// `class` applied and an optional `id` (used by [`modal`] so `aria-labelledby`
+/// has a target). Shared by every widget with a configurable heading level
+/// (`card`, `hero`, `modal`, ...) so an `HeadingLevel` variant is matched in
+/// one place.
+#[cfg(feature = "maud")]
+fn heading(
+    level: HeadingLevel,
+    id: Option<&str>,
+    class: &str,
+    content: &maud::Markup,
+) -> maud::Markup {
+    maud::html! {
+        @match level {
+            HeadingLevel::H1 => h1 id=[id] class=(class) { (content) },
+            HeadingLevel::H2 => h2 id=[id] class=(class) { (content) },
+            HeadingLevel::H3 => h3 id=[id] class=(class) { (content) },
+            HeadingLevel::H4 => h4 id=[id] class=(class) { (content) },
+            HeadingLevel::H5 => h5 id=[id] class=(class) { (content) },
+            HeadingLevel::H6 => h6 id=[id] class=(class) { (content) },
+        }
+    }
+}
 
 /// Sort direction for an allowlisted list query column.
 ///
@@ -130,6 +178,174 @@ pub mod support {
             !crate::a11y::is_blank(label),
             "{widget}: the label is empty or blank, so the element has no accessible name"
         );
+    }
+
+    /// HTML-escapes `input` (the same 4 characters `maud::escape::escape_to_string`
+    /// does: `&`, `<`, `>`, `"`) by appending to `out`.
+    ///
+    /// `maud::escape::escape_to_string` scans one byte at a time and calls
+    /// `String::push`/`push_str` per byte even when nothing needs escaping —
+    /// on a scaffolded form's field values (mostly clean prose/numbers, no
+    /// `&<>"`) that per-byte dispatch dominated `benches/form_render.rs`'s
+    /// profile. This does the identical escape (output verified byte-for-byte
+    /// against a naive reference by the `fast_escape_matches_naive_reference`
+    /// proptest) but copies each clean run in one `push_str` instead of one
+    /// call per byte. Slicing at the positions found below is always on a
+    /// UTF-8 char boundary: `&`, `<`, `>`, and `"` are single-byte ASCII code
+    /// points, so they can never be a continuation byte of a multi-byte
+    /// sequence, and no multi-byte sequence can contain one of those bytes
+    /// either.
+    #[allow(
+        clippy::string_slice,
+        reason = "every slice index below comes from a position() match on a single-byte ASCII \
+                  value (&, <, >, \"), which can never land inside a multi-byte UTF-8 sequence — \
+                  always a char boundary. Proven for arbitrary input by the \
+                  fast_escape_matches_naive_reference proptest."
+    )]
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "`i + 1` where `i` is a byte index already `< input.len()` (from `bytes.iter().\
+                  enumerate()`), and `input.len() <= isize::MAX` is a `str` invariant — cannot \
+                  overflow `usize`."
+    )]
+    pub fn write_escaped(input: &str, out: &mut String) {
+        let bytes = input.as_bytes();
+        let mut start = 0;
+        for (i, &b) in bytes.iter().enumerate() {
+            let replacement = match b {
+                b'&' => "&amp;",
+                b'<' => "&lt;",
+                b'>' => "&gt;",
+                b'"' => "&quot;",
+                _ => continue,
+            };
+            out.push_str(&input[start..i]);
+            out.push_str(replacement);
+            start = i + 1;
+        }
+        out.push_str(&input[start..]);
+    }
+
+    /// Append ` {name}="{value}"` with the value escaped.
+    pub fn push_attr(out: &mut String, name: &str, value: &str) {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("=\"");
+        write_escaped(value, out);
+        out.push('"');
+    }
+
+    /// Close a tag: the body and the end tag, or nothing for a void tag.
+    #[cfg(feature = "maud")]
+    pub fn close_element(out: &mut String, tag: &str, body: maud::Markup) {
+        out.push('>');
+        if !is_void_tag(tag) {
+            out.push_str(&body.into_string());
+            out.push_str("</");
+            out.push_str(tag);
+            out.push('>');
+        }
+    }
+
+    /// `true` when `tag` is `[a-z][a-z0-9]*` and is not a tag that loads or
+    /// runs code or changes the page (`script`, `style`, `iframe`, …).
+    #[must_use]
+    pub fn is_valid_control_tag(tag: &str) -> bool {
+        tag.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && tag
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && !matches!(
+                tag,
+                "script"
+                    | "style"
+                    | "iframe"
+                    | "frame"
+                    | "object"
+                    | "embed"
+                    | "base"
+                    | "link"
+                    | "meta"
+                    | "template"
+            )
+    }
+
+    /// `true` for an HTML void element: it has no body and no end tag.
+    #[must_use]
+    pub fn is_void_tag(tag: &str) -> bool {
+        matches!(
+            tag,
+            "area"
+                | "base"
+                | "br"
+                | "col"
+                | "embed"
+                | "hr"
+                | "img"
+                | "input"
+                | "link"
+                | "meta"
+                | "source"
+                | "track"
+                | "wbr"
+        )
+    }
+
+    /// Keep the attributes a widget may set.
+    ///
+    /// Drop a malformed name, a name in
+    /// `owned`, an `on*` or `hx-on*` handler and `style`, and a second copy of
+    /// a name. An inline handler and `style` break a strict CSP.
+    #[must_use]
+    pub fn clean_attrs<'v>(
+        attrs: &[(&'v str, &'v str)],
+        owned: &[&str],
+    ) -> Vec<(&'v str, &'v str)> {
+        let mut kept: Vec<(&str, &str)> = Vec::with_capacity(attrs.len());
+        for &(name, value) in attrs {
+            let well_formed = name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && name.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b':'
+                });
+            let handler = name.starts_with("on")
+                || name.starts_with("hx-on")
+                || name.starts_with("data-hx-on");
+            if well_formed
+                && !handler
+                && name != "style"
+                && !owned.contains(&name)
+                && !kept.iter().any(|(k, _)| *k == name)
+            {
+                kept.push((name, value));
+            }
+        }
+        kept
+    }
+
+    /// Write `<tag attrs>body</tag>`. The attributes go through
+    /// [`clean_attrs`] and are escaped. A void tag gets no body and no end
+    /// tag.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `tag` is not `[a-z][a-z0-9]*` or loads or runs code. A
+    /// widget passes a literal tag, so this is a bug in the widget.
+    #[cfg(feature = "maud")]
+    #[must_use]
+    pub fn element(tag: &'static str, attrs: &[(&str, &str)], body: maud::Markup) -> maud::Markup {
+        assert!(
+            is_valid_control_tag(tag),
+            "widget tag {tag:?} is not [a-z][a-z0-9]*"
+        );
+        let attrs = clean_attrs(attrs, &[]);
+        let mut out = String::with_capacity(120usize.saturating_add(body.0.len()));
+        out.push('<');
+        out.push_str(tag);
+        for (name, value) in &attrs {
+            push_attr(&mut out, name, value);
+        }
+        close_element(&mut out, tag, body);
+        maud::PreEscaped(out)
     }
 }
 
