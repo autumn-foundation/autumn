@@ -393,6 +393,14 @@ impl Catalogue {
         self.fixtures.iter().find(|f| f.id == id)
     }
 
+    /// The served paths of the stylesheets the shell links. A host that
+    /// shows a fragment in its own page, such as autumn-web's `/_stories`,
+    /// links them too.
+    #[must_use]
+    pub fn shell_stylesheets(&self) -> Vec<&'static str> {
+        (self.shell)("", maud::html! {}).stylesheets().to_vec()
+    }
+
     /// The fixture as a complete document: a page as it is, a fragment in
     /// the shell.
     #[must_use]
@@ -472,6 +480,21 @@ impl Catalogue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn styled_shell(title: &str, body: Markup) -> Document {
+        Document::new(title, body)
+            .stylesheet("/static/css/autumn.css")
+            .stylesheet("/static/css/app.css")
+    }
+
+    #[test]
+    fn shell_stylesheets_are_the_shell_links_in_order() {
+        assert!(Catalogue::new().shell_stylesheets().is_empty());
+        assert_eq!(
+            Catalogue::new().shell(styled_shell).shell_stylesheets(),
+            ["/static/css/autumn.css", "/static/css/app.css"]
+        );
+    }
 
     #[test]
     fn form_decode_handles_plus_escapes_and_bad_escapes() {

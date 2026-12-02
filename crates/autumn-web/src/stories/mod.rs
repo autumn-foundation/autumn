@@ -42,6 +42,14 @@ pub const STORIES_PATH: &str = "/_stories";
 /// Route template for a single story's detail page.
 const STORY_DETAIL_PATH: &str = "/_stories/{slug}";
 
+/// Route template for a fixture story as a whole page, in its catalogue's
+/// shell.
+const STORY_PAGE_PATH: &str = "/_stories/{slug}/page";
+
+/// The slug prefix of a story made from an autumn-ui fixture. It keeps a
+/// fixture id such as `card` apart from the built-in `Card` story.
+const FIXTURE_SLUG_PREFIX: &str = "ui-";
+
 /// Demo backend for the "Active search" story. See [`demo_search`].
 #[cfg(feature = "widgets-search")]
 const STORIES_DEMO_SEARCH_PATH: &str = "/_stories/demo/search";
@@ -127,8 +135,20 @@ pub struct Story {
     group: &'static str,
     name: &'static str,
     slug: String,
-    render: fn() -> maud::Markup,
+    render: Render,
     source: &'static str,
+}
+
+/// What renders a story.
+#[derive(Clone)]
+enum Render {
+    /// A `story!` block.
+    Block(fn() -> maud::Markup),
+    /// An autumn-ui fixture, with the catalogue that holds its shell.
+    Fixture {
+        catalogue: Arc<autumn_ui::fixture::Catalogue>,
+        fixture: autumn_ui::fixture::Fixture,
+    },
 }
 
 impl std::fmt::Debug for Story {
@@ -167,9 +187,51 @@ impl Story {
             group,
             name,
             slug,
-            render,
+            render: Render::Block(render),
             source,
         }
+    }
+
+    /// A story from an autumn-ui fixture. Prefer
+    /// [`StoryGallery::catalogue`], which adds every fixture of a catalogue.
+    ///
+    /// The story takes the fixture's group and title. Its slug is the
+    /// fixture id with a `ui-` prefix, so it does not collide with a
+    /// built-in story. A fragment renders in the gallery page. A page
+    /// fixture is a whole document, so the gallery links to it at
+    /// `/_stories/{slug}/page`, where each fixture renders in the
+    /// catalogue's shell.
+    #[must_use]
+    pub fn fixture(
+        catalogue: Arc<autumn_ui::fixture::Catalogue>,
+        fixture: autumn_ui::fixture::Fixture,
+    ) -> Self {
+        Self {
+            group: fixture.group,
+            name: fixture.title,
+            slug: format!("{FIXTURE_SLUG_PREFIX}{}", fixture.id),
+            render: Render::Fixture { catalogue, fixture },
+            source: "",
+        }
+    }
+
+    /// The fixture id, when the story comes from an autumn-ui fixture.
+    #[must_use]
+    pub const fn fixture_id(&self) -> Option<&'static str> {
+        match &self.render {
+            Render::Block(_) => None,
+            Render::Fixture { fixture, .. } => Some(fixture.id),
+        }
+    }
+
+    /// `true` when the story is a page fixture: a whole document, shown at
+    /// `/_stories/{slug}/page`, not in the gallery page.
+    #[must_use]
+    pub fn is_page(&self) -> bool {
+        matches!(
+            &self.render,
+            Render::Fixture { fixture, .. } if fixture.kind == autumn_ui::fixture::Kind::Page
+        )
     }
 
     /// Sidebar group this story is listed under.
@@ -191,6 +253,7 @@ impl Story {
     }
 
     /// Source snippet that produced the render (shown in the Source tab).
+    /// Empty for a fixture story: see [`Story::fixture_id`].
     #[must_use]
     pub const fn source(&self) -> &'static str {
         self.source
@@ -203,9 +266,41 @@ impl Story {
     /// Returns [`StoryRenderError::Panicked`] when the render function
     /// panics, so one broken story cannot unwind through the gallery.
     pub fn render(&self) -> Result<maud::Markup, StoryRenderError> {
-        std::panic::catch_unwind(self.render).map_err(|_| StoryRenderError::Panicked {
+        let result = match &self.render {
+            Render::Block(render) => std::panic::catch_unwind(*render),
+            Render::Fixture { fixture, .. } => {
+                let render = fixture.render;
+                std::panic::catch_unwind(move || render(&crate::assets::Fingerprinted))
+            }
+        };
+        result.map_err(|_| StoryRenderError::Panicked {
             slug: self.slug.clone(),
         })
+    }
+
+    /// Render the story as a whole document: a fixture in its catalogue's
+    /// shell, a page fixture as it is. `None` for a `story!` block, which has
+    /// no shell.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoryRenderError::Panicked`] when the fixture or the shell
+    /// panics.
+    #[must_use]
+    pub fn render_page(&self) -> Option<Result<maud::Markup, StoryRenderError>> {
+        let Render::Fixture { catalogue, fixture } = &self.render else {
+            return None;
+        };
+        let catalogue = std::panic::AssertUnwindSafe(catalogue);
+        let fixture = *fixture;
+        Some(
+            std::panic::catch_unwind(move || {
+                catalogue.render(&fixture, &crate::assets::Fingerprinted)
+            })
+            .map_err(|_| StoryRenderError::Panicked {
+                slug: self.slug.clone(),
+            }),
+        )
     }
 }
 
@@ -347,6 +442,32 @@ impl StoryGallery {
     #[must_use]
     pub fn extend(mut self, stories: impl IntoIterator<Item = Story>) -> Self {
         self.stories.extend(stories);
+        self
+    }
+
+    /// Add each fixture of an autumn-ui catalogue as a story (see
+    /// [`Story::fixture`]), and link the stylesheets of its shell on each
+    /// gallery page, so a fragment renders with the app's styles.
+    ///
+    /// The catalogue's mock routes are not mounted: an htmx request from a
+    /// fixture goes to the app's own route. Use `autumn dev --ui` to preview
+    /// with the mocks.
+    #[must_use]
+    pub fn catalogue(mut self, catalogue: autumn_ui::fixture::Catalogue) -> Self {
+        use autumn_ui::AssetUrls as _;
+        for path in catalogue.shell_stylesheets() {
+            push_unique(
+                &mut self.stylesheets,
+                crate::assets::Fingerprinted.url(path),
+            );
+        }
+        let catalogue = Arc::new(catalogue);
+        let fixtures = catalogue.fixtures().to_vec();
+        self.stories.extend(
+            fixtures
+                .into_iter()
+                .map(|fixture| Story::fixture(Arc::clone(&catalogue), fixture)),
+        );
         self
     }
 
@@ -513,6 +634,15 @@ where
                 },
             ),
         )
+        .route(
+            STORY_PAGE_PATH,
+            axum::routing::get(
+                |axum::extract::Path(slug): axum::extract::Path<String>,
+                 axum::extract::State(state): axum::extract::State<AppState>| async move {
+                    story_page_response(&state, &slug)
+                },
+            ),
+        )
         .route(STORIES_DEMO_SAVE_PATH, axum::routing::get(demo_save));
     // Demo backends for stories that need a live response. They live under `/_stories/demo/*`
     // so they cannot collide with app routes, and exist only when their feature is on (#3408).
@@ -654,6 +784,25 @@ fn story_index_response(state: &AppState, nonce: Option<&crate::security::CspNon
     Html(render_story_index(&registry_from_state(state), nonce).into_string()).into_response()
 }
 
+/// A fixture story as a whole page. 404 for an unknown slug and for a
+/// `story!` block, which has no shell.
+fn story_page_response(state: &AppState, slug: &str) -> Response {
+    let registry = registry_from_state(state);
+    match registry.find(slug).and_then(Story::render_page) {
+        Some(Ok(page)) => Html(page.into_string()).into_response(),
+        Some(Err(error)) => (
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            Html(maud::html! { p { (error.to_string()) } }.into_string()),
+        )
+            .into_response(),
+        None => (
+            http::StatusCode::NOT_FOUND,
+            Html(maud::html! { p { "No fixture story: " code { (slug) } } }.into_string()),
+        )
+            .into_response(),
+    }
+}
+
 fn story_detail_response(
     state: &AppState,
     slug: &str,
@@ -742,7 +891,8 @@ body {
 .story-sidebar a { color: var(--text); text-decoration: none; border-radius: 0.35rem; padding: 0.15rem 0.4rem; display: block; }
 .story-sidebar a:hover { background: var(--primary-light); color: var(--primary); }
 .story-content { flex: 1 1 auto; padding: 1.75rem 2rem 3rem; max-width: 60rem; }
-.story-content h1 { margin-top: 0; }
+.story-content h1 { margin-top: 0; font-size: 1.75rem; font-weight: 700; margin-bottom: 1rem; }
+.story-page-link { color: var(--primary); text-decoration: underline; }
 .story-breadcrumb { color: var(--text-muted); font-size: 0.85rem; }
 .story-breadcrumb a { color: var(--primary); }
 .story-preview { padding: 1.75rem; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 1.5rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
@@ -865,8 +1015,11 @@ fn story_page(
                 @for href in stylesheets {
                     link rel="stylesheet" href=(href);
                 }
-                // Widget pack stylesheets (#3400), after the core one.
-                @for href in registry.stylesheets() {
+                // Widget pack stylesheets (#3400), after the core one. A
+                // catalogue shell can name a core stylesheet too: link it once.
+                @for href in registry.stylesheets().iter().filter(|href| {
+                    href.as_str() != crate::ui::WIDGETS_CSS_PATH && !stylesheets.contains(&href.as_str())
+                }) {
                     link rel="stylesheet" href=(href);
                 }
                 @if let Some(n) = nonce {
@@ -958,6 +1111,7 @@ fn render_story_detail(
     nonce: Option<&crate::security::CspNonce>,
 ) -> maud::Markup {
     let rendered_html = rendered.clone().into_string();
+    let page_url = format!("{STORIES_PATH}/{}/page", story.slug());
     story_page(
         registry,
         story.name(),
@@ -968,7 +1122,19 @@ fn render_story_detail(
                     " / " (story.group())
                 }
                 h1 { (story.name()) }
-                section class="story-preview" { (rendered) }
+                @if story.is_page() {
+                    section class="story-preview" {
+                        p {
+                            "A page fixture is a whole document. "
+                            a class="story-page-link" href=(page_url) { "Open the page" }
+                        }
+                    }
+                } @else {
+                    section class="story-preview" { (rendered) }
+                    @if story.fixture_id().is_some() {
+                        p { a class="story-page-link" href=(page_url) { "Open it in the app's layout" } }
+                    }
+                }
                 (crate::widgets::tabs(
                     "story-tabs",
                     None,
@@ -979,8 +1145,12 @@ fn render_story_detail(
                             // A focusable, named region: a keyboard user can scroll a
                             // wide snippet.
                             maud::html! {
-                                pre tabindex="0" role="region" aria-label="Source code" {
-                                    code { (story.source()) }
+                                @if let Some(id) = story.fixture_id() {
+                                    p { "The autumn-ui fixture " code { (id) } "." }
+                                } @else {
+                                    pre tabindex="0" role="region" aria-label="Source code" {
+                                        code { (story.source()) }
+                                    }
                                 }
                             },
                         ),
@@ -1117,6 +1287,135 @@ mod tests {
 
         let fine = Story::new("Display", "Fine", demo_markup, "demo()");
         assert!(fine.render().is_ok());
+    }
+
+    fn ui_card(assets: &dyn autumn_ui::AssetUrls) -> maud::Markup {
+        maud::html! { div class="ui-card" data-css=(assets.url("/static/css/app.css")) { "card" } }
+    }
+
+    fn ui_page(_: &dyn autumn_ui::AssetUrls) -> maud::Markup {
+        maud::html! { (maud::DOCTYPE) html { body { p { "whole page" } } } }
+    }
+
+    fn ui_shell(title: &str, body: maud::Markup) -> autumn_ui::Document {
+        autumn_ui::Document::new(title, body).stylesheet("/static/css/app.css")
+    }
+
+    fn ui_catalogue() -> autumn_ui::fixture::Catalogue {
+        use autumn_ui::fixture::{Catalogue, Fixture};
+        Catalogue::new()
+            .shell(ui_shell)
+            .fixture(Fixture::fragment("card", "Card", ui_card))
+            .fixture(Fixture::page("home", "Home", ui_page))
+    }
+
+    #[test]
+    fn gallery_catalogue_adds_each_fixture_beside_the_builtins() {
+        let builtin_count = builtin().stories().len();
+        let registry = StoryGallery::builtin()
+            .catalogue(ui_catalogue())
+            .into_registry();
+        assert_eq!(registry.stories().len(), builtin_count + 2);
+
+        let card = registry.find("ui-card").expect("fragment fixture story");
+        assert_eq!((card.group(), card.name()), ("Components", "Card"));
+        assert_eq!(card.fixture_id(), Some("card"));
+        assert!(!card.is_page());
+        let html = card.render().expect("renders").into_string();
+        assert!(html.contains(r#"class="ui-card""#), "{html}");
+        assert!(!html.contains("<html"), "a fragment is not wrapped: {html}");
+
+        let home = registry.find("ui-home").expect("page fixture story");
+        assert_eq!(home.group(), "Pages");
+        assert!(home.is_page());
+
+        assert_eq!(
+            registry.stylesheets(),
+            [crate::assets::asset_url("css/app.css")],
+            "the shell's stylesheets are linked on each gallery page"
+        );
+    }
+
+    #[test]
+    fn a_fixture_story_renders_with_fingerprinted_asset_urls() {
+        let registry = StoryGallery::new()
+            .catalogue(ui_catalogue())
+            .into_registry();
+        let html = registry
+            .find("ui-card")
+            .unwrap()
+            .render()
+            .unwrap()
+            .into_string();
+        let expected = format!(r#"data-css="{}""#, crate::assets::asset_url("css/app.css"));
+        assert!(html.contains(&expected), "{html}");
+    }
+
+    #[test]
+    fn render_page_wraps_a_fragment_in_the_shell_and_keeps_a_page() {
+        let registry = StoryGallery::new()
+            .catalogue(ui_catalogue())
+            .into_registry();
+        let card = registry.find("ui-card").unwrap();
+        let page = card
+            .render_page()
+            .expect("fixture")
+            .expect("renders")
+            .into_string();
+        assert!(page.contains("<html"), "{page}");
+        assert!(page.contains(r#"class="ui-card""#), "{page}");
+        assert!(page.contains("rel=\"stylesheet\""), "{page}");
+
+        let home = registry.find("ui-home").unwrap();
+        let page = home.render_page().unwrap().unwrap().into_string();
+        assert!(page.contains("whole page"), "{page}");
+
+        let block = demo_story("Display", "Card");
+        assert!(block.render_page().is_none(), "a story! block has no shell");
+    }
+
+    #[test]
+    fn detail_of_a_page_fixture_links_the_page_and_does_not_nest_it() {
+        let registry = StoryGallery::new()
+            .catalogue(ui_catalogue())
+            .into_registry();
+        let home = registry.find("ui-home").unwrap();
+        let rendered = home.render().unwrap();
+        let page = render_story_detail(&registry, home, &rendered, None).into_string();
+        assert!(page.contains(r#"href="/_stories/ui-home/page""#), "{page}");
+        assert!(
+            !page.contains("<p>whole page</p>"),
+            "a whole document must not render inside the gallery page"
+        );
+        assert!(
+            page.contains("<code>home</code>"),
+            "the Source tab names the fixture"
+        );
+
+        let card = registry.find("ui-card").unwrap();
+        let rendered = card.render().unwrap();
+        let page = render_story_detail(&registry, card, &rendered, None).into_string();
+        assert!(page.contains(r#"class="ui-card""#), "{page}");
+        assert!(page.contains(r#"href="/_stories/ui-card/page""#), "{page}");
+        assert!(
+            page.contains(&format!(
+                r#"href="{}""#,
+                crate::assets::asset_url("css/app.css")
+            )),
+            "the gallery page links the shell's stylesheet: {page}"
+        );
+    }
+
+    #[test]
+    fn a_shell_stylesheet_the_gallery_already_links_is_linked_once() {
+        fn shell(title: &str, body: maud::Markup) -> autumn_ui::Document {
+            autumn_ui::Document::new(title, body).stylesheet(crate::ui::WIDGETS_CSS_PATH)
+        }
+        let catalogue = ui_catalogue().shell(shell);
+        let registry = StoryGallery::new().catalogue(catalogue).into_registry();
+        let page = render_story_index(&registry, None).into_string();
+        let link = format!(r#"href="{}""#, crate::ui::WIDGETS_CSS_PATH);
+        assert_eq!(page.matches(&link).count(), 1, "{page}");
     }
 
     #[test]

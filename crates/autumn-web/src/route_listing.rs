@@ -913,6 +913,7 @@ pub(crate) fn append_framework_routes_with_env(
         for (path, handler) in [
             (crate::stories::STORIES_PATH, "story_gallery_index"),
             ("/_stories/{slug}", "story_gallery_story"),
+            ("/_stories/{slug}/page", "story_gallery_page"),
         ]
         .into_iter()
         .chain(crate::stories::demo_routes())
@@ -2168,6 +2169,10 @@ mod tests {
         assert!(
             paths.contains(&"/_stories/{slug}"),
             "enabled stories must list the detail route: {paths:?}"
+        );
+        assert!(
+            paths.contains(&"/_stories/{slug}/page"),
+            "enabled stories must list the fixture page route: {paths:?}"
         );
         // The demo backends must be listed too, or route-dump consumers cannot see them and
         // the OpenAPI/MCP collision preflight cannot reserve them.

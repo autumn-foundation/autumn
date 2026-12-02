@@ -9930,6 +9930,49 @@ enabled = true
         }
     }
 
+    /// A fixture story is served as a whole page in its catalogue's shell.
+    /// A `story!` block has no shell, so its page route is a 404.
+    #[cfg(feature = "maud")]
+    #[tokio::test]
+    async fn story_page_route_serves_a_fixture_in_its_shell() {
+        fn card(_: &dyn autumn_ui::AssetUrls) -> maud::Markup {
+            maud::html! { div class="ui-card" { "card" } }
+        }
+        fn shell(title: &str, body: maud::Markup) -> autumn_ui::Document {
+            autumn_ui::Document::new(title, body).stylesheet("/static/css/app.css")
+        }
+        let catalogue = autumn_ui::fixture::Catalogue::new()
+            .shell(shell)
+            .fixture(autumn_ui::fixture::Fixture::fragment("card", "Card", card));
+        let state = test_state();
+        state.insert_extension(
+            crate::stories::StoryGallery::builtin()
+                .catalogue(catalogue)
+                .into_registry(),
+        );
+        let router = build_router(Vec::new(), &story_gallery_config(), state);
+
+        let response = get_with_host(router.clone(), "/_stories/ui-card/page").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response_text(response).await;
+        assert!(
+            body.contains(r#"<div class="ui-card">card</div>"#),
+            "{body}"
+        );
+        assert!(
+            body.contains("/static/css/app."),
+            "the shell's stylesheet: {body}"
+        );
+
+        let response = get_with_host(router.clone(), "/_stories/ui-card").await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        for missing in ["/_stories/data-table/page", "/_stories/nope/page"] {
+            let response = get_with_host(router.clone(), missing).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{missing}");
+        }
+    }
+
     /// T17 (AC5, R12): enabled config but no registry extension (the user
     /// forgot `with_story_gallery`) serves a friendly empty state, not a 500.
     #[cfg(feature = "maud")]
