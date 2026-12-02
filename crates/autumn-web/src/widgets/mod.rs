@@ -142,7 +142,9 @@ mod workflow;
 // The layout, feedback, chart and data widgets, `SortDir`, and the shared
 // helpers are in autumn-ui, so a UI crate renders the same markup.
 #[cfg(feature = "maud")]
-use autumn_ui::widgets::support::{merge_class, selector_to_id};
+use autumn_ui::widgets::support::merge_class;
+#[cfg(feature = "widgets-search")]
+use autumn_ui::widgets::support::selector_to_id;
 pub use autumn_ui::widgets::*;
 pub use nav::*;
 #[cfg(feature = "widgets-search")]
