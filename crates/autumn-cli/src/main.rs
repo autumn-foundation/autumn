@@ -1546,6 +1546,11 @@ enum Commands {
         /// and --with-seed; not combinable with --daemon or --bundled-pg.
         #[arg(long)]
         api: bool,
+        /// Put the markup in a `<name>-ui` workspace member (maud and
+        /// autumn-ui only). `autumn dev --ui` previews it with no database,
+        /// and `autumn generate ui <name>` adds a component. Not with --api.
+        #[arg(long)]
+        ui: bool,
         /// Scaffold the app with this plugin already wired (repeatable).
         ///
         /// Takes the same names as `autumn plugin add`: a first-party plugin,
@@ -4902,6 +4907,21 @@ enum GenerateCommands {
         #[arg(long)]
         force: bool,
     },
+    /// Add a component to the UI crate that `autumn new --ui` writes.
+    ///
+    /// Creates `src/components/<name>.rs` with a view model, the markup and
+    /// a fixture, and registers it in `src/components/mod.rs`. Run it in the
+    /// app or in the UI crate. `autumn dev --ui` shows the new fixture.
+    Ui {
+        /// Component name (`snake_case` or `PascalCase`, e.g. `price_tag`).
+        name: String,
+        /// Print the file plan and exit without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Overwrite existing files instead of erroring on collision.
+        #[arg(long)]
+        force: bool,
+    },
     /// Generate a one-off operational `#[task]` skeleton.
     Task {
         /// Task function name (`snake_case`, e.g. `cleanup_users`).
@@ -6014,6 +6034,7 @@ fn run_command(command: Commands) {
             daemon,
             bundled_pg,
             api,
+            ui,
             with,
         } => {
             if list_starters {
@@ -6030,11 +6051,11 @@ fn run_command(command: Commands) {
             if let Some(starter) = starter {
                 // A starter brings a complete composition; the base-project
                 // scaffolding toggles do not apply.
-                if with_i18n || with_seed || daemon || bundled_pg || api {
+                if with_i18n || with_seed || daemon || bundled_pg || api || ui {
                     eprintln!(
                         "Error: --starter cannot be combined with --with-i18n, \
-                         --with-seed, --daemon, --bundled-pg, or --api (a starter \
-                         brings its own composition)"
+                         --with-seed, --daemon, --bundled-pg, --api, or --ui (a \
+                         starter brings its own composition)"
                     );
                     std::process::exit(1);
                 }
@@ -6058,6 +6079,7 @@ fn run_command(command: Commands) {
                     with_daemon: daemon || bundled_pg,
                     with_bundled_pg: bundled_pg,
                     with_api: api,
+                    with_ui: ui,
                 };
                 // Before the preflight: it queries the network, and a
                 // contradictory request must fail first.
@@ -7517,6 +7539,14 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             } else {
                 plan
             };
+            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+        }
+        GenerateCommands::Ui {
+            name,
+            dry_run,
+            force,
+        } => {
+            let plan = generate::ui::plan_ui(&resolve_cwd(), &name);
             apply_plan(plan, generate::Flags { dry_run, force }, mode);
         }
         GenerateCommands::Task {

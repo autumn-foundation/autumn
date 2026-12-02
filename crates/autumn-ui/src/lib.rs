@@ -22,6 +22,8 @@
 
 pub mod assets;
 #[cfg(feature = "maud")]
+pub mod check;
+#[cfg(feature = "maud")]
 pub mod document;
 #[cfg(feature = "maud")]
 pub mod fixture;

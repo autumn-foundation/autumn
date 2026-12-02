@@ -44,6 +44,16 @@ pub mod templates {
     pub const RUSTFMT: &str = include_str!("templates/rustfmt.toml.tmpl");
     pub const CLIPPY: &str = include_str!("templates/clippy.toml.tmpl");
     pub const CARGO_CONFIG: &str = include_str!("templates/cargo-config.toml.tmpl");
+
+    /// The UI crate of `autumn new --ui`: maud and autumn-ui only.
+    pub mod ui {
+        pub const CARGO_TOML: &str = include_str!("templates/ui/Cargo.toml.tmpl");
+        pub const LIB_RS: &str = include_str!("templates/ui/src/lib.rs.tmpl");
+        pub const MAIN_RS: &str = include_str!("templates/ui/src/main.rs.tmpl");
+        pub const COMPONENTS_MOD_RS: &str = include_str!("templates/ui/src/components/mod.rs.tmpl");
+        pub const GREETING_RS: &str = include_str!("templates/ui/src/components/greeting.rs.tmpl");
+        pub const CATALOGUE_TEST: &str = include_str!("templates/ui/tests/catalogue.rs.tmpl");
+    }
 }
 
 /// Variables substituted into project and starter template files.
@@ -142,6 +152,10 @@ pub struct GenerateOptions {
     /// and vendored JS/static assets are not scaffolded. Keeps `db`/migrations so
     /// database features still work. Mutually exclusive with the daemon flavors.
     pub with_api: bool,
+    /// Scaffold a `<name>-ui` workspace member for the markup (`autumn new
+    /// --ui`). The app's `/` page calls it, Tailwind reads it, and `autumn dev
+    /// --ui` previews it. Needs the HTML view stack, so not with `--api`.
+    pub with_ui: bool,
 }
 
 /// Reject `--with` on the DB-free daemon starter.
@@ -180,6 +194,14 @@ pub fn check_option_combination(opts: GenerateOptions) -> Result<(), NewError> {
             "--api scaffolds a JSON-first app without the HTML/CSS view stack, so \
              it cannot be combined with --daemon or --bundled-pg (which scaffold \
              daemon apps that keep the view stack)"
+                .to_owned(),
+        ));
+    }
+    // The UI crate renders maud markup for the app's pages. The API flavor has none.
+    if opts.with_api && opts.with_ui {
+        return Err(NewError::IncompatibleOptions(
+            "--api scaffolds a JSON-first app without HTML pages, so --ui is not \
+             supported (the UI crate holds the markup of the app's pages)"
                 .to_owned(),
         ));
     }
@@ -274,6 +296,7 @@ fn generate_inner(
     };
     let cargo_toml = render_cargo_toml(
         opts,
+        name,
         autumn_version,
         render(cargo_template),
         &render(templates::SEED_CARGO_TOML),
@@ -307,6 +330,9 @@ fn generate_inner(
         (false, true) => inject_i18n(&render(main_template)),
         (_, false) => render(main_template),
     };
+    if opts.with_ui {
+        main_rs = inject_ui_welcome(&main_rs, &vars);
+    }
     if opts.with_bundled_pg {
         // Managed-Postgres daemon: keep migrations, install the pool provider.
         main_rs = inject_managed_pg(&main_rs);
@@ -409,17 +435,36 @@ pub fn framework_owned_files(
         );
     }
 
+    if opts.with_ui {
+        use std::fmt::Write as _;
+        // Plain `autumn dev` rebuilds the app on a save in the UI crate too.
+        let _ = write!(
+            autumn_toml,
+            "\n# The app's markup is in the UI crate (`autumn new --ui`).\n\
+             [dev]\n\
+             watch_dirs = [\"{}-ui/src\"]\n",
+            vars.project_name
+        );
+    }
+
     let dockerfile = if opts.with_api {
         // Resolve the i18n `COPY` anchors: copy `i18n/` for `--with-i18n`, else strip them so a
         // build context without `i18n/` still builds.
         inject_i18n_dockerfile_api(&render(templates::DOCKERFILE_API), opts.with_i18n)
     } else {
         // Same i18n `COPY` anchors as the `--api` Dockerfile.
-        inject_i18n_dockerfile(&render(templates::DOCKERFILE), opts.with_i18n)
+        let dockerfile = inject_i18n_dockerfile(&render(templates::DOCKERFILE), opts.with_i18n);
+        if opts.with_ui {
+            inject_ui_dockerfile(&dockerfile, vars.project_name)
+        } else {
+            dockerfile
+        }
     };
 
     let build_rs = if opts.with_api {
         render(templates::BUILD_API_RS)
+    } else if opts.with_ui {
+        inject_ui_rerun(&render(templates::BUILD_RS), vars.project_name)
     } else {
         render(templates::BUILD_RS)
     };
@@ -450,7 +495,11 @@ pub fn framework_owned_files(
     // The API flavor has no Tailwind/CSS pipeline.
     if !opts.with_api {
         files.insert("tailwind.config.js", render(templates::TAILWIND_CONFIG));
-        files.insert("static/css/input.css", render(templates::INPUT_CSS));
+        let mut input_css = render(templates::INPUT_CSS);
+        if opts.with_ui {
+            input_css = inject_ui_source(&input_css, vars.project_name);
+        }
+        files.insert("static/css/input.css", input_css);
     }
 
     debug_assert!(
@@ -628,6 +677,9 @@ fn print_scaffold_summary(name: &str, opts: GenerateOptions) {
     if opts.with_i18n {
         println!("  Created {name}/i18n/en.ftl");
     }
+    if opts.with_ui {
+        println!("  Created {name}/{name}-ui/ (the markup, previewed by `autumn dev --ui`)");
+    }
     println!();
     println!("Get started:");
     println!("  cd {name}");
@@ -643,6 +695,12 @@ fn print_scaffold_summary(name: &str, opts: GenerateOptions) {
         println!();
         println!("Seed your database:");
         println!("  autumn migrate && autumn seed");
+    }
+    if opts.with_ui {
+        println!();
+        println!("Design the UI with no database:");
+        println!("  autumn dev --ui");
+        println!("  autumn generate ui <name>   # add a component");
     }
 }
 
@@ -1084,6 +1142,7 @@ fn bundled_pg_readme_body(vars: &TemplateVars<'_>) -> String {
 
 fn render_cargo_toml(
     opts: GenerateOptions,
+    project_name: &str,
     autumn_version: &str,
     mut cargo_toml: String,
     seed_bin_toml: &str,
@@ -1134,6 +1193,9 @@ fn render_cargo_toml(
             r#"autumn-web = {{ version = "{autumn_version}", default-features = false, features = [{features_str}] }}"#
         );
         cargo_toml = cargo_toml.replace(&plain_dep, &dep);
+        if opts.with_ui {
+            cargo_toml = inject_ui_member(&cargo_toml, project_name);
+        }
         cargo_toml = cargo_toml.replace("diesel_migrations = \"2\"\n", "");
         return cargo_toml;
     }
@@ -1167,6 +1229,9 @@ fn render_cargo_toml(
         cargo_toml.push('\n');
         cargo_toml.push_str(seed_bin_toml);
     }
+    if opts.with_ui {
+        cargo_toml = inject_ui_member(&cargo_toml, project_name);
+    }
     cargo_toml
 }
 
@@ -1195,7 +1260,105 @@ fn write_optional_scaffold_files(
         )?;
     }
 
+    if opts.with_ui {
+        for (relative, contents) in ui_crate_files(render) {
+            let path = project_dir.join(format!("{name}-ui")).join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(path, contents)?;
+        }
+    }
+
     Ok(())
+}
+
+/// The files of the `<name>-ui` crate, by path inside it.
+fn ui_crate_files(render: &impl Fn(&str) -> String) -> [(&'static str, String); 6] {
+    [
+        ("Cargo.toml", render(templates::ui::CARGO_TOML)),
+        ("src/lib.rs", render(templates::ui::LIB_RS)),
+        ("src/main.rs", render(templates::ui::MAIN_RS)),
+        (
+            "src/components/mod.rs",
+            render(templates::ui::COMPONENTS_MOD_RS),
+        ),
+        (
+            "src/components/greeting.rs",
+            render(templates::ui::GREETING_RS),
+        ),
+        ("tests/catalogue.rs", render(templates::ui::CATALOGUE_TEST)),
+    ]
+}
+
+/// Make `<name>-ui` a workspace member and a dependency of the app.
+fn inject_ui_member(cargo_toml: &str, project_name: &str) -> String {
+    let with_dep = replace_anchor(
+        cargo_toml,
+        "diesel_migrations = \"2\"\n",
+        &format!(
+            "diesel_migrations = \"2\"\n\
+             # The markup. `autumn dev --ui` previews it with no database.\n\
+             {project_name}-ui = {{ path = \"{project_name}-ui\" }}\n"
+        ),
+    );
+    replace_anchor(
+        &with_dep,
+        "\n[workspace]\n",
+        &format!("\n[workspace]\nmembers = [\"{project_name}-ui\"]\n"),
+    )
+}
+
+/// The `/` page renders the UI crate's `welcome`.
+fn inject_ui_welcome(main_rs: &str, vars: &TemplateVars<'_>) -> String {
+    let body = format!(
+        "        h1 {{ \"Welcome to {project}!\" }}\n        \
+         p {{ \"Edit \" code {{ \"src/main.rs\" }} \" to get started.\" }}\n",
+        project = vars.project_name
+    );
+    replace_anchor(
+        main_rs,
+        &body,
+        &format!(
+            "        ({crate_name}_ui::welcome(\"{project}\"))\n",
+            crate_name = vars.crate_name,
+            project = vars.project_name
+        ),
+    )
+}
+
+/// Tailwind reads the UI crate's classes too.
+fn inject_ui_source(input_css: &str, project_name: &str) -> String {
+    replace_anchor(
+        input_css,
+        "@import \"tailwindcss\";\n",
+        &format!(
+            "@import \"tailwindcss\";\n\
+             /* The markup lives in the UI crate. Paths are from this file. */\n\
+             @source \"../../{project_name}-ui/src\";\n"
+        ),
+    )
+}
+
+/// Tailwind reads the UI crate's classes, so a change there reruns it.
+fn inject_ui_rerun(build_rs: &str, project_name: &str) -> String {
+    replace_anchor(
+        build_rs,
+        "    println!(\"cargo:rerun-if-changed=src/\");\n",
+        &format!(
+            "    println!(\"cargo:rerun-if-changed=src/\");\n    \
+             println!(\"cargo:rerun-if-changed={project_name}-ui/src/\");\n"
+        ),
+    )
+}
+
+/// The release build compiles the UI crate, so the image copies it.
+fn inject_ui_dockerfile(dockerfile: &str, project_name: &str) -> String {
+    replace_anchor(
+        dockerfile,
+        "COPY src ./src\n",
+        &format!("COPY src ./src\nCOPY {project_name}-ui ./{project_name}-ui\n"),
+    )
 }
 
 /// Rust keywords that would be invalid crate names.
@@ -3584,5 +3747,193 @@ mod tests {
         generate("committed-app", tmp.path()).unwrap();
         let gitignore = fs::read_to_string(tmp.path().join("committed-app/.gitignore")).unwrap();
         assert!(!gitignore.contains(".autumn"), "{gitignore}");
+    }
+
+    fn ui_project(name: &str, extra: GenerateOptions) -> (TempDir, std::path::PathBuf) {
+        let tmp = TempDir::new().unwrap();
+        generate_with_quiet(
+            name,
+            tmp.path(),
+            GenerateOptions {
+                with_ui: true,
+                ..extra
+            },
+        )
+        .unwrap();
+        let dir = tmp.path().join(name);
+        (tmp, dir)
+    }
+
+    #[test]
+    fn ui_flag_writes_the_ui_crate_as_a_workspace_member() {
+        let (_tmp, dir) = ui_project("shop", GenerateOptions::default());
+        for file in [
+            "Cargo.toml",
+            "src/lib.rs",
+            "src/main.rs",
+            "src/components/mod.rs",
+            "src/components/greeting.rs",
+            "tests/catalogue.rs",
+        ] {
+            assert!(dir.join("shop-ui").join(file).is_file(), "{file}");
+        }
+        let cargo = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(
+            cargo.contains("\n[workspace]\nmembers = [\"shop-ui\"]\n"),
+            "{cargo}"
+        );
+        assert!(
+            cargo.contains("shop-ui = { path = \"shop-ui\" }"),
+            "{cargo}"
+        );
+        let ui_cargo = fs::read_to_string(dir.join("shop-ui/Cargo.toml")).unwrap();
+        assert!(ui_cargo.contains("name = \"shop-ui\""), "{ui_cargo}");
+        assert!(
+            ui_cargo.contains(&format!(
+                "autumn-ui = {{ version = \"{}\", features = [\"preview\"] }}",
+                env!("CARGO_PKG_VERSION")
+            )),
+            "{ui_cargo}"
+        );
+        assert!(!ui_cargo.contains("autumn-web"), "{ui_cargo}");
+        let main_rs = fs::read_to_string(dir.join("shop-ui/src/main.rs")).unwrap();
+        assert!(main_rs.contains("shop_ui::catalogue()"), "{main_rs}");
+        for file in [
+            "src/lib.rs",
+            "src/components/mod.rs",
+            "src/components/greeting.rs",
+        ] {
+            let text = fs::read_to_string(dir.join("shop-ui").join(file)).unwrap();
+            assert!(
+                !text.contains("{{"),
+                "{file} has an unrendered token:\n{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn ui_flag_makes_the_index_page_call_the_ui_crate() {
+        let (_tmp, dir) = ui_project("my-shop", GenerateOptions::default());
+        let main_rs = fs::read_to_string(dir.join("src/main.rs")).unwrap();
+        assert!(
+            main_rs.contains("(my_shop_ui::welcome(\"my-shop\"))"),
+            "{main_rs}"
+        );
+        assert!(!main_rs.contains("Welcome to my-shop!"), "{main_rs}");
+    }
+
+    #[test]
+    fn ui_components_module_carries_the_generator_markers() {
+        let (_tmp, dir) = ui_project("shop", GenerateOptions::default());
+        let module = fs::read_to_string(dir.join("shop-ui/src/components/mod.rs")).unwrap();
+        assert!(
+            module.contains(crate::generate::ui::MODULES_MARKER)
+                && module.contains(crate::generate::ui::REGISTER_MARKER),
+            "{module}"
+        );
+        // The generator's own edit applies to the scaffolded file.
+        let added = crate::generate::ui::add_registration(&module, "badge");
+        assert!(added.contains("pub mod badge;"), "{added}");
+        assert!(
+            added.contains("let catalogue = badge::register(catalogue);"),
+            "{added}"
+        );
+    }
+
+    #[test]
+    fn ui_flag_points_tailwind_and_docker_at_the_ui_crate() {
+        let files = owned(GenerateOptions {
+            with_ui: true,
+            ..GenerateOptions::default()
+        });
+        let css = &files["static/css/input.css"];
+        assert!(css.contains("@source \"../../demo-ui/src\";"), "{css}");
+        let docker = &files["Dockerfile"];
+        assert!(
+            docker.contains("COPY src ./src\nCOPY demo-ui ./demo-ui\n"),
+            "{docker}"
+        );
+
+        let autumn_toml = &files["autumn.toml"];
+        assert!(
+            autumn_toml.contains("[dev]\nwatch_dirs = [\"demo-ui/src\"]\n"),
+            "plain `autumn dev` must rebuild on a UI crate save:\n{autumn_toml}"
+        );
+        let parsed: toml::Value = toml::from_str(autumn_toml).expect("autumn.toml parses");
+        assert_eq!(parsed["dev"]["watch_dirs"][0].as_str(), Some("demo-ui/src"));
+
+        let build_rs = &files["build.rs"];
+        assert!(
+            build_rs.contains("cargo:rerun-if-changed=demo-ui/src/"),
+            "a new class in the UI crate must rerun Tailwind:\n{build_rs}"
+        );
+
+        let plain = owned(GenerateOptions::default());
+        assert!(!plain["build.rs"].contains("demo-ui"));
+        assert!(!plain["autumn.toml"].contains("demo-ui"));
+        assert!(!plain["static/css/input.css"].contains("@source"));
+        assert!(!plain["Dockerfile"].contains("demo-ui"));
+    }
+
+    #[test]
+    fn ui_flag_composes_with_seed_and_i18n() {
+        let (_tmp, dir) = ui_project(
+            "shop",
+            GenerateOptions {
+                with_seed: true,
+                with_i18n: true,
+                ..GenerateOptions::default()
+            },
+        );
+        let cargo = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("members = [\"shop-ui\"]"), "{cargo}");
+        assert!(cargo.contains("[[bin]]"), "{cargo}");
+        let main_rs = fs::read_to_string(dir.join("src/main.rs")).unwrap();
+        assert!(main_rs.contains("shop_ui::welcome"), "{main_rs}");
+    }
+
+    /// The layout links the file `build.rs` writes. It linked
+    /// `/static/css/app.css`, which nothing wrote, so no Tailwind class
+    /// reached the page.
+    #[test]
+    fn the_layout_links_the_stylesheet_that_build_rs_writes() {
+        assert!(
+            templates::BUILD_RS.contains("\"static/css/autumn.css\""),
+            "build.rs output moved"
+        );
+        assert!(
+            templates::MAIN_RS.contains(r#"href="/static/css/autumn.css""#),
+            "the layout must link the Tailwind output"
+        );
+        assert!(!templates::MAIN_RS.contains("app.css"));
+    }
+
+    #[test]
+    fn ui_flag_wires_the_db_free_daemon_manifest_too() {
+        let (_tmp, dir) = ui_project(
+            "shop",
+            GenerateOptions {
+                with_daemon: true,
+                ..GenerateOptions::default()
+            },
+        );
+        let cargo = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("members = [\"shop-ui\"]"), "{cargo}");
+        assert!(
+            cargo.contains("shop-ui = { path = \"shop-ui\" }"),
+            "{cargo}"
+        );
+        assert!(!cargo.contains("diesel_migrations"), "{cargo}");
+    }
+
+    #[test]
+    fn ui_flag_is_refused_with_api() {
+        let err = check_option_combination(GenerateOptions {
+            with_api: true,
+            with_ui: true,
+            ..GenerateOptions::default()
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("--ui"), "{err}");
     }
 }

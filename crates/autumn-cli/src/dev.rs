@@ -2654,17 +2654,7 @@ fn resolve_binary_from_metadata(
         .ok_or("missing packages array in metadata")?;
 
     let matching_packages: Vec<_> = package.map_or_else(
-        || {
-            packages
-                .iter()
-                .filter(|pkg| {
-                    let manifest = pkg["manifest_path"].as_str().unwrap_or("");
-                    Path::new(manifest)
-                        .parent()
-                        .is_some_and(|dir| dir.starts_with(cwd))
-                })
-                .collect()
-        },
+        || packages_under(packages, cwd),
         |pkg_name| {
             packages
                 .iter()
@@ -2706,6 +2696,26 @@ fn resolve_binary_from_metadata(
     }
 
     Ok(path)
+}
+
+/// The directory of a `cargo metadata` package.
+pub fn manifest_dir_of(pkg: &serde_json::Value) -> Option<&Path> {
+    Path::new(pkg["manifest_path"].as_str()?).parent()
+}
+
+/// The packages at or below `cwd`, the one in `cwd` first. A member below
+/// it, such as the `<app>-ui` crate of `autumn new --ui`, has a binary of
+/// its own, and Cargo can list it first.
+pub fn packages_under<'a>(
+    packages: &'a [serde_json::Value],
+    cwd: &Path,
+) -> Vec<&'a serde_json::Value> {
+    let mut found: Vec<_> = packages
+        .iter()
+        .filter(|pkg| manifest_dir_of(pkg).is_some_and(|dir| dir.starts_with(cwd)))
+        .collect();
+    found.sort_by_key(|pkg| manifest_dir_of(pkg) != Some(cwd));
+    found
 }
 
 /// Locate the compiled binary using `cargo metadata`.
@@ -4246,6 +4256,28 @@ mod tests {
         assert!(result.is_ok());
         let path = result.unwrap();
         assert_eq!(path, expected_binary("/tmp/target/debug/hello"));
+    }
+
+    #[test]
+    fn resolve_binary_by_cwd_prefers_the_package_in_cwd_over_a_member_below_it() {
+        let member = |name: &str, dir: &str| {
+            serde_json::json!({
+                "name": name,
+                "manifest_path": format!("{dir}/Cargo.toml"),
+                "targets": [{ "name": name, "kind": ["bin"] }]
+            })
+        };
+        // Cargo lists packages by id, so the member can come first.
+        let metadata = serde_json::json!({
+            "target_directory": "/tmp/target",
+            "packages": [
+                member("shop-ui", "/projects/shop/shop-ui"),
+                member("shop", "/projects/shop"),
+            ]
+        });
+        let path = resolve_binary_from_metadata(&metadata, None, Path::new("/projects/shop"))
+            .expect("binary");
+        assert_eq!(path, expected_binary("/tmp/target/debug/shop"));
     }
 
     #[test]

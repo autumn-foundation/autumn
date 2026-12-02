@@ -106,6 +106,9 @@ pub enum Revert {
     /// (`src/jobs/mod.rs`), dropping the whole freshly-generated
     /// `registered_jobs()` function if it was the only entry.
     JobEntry { path: PathBuf, entry: String },
+    /// Remove the `let catalogue = <snake>::register(catalogue);` line
+    /// `autumn generate ui` added to `path` (`src/components/mod.rs`).
+    UiRegistration { path: PathBuf, snake: String },
     /// Remove the `.policy::<...>(...)` and `.scope::<...>(...)` registration
     /// lines this generator injected for `{pascal}` into the `AppBuilder` chain
     /// in `path` (`src/main.rs`) (issue #1125). Unlike [`Revert::JobsRegistration`]
@@ -231,6 +234,7 @@ impl Revert {
             | Self::CargoAutumnWebFeature { path, .. }
             | Self::CargoAutumnWebDevFeature { path, .. }
             | Self::JobEntry { path, .. }
+            | Self::UiRegistration { path, .. }
             | Self::JobsRegistration { path, .. }
             | Self::PolicyRegistration { path, .. }
             | Self::MailPreview { path, .. }
@@ -287,6 +291,7 @@ impl Revert {
                 owner(owner_dir.as_deref())
             )],
             Self::JobEntry { entry, .. } => vec![format!("JobEntry({entry})")],
+            Self::UiRegistration { snake, .. } => vec![format!("UiRegistration({snake})")],
             Self::JobsRegistration { owner_dir, .. } => {
                 vec![format!("JobsRegistration({})", rel(owner_dir))]
             }
@@ -350,6 +355,7 @@ impl Revert {
             | Self::RoutesEntries { .. }
             | Self::SchemaTable { .. }
             | Self::JobEntry { .. }
+            | Self::UiRegistration { .. }
             | Self::PolicyRegistration { .. }
             | Self::MailPreview { .. }
             | Self::InboundMailHandler { .. }
@@ -377,6 +383,10 @@ impl Revert {
     /// instead of stale pre-destroy disk content when a path is present,
     /// falling back to `excluding`-gated disk reads otherwise (issue #1048
     /// PR review).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one match arm per Revert variant; a split would hide a missing arm"
+    )]
     fn apply(
         &self,
         content: &str,
@@ -449,6 +459,7 @@ impl Revert {
                 }
             }
             Self::JobEntry { entry, .. } => remove_job_entry(content, entry),
+            Self::UiRegistration { snake, .. } => super::ui::remove_registration(content, snake),
             Self::JobsRegistration { .. } => remove_jobs_registration_from_app(content),
             Self::PolicyRegistration { pascal, snake, .. } => {
                 remove_policy_registration_from_app(content, pascal, snake)
@@ -3886,6 +3897,17 @@ mod tests {
                     path: path("a"),
                     feature: s("y"),
                     owner_dir: None,
+                },
+            ),
+            (
+                "UiRegistration",
+                Revert::UiRegistration {
+                    path: path("a"),
+                    snake: s("x"),
+                },
+                Revert::UiRegistration {
+                    path: path("a"),
+                    snake: s("y"),
                 },
             ),
             (

@@ -527,6 +527,16 @@ fn resolve_binary_in_profile(
     resolve_binary_target(metadata, package, cwd, bin, profile).map(|resolved| resolved.path)
 }
 
+/// When several packages have a binary and one is in `cwd`, keep that one.
+/// It wins over a member below it, such as the `<app>-ui` crate of
+/// `autumn new --ui`.
+fn keep_the_cwd_package(candidates: &mut Vec<(String, String, Option<PathBuf>)>, cwd: &Path) {
+    let in_cwd = |(_, _, dir): &(String, String, Option<PathBuf>)| dir.as_deref() == Some(cwd);
+    if candidates.len() > 1 && candidates.iter().any(in_cwd) {
+        candidates.retain(in_cwd);
+    }
+}
+
 fn resolve_binary_target(
     metadata: &serde_json::Value,
     package: Option<&str>,
@@ -617,6 +627,9 @@ fn resolve_binary_target(
         }
     }
 
+    if package.is_none() {
+        keep_the_cwd_package(&mut candidates, cwd);
+    }
     if package.is_none() && candidates.len() > 1 {
         let names: Vec<&str> = candidates.iter().map(|(n, _, _)| n.as_str()).collect();
         return Err(format!(
@@ -1370,6 +1383,34 @@ mod tests {
             err.contains("-p") || err.contains("--package"),
             "should hint at -p flag"
         );
+    }
+
+    #[test]
+    fn resolve_binary_prefers_the_package_in_cwd_over_a_member_below_it() {
+        let metadata = serde_json::json!({
+            "target_directory": "/tmp/target",
+            "packages": [
+                {
+                    "name": "shop-ui",
+                    "manifest_path": "/projects/shop/shop-ui/Cargo.toml",
+                    "targets": [{"name": "shop-ui", "kind": ["bin"]}]
+                },
+                {
+                    "name": "shop",
+                    "manifest_path": "/projects/shop/Cargo.toml",
+                    "targets": [{"name": "shop", "kind": ["bin"]}]
+                }
+            ]
+        });
+        let path = resolve_binary_in_profile(
+            &metadata,
+            None,
+            Path::new("/projects/shop"),
+            None,
+            &CargoProfile::default(),
+        )
+        .unwrap();
+        assert_eq!(path.file_stem().unwrap(), "shop");
     }
 
     #[test]
