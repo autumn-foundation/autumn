@@ -74,10 +74,10 @@ maud = ["dep:maud", "autumn-ui/maud"]
 # Widget families (#3408, ADR 0034). Default-on. Each gates one module in
 # `widgets/`, its CSS and its JS. Each enables `maud`. The core widgets
 # (layout, nav, feedback, data) need only `maud`.
-widgets-search = ["maud"]
-widgets-social = ["maud"]
-widgets-workflow = ["maud"]
-widgets-charts = ["maud"]
+widgets-search = ["maud", "autumn-ui/widgets-search"]
+widgets-social = ["maud", "autumn-ui/widgets-social"]
+widgets-workflow = ["maud", "autumn-ui/widgets-workflow"]
+widgets-charts = ["maud", "autumn-ui/widgets-charts"]
 htmx = []
 multipart = ["axum/multipart", "dep:infer"]
 tailwind = []

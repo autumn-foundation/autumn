@@ -56,3 +56,6 @@ same view model by hand. See `docs/adr/0054-autumn-ui-markup-crate.md`.
   serves the fixtures, the framework scripts, the app's `static/` tree and
   plugin assets, answers htmx requests from the mock routes, sends the app's
   CSP and reloads the page on a rebuild. See `docs/guide/ui-preview.md`.
+- `widgets-search`, `widgets-social`, `widgets-workflow`, `widgets-charts`:
+  the rules of that widget family in `widgets_css::WIDGETS_CSS`. autumn-web
+  turns on the families it builds. The preview serves every family.

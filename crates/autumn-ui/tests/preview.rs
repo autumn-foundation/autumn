@@ -137,7 +137,15 @@ fn the_framework_files_are_served_at_their_paths() {
         );
     }
     let css = get(&preview, "/static/css/autumn-widgets.css");
-    assert_eq!(css.text(), autumn_ui::tokens::TOKENS_CSS);
+    assert_eq!(css.text(), autumn_ui::widgets_css::WIDGETS_CSS_ALL);
+    assert!(css.text().starts_with(autumn_ui::tokens::TOKENS_CSS));
+    for rule in [
+        ".autumn-card",
+        ".autumn-search-empty",
+        ".autumn-transition-controls",
+    ] {
+        assert!(css.text().contains(rule), "the preview must style {rule}");
+    }
     assert_eq!(get(&preview, "/static/js/nope.js").status, 404);
 }
 

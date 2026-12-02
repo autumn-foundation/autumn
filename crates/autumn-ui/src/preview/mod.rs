@@ -5,8 +5,8 @@
 //! - `/`: an index of every fixture, by group.
 //! - `/_autumn/ui/fixtures/{id}`: one fixture as a whole page.
 //! - The framework scripts at the paths autumn-web serves them
-//!   ([`crate::scripts`]), and the design tokens at
-//!   `/static/css/autumn-widgets.css`.
+//!   ([`crate::scripts`]), and the tokens with the rules of every widget
+//!   family at `/static/css/autumn-widgets.css`.
 //! - The app's `static/` directory at `/static/`, custom JavaScript
 //!   included. A file there wins over a framework file at the same path,
 //!   as a vendored htmx does in autumn-web.
@@ -52,7 +52,7 @@ use crate::assets::Unhashed;
 use crate::document::Document;
 use crate::fixture::{Catalogue, Method, MockRequest};
 use crate::scripts::{self, LIVE_RELOAD_PATH, LIVE_RELOAD_SCRIPT_PATH};
-use crate::tokens::TOKENS_CSS;
+use crate::widgets_css::WIDGETS_CSS_ALL;
 
 pub use crate::scripts::DEFAULT_CSP;
 
@@ -60,8 +60,8 @@ pub use crate::scripts::DEFAULT_CSP;
 pub const FIXTURE_PREFIX: &str = "/_autumn/ui/fixtures/";
 
 /// The stylesheet path apps link for the widget styles. The preview serves
-/// the design tokens there.
-pub const WIDGETS_CSS_PATH: &str = "/static/css/autumn-widgets.css";
+/// the tokens and the rules of every widget family there.
+pub use crate::widgets_css::WIDGETS_CSS_PATH;
 
 /// The environment variable `autumn dev` sets to the live-reload state file.
 pub const RELOAD_STATE_ENV: &str = "AUTUMN_DEV_RELOAD_STATE";
@@ -351,7 +351,7 @@ fn framework_file(path: &str) -> Option<Response> {
         scripts::IDIOMORPH_JS_PATH => (JS, scripts::IDIOMORPH_JS),
         scripts::HTMX_CSRF_JS_PATH => (JS, scripts::HTMX_CSRF_JS.as_bytes()),
         LIVE_RELOAD_SCRIPT_PATH => (JS, scripts::LIVE_RELOAD_JS.as_bytes()),
-        WIDGETS_CSS_PATH => ("text/css; charset=utf-8", TOKENS_CSS.as_bytes()),
+        WIDGETS_CSS_PATH => ("text/css; charset=utf-8", WIDGETS_CSS_ALL.as_bytes()),
         _ => return None,
     };
     Some(Response::new(200, content_type, body))

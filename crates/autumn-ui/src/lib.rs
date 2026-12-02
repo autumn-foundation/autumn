@@ -32,6 +32,7 @@ pub mod preview;
 pub mod scripts;
 pub mod theme;
 pub mod tokens;
+pub mod widgets_css;
 
 pub use assets::{AssetUrls, Unhashed};
 #[cfg(feature = "maud")]

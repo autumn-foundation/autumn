@@ -28,7 +28,7 @@ const WIDGET_SOURCES: &[&str] = &[
 ];
 
 /// Opt-in widget families (#3408): the module in `src/widgets/` and the
-/// CSS file in `src/ui/widgets/` have this name.
+/// CSS file in `crates/autumn-ui/src/widgets/` have this name.
 const FAMILY_MODULES: &[&str] = &["search", "social", "workflow", "charts"];
 
 /// Every `.rs` file in `src/widgets/`, relative to the crate root.
@@ -148,7 +148,7 @@ fn every_emitted_autumn_class_has_backing_css() {
             Some((module, false)) => format!(
                 "{}{}",
                 autumn_web::ui::WIDGETS_COMPONENT_CSS,
-                read_source(&format!("src/ui/widgets/{module}.css"))
+                read_source(&format!("../autumn-ui/src/widgets/{module}.css"))
             ),
             _ => autumn_web::ui::WIDGETS_COMPONENT_CSS.to_owned(),
         };
@@ -166,7 +166,7 @@ fn every_emitted_autumn_class_has_backing_css() {
         missing.is_empty(),
         "the following autumn-* classes are emitted but have no backing rule in \
          autumn_web::ui::WIDGETS_COMPONENT_CSS:\n{missing:#?}\n\
-         Add a `.{{class}}` rule to crates/autumn-web/src/ui/widgets.css."
+         Add a `.{{class}}` rule to crates/autumn-ui/src/widgets.css."
     );
 }
 
@@ -175,7 +175,7 @@ fn every_emitted_autumn_class_has_backing_css() {
 /// not rely on it.
 #[test]
 fn every_core_class_is_in_the_core_css_file() {
-    let core_css = read_source("src/ui/widgets.css");
+    let core_css = read_source("../autumn-ui/src/widgets.css");
     let family_files: Vec<String> = FAMILY_MODULES
         .iter()
         .map(|m| format!("src/widgets/{m}.rs"))
@@ -195,8 +195,8 @@ fn every_core_class_is_in_the_core_css_file() {
     }
     assert!(
         missing.is_empty(),
-        "core widgets emit these classes, but src/ui/widgets.css has no rule for them. \
-         Move the rule out of src/ui/widgets/<family>.css: {missing:#?}"
+        "core widgets emit these classes, but crates/autumn-ui/src/widgets.css has no rule for them. \
+         Move the rule out of crates/autumn-ui/src/widgets/<family>.css: {missing:#?}"
     );
 }
 
@@ -205,7 +205,7 @@ fn every_core_class_is_in_the_core_css_file() {
 /// is the only family on, and the core file carries no dead rules.
 #[test]
 fn every_family_class_is_in_its_own_css_file() {
-    let core_css = read_source("src/ui/widgets.css");
+    let core_css = read_source("../autumn-ui/src/widgets.css");
     let family_files: Vec<String> = FAMILY_MODULES
         .iter()
         .map(|m| format!("src/widgets/{m}.rs"))
@@ -218,7 +218,7 @@ fn every_family_class_is_in_its_own_css_file() {
 
     let mut problems = Vec::new();
     for module in FAMILY_MODULES {
-        let family_css = read_source(&format!("src/ui/widgets/{module}.css"));
+        let family_css = read_source(&format!("../autumn-ui/src/widgets/{module}.css"));
         let classes: std::collections::BTreeSet<String> =
             emitted_classes(&read_source(&format!("src/widgets/{module}.rs")))
                 .into_iter()
@@ -233,13 +233,13 @@ fn every_family_class_is_in_its_own_css_file() {
             }
             if !has_rule(&family_css, &class) {
                 problems.push(format!(
-                    "`.{class}` has no rule in src/ui/widgets/{module}.css"
+                    "`.{class}` has no rule in crates/autumn-ui/src/widgets/{module}.css"
                 ));
             }
             if has_rule(&core_css, &class) {
                 problems.push(format!(
                     "`.{class}` is only emitted by `{module}`, so move its rule from \
-                     src/ui/widgets.css to src/ui/widgets/{module}.css"
+                     crates/autumn-ui/src/widgets.css to crates/autumn-ui/src/widgets/{module}.css"
                 ));
             }
         }

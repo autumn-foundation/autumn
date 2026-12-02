@@ -183,10 +183,10 @@ fn every_family_module_is_gated_and_reexported() {
 #[test]
 fn css_bundle_holds_only_enabled_families() {
     let css = autumn_web::ui::WIDGETS_COMPONENT_CSS;
-    let core = read("src/ui/widgets.css");
+    let core = read("../autumn-ui/src/widgets.css");
     assert!(css.starts_with(&core), "the core rules come first");
     for family in FAMILIES {
-        let part = read(&format!("src/ui/widgets/{}.css", family.module));
+        let part = read(&format!("../autumn-ui/src/widgets/{}.css", family.module));
         assert!(!part.trim().is_empty(), "{} CSS is empty", family.module);
         assert_eq!(
             css.contains(&part),
