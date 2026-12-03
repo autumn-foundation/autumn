@@ -573,6 +573,9 @@ impl BotProtectionLayer {
     /// Override the maximum number of body bytes scanned when looking for the
     /// CAPTCHA token field.  Wired to `security.upload.max_request_size_bytes`
     /// by the framework so the limit matches the configured request size.
+    ///
+    /// Only these bytes are buffered. A token after them counts as missing.
+    /// The handler gets the full body, so its body limit gives the 413.
     #[must_use]
     pub fn with_max_scan_bytes(mut self, bytes: usize) -> Self {
         let settings = Arc::make_mut(&mut self.settings);
@@ -654,13 +657,9 @@ async fn extract_token_from_form(
     }
 
     let body = std::mem::replace(req.body_mut(), axum::body::Body::empty());
-    let (prefix, body) = match crate::security::csrf::collect_body_prefix(body, max_bytes).await {
-        crate::security::csrf::CollectedBody::Full(bytes) => {
-            (bytes.clone(), axum::body::Body::from(bytes))
-        }
-        crate::security::csrf::CollectedBody::Oversized { prefix, body } => (prefix, body),
-        crate::security::csrf::CollectedBody::Errored(err) => return Err(err),
-    };
+    let (prefix, body) = super::body_prefix::collect_body_prefix(body, max_bytes)
+        .await
+        .into_prefix_and_body()?;
 
     let token = url::form_urlencoded::parse(&prefix)
         .find(|(key, _)| key == field_name)

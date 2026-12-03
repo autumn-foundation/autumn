@@ -525,7 +525,7 @@ fn is_html_content_type(response: &Response<Body>) -> bool {
 }
 
 /// Outcome of bounding how much of a body [`collect_body_prefix`] buffers.
-/// Mirrors `security::csrf`'s own `CollectedBody` shape (the same problem —
+/// Mirrors `security::body_prefix::CollectedBody` (the same problem —
 /// bound memory use without dropping an oversized body — solved once there
 /// for a request body, adapted here for a response body).
 enum CollectedBody {
@@ -548,7 +548,7 @@ enum CollectedBody {
 
 /// Buffer `body` up to `limit` bytes without failing when the body is larger,
 /// reconstructing the full body for pass-through in that case. See
-/// `security::csrf::collect_body_prefix` for the request-body sibling this
+/// `security::body_prefix::collect_body_prefix` for the request-body sibling this
 /// mirrors.
 async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
     let mut buf = Vec::<u8>::new();

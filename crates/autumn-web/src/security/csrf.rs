@@ -66,10 +66,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use axum::body::{Body, Bytes};
 use axum::extract::{FromRequestParts, OptionalFromRequestParts};
 use axum::http::{Request, Response, StatusCode};
-use futures::StreamExt as _;
 use http::header::HeaderName;
 
 use tower::{Layer, Service};
@@ -689,13 +687,10 @@ async fn verify_csrf_token(
     // never held in memory.
     let body = std::mem::replace(req.body_mut(), axum::body::Body::empty());
 
-    let (prefix, rebuilt) = match collect_body_prefix(body, settings.max_scan_bytes).await {
-        CollectedBody::Full(bytes) => {
-            let rebuilt = Body::from(bytes.clone());
-            (bytes, rebuilt)
-        }
-        CollectedBody::Oversized { prefix, body } => (prefix, body),
-        CollectedBody::Errored(err) => {
+    let collected = super::body_prefix::collect_body_prefix(body, settings.max_scan_bytes).await;
+    let (prefix, rebuilt) = match collected.into_prefix_and_body() {
+        Ok(parts) => parts,
+        Err(err) => {
             // A body that errored mid-read (e.g. a client disconnect) cannot be rebuilt or
             // confirmed, so it counts as a missing token. The handler never runs.
             tracing::debug!(error = %err, "CSRF token scan: body read error, treating as missing token");
@@ -739,58 +734,6 @@ async fn verify_csrf_token(
     } else {
         CsrfVerdict::Missing
     }
-}
-
-/// Body buffered up to a bounded scan prefix, plus a reconstruction of the full
-/// body for downstream handlers. Mirrors the `collect_body` pattern in
-/// [`submit_token`](crate::security::submit_token) so both middlewares scan a
-/// bounded prefix and stream the remainder identically.
-pub(super) enum CollectedBody {
-    /// The whole body fit within the cap and is fully buffered. The same bytes
-    /// serve as both the scan prefix and the rebuilt body.
-    Full(Bytes),
-    /// The body exceeded the cap. `prefix` is the first `limit` bytes (the scan
-    /// window); `body` replays the complete, unmodified body — the buffered
-    /// prefix bytes plus the over-limit chunk and the remaining stream — so the
-    /// handler receives every byte with the tail streamed rather than buffered.
-    Oversized { prefix: Bytes, body: Body },
-    /// The body stream errored before EOF. The bytes read so far are discarded:
-    /// the caller rejects the request rather than forward a truncated body.
-    Errored(axum::Error),
-}
-
-/// Buffer `body` up to `limit` bytes into a scan prefix without failing when the
-/// body is larger, reconstructing the full body for pass-through.
-pub(super) async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
-    let mut buf = Vec::<u8>::new();
-    let mut stream = body.into_data_stream();
-    loop {
-        match stream.next().await {
-            None => break,
-            Some(Err(err)) => return CollectedBody::Errored(err),
-            Some(Ok(chunk)) => {
-                let remaining = limit.saturating_sub(buf.len());
-                if chunk.len() > remaining {
-                    // Fill the prefix from the over-limit chunk, so a leading token is found even
-                    // when the first chunk alone exceeds the cap (a body built by `Body::from`).
-                    let mut prefix_buf = buf.clone();
-                    prefix_buf.extend_from_slice(&chunk[..remaining]);
-                    let prefix = Bytes::from(prefix_buf);
-                    // Replay the whole body: the buffered bytes, the complete over-limit chunk
-                    // (not just its scanned head), then the unbuffered rest of the stream.
-                    let mut leading = Vec::with_capacity(2);
-                    if !buf.is_empty() {
-                        leading.push(Ok::<Bytes, axum::Error>(Bytes::from(buf)));
-                    }
-                    leading.push(Ok::<Bytes, axum::Error>(chunk));
-                    let body = Body::from_stream(futures::stream::iter(leading).chain(stream));
-                    return CollectedBody::Oversized { prefix, body };
-                }
-                buf.extend_from_slice(&chunk);
-            }
-        }
-    }
-    CollectedBody::Full(Bytes::from(buf))
 }
 
 #[cfg(test)]
@@ -989,7 +932,7 @@ mod tests {
 
     use super::*;
     use axum::Router;
-    use axum::body::Body;
+    use axum::body::{Body, Bytes};
     use axum::routing::{get, post};
     use std::fmt::Write as _;
     use tower::ServiceExt;
