@@ -4147,8 +4147,9 @@ fn sqlite_collision_history_moves(
         .flatten()
         .map(|(version, name)| (name.as_str(), version.as_str()))
         .collect();
-    // Framework migrations new to `SQLite` with its fork of `FRAMEWORK_MIGRATIONS`:
-    // all but the shim and the ones in [`SQLITE_FRAMEWORK_MIGRATION_TRACES`]. Derived from `FRAMEWORK_MIGRATIONS`,
+    // Framework migrations new to `SQLite` with its fork of
+    // `FRAMEWORK_MIGRATIONS`: all but the shim and the ones in
+    // [`SQLITE_FRAMEWORK_MIGRATION_TRACES`]. Derived from `FRAMEWORK_MIGRATIONS`,
     // not from the position in `sets`: `sets` can hold plugin sets anywhere, and a
     // plugin migration may have run in an earlier release.
     let new_framework_names: std::collections::HashSet<String> =

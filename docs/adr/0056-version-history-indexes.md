@@ -26,7 +26,7 @@ reads by `actor` or by time alone.
 ## Options
 
 1. **tenant**: drop `_time` and `_actor`. Reads stay byte-identical.
-   Buffers fall 29–32%. WAL per append falls 16–28%.
+   Buffers fall 29–32%. WAL falls 16–28%.
 2. **covering + stats**: keep only `_record INCLUDE (tenant_id)` and add
    dependencies statistics. Buffers fall 44–48%. WAL per append falls 43–53%.
 3. **record**: keep only `_record`. Tenant COUNTs lose the index-only scan.
