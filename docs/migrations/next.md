@@ -109,6 +109,37 @@ Every breaking change carries this label — `scripts/check-migration-guides.sh`
 fails without it, and fails an `auto`/`review` label that names no shipped
 codemod, or a rename-level change left `manual` with no reason (issue #1629).
 
+### Widgets: `from_thread` and `from_spec` are trait methods
+
+**Why:** the social widgets moved to autumn-ui, which has no autumn-web
+dependency. `CommentView::from_thread` and `CommentThread::from_spec` read
+autumn-web's `#[commentable]` types, so autumn-web now gives them as the
+methods of two traits.
+
+**Before (`{X.Y}`):**
+
+```rust
+use autumn_web::widgets::{CommentThread, CommentView};
+
+let cfg = CommentThread::from_spec("comments", "/comments/Post/1", &spec);
+let views = CommentView::from_thread(&page.nodes);
+```
+
+**After (`{(X+1).0}`):**
+
+```rust
+use autumn_web::widgets::{CommentThread, CommentThreadFromSpec, CommentView, CommentViewFromThread};
+
+let cfg = CommentThread::from_spec("comments", "/comments/Post/1", &spec);
+let views = CommentView::from_thread(&page.nodes);
+```
+
+**Automation:** `manual` — the call sites stay the same; only the trait
+must be in scope. Code that imports `autumn_web::prelude::*` already has
+both traits and needs no change. Without the prelude the compiler names
+the missing trait (`error[E0599]: no function or associated item named
+\`from_thread\``) and suggests the `use` line.
+
 ---
 
 ## Plugin authors

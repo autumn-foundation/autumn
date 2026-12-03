@@ -132,7 +132,7 @@
 // The social widgets read autumn-web models, so they stay here.
 #[cfg(feature = "widgets-search")]
 mod search;
-#[cfg(feature = "widgets-social")]
+#[cfg(all(feature = "db", feature = "widgets-social"))]
 mod social;
 
 // Every other widget, `SortDir`, and the shared helpers are in autumn-ui,
@@ -140,7 +140,7 @@ mod social;
 pub use autumn_ui::widgets::*;
 #[cfg(feature = "widgets-search")]
 pub use search::*;
-#[cfg(feature = "widgets-social")]
+#[cfg(all(feature = "db", feature = "widgets-social"))]
 pub use social::*;
 
 /// Render an [`AlertVariant::Error`] alert that lists every field error in
@@ -185,38 +185,10 @@ pub fn error_summary<T>(changeset: &crate::form::Changeset<T>) -> Option<maud::M
     )
 }
 
-/// `url` with its comment-page cursor set to `after`.
-///
-/// The function removes each `after` pair that `url` has, then adds
-/// `after={after}` when `after` is `Some`. A `#fragment` stays at the end.
-/// Thus a host page can pass its current address as `return_to`.
-#[cfg(feature = "widgets-social")]
-pub(crate) fn with_page_cursor(url: &str, after: Option<i64>) -> String {
-    let (address, fragment) = match url.split_once('#') {
-        Some((address, fragment)) => (address, Some(fragment)),
-        None => (url, None),
-    };
-    let (path, query) = address.split_once('?').unwrap_or((address, ""));
-    let cursor = after.map(|after| format!("after={after}"));
-    let pairs: Vec<&str> = query
-        .split('&')
-        .filter(|pair| !pair.is_empty() && *pair != "after" && !pair.starts_with("after="))
-        .chain(cursor.as_deref())
-        .collect();
-    let mut out = path.to_owned();
-    if !pairs.is_empty() {
-        out.push('?');
-        out.push_str(&pairs.join("&"));
-    }
-    if let Some(fragment) = fragment {
-        out.push('#');
-        out.push_str(fragment);
-    }
-    out
-}
+// The comment-page cursor helper. `commentable` builds its redirects with it.
+#[cfg(all(feature = "db", feature = "widgets-social"))]
+pub(crate) use autumn_ui::widgets::support::with_page_cursor;
 
-// Property tests for widgets that live in autumn-ui, which has no
-// dev-dependencies.
 #[cfg(all(test, feature = "maud"))]
 mod proptests {
     use super::{MeterConfig, meter_with, progress};
