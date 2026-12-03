@@ -942,34 +942,39 @@ const fn stale_row_predicate(dataset: RetentionDataset) -> Option<(&'static str,
 /// index that serves the dataset's predicate. `None` leaves the order to the
 /// planner.
 ///
-/// Without an order, the sub-select is a sequential scan from the first heap
-/// page. Old rows sit at the front of the heap, and the rows earlier batches
-/// deleted stay there as dead tuples until a vacuum, so batch `k` re-reads
-/// every page batch `k - 1` emptied: a pass costs the square of its rows. In
-/// index order, a batch steps over index entries instead, and a scan marks
-/// the dead ones so the next batch skips them.
+/// Without an order, the sub-select is a sequential scan. Old rows sit at the
+/// front of the heap, and the rows that earlier batches deleted stay there as
+/// dead tuples until a vacuum. If the scan starts at the first page, batch `k`
+/// reads again every page that batch `k - 1` emptied, and a pass costs the
+/// square of its rows. If the table is larger than `shared_buffers / 4`, each
+/// scan starts where the last scan stopped (`synchronize_seqscans`), and a
+/// pass reads each page about once. In index order, a batch steps over index
+/// entries, and a scan marks the dead entries so that the next batch skips
+/// them.
 ///
-/// Index order only pays when the index returns rows the predicate keeps. A
-/// row the index returns and a filter then rejects stays, and every later
-/// batch fetches it from the heap again.
+/// Index order pays only when the index returns rows that the predicate keeps.
+/// A filter can reject a row that the index returns. That row stays, and each
+/// later batch fetches it from the heap again.
 ///
-/// Oldest rows first, so a pass that stops at [`SWEEP_MAX_BATCHES`] leaves the
-/// youngest stale rows for the next tick.
+/// Hooks and tracking records go oldest first, so a pass that stops at
+/// [`SWEEP_MAX_BATCHES`] leaves the youngest stale rows for the next tick. Jobs
+/// go in heap order, which is about the order the app wrote them.
 #[cfg(any(test, all(feature = "db", not(feature = "sqlite"))))]
 #[must_use]
 const fn sweep_order(dataset: RetentionDataset) -> Option<&'static str> {
     match dataset {
-        // `idx_autumn_jobs_status_finished (status, finished_at DESC)`, read backward. Only
-        // the `ttl` unique jobs are filtered out, about 1 in 100 stale rows.
-        RetentionDataset::JobHistory => Some("status DESC, finished_at"),
         // `idx_autumn_commit_hooks_finished (finished_at)`, partial on the terminal statuses.
         RetentionDataset::CommitHooks => Some("finished_at"),
         // `idx_autumn_job_tracking_updated_at`.
         RetentionDataset::JobTracking => Some("updated_at"),
+        // `idx_autumn_jobs_status_finished` also returns the `ttl` unique jobs that the
+        // filter keeps, and its dead entries. Each batch fetches them again. At 1,000,000
+        // rows that reads 7 times the buffers of a synchronized sequential scan.
+        RetentionDataset::JobHistory
         // The `NOT EXISTS` keeps every assignment of a live experiment. In `assigned_at`
         // order, each batch fetches all of those it already passed from the heap again,
         // which costs more than the sequential scan.
-        RetentionDataset::ExperimentAssignments
+        | RetentionDataset::ExperimentAssignments
         // Not swept on Postgres: `stale_row_predicate` has no predicate for these.
         | RetentionDataset::Idempotency
         | RetentionDataset::WebhookReplay
@@ -988,13 +993,24 @@ fn sweep_order_clause(dataset: RetentionDataset) -> String {
         .unwrap_or_default()
 }
 
-/// The primary-key column each sweepable table batches by.
-#[cfg(feature = "db")]
-const fn sweep_key_column(dataset: RetentionDataset) -> &'static str {
-    match dataset {
-        RetentionDataset::JobTracking => "key",
-        _ => "id",
-    }
+/// The batched `DELETE` of a Postgres sweep. `$1` is the cutoff and `$2` the
+/// batch size.
+///
+/// The sub-select returns the `ctid` of each row, and the `DELETE` reads those
+/// rows with a TID scan. With a key, the `DELETE` finds each row again through
+/// the primary-key index: one index probe for each row.
+///
+/// The `DELETE` checks the predicate again at delete time. A concurrent update
+/// that makes a row not stale keeps that row. A row that an update moved can
+/// stay until a later batch.
+#[cfg(any(test, all(feature = "db", not(feature = "sqlite"))))]
+fn sweep_batch_sql(dataset: RetentionDataset) -> Option<String> {
+    let (table, predicate) = stale_row_predicate(dataset)?;
+    let order = sweep_order_clause(dataset);
+    Some(format!(
+        "DELETE FROM {table} WHERE {predicate} AND ctid = ANY(ARRAY(\
+         SELECT ctid FROM {table} WHERE {predicate}{order} LIMIT $2))"
+    ))
 }
 
 #[cfg(feature = "db")]
@@ -1097,14 +1113,14 @@ async fn sweep_postgres(
 ) -> Result<SweptDataset, SweepFailure> {
     use diesel_async::RunQueryDsl as _;
 
-    let Some((table, predicate)) = stale_row_predicate(dataset) else {
+    let (Some((table, predicate)), Some(batch)) =
+        (stale_row_predicate(dataset), sweep_batch_sql(dataset))
+    else {
         return Err(sweep_failed(
             0,
             format!("{dataset} is not a sweep-enforced dataset"),
         ));
     };
-    let key = sweep_key_column(dataset);
-    let order = sweep_order_clause(dataset);
     let mut conn = pool.get().await.map_err(|e| {
         sweep_failed(
             0,
@@ -1130,23 +1146,20 @@ async fn sweep_postgres(
     // stops qualifying after the sub-select (a dead letter replayed to `enqueued`) survives.
     let mut removed: u64 = 0;
     for _ in 0..SWEEP_MAX_BATCHES {
-        let affected = diesel::sql_query(format!(
-            "DELETE FROM {table} WHERE {predicate} AND {key} IN \
-             (SELECT {key} FROM {table} WHERE {predicate}{order} LIMIT $2)"
-        ))
-        .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(cutoff))
-        .bind::<diesel::sql_types::BigInt, _>(SWEEP_BATCH_ROWS)
-        .execute(&mut *conn)
-        .await
-        // `removed`, not 0: earlier batches autocommitted.
-        .map_err(|e| {
-            sweep_failed_at(
-                cutoff,
-                removed,
-                Some(eligible),
-                format!("retention sweep of {table} failed: {e}"),
-            )
-        })?;
+        let affected = diesel::sql_query(&batch)
+            .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(cutoff))
+            .bind::<diesel::sql_types::BigInt, _>(SWEEP_BATCH_ROWS)
+            .execute(&mut *conn)
+            .await
+            // `removed`, not 0: earlier batches autocommitted.
+            .map_err(|e| {
+                sweep_failed_at(
+                    cutoff,
+                    removed,
+                    Some(eligible),
+                    format!("retention sweep of {table} failed: {e}"),
+                )
+            })?;
         removed = removed.saturating_add(u64::try_from(affected).unwrap_or(u64::MAX));
         // Stop on a batch that deleted nothing, not a short one: rows that stopped qualifying
         // after the sub-select make a batch short while stale rows remain.
@@ -1382,6 +1395,21 @@ fn stale_row_predicate_sqlite(
     }
 }
 
+/// The batched `DELETE` of a `SQLite` sweep. `?1` is the cutoff and `?2` the
+/// batch size.
+///
+/// The sub-select returns the `rowid` of each row, and the `DELETE` finds each
+/// row in the table b-tree. A text key makes it read the key's index first.
+/// The `DELETE` checks the predicate again at delete time.
+#[cfg(any(test, all(feature = "db", feature = "sqlite")))]
+fn sweep_batch_sql_sqlite(dataset: RetentionDataset) -> Option<String> {
+    let (table, predicate, _) = stale_row_predicate_sqlite(dataset)?;
+    Some(format!(
+        "DELETE FROM {table} WHERE {predicate} AND rowid IN \
+         (SELECT rowid FROM {table} WHERE {predicate} LIMIT ?2)"
+    ))
+}
+
 /// The index that serves a dataset's cutoff scan, created if it is missing.
 /// `autumn_jobs` already has `idx_autumn_jobs_status_finished`.
 #[cfg(any(test, all(feature = "db", feature = "sqlite")))]
@@ -1441,13 +1469,15 @@ async fn sweep_sqlite(
 ) -> Result<SqliteSweep, SweepFailure> {
     use diesel_async::RunQueryDsl as _;
 
-    let Some((table, predicate, clock)) = stale_row_predicate_sqlite(dataset) else {
+    let (Some((table, predicate, clock)), Some(batch)) = (
+        stale_row_predicate_sqlite(dataset),
+        sweep_batch_sql_sqlite(dataset),
+    ) else {
         return Err(sweep_failed(
             0,
             format!("{dataset} is not a sweep-enforced dataset"),
         ));
     };
-    let key = sweep_key_column(dataset);
     let mut conn = pool.get().await.map_err(|e| {
         sweep_failed(
             0,
@@ -1504,11 +1534,7 @@ async fn sweep_sqlite(
 
     let mut removed: u64 = 0;
     for _ in 0..SWEEP_MAX_BATCHES {
-        let sql = format!(
-            "DELETE FROM {table} WHERE {predicate} AND {key} IN \
-             (SELECT {key} FROM {table} WHERE {predicate} LIMIT ?2)"
-        );
-        let query = diesel::sql_query(sql);
+        let query = diesel::sql_query(&batch);
         let affected = match &cutoff {
             SqliteCutoff::Millis(ms) => {
                 query
@@ -2494,11 +2520,53 @@ mod tests {
     }
 
     #[test]
-    fn sweep_batches_read_in_index_order_except_assignments() {
-        assert_eq!(
-            sweep_order_clause(RetentionDataset::JobHistory),
-            " ORDER BY status DESC, finished_at"
-        );
+    fn sweep_batches_find_rows_by_ctid() {
+        for dataset in RETENTION_DATASETS {
+            let Some((table, predicate)) = stale_row_predicate(dataset) else {
+                assert_eq!(sweep_batch_sql(dataset), None, "{dataset}");
+                continue;
+            };
+            let sql = sweep_batch_sql(dataset).expect("a sweep dataset has a batch");
+            assert!(
+                sql.contains(&format!(
+                    "ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE {predicate}"
+                )),
+                "{dataset}: {sql}"
+            );
+            assert!(!sql.contains(" IN (SELECT"), "{dataset}: {sql}");
+            // The outer `DELETE` checks the predicate again at delete time.
+            assert_eq!(sql.matches(predicate).count(), 2, "{dataset}: {sql}");
+        }
+    }
+
+    #[test]
+    fn sqlite_sweep_batches_find_rows_by_rowid() {
+        for dataset in RETENTION_DATASETS {
+            let Some((table, predicate, _)) = stale_row_predicate_sqlite(dataset) else {
+                assert_eq!(sweep_batch_sql_sqlite(dataset), None, "{dataset}");
+                continue;
+            };
+            let sql = sweep_batch_sql_sqlite(dataset).expect("a sweep dataset has a batch");
+            assert!(
+                sql.contains(&format!(
+                    "rowid IN (SELECT rowid FROM {table} WHERE {predicate}"
+                )),
+                "{dataset}: {sql}"
+            );
+            assert!(!sql.contains(" id IN ("), "{dataset}: {sql}");
+            assert_eq!(
+                sql.matches(predicate.as_str()).count(),
+                2,
+                "{dataset}: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_hook_and_tracking_batches_read_in_index_order() {
+        // The index also returns the `ttl` jobs that the filter keeps, and every batch
+        // fetches them again.
+        assert_eq!(sweep_order_clause(RetentionDataset::JobHistory), "");
         assert_eq!(
             sweep_order_clause(RetentionDataset::CommitHooks),
             " ORDER BY finished_at"

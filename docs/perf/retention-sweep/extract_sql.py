@@ -71,8 +71,9 @@ def lookup(fn, dataset):
     return literals(fn_body(fn).split("_ =>", 1)[1])[0]
 
 
-sweep = fn_body("sweep_postgres")
-delete = next(s for s in literals(sweep) if s.startswith("DELETE FROM"))
+# The batch DELETE: in `sweep_batch_sql`, or inline in `sweep_postgres` before it.
+batch_fn = "sweep_batch_sql" if "fn sweep_batch_sql(" in text else "sweep_postgres"
+delete = next(s for s in literals(fn_body(batch_fn)) if s.startswith("DELETE FROM"))
 count = next(s for s in literals(fn_body("count_stale")) if s.startswith("SELECT COUNT"))
 
 
@@ -83,8 +84,9 @@ def order(dataset):
 
 
 # Per-dataset helpers the batch format! may name, besides the table and
-# predicate.
-helpers = {"key": lambda d: lookup("sweep_key_column", d), "order": order}
+# predicate. `key` is the primary key: equivalence.sh sorts the survivors by it.
+KEYS = {"JobTracking": "key"}
+helpers = {"key": lambda d: KEYS.get(d, "id"), "order": order}
 
 for var, dataset in (("JOBS", "JobHistory"), ("TRACK", "JobTracking"),
                      ("HOOKS", "CommitHooks"), ("EXP", "ExperimentAssignments")):
@@ -93,6 +95,6 @@ for var, dataset in (("JOBS", "JobHistory"), ("TRACK", "JobTracking"),
     for ph in set(re.findall(r"\{(\w+)\}", delete)) - set(values):
         values[ph] = helpers[ph](dataset)
     print(f"{var}_TABLE={shlex.quote(table)}")
-    print(f"{var}_KEY={shlex.quote(values['key'])}")
+    print(f"{var}_KEY={shlex.quote(helpers['key'](dataset))}")
     print(f"{var}_COUNT={shlex.quote(count.format(**values))}")
     print(f"{var}_BATCH={shlex.quote(delete.format(**values))}")
