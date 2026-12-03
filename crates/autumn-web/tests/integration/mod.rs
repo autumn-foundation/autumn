@@ -442,6 +442,8 @@ mod perf_profile_gates_ci_coverage;
 // Postgres fork (jsonb snapshot cast, Timestamptz binds, COALESCE unique index).
 #[cfg(feature = "db")]
 mod ledger_postgres;
+#[cfg(all(feature = "db", not(feature = "sqlite")))]
+mod version_history_indexes_pg;
 // Ledger findings/fix harness for the generated `ledger_as_of`/`ledger_diff`
 // read path: profiles the unbounded full-chain read against a deep,
 // production-shaped chain and (after the fix) the bounded replacement.

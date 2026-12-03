@@ -3734,7 +3734,7 @@ mod tests {
             (stats.open, stats.opens_total, stats.created_total),
             (1, 1, 1)
         );
-        assert_eq!(stats.migrations_applied_total, 3);
+        assert_eq!(stats.migrations_applied_total, 4);
         // Two tenants in the same slot share the database.
         let again = fleet.open(&FleetDbKey::Slot(slot)).await.unwrap();
         assert_eq!(again.path(), db.path());
@@ -3805,7 +3805,7 @@ mod tests {
         assert!(opens.iter().all(Result::is_ok));
         let stats = fleet.stats();
         assert_eq!(stats.opens_total, 1);
-        assert_eq!(stats.migrations_applied_total, 3);
+        assert_eq!(stats.migrations_applied_total, 4);
     }
 
     #[tokio::test]
@@ -5201,12 +5201,12 @@ mod tests {
             .apply_migrations_on_open(false)
             .build()
             .unwrap();
-        assert_eq!(fleet.migrate(&FleetDbKey::Slot(5)).await.unwrap(), 3);
+        assert_eq!(fleet.migrate(&FleetDbKey::Slot(5)).await.unwrap(), 4);
         assert_eq!(fleet.migrate(&FleetDbKey::Slot(5)).await.unwrap(), 0);
         // Only the key that was named.
         assert!(matches!(
             fleet.open(&FleetDbKey::Slot(6)).await,
-            Err(FleetError::PendingMigrations { count: 3, .. })
+            Err(FleetError::PendingMigrations { count: 4, .. })
         ));
         // A missing database is reported and not created.
         let missing = FleetDbKey::Slot(7);
@@ -5297,7 +5297,7 @@ mod tests {
         let report = fleet
             .migrate_keys(vec![FleetDbKey::Slot(1), FleetDbKey::Slot(3)], 2)
             .await;
-        assert_eq!((report.databases, report.applied), (2, 3));
+        assert_eq!((report.databases, report.applied), (2, 4));
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         assert!(
             !fleet.exists(&FleetDbKey::Slot(3)),
@@ -5514,7 +5514,7 @@ mod tests {
             .unwrap();
         let err = report_only.open(&FleetDbKey::Slot(5)).await.unwrap_err();
         assert!(
-            matches!(err, FleetError::PendingMigrations { count: 3, .. }),
+            matches!(err, FleetError::PendingMigrations { count: 4, .. }),
             "{err}"
         );
         assert_eq!(err.http_status(), http::StatusCode::SERVICE_UNAVAILABLE);
@@ -5523,7 +5523,7 @@ mod tests {
 
         let report = report_only.migrate_all(4).await.unwrap();
         assert_eq!(report.databases, 2);
-        assert_eq!(report.applied, 3);
+        assert_eq!(report.applied, 4);
         assert!(report.failed.is_empty());
         let db = report_only.open(&FleetDbKey::Slot(5)).await.unwrap();
         assert!(table_exists(&db, "_autumn_version_history").await);

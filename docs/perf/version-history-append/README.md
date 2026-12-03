@@ -171,6 +171,12 @@ involved.
 * `tenant` (drop `_time` and `_actor`) is still the no-risk step. Reads are
   byte-identical, buffers fall 29 to 32%, and WAL per append falls 20 to 27%.
 
+## Outcome
+
+The `tenant` configuration shipped. A new framework migration drops `_time`
+and `_actor`. See [ADR 0056](../../adr/0056-version-history-indexes.md) for
+why `covering_stats` did not ship.
+
 ## Reproduce
 
 On a Postgres 16 server with `shared_preload_libraries = pg_stat_statements`,

@@ -3925,30 +3925,59 @@ where
     Ok(MigrationResult { applied })
 }
 
-/// The table each `SQLite` framework migration creates, by full migration
-/// name: the evidence [`adopt_sqlite_collision_history`] uses to tell which
-/// side of a version collision an existing database actually ran. Adding a
-/// migration to a shard-required set means adding its table here; the test
-/// `every_sqlite_framework_migration_names_its_table` holds the two together.
+/// What a shard-required `SQLite` framework migration leaves in the database.
+/// [`adopt_sqlite_collision_history`] reads it to find if that migration ran.
 #[cfg(feature = "sqlite")]
-const SQLITE_FRAMEWORK_MIGRATION_TABLES: [(&str, &str); 5] = [
+#[derive(Debug, Clone, Copy)]
+enum SqliteMigrationTrace {
+    /// The migration makes this table.
+    Table(&'static str),
+    /// The migration drops these indexes from this table.
+    ///
+    /// The probe cannot see who dropped an index. If an app drops these
+    /// indexes itself, the probe reports that the framework migration ran.
+    DroppedIndexes {
+        table: &'static str,
+        indexes: &'static [&'static str],
+    },
+}
+
+/// The trace of each shard-required `SQLite` framework migration, by full
+/// name. [`adopt_sqlite_collision_history`] probes it to find which side of a
+/// version collision ran. A new shard-required migration needs a trace here.
+/// The test `every_sqlite_framework_migration_has_a_trace` checks this.
+#[cfg(feature = "sqlite")]
+const SQLITE_FRAMEWORK_MIGRATION_TRACES: [(&str, SqliteMigrationTrace); 6] = [
     (
         "20260526000000_create_version_history",
-        "_autumn_version_history",
+        SqliteMigrationTrace::Table("_autumn_version_history"),
     ),
     (
         "20260826000000_create_ledger_revisions",
-        "_autumn_ledger_revisions",
+        SqliteMigrationTrace::Table("_autumn_ledger_revisions"),
     ),
     (
         "20260901213107_create_ledger_high_water",
-        "_autumn_ledger_high_water",
+        SqliteMigrationTrace::Table("_autumn_ledger_high_water"),
     ),
     (
         "20260515000000_create_repository_commit_hook_queue",
-        "autumn_repository_commit_hooks",
+        SqliteMigrationTrace::Table("autumn_repository_commit_hooks"),
     ),
-    ("20260907101530_create_derivations", "_autumn_derivations"),
+    (
+        "20260907101530_create_derivations",
+        SqliteMigrationTrace::Table("_autumn_derivations"),
+    ),
+    (
+        "20261203154127_drop_unread_version_history_indexes",
+        SqliteMigrationTrace::DroppedIndexes {
+            table: "_autumn_version_history",
+            indexes: &[
+                "idx_autumn_version_history_time",
+                "idx_autumn_version_history_actor",
+            ],
+        },
+    ),
 ];
 
 /// Move an already-applied migration's tracking record to the substitute
@@ -4005,7 +4034,7 @@ struct SqliteCollisionMove {
 }
 
 /// The one `FRAMEWORK_MIGRATIONS` full name that is NOT new to `SQLite` even
-/// though it is absent from [`SQLITE_FRAMEWORK_MIGRATION_TABLES`]: the legacy
+/// though it is absent from [`SQLITE_FRAMEWORK_MIGRATION_TRACES`]: the legacy
 /// compatibility shim's `SELECT 1;` is plain, portable SQL, so it could
 /// already have recorded this version on `SQLite` before `FRAMEWORK_MIGRATIONS`
 /// had a real `SQLite` variant (issue #2699) — unlike every other pre-fork
@@ -4017,8 +4046,8 @@ struct SqliteCollisionMove {
 const SQLITE_LEGACY_SHIM_MIGRATION: &str = "00000000000000_create_api_tokens";
 
 /// Resolves whether a collision's non-framework side ran, for a `version`
-/// where the framework participant (if any) is not one of the five
-/// [`SQLITE_FRAMEWORK_MIGRATION_TABLES`] ambiguous ones. `Ok(None)` means no
+/// where the framework participant (if any) is not one of the
+/// [`SQLITE_FRAMEWORK_MIGRATION_TRACES`] ambiguous ones. `Ok(None)` means no
 /// `FRAMEWORK_MIGRATIONS` name shares this version at all — an ordinary
 /// collision between two other registered sources, left for the caller to
 /// leave alone. `Ok(Some(true))` means exactly one non-framework name shares
@@ -4085,12 +4114,12 @@ fn sqlite_non_framework_collision_owner(
 ///
 /// For every remapped migration whose plain version is applied and whose
 /// substitute is not, the colliding framework migration says which side ran.
-/// [`SQLITE_FRAMEWORK_MIGRATION_TABLES`] lists the five migrations that
-/// already applied on `SQLite` before `FRAMEWORK_MIGRATIONS` gained a
-/// `SQLite` variant (issue #2699): for those, either side could hold the
-/// plain-version record, so a table probe decides. Every other framework
-/// migration except [`SQLITE_LEGACY_SHIM_MIGRATION`] is new to `SQLite` as of
-/// that fork — it never had a chance to apply here before, so a pre-existing
+/// [`SQLITE_FRAMEWORK_MIGRATION_TRACES`] lists the shard-required
+/// migrations. They can run on `SQLite` outside `FRAMEWORK_MIGRATIONS`, so
+/// either side could hold the plain-version record, and a trace probe
+/// decides. Every other framework migration except
+/// [`SQLITE_LEGACY_SHIM_MIGRATION`] is new to `SQLite` as of the `SQLite` fork
+/// of `FRAMEWORK_MIGRATIONS` — it never had a chance to apply here before, so a pre-existing
 /// plain-version record can only be the app's own migration, and no probe is
 /// needed, PROVIDED it is the only other registered migration claiming that
 /// version. When a `FRAMEWORK_MIGRATIONS` name shares a version with more
@@ -4118,8 +4147,8 @@ fn sqlite_collision_history_moves(
         .flatten()
         .map(|(version, name)| (name.as_str(), version.as_str()))
         .collect();
-    // Framework migrations new to `SQLite` in #2699: all but the shim and the five
-    // in [`SQLITE_FRAMEWORK_MIGRATION_TABLES`]. Derived from `FRAMEWORK_MIGRATIONS`,
+    // Framework migrations new to `SQLite` with its fork of `FRAMEWORK_MIGRATIONS`:
+    // all but the shim and the ones in [`SQLITE_FRAMEWORK_MIGRATION_TRACES`]. Derived from `FRAMEWORK_MIGRATIONS`,
     // not from the position in `sets`: `sets` can hold plugin sets anywhere, and a
     // plugin migration may have run in an earlier release.
     let new_framework_names: std::collections::HashSet<String> =
@@ -4130,7 +4159,7 @@ fn sqlite_collision_history_moves(
                     .map(|(_, name)| name)
                     .filter(|name| {
                         name != SQLITE_LEGACY_SHIM_MIGRATION
-                            && !SQLITE_FRAMEWORK_MIGRATION_TABLES
+                            && !SQLITE_FRAMEWORK_MIGRATION_TRACES
                                 .iter()
                                 .any(|(migration, _)| *migration == name)
                     })
@@ -4152,20 +4181,20 @@ fn sqlite_collision_history_moves(
         if !applied.contains(*version) || applied.contains(substitute) {
             continue;
         }
-        // The pre-#2699 framework migration in this collision and its table, if
-        // any; whether that table exists tells which side ran.
+        // The shard-required framework migration in this collision, and its
+        // trace. The trace shows which side ran.
         let framework = sets
             .iter()
             .flatten()
             .filter(|(v, _)| v == version)
             .find_map(|(_, name)| {
-                SQLITE_FRAMEWORK_MIGRATION_TABLES
+                SQLITE_FRAMEWORK_MIGRATION_TRACES
                     .iter()
                     .find(|(migration, _)| migration == name)
-                    .map(|(migration, table)| (*migration, *table))
+                    .map(|(migration, trace)| (*migration, *trace))
             });
-        let remapped_ran = if let Some((framework_name, table)) = framework {
-            let framework_ran = sqlite_table_exists(conn, table)?;
+        let remapped_ran = if let Some((framework_name, trace)) = framework {
+            let framework_ran = sqlite_trace_present(conn, trace)?;
             if framework_name == full_name {
                 framework_ran
             } else {
@@ -4236,11 +4265,44 @@ pub(crate) fn sqlite_collision_pairs(
         .collect()
 }
 
+/// Whether `trace` is in the `SQLite` database behind `conn`. A dropped-index
+/// trace needs its table, with none of the indexes on it.
+#[cfg(feature = "sqlite")]
+fn sqlite_trace_present(
+    conn: &mut diesel::SqliteConnection,
+    trace: SqliteMigrationTrace,
+) -> Result<bool, MigrationError> {
+    match trace {
+        SqliteMigrationTrace::Table(table) => sqlite_table_exists(conn, table),
+        SqliteMigrationTrace::DroppedIndexes { table, indexes } => {
+            if !sqlite_table_exists(conn, table)? {
+                return Ok(false);
+            }
+            for index in indexes {
+                if sqlite_object_exists(conn, "index", index)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+    }
+}
+
 /// Whether `table` exists in the `SQLite` database behind `conn`.
 #[cfg(feature = "sqlite")]
 fn sqlite_table_exists(
     conn: &mut diesel::SqliteConnection,
     table: &str,
+) -> Result<bool, MigrationError> {
+    sqlite_object_exists(conn, "table", table)
+}
+
+/// Whether `sqlite_master` has an object of `kind` called `name`.
+#[cfg(feature = "sqlite")]
+fn sqlite_object_exists(
+    conn: &mut diesel::SqliteConnection,
+    kind: &str,
+    name: &str,
 ) -> Result<bool, MigrationError> {
     use diesel::RunQueryDsl as _;
 
@@ -4249,12 +4311,12 @@ fn sqlite_table_exists(
         #[diesel(sql_type = diesel::sql_types::BigInt)]
         n: i64,
     }
-    let count = diesel::sql_query(
-        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?",
-    )
-    .bind::<diesel::sql_types::Text, _>(table)
-    .get_result::<Count>(conn)
-    .map_err(|e| MigrationError::Migration(e.to_string()))?;
+    let count =
+        diesel::sql_query("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = ? AND name = ?")
+            .bind::<diesel::sql_types::Text, _>(kind)
+            .bind::<diesel::sql_types::Text, _>(name)
+            .get_result::<Count>(conn)
+            .map_err(|e| MigrationError::Migration(e.to_string()))?;
     Ok(count.n > 0)
 }
 
@@ -5009,12 +5071,11 @@ mod tests {
         assert_eq!(any, 0, "no record of either side remains");
     }
 
-    /// The table map used to read collision history names every `SQLite`
-    /// framework migration, and every table it names exists once the sets
-    /// are applied, so neither side can drift from the other.
+    /// The trace map names every shard-required `SQLite` framework
+    /// migration, and each trace is present once the sets apply.
     #[cfg(feature = "sqlite")]
     #[test]
-    fn every_sqlite_framework_migration_names_its_table() {
+    fn every_sqlite_framework_migration_has_a_trace() {
         let (migrations_dir, url) = sqlite_scratch("tables");
         let app = FileBasedMigrations::from_path(&migrations_dir).expect("empty app set");
         run_pending_sqlite_with_framework_migrations(&url, &app).expect("apply");
@@ -5028,21 +5089,21 @@ mod tests {
             })
             .collect();
         names.sort();
-        let mut mapped: Vec<String> = SQLITE_FRAMEWORK_MIGRATION_TABLES
+        let mut mapped: Vec<String> = SQLITE_FRAMEWORK_MIGRATION_TRACES
             .iter()
             .map(|(name, _)| (*name).to_owned())
             .collect();
         mapped.sort();
         assert_eq!(
             names, mapped,
-            "the table map names exactly the framework migrations"
+            "the trace map names exactly the framework migrations"
         );
         let mut conn =
             crate::db::establish_sqlite_migration_connection(&url).expect("open the file");
-        for (name, table) in SQLITE_FRAMEWORK_MIGRATION_TABLES {
+        for (name, trace) in SQLITE_FRAMEWORK_MIGRATION_TRACES {
             assert!(
-                sqlite_table_exists(&mut conn, table).expect("probe"),
-                "`{name}` creates `{table}`"
+                sqlite_trace_present(&mut conn, trace).expect("probe"),
+                "`{name}` leaves {trace:?}"
             );
         }
     }
@@ -5114,6 +5175,137 @@ mod tests {
             "nothing is applied twice: {:?}",
             again.applied
         );
+    }
+
+    /// The version of the shard-required `SQLite` migration that drops the
+    /// unread history indexes.
+    #[cfg(feature = "sqlite")]
+    const INDEX_DROP_VERSION: &str = "20261203154127";
+
+    /// Writes app migration `name` at [`INDEX_DROP_VERSION`]. It makes table `zzz`.
+    #[cfg(feature = "sqlite")]
+    fn app_migration_at_the_index_drop_version(migrations_dir: &std::path::Path, name: &str) {
+        let dir = migrations_dir.join(format!("{INDEX_DROP_VERSION}_{name}"));
+        std::fs::create_dir_all(&dir).expect("app migration dir");
+        std::fs::write(
+            dir.join("up.sql"),
+            "CREATE TABLE zzz (id INTEGER PRIMARY KEY);\n",
+        )
+        .expect("up.sql");
+        std::fs::write(dir.join("down.sql"), "DROP TABLE zzz;\n").expect("down.sql");
+    }
+
+    /// The `SQLite` history set without the index drop, as an older release
+    /// ships it.
+    #[cfg(feature = "sqlite")]
+    struct HistorySetBeforeTheIndexDrop;
+
+    #[cfg(feature = "sqlite")]
+    impl MigrationSource<diesel::sqlite::Sqlite> for HistorySetBeforeTheIndexDrop {
+        fn migrations(
+            &self,
+        ) -> diesel::migration::Result<Vec<Box<dyn Migration<diesel::sqlite::Sqlite>>>> {
+            Ok(MigrationSource::<diesel::sqlite::Sqlite>::migrations(
+                &crate::version_history::VERSION_HISTORY_MIGRATIONS,
+            )?
+            .into_iter()
+            .filter(|m| m.name().version().to_string() != INDEX_DROP_VERSION)
+            .collect())
+        }
+    }
+
+    /// How many of the indexes that the index-drop trace names exist.
+    #[cfg(feature = "sqlite")]
+    fn sqlite_traced_indexes_present(url: &str) -> usize {
+        let indexes = SQLITE_FRAMEWORK_MIGRATION_TRACES
+            .iter()
+            .find_map(|(name, trace)| match trace {
+                SqliteMigrationTrace::DroppedIndexes { indexes, .. }
+                    if name.starts_with(INDEX_DROP_VERSION) =>
+                {
+                    Some(*indexes)
+                }
+                _ => None,
+            })
+            .expect("the index drop has a trace");
+        let mut conn =
+            crate::db::establish_sqlite_migration_connection(url).expect("open the file");
+        indexes
+            .iter()
+            .filter(|index| sqlite_object_exists(&mut conn, "index", index).expect("probe"))
+            .count()
+    }
+
+    /// An app migration `name` ran under the index-drop version before the
+    /// framework shipped the drop. Neither side runs twice, and the drop runs.
+    #[cfg(feature = "sqlite")]
+    fn an_app_migration_applied_before_the_index_drop(name: &str) {
+        let (migrations_dir, url) = sqlite_scratch(&format!("index-drop-{name}"));
+        app_migration_at_the_index_drop_version(&migrations_dir, name);
+        let app = FileBasedMigrations::from_path(&migrations_dir).expect("app set");
+        run_pending_sqlite(&url, HistorySetBeforeTheIndexDrop)
+            .expect("the older release applies the history set");
+        let before = run_pending_sqlite(&url, DisambiguatedMigrations::new(&app, &HashMap::new()))
+            .expect("the older release applies the app set");
+        assert_eq!(before.applied, vec![INDEX_DROP_VERSION.to_owned()]);
+        assert_eq!(
+            sqlite_traced_indexes_present(&url),
+            2,
+            "the drop has not run"
+        );
+
+        let now = run_pending_sqlite_with_framework_migrations(&url, &app)
+            .expect("the framework migrations apply, and the app one does not run again");
+        assert!(
+            now.applied
+                .iter()
+                .any(|v| v.starts_with(INDEX_DROP_VERSION)),
+            "the drop applies: {:?}",
+            now.applied
+        );
+        assert_eq!(sqlite_traced_indexes_present(&url), 0, "the drop ran");
+        let again = run_pending_sqlite_with_framework_migrations(&url, &app).expect("third run");
+        assert!(again.applied.is_empty(), "{:?}", again.applied);
+    }
+
+    /// The app name sorts after the framework name, so the app takes a
+    /// substitute version.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn an_app_migration_applied_before_the_index_drop_keeps_its_history() {
+        an_app_migration_applied_before_the_index_drop("zzz_app");
+    }
+
+    /// The app name sorts first, so the framework drop takes a substitute
+    /// version.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn an_app_migration_sorting_first_keeps_the_plain_version() {
+        an_app_migration_applied_before_the_index_drop("aaa_app");
+    }
+
+    /// The framework drop ran first. An app migration added later at the same
+    /// version is not marked as applied: it runs under its substitute.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn an_app_migration_added_after_the_index_drop_still_runs() {
+        use diesel::RunQueryDsl as _;
+
+        let (migrations_dir, url) = sqlite_scratch("index-drop-framework-first");
+        let empty = FileBasedMigrations::from_path(&migrations_dir).expect("empty app set");
+        run_pending_sqlite_with_framework_migrations(&url, &empty).expect("framework applies");
+        assert_eq!(sqlite_traced_indexes_present(&url), 0, "the drop ran");
+
+        app_migration_at_the_index_drop_version(&migrations_dir, "zzz_app");
+        let app = FileBasedMigrations::from_path(&migrations_dir).expect("app set");
+        let now = run_pending_sqlite_with_framework_migrations(&url, &app)
+            .expect("the app migration applies");
+        assert_eq!(now.applied.len(), 1, "{:?}", now.applied);
+        let mut conn =
+            crate::db::establish_sqlite_migration_connection(&url).expect("open the file");
+        diesel::sql_query("SELECT 1 FROM zzz LIMIT 1")
+            .execute(&mut conn)
+            .expect("the app table exists");
     }
 
     /// The same history-adoption case as
