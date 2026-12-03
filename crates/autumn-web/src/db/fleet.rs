@@ -4104,13 +4104,16 @@ mod tests {
     async fn the_wait_policy_answers_503_when_no_room_comes_in_time() {
         use crate::config::FleetMaxOpenPolicy::Wait;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 1, Wait, Duration::from_secs(60), 1);
+        // The deadline is also the pool's connect timeout, so the first open
+        // must create its database in that time. A slow runner needs more
+        // than 1 s for it.
+        let fleet = capped(tmp.path(), 1, Wait, Duration::from_secs(60), 3);
         drop(fleet.open(&slot(1)).await.unwrap());
         let started = std::time::Instant::now();
         let error = fleet.open(&slot(2)).await.unwrap_err();
         assert!(matches!(error, FleetError::AtCapacity { .. }));
-        assert!(started.elapsed() >= Duration::from_millis(900));
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() >= Duration::from_millis(2900));
+        assert!(started.elapsed() < Duration::from_secs(30));
         assert_eq!(fleet.stats().refused_total, 1);
         assert_eq!(fleet.stats().peak_open, 1);
     }
