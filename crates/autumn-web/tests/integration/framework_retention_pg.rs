@@ -1133,7 +1133,7 @@ async fn a_completed_sweep_reports_truncated_false_and_audits_it() {
 
 // ── Batches find their rows by ctid ──────────────────────────────────────
 
-#[derive(diesel::QueryableByName)]
+#[derive(Debug, diesel::QueryableByName)]
 struct ScanRow {
     #[diesel(sql_type = diesel::sql_types::Text)]
     relname: String,
@@ -1183,6 +1183,10 @@ async fn settled_stats(url: &str, done: impl Fn(&ScanRow) -> bool) -> Vec<ScanRo
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     let stats = sweep_table_stats(url);
     assert_eq!(stats.len(), 4, "the statistics of the sweep tables");
+    assert!(
+        stats.iter().all(&done),
+        "the statistics did not arrive: {stats:?}"
+    );
     stats
 }
 

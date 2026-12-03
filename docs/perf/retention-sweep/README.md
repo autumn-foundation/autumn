@@ -313,8 +313,9 @@ That is about 500 more buffer hits per tick, with no extra reads.
   against 29,751 for B).
 * In a backlog pass with synchronized scans, heap order reads 7 times fewer
   buffers than B (1,032,589 against 7,306,214 at 128 MB).
-* In a backlog pass without synchronized scans, B reads fewer buffers. At
-  1,000,000 rows and 2 GB, C reads 4.35M more than B. That equals the
+* In a backlog pass without synchronized scans, B reads fewer buffers at
+  400,000 rows and more. At 100,000 rows and 2 GB, C reads fewer (204,977
+  against 331,130). At 1,000,000 rows and 2 GB, C reads 4.35M more than B. That equals the
   steady-tick difference of about 500 hourly ticks.
 * Index order deletes `failed` jobs before old `completed` ones. Heap order is
   near the order of insert, so a pass that stops at the cap leaves the newest
