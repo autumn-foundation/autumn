@@ -62,7 +62,8 @@ fn crate_root() -> &'static Path {
 
 /// The directories that hold widget modules, from the autumn-web root. The
 /// widgets are moving to autumn-ui, so the spec reads both.
-const WIDGET_DIRS: &[&str] = &["src/widgets", "../autumn-ui/src/widgets"];
+// autumn-ui first: an autumn-web module of the same name is only an adapter.
+const WIDGET_DIRS: &[&str] = &["../autumn-ui/src/widgets", "src/widgets"];
 
 /// The widget directory that holds `module`.
 fn module_dir(module: &str) -> &'static str {
