@@ -517,12 +517,16 @@ mod sns_verify {
         http_client: &reqwest::Client,
         expected_topic_arn: &str,
     ) -> Result<(), StatusCode> {
-        if super::SKIP_SNS_VERIFICATION.load(std::sync::atomic::Ordering::Relaxed)
-            || std::env::var("AUTUMN_SES_SKIP_SNS_VERIFICATION")
-                .ok()
-                .as_deref()
-                == Some("1")
+        #[allow(deprecated)]
+        if super::SKIP_SNS_VERIFICATION.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        if std::env::var("AUTUMN_SES_SKIP_SNS_VERIFICATION")
+            .ok()
+            .as_deref()
+            == Some("1")
         {
+            warn_env_bypass_once();
             return Ok(());
         }
         let msg_type = json.get("Type").and_then(|v| v.as_str()).unwrap_or("");
@@ -568,16 +572,46 @@ mod sns_verify {
             StatusCode::UNAUTHORIZED
         })
     }
+
+    /// Log once per process that `AUTUMN_SES_SKIP_SNS_VERIFICATION` turned off
+    /// SNS authentication. A variable left over from staging is otherwise silent.
+    /// The log is an error in a production profile and a warning in all others.
+    fn warn_env_bypass_once() {
+        static LOGGED: std::sync::Once = std::sync::Once::new();
+        LOGGED.call_once(|| {
+            let profile = crate::config::resolve_profile(&crate::config::OsEnv);
+            if matches!(profile.as_str(), "prod" | "production") {
+                tracing::error!(
+                    profile = %profile,
+                    "inbound_mail.ses: AUTUMN_SES_SKIP_SNS_VERIFICATION=1 turns off SNS \
+                     signature verification in a production profile; every SES endpoint \
+                     accepts unsigned notifications"
+                );
+            } else {
+                tracing::warn!(
+                    profile = %profile,
+                    "inbound_mail.ses: AUTUMN_SES_SKIP_SNS_VERIFICATION=1 turns off SNS \
+                     signature verification; every SES endpoint accepts unsigned notifications"
+                );
+            }
+        });
+    }
 }
 
 // ── Test-bypass flag ─────────────────────────────────────────────────────────
 
-/// When set to `true`, SNS signature verification is skipped entirely.
+/// When set to `true`, SNS signature verification is skipped entirely, for every
+/// SES endpoint in the process.
 ///
-/// **Never set this in production.** It exists solely so integration tests can
-/// call `SKIP_SNS_VERIFICATION.store(true, Ordering::Relaxed)` without needing
-/// `unsafe` (which edition-2024 requires for `std::env::set_var`).
+/// **Never set this in production.** The flag is process-wide, so one test that
+/// sets it turns off verification for every other test in the same binary. Use
+/// [`InboundMailRouter::dangerously_skip_sns_verification`] instead: it applies
+/// to the endpoints of one router.
 #[cfg(feature = "inbound-ses")]
+#[deprecated(
+    since = "0.11.0",
+    note = "process-wide; use `InboundMailRouter::dangerously_skip_sns_verification` (#3781)"
+)]
 pub static SKIP_SNS_VERIFICATION: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -975,6 +1009,7 @@ pub struct InboundMailRouter {
     pub(crate) fallback: Option<InboundMailHandlerFn>,
     pub(crate) bounce_handler: Option<InboundMailHandlerFn>,
     pub(crate) spam_handler: Option<InboundMailHandlerFn>,
+    pub(crate) skip_sns_verification: bool,
 }
 
 impl Default for InboundMailRouter {
@@ -993,6 +1028,7 @@ impl InboundMailRouter {
             fallback: None,
             bounce_handler: None,
             spam_handler: None,
+            skip_sns_verification: false,
         }
     }
 
@@ -1033,6 +1069,20 @@ impl InboundMailRouter {
     #[must_use]
     pub fn on_spam(mut self, f: InboundMailHandlerFn) -> Self {
         self.spam_handler = Some(f);
+        self
+    }
+
+    /// Turn off SNS signature verification on the SES endpoints of this router.
+    ///
+    /// **Never call this in production.** The endpoints then accept a forged
+    /// notification from anyone who can POST to them. The `TopicArn` binding is
+    /// skipped too, because it is part of the same check. Use it in a test that
+    /// posts unsigned SNS fixtures. It applies to this router only, so other
+    /// routers in the same process keep their verification. Mailgun and generic
+    /// endpoints are not affected.
+    #[must_use]
+    pub const fn dangerously_skip_sns_verification(mut self) -> Self {
+        self.skip_sns_verification = true;
         self
     }
 
@@ -1137,6 +1187,9 @@ fn parse_address_list(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// How far a Mailgun `timestamp` may be from now, in seconds.
+const MAILGUN_WINDOW_SECS: u64 = 300;
+
 /// Parse and authenticate a Mailgun webhook form POST.
 ///
 /// Returns `Ok(InboundEmail)` on valid signature, `Err(401)` on failure.
@@ -1162,7 +1215,7 @@ pub(crate) fn parse_mailgun(
     })?;
     let now = crate::time::clock_unix_secs(&crate::time::AmbientClock).cast_signed();
     // `abs_diff` cannot overflow; `(now - ts).abs()` panics in debug builds for `ts = i64::MIN`.
-    if now.abs_diff(ts) > 300 {
+    if now.abs_diff(ts) > MAILGUN_WINDOW_SECS {
         tracing::warn!("inbound_mail.mailgun: timestamp outside 5-minute window");
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -1287,14 +1340,25 @@ fn parse_mailgun_headers(json: &str) -> HashMap<String, String> {
     map
 }
 
-/// Parse and authenticate an SES-via-SNS notification.
+/// Decode an SES-via-SNS body and parse it with [`parse_ses_value`].
 ///
-/// Handles `SubscriptionConfirmation` and `Notification` (extracts the raw
-/// email from the `Message` field). The `Type` field is read from the verified
-/// JSON body rather than the unverified HTTP header.
+/// Tests and the fuzz seam call this. The route decodes the body itself.
+#[cfg(any(test, fuzzing))]
 pub(crate) fn parse_ses(body: &Bytes) -> Result<SnsParseResult, StatusCode> {
     let json: serde_json::Value =
         serde_json::from_slice(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    parse_ses_value(&json)
+}
+
+/// Parse an SES-via-SNS notification that is already decoded as JSON.
+///
+/// Handles `SubscriptionConfirmation` and `Notification` (extracts the raw
+/// email from the `Message` field). The `Type` field is read from the JSON
+/// body, not from the HTTP header.
+///
+/// The route decodes the body once and passes the same value to the signature
+/// check and to this function, so the two can never read different content.
+fn parse_ses_value(json: &serde_json::Value) -> Result<SnsParseResult, StatusCode> {
     let msg_type = json.get("Type").and_then(|t| t.as_str()).unwrap_or("");
 
     match msg_type {
@@ -2270,9 +2334,12 @@ pub(crate) fn build_routes(
                 endpoint.signing_key.is_some() || endpoint.signing_key_env.is_some();
             let axum_router = match provider {
                 InboundMailProvider::Mailgun => build_mailgun_route(&path, signing_key, router_arc),
-                InboundMailProvider::Ses => {
-                    build_ses_route(&path, endpoint.topic_arn.clone(), router_arc)
-                }
+                InboundMailProvider::Ses => build_ses_route(
+                    &path,
+                    endpoint.topic_arn.clone(),
+                    router.skip_sns_verification,
+                    router_arc,
+                ),
                 InboundMailProvider::Generic => {
                     build_generic_route(&path, signing_key, key_configured, router_arc)
                 }
@@ -2280,6 +2347,74 @@ pub(crate) fn build_routes(
             (path, axum_router)
         })
         .collect()
+}
+
+/// The most Mailgun tokens one endpoint keeps at a time.
+///
+/// A token stays for the 5-minute timestamp window only, so this bounds the
+/// accepted rate at about 330 messages a second per endpoint per process.
+const MAILGUN_TOKEN_CACHE_CAPACITY: usize = 100_000;
+
+/// The result of [`MailgunTokenCache::claim`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TokenClaim {
+    /// The token is new. The caller dispatches the message.
+    Claimed,
+    /// The token was already claimed inside its window.
+    Seen,
+    /// The cache holds `capacity` live tokens. The caller rejects the request.
+    Full,
+}
+
+/// Signed Mailgun tokens already accepted by one endpoint.
+///
+/// Mailgun signs `timestamp || token` and not the message. Without this cache, a
+/// captured signature carries any body for the whole 5-minute window. A token
+/// is kept until its timestamp leaves the window. After that the timestamp
+/// check rejects it, so the entry is no longer needed.
+///
+/// The cache is in memory. Each process of a multi-replica app keeps its own.
+#[derive(Debug)]
+struct MailgunTokenCache {
+    capacity: usize,
+    /// Token to the signed timestamp it came with.
+    seen: std::sync::Mutex<HashMap<String, i64>>,
+}
+
+impl MailgunTokenCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            seen: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Claim `token`, signed at `ts`, at time `now`.
+    fn claim(&self, token: &str, ts: i64, now: i64) -> TokenClaim {
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if seen.contains_key(token) {
+            return TokenClaim::Seen;
+        }
+        if seen.len() >= self.capacity {
+            seen.retain(|_, signed_at| now.abs_diff(*signed_at) <= MAILGUN_WINDOW_SECS);
+            if seen.len() >= self.capacity {
+                return TokenClaim::Full;
+            }
+        }
+        seen.insert(token.to_owned(), ts);
+        TokenClaim::Claimed
+    }
+
+    /// Forget `token`, so a retry of a failed delivery is accepted.
+    fn release(&self, token: &str) {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(token);
+    }
 }
 
 fn build_mailgun_route(
@@ -2290,9 +2425,12 @@ fn build_mailgun_route(
     use axum::extract::DefaultBodyLimit;
     use axum::routing::post;
 
+    let seen_tokens = Arc::new(MailgunTokenCache::new(MAILGUN_TOKEN_CACHE_CAPACITY));
+
     let handler = move |headers: HeaderMap, body: Bytes| {
         let router = Arc::clone(&router);
         let key = signing_key.clone();
+        let seen_tokens = Arc::clone(&seen_tokens);
         async move {
             let content_type = headers
                 .get(http::header::CONTENT_TYPE)
@@ -2300,15 +2438,43 @@ fn build_mailgun_route(
                 .unwrap_or("");
             let (form, file_parts) = decode_mailgun_body(&body, content_type);
             let effective_key = key.as_deref().unwrap_or("");
-            match parse_mailgun(&form, effective_key, file_parts) {
-                Ok(email) => match router.dispatch(email).await {
-                    Ok(()) => StatusCode::OK,
-                    Err(e) => {
-                        tracing::error!(error = %e, "inbound_mail.mailgun: sync dispatch error");
-                        StatusCode::INTERNAL_SERVER_ERROR
-                    }
-                },
-                Err(status) => status,
+            let email = match parse_mailgun(&form, effective_key, file_parts) {
+                Ok(email) => email,
+                Err(status) => return status,
+            };
+
+            // The signature covers `timestamp || token` only, not the message. Accept each
+            // signed token once, so a captured triple cannot carry a second message.
+            let token = form.get("token").map_or("", String::as_str);
+            let ts = form
+                .get("timestamp")
+                .and_then(|t| t.parse::<i64>().ok())
+                .unwrap_or_default();
+            let now = crate::time::clock_unix_secs(&crate::time::AmbientClock).cast_signed();
+            match seen_tokens.claim(token, ts, now) {
+                TokenClaim::Claimed => {}
+                TokenClaim::Seen => {
+                    // A provider redelivery of a message already taken, or a replay. Answer
+                    // 200 so the provider stops, and dispatch nothing.
+                    tracing::warn!(
+                        "inbound_mail.mailgun: token already used; message not dispatched"
+                    );
+                    return StatusCode::OK;
+                }
+                TokenClaim::Full => {
+                    tracing::error!("inbound_mail.mailgun: token cache is full; request rejected");
+                    return StatusCode::SERVICE_UNAVAILABLE;
+                }
+            }
+
+            match router.dispatch(email).await {
+                Ok(()) => StatusCode::OK,
+                Err(e) => {
+                    // Release the token so the provider's retry is accepted.
+                    seen_tokens.release(token);
+                    tracing::error!(error = %e, "inbound_mail.mailgun: sync dispatch error");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
             }
         }
     };
@@ -2321,10 +2487,19 @@ fn build_mailgun_route(
 fn build_ses_route(
     path: &str,
     topic_arn: Option<String>,
+    skip_verification: bool,
     router: Arc<InboundMailRouter>,
 ) -> axum::Router<crate::state::AppState> {
     use axum::extract::DefaultBodyLimit;
     use axum::routing::post;
+
+    if skip_verification {
+        tracing::warn!(
+            path = %path,
+            "inbound_mail.ses: SNS signature verification is off for this endpoint \
+             (dangerously_skip_sns_verification); it accepts unsigned notifications"
+        );
+    }
 
     // Without a topic ARN, any AWS account could subscribe this endpoint to its own topic and
     // pass signature verification, so the route rejects every request. Say so at startup.
@@ -2377,16 +2552,20 @@ fn build_ses_route(
                 return StatusCode::SERVICE_UNAVAILABLE;
             }
 
-            // Verify before parsing. A body that is not JSON skips this, and `parse_ses` rejects
-            // it with 400.
+            // Decode once. The signature check and the parser read the same value.
+            let Ok(json) = serde_json::from_slice::<serde_json::Value>(&body) else {
+                return StatusCode::BAD_REQUEST;
+            };
+
+            // Verify before parsing.
             #[cfg(feature = "inbound-ses")]
-            if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&body)
+            if !skip_verification
                 && let Err(status) = sns_verify::verify(&json, &http_client, &topic_arn).await
             {
                 return status;
             }
 
-            match parse_ses(&body) {
+            match parse_ses_value(&json) {
                 #[cfg(feature = "inbound-ses")]
                 Ok(SnsParseResult::SubscriptionConfirmation { url }) => {
                     sns_verify::handle_subscription(&http_client, &url, &topic_arn).await
@@ -2783,6 +2962,44 @@ mod tests {
             !email.is_bounce,
             "injected message-header must not set is_bounce"
         );
+    }
+
+    #[test]
+    fn token_cache_claims_a_token_once() {
+        let cache = MailgunTokenCache::new(8);
+        assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Claimed);
+        assert_eq!(cache.claim("t1", 1_000, 1_100), TokenClaim::Seen);
+        assert_eq!(cache.claim("t2", 1_000, 1_100), TokenClaim::Claimed);
+    }
+
+    #[test]
+    fn token_cache_release_allows_a_new_claim() {
+        let cache = MailgunTokenCache::new(8);
+        assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Claimed);
+        cache.release("t1");
+        assert_eq!(cache.claim("t1", 1_000, 1_010), TokenClaim::Claimed);
+    }
+
+    #[test]
+    fn token_cache_full_of_live_tokens_refuses() {
+        let cache = MailgunTokenCache::new(2);
+        assert_eq!(cache.claim("a", 1_000, 1_000), TokenClaim::Claimed);
+        assert_eq!(cache.claim("b", 1_000, 1_000), TokenClaim::Claimed);
+        assert_eq!(cache.claim("c", 1_000, 1_000), TokenClaim::Full);
+        // A token already held is still reported as seen when the cache is full.
+        assert_eq!(cache.claim("a", 1_000, 1_000), TokenClaim::Seen);
+    }
+
+    #[test]
+    fn token_cache_drops_tokens_outside_the_window_when_full() {
+        let cache = MailgunTokenCache::new(2);
+        assert_eq!(cache.claim("old", 1_000, 1_000), TokenClaim::Claimed);
+        assert_eq!(cache.claim("live", 1_250, 1_250), TokenClaim::Claimed);
+        // At 1_301 "old" is 301 s from now, out of the window; "live" is 51 s.
+        assert_eq!(cache.claim("new", 1_301, 1_301), TokenClaim::Claimed);
+        assert_eq!(cache.claim("live", 1_250, 1_301), TokenClaim::Seen);
+        // The cache forgot "old". The timestamp check rejects it at this time.
+        assert_eq!(cache.claim("old", 1_000, 1_301), TokenClaim::Full);
     }
 
     #[test]
