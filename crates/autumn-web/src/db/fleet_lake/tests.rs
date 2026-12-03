@@ -51,6 +51,7 @@ fn fleet_config(root: &Path, retention: Duration) -> DatabaseFleetConfig {
         replica_retention_after_delete: retention,
         restore_check_sample: 0,
         replication_workers: 4,
+        replica_key: None,
         min_residency: Duration::from_secs(2),
         max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
         mmap_size: 0,
@@ -61,6 +62,11 @@ fn fleet_config(root: &Path, retention: Duration) -> DatabaseFleetConfig {
 /// A replicated tenant fleet with tombstones. `retention`: how long a
 /// deleted database's replica stays.
 fn host(retention: Duration) -> Host {
+    host_keyed(retention, None)
+}
+
+/// As [`host`], with the replica key template `template`.
+fn host_keyed(retention: Duration, template: Option<&str>) -> Host {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("volume").join("fleet");
     let scratch = tmp.path().join("scratch");
@@ -95,6 +101,17 @@ fn host(retention: Duration) -> Host {
         .with_tombstones(Arc::clone(&tombstones))
         .with_retention_after_delete(retention),
     );
+    let replication = match template {
+        Some(raw) => Arc::new(
+            Arc::into_inner(replication)
+                .unwrap()
+                .with_replica_key(
+                    crate::fleet_layout::ReplicaKeyTemplate::parse(raw, FleetMode::Tenant).unwrap(),
+                )
+                .unwrap(),
+        ),
+        None => replication,
+    };
     assert!(fleet.install_replication(Arc::clone(&replication)).is_ok());
     let root = fleet.root().to_path_buf();
     Host {
@@ -496,6 +513,79 @@ async fn invalid_names_and_slot_databases_are_skipped() {
         Some(SkipReason::InvalidName)
     );
     assert_eq!(skip_of(&snapshot, "00003"), Some(SkipReason::SlotDatabase));
+}
+
+/// A lake over a replica key template lists the template prefix only, and
+/// reads each member back from its key.
+#[tokio::test]
+async fn a_lake_finds_the_tenants_under_a_replica_key_template() {
+    let host = host_keyed(Duration::ZERO, Some("legacy/tenants/{tenant}"));
+    three_tenants(&host).await;
+    host.destination
+        .put("legacy/tenants/Bad.Name/generations/x", b"x")
+        .unwrap();
+    host.destination
+        .put(&format!("{BASE}/fleet/tenant/stale/generations/x"), b"x")
+        .unwrap();
+    assert!(
+        host.destination
+            .list(&format!("{BASE}/fleet/"))
+            .unwrap()
+            .len()
+            == 1,
+        "the fleet ships nothing under the default root"
+    );
+    let snapshot = host
+        .replication
+        .lake()
+        .with_scratch_dir(&host.scratch)
+        .materialize()
+        .await
+        .unwrap();
+    assert_eq!(ids(&snapshot), ["acme", "globex", "initech"]);
+    assert_eq!(
+        skip_of(&snapshot, "Bad.Name"),
+        Some(SkipReason::InvalidName)
+    );
+    assert_eq!(skip_of(&snapshot, "stale"), None, "outside the template");
+}
+
+/// A slot template gives slot members, which a tenant sink refuses.
+#[tokio::test]
+async fn a_slot_fleet_under_a_replica_key_template_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let destination: Arc<dyn ReplicaDestination> =
+        Arc::new(FileDestination::new(tmp.path()).unwrap());
+    destination
+        .put(&format!("{BASE}/slots/00001/generations/x"), b"x")
+        .unwrap();
+    let template =
+        crate::fleet_layout::ReplicaKeyTemplate::parse("{base}/slots/{slot}", FleetMode::Slot)
+            .unwrap();
+    let error = FleetLake::new(destination, BASE)
+        .with_replica_key(template)
+        .unwrap()
+        .markers_only()
+        .with_scratch_dir(tmp.path())
+        .materialize()
+        .await
+        .unwrap_err();
+    assert_eq!(error, LakeError::SlotFleet);
+}
+
+/// A lake refuses a template that puts a root above its base.
+#[test]
+fn a_lake_refuses_a_replica_key_above_its_base() {
+    let tmp = tempfile::tempdir().unwrap();
+    let destination: Arc<dyn ReplicaDestination> =
+        Arc::new(FileDestination::new(tmp.path()).unwrap());
+    let template =
+        crate::fleet_layout::ReplicaKeyTemplate::parse("app/{tenant}", FleetMode::Tenant).unwrap();
+    assert!(
+        FleetLake::new(destination, BASE)
+            .with_replica_key(template)
+            .is_err()
+    );
 }
 
 #[tokio::test]

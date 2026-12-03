@@ -48,7 +48,7 @@ use crate::time::Timestamp;
 
 use crate::actuator::{HealthCheckOutput, HealthIndicator};
 use crate::entropy::Entropy;
-use crate::fleet_layout::FleetDbKey;
+use crate::fleet_layout::{FleetDbKey, FleetLayoutError, ReplicaKeyTemplate};
 use crate::replication::destination::ReplicaDestination;
 use crate::replication::engine::{ReplicationSettings, Replicator};
 use crate::replication::fence::{FencedDestination, ShipFence};
@@ -142,15 +142,12 @@ fn sidecar_scope(root: &str, object: &str) -> Option<String> {
     (!super::fleet::RESERVED_SIDECAR_NAMES.contains(&name)).then(|| format!("{root}/{name}"))
 }
 
-/// The destination key prefix of one fleet database, under the control
-/// database's replication root.
+/// The destination key prefix of one fleet database in the default layout,
+/// under the control database's replication root. See
+/// [`FleetReplication::with_replica_key`] for another layout.
 #[must_use]
 pub fn replica_root(base: &str, key: &FleetDbKey) -> String {
-    let base = base.trim_end_matches('/');
-    match key {
-        FleetDbKey::Tenant { id, .. } => format!("{base}/fleet/tenant/{id}"),
-        FleetDbKey::Slot(slot) => format!("{base}/fleet/slot/{slot:05}"),
-    }
+    crate::fleet_layout::default_replica_root(base, key)
 }
 
 struct ActiveReplica {
@@ -324,6 +321,8 @@ pub struct FleetReplication {
     /// The control database's settings: `root` is the base every fleet
     /// database's prefix hangs off; `database_path` is replaced per database.
     settings: ReplicationSettings,
+    /// The root of each database. `None`: the default layout.
+    replica_key: Option<ReplicaKeyTemplate>,
     restore_missing: bool,
     lag_alert_after: Duration,
     clock: Arc<dyn ClockSource>,
@@ -654,6 +653,7 @@ impl FleetReplication {
         Self {
             destination,
             settings,
+            replica_key: None,
             restore_missing,
             lag_alert_after,
             clock,
@@ -724,6 +724,35 @@ impl FleetReplication {
     pub fn with_restore_check(mut self, every: Option<Duration>, sample: usize) -> Self {
         self.restore_check = every.filter(|_| sample > 0).map(|every| (every, sample));
         self
+    }
+
+    /// Put the replica of each database under `template` (`[database.fleet]
+    /// replica_key`). Every key of the database is under the rendered root.
+    ///
+    /// # Errors
+    ///
+    /// [`FleetLayoutError::InvalidReplicaKey`] when the template puts a root
+    /// at or above the replication root, or in the keys of the control
+    /// database or of another fleet.
+    pub fn with_replica_key(
+        mut self,
+        template: ReplicaKeyTemplate,
+    ) -> Result<Self, FleetLayoutError> {
+        template.check_base(&self.settings.root)?;
+        self.replica_key = Some(template);
+        Ok(self)
+    }
+
+    /// The replica key template, if any.
+    #[must_use]
+    pub const fn replica_key(&self) -> Option<&ReplicaKeyTemplate> {
+        self.replica_key.as_ref()
+    }
+
+    /// The prefix that lists the replica of every database.
+    #[must_use]
+    pub fn replica_listing(&self) -> String {
+        crate::fleet_layout::replica_listing(&self.settings.root, self.replica_key.as_ref())
     }
 
     /// The entropy that picks the restore-check sample and the start phase
@@ -1029,9 +1058,19 @@ impl FleetReplication {
         &self.destination
     }
 
+    /// The key prefix (the root) of the replica of `key`. Every key of the
+    /// database is under `<root>/`.
+    #[must_use]
+    pub fn replica_root_of(&self, key: &FleetDbKey) -> String {
+        self.root_for(key)
+    }
+
     /// The key prefix of the replica of `key`.
     pub(crate) fn root_for(&self, key: &FleetDbKey) -> String {
-        replica_root(&self.settings.root, key)
+        self.replica_key.as_ref().map_or_else(
+            || replica_root(&self.settings.root, key),
+            |template| template.root(&self.settings.root, key),
+        )
     }
 
     /// The newest ownership epoch any host recorded at the replica of `key`
@@ -1921,7 +1960,8 @@ impl FleetReplication {
             Arc::clone(&self.destination),
             self.settings.root.clone(),
         )
-        .with_entropy(Arc::clone(&self.entropy));
+        .with_entropy(Arc::clone(&self.entropy))
+        .keyed_by(self.replica_key.clone());
         match &self.tombstones {
             Some(tombstones) => lake.with_tombstones(Arc::clone(tombstones)),
             None => lake,
@@ -2527,6 +2567,7 @@ mod tests {
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
             mmap_size,
@@ -2814,6 +2855,167 @@ mod tests {
         assert_eq!(replication.replicating(), 1);
     }
 
+    fn legacy_keys(replication: FleetReplication) -> FleetReplication {
+        let template = crate::fleet_layout::ReplicaKeyTemplate::parse(
+            "legacy/tenants/{tenant}",
+            FleetMode::Tenant,
+        )
+        .unwrap();
+        replication.with_replica_key(template).unwrap()
+    }
+
+    fn legacy_fleet(
+        root: &Path,
+        replicas: &Path,
+        restore_missing: bool,
+    ) -> (DatabaseFleet, Arc<FleetReplication>) {
+        replicated_fleet_on(
+            root,
+            replicas,
+            restore_missing,
+            0,
+            Arc::new(crate::time::SystemClock),
+            legacy_keys,
+        )
+    }
+
+    /// Every key of a database is under the template root, and a fresh
+    /// volume restores the database from it.
+    #[tokio::test]
+    async fn a_replica_key_template_moves_every_key_and_a_fresh_volume_restores() {
+        let tmp = tempfile::tempdir().unwrap();
+        let replicas = tmp.path().join("replicas");
+        let (old_host, replication) = legacy_fleet(&tmp.path().join("old"), &replicas, false);
+        let key = old_host.key_for("acme").unwrap();
+        assert_eq!(replication.replica_root_of(&key), "legacy/tenants/acme");
+        let db = old_host.open(&key).await.unwrap();
+        let side = db.sidecar_replica("duckdb").unwrap().unwrap();
+        assert_eq!(side.root(), "legacy/tenants/acme/duckdb");
+        drop(side);
+        exec(&db, "CREATE TABLE notes (body TEXT NOT NULL)").await;
+        exec(&db, "INSERT INTO notes VALUES ('kept under the old key')").await;
+        drop(db);
+        old_host.close_all().await;
+
+        let destination = Arc::clone(replication.destination());
+        assert!(
+            !destination.list("legacy/tenants/acme/").unwrap().is_empty(),
+            "the replica is under the template root"
+        );
+        assert!(
+            destination.list("app/test/").unwrap().is_empty(),
+            "nothing is under the default root"
+        );
+
+        let (new_host, replication) = legacy_fleet(&tmp.path().join("new"), &replicas, true);
+        assert!(!new_host.exists(&key));
+        let db = new_host.open(&key).await.unwrap();
+        assert_eq!(count(&db).await, 1);
+        assert_eq!(new_host.stats().created_total, 0, "restored, not created");
+        drop(db);
+
+        assert!(new_host.delete(&key).await.unwrap());
+        assert!(
+            destination.list("legacy/tenants/acme/").unwrap().is_empty(),
+            "the purge takes the template root"
+        );
+        assert!(destination.list("app/test/").unwrap().is_empty());
+        drop(replication);
+    }
+
+    /// The restore check and the tombstone marker of a kept replica use the
+    /// template root.
+    #[tokio::test]
+    async fn the_restore_check_and_the_marker_use_the_replica_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let replicas = tmp.path().join("replicas");
+        let (fleet, replication) = replicated_fleet_on(
+            &tmp.path().join("fleet"),
+            &replicas,
+            false,
+            0,
+            Arc::new(crate::time::SystemClock),
+            |replication| {
+                legacy_keys(replication).with_retention_after_delete(Duration::from_hours(1))
+            },
+        );
+        let key = fleet.key_for("acme").unwrap();
+        let db = fleet.open(&key).await.unwrap();
+        exec(&db, "CREATE TABLE notes (body TEXT NOT NULL)").await;
+        drop(db);
+        fleet.close(&key).await;
+
+        let scratch = tmp.path().join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let check = crate::time::spawn_blocking({
+            let replication = Arc::clone(&replication);
+            let key = key.clone();
+            move || replication.check_restore(&key, &scratch)
+        })
+        .await
+        .unwrap();
+        assert!(matches!(check, RestoreCheck::Passed), "{check:?}");
+
+        assert!(fleet.delete(&key).await.unwrap());
+        let destination = Arc::clone(replication.destination());
+        assert!(
+            destination.get("legacy/tenants/acme/tombstone").is_ok(),
+            "the marker is under the template root"
+        );
+        assert!(replication.marker(&key).unwrap().is_some());
+        assert!(destination.list("app/test/").unwrap().is_empty());
+    }
+
+    /// A template that puts a root at or above the replication root is
+    /// refused.
+    #[test]
+    fn a_replica_key_above_the_replication_root_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let destination: Arc<dyn ReplicaDestination> =
+            Arc::new(FileDestination::new(tmp.path()).unwrap());
+        let replication = FleetReplication::new(
+            destination,
+            settings(),
+            Duration::from_secs(30),
+            false,
+            Arc::new(crate::time::SystemClock),
+        );
+        let template =
+            crate::fleet_layout::ReplicaKeyTemplate::parse("app/{tenant}", FleetMode::Tenant)
+                .unwrap();
+        let error = replication.with_replica_key(template).err().unwrap();
+        assert!(error.to_string().contains("replica_key"), "{error}");
+    }
+
+    /// The lake of a replication finds the databases under its template.
+    #[test]
+    fn the_lake_of_a_replication_carries_its_template() {
+        let tmp = tempfile::tempdir().unwrap();
+        let destination: Arc<dyn ReplicaDestination> =
+            Arc::new(FileDestination::new(tmp.path()).unwrap());
+        let plain = FleetReplication::new(
+            destination,
+            settings(),
+            Duration::from_secs(30),
+            false,
+            Arc::new(crate::time::SystemClock),
+        );
+        assert_eq!(plain.replica_listing(), "app/test/fleet/");
+        assert_eq!(plain.lake().listing(), "app/test/fleet/");
+        assert!(plain.lake().replica_key().is_none());
+
+        let replication = legacy_keys(plain);
+        let lake = replication.lake();
+        assert_eq!(
+            lake.replica_key().map(ReplicaKeyTemplate::as_str),
+            Some("legacy/tenants/{tenant}")
+        );
+        assert_eq!(replication.replica_listing(), "legacy/tenants/");
+        assert_eq!(lake.listing(), "legacy/tenants/");
+        let debug = format!("{lake:?}");
+        assert!(debug.contains("legacy/tenants/{tenant}"), "{debug}");
+    }
+
     #[test]
     fn replica_roots_hang_off_the_control_root() {
         assert_eq!(
@@ -2914,6 +3116,7 @@ mod tests {
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
             mmap_size: 0,
@@ -3235,6 +3438,7 @@ mod tests {
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
             mmap_size: 0,
@@ -3500,6 +3704,7 @@ mod tests {
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
             mmap_size: 0,
@@ -4087,6 +4292,7 @@ mod tests {
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
             mmap_size: 0,

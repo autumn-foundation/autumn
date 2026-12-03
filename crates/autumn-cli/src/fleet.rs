@@ -150,9 +150,9 @@ mod imp {
     use autumn_web::config::{AutumnConfig, DatabaseFleetConfig};
     use autumn_web::db::fleet::{DatabaseFleet, FleetError, LocalRestore};
     use autumn_web::db::fleet_lake::{FleetLake, LakeSnapshot, LakeValue, SkipReason};
-    use autumn_web::db::fleet_replication::{FleetReplication, replica_root};
+    use autumn_web::db::fleet_replication::FleetReplication;
     use autumn_web::db::fleet_tombstones::FleetTombstones;
-    use autumn_web::fleet_layout::FleetDbKey;
+    use autumn_web::fleet_layout::{FleetDbKey, ReplicaKeyTemplate};
     use autumn_web::migrate::MigrationScope;
     use autumn_web::replication::ReplicationSettings;
     use autumn_web::time::compat;
@@ -934,17 +934,30 @@ mod imp {
         let control = autumn_web::db::create_pool(&target.config.database)
             .map_err(|e| format!("could not open the control database: {e}"))?
             .ok_or_else(|| "no control database is configured ([database] url)".to_owned())?;
-        Ok(Arc::new(
-            FleetReplication::new(
-                destination,
-                settings,
-                loaded.replication.rpo(),
-                false,
-                Arc::clone(&clock),
-            )
-            .with_tombstones(Arc::new(FleetTombstones::new(control, clock)))
-            .with_retention_after_delete(target.fleet.replica_retention_after_delete),
-        ))
+        let replication = FleetReplication::new(
+            destination,
+            settings,
+            loaded.replication.rpo(),
+            false,
+            Arc::clone(&clock),
+        )
+        .with_tombstones(Arc::new(FleetTombstones::new(control, clock)))
+        .with_retention_after_delete(target.fleet.replica_retention_after_delete);
+        let replication = match replica_key(target)? {
+            Some(template) => replication
+                .with_replica_key(template)
+                .map_err(|e| e.to_string())?,
+            None => replication,
+        };
+        Ok(Arc::new(replication))
+    }
+
+    /// The `[database.fleet] replica_key` of `target`, parsed.
+    fn replica_key(target: &Target) -> Result<Option<ReplicaKeyTemplate>, String> {
+        target
+            .fleet
+            .replica_key_template()
+            .map_err(|e| e.to_string())
     }
 
     fn restore(
@@ -965,9 +978,9 @@ mod imp {
         let loaded = validated_replication(target)?;
         let fleet = target.build(Vec::new())?;
         let key = parse_key(&fleet, key)?;
-        let prefix = replica_root(&loaded.root(), &key);
         // The restore also drops the tombstone of a deleted database.
         let replication = replication_for(target, &loaded)?;
+        let prefix = replication.replica_root_of(&key);
         eprintln!(
             "  \u{2139} source: {}",
             loaded.destination().map_err(|e| e.to_string())?.describe()
@@ -1184,7 +1197,11 @@ mod imp {
         let loaded = validated_replication(target)?;
         let destination = loaded.destination().map_err(|e| e.to_string())?;
         eprintln!("  \u{2139} source: {}", destination.describe());
-        eprintln!("  \u{2139} prefix: {}/fleet/tenant", loaded.root());
+        let listing = autumn_web::fleet_layout::replica_listing(
+            &loaded.root(),
+            replica_key(target)?.as_ref(),
+        );
+        eprintln!("  \u{2139} prefix: {listing}");
 
         // Cheap checks first: a restore of every tenant comes after them.
         if let Some(keep) = args.keep {
@@ -1216,6 +1233,9 @@ mod imp {
         let mut lake = FleetLake::new(destination, base)
             .outside_root(&target.fleet.root)
             .with_workers(args.concurrency);
+        if let Some(template) = replica_key(target)? {
+            lake = lake.with_replica_key(template).map_err(|e| e.to_string())?;
+        }
         if args.markers_only {
             eprintln!("  \u{26a0} --markers-only: deleted tenants come from the markers only");
             lake = lake.markers_only();
@@ -1475,6 +1495,7 @@ mod imp {
                 replica_retention_after_delete: std::time::Duration::ZERO,
                 restore_check_sample: 0,
                 replication_workers: 4,
+                replica_key: None,
                 min_residency: std::time::Duration::from_secs(2),
                 max_open_policy: autumn_web::config::FleetMaxOpenPolicy::Soft,
                 mmap_size: 0,

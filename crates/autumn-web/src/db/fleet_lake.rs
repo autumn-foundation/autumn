@@ -5,7 +5,7 @@
 //! under the fleet root, so it runs on a host with no volume.
 //!
 //! ```text
-//! list    ─► one listing of <base>/fleet/ (tenants, markers, generations)
+//! list    ─► one listing of <base>/fleet/, or of the replica_key prefix
 //! decide  ─► a tombstone row or marker covers the generation: skip it
 //! has     ─► the sink holds this state: keep it, restore nothing
 //! restore ─► N workers restore N members into a private scratch directory
@@ -48,7 +48,9 @@ use std::sync::Arc;
 use crate::time::Timestamp;
 
 use crate::entropy::Entropy;
-use crate::fleet_layout::{FleetDbKey, TenantDbId};
+use crate::fleet_layout::{
+    FleetDbKey, FleetLayoutError, FleetMode, ReplicaKeyTemplate, TenantDbId,
+};
 use crate::replication::destination::ReplicaDestination;
 use crate::replication::restore::{self, RestoreError, RestorePlan};
 use crate::replication::segment;
@@ -189,7 +191,7 @@ pub struct LakeMember<'a> {
 ///   the rest. Other errors that do not name a member fail the load.
 /// - Keep the catalog in files under the sink's own prefix, for example a
 ///   manifest per member and generation. Do not write under
-///   `<base>/fleet/`: core lists it. Core adds no lake catalog table to the
+///   [`FleetLake::listing`] (`<base>/fleet/` by default): core lists it. Core adds no lake catalog table to the
 ///   control database.
 pub trait LakeSink: Send + 'static {
     /// What [`finish`](Self::finish) gives.
@@ -419,6 +421,8 @@ impl LakeError {
 pub struct FleetLake {
     destination: Arc<dyn ReplicaDestination>,
     base: String,
+    /// The root of each database. `None`: the default layout.
+    replica_key: Option<ReplicaKeyTemplate>,
     tombstones: Option<Arc<FleetTombstones>>,
     markers_only: bool,
     skip_failed: bool,
@@ -436,6 +440,10 @@ impl std::fmt::Debug for FleetLake {
         f.debug_struct("FleetLake")
             .field("destination", &self.destination.describe())
             .field("base", &self.base)
+            .field(
+                "replica_key",
+                &self.replica_key.as_ref().map(ReplicaKeyTemplate::as_str),
+            )
             .field("tombstones", &self.tombstones.is_some())
             .field("markers_only", &self.markers_only)
             .field("skip_failed", &self.skip_failed)
@@ -455,6 +463,7 @@ impl FleetLake {
         Self {
             destination,
             base: base.into().trim_end_matches('/').to_owned(),
+            replica_key: None,
             tombstones: None,
             markers_only: false,
             skip_failed: false,
@@ -531,6 +540,45 @@ impl FleetLake {
     pub fn with_entropy(mut self, entropy: Arc<dyn Entropy>) -> Self {
         self.entropy = entropy;
         self
+    }
+
+    /// Find the databases under `template` (`[database.fleet] replica_key`)
+    /// in place of the default layout.
+    ///
+    /// # Errors
+    ///
+    /// [`FleetLayoutError::InvalidReplicaKey`] when the template puts a root
+    /// at or above the base.
+    pub fn with_replica_key(self, template: ReplicaKeyTemplate) -> Result<Self, FleetLayoutError> {
+        template.check_base(&self.base)?;
+        Ok(self.keyed_by(Some(template)))
+    }
+
+    /// Set `template` with no check. The caller checked it against this
+    /// base.
+    pub(crate) fn keyed_by(mut self, template: Option<ReplicaKeyTemplate>) -> Self {
+        self.replica_key = template;
+        self
+    }
+
+    /// The replica key template, if any.
+    #[must_use]
+    pub const fn replica_key(&self) -> Option<&ReplicaKeyTemplate> {
+        self.replica_key.as_ref()
+    }
+
+    /// The prefix that lists the replica of every database.
+    #[must_use]
+    pub fn listing(&self) -> String {
+        crate::fleet_layout::replica_listing(&self.base, self.replica_key.as_ref())
+    }
+
+    /// The root of `key`.
+    fn root_of(&self, key: &FleetDbKey) -> String {
+        self.replica_key.as_ref().map_or_else(
+            || replica_root(&self.base, key),
+            |template| template.root(&self.base, key),
+        )
     }
 
     /// Refuse a scratch directory or a kept copy under `root`, the fleet
@@ -665,7 +713,12 @@ impl FleetLake {
         rows: &HashSet<String>,
         mut sink: S,
     ) -> Result<LakeLoad<S::Lake>, LakeError> {
-        let found = discover(self.destination.as_ref(), &self.base, S::TAKES_SLOTS)?;
+        let found = discover(
+            self.destination.as_ref(),
+            &self.base,
+            self.replica_key.as_ref(),
+            S::TAKES_SLOTS,
+        )?;
         let mut skipped = found.skipped;
         let mut members = Vec::new();
         let mut planned = Vec::new();
@@ -786,7 +839,7 @@ impl FleetLake {
         keys: &[String],
         rows: &HashSet<String>,
     ) -> Result<Planned, LakeError> {
-        let root = replica_root(&self.base, key);
+        let root = self.root_of(key);
         let row = rows.contains(&key.name());
         if let Attempt::Done(planned) = self.plan_from(key, &root, keys, row)? {
             return Ok(planned);
@@ -796,7 +849,7 @@ impl FleetLake {
 
     /// Plan `key` from a new listing of its root.
     fn replan(&self, key: &FleetDbKey, rows: &HashSet<String>) -> Result<Planned, LakeError> {
-        let root = replica_root(&self.base, key);
+        let root = self.root_of(key);
         let fresh = self
             .destination
             .list(&format!("{root}/"))
@@ -1197,7 +1250,7 @@ enum MarkerRead {
     At(Timestamp),
 }
 
-/// The databases one listing of `<base>/fleet/` finds.
+/// The databases one listing finds.
 struct Discovery {
     /// Each member and every key under its root, sorted by key.
     members: BTreeMap<FleetDbKey, Vec<String>>,
@@ -1205,14 +1258,39 @@ struct Discovery {
     skipped: Vec<LakeSkip>,
 }
 
-/// List `<base>/fleet/` once and group the keys by database. `slots`: the
-/// sink takes slot databases.
+/// The mode and the name segment of `key`, a listed object under `prefix`.
+/// `template`: the replica key template, `None` for the default layout.
+fn listed_member<'k>(
+    prefix: &str,
+    base: &str,
+    template: Option<&ReplicaKeyTemplate>,
+    key: &'k str,
+) -> Option<(FleetMode, &'k str)> {
+    if let Some(template) = template {
+        return template
+            .member(base, key)
+            .map(|name| (template.mode(), name));
+    }
+    let (kind, rest) = key.strip_prefix(prefix)?.split_once('/')?;
+    let (name, _) = rest.split_once('/')?;
+    let mode = match kind {
+        "tenant" => FleetMode::Tenant,
+        "slot" => FleetMode::Slot,
+        _ => return None,
+    };
+    Some((mode, name))
+}
+
+/// List the fleet once and group the keys by database. `template`: the
+/// replica key template, `None` for the default layout. `slots`: the sink
+/// takes slot databases.
 fn discover(
     destination: &dyn ReplicaDestination,
     base: &str,
+    template: Option<&ReplicaKeyTemplate>,
     slots: bool,
 ) -> Result<Discovery, LakeError> {
-    let prefix = format!("{base}/fleet/");
+    let prefix = crate::fleet_layout::replica_listing(base, template);
     let keys = destination
         .list(&prefix)
         .map_err(|error| LakeError::Destination(error.to_string()))?;
@@ -1220,23 +1298,16 @@ fn discover(
     let mut invalid = BTreeSet::new();
     let mut refused = BTreeSet::new();
     for key in keys {
-        let Some(rest) = key.strip_prefix(&prefix) else {
+        let Some((mode, name)) = listed_member(&prefix, base, template, &key) else {
             continue;
         };
-        let Some((kind, rest)) = rest.split_once('/') else {
-            continue;
-        };
-        let Some((name, _)) = rest.split_once('/') else {
-            continue;
-        };
-        let member = match kind {
-            "tenant" => TenantDbId::parse(name).ok().map(tenant_key),
-            "slot" if slots => slot_key(name),
-            "slot" => {
+        let member = match mode {
+            FleetMode::Tenant => TenantDbId::parse(name).ok().map(tenant_key),
+            FleetMode::Slot if slots => slot_key(name),
+            FleetMode::Slot => {
                 refused.insert(name.to_owned());
                 continue;
             }
-            _ => continue,
         };
         match member {
             Some(member) => members.entry(member).or_default().push(key),
