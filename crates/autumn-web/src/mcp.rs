@@ -1314,15 +1314,9 @@ struct EnvelopeExtensions {
     verified_host: bool,
 }
 
-impl<S: Send + Sync> axum::extract::FromRequestParts<S> for EnvelopeExtensions {
-    type Rejection = Infallible;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        let extensions = &parts.extensions;
-        Ok(Self {
+impl EnvelopeExtensions {
+    fn read(extensions: &axum::http::Extensions) -> Self {
+        Self {
             identity: extensions
                 .get::<crate::security::ResolvedClientIdentity>()
                 .cloned(),
@@ -1340,7 +1334,7 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for EnvelopeExtensions {
             verified_host: extensions
                 .get::<crate::router::TransportVerifiedHost>()
                 .is_some(),
-        })
+        }
     }
 }
 
@@ -1348,10 +1342,11 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for EnvelopeExtensions {
 /// and responds with `application/json`.
 async fn serve_mcp(
     axum::extract::Extension(server): axum::extract::Extension<Arc<McpServer>>,
-    envelope: EnvelopeExtensions,
+    extensions: axum::http::Extensions,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let envelope = EnvelopeExtensions::read(&extensions);
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|o| o.to_str().ok())
