@@ -69,12 +69,14 @@ layout widgets (`card`, `hero`, `modal`, `drawer`, `tabs`, `accordion`,
 `tooltip`, `progress`, `meter`, `confirm_action`, ...), the data widgets
 (`property_list`, `data_table`, `badge`, `avatar`, `kbd`) and, with
 `widgets-charts`, `sparkline`, `bar_chart` and `line_chart`.
-With `widgets-search` and `widgets-workflow`, it also holds the search
-and workflow widgets; the navigation widgets (`nav_bar`, `breadcrumb`,
+With `widgets-search`, `widgets-social` and `widgets-workflow`, it also
+holds the search, social (`reaction_controls`, `comment_thread`,
+`infinite_feed`) and workflow widgets; the navigation widgets (`nav_bar`, `breadcrumb`,
 `theme_toggle`, `dropdown_menu`, ...) are always there.
 `autumn_ui::links` holds `link_to`, `button_to` and `method_input`. A
 method is a string or an `http::Method`. `autumn_ui::csrf` holds
 `CsrfToken` and `CsrfFormField`. autumn-web re-exports all of them at
-`autumn_web::widgets`, `autumn_web::links` and `autumn_web::security`. The
-social widgets stay in autumn-web, because they read its comment models
-(see ADR 0054, amendments 5 to 7).
+`autumn_web::widgets`, `autumn_web::links` and `autumn_web::security`.
+There, the `CommentViewFromThread` and `CommentThreadFromSpec` traits in
+the prelude build the social widgets from `#[commentable]` models (see ADR
+0054, amendments 5 to 8).
