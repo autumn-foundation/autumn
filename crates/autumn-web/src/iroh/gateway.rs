@@ -17,13 +17,22 @@ use axum::extract::State;
 use axum::http::{
     HeaderMap, HeaderName, Method, Request, Response, StatusCode, Uri, Version, header,
 };
+use http_body_util::BodyExt as _;
+use tokio::sync::Semaphore;
 
 use super::{EndpointId, IrohError, IrohNode, IrohTarget, SendError, send_request};
 
 /// The largest request body the gateway reads, in bytes.
 pub const DEFAULT_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
-/// The time limit for one request, from the send to the last response byte.
+/// The largest response body the gateway reads, in bytes.
+pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+/// The most requests in progress at once.
+pub const DEFAULT_MAX_IN_FLIGHT: usize = 64;
+
+/// The time limit for one request: for the body read, and from the send to
+/// the last response byte.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The headers that apply to one connection only.
@@ -39,6 +48,11 @@ const CONNECTION_HEADERS: [&str; 7] = [
 
 /// A local HTTP/1.1 entry to one iroh peer.
 ///
+/// Each request goes to the peer as this node. So the gateway refuses
+/// browser requests from other sites: a `Host` that is not `localhost` or an
+/// IP address (DNS rebinding), an `Origin` of another site, and a
+/// `Sec-Fetch-Site` of `cross-site` or `same-site`.
+///
 /// ```no_run
 /// # async fn demo(node: autumn_web::iroh::IrohNode) -> Result<(), Box<dyn std::error::Error>> {
 /// use autumn_web::iroh::Gateway;
@@ -53,7 +67,10 @@ pub struct Gateway {
     node: IrohNode,
     target: IrohTarget,
     max_body_bytes: usize,
+    max_response_bytes: usize,
+    max_in_flight: usize,
     timeout: Duration,
+    any_host: bool,
 }
 
 impl std::fmt::Debug for Gateway {
@@ -62,7 +79,10 @@ impl std::fmt::Debug for Gateway {
             .field("peer", &self.target.id.to_string())
             .field("direct", &self.target.direct)
             .field("max_body_bytes", &self.max_body_bytes)
+            .field("max_response_bytes", &self.max_response_bytes)
+            .field("max_in_flight", &self.max_in_flight)
             .field("timeout", &self.timeout)
+            .field("any_host", &self.any_host)
             .finish_non_exhaustive()
     }
 }
@@ -81,21 +101,51 @@ impl Gateway {
             node,
             target: parse_peer(peer)?,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            max_in_flight: DEFAULT_MAX_IN_FLIGHT,
             timeout: DEFAULT_TIMEOUT,
+            any_host: false,
         })
     }
 
     /// Set the largest request body to read. A larger body gets `413`.
+    /// Default: [`DEFAULT_MAX_BODY_BYTES`].
     #[must_use]
     pub const fn max_body_bytes(mut self, bytes: usize) -> Self {
         self.max_body_bytes = bytes;
         self
     }
 
-    /// Set the time limit for one request. A request over it gets `504`.
+    /// Set the largest response body to read. A larger body gets `502`.
+    /// Default: [`DEFAULT_MAX_RESPONSE_BYTES`].
+    #[must_use]
+    pub const fn max_response_bytes(mut self, bytes: usize) -> Self {
+        self.max_response_bytes = bytes;
+        self
+    }
+
+    /// Set the most requests in progress at once. More get `503`.
+    /// Default: [`DEFAULT_MAX_IN_FLIGHT`].
+    #[must_use]
+    pub const fn max_in_flight(mut self, requests: usize) -> Self {
+        self.max_in_flight = requests;
+        self
+    }
+
+    /// Set the time limit for one request. A body read over it gets `408`.
+    /// A response over it gets `504`. Default: [`DEFAULT_TIMEOUT`].
     #[must_use]
     pub const fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Accept any `Host`. By default the gateway accepts only `localhost`
+    /// and IP addresses, so a web page that points its own name at this
+    /// machine (DNS rebinding) cannot call the peer.
+    #[must_use]
+    pub const fn allow_any_host(mut self) -> Self {
+        self.any_host = true;
         self
     }
 
@@ -116,13 +166,21 @@ impl Gateway {
         listener: tokio::net::TcpListener,
         shutdown: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
-        let app = axum::Router::new()
-            .fallback(forward)
-            .with_state(Arc::new(self));
+        let shared = Arc::new(Shared {
+            in_flight: Semaphore::new(self.max_in_flight),
+            gateway: self,
+        });
+        let app = axum::Router::new().fallback(forward).with_state(shared);
         axum::serve(listener, app)
             .with_graceful_shutdown(shutdown)
             .await
     }
+}
+
+/// The state of a running gateway.
+struct Shared {
+    gateway: Gateway,
+    in_flight: Semaphore,
 }
 
 /// Read a peer: `<id>`, `<id>@<ip:port>`, or an `iroh://` URL of these.
@@ -150,9 +208,61 @@ fn parse_peer(peer: &str) -> Result<IrohTarget, IrohError> {
     IrohTarget::from_url(&url).map_err(refuse)
 }
 
+/// Why a browser request from another site is refused, or `None`.
+fn cross_site(headers: &HeaderMap, any_host: bool) -> Option<&'static str> {
+    let text = |name: HeaderName| {
+        headers
+            .get(name)
+            .map(|value| value.to_str().unwrap_or_default())
+    };
+    let host = text(header::HOST);
+    if !any_host
+        && let Some(host) = host
+        && !is_local_host(host)
+    {
+        return Some("the Host must be localhost or an IP address");
+    }
+    if let Some(origin) = text(header::ORIGIN) {
+        let same = host.is_some_and(|host| {
+            origin
+                .strip_prefix("http://")
+                .is_some_and(|rest| rest.eq_ignore_ascii_case(host))
+        });
+        if !same {
+            return Some("a request from another origin is refused");
+        }
+    }
+    if let Some(site) = text(HeaderName::from_static("sec-fetch-site"))
+        && !matches!(site, "same-origin" | "none")
+    {
+        return Some("a request from another site is refused");
+    }
+    None
+}
+
+/// Whether `host` (with an optional port) is `localhost` or an IP address.
+/// A web page cannot give either as its own name.
+fn is_local_host(host: &str) -> bool {
+    let Some(name) = crate::router::extract_host_without_port(host) else {
+        return false;
+    };
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok()
+}
+
 /// Send one request to the peer and give back its response.
-async fn forward(State(gateway): State<Arc<Gateway>>, request: Request<Body>) -> Response<Body> {
+async fn forward(State(shared): State<Arc<Shared>>, request: Request<Body>) -> Response<Body> {
+    let gateway = &shared.gateway;
     let (mut parts, body) = request.into_parts();
+    if let Some(reason) = cross_site(&parts.headers, gateway.any_host) {
+        return plain(StatusCode::FORBIDDEN, reason);
+    }
+    let Ok(_permit) = shared.in_flight.try_acquire() else {
+        return plain(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too many requests in progress",
+        );
+    };
     let limit = u64::try_from(gateway.max_body_bytes).unwrap_or(u64::MAX);
     let declared = parts
         .headers
@@ -165,11 +275,22 @@ async fn forward(State(gateway): State<Arc<Gateway>>, request: Request<Body>) ->
             "the request body is too large",
         );
     }
-    let Ok(body) = axum::body::to_bytes(body, gateway.max_body_bytes).await else {
-        return plain(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "the request body is too large",
-        );
+    let read = http_body_util::Limited::new(body, gateway.max_body_bytes).collect();
+    let body = match tokio::time::timeout(gateway.timeout, read).await {
+        Ok(Ok(collected)) => collected.to_bytes(),
+        Ok(Err(err)) if err.is::<http_body_util::LengthLimitError>() => {
+            return plain(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the request body is too large",
+            );
+        }
+        Ok(Err(_)) => return plain(StatusCode::BAD_REQUEST, "the request body is not valid"),
+        Err(_) => {
+            return plain(
+                StatusCode::REQUEST_TIMEOUT,
+                "the request body did not arrive in time",
+            );
+        }
     };
     // h3 sends the authority from the URI: the endpoint id names the peer.
     let path = parts.uri.path_and_query().map_or("/", |path| path.as_str());
@@ -188,6 +309,7 @@ async fn forward(State(gateway): State<Arc<Gateway>>, request: Request<Body>) ->
             &gateway.target,
             Request::from_parts(parts, body),
             false,
+            Some(gateway.max_response_bytes),
         ),
     )
     .await;
@@ -304,6 +426,22 @@ mod tests {
                     endpoint_id.to_string()
                 }),
             )
+            .route(
+                "/wait",
+                axum::routing::get(|| async {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    "done"
+                }),
+            )
+            .route(
+                "/slow-read",
+                axum::routing::post(|body: Body| async move {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let read = axum::body::to_bytes(body, usize::MAX).await;
+                    format!("{}", read.is_ok())
+                }),
+            )
+            .route("/big", axum::routing::get(|| async { "x".repeat(1000) }))
             .route(
                 "/slow",
                 axum::routing::get(|| async {
@@ -439,6 +577,168 @@ mod tests {
             .expect("in time")
             .expect("sent");
         assert_eq!(response.status(), 404);
+        rig.close().await;
+    }
+
+    /// The status line of a raw `GET /echo` with `headers`.
+    async fn status_with(local: SocketAddr, headers: &str) -> String {
+        let answer = raw(
+            local,
+            &format!("GET /echo HTTP/1.1\r\nConnection: close\r\n{headers}\r\n"),
+        )
+        .await;
+        answer.lines().next().unwrap_or_default().to_owned()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_browser_request_from_another_site_is_refused() {
+        let rig = Rig::new(|g| g).await;
+        let port = rig.local.port();
+        let host = format!("Host: 127.0.0.1:{port}\r\n");
+        for (headers, status) in [
+            (host.clone(), "200"),
+            (format!("Host: localhost:{port}\r\n"), "200"),
+            (format!("Host: [::1]:{port}\r\n"), "200"),
+            (format!("{host}Origin: http://127.0.0.1:{port}\r\n"), "200"),
+            (format!("{host}Sec-Fetch-Site: same-origin\r\n"), "200"),
+            (format!("{host}Sec-Fetch-Site: none\r\n"), "200"),
+            // DNS rebinding: a page on evil.example resolves its name here.
+            (format!("Host: evil.example:{port}\r\n"), "403"),
+            (format!("{host}Origin: http://evil.example\r\n"), "403"),
+            (format!("{host}Origin: http://127.0.0.1:3000\r\n"), "403"),
+            (format!("{host}Origin: null\r\n"), "403"),
+            (format!("{host}Sec-Fetch-Site: cross-site\r\n"), "403"),
+            (format!("{host}Sec-Fetch-Site: same-site\r\n"), "403"),
+        ] {
+            let line = status_with(rig.local, &headers).await;
+            assert!(line.contains(status), "{headers:?}: {line}");
+        }
+        rig.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn allow_any_host_accepts_a_host_name() {
+        let rig = Rig::new(Gateway::allow_any_host).await;
+        let line = status_with(rig.local, "Host: gateway.internal\r\n").await;
+        assert!(line.contains("200"), "{line}");
+        rig.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_response_over_the_limit_gets_502() {
+        let rig = Rig::new(|g| g.max_response_bytes(100)).await;
+        let response = tokio::time::timeout(DEADLINE, http().get(rig.url("/big")).send())
+            .await
+            .expect("in time")
+            .expect("sent");
+        assert_eq!(response.status(), 502);
+        let small = tokio::time::timeout(DEADLINE, http().get(rig.url("/echo")).send())
+            .await
+            .expect("in time")
+            .expect("sent");
+        assert_eq!(small.status(), 200);
+        rig.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn requests_over_the_in_flight_limit_get_503() {
+        let rig = Rig::new(|g| g.max_in_flight(1)).await;
+        let slow = tokio::spawn(http().get(rig.url("/slow")).send());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let response = tokio::time::timeout(DEADLINE, http().get(rig.url("/echo")).send())
+            .await
+            .expect("in time")
+            .expect("sent");
+        assert_eq!(response.status(), 503);
+        slow.abort();
+        rig.close().await;
+    }
+
+    /// Serve `gateway` on a new loopback port. Returns its address.
+    async fn spawn_gateway(gateway: Gateway, shutdown: &CancellationToken) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local = listener.local_addr().unwrap();
+        tokio::spawn(gateway.serve(listener, shutdown.clone().cancelled_owned()));
+        local
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_timed_out_upload_leaves_the_shared_connection_open() {
+        let rig = Rig::new(|g| g).await;
+        let peer = format!(
+            "{}@{}",
+            rig.server.id(),
+            rig.server.direct_addr().expect("bound")
+        );
+        let hasty = Gateway::new(rig.client.clone(), &peer)
+            .expect("a peer address")
+            .timeout(Duration::from_millis(300));
+        let hasty = spawn_gateway(hasty, &rig.shutdown).await;
+
+        // A request on the shared connection that is still in progress when
+        // the upload below is cut off.
+        let waiting = tokio::spawn(http().get(rig.url("/wait")).send());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let cut = tokio::time::timeout(
+            DEADLINE,
+            http()
+                .post(format!("http://{hasty}/slow-read"))
+                .body(vec![b'x'; 8 * 1024 * 1024])
+                .send(),
+        )
+        .await
+        .expect("in time")
+        .expect("sent");
+        assert_eq!(cut.status(), 504);
+
+        let waited = tokio::time::timeout(DEADLINE, waiting)
+            .await
+            .expect("in time")
+            .expect("no panic")
+            .expect("sent");
+        assert_eq!(waited.status(), 200);
+        assert_eq!(waited.text().await.unwrap(), "done");
+        rig.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_oversized_head_gets_502_and_keeps_the_connection() {
+        let rig = Rig::new(|g| g).await;
+        let first = tokio::time::timeout(DEADLINE, http().get(rig.url("/echo")).send())
+            .await
+            .expect("in time")
+            .expect("sent");
+        assert_eq!(first.status(), 200);
+        assert_eq!(rig.client.inner.clients.len(), 1);
+
+        let big = tokio::time::timeout(
+            DEADLINE,
+            http()
+                .get(rig.url("/echo"))
+                .header("x-big", "x".repeat(100 * 1024))
+                .send(),
+        )
+        .await
+        .expect("in time")
+        .expect("sent");
+        assert_eq!(big.status(), 502);
+        assert_eq!(rig.client.inner.clients.len(), 1, "the connection stays");
+        rig.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_chunked_body_over_the_limit_gets_413_and_a_broken_one_400() {
+        let rig = Rig::new(|g| g.max_body_bytes(8)).await;
+        let head = "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+                    Transfer-Encoding: chunked\r\n\r\n";
+        let over = raw(
+            rig.local,
+            &format!("{head}20\r\n{}\r\n0\r\n\r\n", "x".repeat(32)),
+        )
+        .await;
+        assert!(over.starts_with("HTTP/1.1 413"), "{over}");
+        let broken = raw(rig.local, &format!("{head}zz\r\nxx\r\n0\r\n\r\n")).await;
+        assert!(broken.starts_with("HTTP/1.1 400"), "{broken}");
         rig.close().await;
     }
 

@@ -44,8 +44,8 @@ pub struct IrohArgs {
     #[arg(long = "iroh-key", env = KEY_ENV, value_name = "PATH")]
     pub key: Option<PathBuf>,
 
-    /// The relays: `disabled` (default), `n0`, or relay URLs. A relay is
-    /// needed to reach a node behind NAT.
+    /// The relays: `disabled` (default), `n0`, or relay URLs,
+    /// comma-separated. To reach a node behind NAT, set a relay.
     #[arg(
         long = "iroh-relay",
         env = RELAY_ENV,
@@ -58,8 +58,8 @@ pub struct IrohArgs {
     #[arg(long = "iroh-allow-http-relay")]
     pub allow_http_relay: bool,
 
-    /// Find peers through the DNS of n0. Then `iroh://<endpoint-id>` is
-    /// enough to dial.
+    /// Publish the CLI's addresses to the DNS of n0, and find peers there.
+    /// Then `iroh://<endpoint-id>` is enough to dial.
     #[arg(long = "iroh-n0-dns")]
     pub n0_dns: bool,
 }
@@ -159,7 +159,11 @@ pub fn key_path(args: &IrohArgs) -> Result<PathBuf, String> {
     not(feature = "iroh"),
     allow(dead_code, reason = "used with the feature")
 )]
-pub fn node_config(args: &IrohArgs, key_path: PathBuf) -> Result<IrohConfig, String> {
+pub fn node_config(
+    args: &IrohArgs,
+    key_path: PathBuf,
+    bind_addr: &str,
+) -> Result<IrohConfig, String> {
     let relays: Vec<&str> = args
         .relay
         .iter()
@@ -183,7 +187,7 @@ pub fn node_config(args: &IrohArgs, key_path: PathBuf) -> Result<IrohConfig, Str
     let config = IrohConfig {
         enabled: true,
         secret_key_path: key_path,
-        bind_addr: "0.0.0.0:0".to_owned(),
+        bind_addr: bind_addr.to_owned(),
         relay,
         relay_urls,
         address_lookup: if args.n0_dns {
@@ -198,6 +202,19 @@ pub fn node_config(args: &IrohArgs, key_path: PathBuf) -> Result<IrohConfig, Str
         .validate()
         .map_err(|err| format!("--iroh-relay: {err}"))?;
     Ok(config)
+}
+
+/// The local UDP address for dialing `peer`: IPv6 for an IPv6 peer address,
+/// else IPv4. One endpoint binds one address family.
+#[cfg_attr(
+    not(feature = "iroh"),
+    allow(dead_code, reason = "used with the feature")
+)]
+fn bind_addr_for(peer: &str) -> &'static str {
+    let ipv6 = peer
+        .rsplit_once('@')
+        .is_some_and(|(_, addr)| addr.starts_with('['));
+    if ipv6 { "[::]:0" } else { "0.0.0.0:0" }
 }
 
 /// Check that the local listen address is loopback, unless allowed.
@@ -232,10 +249,10 @@ pub fn endpoint_id(args: &IrohArgs) -> Result<String, String> {
     Ok(key.public().to_string())
 }
 
-/// Bind the CLI's endpoint.
+/// Bind the CLI's endpoint, to dial `peer`.
 #[cfg(feature = "iroh")]
-async fn bind(args: &IrohArgs) -> Result<autumn_web::iroh::IrohNode, String> {
-    let config = node_config(args, key_path(args)?)?;
+async fn bind(args: &IrohArgs, peer: &str) -> Result<autumn_web::iroh::IrohNode, String> {
+    let config = node_config(args, key_path(args)?, bind_addr_for(peer))?;
     autumn_web::iroh::IrohNode::bind(&config)
         .await
         .map_err(|err| err.to_string())
@@ -293,7 +310,7 @@ async fn forward(
     timeout_secs: u64,
     args: &IrohArgs,
 ) -> Result<(), String> {
-    let node = bind(args).await?;
+    let node = bind(args, peer).await?;
     let gateway = autumn_web::iroh::Gateway::new(node.clone(), peer)
         .map_err(|err| err.to_string())?
         .timeout(std::time::Duration::from_secs(timeout_secs));
@@ -312,6 +329,11 @@ async fn forward(
     let served = gateway
         .serve(listener, async {
             let _ = tokio::signal::ctrl_c().await;
+            eprintln!("Stopping after the requests in progress. Press Ctrl-C again to stop now.");
+            tokio::spawn(async {
+                let _ = tokio::signal::ctrl_c().await;
+                std::process::exit(130);
+            });
         })
         .await;
     node.close().await;
@@ -357,7 +379,7 @@ fn start_gateway(url: &str, args: &IrohArgs) -> Result<String, String> {
             };
             runtime.block_on(async move {
                 let setup = async {
-                    let node = bind(&args).await?;
+                    let node = bind(&args, &url).await?;
                     let gateway = autumn_web::iroh::Gateway::new(node, &url)
                         .map_err(|err| err.to_string())?;
                     let listener =
@@ -401,7 +423,7 @@ mod tests {
     }
 
     fn config(args: &IrohArgs) -> Result<IrohConfig, String> {
-        node_config(args, PathBuf::from("/tmp/cli.key"))
+        node_config(args, PathBuf::from("/tmp/cli.key"), "0.0.0.0:0")
     }
 
     #[test]
@@ -437,6 +459,27 @@ mod tests {
         assert!(config.allowed_peers.is_empty());
         assert!(!config.serve_app);
         assert!(!config.allow_readable_secret_key);
+    }
+
+    #[test]
+    fn an_ipv6_peer_address_binds_ipv6() {
+        assert_eq!(
+            bind_addr_for(&format!("iroh://{ID}@[2001:db8::1]:7947/")),
+            "[::]:0"
+        );
+        assert_eq!(bind_addr_for(&format!("{ID}@[::1]:7947")), "[::]:0");
+        assert_eq!(
+            bind_addr_for(&format!("iroh://{ID}@10.0.0.5:7947")),
+            "0.0.0.0:0"
+        );
+        assert_eq!(bind_addr_for(ID), "0.0.0.0:0");
+        let config = node_config(
+            &IrohArgs::default(),
+            PathBuf::from("/tmp/cli.key"),
+            "[::]:0",
+        )
+        .expect("valid");
+        assert_eq!(config.bind_addr, "[::]:0");
     }
 
     #[test]
@@ -561,7 +604,7 @@ mod tests {
             .await
             .expect("a peer")
         });
-        // The peer accepts, then refuses the unknown protocol.
+        // The peer has no `h3` protocol, so the dial fails.
         let stop = tokio_util::sync::CancellationToken::new();
         runtime.spawn(peer.clone().run(stop.clone()));
         let args = IrohArgs {

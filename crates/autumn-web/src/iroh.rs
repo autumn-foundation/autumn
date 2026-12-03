@@ -54,7 +54,10 @@ mod serve;
 #[cfg(feature = "http-client")]
 pub(crate) use client::{IrohTarget, SendError, send as send_request};
 #[cfg(feature = "http-client")]
-pub use gateway::{DEFAULT_MAX_BODY_BYTES, DEFAULT_TIMEOUT, Gateway};
+pub use gateway::{
+    DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT,
+    Gateway,
+};
 pub(crate) use serve::spawn_app;
 pub use serve::{APP_ALPN, IrohPeer, OptionalIrohPeer, peer_socket_addr};
 

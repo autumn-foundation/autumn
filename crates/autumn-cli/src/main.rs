@@ -1920,7 +1920,8 @@ enum Commands {
         #[command(flatten)]
         iroh: iroh::IrohArgs,
     },
-    /// Reach an app over iroh: by its public key, through NAT.
+    /// Reach an app over iroh, by its endpoint id. To go through NAT, set
+    /// `--iroh-relay`.
     ///
     /// `autumn iroh id` prints this machine's endpoint id. Add it to the
     /// app's `[iroh] allowed_peers`. `autumn iroh forward` opens a local HTTP
@@ -6106,7 +6107,7 @@ fn run_command(command: Commands) {
             iroh,
         } => monitor::run(&or_exit(iroh::local_url(&url, &iroh)), interval),
         Commands::Export { url, output, iroh } => {
-            export::run(&or_exit(iroh::local_url(&url, &iroh)), &output);
+            export::run(&or_exit(iroh::local_url(&url, &iroh)), &url, &output);
         }
         Commands::Iroh(command) => or_exit(iroh::run(command)),
         Commands::Data(DataCommands::Export {

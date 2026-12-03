@@ -1267,14 +1267,15 @@ async fn mcp_host_origin_guard(
 
     // The `Origin` check below only fires for browsers. Without this, an agent
     // sending no `Origin` could list tools under an arbitrary `Host`.
-    let host_trusted = host
-        .and_then(crate::router::extract_host_without_port)
-        .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
-        .filter(|h| !h.is_empty())
-        .map_or_else(
-            || server.trusted_hosts.allows_missing_host(),
-            |h| server.trusted_hosts.allows_host(&h),
-        );
+    let host_trusted = crate::router::transport_verified_host(&req)
+        || host
+            .and_then(crate::router::extract_host_without_port)
+            .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .map_or_else(
+                || server.trusted_hosts.allows_missing_host(),
+                |h| server.trusted_hosts.allows_host(&h),
+            );
     if !host_trusted {
         return (StatusCode::BAD_REQUEST, "Invalid Host header").into_response();
     }
@@ -5160,6 +5161,34 @@ mod tests {
                 catalog: McpCatalog::Full,
             },
         )
+    }
+
+    #[cfg(feature = "iroh")]
+    #[tokio::test]
+    async fn the_host_guard_accepts_a_host_the_transport_verified() {
+        use tower::ServiceExt as _;
+        let server = Arc::new(server_with_trusted(Vec::new(), &["app.example"]));
+        let app = axum::Router::new()
+            .route("/mcp", axum::routing::post(|| async { "ok" }))
+            .layer(axum::middleware::from_fn(move |req, next| {
+                mcp_host_origin_guard(Arc::clone(&server), req, next)
+            }));
+        let id = "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d";
+        let request = |verified: bool| {
+            let mut request = axum::http::Request::post(format!("https://{id}/mcp"))
+                .body(axum::body::Body::empty())
+                .expect("a request");
+            if verified {
+                request
+                    .extensions_mut()
+                    .insert(crate::router::TransportVerifiedHost);
+            }
+            request
+        };
+        let verified = app.clone().oneshot(request(true)).await.expect("an answer");
+        assert_eq!(verified.status(), StatusCode::OK);
+        let unverified = app.oneshot(request(false)).await.expect("an answer");
+        assert_eq!(unverified.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]

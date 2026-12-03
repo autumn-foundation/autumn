@@ -134,8 +134,8 @@ impl crate::h3_server::Stamp for IrohStamp {
         // `[security.trusted_hosts]` lists.
         let own = parts
             .uri
-            .host()
-            .is_some_and(|host| host.eq_ignore_ascii_case(&self.local.to_string()));
+            .authority()
+            .is_some_and(|authority| is_own_authority(authority.as_str(), &self.local));
         if own {
             parts
                 .extensions
@@ -146,6 +146,16 @@ impl crate::h3_server::Stamp for IrohStamp {
     fn peer(&self) -> String {
         self.peer.endpoint_id.fmt_short().to_string()
     }
+}
+
+/// Whether `authority` is `local`, with an optional numeric port. Userinfo
+/// (`name@host`) does not match: code that reads `Host` would see the name.
+fn is_own_authority(authority: &str, local: &str) -> bool {
+    let name = authority
+        .rsplit_once(':')
+        .filter(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(authority, |(name, _)| name);
+    name.eq_ignore_ascii_case(local)
 }
 
 /// Serve `service` as HTTP/3 to iroh peers on `node`, until `shutdown`.
@@ -344,6 +354,10 @@ mod tests {
         assert!(!verified(&format!("https://{local}.example.com/x")));
         assert!(!verified(&format!("https://{}/x", peer.endpoint_id)));
         assert!(!verified("/x"));
+        assert!(verified(&format!("https://{local}:443/x")));
+        // Userinfo names another host for code that reads `Host`.
+        assert!(!verified(&format!("https://acme.example.com@{local}/x")));
+        assert!(!verified(&format!("https://{local}:x/x")));
     }
 
     fn settings() -> ConnSettings {

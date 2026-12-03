@@ -5824,6 +5824,20 @@ fn apply_layers_in_registration_order(
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TransportVerifiedHost;
 
+/// Whether the transport proved the host of `req`. See
+/// [`TransportVerifiedHost`]. Always `false` without the `iroh` feature.
+pub(crate) fn transport_verified_host<B>(req: &Request<B>) -> bool {
+    #[cfg(feature = "iroh")]
+    {
+        req.extensions().get::<TransportVerifiedHost>().is_some()
+    }
+    #[cfg(not(feature = "iroh"))]
+    {
+        let _ = req;
+        false
+    }
+}
+
 /// Decide whether `req` clears the trusted-host policy, returning the rejection
 /// response when it does not.
 ///
@@ -5854,8 +5868,7 @@ fn trusted_host_rejection<B>(
     if host.is_none() && !host_source_present && policy.allow_missing_host {
         return None;
     }
-    #[cfg(feature = "iroh")]
-    if req.extensions().get::<TransportVerifiedHost>().is_some() {
+    if transport_verified_host(req) {
         return None;
     }
     // A build render (`autumn build`, an ISR refresh) is made in process and

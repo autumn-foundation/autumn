@@ -78,7 +78,7 @@ pub const CLIPPY_REPL: &str =
 /// No other lane compiles the CLI with it. It runs in the `clippy-gated`
 /// shard, which already builds autumn-web with `iroh`.
 pub const CLIPPY_CLI_IROH: &str =
-    "cargo clippy -p autumn-cli --features iroh --bin autumn -- -D warnings";
+    "cargo clippy -p autumn-cli --features iroh --bin autumn --tests -- -D warnings";
 
 /// One command in a lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -393,11 +393,6 @@ pub fn pre_push() -> Lane {
             // `--all-targets` kept: it compiles the REPL glue every `#[model]`
             // and `#[repository]` in the test binaries emits.
             Step::cmd("clippy-repl", "Clippy (autumn-web, repl)", CLIPPY_REPL),
-            Step::cmd(
-                "clippy-cli-iroh",
-                "Clippy (autumn-cli, iroh)",
-                CLIPPY_CLI_IROH,
-            ),
             Step::cmd(
                 "test-compile",
                 "Compile every workspace test target (no run)",

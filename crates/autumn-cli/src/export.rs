@@ -5,16 +5,24 @@ use std::time::Duration;
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 
-pub fn run(url: &str, output: &str) {
-    if let Err(e) = run_inner(url, output) {
+/// Export from `url`. `label` is the URL to show and record: the
+/// `iroh://` URL when `url` is a local gateway to it.
+pub fn run(url: &str, label: &str, output: &str) {
+    if let Err(e) = run_labeled(url, label, output) {
         eprintln!("{e}");
         std::process::exit(1);
     }
 }
 
+#[cfg(test)]
 pub fn run_inner(url: &str, output: &str) -> Result<(), String> {
+    run_labeled(url, url, output)
+}
+
+fn run_labeled(url: &str, label: &str, output: &str) -> Result<(), String> {
     let base_url = url.trim_end_matches('/');
-    println!("Exporting diagnostics from {base_url}");
+    let label = label.trim_end_matches('/');
+    println!("Exporting diagnostics from {label}");
 
     let client = Client::builder()
         .timeout(Duration::from_secs(5))
@@ -35,7 +43,7 @@ pub fn run_inner(url: &str, output: &str) -> Result<(), String> {
     ] {
         if let Some(err) = val.get("error") {
             return Err(format!(
-                "Failed to fetch {} from {base_url}: {}",
+                "Failed to fetch {} from {label}: {}",
                 name,
                 err.as_str().unwrap_or("Unknown error")
             ));
@@ -49,7 +57,7 @@ pub fn run_inner(url: &str, output: &str) -> Result<(), String> {
 
     let snapshot = json!({
         "timestamp": timestamp,
-        "url": base_url,
+        "url": label,
         "health": health,
         "metrics": metrics,
         "tasks": tasks,
@@ -207,6 +215,18 @@ mod tests {
         assert_eq!(json["metrics"]["status"], "ok");
         assert_eq!(json["tasks"]["status"], "ok");
         assert_eq!(json["loggers"]["status"], "ok");
+    }
+
+    #[test]
+    fn the_label_is_the_recorded_url() {
+        let url = spawn_mock_server("HTTP/1.1 200 OK", r#"{"status": "ok"}"#, 4);
+        let output_file = tempfile::NamedTempFile::new().unwrap();
+        let output_path = output_file.path().to_str().unwrap();
+        let label = "iroh://af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d";
+        run_labeled(&url, label, output_path).expect("exported");
+        let json: Value =
+            serde_json::from_str(&std::fs::read_to_string(output_path).unwrap()).unwrap();
+        assert_eq!(json["url"], label);
     }
 
     #[test]
