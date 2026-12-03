@@ -52,7 +52,7 @@ impl<'a> Crumb<'a> {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{Crumb, breadcrumb};
+/// use autumn_ui::widgets::{Crumb, breadcrumb};
 ///
 /// let crumbs = [
 ///     Crumb::link("Home", "/"),
@@ -115,13 +115,13 @@ pub enum NavLinkMatch {
 /// Render a navigation anchor, marked active when `href` equals `current_path`.
 ///
 /// Uses [`NavLinkMatch::Exact`]; see [`nav_link_matched`] for prefix matching.
-/// Pair with the [`CurrentPath`](crate::extract::CurrentPath) extractor to
+/// Pair with the autumn-web's `CurrentPath` extractor to
 /// get `current_path` from the incoming request.
 ///
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::nav_link;
+/// use autumn_ui::widgets::nav_link;
 ///
 /// let html = nav_link("/posts", "/posts/new", "New Post").into_string();
 /// assert!(!html.contains("autumn-active"), "different path stays inactive: {html}");
@@ -144,7 +144,7 @@ pub fn nav_link(current_path: &str, href: &str, label: &str) -> maud::Markup {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{NavLinkMatch, nav_link, nav_link_matched};
+/// use autumn_ui::widgets::{NavLinkMatch, nav_link, nav_link_matched};
 ///
 /// let html = nav_link("/posts", "/posts", "Posts").into_string();
 /// assert!(html.contains(r#"class="autumn-active""#));
@@ -187,9 +187,18 @@ fn nav_link_is_active(current_path: &str, href: &str, mode: NavLinkMatch) -> boo
             } else {
                 href
             };
-            !href.is_empty() && crate::router::path_matches_route_prefix(current_path, href)
+            !href.is_empty() && path_matches_route_prefix(current_path, href)
         }
     }
+}
+
+/// Whether `path` is `prefix` or a path below it, at a `/` boundary.
+#[cfg(feature = "maud")]
+fn path_matches_route_prefix(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 // ── locale switcher (issue #1251) ─────────────────────────────────────────────
@@ -211,7 +220,7 @@ fn nav_link_is_active(current_path: &str, href: &str, mode: NavLinkMatch) -> boo
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::localized_path;
+/// use autumn_ui::widgets::localized_path;
 ///
 /// assert_eq!(localized_path("/posts", "es"), "/es/posts");
 /// assert_eq!(localized_path("/posts?sort=asc", "es"), "/es/posts?sort=asc");
@@ -240,7 +249,7 @@ pub fn localized_path(path: &str, locale: &str) -> String {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::locale_switcher;
+/// use autumn_ui::widgets::locale_switcher;
 ///
 /// let html =
 ///     locale_switcher("/posts", "en", &["en".to_owned(), "es".to_owned()]).into_string();
@@ -273,7 +282,7 @@ pub fn locale_switcher(
 #[cfg(feature = "maud")]
 #[derive(Debug, Clone, Copy)]
 pub struct ThemeToggleConfig<'a> {
-    current: crate::ui::theme::Theme,
+    current: crate::theme::Theme,
     action: &'a str,
     return_to: Option<&'a str>,
     csrf_token: Option<&'a str>,
@@ -286,12 +295,12 @@ pub struct ThemeToggleConfig<'a> {
 #[cfg(feature = "maud")]
 impl<'a> ThemeToggleConfig<'a> {
     /// A toggle that marks `current` as pressed and posts to
-    /// [`crate::ui::theme::THEME_PATH`].
+    /// [`crate::theme::THEME_PATH`].
     #[must_use]
-    pub const fn new(current: crate::ui::theme::Theme) -> Self {
+    pub const fn new(current: crate::theme::Theme) -> Self {
         Self {
             current,
-            action: crate::ui::theme::THEME_PATH,
+            action: crate::theme::THEME_PATH,
             return_to: None,
             csrf_token: None,
             csrf_field: "_csrf",
@@ -304,7 +313,7 @@ impl<'a> ThemeToggleConfig<'a> {
     /// Post to a different path (an app's own theme route). With JS, the
     /// theme applies at once and the form still posts, so the app stores the
     /// choice. The script writes the `autumn.theme` cookie only for a form
-    /// that posts to [`crate::ui::theme::THEME_PATH`].
+    /// that posts to [`crate::theme::THEME_PATH`].
     #[must_use]
     pub const fn action(mut self, action: &'a str) -> Self {
         self.action = action;
@@ -339,8 +348,8 @@ impl<'a> ThemeToggleConfig<'a> {
     #[must_use]
     pub fn csrf(
         mut self,
-        token: Option<&'a crate::security::CsrfToken>,
-        field: Option<&'a crate::security::CsrfFormField>,
+        token: Option<&'a crate::csrf::CsrfToken>,
+        field: Option<&'a crate::csrf::CsrfFormField>,
     ) -> Self {
         if let Some(token) = token {
             self.csrf_token = Some(token.token());
@@ -377,19 +386,19 @@ impl<'a> ThemeToggleConfig<'a> {
 ///
 /// Emits a `POST` form with one submit button per theme. The current theme
 /// has `aria-pressed="true"`. Without JS, the form posts to
-/// [`crate::ui::theme::THEME_PATH`] (mount [`crate::ui::theme::router`]).
+/// [`crate::theme::THEME_PATH`] (autumn-web mounts that route).
 /// The route stores the `autumn.theme` cookie and redirects back.
 /// `autumn-widgets.js` finds the `data-autumn-theme-toggle` hook. It applies
 /// `data-theme` on `<html>` and writes the cookie. It sends no request.
 ///
-/// Read the cookie in the layout with [`crate::ui::theme::Theme`]. Render
+/// Read the cookie in the layout with [`crate::theme::Theme`]. Render
 /// `data-theme` on `<html>`. Thus the first paint shows the correct theme.
 ///
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::ui::theme::Theme;
-/// use autumn_web::widgets::{ThemeToggleConfig, theme_toggle};
+/// use autumn_ui::theme::Theme;
+/// use autumn_ui::widgets::{ThemeToggleConfig, theme_toggle};
 ///
 /// let html = theme_toggle(&ThemeToggleConfig::new(Theme::Dark).csrf_token("tok"))
 ///     .into_string();
@@ -399,7 +408,7 @@ impl<'a> ThemeToggleConfig<'a> {
 #[cfg(feature = "maud")]
 #[must_use]
 pub fn theme_toggle(config: &ThemeToggleConfig<'_>) -> maud::Markup {
-    use crate::ui::theme::Theme;
+    use crate::theme::Theme;
 
     let root = merge_class("autumn-theme-toggle", config.class);
     maud::html! {
@@ -692,7 +701,7 @@ impl NavBarConfig {
 /// Every [`NavItem::Link`] built with [`NavItem::link`] / `link_matched`
 /// renders through [`nav_link_matched`], so it carries `class="autumn-active"` and
 /// `aria-current="page"` when its `href` matches `current_path` — pair with
-/// the [`CurrentPath`](crate::extract::CurrentPath) extractor to get
+/// the autumn-web's `CurrentPath` extractor to get
 /// `current_path` from the incoming request. [`NavItem::plain_link`] never
 /// becomes active, for links to unrelated tools that shouldn't claim
 /// "you are here" (e.g. an external or admin-actuator link).
@@ -736,7 +745,7 @@ impl NavBarConfig {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{NavBarConfig, NavItem, NavLinkMatch, NavMenu, nav_bar};
+/// use autumn_ui::widgets::{NavBarConfig, NavItem, NavLinkMatch, NavMenu, nav_bar};
 ///
 /// let config = NavBarConfig::new()
 ///     .brand("Acme", "/")
@@ -1024,7 +1033,7 @@ fn popover_trigger(label: &str, config: &PopoverConfig<'_>, menu: bool) -> maud:
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{PopoverConfig, popover};
+/// use autumn_ui::widgets::{PopoverConfig, popover};
 ///
 /// let html = popover(
 ///     "Help",
@@ -1061,7 +1070,7 @@ enum MenuKind {
     Action {
         label: String,
         action: String,
-        method: http::Method,
+        method: &'static str,
         csrf: String,
         csrf_field: Option<String>,
     },
@@ -1146,20 +1155,19 @@ impl MenuEntry {
     pub fn action(
         label: impl Into<String>,
         action: impl Into<String>,
-        method: http::Method,
+        method: impl AsRef<str>,
         csrf_token: impl Into<String>,
     ) -> Self {
-        assert!(
-            [
-                http::Method::GET,
-                http::Method::POST,
-                http::Method::PUT,
-                http::Method::PATCH,
-                http::Method::DELETE,
-            ]
-            .contains(&method),
-            "MenuEntry::action only supports GET, POST, PUT, PATCH, or DELETE (got {method})"
-        );
+        let method = match method.as_ref() {
+            "GET" => "GET",
+            "POST" => "POST",
+            "PUT" => "PUT",
+            "PATCH" => "PATCH",
+            "DELETE" => "DELETE",
+            other => panic!(
+                "MenuEntry::action only supports GET, POST, PUT, PATCH, or DELETE (got {other})"
+            ),
+        };
         Self::of(MenuKind::Action {
             label: label.into(),
             action: action.into(),
@@ -1226,7 +1234,7 @@ fn render_menu_entry(entry: &MenuEntry) -> maud::Markup {
                 (crate::links::button_to_with(
                     label,
                     action,
-                    method.clone(),
+                    *method,
                     csrf,
                     &crate::links::ButtonToOptions::new()
                         .class(item_class)
@@ -1259,15 +1267,14 @@ fn render_menu_entry(entry: &MenuEntry) -> maud::Markup {
 /// # Example
 ///
 /// ```rust
-/// use autumn_web::widgets::{MenuEntry, PopoverConfig, dropdown_menu};
-/// use http::Method;
+/// use autumn_ui::widgets::{MenuEntry, PopoverConfig, dropdown_menu};
 ///
 /// let html = dropdown_menu(
 ///     "Actions",
 ///     &[
 ///         MenuEntry::link("Edit", "/posts/1/edit"),
 ///         MenuEntry::separator(),
-///         MenuEntry::action("Delete", "/posts/1", Method::DELETE, "csrf-token")
+///         MenuEntry::action("Delete", "/posts/1", "DELETE", "csrf-token")
 ///             .destructive(),
 ///     ],
 ///     &PopoverConfig::new("post-actions"),
@@ -1300,7 +1307,6 @@ pub fn dropdown_menu(
 #[cfg(all(test, feature = "maud"))]
 mod tests {
     use super::*;
-    use http::Method;
 
     // ── breadcrumb ─────────────────────────────────────────────────────
 
@@ -1843,7 +1849,7 @@ mod tests {
             &[
                 MenuEntry::link("Edit", "/edit"),
                 MenuEntry::separator(),
-                MenuEntry::action("Delete", "/del", Method::DELETE, "tok").destructive(),
+                MenuEntry::action("Delete", "/del", "DELETE", "tok").destructive(),
             ],
             &cfg(),
         )
@@ -2030,7 +2036,7 @@ mod tests {
 
     #[test]
     fn menu_entry_debug_hides_the_csrf_token() {
-        let entry = MenuEntry::action("Delete", "/del", Method::DELETE, "secret-token");
+        let entry = MenuEntry::action("Delete", "/del", "DELETE", "secret-token");
         let shown = format!("{entry:?}");
         assert!(!shown.contains("secret-token"), "{shown}");
         assert!(shown.contains("<redacted>"), "{shown}");
@@ -2042,8 +2048,7 @@ mod tests {
     fn menu_action_uses_the_configured_csrf_field_name() {
         let html = dropdown_menu(
             "A",
-            &[MenuEntry::action("Delete", "/del", Method::DELETE, "tok")
-                .csrf_field("authenticity")],
+            &[MenuEntry::action("Delete", "/del", "DELETE", "tok").csrf_field("authenticity")],
             &cfg(),
         )
         .into_string();
@@ -2057,7 +2062,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "MenuEntry::action only supports")]
     fn menu_action_rejects_an_unsupported_method_at_build_time() {
-        let _ = MenuEntry::action("Peek", "/x", Method::HEAD, "t");
+        let _ = MenuEntry::action("Peek", "/x", "HEAD", "t");
     }
 
     #[test]

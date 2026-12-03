@@ -129,31 +129,19 @@
 //! already returns an HTML fragment — the only addition for a full no-JS page
 //! is wrapping the response in your layout template.
 
-// The core modules compile with `maud`. `nav` also holds `localized_path`,
-// which needs no `maud`. Each opt-in family has its own feature.
-mod nav;
+// The social widgets read autumn-web models, so they stay here.
 #[cfg(feature = "widgets-search")]
 mod search;
 #[cfg(feature = "widgets-social")]
 mod social;
-#[cfg(feature = "widgets-workflow")]
-mod workflow;
 
-// The layout, feedback, chart and data widgets, `SortDir`, and the shared
-// helpers are in autumn-ui, so a UI crate renders the same markup.
-#[cfg(feature = "maud")]
-use autumn_ui::widgets::support::merge_class;
-#[cfg(feature = "widgets-search")]
-use autumn_ui::widgets::support::selector_to_id;
+// Every other widget, `SortDir`, and the shared helpers are in autumn-ui,
+// so a UI crate renders the same markup.
 pub use autumn_ui::widgets::*;
-pub use nav::*;
 #[cfg(feature = "widgets-search")]
 pub use search::*;
 #[cfg(feature = "widgets-social")]
 pub use social::*;
-
-#[cfg(feature = "widgets-workflow")]
-pub use workflow::*;
 
 /// Render an [`AlertVariant::Error`] alert that lists every field error in
 /// a [`Changeset`](crate::form::Changeset), or `None` when the changeset is
