@@ -1225,6 +1225,10 @@ struct ReplayContext<'a> {
     /// arrived on (#1640), when there is one.
     #[cfg(feature = "tls")]
     client_cert: Option<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>,
+    /// True when the transport proved the envelope's host. The replay keeps
+    /// the marker, so the router's trusted-host check accepts it too.
+    #[cfg(feature = "iroh")]
+    verified_host: bool,
     /// True for a request in the modern era (protocol `2026-07-28`). Its
     /// results get `resultType` and `_meta.serverInfo`.
     modern: bool,
@@ -1309,6 +1313,11 @@ async fn serve_mcp(
         axum::extract::Extension<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>,
     >,
     envelope_admission: Option<axum::extract::Extension<crate::middleware::EnvelopeAdmission>>,
+    // Set when the transport proved the host (an iroh request to the node's
+    // own endpoint id).
+    #[cfg(feature = "iroh")] verified_host: Option<
+        axum::extract::Extension<crate::router::TransportVerifiedHost>,
+    >,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -1350,6 +1359,8 @@ async fn serve_mcp(
         envelope_admission: envelope_admission.map(|ext| ext.0),
         #[cfg(feature = "tls")]
         client_cert,
+        #[cfg(feature = "iroh")]
+        verified_host: verified_host.is_some(),
         modern,
     };
 
@@ -2512,6 +2523,12 @@ fn apply_replay_extensions(
     #[cfg(feature = "tls")]
     if let Some(client_cert) = &ctx.client_cert {
         extensions.insert(std::sync::Arc::clone(client_cert));
+    }
+    // The replay copies the envelope's `Host`. Without the marker, the
+    // router's trusted-host check refuses a host that the transport proved.
+    #[cfg(feature = "iroh")]
+    if ctx.verified_host {
+        extensions.insert(crate::router::TransportVerifiedHost);
     }
     // The envelope already took a token from the default limiter's shared
     // bucket, so that limiter skips the replay. Per-route limiters (path

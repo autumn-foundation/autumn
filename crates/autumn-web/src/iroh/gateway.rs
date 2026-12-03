@@ -593,6 +593,61 @@ mod tests {
         rig.close().await;
     }
 
+    #[cfg(feature = "mcp")]
+    #[crate::get("/ping")]
+    #[api_doc(mcp, summary = "Ping")]
+    async fn ping() -> crate::extract::Json<String> {
+        crate::extract::Json("pong".to_owned())
+    }
+
+    #[cfg(feature = "mcp")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_mcp_tool_call_runs_on_an_app_with_trusted_hosts() {
+        let mut cfg = crate::config::AutumnConfig::default();
+        cfg.security.trusted_hosts.hosts = vec!["example.com".into()];
+        let app = crate::test::TestApp::new()
+            .routes(crate::routes![ping])
+            .config(cfg)
+            .mount_mcp("/mcp")
+            .build()
+            .into_router();
+        let rig = Rig::serving(app, |g| g).await;
+        let call = |method: &str, params: serde_json::Value| {
+            http()
+                .post(rig.url("/mcp"))
+                .header("accept", "application/json, text/event-stream")
+                .json(&serde_json::json!({
+                    "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+                }))
+                .send()
+        };
+        let listed = tokio::time::timeout(DEADLINE, call("tools/list", serde_json::json!({})))
+            .await
+            .expect("in time")
+            .expect("sent");
+        assert_eq!(listed.status(), 200);
+        let tools: serde_json::Value = listed.json().await.expect("json");
+        let name = tools["result"]["tools"][0]["name"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a tool: {tools}"))
+            .to_owned();
+        let called = tokio::time::timeout(
+            DEADLINE,
+            call(
+                "tools/call",
+                serde_json::json!({"name": name, "arguments": {}}),
+            ),
+        )
+        .await
+        .expect("in time")
+        .expect("sent");
+        assert_eq!(called.status(), 200);
+        let result: serde_json::Value = called.json().await.expect("json");
+        assert_eq!(result["result"]["isError"], false, "{result}");
+        assert!(result.to_string().contains("pong"), "{result}");
+        rig.close().await;
+    }
+
     /// The status line of a raw `GET /echo` with `headers`.
     async fn status_with(local: SocketAddr, headers: &str) -> String {
         let answer = raw(
