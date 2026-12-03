@@ -704,7 +704,7 @@ fn is_offset(s: &str) -> bool {
     hm.is_some_and(|(h, m)| is_hour_minute(h, m))
 }
 
-/// `YYYY-MM-DDTHH:MM[:SS][.fff][Z|±HH:MM]`.
+/// A date, `T` or a space, then a time as [`is_iso_time`] takes it.
 fn is_iso_date_time(s: &str) -> bool {
     s.split_once(['T', ' '])
         .is_some_and(|(date, time)| is_iso_date(date) && is_iso_time(time))
@@ -1435,7 +1435,8 @@ mod tests {
         assert!(!is_iso_date_time("2026-13-01T10:00:00Z"));
     }
 
-    /// Every month and day from 00 to 99 agrees with jiff's calendar.
+    /// Every month and day from 00 to 99 agrees with jiff's calendar. This
+    /// checks the field parsing. The leap-day cases above check the calendar.
     #[test]
     fn every_month_and_day_matches_the_calendar() {
         for year in [0, 1900, 2000, 2024, 2025, 2026, 9999] {
@@ -1465,7 +1466,11 @@ mod tests {
 
     #[test]
     fn an_impossible_start_date_is_a_wrong_value() {
-        for date in ["2026-13-45", "2026-01-01T99:99:99Z"] {
+        for date in [
+            "2026-13-45",
+            "2026-01-01T99:99:99Z",
+            "2026-01-01T10:00:00-05:00[America/New_York]",
+        ] {
             let json = format!(
                 r#"{{"@context":"https://schema.org","@type":"Event","name":"X",
                 "startDate":"{date}"}}"#
@@ -1479,9 +1484,52 @@ mod tests {
             assert_eq!(finding.severity, Severity::Warning);
             assert_eq!(
                 finding.message,
-                format!("`startDate` expects DateTime or Date, not \"{date}\"")
+                format!(
+                    "`startDate` expects DateTime or Date, not {}",
+                    describe(&json!(date))
+                )
             );
         }
+    }
+
+    #[test]
+    fn a_real_start_date_is_not_a_wrong_value() {
+        for date in [
+            "2024-02-29",
+            "2026-01-01T10:00:00-05:00",
+            "2026-01-01 10:00:00Z",
+            "2026-12-31T23:59:60.5+05:30",
+        ] {
+            let json = format!(
+                r#"{{"@context":"https://schema.org","@type":"Event","name":"X",
+                "startDate":"{date}"}}"#
+            );
+            let report = audit_html("page", &page(&json));
+            assert!(
+                !report.findings.iter().any(|f| f.path == "$.startDate"),
+                "{date}: {:?}",
+                rules(&report)
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_object_with_an_impossible_date_is_a_wrong_value() {
+        let report = audit_html(
+            "page",
+            &page(
+                r#"{"@context":"https://schema.org","@type":"Event","name":"x",
+                "startDate":{"@value":"2026-02-30","@type":"Date"}}"#,
+            ),
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.rule == "wrong-value" && f.path == "$.startDate[\"@value\"]"),
+            "{:?}",
+            rules(&report)
+        );
     }
 
     #[test]

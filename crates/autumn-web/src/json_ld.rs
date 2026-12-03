@@ -101,6 +101,8 @@ impl JsonLd {
     ///
     /// `value` is anything [`Serialize`]: a string, a number, a
     /// `jiff` date (it writes ISO 8601), a `Vec`, or another [`JsonLd`].
+    /// A `jiff::Zoned` also writes its `[Zone]` name, which is not ISO 8601
+    /// (#3836). Set `zoned.timestamp()` instead.
     /// A value that serializes to `null`, or does not serialize, removes the
     /// property. A nested node's `@context` is dropped.
     #[must_use]

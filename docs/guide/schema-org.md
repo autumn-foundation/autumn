@@ -45,7 +45,9 @@ async fn pancakes() -> Markup {
 - `JsonLd::node(type)` makes a nested node, without `@context`. A top-level
   node set as a property value loses its `@context` too.
 - `set` takes any `Serialize` value: text, numbers, lists, `jiff` dates and
-  times (written as ISO 8601), and other nodes. A value that is `null`
+  times (written as ISO 8601), and other nodes. A `jiff::Zoned` also writes
+  its time-zone name (`[America/New_York]`), which is not ISO 8601, and the
+  audit warns on it (#3836). Set `zoned.timestamp()` instead. A value that is `null`
   removes the property.
 - `set_opt` sets the property only for `Some`.
 - `JsonLd::graph([…])` puts several nodes under one `@context`.
@@ -261,11 +263,12 @@ property must take it. The values in a `{"@list": […]}` or `{"@set": […]}` a
 each checked as a value of the property.
 
 A date is `YYYY-MM-DD`, and the day must exist: `2026-02-30` fails. A time
-is `HH:MM` or `HH:MM:SS`, with an optional fraction (`.5`) and an optional
-offset (`Z`, `+05`, `+0530` or `+05:30`). The hour is `00` to `23`, and the
-minute is `00` to `59`. The second is `00` to `60`, because a leap second is
-valid. A `DateTime` is a date, `T` or a space, and a time. The audit ignores
-spaces before and after the value. An RFC 9557 time-zone name such as
+is `HH:MM` or `HH:MM:SS`. A fraction (`.5`) can follow the seconds. An offset
+(`Z`, `+05`, `+0530` or `+05:30`) can follow the time. The hour is `00` to
+`23`, and the minute is `00` to `59`. The second is `00` to `60`, because a
+leap second is valid. A `DateTime` is a date, then `T` or a space, then a
+time. A date alone also passes. The audit ignores spaces before and after the
+value. An RFC 9557 time-zone name such as
 `[America/New_York]` is not ISO 8601, so it fails.
 
 The audit fails, with exit code 1, on an error. With `--strict` it also fails

@@ -5,4 +5,5 @@
   `T99:99:99Z` passed. Now an impossible month, day, hour, minute, second or
   offset is a `wrong-value` warning. A leap day and a leap second (`:60`)
   pass. An RFC 9557 `[Zone]` suffix after the offset is a `wrong-value`
-  warning (#3836). A URL scheme in capital letters (`HTTPS://`) now passes.
+  warning (the audit half of #3836). A URL scheme in any letter case
+  (`HTTPS://`) now passes.
