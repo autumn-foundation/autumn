@@ -34,9 +34,9 @@
 //!    cert/key mtimes and swaps the resolver's certificate when they change, so
 //!    a `certbot`/ACME renewal is picked up without a restart.
 //!
-//! The crypto backend is `ring`, the SAME backend the outbound Postgres TLS
-//! path already uses — the workspace deliberately forbids a second TLS backend
-//! (no aws-lc-rs / native-tls / openssl).
+//! The crypto provider is [`crate::tls_provider::provider`]: `aws-lc-rs` with
+//! post-quantum key exchange (`X25519MLKEM768`) first. The outbound clients
+//! use the same provider.
 
 // autumn-determinism-gate: production code in this module must read time and
 // mint identifiers through the framework's injected seams (ClockSource /
@@ -318,11 +318,11 @@ pub enum TlsError {
 /// Mutual-TLS client-certificate verification (issue #1640).
 pub mod client_auth;
 
-/// The `ring` crypto provider used for all inbound TLS. Built once per call;
-/// callers that build many configs should cache the returned `Arc`.
+/// The crypto provider for all inbound TLS: [`crate::tls_provider::provider`],
+/// with post-quantum key exchange first.
 #[must_use]
 pub fn crypto_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    crate::tls_provider::provider()
 }
 
 /// Read and PEM-decode the certificate chain at `cert_path`.
@@ -1978,6 +1978,26 @@ AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let config = parts.quic_config().expect("QUIC config builds");
         let tls12 = in_memory_handshake(config, &[&rustls::version::TLS12], &[b"h3"]);
         assert!(tls12.is_err(), "QUIC is TLS 1.3 only: {tls12:?}");
+    }
+
+    #[test]
+    fn tcp_config_negotiates_hybrid_ml_kem() {
+        use crate::tls_provider::test_support::{handshake_group, test_client};
+        let (parts, _) = fixture_parts(None);
+        let config = parts.tcp_config().expect("TCP config builds");
+        let client = test_client(crypto_provider(), &[b"h2"]);
+        let group = handshake_group(client, config).expect("TLS 1.3 handshake");
+        assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+    }
+
+    #[test]
+    fn quic_config_negotiates_hybrid_ml_kem() {
+        use crate::tls_provider::test_support::{handshake_group, test_client};
+        let (parts, _) = fixture_parts(None);
+        let config = parts.quic_config().expect("QUIC config builds");
+        let client = test_client(crypto_provider(), &[b"h3"]);
+        let group = handshake_group(client, config).expect("TLS 1.3 handshake");
+        assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
     }
 
     #[test]

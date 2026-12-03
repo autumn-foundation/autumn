@@ -98,6 +98,38 @@ Once it is running you should get a valid HTTPS response with no proxy in front:
 curl https://app.example.com/health   # -> {"status":"ok", ...}
 ```
 
+### Post-quantum key exchange
+
+Every TLS connection that Autumn makes or accepts offers post-quantum key
+exchange first. This covers the HTTPS and HTTP/3 listeners, the framework HTTP
+client, outbound webhooks, Postgres, Redis, SMTP and the ACME client. They all
+use one rustls provider, `autumn_web::tls_provider::provider()`:
+
+| Order | Group | Who uses it |
+| --- | --- | --- |
+| 1 | `X25519MLKEM768` | Current browsers, curl, Go, rustls |
+| 2 | `MLKEM1024` | Peers on NSA CNSA 2.0 |
+| 3 | `SECP256R1MLKEM768` | Peers on NIST curves |
+| 4 | `X25519`, `SECP256R1`, `SECP384R1` | Peers with no post-quantum group yet |
+
+An attacker who records traffic today and gets a quantum computer later
+cannot decrypt a session that used groups 1 to 3. The classical groups stay,
+so an older client or database server still connects. TLS 1.3 signs the
+transcript, so a network attacker cannot force a classical group on two peers
+that both support a post-quantum one.
+
+The provider is `aws-lc-rs`, because `ring` has no ML-KEM. `aws-lc-rs` builds
+C code: the build needs a C compiler, as it does for `cc`-based crates. See
+[ADR 0056](../adr/0056-post-quantum-tls.md).
+
+To check a deployed site, run
+`openssl s_client -groups X25519MLKEM768 -connect host:443` with OpenSSL 3.5
+or later. A handshake that succeeds used the post-quantum group.
+
+The certificate signature is still classical (RSA or ECDSA). Public CAs do
+not issue ML-DSA certificates yet. A signature cannot be broken after the
+fact, so this does not expose recorded traffic.
+
 ### Fail-fast startup validation
 
 The certificate is validated at startup, so a broken cert stops the boot instead

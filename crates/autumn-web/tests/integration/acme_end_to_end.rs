@@ -338,7 +338,7 @@ impl rustls::client::danger::ServerCertVerifier for CapturingVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        rustls::crypto::aws_lc_rs::default_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -355,7 +355,7 @@ impl LiveConnection {
     /// capturing the leaf the server presented.
     fn open(addr: SocketAddr) -> std::io::Result<Self> {
         let seen = Arc::new(Mutex::new(None));
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .expect("protocol versions")
