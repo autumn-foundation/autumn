@@ -18,7 +18,7 @@
 //! so an attacker in the path cannot force a classical group on two peers that
 //! both have a post-quantum one.
 //!
-//! Framework code gets its provider from [`provider`]. It never calls
+//! Framework code gets its provider from [`provider`](crate::tls_provider::provider). It never calls
 //! `rustls::crypto::ring::default_provider()`. A test in this module scans the
 //! sources for that call.
 
