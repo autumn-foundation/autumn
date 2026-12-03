@@ -646,16 +646,34 @@ fn is_iso_date(s: &str) -> bool {
     parts.len() == 3 && digits(parts[0], 4) && digits(parts[1], 2) && digits(parts[2], 2)
 }
 
-/// `HH:MM`, `HH:MM:SS`, with optional fraction and offset.
+/// `HH:MM` or `HH:MM:SS`, an optional `.` fraction, then an optional `Z`,
+/// `±HH`, `±HHMM` or `±HH:MM`. Nothing can follow, so an RFC 9557
+/// `[America/New_York]` part fails.
 fn is_iso_time(s: &str) -> bool {
-    let core = s
-        .trim_end_matches('Z')
-        .split(['+', '-'])
-        .next()
-        .unwrap_or("");
-    let core = core.split('.').next().unwrap_or("");
-    let parts: Vec<&str> = core.split(':').collect();
-    (parts.len() == 2 || parts.len() == 3) && parts.iter().all(|p| digits(p, 2))
+    let (clock, offset) = s.find(['Z', '+', '-']).map_or((s, ""), |at| s.split_at(at));
+    is_clock(clock) && is_offset(offset)
+}
+
+/// `HH:MM` or `HH:MM:SS`, with an optional `.` fraction.
+fn is_clock(s: &str) -> bool {
+    let (hms, fraction) = s.split_once('.').unwrap_or((s, "0"));
+    let parts: Vec<&str> = hms.split(':').collect();
+    (parts.len() == 2 || parts.len() == 3)
+        && parts.iter().all(|p| digits(p, 2))
+        && digits(fraction, fraction.len())
+        && !fraction.is_empty()
+}
+
+/// Empty, `Z`, `±HH`, `±HHMM` or `±HH:MM`.
+fn is_offset(s: &str) -> bool {
+    let Some(hours_minutes) = s.strip_prefix(['+', '-']) else {
+        return s.is_empty() || s == "Z";
+    };
+    digits(hours_minutes, 2)
+        || digits(hours_minutes, 4)
+        || hours_minutes
+            .split_once(':')
+            .is_some_and(|(h, m)| digits(h, 2) && digits(m, 2))
 }
 
 /// `YYYY-MM-DDTHH:MM[:SS][.fff][Z|±HH:MM]`.
@@ -1335,6 +1353,78 @@ mod tests {
         assert!(!is_iso_date_time("2026-11-27T"));
         assert!(is_iso_time("19:30"));
         assert!(!is_iso_time("7pm"));
+    }
+
+    #[test]
+    fn time_offsets_in_iso_8601_forms_pass() {
+        for time in [
+            "10:00:00Z",
+            "10:00:00-05:00",
+            "10:00:00+0530",
+            "10:00:00+01",
+            "10:00.5",
+        ] {
+            assert!(is_iso_time(time), "{time}");
+        }
+    }
+
+    #[test]
+    fn text_after_the_time_or_offset_fails() {
+        for time in [
+            "10:00:00-05:00[America/New_York]",
+            "10:00:00Z[Etc/Unknown]",
+            "10:00:00+05:00junk",
+            "10:00:00Zjunk",
+            "10:00:00+",
+            "10:00:00+5",
+            "10:00:00+05:0",
+            "10:00:00+05:00:00",
+            "10:00:00.",
+            "10:00:00-",
+        ] {
+            assert!(!is_iso_time(time), "{time}");
+        }
+        assert!(!is_iso_date_time(
+            "2026-01-01T10:00:00-05:00[America/New_York]"
+        ));
+    }
+
+    #[test]
+    fn a_zone_name_suffix_is_a_wrong_value() {
+        let report = audit_html(
+            "page",
+            &page(
+                r#"{"@context":"https://schema.org","@type":"Event","name":"x",
+                "startDate":"2026-01-01T10:00:00-05:00[America/New_York]",
+                "endDate":"2026-01-01T15:00:00Z"}"#,
+            ),
+        );
+        let wrong: Vec<&str> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule == "wrong-value")
+            .map(|f| f.path.as_str())
+            .collect();
+        assert_eq!(wrong, ["$.startDate"]);
+    }
+
+    #[test]
+    fn a_json_ld_zoned_date_time_passes_the_audit() {
+        let start: jiff::ZonedDateTime = "2026-01-01T10:00:00-05:00[America/New_York]"
+            .parse()
+            .expect("zoned date-time");
+        let node = autumn_web::json_ld::JsonLd::new("Event")
+            .set("name", "x")
+            .set("startDate", &start)
+            .set("endDate", start.timestamp());
+        let report = audit_html("page", &page(&node.to_json()));
+        let wrong: Vec<&str> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule == "wrong-value")
+            .map(|f| f.path.as_str())
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]

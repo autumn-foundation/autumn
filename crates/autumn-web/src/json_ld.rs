@@ -103,6 +103,12 @@ impl JsonLd {
     /// `jiff` date (it writes ISO 8601), a `Vec`, or another [`JsonLd`].
     /// A value that serializes to `null`, or does not serialize, removes the
     /// property. A nested node's `@context` is dropped.
+    ///
+    /// A `jiff::ZonedDateTime` keeps its UTC offset and loses its zone name,
+    /// because ISO 8601 has no `[zone]` part:
+    /// `2026-01-01T10:00:00-05:00[America/New_York]` becomes
+    /// `2026-01-01T10:00:00-05:00`. This applies to each string with that
+    /// exact shape, at any depth of `value`.
     #[must_use]
     pub fn set(mut self, name: impl Into<String>, value: impl Serialize) -> Self {
         let name = name.into();
@@ -111,7 +117,9 @@ impl JsonLd {
                 self.object.remove(&name);
             }
             Ok(value) => {
-                self.object.insert(name, strip_nested_context(value));
+                let mut value = strip_nested_context(value);
+                drop_zone_names(&mut value);
+                self.object.insert(name, value);
             }
         }
         self
@@ -222,6 +230,97 @@ fn strip_nested_context(value: Value) -> Value {
     }
 }
 
+/// Remove the RFC 9557 `[zone]` part from each zoned date-time string in
+/// `value`, at any depth.
+fn drop_zone_names(value: &mut Value) {
+    match value {
+        Value::String(s) => {
+            if let Some(len) = iso_len_of_zoned(s) {
+                s.truncate(len);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_zone_names),
+        Value::Object(object) => object.values_mut().for_each(drop_zone_names),
+        _ => {}
+    }
+}
+
+/// The length of the ISO 8601 part of `s` when `s` is the `Display` form of a
+/// `jiff::ZonedDateTime`: an ISO 8601 date-time with an offset, then one or
+/// more `[…]` parts. `None` for any other shape.
+fn iso_len_of_zoned(s: &str) -> Option<usize> {
+    let open = s.find('[')?;
+    let (iso, zone) = s.split_at(open);
+    (is_offset_date_time(iso) && is_bracket_parts(zone)).then_some(open)
+}
+
+/// `YYYY-MM-DDTHH:MM[:SS][.f]` and `Z` or `±HH:MM`.
+fn is_offset_date_time(s: &str) -> bool {
+    let Some((date, time)) = s.split_once('T') else {
+        return false;
+    };
+    let clock_and_offset = time.strip_suffix('Z').map_or_else(
+        || {
+            time.split_at_checked(time.len().saturating_sub(6))
+                .is_some_and(|(clock, offset)| is_clock(clock) && is_offset(offset))
+        },
+        is_clock,
+    );
+    is_date(date) && clock_and_offset
+}
+
+/// `YYYY-MM-DD`.
+fn is_date(s: &str) -> bool {
+    let mut parts = s.split('-');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(y), Some(m), Some(d), None) if digits(y, 4) && digits(m, 2) && digits(d, 2)
+    )
+}
+
+/// `HH:MM` or `HH:MM:SS`, with an optional `.` fraction.
+fn is_clock(s: &str) -> bool {
+    let (hms, fraction) = s.split_once('.').unwrap_or((s, "0"));
+    let parts: Vec<&str> = hms.split(':').collect();
+    (2..=3).contains(&parts.len())
+        && parts.iter().all(|p| digits(p, 2))
+        && !fraction.is_empty()
+        && digits(fraction, fraction.len())
+}
+
+/// `±HH:MM`.
+fn is_offset(s: &str) -> bool {
+    s.strip_prefix(['+', '-'])
+        .and_then(|hm| hm.split_once(':'))
+        .is_some_and(|(h, m)| digits(h, 2) && digits(m, 2))
+}
+
+/// `s` has exactly `n` bytes, all ASCII digits.
+fn digits(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// One or more `[…]`, each non-empty, with no `[` or `]` inside.
+fn is_bracket_parts(mut s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    while !s.is_empty() {
+        let Some(rest) = s.strip_prefix('[') else {
+            return false;
+        };
+        let Some(close) = rest.find(']') else {
+            return false;
+        };
+        let inner = &rest[..close];
+        if inner.is_empty() || inner.contains('[') {
+            return false;
+        }
+        s = &rest[close + 1..];
+    }
+    true
+}
+
 /// Escape serialized JSON for a `<script>` element.
 ///
 /// `<`, `>` and `&` become `\u003c`, `\u003e` and `\u0026`. U+2028 and
@@ -329,6 +428,68 @@ mod tests {
         assert_eq!(node.get("endDate"), Some(&json!("2026-11-27T10:00:00Z")));
     }
 
+    fn zoned(s: &str) -> jiff::ZonedDateTime {
+        s.parse().expect("zoned date-time")
+    }
+
+    #[test]
+    fn zoned_date_time_keeps_the_offset_and_drops_the_zone_name() {
+        let node = JsonLd::new("Event")
+            .set(
+                "startDate",
+                zoned("2026-01-01T10:00:00-05:00[America/New_York]"),
+            )
+            .set("endDate", zoned("2026-01-01T10:00:00.25+05:30[+05:30]"))
+            .set("doorTime", zoned("2026-01-01T15:00:00+00:00[UTC]"));
+        assert_eq!(
+            node.get("startDate"),
+            Some(&json!("2026-01-01T10:00:00-05:00"))
+        );
+        assert_eq!(
+            node.get("endDate"),
+            Some(&json!("2026-01-01T10:00:00.25+05:30"))
+        );
+        assert_eq!(
+            node.get("doorTime"),
+            Some(&json!("2026-01-01T15:00:00+00:00"))
+        );
+    }
+
+    #[test]
+    fn zoned_date_time_in_a_list_or_a_struct_drops_the_zone_name() {
+        #[derive(Serialize)]
+        struct Slot {
+            start: jiff::ZonedDateTime,
+        }
+        let z = zoned("2026-01-01T10:00:00-05:00[America/New_York]");
+        let node = JsonLd::new("Event")
+            .set("startDate", vec![z.clone()])
+            .set("slot", Slot { start: z });
+        assert_eq!(
+            node.get("startDate"),
+            Some(&json!(["2026-01-01T10:00:00-05:00"]))
+        );
+        assert_eq!(
+            node.get("slot"),
+            Some(&json!({"start": "2026-01-01T10:00:00-05:00"}))
+        );
+    }
+
+    #[test]
+    fn text_that_is_not_a_zoned_date_time_keeps_its_brackets() {
+        for text in [
+            "Launch [beta]",
+            "2026-01-01 [draft]",
+            "2026-01-01T10:00:00[America/New_York]",
+            "2026-01-01T10:00:00-05:00[America/New_York] at noon",
+            "2026-01-01T10:00:00-05:00[]",
+            "[2026-01-01T10:00:00-05:00]",
+        ] {
+            let node = JsonLd::new("Thing").set("name", text);
+            assert_eq!(node.get("name"), Some(&json!(text)), "{text}");
+        }
+    }
+
     #[test]
     fn graph_holds_nodes_under_one_context() {
         let graph = JsonLd::graph([
@@ -425,6 +586,27 @@ mod tests {
                 prop_assert!(!json.contains(PARAGRAPH_SEPARATOR));
                 let back: Value = serde_json::from_str(&json).expect("parses");
                 prop_assert_eq!(back.get("name"), Some(&Value::String(s)));
+            }
+
+            #[test]
+            fn zoned_date_time_is_rfc_3339_at_the_same_instant(
+                secs in 0_i64..4_000_000_000_i64,
+                nanos in 0_i32..1_000_000_000,
+                zone in prop::sample::select(vec![
+                    "America/New_York", "Asia/Kolkata", "Australia/Lord_Howe",
+                    "Europe/Dublin", "Pacific/Chatham", "UTC",
+                ]),
+            ) {
+                let ts = jiff::Timestamp::new(secs, nanos).expect("in range");
+                let z = ts.in_tz(zone).expect("zone");
+                let node = JsonLd::new("Event").set("startDate", &z);
+                let Some(Value::String(out)) = node.get("startDate") else {
+                    return Err(TestCaseError::fail("startDate is not a string"));
+                };
+                prop_assert!(!out.contains('['), "{}", out);
+                let back: jiff::Timestamp = out.parse().expect("RFC 3339");
+                prop_assert_eq!(back, ts);
+                prop_assert!(z.to_string().starts_with(out.as_str()));
             }
         }
     }
