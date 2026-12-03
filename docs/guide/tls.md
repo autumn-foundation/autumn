@@ -131,6 +131,22 @@ The certificate signature is still classical (RSA or ECDSA). Public CAs do
 not issue ML-DSA certificates yet. A signature cannot be broken after the
 fact, so this does not expose recorded traffic.
 
+The rest of Autumn's cryptography, and where it stands:
+
+| Surface | Primitive | Post-quantum status |
+| --- | --- | --- |
+| Sessions, signed cursors, confidential columns, credentials | AES-256-GCM, HMAC-SHA256 | Safe at these key sizes |
+| Outbound webhook signatures, `jwt` tenancy tokens | HMAC-SHA256 | Safe at these key sizes |
+| OIDC `id_token` | The identity provider's key (RS256 and others) | Set by the provider |
+| Web Push | P-256 ECDH, VAPID ES256 | Set by RFC 8291 and RFC 8292 |
+| WebAuthn passkeys | The authenticator's key | Set by the authenticator |
+| SES/SNS inbound mail | RSA signatures | Set by AWS |
+| Web Bot Auth | Ed25519 | Set by the spec |
+| iroh endpoint ids | Ed25519 | Set by iroh |
+
+Where a row says "set by", Autumn follows the other party and moves when it
+does.
+
 ### Fail-fast startup validation
 
 The certificate is validated at startup, so a broken cert stops the boot instead
