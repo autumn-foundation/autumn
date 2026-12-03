@@ -2993,20 +2993,27 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let destination: Arc<dyn ReplicaDestination> =
             Arc::new(FileDestination::new(tmp.path()).unwrap());
-        let replication = legacy_keys(FleetReplication::new(
+        let plain = FleetReplication::new(
             destination,
             settings(),
             Duration::from_secs(30),
             false,
             Arc::new(crate::time::SystemClock),
-        ));
+        );
+        assert_eq!(plain.replica_listing(), "app/test/fleet/");
+        assert_eq!(plain.lake().listing(), "app/test/fleet/");
+        assert!(plain.lake().replica_key().is_none());
+
+        let replication = legacy_keys(plain);
+        let lake = replication.lake();
         assert_eq!(
-            replication
-                .lake()
-                .replica_key()
-                .map(ReplicaKeyTemplate::as_str),
+            lake.replica_key().map(ReplicaKeyTemplate::as_str),
             Some("legacy/tenants/{tenant}")
         );
+        assert_eq!(replication.replica_listing(), "legacy/tenants/");
+        assert_eq!(lake.listing(), "legacy/tenants/");
+        let debug = format!("{lake:?}");
+        assert!(debug.contains("legacy/tenants/{tenant}"), "{debug}");
     }
 
     #[test]
