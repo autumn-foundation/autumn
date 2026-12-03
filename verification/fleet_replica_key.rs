@@ -4,7 +4,8 @@ verus! {
 
 // The replica key template of a fleet database.
 //
-// The runtime is `ReplicaKeyTemplate` in `crates/autumn-web/src/fleet_layout.rs`.
+// The runtime is `ReplicaKeyTemplate` in
+// `crates/autumn-web/src/fleet_layout/replica_key.rs`.
 // A template renders the root of one database as `<p>/<id><suf>`. `<p>` is
 // the literal part before the placeholder, with `{base}` filled in. `<id>` is
 // the tenant id or the five-digit slot. `<suf>` is empty, or literal segments
@@ -19,6 +20,9 @@ verus! {
 //   finds all of them (`every_key_is_under_the_listing`).
 // - When two fleets list prefixes where neither starts with the other, no
 //   key is under both (`two_disjoint_listings_never_meet`).
+//
+// The proofs do not cover the parse rules or `check_base`. The unit tests
+// in the runtime module cover them.
 //
 // The unit tests `replica_key_roots_are_disjoint`,
 // `replica_key_member_round_trips` and `overlapping_replica_keys_are_refused`

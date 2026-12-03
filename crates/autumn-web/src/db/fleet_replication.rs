@@ -727,13 +727,13 @@ impl FleetReplication {
     }
 
     /// Put the replica of each database under `template` (`[database.fleet]
-    /// replica_key`). Every key of the database hangs off the rendered root.
+    /// replica_key`). Every key of the database is under the rendered root.
     ///
     /// # Errors
     ///
     /// [`FleetLayoutError::InvalidReplicaKey`] when the template puts a root
-    /// at or above the replication root, or
-    /// in the keys of the control database.
+    /// at or above the replication root, or in the keys of the control
+    /// database or of another fleet.
     pub fn with_replica_key(
         mut self,
         template: ReplicaKeyTemplate,
@@ -1056,6 +1056,13 @@ impl FleetReplication {
     /// Where the replicas go.
     pub(crate) const fn destination(&self) -> &Arc<dyn ReplicaDestination> {
         &self.destination
+    }
+
+    /// The key prefix (the root) of the replica of `key`. Every key of the
+    /// database is under `<root>/`.
+    #[must_use]
+    pub fn replica_root_of(&self, key: &FleetDbKey) -> String {
+        self.root_for(key)
     }
 
     /// The key prefix of the replica of `key`.
@@ -2848,16 +2855,16 @@ mod tests {
         assert_eq!(replication.replicating(), 1);
     }
 
-    fn littleguy_keys(replication: FleetReplication) -> FleetReplication {
+    fn legacy_keys(replication: FleetReplication) -> FleetReplication {
         let template = crate::fleet_layout::ReplicaKeyTemplate::parse(
-            "littleguy/tenants/{tenant}",
+            "legacy/tenants/{tenant}",
             FleetMode::Tenant,
         )
         .unwrap();
         replication.with_replica_key(template).unwrap()
     }
 
-    fn littleguy_fleet(
+    fn legacy_fleet(
         root: &Path,
         replicas: &Path,
         restore_missing: bool,
@@ -2868,22 +2875,22 @@ mod tests {
             restore_missing,
             0,
             Arc::new(crate::time::SystemClock),
-            littleguy_keys,
+            legacy_keys,
         )
     }
 
-    /// Every key of a database hangs off the templated root, and a fresh
+    /// Every key of a database is under the template root, and a fresh
     /// volume restores the database from it.
     #[tokio::test]
     async fn a_replica_key_template_moves_every_key_and_a_fresh_volume_restores() {
         let tmp = tempfile::tempdir().unwrap();
         let replicas = tmp.path().join("replicas");
-        let (old_host, replication) = littleguy_fleet(&tmp.path().join("old"), &replicas, false);
+        let (old_host, replication) = legacy_fleet(&tmp.path().join("old"), &replicas, false);
         let key = old_host.key_for("acme").unwrap();
-        assert_eq!(replication.root_for(&key), "littleguy/tenants/acme");
+        assert_eq!(replication.replica_root_of(&key), "legacy/tenants/acme");
         let db = old_host.open(&key).await.unwrap();
         let side = db.sidecar_replica("duckdb").unwrap().unwrap();
-        assert_eq!(side.root(), "littleguy/tenants/acme/duckdb");
+        assert_eq!(side.root(), "legacy/tenants/acme/duckdb");
         drop(side);
         exec(&db, "CREATE TABLE notes (body TEXT NOT NULL)").await;
         exec(&db, "INSERT INTO notes VALUES ('kept under the old key')").await;
@@ -2892,10 +2899,7 @@ mod tests {
 
         let destination = Arc::clone(replication.destination());
         assert!(
-            !destination
-                .list("littleguy/tenants/acme/")
-                .unwrap()
-                .is_empty(),
+            !destination.list("legacy/tenants/acme/").unwrap().is_empty(),
             "the replica is under the template root"
         );
         assert!(
@@ -2903,7 +2907,7 @@ mod tests {
             "nothing is under the default root"
         );
 
-        let (new_host, replication) = littleguy_fleet(&tmp.path().join("new"), &replicas, true);
+        let (new_host, replication) = legacy_fleet(&tmp.path().join("new"), &replicas, true);
         assert!(!new_host.exists(&key));
         let db = new_host.open(&key).await.unwrap();
         assert_eq!(count(&db).await, 1);
@@ -2912,14 +2916,54 @@ mod tests {
 
         assert!(new_host.delete(&key).await.unwrap());
         assert!(
-            destination
-                .list("littleguy/tenants/acme/")
-                .unwrap()
-                .is_empty(),
+            destination.list("legacy/tenants/acme/").unwrap().is_empty(),
             "the purge takes the template root"
         );
         assert!(destination.list("app/test/").unwrap().is_empty());
         drop(replication);
+    }
+
+    /// The restore check and the tombstone marker of a kept replica use the
+    /// template root.
+    #[tokio::test]
+    async fn the_restore_check_and_the_marker_use_the_replica_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let replicas = tmp.path().join("replicas");
+        let (fleet, replication) = replicated_fleet_on(
+            &tmp.path().join("fleet"),
+            &replicas,
+            false,
+            0,
+            Arc::new(crate::time::SystemClock),
+            |replication| {
+                legacy_keys(replication).with_retention_after_delete(Duration::from_hours(1))
+            },
+        );
+        let key = fleet.key_for("acme").unwrap();
+        let db = fleet.open(&key).await.unwrap();
+        exec(&db, "CREATE TABLE notes (body TEXT NOT NULL)").await;
+        drop(db);
+        fleet.close(&key).await;
+
+        let scratch = tmp.path().join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let check = crate::time::spawn_blocking({
+            let replication = Arc::clone(&replication);
+            let key = key.clone();
+            move || replication.check_restore(&key, &scratch)
+        })
+        .await
+        .unwrap();
+        assert!(matches!(check, RestoreCheck::Passed), "{check:?}");
+
+        assert!(fleet.delete(&key).await.unwrap());
+        let destination = Arc::clone(replication.destination());
+        assert!(
+            destination.get("legacy/tenants/acme/tombstone").is_ok(),
+            "the marker is under the template root"
+        );
+        assert!(replication.marker(&key).unwrap().is_some());
+        assert!(destination.list("app/test/").unwrap().is_empty());
     }
 
     /// A template that puts a root at or above the replication root is
@@ -2949,7 +2993,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let destination: Arc<dyn ReplicaDestination> =
             Arc::new(FileDestination::new(tmp.path()).unwrap());
-        let replication = littleguy_keys(FleetReplication::new(
+        let replication = legacy_keys(FleetReplication::new(
             destination,
             settings(),
             Duration::from_secs(30),
@@ -2961,7 +3005,7 @@ mod tests {
                 .lake()
                 .replica_key()
                 .map(ReplicaKeyTemplate::as_str),
-            Some("littleguy/tenants/{tenant}")
+            Some("legacy/tenants/{tenant}")
         );
     }
 

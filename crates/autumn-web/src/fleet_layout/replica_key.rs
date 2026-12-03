@@ -9,7 +9,8 @@
 //! replica_key = "{base}/tenants/{tenant}"  # default: "{base}/fleet/tenant/{tenant}"
 //! ```
 //!
-//! Rules (`verification/fleet_replica_key.rs` proves the key rules):
+//! The rules follow. `verification/fleet_replica_key.rs` proves that two
+//! ids never share a key, and that one listing finds every key.
 //!
 //! - Segments are split on `/`. No segment is empty, `.` or `..`.
 //! - `{base}` is the replication root of the fleet. It can only be the
@@ -18,8 +19,12 @@
 //!   for `mode = "tenant"`, `{slot}` (five digits) for `mode = "slot"`.
 //! - At least one literal segment comes before the placeholder.
 //! - The first segment after `{base}` is not `generations`, `epochs` or
-//!   `fleets`, and `{base}/fleet/{tenant}` is refused. These keys belong to
-//!   the control database, to named fleets and to the default layout.
+//!   `fleets`. `{base}/fleet/{tenant}` and `{base}/fleet/{slot}` are refused.
+//!   These keys belong to the control database, to named fleets and to the
+//!   default layout.
+//! - [`ReplicaKeyTemplate::check_base`] refuses a root at or above the
+//!   replication root, or in the keys of the control database or of another
+//!   fleet. This also applies to a template without `{base}`.
 
 #![allow(
     clippy::literal_string_with_formatting_args,
@@ -152,6 +157,13 @@ impl ReplicaKeyTemplate {
         self.mode
     }
 
+    /// The template starts with `{base}`. Without it, the keys do not
+    /// change with the profile.
+    #[must_use]
+    pub const fn has_base(&self) -> bool {
+        self.base
+    }
+
     /// The part before the placeholder, with `{base}` filled in and no `/`
     /// at the end.
     fn prefix(&self, base: &str) -> String {
@@ -209,9 +221,11 @@ impl ReplicaKeyTemplate {
         Some(id)
     }
 
-    /// Check the template against the replication root `base`. A template
-    /// without `{base}` can put a root at or above `base`, or in the keys
-    /// of the control database.
+    /// Check the template against the replication root `base` of the
+    /// fleet. A template without `{base}` can put a root at or above
+    /// `base`, or in the keys of the control database or of another fleet.
+    /// For a named fleet (`<control>/fleets/<name>`), the check also uses
+    /// the control root.
     ///
     /// # Errors
     ///
@@ -245,8 +259,30 @@ impl ReplicaKeyTemplate {
                  database or of named fleets"
             ));
         }
+        // A named fleet: its roots also stay out of the keys of the control
+        // database, of the default fleet and of the other named fleets.
+        if let Some(control) = control_root(base) {
+            let other = ["generations", "epochs", "fleet", "fleets"]
+                .iter()
+                .map(|name| format!("{control}/{name}"))
+                .find(|dir| under(dir) && !prefix.starts_with(&format!("{base}/")));
+            if let Some(dir) = other {
+                return refuse(format!(
+                    "the roots go under {dir:?}, which holds the keys of the control database \
+                     or of another fleet"
+                ));
+            }
+        }
         Ok(())
     }
+}
+
+/// The control root of `base`, when `base` is the base of a named fleet:
+/// `<control>/fleets/<name>`.
+fn control_root(base: &str) -> Option<&str> {
+    let (rest, name) = base.rsplit_once('/')?;
+    let control = rest.strip_suffix("/fleets")?;
+    super::FleetName::parse(name).ok().map(|_| control)
 }
 
 impl fmt::Display for ReplicaKeyTemplate {
@@ -323,18 +359,20 @@ mod tests {
     fn a_custom_template_renders_its_root() {
         let acme = tenant("acme");
         assert_eq!(
-            tpl("{base}/tenants/{tenant}").root("littleguy", &acme),
-            "littleguy/tenants/acme"
+            tpl("{base}/tenants/{tenant}").root("legacy", &acme),
+            "legacy/tenants/acme"
         );
         assert_eq!(
-            tpl("littleguy/tenants/{tenant}").root("any/base", &acme),
-            "littleguy/tenants/acme"
+            tpl("legacy/tenants/{tenant}").root("any/base", &acme),
+            "legacy/tenants/acme"
         );
+        assert!(tpl("{base}/tenants/{tenant}").has_base());
+        assert!(!tpl("legacy/tenants/{tenant}").has_base());
         assert_eq!(tpl("{base}/t/{tenant}/db").root("b/", &acme), "b/t/acme/db");
         assert_eq!(tpl("{base}/t/{tenant}/db").listing_prefix("b/"), "b/t/");
         assert_eq!(
-            tpl("littleguy/tenants/{tenant}").listing_prefix("x"),
-            "littleguy/tenants/"
+            tpl("legacy/tenants/{tenant}").listing_prefix("x"),
+            "legacy/tenants/"
         );
         let slots = ReplicaKeyTemplate::parse("{base}/s/{slot}", FleetMode::Slot).unwrap();
         assert_eq!(slots.root("b", &FleetDbKey::Slot(42)), "b/s/00042");
@@ -352,22 +390,19 @@ mod tests {
 
     #[test]
     fn member_reads_the_id_of_an_object_under_a_root() {
-        let t = tpl("littleguy/tenants/{tenant}");
+        let t = tpl("legacy/tenants/{tenant}");
         assert_eq!(
-            t.member("b", "littleguy/tenants/acme/generations/g/x"),
+            t.member("b", "legacy/tenants/acme/generations/g/x"),
             Some("acme")
         );
-        assert_eq!(
-            t.member("b", "littleguy/tenants/acme/tombstone"),
-            Some("acme")
-        );
+        assert_eq!(t.member("b", "legacy/tenants/acme/tombstone"), Some("acme"));
         for not_a_member in [
-            "littleguy/tenants/acme",
-            "littleguy/tenants/acme/",
-            "littleguy/tenants/",
-            "littleguy/tenantsx/acme/tombstone",
+            "legacy/tenants/acme",
+            "legacy/tenants/acme/",
+            "legacy/tenants/",
+            "legacy/tenantsx/acme/tombstone",
             "other/tenants/acme/tombstone",
-            "littleguy/tenants//tombstone",
+            "legacy/tenants//tombstone",
         ] {
             assert_eq!(t.member("b", not_a_member), None, "{not_a_member}");
         }
@@ -419,7 +454,7 @@ mod tests {
         for raw in [
             "{base}/fleet/tenant/{tenant}",
             "{base}/tenants/{tenant}",
-            "littleguy/tenants/{tenant}",
+            "legacy/tenants/{tenant}",
             "{base}/t/{tenant}/db",
             "{base}/t/{tenant}/generations",
         ] {
@@ -429,40 +464,52 @@ mod tests {
 
     #[test]
     fn a_root_at_or_above_the_base_is_refused() {
-        let base = "littleguy/prod";
-        assert!(tpl("littleguy/{tenant}").check_base(base).is_err());
-        assert!(tpl("littleguy/prod/{tenant}").check_base(base).is_err());
+        let base = "legacy/prod";
+        assert!(tpl("legacy/{tenant}").check_base(base).is_err());
+        assert!(tpl("legacy/prod/{tenant}").check_base(base).is_err());
+        assert!(tpl("legacy/prod/fleet/{tenant}").check_base(base).is_err());
         assert!(
-            tpl("littleguy/prod/fleet/{tenant}")
+            tpl("legacy/prod/generations/{tenant}")
                 .check_base(base)
                 .is_err()
         );
+        assert!(tpl("legacy/prod/epochs/{tenant}").check_base(base).is_err());
         assert!(
-            tpl("littleguy/prod/generations/{tenant}")
+            tpl("legacy/prod/fleets/x/{tenant}")
                 .check_base(base)
                 .is_err()
         );
-        assert!(
-            tpl("littleguy/prod/epochs/{tenant}")
-                .check_base(base)
-                .is_err()
-        );
-        assert!(
-            tpl("littleguy/prod/fleets/x/{tenant}")
-                .check_base(base)
-                .is_err()
-        );
-        assert!(tpl("littleguy/tenants/{tenant}").check_base(base).is_ok());
-        assert!(
-            tpl("littleguy/prod/tenants/{tenant}")
-                .check_base(base)
-                .is_ok()
-        );
+        assert!(tpl("legacy/tenants/{tenant}").check_base(base).is_ok());
+        assert!(tpl("legacy/prod/tenants/{tenant}").check_base(base).is_ok());
         assert!(tpl("{base}/tenants/{tenant}").check_base(base).is_ok());
+        assert!(tpl("legacy/tenants/{tenant}").check_base("legacy").is_ok());
+    }
+
+    #[test]
+    fn a_named_fleet_root_stays_out_of_the_control_keys() {
+        let base = "app/prod/fleets/duck";
+        for bad in [
+            "app/prod/generations/{tenant}",
+            "app/prod/epochs/{tenant}",
+            "app/prod/fleet/tenant/{tenant}",
+            "app/prod/fleet/x/{tenant}",
+            "app/prod/fleets/other/x/{tenant}",
+        ] {
+            assert!(tpl(bad).check_base(base).is_err(), "{bad}");
+        }
+        for good in [
+            "{base}/tenants/{tenant}",
+            "app/prod/fleets/duck/t/{tenant}",
+            "legacy/tenants/{tenant}",
+            "app/prod/tenants/{tenant}",
+        ] {
+            assert!(tpl(good).check_base(base).is_ok(), "{good}");
+        }
         assert!(
-            tpl("littleguy/tenants/{tenant}")
-                .check_base("littleguy")
-                .is_ok()
+            tpl("app/prod/fleets/duck/x/{tenant}")
+                .check_base("app/prod")
+                .is_err(),
+            "the default fleet stays out of named fleets"
         );
     }
 
@@ -505,6 +552,19 @@ mod tests {
             let ra = format!("{}/", t.root("b", &tenant(&a)));
             let rb = format!("{}/", t.root("b", &tenant(&b)));
             prop_assert!(!ra.starts_with(&rb) && !rb.starts_with(&ra));
+        }
+
+        #[test]
+        fn replica_key_slot_roots_round_trip(a in 0u16..16384, b in 0u16..16384) {
+            let t = ReplicaKeyTemplate::parse("{base}/s/{slot}/db", FleetMode::Slot).unwrap();
+            let root = t.root("b", &FleetDbKey::Slot(a));
+            let marker = format!("{root}/tombstone");
+            prop_assert_eq!(t.member("b", &marker), Some(&root[4..9]));
+            if a != b {
+                let other = format!("{}/", t.root("b", &FleetDbKey::Slot(b)));
+                let mine = format!("{root}/");
+                prop_assert!(!mine.starts_with(&other));
+            }
         }
 
         #[test]

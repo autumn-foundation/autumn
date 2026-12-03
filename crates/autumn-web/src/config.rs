@@ -12998,15 +12998,15 @@ pub struct DatabaseFleetConfig {
     #[serde(default = "default_fleet_replication_workers")]
     pub replication_workers: usize,
 
-    /// With `[replication]` on, the replica key of each database. Default:
-    /// `"{base}/fleet/tenant/{tenant}"` (`"{base}/fleet/slot/{slot}"` for
-    /// `mode = "slot"`).
+    /// The replica key template of each database. It applies only when
+    /// `[replication]` is on. Default: `"{base}/fleet/tenant/{tenant}"`
+    /// (`"{base}/fleet/slot/{slot}"` for `mode = "slot"`).
     ///
-    /// Set it to keep the key of a replica that an app shipped before it
-    /// moved to the fleet, so a new volume can restore it. `{base}` is the
-    /// replication root of the fleet. Every key of the database is under the
-    /// rendered root. See [`ReplicaKeyTemplate`](crate::fleet_layout::ReplicaKeyTemplate)
-    /// for the rules.
+    /// Use it to keep the key of a replica that the app shipped before it
+    /// moved to the fleet. `{base}` is the replication root of the fleet.
+    /// Every key of the database is under the rendered root. See
+    /// [`ReplicaKeyTemplate`](crate::fleet_layout::ReplicaKeyTemplate) for
+    /// the rules.
     #[serde(default)]
     pub replica_key: Option<String>,
 
@@ -23892,14 +23892,14 @@ path = "/healthz"
         let fleet = parse("tenant", "");
         assert_eq!(fleet.replica_key, None);
         assert_eq!(fleet.replica_key_template().unwrap(), None);
-        let fleet = parse("tenant", "replica_key = \"littleguy/tenants/{tenant}\"");
+        let fleet = parse("tenant", "replica_key = \"legacy/tenants/{tenant}\"");
         assert!(fleet.validate().is_ok());
         assert_eq!(
             fleet
                 .replica_key_template()
                 .unwrap()
                 .map(|t| t.as_str().to_owned()),
-            Some("littleguy/tenants/{tenant}".to_owned())
+            Some("legacy/tenants/{tenant}".to_owned())
         );
         assert!(
             parse("slot", "replica_key = \"{base}/slots/{slot}\"")

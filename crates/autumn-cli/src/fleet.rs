@@ -150,7 +150,7 @@ mod imp {
     use autumn_web::config::{AutumnConfig, DatabaseFleetConfig};
     use autumn_web::db::fleet::{DatabaseFleet, FleetError, LocalRestore};
     use autumn_web::db::fleet_lake::{FleetLake, LakeSnapshot, LakeValue, SkipReason};
-    use autumn_web::db::fleet_replication::{FleetReplication, replica_root};
+    use autumn_web::db::fleet_replication::FleetReplication;
     use autumn_web::db::fleet_tombstones::FleetTombstones;
     use autumn_web::fleet_layout::{FleetDbKey, ReplicaKeyTemplate};
     use autumn_web::migrate::MigrationScope;
@@ -980,10 +980,7 @@ mod imp {
         let key = parse_key(&fleet, key)?;
         // The restore also drops the tombstone of a deleted database.
         let replication = replication_for(target, &loaded)?;
-        let prefix = replica_key(target)?.map_or_else(
-            || replica_root(&loaded.root(), &key),
-            |template| template.root(&loaded.root(), &key),
-        );
+        let prefix = replication.replica_root_of(&key);
         eprintln!(
             "  \u{2139} source: {}",
             loaded.destination().map_err(|e| e.to_string())?.describe()

@@ -4330,7 +4330,7 @@ impl AppBuilder {
         }
 
         if let Some(task_name) = one_off_task_name_from_env() {
-            self.run_one_off_task_mode(task_name).await;
+            Box::pin(self.run_one_off_task_mode(task_name)).await;
             return;
         }
 

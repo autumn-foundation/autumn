@@ -554,8 +554,8 @@ impl FleetLake {
         Ok(self.keyed_by(Some(template)))
     }
 
-    /// Set the template that [`FleetReplication`](super::fleet_replication::FleetReplication)
-    /// checked against the same base.
+    /// Set `template` with no check. The caller checked it against this
+    /// base.
     pub(crate) fn keyed_by(mut self, template: Option<ReplicaKeyTemplate>) -> Self {
         self.replica_key = template;
         self

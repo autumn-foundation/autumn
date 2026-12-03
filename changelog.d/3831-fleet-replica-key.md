@@ -8,8 +8,10 @@
   Every key of the database, the lake listing, purge and
   `autumn fleet restore` / `delete` / `lake` use the templated root.
   `FleetReplication::with_replica_key` and `FleetLake::with_replica_key`
-  set it in code. Boot refuses a template that breaks a rule, or two fleets
-  whose replica keys can meet.
+  set it in code, and `FleetReplication::replica_root_of` gives the root of
+  one database. Boot refuses a template that breaks a rule, or two fleets
+  whose replica keys can meet. Boot logs a warning for a template without
+  `{base}`.
 
 ### Breaking Changes
 

@@ -519,10 +519,10 @@ async fn invalid_names_and_slot_databases_are_skipped() {
 /// reads each member back from its key.
 #[tokio::test]
 async fn a_lake_finds_the_tenants_under_a_replica_key_template() {
-    let host = host_keyed(Duration::ZERO, Some("littleguy/tenants/{tenant}"));
+    let host = host_keyed(Duration::ZERO, Some("legacy/tenants/{tenant}"));
     three_tenants(&host).await;
     host.destination
-        .put("littleguy/tenants/Bad.Name/generations/x", b"x")
+        .put("legacy/tenants/Bad.Name/generations/x", b"x")
         .unwrap();
     host.destination
         .put(&format!("{BASE}/fleet/tenant/stale/generations/x"), b"x")

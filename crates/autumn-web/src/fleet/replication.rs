@@ -16,6 +16,10 @@ use crate::db::fleet_replication::{FLEET_REPLICATION_INDICATOR, FleetReplication
 use crate::fleet_layout::{FleetLayoutError, FleetName, ReplicaKeyTemplate};
 use crate::replication::{ReplicaDestination, ReplicationSettings};
 
+/// The boot warning for a replica key template with no base placeholder.
+pub const NO_BASE_WARNING: &str = "replica_key has no base placeholder: the replica keys \
+     do not change with the profile, so two profiles on one destination write the same keys";
+
 /// What [`install_replication`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -283,6 +287,16 @@ fn replica_keys(
         })
         .transpose()
         .map_err(InstallReplicationError::ReplicaKey)?;
+    if template
+        .as_ref()
+        .is_some_and(|template| !template.has_base())
+    {
+        tracing::warn!(
+            fleet = name,
+            replica_key = config.replica_key.as_deref(),
+            "{NO_BASE_WARNING}"
+        );
+    }
     let listing = crate::fleet_layout::replica_listing(base, template.as_ref());
     if let Some((other, claim)) = claimed
         .iter()

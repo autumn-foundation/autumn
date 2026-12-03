@@ -579,6 +579,22 @@ control database, under `<prefix>/<profile>/fleet/tenant/<id>` or
   restores a stale file (older than the replica) without `restore_missing`.
   See step 5 of [the failover procedure](#the-failover-procedure).
 
+**Replication is asynchronous.** A host acknowledges a write when the write
+is on its own volume. The next pass ships it to the replica. So a failover
+to another volume can lose an acknowledged write. See
+[What a failover costs](#what-a-failover-costs).
+
+**Processes can share a replicated fleet root.** Only one process replicates a
+database. It holds the lock file `<db>.replicator.lock`. The other processes
+open the database and retry the lock on each tick. When the owner exits or
+dies, the OS frees the lock and another process takes over with a new
+generation. Use a local file system: advisory locks are not reliable on network
+file systems.
+
+`/actuator/health` reports `replication:fleet` with the number of databases
+replicating, the number this process does not own (`unowned`), the worst lag
+and which database has it.
+
 ### Replica keys
 
 `replica_key` sets the replica key of each database. Use it to keep the key
@@ -610,32 +626,26 @@ Rules:
 - `{base}` can only be the first segment.
 - At least one literal segment comes before the key placeholder.
 - No segment is empty, `.` or `..`.
-- `{base}/generations`, `{base}/epochs`, `{base}/fleets` and
-  `{base}/fleet/{tenant}` are refused. These keys belong to the control
-  database, to named fleets and to the default layout.
+- `{base}/generations`, `{base}/epochs`, `{base}/fleets`,
+  `{base}/fleet/{tenant}` and `{base}/fleet/{slot}` are refused. These keys
+  belong to the control database, to named fleets and to the default layout.
+- A named fleet cannot put its keys under the keys of the control database.
 
-A template without `{base}`, for example `littleguy/tenants/{tenant}`, gives
-the same keys in each profile. Boot refuses it when its roots are at or above
-the replication root. Boot also refuses two fleets whose listing prefixes
-start with one another. Override it with
-`AUTUMN_DATABASE__FLEET__REPLICA_KEY`. In code, use
+Boot refuses a template whose roots are at or above the replication root.
+Boot also refuses two fleets whose listing prefixes start with one another.
+This check sees the fleets of one process only.
+
+A template without `{base}`, for example `legacy/tenants/{tenant}`, gives
+the same keys in each profile. Boot logs a warning for it. Two profiles that
+use one destination then write the same keys.
+
+A changed template does not move the replicas. The old keys stay in the
+destination, and the fleet no longer finds them. Copy them to the new keys
+before the change, or delete them after it.
+
+`AUTUMN_DATABASE__FLEET__REPLICA_KEY` overrides `replica_key`. In code, use
 `FleetReplication::with_replica_key` and `FleetLake::with_replica_key`.
-
-**Replication is asynchronous.** A host acknowledges a write when the write
-is on its own volume. The next pass ships it to the replica. So a failover
-to another volume can lose an acknowledged write. See
-[What a failover costs](#what-a-failover-costs).
-
-**Processes can share a replicated fleet root.** Only one process replicates a
-database. It holds the lock file `<db>.replicator.lock`. The other processes
-open the database and retry the lock on each tick. When the owner exits or
-dies, the OS frees the lock and another process takes over with a new
-generation. Use a local file system: advisory locks are not reliable on network
-file systems.
-
-`/actuator/health` reports `replication:fleet` with the number of databases
-replicating, the number this process does not own (`unowned`), the worst lag
-and which database has it.
+`FleetReplication::replica_root_of` gives the root of one database.
 
 ### Replication lag
 
