@@ -37,6 +37,7 @@ fn config(root: &Path, retention: Duration) -> DatabaseFleetConfig {
         replica_retention_after_delete: retention,
         restore_check_sample: 0,
         replication_workers: 4,
+        replica_key: None,
         min_residency: Duration::ZERO,
         max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
         mmap_size: 0,

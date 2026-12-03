@@ -82,6 +82,43 @@ Repeat the block below for each breaking change. Keep changes grouped by
 area (routing / config / database / …) so readers can skip to what they
 care about.
 
+### Fleet: `DatabaseFleetConfig` has `replica_key`
+
+**Why:** an app can set the replica key of each fleet database, to keep the
+key of a replica it shipped before it moved to the fleet. See
+[Replica keys](../guide/sqlite-fleet.md#replica-keys). The default `None`
+keeps the default layout.
+
+**You are affected only if your code builds a `DatabaseFleetConfig` with a
+struct literal and no `..` spread.** TOML and `AUTUMN_*` config need no
+change.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+DatabaseFleetConfig {
+    mode: FleetMode::Tenant,
+    root: "/var/lib/app/fleet".to_owned(),
+    // ...every other field...
+    replication_workers: 4,
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+DatabaseFleetConfig {
+    mode: FleetMode::Tenant,
+    root: "/var/lib/app/fleet".to_owned(),
+    // ...every other field...
+    replication_workers: 4,
+    replica_key: None,
+}
+```
+
+**Automation:** `manual` — `None` keeps the old keys, but a codemod cannot
+know if the app wants a template.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.
@@ -108,6 +145,37 @@ human) instead, and name the shipped codemod id from
 Every breaking change carries this label — `scripts/check-migration-guides.sh`
 fails without it, and fails an `auto`/`review` label that names no shipped
 codemod, or a rename-level change left `manual` with no reason (issue #1629).
+
+### Widgets: `from_thread` and `from_spec` are trait methods
+
+**Why:** the social widgets moved to autumn-ui, which has no autumn-web
+dependency. `CommentView::from_thread` and `CommentThread::from_spec` read
+autumn-web's `#[commentable]` types, so autumn-web now gives them as the
+methods of two traits.
+
+**Before (`{X.Y}`):**
+
+```rust
+use autumn_web::widgets::{CommentThread, CommentView};
+
+let cfg = CommentThread::from_spec("comments", "/comments/Post/1", &spec);
+let views = CommentView::from_thread(&page.nodes);
+```
+
+**After (`{(X+1).0}`):**
+
+```rust
+use autumn_web::widgets::{CommentThread, CommentThreadFromSpec, CommentView, CommentViewFromThread};
+
+let cfg = CommentThread::from_spec("comments", "/comments/Post/1", &spec);
+let views = CommentView::from_thread(&page.nodes);
+```
+
+**Automation:** `manual` — the call sites stay the same; only the trait
+must be in scope. Code that imports `autumn_web::prelude::*` already has
+both traits and needs no change. Without the prelude the compiler names
+the missing trait (`error[E0599]: no function or associated item named
+\`from_thread\``) and suggests the `use` line.
 
 ---
 
@@ -153,6 +221,11 @@ Everything here is addressed to someone maintaining an `autumn-plugin-*` /
   `docs/guide/sqlite-fleet.md`. A lake sink for such an engine replays
   `LakeMember::log` on the restored base before it reads it. The
   conformance kit adds `fleet-log-replay`, which skips outside `Log` mode.
+- **Experimental surface changed:** `install_replication` reads
+  `replica_key` from the section. `InstallReplicationError` adds
+  `ReplicaKey` (a template that breaks a rule) and `ReplicaKeyInUse` (two
+  fleets whose replica keys can meet). `FleetReplication::with_replica_key`
+  and `FleetLake::with_replica_key` set a template in code.
 - **New stable surface:** {additive APIs plugin authors can now rely on — or
   "none". These are not breaking; they are why a plugin author reads this
   section for the good news too.}
@@ -176,6 +249,9 @@ single most valuable section of the guide — keep it factual and short.
 
 ## Configuration changes
 
+- New key `[database.fleet] replica_key`, and its override
+  `AUTUMN_DATABASE__FLEET__REPLICA_KEY`. Not set, the replica keys do not
+  change.
 - `autumn.toml` keys that were renamed, removed, or have new defaults.
 - New `AUTUMN_*` environment variables.
 - Default profile changes.

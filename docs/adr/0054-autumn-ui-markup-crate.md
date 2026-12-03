@@ -156,3 +156,30 @@ lives in autumn-web.
   calls it.
 - The form helpers that write escaped attributes are shared: autumn-web's
   form builder uses them from `autumn_ui::widgets::support`.
+
+## Amendment 7: navigation, search, workflow and the CSRF values
+
+- `CsrfToken` and `CsrfFormField` are in `autumn_ui::csrf`, with their
+  request extractors behind the `axum` feature (as `Theme` is).
+  `autumn_web::security` re-exports them, and `CsrfLayer` still sets them.
+  So a widget that takes them keeps its signature.
+- The navigation, search and workflow widgets are in autumn-ui.
+  `MenuEntry::action` takes the method as `impl AsRef<str>`.
+- `autumn_ui::widgets::autocomplete_input_with_values` takes the submitted
+  values and the field errors. `autumn_web::widgets::autocomplete_input_for`
+  keeps its `&Changeset` signature and calls it.
+- The social widgets stay in autumn-web for now: `CommentView::from_thread`
+  and `CommentThread::from_spec` read autumn-web's comment models.
+
+## Amendment 8: the social widgets
+
+- The social widgets (`reaction_controls`, `comment_thread`, `feed_page`,
+  `infinite_feed`) are in autumn-ui, behind its `widgets-social` feature.
+  The amendment 7 note that they stay in autumn-web no longer applies.
+- `CommentView::from_thread` and `CommentThread::from_spec` read
+  autumn-web's `#[commentable]` types, so they cannot be inherent methods
+  of an autumn-ui type. autumn-web declares them as the methods of two
+  traits, `CommentViewFromThread` and `CommentThreadFromSpec`. The prelude
+  exports both, so a call site that uses the prelude does not change.
+- The widgets percent-encode a cursor and `return_to` by hand. autumn-ui
+  adds no dependency for it.

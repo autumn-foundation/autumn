@@ -98,13 +98,11 @@ enum CsrfVerdict {
     Missing,
 }
 
-/// The configured CSRF form field name, placed in request extensions by [`CsrfLayer`].
-///
-/// [`ChangesetForm`](crate::form::ChangesetForm) reads this so `form_tag` emits the
-/// hidden input under the correct field name even when `security.csrf.form_field` has
-/// been customised from its default `"_csrf"`.
-#[derive(Clone, Debug)]
-pub struct CsrfFormField(pub String);
+/// The configured CSRF form field name and the request's CSRF token. The
+/// [`CsrfLayer`] puts both in the request extensions, and each one is a
+/// request extractor. They are in autumn-ui, so a UI crate's widgets take
+/// them too.
+pub use autumn_ui::csrf::{CsrfFormField, CsrfToken};
 
 /// The configured CSRF token header name, placed in request extensions by [`CsrfLayer`].
 ///
@@ -123,123 +121,6 @@ pub struct CsrfTokenHeader(pub String);
 /// not apply to it. Crate-private, so only Autumn's own layers set it.
 #[derive(Debug, Clone, Copy)]
 pub struct CsrfNotApplicable;
-
-/// A CSRF token extracted from the request.
-///
-/// Use this as a handler parameter to access the CSRF token for embedding
-/// in HTML forms. The token is generated per-request and stored in
-/// request extensions by the [`CsrfLayer`].
-///
-/// With CSRF off (`security.csrf.enabled = false`, the dev default), the
-/// token is empty and nothing checks it, so one handler works in every
-/// profile. To know whether CSRF is on, take `Option<CsrfToken>`: it is
-/// `None` with CSRF off.
-///
-/// ## Examples
-///
-/// ```rust,ignore
-/// use autumn_web::prelude::*;
-/// use autumn_web::security::CsrfToken;
-///
-/// #[get("/edit")]
-/// async fn edit_form(csrf: CsrfToken) -> Markup {
-///     html! {
-///         form method="POST" {
-///             input type="hidden" name="_csrf" value=(csrf.token());
-///             // ...
-///         }
-///     }
-/// }
-/// ```
-#[derive(Clone, Debug)]
-pub struct CsrfToken(String);
-
-impl CsrfToken {
-    /// Returns the CSRF token value for embedding in forms or headers.
-    #[must_use]
-    pub fn token(&self) -> &str {
-        &self.0
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn new(token: String) -> Self {
-        Self(token)
-    }
-}
-
-impl std::fmt::Display for CsrfToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<S> FromRequestParts<S> for CsrfToken
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    /// The token from [`CsrfLayer`]. With CSRF off (no layer), an empty
-    /// token: nothing checks it.
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        Ok(parts
-            .extensions
-            .get::<Self>()
-            .cloned()
-            .unwrap_or_else(|| Self(String::new())))
-    }
-}
-
-impl<S> OptionalFromRequestParts<S> for CsrfToken
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(parts.extensions.get::<Self>().cloned())
-    }
-}
-
-impl<S> FromRequestParts<S> for CsrfFormField
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    /// The configured field name. With CSRF off (no layer), the default
-    /// `_csrf`: nothing checks it.
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        Ok(parts
-            .extensions
-            .get::<Self>()
-            .cloned()
-            .unwrap_or_else(|| Self(super::config::default_csrf_field())))
-    }
-}
-
-impl<S> OptionalFromRequestParts<S> for CsrfFormField
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(parts.extensions.get::<Self>().cloned())
-    }
-}
 
 impl<S> FromRequestParts<S> for CsrfTokenHeader
 where
@@ -638,7 +519,7 @@ where
             |token| (token, None),
         );
 
-        req.extensions_mut().insert(CsrfToken(token));
+        req.extensions_mut().insert(CsrfToken::new(token));
         req.extensions_mut()
             .insert(CsrfFormField(self.settings.form_field.clone()));
         req.extensions_mut().insert(CsrfTokenHeader(

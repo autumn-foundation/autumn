@@ -24,6 +24,7 @@ pub mod a11y;
 pub mod assets;
 #[cfg(feature = "maud")]
 pub mod check;
+pub mod csrf;
 #[cfg(feature = "maud")]
 pub mod document;
 #[cfg(feature = "maud")]

@@ -33,7 +33,8 @@ const FAMILY_MODULES: &[&str] = &["search", "social", "workflow", "charts"];
 
 /// The directories that hold widget modules, from the autumn-web root. The
 /// widgets are moving to autumn-ui, so the gate reads both.
-const WIDGET_DIRS: &[&str] = &["src/widgets", "../autumn-ui/src/widgets"];
+// autumn-ui first: an autumn-web module of the same name is only an adapter.
+const WIDGET_DIRS: &[&str] = &["../autumn-ui/src/widgets", "src/widgets"];
 
 /// Every `.rs` file in each of [`WIDGET_DIRS`], relative to the crate root.
 fn widget_module_files() -> Vec<String> {

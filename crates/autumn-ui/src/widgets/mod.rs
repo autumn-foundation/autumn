@@ -15,6 +15,9 @@
 //!
 //! | Feature | Widgets |
 //! |---------|---------|
+//! | `widgets-search` | `active_search`, `autocomplete_input` (single or tags mode) |
+//! | `widgets-social` | `reaction_controls`, `comment_thread`, `infinite_feed` |
+//! | `widgets-workflow` | `transition_controls`, `bulk_actions_form` |
 //! | `widgets-charts` | `sparkline`, `bar_chart`, `line_chart` |
 
 #[cfg(feature = "widgets-charts")]
@@ -25,6 +28,14 @@ mod data;
 mod feedback;
 #[cfg(feature = "maud")]
 mod layout;
+// `nav` also holds `localized_path`, which needs no `maud`.
+mod nav;
+#[cfg(feature = "widgets-search")]
+mod search;
+#[cfg(feature = "widgets-social")]
+mod social;
+#[cfg(feature = "widgets-workflow")]
+mod workflow;
 
 #[cfg(feature = "widgets-charts")]
 pub use charts::*;
@@ -34,8 +45,15 @@ pub use data::*;
 pub use feedback::*;
 #[cfg(feature = "maud")]
 pub use layout::*;
+pub use nav::*;
+#[cfg(feature = "widgets-search")]
+pub use search::*;
+#[cfg(feature = "widgets-social")]
+pub use social::*;
 #[cfg(feature = "maud")]
 use support::{assert_named, merge_class, selector_to_id};
+#[cfg(feature = "widgets-workflow")]
+pub use workflow::*;
 
 // The toast constants need no `maud`: an app without `maud` can still target the
 // region in an OOB swap or an `HX-Trigger`.
@@ -139,6 +157,37 @@ impl SortDir {
 /// Helpers that autumn-web's widgets share with these. Not a stable API.
 #[doc(hidden)]
 pub mod support {
+    /// `url` with its comment-page cursor set to `after`.
+    ///
+    /// The function removes each `after` pair that `url` has, then adds
+    /// `after={after}` when `after` is `Some`. A `#fragment` stays at the end.
+    /// Thus a host page can pass its current address as `return_to`.
+    #[cfg(feature = "widgets-social")]
+    #[must_use]
+    pub fn with_page_cursor(url: &str, after: Option<i64>) -> String {
+        let (address, fragment) = match url.split_once('#') {
+            Some((address, fragment)) => (address, Some(fragment)),
+            None => (url, None),
+        };
+        let (path, query) = address.split_once('?').unwrap_or((address, ""));
+        let cursor = after.map(|after| format!("after={after}"));
+        let pairs: Vec<&str> = query
+            .split('&')
+            .filter(|pair| !pair.is_empty() && *pair != "after" && !pair.starts_with("after="))
+            .chain(cursor.as_deref())
+            .collect();
+        let mut out = path.to_owned();
+        if !pairs.is_empty() {
+            out.push('?');
+            out.push_str(&pairs.join("&"));
+        }
+        if let Some(fragment) = fragment {
+            out.push('#');
+            out.push_str(fragment);
+        }
+        out
+    }
+
     /// Strip a leading `#` from a CSS ID selector to get a bare element ID.
     ///
     /// `aria-controls` takes an ID (no `#`), while `hx-target` takes a CSS

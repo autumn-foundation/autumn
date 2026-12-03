@@ -3582,6 +3582,7 @@ fn render(
     // The rejected body and the reply target it came from, for a 422 re-render.
     draft: Option<(Option<i64>, String)>,
 ) -> maud::Markup {
+    use crate::widgets::{CommentThreadFromSpec as _, CommentViewFromThread as _};
     let mut widget = crate::widgets::CommentThread::from_spec(
         thread_dom_id(commentable_type, parent_id),
         thread_action(config, commentable_type, parent_id),
@@ -3638,7 +3639,7 @@ fn redirect_location(return_to: &str, after: Option<i64>, element: Option<String
 ///
 /// **A host page that embeds a thread itself must use this same id**, or the
 /// first htmx swap replaces its region with one carrying a different id and
-/// every later swap misses. [`crate::widgets::CommentThread::from_spec`] and
+/// every later swap misses. [`CommentThread::from_spec`](crate::widgets::CommentThreadFromSpec::from_spec) and
 /// this function together are what keep the two renders identical.
 #[cfg(all(feature = "db", feature = "widgets-social"))]
 #[must_use]

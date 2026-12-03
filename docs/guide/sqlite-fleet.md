@@ -43,6 +43,7 @@ idle_close_secs = 300           # close a database idle this long
 # replica_retention_after_delete = "0s"  # see "Deleting a database's replica"
 # restore_check_sample = 1      # see "Restore check"
 # replication_workers = 4       # see "Replication lag"
+# replica_key = "{base}/fleet/tenant/{tenant}"  # see "Replica keys"
 # mmap_size = 0                 # bytes; see "Memory-mapped reads"
 # cache_size_kib = 0            # KiB; 0 = SQLite default
 
@@ -593,6 +594,58 @@ file systems.
 `/actuator/health` reports `replication:fleet` with the number of databases
 replicating, the number this process does not own (`unowned`), the worst lag
 and which database has it.
+
+### Replica keys
+
+`replica_key` sets the replica key of each database. Use it to keep the key
+of a replica that the app shipped before it moved to the fleet. Then a new
+volume can restore the old replica.
+
+```toml
+[database.fleet]
+mode = "tenant"
+root = "/var/lib/app/fleet"
+replica_key = "{base}/tenants/{tenant}"
+```
+
+| Placeholder | Value |
+| --- | --- |
+| `{base}` | The replication root of the fleet: `<prefix>/<profile>`, or `<prefix>/<profile>/fleets/<name>` for a named fleet |
+| `{tenant}` | The tenant id. Use it with `mode = "tenant"` |
+| `{slot}` | The slot, as five digits. Use it with `mode = "slot"` |
+
+The default is `{base}/fleet/tenant/{tenant}` (`{base}/fleet/slot/{slot}`
+for slots). Every key of a database is under its root: generations, epochs,
+the tombstone marker and sidecar scopes. Purge, restore, the restore check,
+`autumn fleet restore`, `autumn fleet delete` and `autumn fleet lake` all
+use the same root.
+
+Rules:
+
+- The key placeholder fills one full segment, one time.
+- `{base}` can only be the first segment.
+- At least one literal segment comes before the key placeholder.
+- No segment is empty, `.` or `..`, and no segment has `\` or `:`.
+- `{base}/generations`, `{base}/epochs`, `{base}/fleets`,
+  `{base}/fleet/{tenant}` and `{base}/fleet/{slot}` are refused. These keys
+  belong to the control database, to named fleets and to the default layout.
+- A named fleet cannot put its keys under the keys of the control database.
+
+Boot refuses a template whose roots are at or above the replication root.
+Boot also refuses two fleets whose listing prefixes start with one another.
+This check sees the fleets of one process only.
+
+A template without `{base}`, for example `legacy/tenants/{tenant}`, gives
+the same keys in each profile. Boot logs a warning for it. Two profiles that
+use one destination then write the same keys.
+
+A changed template does not move the replicas. The old keys stay in the
+destination, and the fleet no longer finds them. Copy them to the new keys
+before the change, or delete them after it.
+
+`AUTUMN_DATABASE__FLEET__REPLICA_KEY` overrides `replica_key`. In code, use
+`FleetReplication::with_replica_key` and `FleetLake::with_replica_key`.
+`FleetReplication::replica_root_of` gives the root of one database.
 
 ### Replication lag
 
@@ -1265,7 +1318,7 @@ clone it. The name keeps the fleets apart where they share a store:
 
 | Where | Default fleet | Fleet `duckdb` |
 | --- | --- | --- |
-| Replica keys | `<root>/fleet/tenant/<id>` | `<root>/fleets/duckdb/fleet/tenant/<id>` |
+| Replica keys (default) | `<root>/fleet/tenant/<id>` | `<root>/fleets/duckdb/fleet/tenant/<id>` |
 | Tombstones on the control database | `tenant:<id>` | `duckdb/tenant:<id>`, `fleet = 'duckdb'` |
 | Health | `replication:fleet` | `replication:fleet:duckdb` |
 
@@ -1345,7 +1398,8 @@ state.insert_extension(fleet);
 It is the same code core uses for the `SQLite` fleet of `[database.fleet]`:
 
 - It reads `restore_missing`, `replica_retention_after_delete`,
-  `restore_check_sample` and `replication_workers` from the section.
+  `restore_check_sample`, `replication_workers` and `replica_key` from the
+  section.
 - It keeps the tombstones on the control database.
 - It registers the `replication:fleet` health indicator
   (`replication:fleet:<name>` for a named fleet) and starts the loop.
