@@ -19,7 +19,7 @@ pass() { # table count-sql batch-sql
   local table=$1 count=$2 batch=$3
   sleep 1 # earlier sessions' table counters flush before the snapshot
   # Each pass starts after a checkpoint, so the full-page images in its WAL do not
-  # depend on where the last checkpoint fell. Set max_wal_size high enough that no
+  # depend on the time of the last checkpoint. Set max_wal_size high enough that no
   # checkpoint runs during a pass.
   psql -q -X -c "CHECKPOINT" >/dev/null
   psql -q -X -c "SELECT pg_stat_statements_reset()" >/dev/null

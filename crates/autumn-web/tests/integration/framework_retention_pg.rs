@@ -1146,12 +1146,13 @@ async fn a_completed_sweep_reports_truncated_false_and_audits_it() {
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_row_rewritten_while_its_batch_waits_is_reported_and_swept_next_pass() {
     // A batch finds its rows by tuple address. A concurrent UPDATE gives a row a new address.
-    // The batch can skip that row, but the pass must then report `truncated`, and the next
-    // pass must delete it. Postgres 13 and later skip the row: a TID scan re-checks the address.
+    // The batch can skip that row. The pass must then report `truncated`. The next pass must
+    // delete it. Postgres 16 skips the row. Postgres 11 deletes it. Both outcomes are correct.
     let (pool, _url, _container) = start_pg_from(Postgres::default().with_tag("16-alpine")).await;
     insert_job(&pool, "scrubbed", "completed", 90).await;
 
-    // A scrub rewrites the stale row and keeps it stale. It holds the row lock until COMMIT.
+    // A scrub rewrites the stale row and keeps it stale. The scrub transaction holds the row
+    // lock until COMMIT.
     let mut scrub = pool.get().await.expect("conn");
     diesel_async::SimpleAsyncConnection::batch_execute(
         &mut *scrub,
@@ -1166,7 +1167,7 @@ async fn a_row_rewritten_while_its_batch_waits_is_reported_and_swept_next_pass()
         dataset: Some("job_history"),
     };
     let (first, ()) = tokio::join!(run_retention(&state, &options), async {
-        // Commit the scrub only when the batch DELETE waits on its row lock.
+        // Commit the scrub only when the batch DELETE waits on the scrubbed row's lock.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while count(
             &pool,

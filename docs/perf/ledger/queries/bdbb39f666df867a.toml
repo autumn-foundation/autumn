@@ -11,7 +11,7 @@ indexes = [
   "idx_autumn_commit_hooks_finished",
 ]
 findings = []
-notes = "Rendered by ledger_catalog.py from a capture record that docs/perf/retention-sweep/catalog_record.py writes: the normalized text (its fingerprint matches ledger_capture::normalize) and EXPLAIN (GENERIC_PLAN, COSTS OFF) with and without enable_seqscan on an empty Postgres 16 schema of the framework migrations. The sub-select returns the tuple address of each row, and the DELETE reads those rows by address. The plan above has no statistics. With statistics, each batch is a custom plan, and the DELETE side is a Tid Scan of the batch's rows (docs/perf/retention-sweep/explain-ctid-after-1000000.txt). This replaces the join back on the primary key, which read 3 to 4 index pages per row. Workload numbers: docs/perf/retention-sweep."
+notes = "Rendered by ledger_catalog.py from a capture record that docs/perf/retention-sweep/catalog_record.py writes: the normalized text (its fingerprint matches ledger_capture::normalize) and EXPLAIN (GENERIC_PLAN, COSTS OFF) with and without enable_seqscan on an empty Postgres 16 schema of the framework migrations. The sub-select returns the tuple address of each row, and the DELETE reads those rows by address. The generic plan in this profile has no statistics. With statistics, each batch is a custom plan, and the DELETE side is a Tid Scan of the batch's rows (docs/perf/retention-sweep/explain-ctid-after-1000000.txt). The statement replaces the join back on the primary key, which read 3 to 4 index pages per row. Workload numbers: docs/perf/retention-sweep."
 
 [[site]]
 file = "crates/autumn-web/src/data_retention.rs"

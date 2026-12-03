@@ -226,7 +226,7 @@ Artifacts: `ctid-before-<rows>.txt` and `ctid-after-<rows>.txt` (`run.sh`),
 
 Reproduce as above, with `max_wal_size` high enough that no checkpoint runs
 during a pass (40 GB here). `run.sh` runs `CHECKPOINT` before each pass, so
-the WAL of a pass does not depend on where the last checkpoint fell.
+the WAL of a pass does not depend on the time of the last checkpoint.
 
 ## Mechanism
 
@@ -286,10 +286,12 @@ The statement count is the same.
 | 1,000,000 | `autumn_repository_commit_hooks` | 2,927,345 | 1,546,982 | -47.2% | 3,281.8 | 1,734.3 | 38,034,574 | 38,034,574 |
 | 1,000,000 | `autumn_experiment_assignments` | 3,856,904 | 2,665,016 | -30.9% | 5,009.0 | 3,461.1 | 23,410,031 | 23,410,258 |
 
-Each batch reads about 1,500 to 2,000 fewer buffers: the primary-key probes.
-On `autumn_jobs` the share is smaller at 1M, because the sub-select still
-re-reads the `ttl` unique jobs (see above). The WAL of a pass is the same
-within a few hundred bytes.
+Each batch reads about 1,500 to 2,050 fewer buffers: the primary-key probes.
+One exception is `autumn_experiment_assignments` at 100k rows (477 fewer). At
+that size the old plan did not probe the primary key. On `autumn_jobs` the
+drop is smaller at 1M rows. The sub-select still re-reads the `ttl` unique
+jobs ("Measurement", first section). The WAL of a pass is the same within a
+few hundred bytes.
 
 Index scans per pass at 1M rows (`pg_stat_user_tables.idx_scan`):
 
@@ -312,14 +314,14 @@ edge cases above. The two revisions leave identical tables.
 A `ctid` is valid only in the statement that read it. The snapshot keeps the
 tuple from being vacuumed, so the address cannot point at a new row.
 
-Concurrency, one difference. A concurrent `UPDATE` that commits while a batch
-waits on the row lock gives the row a new `ctid`:
+Concurrency has one difference. A concurrent `UPDATE` that commits while a
+batch waits on the row lock gives the row a new `ctid`:
 
 * A row that no longer qualifies (a job replayed to `enqueued`) survives,
   as before: the outer predicate re-checks it.
-* A row that still qualifies (a scrubbed `last_error`) was deleted by
-  `id IN`. On Postgres 13 and later, the `ctid` form skips it: the TID scan
-  re-checks the address. Postgres 11 deletes it.
+* A row that still qualifies (a scrubbed `last_error`): the `id IN` form
+  deleted it. The `ctid` form skips it on the Postgres 13, 14 and 16 images
+  tested here. Postgres 11 deletes it. Both outcomes are correct.
 
 The skipped row stays stale, so a later batch deletes it. If the skipped row
 was the only row of the last batch, the batch deletes 0 rows and the pass
@@ -341,5 +343,5 @@ The four batch statements have new fingerprints. Their profiles
 `catalog_record.py` and `scripts/perf/ledger_catalog.py update`. The Rust
 `ledger_capture::normalize` gives the same fingerprints. The profiles of the
 four replaced statements are removed. A generic plan has no statistics, so
-it shows a bitmap scan on the outer side. With statistics, each batch is a
-custom plan with a Tid Scan.
+its outer side is an index scan or a bitmap heap scan, not a Tid Scan. With
+statistics, each batch is a custom plan with a Tid Scan.

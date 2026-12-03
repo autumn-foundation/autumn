@@ -991,14 +991,14 @@ fn sweep_order_clause(dataset: RetentionDataset) -> String {
 /// One batch `DELETE` of the Postgres sweep of `dataset`, or `None` where the
 /// dataset has no sweep predicate. `$1` is the cutoff and `$2` the batch size.
 ///
-/// The sub-select returns the tuple address (`ctid`) of each row, and the
-/// outer `DELETE` reads those rows with a TID scan. A join back on the primary
-/// key reads 3 to 4 index pages per row; a TID scan reads one heap page.
+/// The sub-select returns the tuple address (`ctid`) of each row. The outer
+/// `DELETE` reads those rows with a TID scan. A join back on the primary key
+/// reads 3 to 4 index pages per row. A TID scan reads one heap page.
 ///
-/// A `ctid` is valid only in the statement that read it: the snapshot keeps
-/// the tuple from being vacuumed. A concurrent `UPDATE` gives the row a new
-/// `ctid`, so the batch can skip that row. A later batch deletes it. If the
-/// pass ends first, the recount reports it `truncated`.
+/// A `ctid` is valid only in the statement that read it. The statement's
+/// snapshot stops VACUUM from removing the tuple. A concurrent `UPDATE` gives
+/// the row a new `ctid`, so the batch can skip that row. A later batch deletes
+/// it. If the pass ends first, the recount marks the pass `truncated`.
 #[cfg(any(test, all(feature = "db", not(feature = "sqlite"))))]
 fn sweep_batch_sql(dataset: RetentionDataset) -> Option<String> {
     let (table, predicate) = stale_row_predicate(dataset)?;
@@ -1167,7 +1167,7 @@ async fn sweep_postgres(
             })?;
         removed = removed.saturating_add(u64::try_from(affected).unwrap_or(u64::MAX));
         // Stop on a batch that deleted nothing, not a short one: rows that stopped qualifying
-        // after the sub-select make a batch short while stale rows remain.
+        // or got a new `ctid` after the sub-select make a batch short while stale rows remain.
         if affected == 0 {
             break;
         }
