@@ -2244,6 +2244,10 @@ In-process HTTPS termination on the same host:port (off by default).
   that reads the process default, call
   `autumn_web::tls_provider::install_process_default()`. The build needs a C
   compiler for `aws-lc-sys`. See ADR 0056.
+- `key_exchange` (default `"hybrid"`): `"post_quantum_only"` makes the HTTPS
+  and HTTP/3 listeners refuse a client with no ML-KEM group (CNSA 2.0).
+  `AUTUMN_SERVER__TLS__KEY_EXCHANGE`. `TlsConfig` gained the field, so a
+  struct literal needs `key_exchange: KeyExchange::Hybrid` or `..`.
 
 ### `[server.http3]` (feature `http3`)
 

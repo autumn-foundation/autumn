@@ -37,6 +37,27 @@ pub static KX_GROUPS: &[&dyn SupportedKxGroup] = &[
     kx_group::SECP384R1,
 ];
 
+/// The post-quantum groups of [`KX_GROUPS`], with no classical fallback.
+pub static POST_QUANTUM_KX_GROUPS: &[&dyn SupportedKxGroup] = &[
+    kx_group::X25519MLKEM768,
+    kx_group::MLKEM1024,
+    kx_group::SECP256R1MLKEM768,
+];
+
+static POST_QUANTUM_ONLY: LazyLock<Arc<CryptoProvider>> = LazyLock::new(|| {
+    Arc::new(CryptoProvider {
+        kx_groups: POST_QUANTUM_KX_GROUPS.to_vec(),
+        ..rustls::crypto::aws_lc_rs::default_provider()
+    })
+});
+
+/// [`provider`] with [`POST_QUANTUM_KX_GROUPS`] only. A peer that offers no
+/// ML-KEM group cannot complete a handshake. For NSA CNSA 2.0 deployments.
+#[must_use]
+pub fn post_quantum_only() -> Arc<CryptoProvider> {
+    Arc::clone(&POST_QUANTUM_ONLY)
+}
+
 static PROVIDER: LazyLock<Arc<CryptoProvider>> = LazyLock::new(|| {
     Arc::new(CryptoProvider {
         kx_groups: KX_GROUPS.to_vec(),
@@ -262,6 +283,27 @@ mod tests {
             let installed = CryptoProvider::get_default().expect("installed");
             assert_eq!(group_names(installed), vec![NamedGroup::X25519]);
         }
+    }
+
+    #[test]
+    fn post_quantum_only_refuses_a_classical_client() {
+        let result = negotiated_group(classical_only(), post_quantum_only());
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn post_quantum_only_accepts_hybrid_and_cnsa_clients() {
+        let hybrid = negotiated_group(provider(), post_quantum_only()).expect("handshake");
+        assert_eq!(hybrid, NamedGroup::X25519MLKEM768);
+        let cnsa = negotiated_group(ml_kem_1024_only(), post_quantum_only()).expect("handshake");
+        assert_eq!(cnsa, NamedGroup::MLKEM1024);
+    }
+
+    #[test]
+    fn post_quantum_only_has_no_classical_group() {
+        let names = group_names(&post_quantum_only());
+        assert!(names.iter().all(|name| is_post_quantum(*name)), "{names:?}");
+        assert_eq!(names[..], group_names(&provider())[..names.len()]);
     }
 
     #[test]

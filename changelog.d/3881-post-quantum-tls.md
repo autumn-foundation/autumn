@@ -14,3 +14,16 @@
 - **build:** the framework TLS stack now builds on `aws-lc-rs`, not `ring`.
   The build needs a C compiler on the host. See the `aws-lc-rs` platform
   requirements for cross-compiled targets.
+
+### Added
+
+- **tls:** `[server.tls] key_exchange = "post_quantum_only"`
+  (`AUTUMN_SERVER__TLS__KEY_EXCHANGE`) makes the HTTPS and HTTP/3 listeners
+  refuse a client with no ML-KEM group, for NSA CNSA 2.0 deployments. The
+  default, `"hybrid"`, keeps the classical fallback.
+
+### Breaking Changes
+
+- **Breaking:** `TlsConfig` has a new `key_exchange` field. A struct literal
+  without `..` needs `key_exchange: KeyExchange::Hybrid`
+  ([migration guide](docs/migrations/next.md#tls-tlsconfig-has-key_exchange)).

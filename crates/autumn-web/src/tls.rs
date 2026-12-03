@@ -325,6 +325,15 @@ pub fn crypto_provider() -> Arc<CryptoProvider> {
     crate::tls_provider::provider()
 }
 
+/// The crypto provider for a listener with `key_exchange` (#3881).
+#[must_use]
+pub fn crypto_provider_for(key_exchange: crate::config::KeyExchange) -> Arc<CryptoProvider> {
+    match key_exchange {
+        crate::config::KeyExchange::PostQuantumOnly => crate::tls_provider::post_quantum_only(),
+        _ => crypto_provider(),
+    }
+}
+
 /// Read and PEM-decode the certificate chain at `cert_path`.
 fn read_cert_chain(cert_path: &Path) -> Result<Vec<CertificateDer<'static>>, TlsError> {
     let pem = std::fs::read(cert_path).map_err(|source| TlsError::ReadCert {
@@ -649,7 +658,7 @@ pub fn build_quic_server_config(
 /// listeners cannot serve different certificates.
 #[derive(Clone, Debug)]
 pub struct ServerTlsParts {
-    /// The crypto provider (`ring`).
+    /// The crypto provider: post-quantum key exchange first (`tls_provider`).
     pub provider: Arc<CryptoProvider>,
     /// The certificate resolver. Renewals store into it.
     pub resolver: Arc<dyn ResolvesServerCert>,

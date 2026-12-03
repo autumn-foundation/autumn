@@ -69,6 +69,9 @@ Option 2.
   dependency builds from the stock `aws-lc-rs` provider also sends
   `X25519MLKEM768` first.
 - A test scans `autumn-web/src` and fails on a `ring` provider.
+- `[server.tls] key_exchange = "post_quantum_only"` is the explicit opt-in to
+  refuse classical clients on the listeners. The default stays `"hybrid"`, so
+  no app loses a client it serves today.
 
 ## Consequences
 

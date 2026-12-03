@@ -59,6 +59,7 @@ cert_path = "/etc/letsencrypt/live/app.example.com/fullchain.pem"
 key_path = "/etc/letsencrypt/live/app.example.com/privkey.pem"
 # reload_interval_secs = 60      # certs hot-reload by polling file mtimes (default)
 # handshake_timeout_secs = 10    # TLS handshake timeout (default)
+# key_exchange = "hybrid"        # or "post_quantum_only" (see below)
 ```
 
 The `[features]` block above only *defines* the forwarding feature — because
@@ -122,6 +123,20 @@ that both support a post-quantum one.
 The provider is `aws-lc-rs`, because `ring` has no ML-KEM. `aws-lc-rs` builds
 C code: the build needs a C compiler, as it does for `cc`-based crates. See
 [ADR 0056](../adr/0056-post-quantum-tls.md).
+
+A deployment that must meet NSA CNSA 2.0 can refuse every client that has no
+post-quantum group:
+
+```toml
+[server.tls]
+key_exchange = "post_quantum_only"   # AUTUMN_SERVER__TLS__KEY_EXCHANGE
+```
+
+The HTTPS and HTTP/3 listeners then accept only `X25519MLKEM768`, `MLKEM1024`
+and `SECP256R1MLKEM768`. A client without one of them fails the handshake.
+Current browsers and curl pass; older clients and some load-balancer health
+checks do not. The outbound clients keep the classical fallback, because the
+servers they call (Postgres, Redis, SMTP) set what they support.
 
 To check a deployed site, run
 `openssl s_client -groups X25519MLKEM768 -connect host:443` with OpenSSL 3.5
