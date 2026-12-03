@@ -14,6 +14,10 @@
 - **build:** the framework TLS stack now builds on `aws-lc-rs`, not `ring`.
   The build needs a C compiler on the host. See the `aws-lc-rs` platform
   requirements for cross-compiled targets.
+- **iroh:** the endpoint now asks every new client to prove its address (a
+  QUIC retry) before the handshake, not only under load. A new connection
+  takes one more round trip. A client that asks for a protocol the node does
+  not serve now gets the error at once, not after its idle timeout.
 
 ### Added
 

@@ -555,11 +555,13 @@ impl IrohNode {
                 () = shutdown.cancelled() => return,
             };
             let Some(incoming) = incoming else { return };
-            // Under load, ask the client to prove its address first. A spoofed
-            // source cannot answer, so it never holds a handshake slot.
-            if pending.available_permits() < MAX_PENDING_HANDSHAKES.div_euclid(2)
-                && !incoming.remote_addr_validated()
-            {
+            // Ask each client to prove its address first. A spoofed source
+            // cannot answer, so it never holds a handshake slot. The QUIC
+            // layer also sends a handshake failure only to a proved address.
+            // A post-quantum key share puts the ClientHello in two packets,
+            // so without the proof a refused ALPN gets no answer and the
+            // client waits until its idle timeout.
+            if !incoming.remote_addr_validated() {
                 if let Err(err) = incoming.retry() {
                     err.into_incoming().refuse();
                 }
@@ -871,8 +873,8 @@ mod tests {
         let result =
             tokio::time::timeout(DEADLINE, client.connect(&server.dial_addr(), OTHER_ALPN)).await;
         assert!(
-            !matches!(result, Ok(Ok(_))),
-            "a protocol nobody registered must not connect"
+            matches!(result, Ok(Err(_))),
+            "a protocol nobody registered is refused at once, not left to time out: {result:?}"
         );
         shutdown.cancel();
         server.close().await;

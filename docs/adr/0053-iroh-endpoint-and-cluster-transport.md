@@ -40,8 +40,10 @@ Option 3.
   per-ALPN allow-list closes other peers after the handshake, before a
   handler sees them. `[iroh] allowed_peers` is the list for every ALPN that
   registers with `register`.
-- Under load, an unvalidated client gets a QUIC retry before it takes a
-  handshake slot.
+- An unvalidated client gets a QUIC retry before it takes a handshake
+  slot. Before #3881 this happened only under load. A post-quantum
+  ClientHello needs two packets, and the QUIC layer sends a handshake
+  failure only to a proved address, so each client now proves it first.
 - `[cluster] transport = "iroh"` uses ALPN `autumn/cluster/1`. One QUIC uni
   stream carries one frame. The envelope, the MAC, the queues and the
   farewell lane do not change.
