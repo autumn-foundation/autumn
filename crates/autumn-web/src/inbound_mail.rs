@@ -2417,6 +2417,34 @@ impl MailgunTokenCache {
     }
 }
 
+/// A claimed Mailgun token. Drop releases it unless [`keep`](Self::keep) ran.
+struct HeldToken {
+    cache: Arc<MailgunTokenCache>,
+    token: Option<String>,
+}
+
+impl HeldToken {
+    fn new(cache: Arc<MailgunTokenCache>, token: &str) -> Self {
+        Self {
+            cache,
+            token: Some(token.to_owned()),
+        }
+    }
+
+    /// Keep the token claimed: the message was dispatched.
+    fn keep(mut self) {
+        self.token = None;
+    }
+}
+
+impl Drop for HeldToken {
+    fn drop(&mut self) {
+        if let Some(token) = self.token.take() {
+            self.cache.release(&token);
+        }
+    }
+}
+
 fn build_mailgun_route(
     path: &str,
     signing_key: Option<String>,
@@ -2451,8 +2479,8 @@ fn build_mailgun_route(
                 .and_then(|t| t.parse::<i64>().ok())
                 .unwrap_or_default();
             let now = crate::time::clock_unix_secs(&crate::time::AmbientClock).cast_signed();
-            match seen_tokens.claim(token, ts, now) {
-                TokenClaim::Claimed => {}
+            let held = match seen_tokens.claim(token, ts, now) {
+                TokenClaim::Claimed => HeldToken::new(Arc::clone(&seen_tokens), token),
                 TokenClaim::Seen => {
                     // A provider redelivery of a message already taken, or a replay. Answer
                     // 200 so the provider stops, and dispatch nothing.
@@ -2465,13 +2493,17 @@ fn build_mailgun_route(
                     tracing::error!("inbound_mail.mailgun: token cache is full; request rejected");
                     return StatusCode::SERVICE_UNAVAILABLE;
                 }
-            }
+            };
 
+            // `held` releases the token on drop unless kept. A failed dispatch, a
+            // panic, or a cancelled future (request timeout) all let the retry through.
             match router.dispatch(email).await {
-                Ok(()) => StatusCode::OK,
+                Ok(()) => {
+                    held.keep();
+                    StatusCode::OK
+                }
                 Err(e) => {
-                    // Release the token so the provider's retry is accepted.
-                    seen_tokens.release(token);
+                    drop(held);
                     tracing::error!(error = %e, "inbound_mail.mailgun: sync dispatch error");
                     StatusCode::INTERNAL_SERVER_ERROR
                 }
@@ -2978,6 +3010,30 @@ mod tests {
         assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Claimed);
         cache.release("t1");
         assert_eq!(cache.claim("t1", 1_000, 1_010), TokenClaim::Claimed);
+    }
+
+    #[test]
+    fn held_token_drop_releases_and_keep_retains() {
+        let cache = Arc::new(MailgunTokenCache::new(8));
+        assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Claimed);
+        drop(HeldToken::new(Arc::clone(&cache), "t1"));
+        assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Claimed);
+        HeldToken::new(Arc::clone(&cache), "t1").keep();
+        assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Seen);
+    }
+
+    #[tokio::test]
+    async fn held_token_is_released_when_its_future_is_cancelled() {
+        let cache = Arc::new(MailgunTokenCache::new(8));
+        assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Claimed);
+        let held = HeldToken::new(Arc::clone(&cache), "t1");
+        let dispatch = async move {
+            std::future::pending::<()>().await;
+            held.keep();
+        };
+        let timed_out = tokio::time::timeout(std::time::Duration::from_millis(10), dispatch).await;
+        assert!(timed_out.is_err());
+        assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Claimed);
     }
 
     #[test]

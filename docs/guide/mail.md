@@ -445,8 +445,8 @@ any message. A Mailgun endpoint therefore accepts each signed token once:
 - The first request with a token is dispatched. A later request with the same
   token, inside the 5-minute window, gets `200` and dispatches nothing. Mailgun
   stops retrying, and a second body on a captured signature goes nowhere.
-- When dispatch fails (`500`), the token is released, so Mailgun's retry is
-  dispatched.
+- When dispatch does not finish (a handler error, a panic, or the request
+  timeout), the token is released, so Mailgun's retry is dispatched.
 - The tokens are kept in memory, one set per endpoint per process. Each replica
   of a multi-replica app keeps its own set, so the guarantee is per replica.
 - An endpoint keeps at most 100,000 live tokens. Past that it answers `503`

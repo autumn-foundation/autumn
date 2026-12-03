@@ -1345,10 +1345,7 @@ fn mailgun_replay_handler(
     Box<dyn std::future::Future<Output = autumn_web::AutumnResult<()>> + Send + 'static>,
 > {
     MAILGUN_REPLAY_CALLS.fetch_add(1, Ordering::SeqCst);
-    MAILGUN_REPLAY_SUBJECTS
-        .lock()
-        .unwrap()
-        .push(email.subject.clone());
+    MAILGUN_REPLAY_SUBJECTS.lock().unwrap().push(email.subject);
     Box::pin(async { Ok(()) })
 }
 
