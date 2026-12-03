@@ -2234,6 +2234,15 @@ In-process HTTPS termination on the same host:port (off by default).
   `AUTUMN_HEALTHCHECK_INSECURE=1` so the generated Dockerfile's HEALTHCHECK
   probes its own loopback listener over TLS instead of failing forever. See
   `docs/guide/tls.md`.
+- **Post-quantum key exchange (#3881):** every framework TLS config (this
+  listener, HTTP/3, the HTTP client, webhooks, Postgres, Redis, SMTP, ACME)
+  uses `autumn_web::tls_provider::provider()`: `aws-lc-rs` with
+  `X25519MLKEM768`, then `MLKEM1024`, first, and classical groups as fallback.
+  Build your own rustls configs from that provider, not
+  `rustls::crypto::ring::default_provider()` (no ML-KEM). For a dependency
+  that reads the process default, call
+  `autumn_web::tls_provider::install_process_default()`. The build needs a C
+  compiler for `aws-lc-sys`. See ADR 0056.
 
 ### `[server.http3]` (feature `http3`)
 
