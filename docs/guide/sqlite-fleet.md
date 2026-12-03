@@ -625,7 +625,7 @@ Rules:
 - The key placeholder fills one full segment, one time.
 - `{base}` can only be the first segment.
 - At least one literal segment comes before the key placeholder.
-- No segment is empty, `.` or `..`.
+- No segment is empty, `.` or `..`, and no segment has `\` or `:`.
 - `{base}/generations`, `{base}/epochs`, `{base}/fleets`,
   `{base}/fleet/{tenant}` and `{base}/fleet/{slot}` are refused. These keys
   belong to the control database, to named fleets and to the default layout.

@@ -12,7 +12,8 @@
 //! The rules follow. `verification/fleet_replica_key.rs` proves that two
 //! ids never share a key, and that one listing finds every key.
 //!
-//! - Segments are split on `/`. No segment is empty, `.` or `..`.
+//! - Segments are split on `/`. No segment is empty, `.` or `..`, and no
+//!   segment has a control character, `\` or `:`.
 //! - `{base}` is the replication root of the fleet. It can only be the
 //!   first segment. Without it, the keys do not change with the profile.
 //! - The template has one key placeholder, as a full segment: `{tenant}`
@@ -94,6 +95,13 @@ impl ReplicaKeyTemplate {
             }
             if segment.chars().any(char::is_control) {
                 return refuse("a segment has a control character".to_owned());
+            }
+            // A replica destination refuses a key with `\` or `:`: on Windows
+            // both are path syntax.
+            if segment.contains(['\\', ':']) {
+                return refuse(format!(
+                    "the segment {segment:?} has `\\` or `:`, which a replica destination refuses"
+                ));
             }
             if *segment == BASE {
                 if index != 0 {
@@ -438,6 +446,10 @@ mod tests {
             ("a/{base}/{tenant}", FleetMode::Tenant),
             ("a/b}/{tenant}", FleetMode::Tenant),
             ("a/\n/{tenant}", FleetMode::Tenant),
+            ("legacy:tenants/{tenant}", FleetMode::Tenant),
+            ("C:/{tenant}", FleetMode::Tenant),
+            ("a\\b/{tenant}", FleetMode::Tenant),
+            ("a/{tenant}/x:y", FleetMode::Tenant),
             ("a/b", FleetMode::Tenant),
         ] {
             let error = ReplicaKeyTemplate::parse(raw, mode).unwrap_err();
