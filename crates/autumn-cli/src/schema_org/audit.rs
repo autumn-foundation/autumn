@@ -1383,6 +1383,45 @@ mod tests {
         assert!(!is_iso_time("7pm"));
     }
 
+    fn wrong_paths(report: &PageReport) -> Vec<&str> {
+        report
+            .findings
+            .iter()
+            .filter(|f| f.rule == "wrong-value")
+            .map(|f| f.path.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_zone_name_suffix_is_a_wrong_value() {
+        let report = audit_html(
+            "page",
+            &page(
+                r#"{"@context":"https://schema.org","@type":"Event","name":"x",
+                "startDate":"2026-01-01T10:00:00-05:00[America/New_York]",
+                "endDate":{"@value":"2026-01-01T15:00:00Z[UTC]","@type":"DateTime"},
+                "doorTime":"10:00:00-05:00[America/New_York]"}"#,
+            ),
+        );
+        assert_eq!(
+            wrong_paths(&report),
+            ["$.doorTime", "$.endDate[\"@value\"]", "$.startDate"]
+        );
+    }
+
+    #[test]
+    fn a_json_ld_zoned_date_time_passes_the_audit() {
+        let start: jiff::ZonedDateTime = "2026-01-01T10:00:00-05:00[America/New_York]"
+            .parse()
+            .expect("zoned date-time");
+        let node = autumn_web::json_ld::JsonLd::new("Event")
+            .set("name", "x")
+            .set("startDate", &start)
+            .set("endDate", start.timestamp());
+        let report = audit_html("page", &page(&node.to_json()));
+        assert_eq!(wrong_paths(&report), Vec::<&str>::new());
+    }
+
     #[test]
     fn impossible_dates_are_not_iso_8601() {
         for bad in [
@@ -1416,6 +1455,12 @@ mod tests {
             "10:00:00+5",
             "10:00:00-05:00[America/New_York]",
             "10:00:00Z[UTC]",
+            "10:00:00Z[Etc/Unknown]",
+            "10:00:00+05:00junk",
+            "10:00:00+",
+            "10:00:00+05:0",
+            "10:00:00+05:00:00",
+            "10:00:00-",
         ] {
             assert!(!is_iso_time(bad), "{bad}");
         }

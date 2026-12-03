@@ -45,10 +45,12 @@ async fn pancakes() -> Markup {
 - `JsonLd::node(type)` makes a nested node, without `@context`. A top-level
   node set as a property value loses its `@context` too.
 - `set` takes any `Serialize` value: text, numbers, lists, `jiff` dates and
-  times (written as ISO 8601), and other nodes. A `jiff::Zoned` also writes
-  its time-zone name (`[America/New_York]`), which is not ISO 8601, and the
-  audit warns on it (#3836). Set `zoned.timestamp()` instead. A value that is `null`
+  times (written as ISO 8601), and other nodes. A value that is `null`
   removes the property.
+- `set` keeps the UTC offset of a `jiff::ZonedDateTime` and removes its
+  `[zone]` part, because ISO 8601 has no `[zone]` part. For example,
+  `2026-01-01T10:00:00-05:00[America/New_York]` becomes
+  `2026-01-01T10:00:00-05:00`. A text value with this shape changes too.
 - `set_opt` sets the property only for `Some`.
 - `JsonLd::graph([…])` puts several nodes under one `@context`.
 - `id(iri)` sets `@id`, so other nodes can refer to this one.
