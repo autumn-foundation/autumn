@@ -53,7 +53,8 @@ use crate::replication::destination::ReplicaDestination;
 use crate::replication::restore::{self, RestoreError, RestorePlan};
 use crate::replication::segment;
 
-use super::fleet::generations::{self, Manifest};
+use super::fleet::generations::{self, Manifest, RemoteRecord};
+use super::fleet_engine::LogRecord;
 use super::fleet_replication::replica_root;
 use super::fleet_tombstones::{FleetTombstones, MARKER_OBJECT, Marker, restore_allowed};
 
@@ -90,10 +91,12 @@ pub struct LakeGeneration {
     /// The generation id.
     pub id: String,
     /// The last WAL segment that the restore applies after the snapshot,
-    /// as (WAL index, sequence). `None`: the snapshot only.
+    /// as (WAL index, sequence). For a base of `ShipMode::Log`: the last
+    /// log record, as (0, the position it ends at). `None`: the snapshot
+    /// or the base only.
     pub segment: Option<(u32, u64)>,
-    /// The ship time of the last segment, or of the snapshot when there is
-    /// no segment.
+    /// The ship time of the last segment or record, or of the snapshot when
+    /// there is none.
     #[serde(with = "crate::time::compat::serde_autosi")]
     pub effective: Timestamp,
 }
@@ -110,10 +113,13 @@ impl LakeGeneration {
                     .map(|segment| (segment.index, segment.seq)),
                 effective: plan.effective,
             },
-            MemberPlan::Generations { manifest, .. } => Self {
+            MemberPlan::Generations { manifest, log, .. } => Self {
                 id: manifest.generation.clone(),
-                segment: None,
-                effective: plan.started_at(),
+                segment: log.last().map(|record| (0, record.through.get())),
+                effective: log.last().map_or_else(
+                    || plan.started_at(),
+                    |record| segment::timestamp_from_ms(record.created_ms),
+                ),
             },
         }
     }
@@ -126,10 +132,11 @@ pub enum LakeFormat {
     /// `SQLite` WAL shipping: a snapshot and WAL segments. Core restores a
     /// checkpointed `SQLite` file and checks its identity row.
     Wal,
-    /// Generation shipping (`ShipMode::Generations`): the files of one
-    /// manifest. Core restores the engine's snapshot entry, one file or one
-    /// directory. The sink checks its identity
-    /// ([`LakeSink::check_identity`]).
+    /// Generation shipping (`ShipMode::Generations` and `ShipMode::Log`):
+    /// the files of one manifest. Core restores the engine's snapshot
+    /// entry, one file or one directory. The sink checks its identity
+    /// ([`LakeSink::check_identity`]). A base of `ShipMode::Log` comes with
+    /// its log records ([`LakeMember::log`]).
     Generations,
 }
 
@@ -149,6 +156,13 @@ pub struct LakeMember<'a> {
     /// volume. Its identity names `key`. Core removes it after `add`
     /// returns.
     pub file: &'a Path,
+    /// A base of `ShipMode::Log`: the log records after it, in order, each
+    /// checked against its hash. `file` does not hold them yet: a sink for
+    /// the engine applies them, for example with
+    /// [`FleetEngine::replay_log`](crate::db::fleet_engine::FleetEngine::replay_log),
+    /// before it reads `file`. Empty for any other member. Core removes
+    /// them after `add` returns.
+    pub log: &'a [LogRecord],
 }
 
 /// Builds a lake from the members that core includes (ADR 0040 §6).
@@ -859,7 +873,7 @@ impl FleetLake {
                 if !restore_allowed(row, marker, created) {
                     return skip(SkipReason::Deleted);
                 }
-                match self.plan_generations(key, root, &chosen)? {
+                match self.plan_generations(key, root, keys, &chosen)? {
                     Ok(plan) => plan,
                     Err(stale) => return Ok(Attempt::Stale(stale)),
                 }
@@ -899,6 +913,7 @@ impl FleetLake {
         &self,
         key: &FleetDbKey,
         root: &str,
+        keys: &[String],
         chosen: &generations::Complete,
     ) -> Result<Result<MemberPlan, String>, LakeError> {
         let id = chosen.id.as_str();
@@ -916,10 +931,17 @@ impl FleetLake {
             Err(error) => return Err(failed(error.to_string())),
         };
         let manifest = generations::read_manifest(&body, id).map_err(failed)?;
+        // The records in the listing: a record shipped after it is not in
+        // this load.
+        let log = manifest.log.map_or_else(Vec::new, |start| {
+            let target_ms = self.as_of.map_or(i64::MAX, Timestamp::as_millisecond);
+            generations::log_chain(&generations::log_records(root, id, keys), start, target_ms)
+        });
         Ok(Ok(MemberPlan::Generations {
             root: root.to_owned(),
             manifest,
             created: segment::timestamp_from_ms(chosen.created_ms),
+            log,
         }))
     }
 
@@ -955,7 +977,7 @@ impl FleetLake {
         dir: &Path,
         chunk_index: usize,
         chunk: &[(FleetDbKey, MemberPlan, LakeGeneration)],
-    ) -> Vec<(Output, Result<(), String>)> {
+    ) -> Vec<(Output, Result<Vec<LogRecord>, String>)> {
         let destination = self.destination.as_ref();
         std::thread::scope(|scope| {
             // Start every thread before the first join.
@@ -1001,14 +1023,19 @@ fn give<S: LakeSink>(
     plan: &MemberPlan,
     generation: &LakeGeneration,
     output: &Output,
-    result: Result<(), String>,
+    result: Result<Vec<LogRecord>, String>,
 ) -> Result<(), LakeError> {
     let name = member_name(key);
+    let (records, result) = match result {
+        Ok(records) => (records, Ok(())),
+        Err(detail) => (Vec::new(), Err(detail)),
+    };
     let member = LakeMember {
         key,
         generation,
         format: plan.format(),
         file: &output.file,
+        log: &records,
     };
     let loaded = result
         .map_err(|detail| LakeError::Restore {
@@ -1043,7 +1070,8 @@ enum Planned {
 enum MemberPlan {
     /// A WAL generation: the snapshot and its segments.
     Wal(RestorePlan),
-    /// A generation of `ShipMode::Generations`: the files of `manifest`.
+    /// A generation of `ShipMode::Generations` or a base of
+    /// `ShipMode::Log`: the files of `manifest`.
     Generations {
         /// The replica root of the member.
         root: String,
@@ -1051,6 +1079,9 @@ enum MemberPlan {
         manifest: Manifest,
         /// When the generation was made, from its id.
         created: Timestamp,
+        /// A base: the log records the load gives the sink. Empty
+        /// otherwise.
+        log: Vec<RemoteRecord>,
     },
 }
 
@@ -1082,14 +1113,30 @@ impl MemberPlan {
         }
     }
 
-    /// Restore the member at `file`. Blocking.
-    fn restore(&self, destination: &dyn ReplicaDestination, file: &Path) -> Result<(), String> {
+    /// Restore the member at `file`, and give its log records. Blocking.
+    fn restore(
+        &self,
+        destination: &dyn ReplicaDestination,
+        file: &Path,
+    ) -> Result<Vec<LogRecord>, String> {
         match self {
             Self::Wal(plan) => restore::apply(destination, plan, file)
-                .map(|_| ())
+                .map(|_| Vec::new())
                 .map_err(|error| error.to_string()),
-            Self::Generations { root, manifest, .. } => {
-                generations::download(destination, root, manifest, file).map(|_| ())
+            Self::Generations {
+                root,
+                manifest,
+                log,
+                ..
+            } => {
+                generations::download(destination, root, manifest, file)?;
+                generations::fetch_records(
+                    destination,
+                    root,
+                    &manifest.generation,
+                    log,
+                    &generations::records_dir(file),
+                )
             }
         }
     }

@@ -3542,6 +3542,19 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   lapse until then. Watch `replication:fleet` `unshipped` and
   `FleetReplication::unshipped_generations()`. Do not write your own retry.
   Guide: "Shipping a plugin engine" in `docs/guide/sqlite-fleet.md`.
+- Continuous replication of a plugin engine: when the engine keeps a log
+  of its changes, return `ShipMode::Log { every, base_every }` and
+  implement `log_base` (a copy and the `LogPosition` it holds),
+  `read_log(from, out)` (the committed changes after `from`, as
+  `LogRead::Written { through }`, `Empty` or `Gap`), `log_shipped` (the
+  engine may drop its log through it) and `replay_log` (apply the records
+  to a base copy). Core ships a base at each open and every `base_every`,
+  then one record of only the new changes every `every` (the RPO) and at
+  close; a `Gap` ships a new base. Restores replay the records after the
+  newest base. Do not ship whole files every second with `Generations`
+  for an engine that has a log. Refuse a second process's open of a path.
+  A lake sink replays `LakeMember::log` on the base. Kit check:
+  `fleet-log-replay`. Guide: "Log mode" in `docs/guide/sqlite-fleet.md`.
 - Outbox rows, commit hooks and `#[derivation]` backfills work on fleet
   databases, also closed ones (issue #3234). Write outbox rows in a
   transaction on the tenant connection: the write records the database in
