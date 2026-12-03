@@ -151,10 +151,7 @@ pub(crate) mod test_support {
 
     /// A TLS 1.3 client config on `provider` that accepts any server
     /// certificate and offers `alpn`.
-    pub fn test_client(
-        provider: Arc<CryptoProvider>,
-        alpn: &[&[u8]],
-    ) -> rustls::ClientConfig {
+    pub fn test_client(provider: Arc<CryptoProvider>, alpn: &[&[u8]]) -> rustls::ClientConfig {
         let verifier = Arc::new(AcceptAnyCert(Arc::clone(&provider)));
         let mut config = rustls::ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])

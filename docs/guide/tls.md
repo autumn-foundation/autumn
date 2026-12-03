@@ -101,8 +101,9 @@ curl https://app.example.com/health   # -> {"status":"ok", ...}
 ### Post-quantum key exchange
 
 Every TLS connection that Autumn makes or accepts offers post-quantum key
-exchange first. This covers the HTTPS and HTTP/3 listeners, the framework HTTP
-client, outbound webhooks, Postgres, Redis, SMTP and the ACME client. They all
+exchange first. This covers the HTTPS and HTTP/3 listeners, the iroh
+endpoint, the framework HTTP client, outbound webhooks, Postgres, Redis, SMTP
+and the ACME client. They all
 use one rustls provider, `autumn_web::tls_provider::provider()`:
 
 | Order | Group | Who uses it |

@@ -563,7 +563,8 @@ pub mod http_client;
     feature = "postgres",
     feature = "redis",
     feature = "tls",
-    feature = "mail"
+    feature = "mail",
+    feature = "iroh"
 ))]
 pub mod tls_provider;
 // TLS for the framework's `reqwest` clients: the post-quantum provider and Mozilla roots.

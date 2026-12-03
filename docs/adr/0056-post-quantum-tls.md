@@ -27,7 +27,7 @@ curve). The rustls default provider, `aws-lc-rs`, already has
 | --- | --- | --- | --- |
 | HTTPS, HTTP/3 listeners | TLS key exchange | Record now, decrypt later | Autumn (this ADR) |
 | HTTP client, webhooks, Postgres, Redis, SMTP, ACME | TLS key exchange | Record now, decrypt later | Autumn (this ADR) |
-| iroh endpoint | QUIC TLS key exchange | Record now, decrypt later | iroh (follow-up) |
+| iroh endpoint | QUIC TLS key exchange | Record now, decrypt later | Autumn (this ADR) |
 | TLS certificates | RSA, ECDSA | Forgery only, not retroactive | Public CAs |
 | JWT `RS*`, `PS*`, `ES*`, `EdDSA` | Signatures | Forgery only | App choice; ML-DSA is a follow-up |
 | Sessions, confidential columns, credentials | AES-256-GCM, HMAC-SHA256 | None at these key sizes | Autumn |
@@ -62,6 +62,9 @@ Option 2.
   (`redis`, `instant-acme`, `lettre`) get this provider through
   `tls_provider::install_process_default()`. A provider that the app
   installed stays.
+- The iroh endpoint takes the same provider through
+  `Endpoint::Builder::crypto_provider`, and iroh builds with `tls-aws-lc-rs`.
+  This replaces the "ring stays the only TLS backend" line of ADR 0053.
 - The rustls feature `prefer-post-quantum` is on, so a client that a
   dependency builds from the stock `aws-lc-rs` provider also sends
   `X25519MLKEM768` first.
@@ -73,5 +76,6 @@ Option 2.
   A cross-compiled target follows the `aws-lc-rs` platform requirements.
 - A ClientHello with `X25519MLKEM768` is about 1.2 KB larger. Middleboxes
   that drop large ClientHellos are rare now that browsers send it.
-- Certificates and JWT signatures stay classical. The follow-ups are the
-  iroh key exchange and ML-DSA JWT algorithms.
+- Certificates and JWT signatures stay classical. ML-DSA JWT algorithms are
+  the follow-up (#3881). iroh endpoint identities stay Ed25519: iroh sets
+  them.

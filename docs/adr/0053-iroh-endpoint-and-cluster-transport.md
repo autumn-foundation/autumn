@@ -65,7 +65,8 @@ Option 3.
 
 - The feature is additive and off by default (`iroh`).
 - ring stays the only TLS backend. iroh adds ed25519 and other primitives
-  for its keys and relays.
+  for its keys and relays. (Superseded by ADR 0056: the endpoint now uses
+  the `aws-lc-rs` provider with post-quantum key exchange.)
 - A node with a static `node_id` keeps its id when its key changes. Its new
   record wins at a higher incarnation, as an address change does on TCP.
 - Serving the app over iroh and the `iroh://` client scheme build on

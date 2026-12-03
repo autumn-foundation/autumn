@@ -2235,7 +2235,8 @@ In-process HTTPS termination on the same host:port (off by default).
   probes its own loopback listener over TLS instead of failing forever. See
   `docs/guide/tls.md`.
 - **Post-quantum key exchange (#3881):** every framework TLS config (this
-  listener, HTTP/3, the HTTP client, webhooks, Postgres, Redis, SMTP, ACME)
+  listener, HTTP/3, iroh, the HTTP client, webhooks, Postgres, Redis, SMTP,
+  ACME)
   uses `autumn_web::tls_provider::provider()`: `aws-lc-rs` with
   `X25519MLKEM768`, then `MLKEM1024`, first, and classical groups as fallback.
   Build your own rustls configs from that provider, not
