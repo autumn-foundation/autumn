@@ -301,6 +301,9 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request<Body>) -> R
     strip_connection_headers(&mut parts.headers);
     // A `Host` that is not the authority makes h3 close the connection.
     parts.headers.remove(header::HOST);
+    // The gateway checked that `Origin` is its own address. The peer would
+    // compare it with the endpoint id and refuse it.
+    parts.headers.remove(header::ORIGIN);
     let is_head = parts.method == Method::HEAD;
     let sent = tokio::time::timeout(
         gateway.timeout,
@@ -419,6 +422,16 @@ mod tests {
                         )
                     },
                 ),
+            )
+            .route(
+                "/origin",
+                axum::routing::any(|headers: HeaderMap| async move {
+                    headers
+                        .get(header::ORIGIN)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("-")
+                        .to_owned()
+                }),
             )
             .route(
                 "/whoami",
@@ -771,6 +784,25 @@ mod tests {
             .expect("in time")
             .expect("sent");
         assert_eq!(response.status(), 200);
+        rig.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_same_origin_request_reaches_the_peer_without_its_origin() {
+        // The peer compares `Origin` with its own authority, the endpoint id.
+        // The gateway checked the origin, so it does not send it on.
+        let rig = Rig::new(|g| g).await;
+        let host = rig.local.to_string();
+        let answer = raw(
+            rig.local,
+            &format!(
+                "POST /origin HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+                 Sec-Fetch-Site: same-origin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.ends_with("\r\n\r\n-"), "{answer}");
         rig.close().await;
     }
 
