@@ -12,7 +12,7 @@ use axum::body::{Body, Bytes};
 use futures::StreamExt as _;
 
 /// A body read up to a limit.
-pub(crate) enum CollectedBody {
+pub enum CollectedBody {
     /// The body is not larger than the limit. The bytes are both the prefix
     /// and the body.
     Full(Bytes),
@@ -32,7 +32,7 @@ impl CollectedBody {
     /// # Errors
     ///
     /// Returns the read error of [`CollectedBody::Errored`].
-    pub(crate) fn into_prefix_and_body(self) -> Result<(Bytes, Body), axum::Error> {
+    pub fn into_prefix_and_body(self) -> Result<(Bytes, Body), axum::Error> {
         match self {
             Self::Full(bytes) => Ok((bytes.clone(), Body::from(bytes))),
             Self::Oversized { prefix, body } => Ok((prefix, body)),
@@ -43,7 +43,7 @@ impl CollectedBody {
 
 /// Read `body` up to `limit` bytes. A larger body is not an error: see
 /// [`CollectedBody::Oversized`].
-pub(crate) async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
+pub async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
     let mut buf = Vec::<u8>::new();
     let mut stream = body.into_data_stream();
     loop {
