@@ -5822,20 +5822,20 @@ fn apply_layers_in_registration_order(
 /// client cannot set a request extension, so it cannot take this path.
 #[cfg(feature = "iroh")]
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct TransportVerifiedHost;
+pub struct TransportVerifiedHost;
 
 /// Whether the transport proved the host of `req`. See
-/// [`TransportVerifiedHost`]. Always `false` without the `iroh` feature.
-pub(crate) fn transport_verified_host<B>(req: &Request<B>) -> bool {
-    #[cfg(feature = "iroh")]
-    {
-        req.extensions().get::<TransportVerifiedHost>().is_some()
-    }
-    #[cfg(not(feature = "iroh"))]
-    {
-        let _ = req;
-        false
-    }
+/// [`TransportVerifiedHost`].
+#[cfg(feature = "iroh")]
+pub fn transport_verified_host<B>(req: &Request<B>) -> bool {
+    req.extensions().get::<TransportVerifiedHost>().is_some()
+}
+
+/// Whether the transport proved the host of `req`. Always `false` without
+/// the `iroh` feature.
+#[cfg(not(feature = "iroh"))]
+pub const fn transport_verified_host<B>(_req: &Request<B>) -> bool {
+    false
 }
 
 /// Decide whether `req` clears the trusted-host policy, returning the rejection

@@ -18,7 +18,10 @@ use h3::error::{Code, StreamError};
 use super::{APP_ALPN, EndpointId, IrohNode};
 
 type Quic = crate::h3_server::LimitedConnection<super::quic::Connection>;
-type Sender = h3::client::SendRequest<<Quic as h3::quic::Connection<Bytes>>::OpenStreams, Bytes>;
+type Opener = <Quic as h3::quic::Connection<Bytes>>::OpenStreams;
+type Sender = h3::client::SendRequest<Opener, Bytes>;
+type Stream =
+    h3::client::RequestStream<<Opener as h3::quic::OpenStreams<Bytes>>::BidiStream, Bytes>;
 
 /// The most connections a node keeps open to the peers it calls. A call to
 /// another peer still works: its connection closes after the call.
@@ -151,46 +154,8 @@ pub async fn send(
     discard_body: bool,
     max_body: Option<usize>,
 ) -> Result<Response<Bytes>, SendError> {
-    let pool = &node.inner.clients;
     let (head, body) = request.into_parts();
-    let (mut generation, mut sender, pooled) =
-        if let Some((generation, sender)) = pool.get(&target.id) {
-            (generation, sender, true)
-        } else {
-            let (generation, sender) = dial(node, target).await?;
-            (generation, sender, false)
-        };
-    let stream = match sender.send_request(request_head(&head)).await {
-        Ok(stream) => stream,
-        // The head is over the peer's limit. Nothing was sent, and the
-        // connection is still good.
-        Err(StreamError::HeaderTooBig {
-            actual_size,
-            max_size,
-            ..
-        }) => {
-            return Err(SendError::NotSent(format!(
-                "the request head is {actual_size} bytes; the peer accepts {max_size}"
-            )));
-        }
-        Err(_) if pooled => {
-            pool.evict(&target.id, generation);
-            (generation, sender) = dial(node, target).await?;
-            sender
-                .send_request(request_head(&head))
-                .await
-                .map_err(|err| {
-                    pool.evict(&target.id, generation);
-                    SendError::NotSent(format!("sending the request failed: {err}"))
-                })?
-        }
-        Err(err) => {
-            pool.evict(&target.id, generation);
-            return Err(SendError::NotSent(format!(
-                "sending the request failed: {err}"
-            )));
-        }
-    };
+    let stream = open_stream(node, target, &head).await?;
     // The connection stays in the pool: a stream error leaves it usable,
     // and a closed one leaves when its driver stops, or at its next request.
     let failed = |step: &str, err: &StreamError| SendError::Sent(format!("{step} failed: {err}"));
@@ -300,6 +265,52 @@ fn request_head(parts: &axum::http::request::Parts) -> Request<()> {
     *head.version_mut() = parts.version;
     *head.headers_mut() = parts.headers.clone();
     head
+}
+
+/// Opens a request stream to `target` and sends the request head. It uses
+/// the pooled connection, and dials again once if that connection is gone.
+async fn open_stream(
+    node: &IrohNode,
+    target: &IrohTarget,
+    head: &axum::http::request::Parts,
+) -> Result<Stream, SendError> {
+    let pool = &node.inner.clients;
+    let (mut generation, mut sender, pooled) =
+        if let Some((generation, sender)) = pool.get(&target.id) {
+            (generation, sender, true)
+        } else {
+            let (generation, sender) = dial(node, target).await?;
+            (generation, sender, false)
+        };
+    match sender.send_request(request_head(head)).await {
+        Ok(stream) => Ok(stream),
+        // The head is over the peer's limit. Nothing was sent, and the
+        // connection is still good.
+        Err(StreamError::HeaderTooBig {
+            actual_size,
+            max_size,
+            ..
+        }) => Err(SendError::NotSent(format!(
+            "the request head is {actual_size} bytes; the peer accepts {max_size}"
+        ))),
+        Err(_) if pooled => {
+            pool.evict(&target.id, generation);
+            (generation, sender) = dial(node, target).await?;
+            sender
+                .send_request(request_head(head))
+                .await
+                .map_err(|err| {
+                    pool.evict(&target.id, generation);
+                    SendError::NotSent(format!("sending the request failed: {err}"))
+                })
+        }
+        Err(err) => {
+            pool.evict(&target.id, generation);
+            Err(SendError::NotSent(format!(
+                "sending the request failed: {err}"
+            )))
+        }
+    }
 }
 
 /// Open a connection to `target` and keep it, if the pool has room.
