@@ -971,17 +971,6 @@ async fn generic_multipart_email_parsed() {
 #[cfg(feature = "inbound-ses")]
 static SES_HANDLER_CALLS: AtomicUsize = AtomicUsize::new(0);
 
-/// Disable SNS signature verification for the remainder of this test process.
-///
-/// Uses the `SKIP_SNS_VERIFICATION` atomic flag exported by `autumn_web::inbound_mail`
-/// rather than `std::env::set_var` (which is `unsafe` in edition 2024) or
-/// `temp_env::async_with_vars` (which races when two tests run concurrently).
-#[cfg(feature = "inbound-ses")]
-fn set_skip_sns_verification() {
-    autumn_web::inbound_mail::SKIP_SNS_VERIFICATION
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
 #[cfg(feature = "inbound-ses")]
 fn ses_dispatch_handler(
     email: InboundEmail,
@@ -999,9 +988,8 @@ const SES_TOPIC: &str = "arn:aws:sns:us-east-1:123456789012:test-topic";
 /// Posts a `SubscriptionConfirmation` with `subscribe_url` and returns the status.
 #[cfg(feature = "inbound-ses")]
 async fn ses_subscription_status(subscribe_url: &str) -> u16 {
-    set_skip_sns_verification();
-
     let router = InboundMailRouter::new()
+        .dangerously_skip_sns_verification()
         .endpoint(InboundMailEndpointConfig::ses("/inbound/ses").with_topic_arn(SES_TOPIC))
         .handler(InboundMailHandlerInfo {
             name: "ses",
@@ -1061,7 +1049,6 @@ async fn ses_subscription_confirmation_rejects_non_sns_subscribe_urls() {
 #[cfg(feature = "inbound-ses")]
 #[tokio::test]
 async fn ses_notification_dispatches_to_handler() {
-    set_skip_sns_verification();
     SES_HANDLER_CALLS.store(0, Ordering::SeqCst);
 
     let raw = "From: sender@example.com\r\n\
@@ -1081,6 +1068,7 @@ async fn ses_notification_dispatches_to_handler() {
     .to_string();
 
     let router = InboundMailRouter::new()
+        .dangerously_skip_sns_verification()
         .endpoint(
             InboundMailEndpointConfig::ses("/inbound/ses")
                 .with_topic_arn("arn:aws:sns:us-east-1:123456789012:test-topic"),
@@ -1242,4 +1230,242 @@ async fn mailgun_spam_flagged_dispatched_to_spam_handler() {
         .assert_status(200);
 
     assert_eq!(SPAM_HANDLER_CALLS.load(Ordering::SeqCst), 1);
+}
+
+// ── SES: signature check at the route (#3781) ────────────────────────────────
+
+#[cfg(feature = "inbound-ses")]
+static FORGED_SES_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(feature = "inbound-ses")]
+fn forged_ses_handler(
+    email: InboundEmail,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = autumn_web::AutumnResult<()>> + Send + 'static>,
+> {
+    FORGED_SES_CALLS.fetch_add(1, Ordering::SeqCst);
+    let _ = email;
+    Box::pin(async { Ok(()) })
+}
+
+/// A forged SNS `Notification`. Each case fails the check before the verifier
+/// fetches a certificate, so the test needs no network.
+#[cfg(feature = "inbound-ses")]
+fn forged_ses_notification(topic_arn: &str, cert_url: &str, signature: &str) -> String {
+    use base64::Engine as _;
+    let raw = "From: attacker@example.com\r\nTo: support@company.com\r\n\
+               Subject: Forged\r\n\r\nForged body.";
+    serde_json::json!({
+        "Type": "Notification",
+        "MessageId": "00000000-0000-0000-0000-000000000000",
+        "TopicArn": topic_arn,
+        "Message": base64::engine::general_purpose::STANDARD.encode(raw),
+        "Timestamp": "2026-01-01T00:00:00.000Z",
+        "SignatureVersion": "2",
+        "Signature": signature,
+        "SigningCertURL": cert_url,
+    })
+    .to_string()
+}
+
+/// The SES route verifies the SNS signature: a forged notification gets 401 and
+/// never reaches a handler. Every other SES test turns verification off on its
+/// own router, so this one runs with verification on.
+#[cfg(feature = "inbound-ses")]
+#[tokio::test]
+async fn ses_route_rejects_forged_notification() {
+    let canonical_cert = "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-0000.pem";
+    let cases = [
+        (
+            "signature is not base64",
+            forged_ses_notification(SES_TOPIC, canonical_cert, "!!!not-base64!!!"),
+        ),
+        (
+            "topic of another account",
+            forged_ses_notification(
+                "arn:aws:sns:us-east-1:999999999999:attacker-topic",
+                canonical_cert,
+                "AAAA",
+            ),
+        ),
+        (
+            "certificate outside SNS",
+            forged_ses_notification(SES_TOPIC, "https://attacker.invalid/cert.pem", "AAAA"),
+        ),
+        (
+            "no signature fields",
+            serde_json::json!({
+                "Type": "Notification",
+                "TopicArn": SES_TOPIC,
+                "Message": "From: a@example.com\r\n\r\nbody",
+            })
+            .to_string(),
+        ),
+    ];
+
+    let router = InboundMailRouter::new()
+        .endpoint(InboundMailEndpointConfig::ses("/inbound/ses").with_topic_arn(SES_TOPIC))
+        .handler(InboundMailHandlerInfo {
+            name: "ses_forged",
+            pattern: RecipientPattern::Any,
+            processing: ProcessingMode::Sync,
+            handler: forged_ses_handler,
+        });
+    let client = TestApp::new()
+        .inbound_mail_router(router)
+        .routes(routes![ping])
+        .build();
+
+    for (case, body) in cases {
+        let status = client
+            .post("/inbound/ses")
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .status
+            .as_u16();
+        assert_eq!(status, 401, "{case}: forged notification must get 401");
+    }
+    assert_eq!(
+        FORGED_SES_CALLS.load(Ordering::SeqCst),
+        0,
+        "a forged notification must never reach a handler"
+    );
+}
+
+// ── Mailgun: each signed token is accepted once (#3781) ──────────────────────
+
+static MAILGUN_REPLAY_CALLS: AtomicUsize = AtomicUsize::new(0);
+static MAILGUN_REPLAY_SUBJECTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn mailgun_replay_handler(
+    email: InboundEmail,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = autumn_web::AutumnResult<()>> + Send + 'static>,
+> {
+    MAILGUN_REPLAY_CALLS.fetch_add(1, Ordering::SeqCst);
+    MAILGUN_REPLAY_SUBJECTS.lock().unwrap().push(email.subject);
+    Box::pin(async { Ok(()) })
+}
+
+fn now_secs() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        .to_string()
+}
+
+/// Mailgun signs `timestamp || token` and not the message. A captured triple
+/// with a new body must not dispatch a second message.
+#[tokio::test]
+async fn mailgun_replayed_token_with_new_body_is_not_dispatched() {
+    let key = "replay-key";
+    let ts = now_secs();
+    let token = "replay-token";
+
+    let router = InboundMailRouter::new()
+        .endpoint(InboundMailEndpointConfig::mailgun("/inbound/mailgun", key))
+        .handler(InboundMailHandlerInfo {
+            name: "replay",
+            pattern: RecipientPattern::Any,
+            processing: ProcessingMode::Sync,
+            handler: mailgun_replay_handler,
+        });
+    let client = TestApp::new()
+        .inbound_mail_router(router)
+        .routes(routes![ping])
+        .build();
+
+    for subject in ["Original", "Forged"] {
+        let body = mailgun_form(
+            key,
+            &ts,
+            token,
+            &[
+                ("from", "sender@example.com"),
+                ("to", "support@company.com"),
+                ("subject", subject),
+            ],
+        );
+        client
+            .post("/inbound/mailgun")
+            .form(&body)
+            .send()
+            .await
+            .assert_status(200);
+    }
+
+    assert_eq!(MAILGUN_REPLAY_CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *MAILGUN_REPLAY_SUBJECTS.lock().unwrap(),
+        vec!["Original".to_string()]
+    );
+}
+
+static MAILGUN_RETRY_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// Fails the first delivery and accepts the next.
+fn mailgun_fails_once_handler(
+    email: InboundEmail,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = autumn_web::AutumnResult<()>> + Send + 'static>,
+> {
+    let _ = email;
+    let call = MAILGUN_RETRY_CALLS.fetch_add(1, Ordering::SeqCst);
+    Box::pin(async move {
+        if call == 0 {
+            Err(autumn_web::AutumnError::internal_server_error_msg(
+                "first delivery fails",
+            ))
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// A delivery whose handler fails gives its token back, so the provider's retry
+/// with the same token is dispatched.
+#[tokio::test]
+async fn mailgun_retry_after_failed_dispatch_is_accepted() {
+    let key = "retry-key";
+    let ts = now_secs();
+    let body = mailgun_form(
+        key,
+        &ts,
+        "retry-token",
+        &[
+            ("from", "sender@example.com"),
+            ("to", "support@company.com"),
+        ],
+    );
+
+    let router = InboundMailRouter::new()
+        .endpoint(InboundMailEndpointConfig::mailgun("/inbound/mailgun", key))
+        .handler(InboundMailHandlerInfo {
+            name: "retry",
+            pattern: RecipientPattern::Any,
+            processing: ProcessingMode::Sync,
+            handler: mailgun_fails_once_handler,
+        });
+    let client = TestApp::new()
+        .inbound_mail_router(router)
+        .routes(routes![ping])
+        .build();
+
+    client
+        .post("/inbound/mailgun")
+        .form(&body)
+        .send()
+        .await
+        .assert_status(500);
+    client
+        .post("/inbound/mailgun")
+        .form(&body)
+        .send()
+        .await
+        .assert_status(200);
+
+    assert_eq!(MAILGUN_RETRY_CALLS.load(Ordering::SeqCst), 2);
 }

@@ -1805,6 +1805,14 @@ this is *provider-reported* failure.
   > complainant (`SuppressionReason::Complaint`). Wire a real feedback-loop
   > source to that field before routing complaints here.
 
+  > **Webhook authentication.** A Mailgun endpoint accepts each signed token
+  > once (Mailgun signs `timestamp || token`, not the message). A repeat gets
+  > `200` and is not dispatched; a failed dispatch releases the token for the
+  > retry. The set is in memory, per process. To post unsigned SNS fixtures in
+  > a test, call `InboundMailRouter::dangerously_skip_sns_verification()` on
+  > that router. Do not set the deprecated, process-wide
+  > `inbound_mail::SKIP_SNS_VERIFICATION`.
+
 - **Observability:** every skip logs `outcome = "skipped_suppressed"` and bumps
   `suppression::suppressed_skips()` — a suppressed drop is never silent.
 - **Critical mail bypass:** `Mail::builder().….ignore_suppression()` delivers
