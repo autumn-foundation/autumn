@@ -1134,8 +1134,8 @@ async fn a_completed_sweep_reports_truncated_false_and_audits_it() {
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn every_table_drains_past_one_batch_and_keeps_its_fresh_rows() {
-    // A batch names its rows by `ctid`. Stale and kept rows share heap pages,
-    // and an update moves every row to a new `ctid` before the sweep.
+    // A batch names its rows by `ctid`. Stale rows and kept rows share heap
+    // pages. An update before the sweep gives every row a new `ctid`.
     let (pool, url, _container) = start_pg().await;
     insert_experiment(&pool, "live", "running").await;
     PgConnection::establish(&url)

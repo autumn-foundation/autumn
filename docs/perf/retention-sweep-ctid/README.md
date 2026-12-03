@@ -10,7 +10,8 @@ at `1e9446f4`), `after-<rows>.txt`, `explain-after-1000000.txt` and
 
 Reproduce: Postgres 16 with `pg_stat_statements` preloaded,
 `shared_buffers = 2GB`, autovacuum off, and the `crates/autumn-web/migrations`
-set applied. Then, on each revision:
+set applied. Run `run.sh` and `explain.sh` on each revision. Run
+`equivalence.sh` once:
 
 ```
 ../retention-sweep/run.sh <rows>
@@ -89,19 +90,20 @@ Batch `DELETE`, one full pass, `pg_stat_statements`
 | 1,000,000 | `autumn_repository_commit_hooks` | 2,927,350 | 1,546,984 | -47.2% |
 | 1,000,000 | `autumn_experiment_assignments` | 3,856,916 | 2,665,016 | -30.9% |
 
-The change removes about 1,500 to 2,000 buffers from each batch. On
-`autumn_jobs` the sub-select is most of the remaining cost: the index returns
-the `ttl` unique jobs, the filter keeps them, and each later batch reads them
-again (see `../retention-sweep`).
+At 400,000 rows and more, the change removes about 1,500 to 2,000 buffers
+from each batch. At 100,000 rows it removes about 500 from each
+`autumn_experiment_assignments` batch. On `autumn_jobs` the sub-select is most
+of the remaining cost. The index returns the `ttl` unique jobs. The filter
+rejects them. They stay in the table, so each later batch reads them again
+(see `../retention-sweep`).
 
 The rows a pass deletes in `run.sh` can differ by a few between runs. The
 fixture dates its rows from the time it loads, and the cutoff moves with the
 time the earlier passes took. `equivalence.sh` uses one fixed time, so it is
 the check for the rows.
 
-WAL bytes are not stable between runs: most of them are full-page images, and
-their number depends on where the checkpoints fall. This change makes no WAL
-claim.
+WAL bytes change between runs. Most are full-page images. Their number changes
+with the checkpoint times. This change makes no WAL claim.
 
 ## Equivalence
 
@@ -109,20 +111,25 @@ claim.
 revisions leave identical tables and keep the same edge-case rows.
 
 * The predicate stays on the outer delete. Each deleted row is stale.
-* The sub-select and the delete are one statement with one snapshot. No
-  `ctid` in the array can point to a different row.
+* The sub-select and the delete are one statement with one snapshot. On a
+  table without partitions, no `ctid` in the array can point to a different
+  row. The framework migrations do not partition these tables. On a
+  partitioned table, a `ctid` is unique only in one partition. A batch can
+  then delete more than 500 rows, but each of them is stale.
 * One behaviour changes. When a different session updates a row between the
   sub-select and the delete, the row gets a new `ctid`. Before, the delete
   checked the new version and deleted it if it was still stale. Now this
-  batch keeps it. A later batch or run deletes it. If every row of a batch
-  changes, the batch deletes 0 rows and the pass stops. The closing count
-  then reports `truncated`.
+  batch can keep it. A later batch or run deletes it. On Postgres 12 and
+  older, and on some older minor releases of later versions, a Tid Scan does
+  not check the `ctid` of the new version (`TidRecheck` in `nodeTidscan.c`).
+  There the batch deletes the row as before. If a batch keeps all of its rows, it deletes 0
+  rows and the pass stops. The closing count then reports `truncated`.
 
 ## Plan choice
 
 The planner estimates an array parameter at 10 elements, so a `Tid Scan`
 costs about 40. On an empty schema, the generic plans in the Ledger catalog
-use the predicate index with `ctid` as a filter. This is the less expensive
+read the predicate index and filter each row on `ctid`. This is the less expensive
 plan when there are few stale rows. When there are many stale rows, the
 `Tid Scan` is less expensive, and the planner uses it.
 

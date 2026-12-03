@@ -2,9 +2,9 @@
 """Print the retention sweep's Postgres SQL from crates/autumn-web/src/data_retention.rs.
 
 run.sh sources the output, so the harness measures the statements the source
-at the checked-out commit issues: the table and predicate per
-dataset, the COUNT, and the batched DELETE with every `{placeholder}` of its
-format! string filled in. `$1` is the cutoff and `$2` the batch size.
+at the checked-out commit issues: the table, the COUNT and the batched DELETE
+of each dataset, with every `{placeholder}` of the DELETE's format! string
+filled in. `$1` is the cutoff and `$2` the batch size.
 
     extract_sql.py [path/to/data_retention.rs]
 """

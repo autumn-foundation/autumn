@@ -11,7 +11,7 @@ indexes = [
   "idx_autumn_commit_hooks_finished",
 ]
 findings = []
-notes = "Rendered by ledger_catalog.py from a capture record that docs/perf/retention-sweep/catalog_record.py writes, with EXPLAIN (GENERIC_PLAN, COSTS OFF) on an empty Postgres 16 schema of the framework migrations. The batch names its rows by ctid, so the delete reads them with a Tid Scan, not through the primary key. On an empty schema the generic plan filters the predicate index on ctid. With many stale rows the planner uses the Tid Scan. Workload numbers: docs/perf/retention-sweep-ctid."
+notes = "Rendered by ledger_catalog.py from a capture record that docs/perf/retention-sweep/catalog_record.py writes, with EXPLAIN (GENERIC_PLAN, COSTS OFF) on an empty Postgres 16 schema of the framework migrations. The batch names its rows by ctid, so the delete does not find them again through the primary key. On an empty schema, the generic plan reads the predicate index and filters each row on ctid. With many stale rows, the planner uses a Tid Scan. Workload numbers: docs/perf/retention-sweep-ctid."
 
 [[site]]
 file = "crates/autumn-web/src/data_retention.rs"
