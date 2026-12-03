@@ -33,8 +33,15 @@ def run(path, form):
         if cur.rowcount==0: break
         n+=cur.rowcount
     dt=time.perf_counter()-t; c.close(); return dt,n,plan
-res={"id":[],"rowid":[]}
+res = {"id": [], "rowid": []}
+last = {}
 for i in range(3):
-    for form in ("id","rowid"):
-        p=f"{D}/{form}.db"; build(p); dt,n,plan=run(p,form); res[form].append(dt)
-for form in res: print(form, f"median {statistics.median(res[form]):.3f}s", "deleted", n, plan)
+    for form in ("id", "rowid"):
+        p = f"{D}/{form}.db"
+        build(p)
+        dt, n, plan = run(p, form)
+        res[form].append(dt)
+        last[form] = (n, plan)
+for form in res:
+    n, plan = last[form]
+    print(form, f"median {statistics.median(res[form]):.3f}s", "deleted", n, plan)

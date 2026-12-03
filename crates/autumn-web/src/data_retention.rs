@@ -958,7 +958,8 @@ const fn stale_row_predicate(dataset: RetentionDataset) -> Option<(&'static str,
 ///
 /// Hooks and tracking records go oldest first, so a pass that stops at
 /// [`SWEEP_MAX_BATCHES`] leaves the youngest stale rows for the next tick. Jobs
-/// go in heap order, which is about the order the app wrote them.
+/// have no order. A sequential scan reads them in heap order, which is near the
+/// order of insert.
 #[cfg(any(test, all(feature = "db", not(feature = "sqlite"))))]
 #[must_use]
 const fn sweep_order(dataset: RetentionDataset) -> Option<&'static str> {
@@ -968,8 +969,9 @@ const fn sweep_order(dataset: RetentionDataset) -> Option<&'static str> {
         // `idx_autumn_job_tracking_updated_at`.
         RetentionDataset::JobTracking => Some("updated_at"),
         // `idx_autumn_jobs_status_finished` also returns the `ttl` unique jobs that the
-        // filter keeps, and its dead entries. Each batch fetches them again. At 1,000,000
-        // rows that reads 7 times the buffers of a synchronized sequential scan.
+        // filter keeps, and each batch fetches them again. Heap order reads fewer buffers
+        // in a steady tick, and in a backlog pass at the default `shared_buffers`.
+        // Measurements: docs/perf/retention-sweep/README.md.
         RetentionDataset::JobHistory
         // The `NOT EXISTS` keeps every assignment of a live experiment. In `assigned_at`
         // order, each batch fetches all of those it already passed from the heap again,
@@ -997,12 +999,16 @@ fn sweep_order_clause(dataset: RetentionDataset) -> String {
 /// batch size.
 ///
 /// The sub-select returns the `ctid` of each row, and the `DELETE` reads those
-/// rows with a TID scan. With a key, the `DELETE` finds each row again through
-/// the primary-key index: one index probe for each row.
+/// rows with a TID scan. A key match finds each row again through the
+/// primary-key index, one probe for each row.
 ///
 /// The `DELETE` checks the predicate again at delete time. A concurrent update
 /// that makes a row not stale keeps that row. A row that an update moved can
 /// stay until a later batch.
+///
+/// The sweep tables are plain tables. In a partitioned table, a `ctid` is not
+/// unique, and a batch can delete more than `$2` rows. Each row it deletes is
+/// still stale.
 #[cfg(any(test, all(feature = "db", not(feature = "sqlite"))))]
 fn sweep_batch_sql(dataset: RetentionDataset) -> Option<String> {
     let (table, predicate) = stale_row_predicate(dataset)?;
@@ -1399,8 +1405,9 @@ fn stale_row_predicate_sqlite(
 /// batch size.
 ///
 /// The sub-select returns the `rowid` of each row, and the `DELETE` finds each
-/// row in the table b-tree. A text key makes it read the key's index first.
-/// The `DELETE` checks the predicate again at delete time.
+/// row in the table b-tree. With a text key, `id IN` reads the key's index
+/// before the table b-tree. The `DELETE` checks the predicate again at delete
+/// time.
 #[cfg(any(test, all(feature = "db", feature = "sqlite")))]
 fn sweep_batch_sql_sqlite(dataset: RetentionDataset) -> Option<String> {
     let (table, predicate, _) = stale_row_predicate_sqlite(dataset)?;
@@ -2553,13 +2560,35 @@ mod tests {
                 )),
                 "{dataset}: {sql}"
             );
-            assert!(!sql.contains(" id IN ("), "{dataset}: {sql}");
             assert_eq!(
                 sql.matches(predicate.as_str()).count(),
                 2,
                 "{dataset}: {sql}"
             );
         }
+    }
+
+    #[test]
+    fn a_batch_is_one_delete_with_a_bounded_sub_select() {
+        assert_eq!(
+            sweep_batch_sql(RetentionDataset::JobTracking).as_deref(),
+            Some(
+                "DELETE FROM autumn_job_tracking WHERE updated_at < $1 AND ctid = ANY(ARRAY(\
+                 SELECT ctid FROM autumn_job_tracking WHERE updated_at < $1 \
+                 ORDER BY updated_at LIMIT $2))"
+            )
+        );
+        assert_eq!(
+            sweep_batch_sql_sqlite(RetentionDataset::CommitHooks).as_deref(),
+            Some(
+                "DELETE FROM autumn_repository_commit_hooks WHERE status IN \
+                 ('completed', 'failed', 'after_hook_failed') AND finished_at IS NOT NULL \
+                 AND finished_at < ?1 AND rowid IN (SELECT rowid FROM \
+                 autumn_repository_commit_hooks WHERE status IN \
+                 ('completed', 'failed', 'after_hook_failed') AND finished_at IS NOT NULL \
+                 AND finished_at < ?1 LIMIT ?2)"
+            )
+        );
     }
 
     #[test]

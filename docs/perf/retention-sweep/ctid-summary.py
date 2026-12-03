@@ -12,7 +12,7 @@ import re
 import sys
 
 rows = {}
-for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.txt"))):
+for path in sorted(glob.glob(os.path.join(sys.argv[1], "sb*-*-*.txt"))):
     tag, variant, n = os.path.basename(path)[:-4].split("-")
     table = None
     for line in open(path):
@@ -33,7 +33,7 @@ for tag in ("sb128", "sb2g"):
             if not base:
                 continue
             cells = [f"{n:>8}"]
-            for v in "ABCDE":
+            for v in "ABCDER":
                 r = rows.get((tag, n, table, v))
                 if r:
                     delta = (r[0] - base[0]) * 100 / base[0]

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Write the five sweep variants that ctid-matrix.sh measures.
 
-Give it data_retention.rs from before the ctid change (git show 1e9446f:...).
-It writes A.rs to E.rs into <out_dir>:
+Give it data_retention.rs from before the ctid change:
+`git show 1e9446f:crates/autumn-web/src/data_retention.rs`. It writes A.rs to
+E.rs and R.rs into <out_dir>:
 
   A  key IN (sub-select), index order for jobs, hooks and tracking (before)
   B  ctid, index order for jobs, hooks and tracking
   C  ctid, index order for hooks and tracking only (after)
   D  ctid, no index order
   E  key IN (sub-select), index order for hooks and tracking only
+  R  key IN (sub-select), no index order (the last release)
 
     ctid-variants.py <data_retention.rs> <out_dir>
 """
@@ -42,6 +44,7 @@ variants = {
     "C": c,
     "D": no_order(no_order(c, HOOKS), TRACK),
     "E": no_order(src, JOBS),
+    "R": no_order(no_order(no_order(src, JOBS), HOOKS), TRACK),
 }
 for name, text in variants.items():
     (out / f"{name}.rs").write_text(text)

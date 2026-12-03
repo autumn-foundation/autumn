@@ -1140,26 +1140,28 @@ struct ScanRow {
     #[diesel(sql_type = diesel::sql_types::BigInt)]
     pkey_scans: i64,
     #[diesel(sql_type = diesel::sql_types::BigInt)]
+    inserted: i64,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
     deleted: i64,
 }
 
-/// For each sweep table: the scans of its primary-key index and the rows
-/// deleted from it, from the statistics views. A new connection each call
-/// reads a fresh statistics snapshot.
+/// For each sweep table: the scans of its primary-key index, and the rows
+/// inserted into it and deleted from it, from the statistics views. A new
+/// connection each call reads a fresh statistics snapshot.
 fn sweep_table_stats(url: &str) -> Vec<ScanRow> {
     let mut conn = PgConnection::establish(url).expect("db connection");
     diesel::RunQueryDsl::load(
         diesel::sql_query(
             "SELECT t.relname::TEXT AS relname, \
                     COALESCE(SUM(i.idx_scan), 0)::BIGINT AS pkey_scans, \
-                    t.n_tup_del AS deleted \
+                    t.n_tup_ins AS inserted, t.n_tup_del AS deleted \
              FROM pg_stat_user_tables t \
              JOIN pg_stat_user_indexes i ON i.relid = t.relid \
              JOIN pg_index x ON x.indexrelid = i.indexrelid AND x.indisprimary \
              WHERE t.relname IN ('autumn_jobs', 'autumn_job_tracking', \
                                  'autumn_repository_commit_hooks', \
                                  'autumn_experiment_assignments') \
-             GROUP BY t.relname, t.n_tup_del \
+             GROUP BY t.relname, t.n_tup_ins, t.n_tup_del \
              ORDER BY 1",
         ),
         &mut conn,
@@ -1167,11 +1169,28 @@ fn sweep_table_stats(url: &str) -> Vec<ScanRow> {
     .expect("statistics")
 }
 
+/// Wait until the statistics of all four sweep tables satisfy `done`, then a
+/// second more for late messages. Postgres 11 sends statistics when a session
+/// ends or goes idle, and delivers them a little later.
+async fn settled_stats(url: &str, done: impl Fn(&ScanRow) -> bool) -> Vec<ScanRow> {
+    for _ in 0..100 {
+        let stats = sweep_table_stats(url);
+        if stats.len() == 4 && stats.iter().all(&done) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let stats = sweep_table_stats(url);
+    assert_eq!(stats.len(), 4, "the statistics of the sweep tables");
+    stats
+}
+
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
-async fn a_sweep_never_probes_a_primary_key() {
+async fn a_sweep_never_scans_a_primary_key_index() {
     // The sub-select already found each row. A batch that finds it again by key
-    // reads the primary-key index once per row.
+    // scans the primary-key index for each row.
     const ROWS: i64 = 3_000;
     let (_pool, url, _container) = start_pg().await;
     let mut setup = PgConnection::establish(&url).expect("db connection");
@@ -1195,8 +1214,9 @@ async fn a_sweep_never_probes_a_primary_key() {
         ))
         .expect("seed");
     drop(setup);
+    let before = settled_stats(&url, |row| row.inserted == ROWS).await;
 
-    // A pool of its own: closing it ends its sessions, which flushes their statistics.
+    // A pool of its own: closing it ends its sessions, which sends their statistics.
     let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&url);
     let sweep_pool = Pool::builder(manager).max_size(1).build().expect("pool");
     let mut config = config_with_windows();
@@ -1205,46 +1225,70 @@ async fn a_sweep_never_probes_a_primary_key() {
     let reports = run_retention(&state, &RetentionRunOptions::default())
         .await
         .expect("sweep");
-    for report in reports.iter().filter(|r| r.rows_removed > 0) {
+    for dataset in [
+        "job_history",
+        "job_tracking",
+        "commit_hooks",
+        "experiment_assignments",
+    ] {
+        let report = reports
+            .iter()
+            .find(|r| r.dataset == dataset)
+            .expect("reported");
         assert_eq!(report.error, None, "{report:?}");
+        assert_eq!(report.rows_removed, 3_000, "{report:?}");
     }
     drop(state);
     sweep_pool.close();
     drop(sweep_pool);
+    let after = settled_stats(&url, |row| row.deleted == ROWS).await;
 
-    // Wait until the statistics show every delete, then once more for late messages.
-    let mut stats = sweep_table_stats(&url);
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(
+            after.pkey_scans, before.pkey_scans,
+            "the sweep of {} scanned its primary-key index",
+            after.relname
+        );
+    }
+
+    // The counter works: one lookup by key shows as one primary-key scan.
+    let mut probe = PgConnection::establish(&url).expect("db connection");
+    probe
+        .batch_execute("SET enable_seqscan = off; SELECT 1 FROM autumn_jobs WHERE id = 'x';")
+        .expect("probe");
+    drop(probe);
+    let jobs_scans = |stats: &[ScanRow]| {
+        stats
+            .iter()
+            .find(|row| row.relname == "autumn_jobs")
+            .map(|row| row.pkey_scans)
+    };
+    let expected = jobs_scans(&after).map(|scans| scans + 1);
+    let mut probed = sweep_table_stats(&url);
     for _ in 0..100 {
-        if stats.len() == 4 && stats.iter().all(|row| row.deleted == ROWS) {
+        if jobs_scans(&probed) == expected {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        stats = sweep_table_stats(&url);
+        probed = sweep_table_stats(&url);
     }
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    stats = sweep_table_stats(&url);
-
-    assert_eq!(stats.len(), 4);
-    for row in &stats {
-        assert_eq!(row.deleted, ROWS, "{} was not fully swept", row.relname);
-        // Nothing before the sweep reads a primary key.
-        assert_eq!(
-            row.pkey_scans, 0,
-            "the sweep of {} probed its primary key",
-            row.relname
-        );
-    }
+    assert_eq!(
+        jobs_scans(&probed),
+        expected,
+        "the key lookup was not counted"
+    );
 }
 
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
-async fn a_row_revived_while_a_batch_waits_on_it_survives() {
+async fn a_job_replayed_while_a_batch_waits_on_it_survives() {
     let (pool, url, _container) = start_pg().await;
     for i in 0..5 {
         insert_job(&pool, &format!("old-{i}"), "completed", 90).await;
     }
 
-    // Another session replays `old-0`, touches `old-1` (still stale), and holds both row locks.
+    // Another session replays `old-0` and updates `old-1`, and holds both row locks. The
+    // update moves `old-1` to a new ctid, and `old-1` stays stale.
     let mut holder = PgConnection::establish(&url).expect("db connection");
     holder
         .batch_execute(
@@ -1289,7 +1333,7 @@ async fn a_row_revived_while_a_batch_waits_on_it_survives() {
     assert_eq!(
         ids(&pool, "SELECT id AS value FROM autumn_jobs ORDER BY id").await,
         vec!["old-0".to_owned()],
-        "the replayed job survives, and the touched one is swept"
+        "the replayed job survives, and the updated job is swept"
     );
     assert_eq!(reports[0].rows_removed, 4);
     assert!(!reports[0].truncated, "{:?}", reports[0]);

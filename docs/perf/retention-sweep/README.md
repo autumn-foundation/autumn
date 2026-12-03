@@ -1,7 +1,8 @@
 # Retention sweep: read each batch in index order
 
 > **Changed later.** Jobs no longer read in index order, and every batch now
-> finds its rows by `ctid`. See [Find each batch's rows by ctid](#find-each-batchs-rows-by-ctid)
+> finds its rows by `ctid`. New Ledger profiles replace the ones that "Ledger
+> catalog" names. See [Find each batch's rows by ctid](#find-each-batchs-rows-by-ctid)
 > at the end.
 
 Harness: `extract_sql.py` prints the Postgres SQL that `sweep_postgres` in
@@ -225,118 +226,137 @@ statements are removed.
 
 ## Find each batch's rows by ctid
 
-Harness: `ctid-variants.py`, `ctid-matrix.sh`, `ctid-summary.py`,
-`sqlite-rowid-bench.py`. Artifacts: `ctid/<server>-<variant>-<rows>.txt`.
+Harness: `ctid-variants.py`, `ctid-matrix.sh`, `ctid-summary.py`, `steady.sh`,
+`sqlite-rowid-bench.py`. Artifacts are in `ctid/`.
 
 ### Change
 
-The batch was
-`DELETE … WHERE <predicate> AND id IN (SELECT id … LIMIT 500)`. The sub-select
-finds each row, and the `DELETE` then finds it again through the primary-key
-index: 500 index probes per batch, on random UUID leaf pages. Now the batch is
-`DELETE … WHERE <predicate> AND ctid = ANY(ARRAY(SELECT ctid … LIMIT 500))`.
-The `DELETE` reads the rows with a `Tid Scan` and does not touch the primary
-key. Postgres 11 and 16 both plan the `Tid Scan`.
+The batch was `DELETE … WHERE <predicate> AND id IN (SELECT id … LIMIT 500)`.
+The sub-select finds each row. Then the `DELETE` finds it again through the
+primary-key index: 500 index probes per batch, on random UUID leaf pages. Now
+the batch is `DELETE … WHERE <predicate> AND ctid = ANY(ARRAY(SELECT ctid …
+LIMIT 500))`. On a large table the `DELETE` reads the rows with a `Tid Scan`
+and does not touch the primary key. `explain-pg11-ctid.txt` shows this plan on
+Postgres 11.
 
-`autumn_jobs` also stops reading in index order. The index returns the `ttl`
-unique jobs that the filter keeps, and its dead entries, and every batch
-fetches them again. A sequential scan on a table larger than
-`shared_buffers / 4` starts where the last scan stopped
-(`synchronize_seqscans`), so it reads each page about once. Hooks and
-tracking records keep their index order: without it they cost 2 to 3 times
-more at 2 GB.
+Jobs also stop reading in index order. `idx_autumn_jobs_status_finished`
+returns the `ttl` unique jobs that the filter keeps, and each batch fetches
+them again. Hooks and tracking records keep their index order.
 
 On SQLite, the batch is `rowid IN (SELECT rowid …)` for the same reason.
 
 ### Variants
 
-`ctid-variants.py` writes five variants of the source before the change:
+`ctid-variants.py` writes six variants of the source before the change
+(`1e9446f`):
 
 | | finds rows by | index order for |
 |:--|:--|:--|
-| A (before) | key | jobs, hooks, tracking |
+| R (last release) | key | none |
+| A (`1e9446f`, not released) | key | jobs, hooks, tracking |
 | B | `ctid` | jobs, hooks, tracking |
-| **C (after)** | `ctid` | hooks, tracking |
+| **C (this change)** | `ctid` | hooks, tracking |
 | D | `ctid` | none |
 | E | key | hooks, tracking |
 
-### Measurement
+### Backlog pass
 
-The fixture and pass of `run.sh`, 30-day window, on Postgres 16, at two
-values of `shared_buffers`. Buffers of the batch `DELETE` over one full pass,
-from `pg_stat_statements`. Every variant deletes the same number of rows with
-the same number of statements. `temp_blks_written` is 0 everywhere.
+The fixture and pass of `run.sh`, 30-day window, Postgres 16, at two values
+of `shared_buffers`. The table gives the buffers of the batch `DELETE` over
+one full pass, from `pg_stat_statements`. Every variant runs the same number
+of statements. The deleted rows differ by at most 2, because the fixture's
+cutoff follows the clock. `temp_blks_written` is 0 everywhere.
 
-At 128 MB every table here is larger than `shared_buffers / 4`, so its
-sequential scans are synchronized. At 2 GB no table here is.
+A sequential scan of a table larger than `shared_buffers / 4` starts where
+the last scan stopped (`synchronize_seqscans`). At 128 MB (4,096 pages) that
+is true of every table at 1,000,000 rows. At 2 GB it is true of no table
+here.
 
-| shared_buffers | rows | table | A (before) | C (after) | delta |
-|:--|--:|:--|--:|--:|--:|
-| 128 MB | 100,000 | `autumn_jobs` | 468,171 | 103,633 | −78% |
-| 128 MB | 400,000 | `autumn_jobs` | 2,237,993 | 412,755 | −82% |
-| 128 MB | 1,000,000 | `autumn_jobs` | 8,586,273 | 1,032,589 | **−88%** |
-| 128 MB | 1,000,000 | `autumn_job_tracking` | 3,704,230 | 1,872,420 | −49% |
-| 128 MB | 1,000,000 | `autumn_repository_commit_hooks` | 3,297,241 | 1,876,262 | −43% |
-| 128 MB | 1,000,000 | `autumn_experiment_assignments` | 1,997,992 | 806,102 | −60% |
-| 2 GB | 100,000 | `autumn_jobs` | 431,098 | 204,977 | −52% |
-| 2 GB | 400,000 | `autumn_jobs` | 2,175,803 | 2,087,267 | −4% |
-| 2 GB | 1,000,000 | `autumn_jobs` | 8,491,737 | 11,690,557 | **+38%** |
-| 2 GB | 1,000,000 | `autumn_job_tracking` | 3,696,211 | 1,885,105 | −49% |
-| 2 GB | 1,000,000 | `autumn_repository_commit_hooks` | 3,237,044 | 1,913,045 | −41% |
-| 2 GB | 1,000,000 | `autumn_experiment_assignments` | 3,856,903 | 2,665,016 | −31% |
+1,000,000 rows:
 
-`ctid-summary.py ctid` prints every cell. Hooks, tracking and assignments
-gain from `ctid` at every size and setting (−28% to −60%).
+| shared_buffers | table | R (release) | A (`1e9446f`) | C (this change) | C against R |
+|:--|:--|--:|--:|--:|--:|
+| 128 MB | `autumn_jobs` | 2,397,473 | 8,586,273 | 1,032,589 | −57% |
+| 128 MB | `autumn_job_tracking` | 2,876,424 | 3,704,230 | 1,872,420 | −35% |
+| 128 MB | `autumn_repository_commit_hooks` | 3,262,153 | 3,297,241 | 1,876,262 | −42% |
+| 128 MB | `autumn_experiment_assignments` | 1,997,979 | 1,997,992 | 806,102 | −60% |
+| 2 GB | `autumn_jobs` | 13,055,441 | 8,491,737 | 11,690,557 | −10% |
+| 2 GB | `autumn_job_tracking` | 14,481,704 | 3,696,211 | 1,885,105 | −87% |
+| 2 GB | `autumn_repository_commit_hooks` | 7,695,544 | 3,237,044 | 1,913,045 | −75% |
+| 2 GB | `autumn_experiment_assignments` | 3,856,916 | 3,856,903 | 2,665,016 | −31% |
 
-### The cost: jobs at 2 GB
+`ctid-summary.py ctid` prints every cell. C reads fewer buffers than R in
+every cell. Against A, C reads fewer in every cell but one: jobs at 2 GB and
+1,000,000 rows, +38%. There, B is −14%. A was never released.
 
-The +38% is the one cell that gets worse. It needs both:
+### Steady tick
 
-* a jobs table smaller than `shared_buffers / 4`, so its scans are not
-  synchronized, and every batch reads again from the first page;
-* enough stale rows that the pass runs near the 1,000-batch cap.
+`steady.sh`: the pass after the backlog is gone. It sweeps the fixture at 30
+days, runs `VACUUM ANALYZE`, moves the cutoff one hour, and measures that
+pass. 1,000,000 rows. The results are the same at 128 MB and 2 GB:
 
-The cap bounds it: a pass deletes at most 500,000 rows, so the re-read pages
-stop growing there. Variant B keeps the jobs index order. It is −14% to −37%
-in every cell, but at 128 MB it reads 7 times the buffers of C at 1M rows.
-Index order also deletes `failed` jobs before old `completed` ones, so a
-truncated pass did not delete the oldest rows first. Heap order is about the
-order the app wrote the rows.
+| table | R | A | B | C |
+|:--|--:|--:|--:|--:|
+| `autumn_jobs` | 22,686 | 31,383 | 29,751 | 21,051 |
+| `autumn_job_tracking` | 1,032 | 1,033 | 1,527 | 1,531 |
+| `autumn_repository_commit_hooks` | 873 | 874 | 1,391 | 1,391 |
+| `autumn_experiment_assignments` | 36,315 | 36,315 | 34,200 | 34,200 |
 
-A cursor that each batch carries to the next one would remove the re-reads in
-both settings. That is a change to the loop, not to the statement, and it is
-not in this change.
+In a steady tick the stale rows are few and close together. For hooks and
+tracking, the key form then plans a hash semi-join over a short index range
+and does not probe the primary key. The `Tid Scan` reads one buffer per row.
+That is about 500 more buffer hits per tick, with no extra reads.
+
+### Why jobs have no index order
+
+* In a steady tick, heap order reads fewer buffers than index order (21,051
+  against 29,751 for B).
+* In a backlog pass with synchronized scans, heap order reads 7 times fewer
+  buffers than B (1,032,589 against 7,306,214 at 128 MB).
+* In a backlog pass without synchronized scans, B reads fewer buffers. At
+  1,000,000 rows and 2 GB, C reads 4.35M more than B. That equals the
+  steady-tick difference of about 500 hourly ticks.
+* Index order deletes `failed` jobs before old `completed` ones. Heap order is
+  near the order of insert, so a pass that stops at the cap leaves the newest
+  stale rows.
+
+Without synchronized scans, each batch reads from the first page again. The
+cap stops the growth that comes from pages earlier batches emptied. It does
+not stop the reads of pages that hold kept rows before the first stale row.
+A cursor that each batch passes to the next one removes both. That is a
+change to the loop, and it is not in this change.
 
 ### Concurrent updates
 
 The `DELETE` checks the predicate again at delete time, as before. On
-Postgres 16, a test session held two stale rows locked: it replayed one to
-`enqueued` and touched the other. The batch waited, then kept the replayed
-row and skipped the touched row, whose `ctid` had changed. The next batch
-deleted the touched row. `a_row_revived_while_a_batch_waits_on_it_survives`
+Postgres 16, a test session held two stale rows locked. It replayed one to
+`enqueued` and updated the other. The batch waited. Then it kept the replayed
+row and skipped the updated row, whose `ctid` had changed. The next batch
+deleted the updated row. `a_job_replayed_while_a_batch_waits_on_it_survives`
 in `framework_retention_pg.rs` tests this.
 
 ### SQLite
 
-`sqlite-rowid-bench.py`: 400,000 jobs with a text key, half stale, SQLite
-3.53. Median of three passes:
+`sqlite-rowid-bench.py`: 400,000 jobs with a text key, half of them stale,
+SQLite 3.53. Median of three passes (`ctid/sqlite-400000*.txt`):
 
 | | `id IN` | `rowid IN` |
 |:--|--:|--:|
-| no `ANALYZE` | 16.9 s | 6.9 s (−59%) |
-| after `ANALYZE` | 4.7 s | 4.8 s |
+| no `ANALYZE` | 24.7 s | 7.2 s (−71%) |
+| after `ANALYZE` | 5.8 s | 5.1 s (−13%) |
 
 ### Equivalence
 
-`equivalence.sh <before> <after> 1000000` (`equivalence-ctid.txt`). Both
-revisions leave identical tables, with the edge cases above.
+`equivalence.sh 1e9446f <this change> 1000000` (`equivalence-ctid.txt`). Both
+revisions leave identical tables. The edge cases are those of the first
+"Equivalence" section.
 
 ### Ledger catalog
 
-New profiles for the Postgres statements come from `catalog_record.py` and
-`scripts/perf/ledger_catalog.py update` (`0d1389f5360a67ac`, `31c0025fb5d30833`,
-`a7c1811e94633dcd`, `7f68f4b8cfe82d9d`). New profiles for the SQLite statements
-come from a capture of `sqlite_framework_retention` (`4c5860a0e4126c27`,
-`c6d552a579b343ce`, `e4a14c18a6e0de2e`). Their plans find each row by
-`rowid`, not through `sqlite_autoindex_*`. The profiles of the replaced
-statements are removed.
+The Postgres profiles come from `catalog_record.py` and
+`scripts/perf/ledger_catalog.py update`: `0d1389f5360a67ac`,
+`31c0025fb5d30833`, `a7c1811e94633dcd` and `7f68f4b8cfe82d9d`. The SQLite
+profiles come from a capture of `sqlite_framework_retention`:
+`4c5860a0e4126c27`, `c6d552a579b343ce` and `e4a14c18a6e0de2e`. Their plans
+find each row by `rowid`, not through `sqlite_autoindex_*`. The profiles of
+the replaced statements are removed.

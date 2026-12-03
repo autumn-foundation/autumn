@@ -71,7 +71,8 @@ def lookup(fn, dataset):
     return literals(fn_body(fn).split("_ =>", 1)[1])[0]
 
 
-# The batch DELETE: in `sweep_batch_sql`, or inline in `sweep_postgres` before it.
+# The batch DELETE: in `sweep_batch_sql`, or, in older revisions, inline in
+# `sweep_postgres`.
 batch_fn = "sweep_batch_sql" if "fn sweep_batch_sql(" in text else "sweep_postgres"
 delete = next(s for s in literals(fn_body(batch_fn)) if s.startswith("DELETE FROM"))
 count = next(s for s in literals(fn_body("count_stale")) if s.startswith("SELECT COUNT"))
@@ -80,6 +81,8 @@ count = next(s for s in literals(fn_body("count_stale")) if s.startswith("SELECT
 def order(dataset):
     """`{order}`: " ORDER BY <sweep_order>", or "" where sweep_order is None."""
     got = arm("sweep_order", dataset)
+    if got is None:
+        sys.exit(f"extract_sql.py: no `sweep_order` arm names {dataset}")
     return f" ORDER BY {got[0]}" if got else ""
 
 
