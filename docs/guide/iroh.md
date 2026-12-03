@@ -5,9 +5,9 @@ key: the **endpoint id**. A peer dials the id. The TLS handshake proves that
 the remote end holds the key. With a relay, iroh also goes through NAT.
 
 Autumn uses one iroh endpoint per process. The cluster
-(`[cluster] transport = "iroh"`) can run on it, and the app can serve iroh
-peers over it. Calling services over iroh (`iroh://` base URLs) comes later
-(#3818).
+(`[cluster] transport = "iroh"`) can run on it, the app can serve iroh
+peers over it, and `http::Client` can call services at `iroh://` URLs. The
+`autumn` CLI can reach a node over iroh too.
 
 Build with the `iroh` feature:
 
@@ -141,6 +141,9 @@ allowed_peers = ["af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f28938334
   as its own client. The address routes nowhere.
 - `Forwarded`, `X-Forwarded-*` and `X-Real-IP` are removed from each request.
   An iroh peer is never a trusted proxy.
+- A request whose host is the node's endpoint id passes
+  `[security.trusted_hosts]`: the handshake proved that the peer dialed that
+  key. Autumn's clients send that host. Another host goes through the check.
 - The request limits of `[server.http]` apply: head size and time, idle
   connections, `max_connections`. At shutdown, in-flight requests get
   `shutdown_timeout_secs` to finish, as on TCP.
@@ -201,6 +204,70 @@ async fn order_count(state: &AppState) -> Result<String, autumn_web::http::Clien
   dropped. A `3xx` comes back as it is: the client does not follow
   redirects on iroh. `pin_to`, `get_ssrf_safe` and `follow_redirects` fail
   with `ClientError::Iroh`.
+
+## Reach a node from the CLI
+
+The `autumn` CLI can reach `/actuator`, MCP and any other route of an app
+that serves iroh peers (`serve_app = true`). The node needs no open TCP
+port. Install the CLI with the `iroh` feature:
+
+```bash
+cargo install autumn-cli --features iroh
+```
+
+The CLI has its own endpoint id. Print it, and add it to the node's
+`allowed_peers`:
+
+```bash
+autumn iroh id
+```
+
+The CLI creates its secret key on first use, at
+`<config dir>/autumn/iroh/cli.key`, with mode `0600`. `--iroh-key <path>`
+(or `AUTUMN_CLI_IROH_KEY`) uses another file.
+
+`autumn monitor` and `autumn export` take an `iroh://` URL:
+
+```bash
+autumn monitor --url iroh://<endpoint-id>@203.0.113.7:7947
+```
+
+For other tools, `autumn iroh forward` opens a local HTTP port to the node:
+
+```bash
+autumn iroh forward iroh://<endpoint-id>@203.0.113.7:7947
+curl http://127.0.0.1:7070/actuator/health
+```
+
+- An MCP client uses `http://127.0.0.1:7070/mcp`.
+- Each request goes to the node as HTTP/3 over iroh. The node sees the
+  CLI's endpoint id as the caller.
+- The port listens on loopback (`--listen`, default `127.0.0.1:7070`). Every
+  process that can reach the port calls the node as the CLI's endpoint id.
+  To listen on another address, pass `--allow-non-loopback`.
+- A request body over 16 MiB gets `413`. A failed dial gets `502`. A
+  request with no answer in `--timeout-secs` (default 60) gets `504`.
+- The response comes back whole. A stream that does not end (server-sent
+  events on `GET`, WebSockets) does not work through the port.
+- The REPL (`autumn console --repl`) runs on your machine against the
+  database, not on the node. It does not go over iroh.
+
+To reach a node behind NAT, the CLI and the node need a relay. The CLI uses
+no relay by default. Set the same relays as the node:
+
+| Flag | Env | Meaning |
+| --- | --- | --- |
+| `--iroh-relay` | `AUTUMN_CLI_IROH_RELAY` | `disabled` (default), `n0`, or relay URLs, comma-separated. |
+| `--iroh-allow-http-relay` | | Accept `http://` relay URLs. |
+| `--iroh-n0-dns` | | Find the node by id through the DNS of n0. |
+| `--iroh-key` | `AUTUMN_CLI_IROH_KEY` | The CLI's secret key file. |
+
+```bash
+autumn iroh forward <endpoint-id> --iroh-relay n0 --iroh-n0-dns
+```
+
+`autumn_web::iroh::Gateway` is the same port as a library type, for your
+own tools.
 
 ## The cluster on iroh
 

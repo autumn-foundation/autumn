@@ -1770,6 +1770,11 @@ jobs:
             config::tests::cluster_iroh config::tests::env_override_sets_iroh \
             | tee "${RUNNER_TEMP}/iroh-lib.log"
           assert_ran "${RUNNER_TEMP}/iroh-lib.log" "autumn-web iroh unit tests"
+          # `autumn iroh` and `iroh://` URLs in the CLI. No default build has
+          # the CLI's `iroh` feature, so only this lane runs these.
+          cargo test -p autumn-cli --features iroh --bin autumn -- iroh:: \
+            | tee "${RUNNER_TEMP}/iroh-cli.log"
+          assert_ran "${RUNNER_TEMP}/iroh-cli.log" "autumn-cli iroh unit tests"
       - name: Run ACME-gated tests (certificate provisioning + renewal)
         if: matrix.lane == 'acme'
         # `acme` is not a default feature either, so the `test` job's workspace
