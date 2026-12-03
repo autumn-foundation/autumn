@@ -73,6 +73,13 @@ pub const CLIPPY_PLUGIN_SANDBOX: &str = r#"cargo clippy -p autumn-web --features
 pub const CLIPPY_REPL: &str =
     "cargo clippy -p autumn-web --features repl --all-targets -- -D warnings";
 
+/// Clippy over the CLI's off-by-default `iroh` feature (`autumn iroh`).
+///
+/// No other lane compiles the CLI with it. It runs in the `clippy-gated`
+/// shard, which already builds autumn-web with `iroh`.
+pub const CLIPPY_CLI_IROH: &str =
+    r#"cargo clippy -p autumn-cli --features "iroh" --bin autumn --tests -- -D warnings"#;
+
 /// One command in a lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -258,6 +265,12 @@ pub fn lint() -> Lane {
                 "clippy-gated",
                 "Clippy (autumn-web, gated request-path features — panic gate)",
                 CLIPPY_GATED,
+            )
+            .in_shard("clippy-gated"),
+            Step::cmd(
+                "clippy-cli-iroh",
+                "Clippy (autumn-cli, iroh)",
+                CLIPPY_CLI_IROH,
             )
             .in_shard("clippy-gated"),
             Step::cmd(
@@ -642,6 +655,7 @@ mod tests {
             CLIPPY_GATED,
             CLIPPY_PLUGIN_SANDBOX,
             CLIPPY_REPL,
+            CLIPPY_CLI_IROH,
         ] {
             let argv = argv::split(constant).unwrap();
             assert!(

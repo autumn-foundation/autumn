@@ -5815,6 +5815,29 @@ fn apply_layers_in_registration_order(
     router.layer(ComposedRegisteredLayers::new(layers))
 }
 
+/// A server-only marker: the transport proved the request's host.
+///
+/// The iroh serve path sets it when the request's authority is the node's own
+/// endpoint id: the handshake proved that the caller dialed that key. A
+/// client cannot set a request extension, so it cannot take this path.
+#[cfg(feature = "iroh")]
+#[derive(Debug, Clone, Copy)]
+pub struct TransportVerifiedHost;
+
+/// Whether the transport proved the host of `req`. See
+/// [`TransportVerifiedHost`].
+#[cfg(feature = "iroh")]
+pub fn transport_verified_host<B>(req: &Request<B>) -> bool {
+    req.extensions().get::<TransportVerifiedHost>().is_some()
+}
+
+/// Whether the transport proved the host of `req`. Always `false` without
+/// the `iroh` feature.
+#[cfg(not(feature = "iroh"))]
+pub const fn transport_verified_host<B>(_req: &Request<B>) -> bool {
+    false
+}
+
 /// Decide whether `req` clears the trusted-host policy, returning the rejection
 /// response when it does not.
 ///
@@ -5843,6 +5866,9 @@ fn trusted_host_rejection<B>(
     let host = parsed_host.and_then(normalize_trusted_host);
     let host_source_present = raw_host.is_some();
     if host.is_none() && !host_source_present && policy.allow_missing_host {
+        return None;
+    }
+    if transport_verified_host(req) {
         return None;
     }
     // A build render (`autumn build`, an ISR refresh) is made in process and
@@ -14190,6 +14216,36 @@ mod trusted_host_tests {
             .await
             .expect("request should complete");
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[cfg(feature = "iroh")]
+    #[tokio::test]
+    async fn trusted_host_accepts_a_host_the_transport_verified() {
+        let mut cfg = AutumnConfig::default();
+        cfg.security.trusted_hosts.hosts = vec!["example.com".into()];
+        let router = build_router(vec![], &cfg, crate::state::AppState::for_test());
+        let id = "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d";
+        let request = |verified: bool| {
+            let mut request = Request::builder()
+                .uri(format!("https://{id}/nope"))
+                .body(Body::empty())
+                .expect("request should build");
+            if verified {
+                request.extensions_mut().insert(TransportVerifiedHost);
+            }
+            request
+        };
+        let verified = router
+            .clone()
+            .oneshot(request(true))
+            .await
+            .expect("request should complete");
+        assert_eq!(verified.status(), StatusCode::NOT_FOUND);
+        let unverified = router
+            .oneshot(request(false))
+            .await
+            .expect("request should complete");
+        assert_eq!(unverified.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

@@ -2155,6 +2155,15 @@ allowed_peers = []                           # endpoint ids that may connect
 - `autumn_web::iroh::IrohNode` is on `AppState` when enabled:
   `register(alpn)` (applies `allowed_peers`), `connect(peer, alpn)`, `id()`,
   `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.
+- `autumn_web::iroh::Gateway::new(node, peer)?.serve(listener, shutdown)`
+  (with `http-client`) is a local HTTP/1.1 port to one iroh peer
+  (`max_body_bytes`, `max_response_bytes`, `max_in_flight`, `timeout`). It
+  refuses cross-site browser requests unless `allow_any_host()`.
+  The CLI (`--features iroh`): `autumn iroh id` prints its endpoint id for
+  `allowed_peers`; `autumn iroh forward <peer>` opens `127.0.0.1:7070` to
+  the node (`/actuator/health`, `/mcp`, `curl`); `autumn monitor` and
+  `autumn export` take `iroh://` URLs. Flags: `--iroh-relay`,
+  `--iroh-n0-dns`, `--iroh-key`.
 
 ### `[failure_capture]` — failure capsules (0.7.0, #1598)
 

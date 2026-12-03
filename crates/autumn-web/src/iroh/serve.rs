@@ -116,6 +116,8 @@ pub fn peer_socket_addr(id: &EndpointId) -> SocketAddr {
 struct IrohStamp {
     peer: IrohPeer,
     addr: SocketAddr,
+    /// This node's endpoint id, as a host.
+    local: String,
 }
 
 impl crate::h3_server::Stamp for IrohStamp {
@@ -127,11 +129,33 @@ impl crate::h3_server::Stamp for IrohStamp {
             .extensions
             .insert(axum::extract::ConnectInfo(self.addr));
         parts.extensions.insert(self.peer);
+        // The handshake proved that the peer dialed this node's key. A request
+        // for that key as its host is for this node, whatever
+        // `[security.trusted_hosts]` lists.
+        let own = parts
+            .uri
+            .authority()
+            .is_some_and(|authority| is_own_authority(authority.as_str(), &self.local));
+        if own {
+            parts
+                .extensions
+                .insert(crate::router::TransportVerifiedHost);
+        }
     }
 
     fn peer(&self) -> String {
         self.peer.endpoint_id.fmt_short().to_string()
     }
+}
+
+/// Whether `authority` is `local`, with an optional numeric port. Userinfo
+/// (`name@host`) does not match: code that reads `Host` would see the name.
+fn is_own_authority(authority: &str, local: &str) -> bool {
+    let name = authority
+        .rsplit_once(':')
+        .filter(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(authority, |(name, _)| name);
+    name.eq_ignore_ascii_case(local)
 }
 
 /// Serve `service` as HTTP/3 to iroh peers on `node`, until `shutdown`.
@@ -188,6 +212,7 @@ pub async fn serve_app<S, B>(
         let stamp = IrohStamp {
             addr: peer_socket_addr(&peer.endpoint_id),
             peer,
+            local: node.id().to_string(),
         };
         let closed = {
             let conn = conn.clone();
@@ -288,6 +313,51 @@ mod tests {
             bind_addr: "127.0.0.1:0".to_owned(),
             ..crate::config::IrohConfig::default()
         }
+    }
+
+    fn parts(uri: &str) -> axum::http::request::Parts {
+        Request::builder()
+            .uri(uri)
+            .body(())
+            .expect("a request")
+            .into_parts()
+            .0
+    }
+
+    #[test]
+    fn the_stamp_marks_only_the_nodes_own_authority() {
+        let local: EndpointId = "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d"
+            .parse()
+            .expect("an endpoint id");
+        let peer = IrohPeer {
+            endpoint_id: ::iroh::SecretKey::generate().public(),
+        };
+        let stamp = IrohStamp {
+            peer,
+            addr: peer_socket_addr(&peer.endpoint_id),
+            local: local.to_string(),
+        };
+        let verified = |uri: &str| {
+            let mut parts = parts(uri);
+            crate::h3_server::Stamp::stamp(&stamp, &mut parts);
+            parts
+                .extensions
+                .get::<crate::router::TransportVerifiedHost>()
+                .is_some()
+        };
+        assert!(verified(&format!("https://{local}/x")));
+        assert!(verified(&format!(
+            "https://{}/x",
+            local.to_string().to_uppercase()
+        )));
+        assert!(!verified("https://example.com/x"));
+        assert!(!verified(&format!("https://{local}.example.com/x")));
+        assert!(!verified(&format!("https://{}/x", peer.endpoint_id)));
+        assert!(!verified("/x"));
+        assert!(verified(&format!("https://{local}:443/x")));
+        // Userinfo names another host for code that reads `Host`.
+        assert!(!verified(&format!("https://acme.example.com@{local}/x")));
+        assert!(!verified(&format!("https://{local}:x/x")));
     }
 
     fn settings() -> ConnSettings {
