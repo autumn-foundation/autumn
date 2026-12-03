@@ -330,3 +330,13 @@ in `framework_retention_pg.rs` tests this.
 
 `equivalence.sh <before> <after> 1000000` (`equivalence-ctid.txt`). Both
 revisions leave identical tables, with the edge cases above.
+
+### Ledger catalog
+
+New profiles for the Postgres statements come from `catalog_record.py` and
+`scripts/perf/ledger_catalog.py update` (`0d1389f5360a67ac`, `31c0025fb5d30833`,
+`a7c1811e94633dcd`, `7f68f4b8cfe82d9d`). New profiles for the SQLite statements
+come from a capture of `sqlite_framework_retention` (`4c5860a0e4126c27`,
+`c6d552a579b343ce`, `e4a14c18a6e0de2e`). Their plans find each row by
+`rowid`, not through `sqlite_autoindex_*`. The profiles of the replaced
+statements are removed.
