@@ -676,7 +676,7 @@ fn is_offset(s: &str) -> bool {
             .is_some_and(|(h, m)| digits(h, 2) && digits(m, 2))
 }
 
-/// `YYYY-MM-DDTHH:MM[:SS][.fff][Z|±HH:MM]`.
+/// `YYYY-MM-DD`, then `T` or a space, then a time that `is_iso_time` accepts.
 fn is_iso_date_time(s: &str) -> bool {
     s.split_once(['T', ' '])
         .is_some_and(|(date, time)| is_iso_date(date) && is_iso_time(time))
@@ -1353,23 +1353,19 @@ mod tests {
         assert!(!is_iso_date_time("2026-11-27T"));
         assert!(is_iso_time("19:30"));
         assert!(!is_iso_time("7pm"));
-    }
-
-    #[test]
-    fn time_offsets_in_iso_8601_forms_pass() {
         for time in [
             "10:00:00Z",
             "10:00:00-05:00",
             "10:00:00+0530",
             "10:00:00+01",
-            "10:00.5",
+            "10:00:00.5",
         ] {
             assert!(is_iso_time(time), "{time}");
         }
     }
 
     #[test]
-    fn text_after_the_time_or_offset_fails() {
+    fn malformed_or_suffixed_times_fail() {
         for time in [
             "10:00:00-05:00[America/New_York]",
             "10:00:00Z[Etc/Unknown]",
@@ -1384,9 +1380,15 @@ mod tests {
         ] {
             assert!(!is_iso_time(time), "{time}");
         }
-        assert!(!is_iso_date_time(
-            "2026-01-01T10:00:00-05:00[America/New_York]"
-        ));
+    }
+
+    fn wrong_paths(report: &PageReport) -> Vec<&str> {
+        report
+            .findings
+            .iter()
+            .filter(|f| f.rule == "wrong-value")
+            .map(|f| f.path.as_str())
+            .collect()
     }
 
     #[test]
@@ -1396,16 +1398,14 @@ mod tests {
             &page(
                 r#"{"@context":"https://schema.org","@type":"Event","name":"x",
                 "startDate":"2026-01-01T10:00:00-05:00[America/New_York]",
-                "endDate":"2026-01-01T15:00:00Z"}"#,
+                "endDate":{"@value":"2026-01-01T15:00:00Z[UTC]","@type":"DateTime"},
+                "doorTime":"10:00:00-05:00[America/New_York]"}"#,
             ),
         );
-        let wrong: Vec<&str> = report
-            .findings
-            .iter()
-            .filter(|f| f.rule == "wrong-value")
-            .map(|f| f.path.as_str())
-            .collect();
-        assert_eq!(wrong, ["$.startDate"]);
+        assert_eq!(
+            wrong_paths(&report),
+            ["$.doorTime", "$.endDate[\"@value\"]", "$.startDate"]
+        );
     }
 
     #[test]
@@ -1418,13 +1418,7 @@ mod tests {
             .set("startDate", &start)
             .set("endDate", start.timestamp());
         let report = audit_html("page", &page(&node.to_json()));
-        let wrong: Vec<&str> = report
-            .findings
-            .iter()
-            .filter(|f| f.rule == "wrong-value")
-            .map(|f| f.path.as_str())
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(wrong_paths(&report), Vec::<&str>::new());
     }
 
     #[test]

@@ -47,9 +47,10 @@ async fn pancakes() -> Markup {
 - `set` takes any `Serialize` value: text, numbers, lists, `jiff` dates and
   times (written as ISO 8601), and other nodes. A value that is `null`
   removes the property.
-- A `jiff::ZonedDateTime` keeps its UTC offset and loses its zone name:
+- `set` keeps the UTC offset of a `jiff::ZonedDateTime` and removes its
+  `[zone]` part, because ISO 8601 has no `[zone]` part. For example,
   `2026-01-01T10:00:00-05:00[America/New_York]` becomes
-  `2026-01-01T10:00:00-05:00`. ISO 8601 has no `[zone]` part.
+  `2026-01-01T10:00:00-05:00`. A text value with this shape changes too.
 - `set_opt` sets the property only for `Some`.
 - `JsonLd::graph([…])` puts several nodes under one `@context`.
 - `id(iri)` sets `@id`, so other nodes can refer to this one.
@@ -251,7 +252,7 @@ writes.
 | `missing-type` | error | A top-level node has no `@type`. |
 | `missing-required` | error | Google requires a property the node lacks. |
 | `unknown-property` | warning | The type has no such property. The message suggests the closest one. |
-| `wrong-value` | warning | The value does not fit the property: a date that is not ISO 8601 (text after the time or offset, such as `[America/New_York]`, too), a URL that is not one, a number that is text, a node of the wrong type, an enumeration value that is not a member. |
+| `wrong-value` | warning | The value does not fit the property: a date that is not ISO 8601 (for example, one that ends in `[America/New_York]`), a URL that is not one, a number that is text, a node of the wrong type, an enumeration value that is not a member. |
 | `empty-value` | warning | The value is an empty string or list. |
 | `missing-recommended` | warning | Google recommends a property a top-level node lacks. |
 | `unknown-type` | notice | The type is not in the CLI's vocabulary, so it is not checked. A name close to a known type is a warning instead, with a "did you mean". |
