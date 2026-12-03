@@ -397,8 +397,8 @@ impl OobSwap {
     /// carrier's `childNodes`, but an `HTMLTemplateElement` keeps its children
     /// in `.content` (a `DocumentFragment`), so `template.childNodes` is empty
     /// and htmx would append nothing. Child-node-inserting swaps must therefore
-    /// use a plain `<div>` carrier — whose real children live in `childNodes` —
-    /// while element-replacing swaps keep the `<template>` carrier (#1688).
+    /// use a plain `<div>` carrier — whose real children live in `childNodes`.
+    /// Element-replacing swaps use no carrier: see [`Self::replaces_element`].
     #[must_use]
     const fn inserts_child_nodes(&self) -> bool {
         match self {
@@ -416,6 +416,20 @@ impl OobSwap {
                     | OobMethod::AfterEnd
             ),
             Self::True | Self::OuterHTML | Self::Delete | Self::Custom(_) | Self::Raw => false,
+        }
+    }
+
+    /// Whether htmx replaces the target with the element that carries
+    /// `hx-swap-oob`. htmx 2 reads that element's `id` for `true` and
+    /// `outerHTML`, and it swaps that element in. So the attribute goes on the
+    /// fragment root, not on a carrier.
+    fn replaces_element(&self) -> bool {
+        match self {
+            Self::True | Self::OuterHTML | Self::Target(OobMethod::OuterHTML, _) => true,
+            Self::Custom(val) => {
+                val == "true" || val == "outerHTML" || val.starts_with("outerHTML:")
+            }
+            _ => false,
         }
     }
 }
@@ -453,7 +467,8 @@ struct OobFragment {
 /// // HtmxFragments implements `IntoResponse` and `maud::Render`
 /// let rendered = response.render().into_string();
 /// assert!(rendered.contains("<div>Task created successfully!</div>"));
-/// assert!(rendered.contains("<template hx-swap-oob=\"true\"><div id=\"flash-message\""));
+/// // htmx 2 reads `hx-swap-oob` from the fragment root, not from a carrier.
+/// assert!(rendered.contains("<template><div hx-swap-oob=\"true\" id=\"flash-message\""));
 /// // htmx inserts the carrier's child nodes for `innerHTML`, so the carrier
 /// // must be a `<div>` — a `<template>`'s children live in `.content`, giving
 /// // empty `childNodes`, so nothing would land in the DOM.
@@ -574,12 +589,22 @@ impl maud::Render for HtmxFragments {
             let rendered = &oob.markup.0;
             if has_oob_attribute(rendered) || matches!(oob.strategy, OobSwap::Raw) {
                 w.push_str(rendered);
+            } else if let Some(root) = oob
+                .strategy
+                .replaces_element()
+                .then(|| inject_hx_swap_oob(rendered, &oob.strategy.format_value(&oob.id)))
+                .flatten()
+            {
+                // The attribute is on the root. A plain `<template>` keeps any
+                // other root out of the main swap; htmx drops it.
+                w.push_str("<template>");
+                w.push_str(&root);
+                w.push_str("</template>");
             } else {
                 let value = oob.strategy.format_value(&oob.id);
                 // Positional and `innerHTML` swaps insert the carrier's
                 // `childNodes`. A `<template>` keeps its children in `.content`,
                 // so those swaps need a `<div>` carrier or nothing lands (#1688).
-                // Element-replacing swaps (`true`, `outerHTML`) keep the `<template>` htmx unwraps.
                 //
                 // The fragment must then be a valid child of a `<div>`: the
                 // parser drops a bare `<tr>`/`<td>`/`<tbody>`/`<option>`/`<col>`.
@@ -1206,7 +1231,7 @@ mod tests {
         );
         assert!(
             body_str
-                .contains("<template hx-swap-oob=\"true\"><div id=\"badge\">3</div></template>"),
+                .contains("<template><div hx-swap-oob=\"true\" id=\"badge\">3</div></template>"),
             "got: {body_str}"
         );
         // Positional swaps use a <div> carrier: a <template> has no childNodes (#1688).
@@ -1263,7 +1288,7 @@ mod tests {
             );
         }
 
-        // `true` (outerHTML by id) swaps keep the <template> carrier htmx unwraps.
+        // `true` (outerHTML by id) puts the attribute on the fragment root.
         let response = HtmxFragments::oob_only()
             .oob("badge", maud::html! { div id="badge" { "3" } })
             .into_response();
@@ -1273,7 +1298,7 @@ mod tests {
         let body_str = String::from_utf8(body.to_vec()).unwrap();
         assert_eq!(
             body_str,
-            "<template hx-swap-oob=\"true\"><div id=\"badge\">3</div></template>"
+            "<template><div hx-swap-oob=\"true\" id=\"badge\">3</div></template>"
         );
     }
 
@@ -1324,6 +1349,76 @@ mod tests {
         }
     }
 
+    /// htmx 2 reads `hx-swap-oob` from the element it swaps in. On a
+    /// `<template>` carrier it looks for `#` plus the template's own `id`,
+    /// finds nothing, and drops the fragment. Element-replacing swaps must put
+    /// the attribute on the fragment root. A plain `<template>` holds the
+    /// fragment, so a second root does not go into the main swap.
+    #[cfg(feature = "maud")]
+    #[test]
+    fn htmx_fragments_element_swap_puts_attribute_on_root() {
+        use maud::Render;
+
+        for (strategy, value) in [
+            (OobSwap::True, "true"),
+            (OobSwap::OuterHTML, "outerHTML"),
+            (
+                OobSwap::Target(OobMethod::OuterHTML, "#badge".to_string()),
+                "outerHTML:#badge",
+            ),
+            (
+                OobSwap::Custom("outerHTML:#badge".to_string()),
+                "outerHTML:#badge",
+            ),
+        ] {
+            let rendered = HtmxFragments::oob_only()
+                .oob_with_strategy("badge", strategy, maud::html! { div id="badge" { "3" } })
+                .render()
+                .into_string();
+            assert_eq!(
+                rendered,
+                format!(r#"<template><div hx-swap-oob="{value}" id="badge">3</div></template>"#),
+            );
+        }
+    }
+
+    /// Only the first root carries the attribute. The plain `<template>`
+    /// keeps the other roots out of the main swap.
+    #[cfg(feature = "maud")]
+    #[test]
+    fn htmx_fragments_element_swap_wraps_extra_roots() {
+        use maud::Render;
+
+        let fragment = maud::html! {
+            div id="badge" { "3" }
+            div id="other" {}
+        };
+        let rendered = HtmxFragments::oob_only()
+            .oob("badge", fragment)
+            .render()
+            .into_string();
+        assert_eq!(
+            rendered,
+            r#"<template><div hx-swap-oob="true" id="badge">3</div><div id="other"></div></template>"#
+        );
+    }
+
+    /// `delete` uses no fragment content, so the carrier keeps the attribute.
+    #[cfg(feature = "maud")]
+    #[test]
+    fn htmx_fragments_delete_keeps_template_carrier() {
+        use maud::Render;
+
+        let rendered = HtmxFragments::oob_only()
+            .oob_with_strategy("badge", OobSwap::Delete, maud::html! {})
+            .render()
+            .into_string();
+        assert_eq!(
+            rendered,
+            r#"<template hx-swap-oob="delete:#badge"></template>"#
+        );
+    }
+
     #[cfg(feature = "maud")]
     #[tokio::test]
     async fn htmx_fragments_empty_primary() {
@@ -1340,7 +1435,7 @@ mod tests {
 
         assert_eq!(
             body_str,
-            "<template hx-swap-oob=\"true\"><div id=\"badge\">3</div></template>"
+            "<template><div hx-swap-oob=\"true\" id=\"badge\">3</div></template>"
         );
     }
 

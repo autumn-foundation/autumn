@@ -504,21 +504,20 @@ impl Broadcast {
 
 #[cfg(feature = "maud")]
 fn htmx_oob_envelope(fragment: &maud::Markup) -> String {
-    use crate::htmx::HtmxFragments;
     use maud::Render;
-    HtmxFragments::oob_only()
-        .oob("", fragment.clone())
-        .render()
-        .into_string()
+    sse_oob_envelope(
+        "",
+        &crate::htmx::OobSwap::True,
+        &fragment.render().into_string(),
+    )
 }
 
 /// Format an OOB fragment for delivery over SSE.
 ///
-/// Unlike HTTP responses (where htmx's full swap pipeline unwraps `<template>`
-/// elements), the SSE swap pipeline processes `hx-swap-oob` on the *element
-/// itself*. Wrapping in `<template hx-swap-oob="...">` causes the attribute to
-/// land on the template node, whose `childNodes` is always empty — so htmx
-/// performs the swap on nothing.
+/// htmx processes `hx-swap-oob` on the *element itself*. Wrapping in
+/// `<template hx-swap-oob="...">` causes the attribute to land on the
+/// template node, whose `childNodes` is always empty — so htmx performs the
+/// swap on nothing.
 ///
 /// Correct SSE formats:
 /// - **`OobSwap::True`** (update) — inject `hx-swap-oob="true"` onto the root
@@ -1581,8 +1580,10 @@ mod tests {
 
         assert_eq!(sent, 1);
         let msg = rx.recv().await?;
-        assert!(msg.as_str().contains("hx-swap-oob"));
-        assert!(msg.as_str().contains("<li id=\"item-1\">one</li>"));
+        assert_eq!(
+            msg.as_str(),
+            r#"<li hx-swap-oob="true" id="item-1">one</li>"#
+        );
         Ok(())
     }
 
