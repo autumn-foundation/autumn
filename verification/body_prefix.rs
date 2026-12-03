@@ -6,19 +6,19 @@ verus! {
 // `crates/autumn-web/src/security/body_prefix.rs`.
 //
 // A body is a sequence of chunks. A chunk is `Some(bytes)`, or `None` for a
-// read error. The CSRF, submit-token and bot-protection layers scan the prefix
-// for a token, then forward the replay to the handler. The proofs show that
-// the prefix is the start of the body, and that the replay has the same bytes
-// and the same error as the body. Thus the handler never gets an empty or a
-// cut body in place of the real one.
+// read error. The proofs show that the prefix is the start of the body. They
+// also show that the replay has the same bytes as the body, and fails only
+// when the body fails. So the reader never gets an empty or a partial body in
+// place of the real one.
 
 pub type Chunks = Seq<Option<Seq<u8>>>;
 
 /// The result of the read.
 pub enum Collected {
-    /// The body is in the limit.
+    /// The body is not larger than the limit.
     Full(Seq<u8>),
-    /// The body is over the limit. `replay` is the stream the handler reads.
+    /// The body is larger than the limit. `replay` is the stream the reader
+    /// gets.
     Oversized { prefix: Seq<u8>, replay: Chunks },
     /// The stream failed before the limit.
     Errored,
@@ -52,13 +52,15 @@ pub open spec fn fails(s: Chunks) -> bool
     }
 }
 
-/// The chunks in front of the rest of the stream: the buffered bytes, if any,
-/// then the full chunk that went over the limit.
-pub open spec fn leading(buf: Seq<u8>, chunk: Seq<u8>) -> Chunks {
-    if buf.len() == 0 {
-        seq![Some(chunk)]
+/// The chunks in front of the rest of the stream: the prefix, if it is not
+/// empty, then the tail of the chunk that went over the limit.
+pub open spec fn leading(buf: Seq<u8>, chunk: Seq<u8>, remaining: int) -> Chunks {
+    let prefix = buf + chunk.subrange(0, remaining);
+    let tail = chunk.subrange(remaining, chunk.len() as int);
+    if prefix.len() == 0 {
+        seq![Some(tail)]
     } else {
-        seq![Some(buf), Some(chunk)]
+        seq![Some(prefix), Some(tail)]
     }
 }
 
@@ -81,7 +83,7 @@ pub open spec fn collect(buf: Seq<u8>, s: Chunks, limit: nat) -> Collected
                 if chunk.len() > remaining {
                     Collected::Oversized {
                         prefix: buf + chunk.subrange(0, remaining),
-                        replay: leading(buf, chunk) + s.drop_first(),
+                        replay: leading(buf, chunk, remaining) + s.drop_first(),
                     }
                 } else {
                     collect(buf + chunk, s.drop_first(), limit)
@@ -91,7 +93,8 @@ pub open spec fn collect(buf: Seq<u8>, s: Chunks, limit: nat) -> Collected
     }
 }
 
-/// Chunks that do not fail can go in front of a stream.
+/// When `a` does not fail, `a + b` has the bytes of `a`, then the bytes of
+/// `b`. It fails only when `b` fails.
 pub proof fn lemma_bytes_append(a: Chunks, b: Chunks)
     requires
         !fails(a),
@@ -118,43 +121,50 @@ pub proof fn lemma_bytes_append(a: Chunks, b: Chunks)
 }
 
 /// The leading chunks do not fail, and hold `buf + chunk`.
-pub proof fn lemma_leading(buf: Seq<u8>, chunk: Seq<u8>)
+pub proof fn lemma_leading(buf: Seq<u8>, chunk: Seq<u8>, remaining: int)
+    requires
+        0 <= remaining < chunk.len(),
     ensures
-        !fails(leading(buf, chunk)),
-        bytes(leading(buf, chunk)) == buf + chunk,
+        !fails(leading(buf, chunk, remaining)),
+        bytes(leading(buf, chunk, remaining)) == buf + chunk,
 {
-    let one: Chunks = seq![Some(chunk)];
-    let two: Chunks = seq![Some(buf), Some(chunk)];
+    let prefix = buf + chunk.subrange(0, remaining);
+    let tail = chunk.subrange(remaining, chunk.len() as int);
+    assert(chunk.subrange(0, remaining) + tail =~= chunk);
+    assert(prefix + tail =~= buf + chunk);
+
+    let one: Chunks = seq![Some(tail)];
+    let two: Chunks = seq![Some(prefix), Some(tail)];
     let none: Chunks = Seq::empty();
     assert(one.drop_first() =~= none);
     assert(two.drop_first() =~= one);
     assert(bytes(none) == Seq::<u8>::empty());
     assert(!fails(none));
-    assert(bytes(one) == chunk + bytes(none));
-    assert(bytes(one) =~= chunk);
+    assert(bytes(one) == tail + bytes(none));
+    assert(bytes(one) =~= tail);
     assert(!fails(one));
-    assert(bytes(two) == buf + bytes(one));
+    assert(bytes(two) == prefix + bytes(one));
     assert(!fails(two));
-    if buf.len() == 0 {
-        assert(leading(buf, chunk) == one);
-        assert(buf + chunk =~= chunk);
+    if prefix.len() == 0 {
+        assert(leading(buf, chunk, remaining) == one);
+        assert(prefix + tail =~= tail);
     } else {
-        assert(leading(buf, chunk) == two);
+        assert(leading(buf, chunk, remaining) == two);
     }
 }
 
-/// The read is sound for each buffer in the limit.
+/// The read is sound for each buffer that is not larger than the limit.
 pub proof fn collect_is_sound(buf: Seq<u8>, s: Chunks, limit: nat)
     requires
         buf.len() <= limit,
     ensures
-        match collect(buf, s, limit) {
+        (match collect(buf, s, limit) {
             Collected::Full(b) => !fails(s) && b == buf + bytes(s) && b.len() <= limit,
             Collected::Oversized { prefix, replay } => bytes(replay) == buf + bytes(s)
                 && fails(replay) == fails(s) && prefix.len() == limit && prefix
                 == (buf + bytes(s)).subrange(0, limit as int),
             Collected::Errored => fails(s) && (buf + bytes(s)).len() <= limit,
-        },
+        }),
     decreases s.len(),
 {
     if s.len() == 0 {
@@ -171,10 +181,16 @@ pub proof fn collect_is_sound(buf: Seq<u8>, s: Chunks, limit: nat)
                 assert(fails(s) == fails(rest));
                 assert(buf + bytes(s) =~= (buf + chunk) + bytes(rest));
                 if chunk.len() > remaining {
-                    lemma_leading(buf, chunk);
-                    lemma_bytes_append(leading(buf, chunk), rest);
+                    lemma_leading(buf, chunk, remaining);
+                    lemma_bytes_append(leading(buf, chunk, remaining), rest);
                     let prefix = buf + chunk.subrange(0, remaining);
                     assert(prefix.len() == limit);
+                    assert((buf + bytes(s)).len() > limit);
+                    assert forall|i: int| 0 <= i < limit implies prefix[i] == (buf + bytes(
+                        s,
+                    ))[i] by {
+                        assert((buf + bytes(s))[i] == ((buf + chunk) + bytes(rest))[i]);
+                    }
                     assert(prefix =~= (buf + bytes(s)).subrange(0, limit as int));
                 } else {
                     collect_is_sound(buf + chunk, rest, limit);
@@ -184,20 +200,21 @@ pub proof fn collect_is_sound(buf: Seq<u8>, s: Chunks, limit: nat)
     }
 }
 
-/// `collect_body_prefix` starts with an empty buffer.
+/// The main result. `collect_body_prefix` starts with an empty buffer.
 ///
 /// - `Full`: the stream does not fail, and the bytes are the body.
 /// - `Oversized`: the prefix is the first `limit` bytes of the body. The
-///   replay has the same bytes and the same error as the body.
+///   replay has the same bytes as the body, and fails only when the body
+///   fails.
 /// - `Errored`: the stream fails before the limit.
 pub proof fn collect_body_prefix_is_sound(s: Chunks, limit: nat)
     ensures
-        match collect(Seq::empty(), s, limit) {
+        (match collect(Seq::empty(), s, limit) {
             Collected::Full(b) => !fails(s) && b == bytes(s) && b.len() <= limit,
             Collected::Oversized { prefix, replay } => bytes(replay) == bytes(s)
                 && fails(replay) == fails(s) && prefix == bytes(s).subrange(0, limit as int),
             Collected::Errored => fails(s) && bytes(s).len() <= limit,
-        },
+        }),
 {
     collect_is_sound(Seq::empty(), s, limit);
     assert(Seq::<u8>::empty() + bytes(s) =~= bytes(s));

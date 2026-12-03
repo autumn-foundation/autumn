@@ -1,10 +1,10 @@
-//! Bounded body read for the layers that look for a form token.
+//! Bounded body read.
 //!
-//! The CSRF, submit-token and bot-protection layers read a token from a form
-//! body before the handler runs. They read at most a fixed number of bytes
-//! (the prefix) and give the handler the full body, with the same bytes. The
-//! part after the prefix is not buffered, so a large upload does not stay in
-//! memory.
+//! [`collect_body_prefix`] reads a body up to a limit and keeps the full body.
+//! The CSRF and submit-token layers use it to find a form token, and the
+//! submit-token layer also uses it to cache a response. The bot-protection
+//! layer uses it to read a form that is not larger than its limit. Bytes after
+//! the limit are not buffered.
 //!
 //! `verification/body_prefix.rs` models [`collect_body_prefix`] in Verus.
 
@@ -13,20 +13,21 @@ use futures::StreamExt as _;
 
 /// A body read up to a limit.
 pub(crate) enum CollectedBody {
-    /// The full body is in the limit. The bytes are the prefix and the body.
+    /// The body is not larger than the limit. The bytes are both the prefix
+    /// and the body.
     Full(Bytes),
     /// The body is larger than the limit. `prefix` is the first `limit`
-    /// bytes. `body` gives the full body: the buffered bytes, the full chunk
-    /// that went over the limit, then the remaining stream.
+    /// bytes. `body` gives the full body: the prefix, then the remaining
+    /// bytes, which are not buffered.
     Oversized { prefix: Bytes, body: Body },
     /// The stream failed before the end and before the limit. The bytes read
-    /// are dropped. Do not forward the request: the handler would get only a
-    /// part of the body.
+    /// are dropped. Do not forward the body: the reader would get only a part
+    /// of it.
     Errored(axum::Error),
 }
 
 impl CollectedBody {
-    /// The prefix to scan, and the full body for the handler.
+    /// The prefix to scan, and the full body for the reader.
     ///
     /// # Errors
     ///
@@ -52,20 +53,20 @@ pub(crate) async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBo
             Some(Ok(chunk)) => {
                 let remaining = limit.saturating_sub(buf.len());
                 if chunk.len() > remaining {
-                    // Fill the prefix from this chunk too. Thus a token at the start is found
-                    // when the first chunk alone is larger than the limit.
-                    let mut prefix = buf.clone();
-                    prefix.extend_from_slice(&chunk[..remaining]);
+                    // Also take prefix bytes from this chunk. Then the scan finds a token at the
+                    // start when the first chunk alone is larger than the limit. The reader gets
+                    // the prefix, then the tail of this chunk, then the rest of the stream. No
+                    // byte is copied twice.
+                    buf.extend_from_slice(&chunk[..remaining]);
+                    let prefix = Bytes::from(buf);
+                    let tail = chunk.slice(remaining..);
                     let mut leading = Vec::with_capacity(2);
-                    if !buf.is_empty() {
-                        leading.push(Ok::<Bytes, axum::Error>(Bytes::from(buf)));
+                    if !prefix.is_empty() {
+                        leading.push(Ok::<Bytes, axum::Error>(prefix.clone()));
                     }
-                    leading.push(Ok(chunk));
+                    leading.push(Ok(tail));
                     let body = Body::from_stream(futures::stream::iter(leading).chain(stream));
-                    return CollectedBody::Oversized {
-                        prefix: Bytes::from(prefix),
-                        body,
-                    };
+                    return CollectedBody::Oversized { prefix, body };
                 }
                 buf.extend_from_slice(&chunk);
             }
@@ -169,30 +170,65 @@ mod tests {
         assert_eq!(read_all(body).await.unwrap(), "a=1");
     }
 
+    /// The bytes a reader gets from `body` before an error, and whether an
+    /// error came.
+    async fn drain(body: Body) -> (Vec<u8>, bool) {
+        let mut stream = body.into_data_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(chunk) => bytes.extend_from_slice(&chunk),
+                Err(_) => return (bytes, true),
+            }
+        }
+        (bytes, false)
+    }
+
     proptest! {
-        /// The prefix is the first `min(limit, len)` bytes. The body is the
-        /// input, byte for byte.
+        /// A chunk is `None` for a read error. The prefix is the first
+        /// `limit` bytes. The reader gets the same bytes and the same error
+        /// as the body. An error before the limit gives `Errored`.
         #[test]
-        fn prefix_starts_the_body_and_body_is_unchanged(
-            chunks in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..16), 0..8),
+        fn prefix_starts_the_body_and_reader_gets_the_body(
+            chunks in prop::collection::vec(
+                prop::option::weighted(0.9, prop::collection::vec(any::<u8>(), 0..16)),
+                0..8,
+            ),
             limit in 0_usize..64,
         ) {
-            let full: Vec<u8> = chunks.concat();
-            let body = Body::from_stream(futures::stream::iter(
-                chunks
-                    .into_iter()
-                    .map(|chunk| Ok::<Bytes, std::io::Error>(Bytes::from(chunk))),
-            ));
+            let error_at = chunks.iter().position(Option::is_none);
+            let sent: Vec<u8> = chunks[..error_at.unwrap_or(chunks.len())]
+                .iter()
+                .flatten()
+                .flatten()
+                .copied()
+                .collect();
+            let body = Body::from_stream(futures::stream::iter(chunks.into_iter().map(|chunk| {
+                chunk
+                    .map(Bytes::from)
+                    .ok_or_else(|| std::io::Error::other("reset"))
+            })));
             let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-            let (prefix, rebuilt) = runtime.block_on(async {
-                let (prefix, body) = collect_body_prefix(body, limit)
-                    .await
-                    .into_prefix_and_body()
-                    .unwrap();
-                (prefix, read_all(body).await.unwrap())
-            });
-            prop_assert_eq!(&prefix[..], &full[..full.len().min(limit)]);
-            prop_assert_eq!(&rebuilt[..], &full[..]);
+            let collected = runtime.block_on(collect_body_prefix(body, limit));
+
+            match collected {
+                CollectedBody::Full(bytes) => {
+                    prop_assert!(error_at.is_none());
+                    prop_assert!(sent.len() <= limit);
+                    prop_assert_eq!(&bytes[..], &sent[..]);
+                }
+                CollectedBody::Oversized { prefix, body } => {
+                    prop_assert!(sent.len() > limit);
+                    prop_assert_eq!(&prefix[..], &sent[..limit]);
+                    let (read, failed) = runtime.block_on(drain(body));
+                    prop_assert_eq!(&read[..], &sent[..]);
+                    prop_assert_eq!(failed, error_at.is_some());
+                }
+                CollectedBody::Errored(_) => {
+                    prop_assert!(error_at.is_some());
+                    prop_assert!(sent.len() <= limit);
+                }
+            }
         }
     }
 }

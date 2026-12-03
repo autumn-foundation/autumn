@@ -829,13 +829,14 @@ by its table tests.
 
 `body_prefix.rs` models `collect_body_prefix` in
 `crates/autumn-web/src/security/body_prefix.rs`. The CSRF, submit-token and
-bot-protection layers use it to find a form token. Verify it with:
+bot-protection layers use it. Verify it with:
 
 ```sh
 verus verification/body_prefix.rs
 ```
 
-It proves three rules. A body in the limit is read in full. For a larger body,
-the prefix is the first `limit` bytes, and the stream the handler reads has
-the same bytes and the same read error as the body. A read error before the
-limit is reported. The proptest in the same module checks the runtime code.
+It proves three rules. When the body is not larger than the limit, the read
+returns all of it. When the body is larger, the prefix is the first `limit`
+bytes, and the replay has the same bytes as the body and fails only when the
+body fails. When the read fails before the limit, the result is an error. A
+proptest in the same Rust module checks the runtime code.
