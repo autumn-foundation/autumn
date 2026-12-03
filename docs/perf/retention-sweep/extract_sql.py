@@ -71,7 +71,8 @@ def lookup(fn, dataset):
     return literals(fn_body(fn).split("_ =>", 1)[1])[0]
 
 
-sweep = fn_body("sweep_postgres")
+# The batch DELETE is in `sweep_batch_sql`. An older source has it in `sweep_postgres`.
+sweep = fn_body("sweep_batch_sql" if "fn sweep_batch_sql(" in text else "sweep_postgres")
 delete = next(s for s in literals(sweep) if s.startswith("DELETE FROM"))
 count = next(s for s in literals(fn_body("count_stale")) if s.startswith("SELECT COUNT"))
 
@@ -93,6 +94,6 @@ for var, dataset in (("JOBS", "JobHistory"), ("TRACK", "JobTracking"),
     for ph in set(re.findall(r"\{(\w+)\}", delete)) - set(values):
         values[ph] = helpers[ph](dataset)
     print(f"{var}_TABLE={shlex.quote(table)}")
-    print(f"{var}_KEY={shlex.quote(values['key'])}")
+    print(f"{var}_KEY={shlex.quote(lookup('sweep_key_column', dataset))}")
     print(f"{var}_COUNT={shlex.quote(count.format(**values))}")
     print(f"{var}_BATCH={shlex.quote(delete.format(**values))}")

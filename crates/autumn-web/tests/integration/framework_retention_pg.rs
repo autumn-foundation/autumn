@@ -24,6 +24,7 @@ use diesel::connection::SimpleConnection as _;
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use diesel_async::pooled_connection::deadpool::Pool;
 use diesel_async::{AsyncPgConnection, RunQueryDsl as _};
+use testcontainers::ImageExt as _;
 use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 use tokio::sync::Mutex;
@@ -89,7 +90,17 @@ async fn start_pg() -> (
     String,
     testcontainers::ContainerAsync<Postgres>,
 ) {
-    let container = Postgres::default()
+    start_pg_from(Postgres::default().into()).await
+}
+
+async fn start_pg_from(
+    request: testcontainers::ContainerRequest<Postgres>,
+) -> (
+    Pool<AsyncPgConnection>,
+    String,
+    testcontainers::ContainerAsync<Postgres>,
+) {
+    let container = request
         .start()
         .await
         .expect("failed to start postgres container");
@@ -1128,5 +1139,78 @@ async fn a_completed_sweep_reports_truncated_false_and_audits_it() {
         event.metadata.get("truncated").map(String::as_str),
         Some("false"),
         "a drained sweep must record completeness honestly: {event:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_row_rewritten_while_its_batch_waits_is_reported_and_swept_next_pass() {
+    // A batch finds its rows by tuple address. A concurrent UPDATE gives a row a new address.
+    // The batch can skip that row, but the pass must then report `truncated`, and the next
+    // pass must delete it. Postgres 13 and later skip the row: a TID scan re-checks the address.
+    let (pool, _url, _container) = start_pg_from(Postgres::default().with_tag("16-alpine")).await;
+    insert_job(&pool, "scrubbed", "completed", 90).await;
+
+    // A scrub rewrites the stale row and keeps it stale. It holds the row lock until COMMIT.
+    let mut scrub = pool.get().await.expect("conn");
+    diesel_async::SimpleAsyncConnection::batch_execute(
+        &mut *scrub,
+        "BEGIN; UPDATE autumn_jobs SET last_error = NULL WHERE id = 'scrubbed'",
+    )
+    .await
+    .expect("scrub");
+
+    let state = state_with(&pool, config_with_windows());
+    let options = RetentionRunOptions {
+        dry_run: false,
+        dataset: Some("job_history"),
+    };
+    let (first, ()) = tokio::join!(run_retention(&state, &options), async {
+        // Commit the scrub only when the batch DELETE waits on its row lock.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while count(
+            &pool,
+            "SELECT COUNT(*) AS count FROM pg_stat_activity \
+             WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM autumn_jobs%'",
+        )
+        .await
+            == 0
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the batch DELETE never waited on the scrubbed row"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        diesel_async::SimpleAsyncConnection::batch_execute(&mut *scrub, "COMMIT")
+            .await
+            .expect("commit scrub");
+    });
+    drop(scrub);
+    let first = first.expect("sweep");
+    let left = count(
+        &pool,
+        "SELECT COUNT(*) AS count FROM autumn_jobs WHERE id = 'scrubbed'",
+    )
+    .await;
+    assert_eq!(first[0].eligible_rows, Some(1), "{:?}", first[0]);
+    assert_eq!(
+        u64::try_from(left).expect("count") + first[0].rows_removed,
+        1,
+        "{:?}",
+        first[0]
+    );
+    assert_eq!(
+        first[0].truncated,
+        left == 1,
+        "a pass that left a stale row must say so: {:?}",
+        first[0]
+    );
+
+    let second = run_retention(&state, &options).await.expect("second sweep");
+    assert!(!second[0].truncated, "{:?}", second[0]);
+    assert_eq!(
+        count(&pool, "SELECT COUNT(*) AS count FROM autumn_jobs").await,
+        0
     );
 }
