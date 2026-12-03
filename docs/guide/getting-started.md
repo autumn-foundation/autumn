@@ -1510,7 +1510,10 @@ cargo test
 
 For database-backed tests, `autumn test` resolves a `*_test` database URL,
 creates it, migrates it, and then shells out to `cargo test` with
-`AUTUMN_ENV=test` exported — refusing to run against a non-test database name:
+`AUTUMN_ENV=test` exported — refusing to run against a non-test database name.
+In a root package with workspace members and no `default-members`, such as an
+app made by `autumn new --ui`, it runs `cargo test --workspace`, so the
+members' tests run too:
 
 ```bash
 autumn test

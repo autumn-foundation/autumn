@@ -394,54 +394,143 @@ fn unescape(value: &str) -> String {
 
 /// Every class a selector in `css` names, with escapes such as `\:` undone.
 fn css_classes(css: &str) -> BTreeSet<String> {
-    let mut without_comments = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(at) = rest.find("/*") {
-        without_comments.push_str(&rest[..at]);
-        rest = rest[at..].split_once("*/").map_or("", |(_, r)| r);
-    }
-    without_comments.push_str(rest);
-
+    // CSS reads CR LF, CR and form feed as one line end.
+    let css = css.replace("\r\n", "\n").replace(['\r', '\u{c}'], "\n");
     let mut classes = BTreeSet::new();
-    // A prelude is the text before a `{`: a selector, or an at-rule.
-    for prelude in without_comments
-        .split('{')
-        .map(|chunk| chunk.rsplit(['}', ';']).next().unwrap_or(chunk).trim())
-        .filter(|prelude| !prelude.starts_with('@'))
-    {
-        let mut chars = prelude.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c != '.' {
-                continue;
-            }
-            let mut class = String::new();
-            // An unescaped digit cannot start a class. An escaped one can:
-            // Tailwind writes `2xl:block` as `.\\32 xl\\:block`.
-            let starts_with_digit = chars.peek().is_some_and(char::is_ascii_digit);
-            while let Some(&c) = chars.peek() {
-                if c == '\\' {
-                    chars.next();
-                    if let Some(escaped) = unescape_css(&mut chars) {
-                        class.push(escaped);
-                    }
-                } else if c.is_alphanumeric() || c == '-' || c == '_' {
-                    class.push(c);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            if !class.is_empty() && !starts_with_digit {
-                classes.insert(class);
-            }
+    for prelude in preludes(&css) {
+        if !prelude.trim_start().starts_with('@') {
+            selector_classes(&prelude, &mut classes);
         }
     }
     classes
 }
 
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// The text before each `{`: a selector, or an at-rule. An escaped
+/// character, a quoted string, a comment or an unquoted `url(…)` does not
+/// end a prelude. A string is kept as its two quotes only.
+fn preludes(css: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut prelude = String::new();
+    let mut chars = css.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                prelude.push(c);
+                prelude.extend(chars.next());
+            }
+            '"' | '\'' => {
+                skip_string(c, &mut chars);
+                prelude.push(c);
+                prelude.push(c);
+            }
+            '/' if chars.next_if_eq(&'*').is_some() => {
+                skip_comment(&mut chars);
+                prelude.push(' ');
+            }
+            '(' if ends_with_url(&prelude) => skip_url(&mut chars),
+            '{' => out.push(std::mem::take(&mut prelude)),
+            '}' | ';' => prelude.clear(),
+            _ => prelude.push(c),
+        }
+    }
+    out
+}
+
+/// Skip a string after its opening `quote`. A string without its closing
+/// quote ends at the line end.
+fn skip_string(quote: char, chars: &mut Chars<'_>) {
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '\n' => return,
+            c if c == quote => return,
+            _ => {}
+        }
+    }
+}
+
+/// Skip a comment after its `/*`. A comment without `*/` ends the input.
+fn skip_comment(chars: &mut Chars<'_>) {
+    while let Some(c) = chars.next() {
+        if c == '*' && chars.next_if_eq(&'/').is_some() {
+            return;
+        }
+    }
+}
+
+/// Whether `prelude` ends with the function name `url`, as in `url(`.
+fn ends_with_url(prelude: &str) -> bool {
+    let bytes = prelude.as_bytes();
+    let Some(start) = bytes.len().checked_sub(3) else {
+        return false;
+    };
+    bytes[start..].eq_ignore_ascii_case(b"url")
+        && !bytes[..start].last().is_some_and(|&b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'\\') || b >= 0x80
+        })
+}
+
+/// Skip an unquoted URL after `url(`. A quoted one is a string: leave it.
+fn skip_url(chars: &mut Chars<'_>) {
+    while chars.next_if(char::is_ascii_whitespace).is_some() {}
+    if chars.peek().is_some_and(|c| matches!(c, '"' | '\'')) {
+        return;
+    }
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            ')' => return,
+            _ => {}
+        }
+    }
+}
+
+/// Add each class that `selector` names to `classes`.
+fn selector_classes(selector: &str, classes: &mut BTreeSet<String>) {
+    let mut chars = selector.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            // An escaped `.`, as in `#a\.b`, does not start a class.
+            unescape_css(&mut chars);
+            continue;
+        }
+        if c != '.' {
+            continue;
+        }
+        let mut class = String::new();
+        // An unescaped digit cannot start a class, also after one `-`. An
+        // escaped one can: Tailwind writes `2xl:block` as `.\\32 xl\\:block`.
+        let mut ahead = chars.clone();
+        ahead.next_if_eq(&'-');
+        let starts_with_digit = ahead.peek().is_some_and(char::is_ascii_digit);
+        while let Some(&c) = chars.peek() {
+            if c == '\\' {
+                chars.next();
+                if let Some(escaped) = unescape_css(&mut chars) {
+                    class.push(escaped);
+                }
+            } else if c.is_ascii_alphanumeric() || c == '-' || c == '_' || !c.is_ascii() {
+                class.push(c);
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if !class.is_empty() && !starts_with_digit {
+            classes.insert(class);
+        }
+    }
+}
+
 /// The character after a `\\` in a selector: up to six hex digits and one
 /// optional whitespace, or the next character as is.
-fn unescape_css(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<char> {
+fn unescape_css(chars: &mut Chars<'_>) -> Option<char> {
     let mut hex = String::new();
     while hex.len() < 6 && chars.peek().is_some_and(char::is_ascii_hexdigit) {
         hex.extend(chars.next());
@@ -491,6 +580,63 @@ mod tests {
             css_classes(css),
             set(&["10", "2xl:block", "a,b", "md:w-1/2"])
         );
+    }
+
+    #[test]
+    fn css_classes_read_escaped_rule_delimiters() {
+        // Tailwind's output for `content-[';']`, `content-['{']` and `content-['}']`.
+        let css = r".content-\[\'\;\'\]{--tw-content:';';content:var(--tw-content)}
+                   .content-\[\'\{\'\]{--tw-content:'{';content:var(--tw-content)}
+                   .content-\[\'\}\'\]{--tw-content:'}';content:var(--tw-content)}
+                   .after {}";
+        assert_eq!(
+            css_classes(css),
+            set(&["after", "content-[';']", "content-['{']", "content-['}']"])
+        );
+    }
+
+    #[test]
+    fn css_classes_skip_quoted_strings() {
+        let css = r#".a::before { content: "}" } .b { content: '/* not a comment' }
+                     .c { content: "\"{" } a[href$=".pdf"] {} [title='.x{'] .d {}
+                     .e { content: "line
+                     } .f {} @import "x{"; .g {}"#;
+        assert_eq!(css_classes(css), set(&["a", "b", "c", "d", "e", "f", "g"]));
+    }
+
+    #[test]
+    fn css_classes_skip_urls_comments_and_escaped_dots() {
+        let css = r#".h { background: url(data:x{y) } .i { background: URL(a\){) }
+                     .j { background: url( "a{b" ) } .k/**/.l {} #id\.m {} .n {}"#;
+        assert_eq!(css_classes(css), set(&["h", "i", "j", "k", "l", "n"]));
+    }
+
+    #[test]
+    fn css_classes_keep_non_ascii_characters() {
+        let css = ".content-\\[\\'→\\'\\]{} .👍{} .a·b{} .e\u{301}x{}";
+        assert_eq!(
+            css_classes(css),
+            set(&["a·b", "content-['→']", "e\u{301}x", "👍"])
+        );
+    }
+
+    #[test]
+    fn css_classes_read_each_line_end() {
+        let css = ".a{content:\"x\\\r\n}\"} .b{content:\"y\r} .c{content:\"z\u{c}} \
+                   .d{} .\\32\r\nxl{}";
+        assert_eq!(css_classes(css), set(&["2xl", "a", "b", "c", "d"]));
+    }
+
+    #[test]
+    fn css_classes_skip_invalid_and_url_like_names() {
+        // `myurl(` is not `url(`, so it does not skip to a `)`.
+        let css = ".-1x{} .-a{} .x{a:myurl(} .y{}";
+        assert_eq!(css_classes(css), set(&["-a", "x", "y"]));
+    }
+
+    #[test]
+    fn css_classes_stop_at_an_unclosed_comment() {
+        assert_eq!(css_classes(".a {} /* .b {} "), set(&["a"]));
     }
 
     #[test]
@@ -643,6 +789,28 @@ mod tests {
                 "text-sm".to_owned()
             )])
         );
+    }
+
+    fn arbitrary_content(_: &dyn AssetUrls) -> Markup {
+        html! { p class="content-[';'] content-['{']" { "x" } }
+    }
+
+    #[test]
+    fn an_arbitrary_content_utility_is_a_styled_class() {
+        let catalogue = Catalogue::new()
+            .shell(tailwind_shell)
+            .fixture(Fixture::fragment("c", "C", arbitrary_content));
+        let built = |path: &str| {
+            if path == "/static/css/autumn.css" {
+                Some(
+                    br".content-\[\'\;\'\]{--tw-content:';';content:var(--tw-content)}.content-\[\'\{\'\]{--tw-content:'{';content:var(--tw-content)}"
+                        .to_vec(),
+                )
+            } else {
+                fetch(path)
+            }
+        };
+        assert_eq!(catalogue_with(&catalogue, &built), Ok(()));
     }
 
     fn bare_page(_: &dyn AssetUrls) -> Markup {

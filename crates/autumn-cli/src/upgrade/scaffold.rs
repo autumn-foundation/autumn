@@ -2404,6 +2404,40 @@ mod tests {
     }
 
     #[test]
+    fn an_untouched_ui_workflow_from_an_older_release_is_an_update() {
+        let opts = GenerateOptions {
+            with_ui: true,
+            ..GenerateOptions::default()
+        };
+        let tmp = scaffolded(opts);
+        // The workflow that an older `--ui` scaffold wrote: a bare `cargo test`.
+        let old = fs::read_to_string(tmp.path().join(".github/workflows/ci.yml"))
+            .unwrap()
+            .replace(" --workspace", "");
+        write(tmp.path(), ".github/workflows/ci.yml", &old);
+        let mut manifest = Manifest::load(tmp.path()).unwrap();
+        manifest
+            .digests
+            .insert(".github/workflows/ci.yml".to_owned(), digest(&old));
+        manifest.save(tmp.path()).unwrap();
+
+        let entries = plan_in(tmp.path()).entries;
+        assert_eq!(
+            status_of(&entries, ".github/workflows/ci.yml"),
+            &Status::Update
+        );
+        let planned = entries
+            .iter()
+            .find(|entry| entry.path == ".github/workflows/ci.yml")
+            .unwrap();
+        assert!(
+            planned.template.contains("run: cargo test --workspace\n"),
+            "{}",
+            planned.template
+        );
+    }
+
+    #[test]
     fn a_file_the_developer_edited_is_a_conflict_never_an_update() {
         let tmp = scaffolded(GenerateOptions::default());
         write(tmp.path(), "Dockerfile", "FROM scratch\n# my own build\n");
