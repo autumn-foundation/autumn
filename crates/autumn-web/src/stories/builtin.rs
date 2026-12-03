@@ -1230,6 +1230,7 @@ fn search_stories() -> Vec<Story> {
                 struct PostForm {
                     tags: Vec<String>,
                 }
+                let errs = ["Add one more tag.".to_owned()];
                 // On a 422 re-render, this is the submitted form.
                 let changeset = Changeset::new(PostForm {
                     tags: vec!["rust".to_owned()],
@@ -1246,13 +1247,7 @@ fn search_stories() -> Vec<Story> {
                     }
                     (autocomplete_input_for(&changeset, "tag-list", "Tags", &config))
                     p { em { "A UI crate passes the values and errors itself:" } }
-                    (autocomplete_input_with_values(
-                        "tag-list-errors",
-                        "Tags (with an error)",
-                        &config,
-                        &["rust", "web"],
-                        &["Add at most two tags.".to_owned()],
-                    ))
+                    (autocomplete_input_with_values("tag-errs", "Tags", &config, &["go"], &errs))
                     p { em { "For reference, not live: what your handler returns." } }
                     div role="listbox" aria-label="Example tag options" {
                         (autocomplete_option("web", "web"))
