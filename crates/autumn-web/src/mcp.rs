@@ -1298,33 +1298,60 @@ async fn mcp_host_origin_guard(
     next.run(req).await
 }
 
+/// The request extensions of the `/mcp` envelope that a replayed
+/// `tools/call` keeps. Each one is optional.
+struct EnvelopeExtensions {
+    identity: Option<crate::security::ResolvedClientIdentity>,
+    /// The peer address, from the `ConnectInfo<SocketAddr>` extension.
+    peer: Option<std::net::SocketAddr>,
+    /// The verified mTLS client identity (#1640), set by `ClientIdentityLayer`.
+    #[cfg(feature = "tls")]
+    client_cert: Option<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>,
+    envelope_admission: Option<crate::middleware::EnvelopeAdmission>,
+    /// True when the transport proved the host (an iroh request to the node's
+    /// own endpoint id).
+    #[cfg(feature = "iroh")]
+    verified_host: bool,
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for EnvelopeExtensions {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let extensions = &parts.extensions;
+        Ok(Self {
+            identity: extensions
+                .get::<crate::security::ResolvedClientIdentity>()
+                .cloned(),
+            peer: extensions
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                .map(|info| info.0),
+            #[cfg(feature = "tls")]
+            client_cert: extensions
+                .get::<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>()
+                .cloned(),
+            envelope_admission: extensions
+                .get::<crate::middleware::EnvelopeAdmission>()
+                .cloned(),
+            #[cfg(feature = "iroh")]
+            verified_host: extensions
+                .get::<crate::router::TransportVerifiedHost>()
+                .is_some(),
+        })
+    }
+}
+
 /// The Streamable-HTTP POST handler: parses one JSON-RPC message (or a batch)
 /// and responds with `application/json`.
 async fn serve_mcp(
     axum::extract::Extension(server): axum::extract::Extension<Arc<McpServer>>,
-    identity: Option<axum::extract::Extension<crate::security::ResolvedClientIdentity>>,
-    // The peer is a `ConnectInfo<SocketAddr>` extension. Reading it through
-    // `Extension` rather than the `ConnectInfo` extractor makes it optional.
-    connect_info: Option<
-        axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>,
-    >,
-    // The verified mTLS client identity (#1640), set by `ClientIdentityLayer`.
-    #[cfg(feature = "tls")] client_cert: Option<
-        axum::extract::Extension<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>,
-    >,
-    envelope_admission: Option<axum::extract::Extension<crate::middleware::EnvelopeAdmission>>,
-    // Set when the transport proved the host (an iroh request to the node's
-    // own endpoint id).
-    #[cfg(feature = "iroh")] verified_host: Option<
-        axum::extract::Extension<crate::router::TransportVerifiedHost>,
-    >,
+    envelope: EnvelopeExtensions,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let identity = identity.as_ref().map(|ext| &ext.0);
-    #[cfg(feature = "tls")]
-    let client_cert = client_cert.map(|ext| ext.0);
-
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|o| o.to_str().ok())
@@ -1354,13 +1381,13 @@ async fn serve_mcp(
 
     let ctx = ReplayContext {
         headers: &headers,
-        identity,
-        peer: connect_info.map(|ext| (ext.0).0),
-        envelope_admission: envelope_admission.map(|ext| ext.0),
+        identity: envelope.identity.as_ref(),
+        peer: envelope.peer,
+        envelope_admission: envelope.envelope_admission,
         #[cfg(feature = "tls")]
-        client_cert,
+        client_cert: envelope.client_cert,
         #[cfg(feature = "iroh")]
-        verified_host: verified_host.is_some(),
+        verified_host: envelope.verified_host,
         modern,
     };
 
