@@ -133,3 +133,35 @@ fn list_and_show_print_the_vocabulary() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("Did you mean `Product`"));
 }
+
+/// #3837: an impossible date or time fails `--strict`.
+#[test]
+fn audit_strict_fails_an_impossible_event_date() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, date) in [
+        ("month.html", "2026-13-45"),
+        ("hour.html", "2026-01-01T99:99:99Z"),
+    ] {
+        let path = page(
+            dir.path(),
+            name,
+            &format!(
+                r#"{{"@context":"https://schema.org","@type":"Event","name":"X",
+                   "location":"Hall","image":"https://e.com/i.jpg","description":"d",
+                   "endDate":"2026-01-02","eventStatus":"EventScheduled",
+                   "offers":{{"@type":"Offer","price":"1","priceCurrency":"USD"}},
+                   "organizer":"o","performer":"p","startDate":"{date}"}}"#
+            ),
+        );
+        let out = run(&["audit", &path, "--strict"]);
+        let text = stdout(&out);
+        assert_eq!(out.status.code(), Some(1), "{text}");
+        assert!(
+            text.contains(&format!(
+                "`startDate` expects DateTime or Date, not \"{date}\""
+            )),
+            "{text}"
+        );
+        assert!(text.contains("0 errors, 1 warning"), "{text}");
+    }
+}
