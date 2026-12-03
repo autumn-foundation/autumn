@@ -1,4 +1,5 @@
-//! Lake tests over a fleet in `ShipMode::Generations`, on `TextEngine`.
+//! Lake tests over a fleet in `ShipMode::Generations` and `ShipMode::Log`,
+//! on `TextEngine`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -50,11 +51,24 @@ fn config(root: &Path, retention: Duration) -> DatabaseFleetConfig {
 /// A tenant fleet that ships generations, with tombstones. `retention`:
 /// how long a deleted database's replica stays.
 fn host(retention: Duration) -> Host {
+    let mut engine = TextEngine::new(100);
+    engine.every = Some(HOUR);
+    host_on(retention, engine)
+}
+
+/// A tenant fleet in `ShipMode::Log`, with a base every two hours.
+fn log_host() -> Host {
+    let mut engine = TextEngine::new(100);
+    engine.every = Some(HOUR);
+    engine.log = Some(2 * HOUR);
+    host_on(Duration::ZERO, engine)
+}
+
+/// A tenant fleet of `engine`, with replication and tombstones.
+fn host_on(retention: Duration, engine: TextEngine) -> Host {
     let tmp = tempfile::tempdir().unwrap();
     let scratch = tmp.path().join("scratch");
     std::fs::create_dir_all(&scratch).unwrap();
-    let mut engine = TextEngine::new(100);
-    engine.every = Some(HOUR);
     let fleet =
         DatabaseFleet::with_engine(&config(&tmp.path().join("volume"), retention), engine).unwrap();
     let destination: Arc<dyn ReplicaDestination> =
@@ -140,6 +154,8 @@ struct Added {
     generation: LakeGeneration,
     format: LakeFormat,
     values: Vec<String>,
+    /// The (from, through) of each log record of the member.
+    records: Vec<(u64, u64)>,
 }
 
 /// A sink for `TextEngine` files. Line 1 of a file is its key name.
@@ -189,12 +205,21 @@ impl LakeSink for TextSink {
         if self.last_file.as_deref().is_some_and(Path::exists) {
             self.leftover = true;
         }
-        let text = std::fs::read_to_string(member.file).unwrap();
+        let mut text = std::fs::read_to_string(member.file).unwrap();
+        // A sink for the engine replays the records on the base.
+        for record in member.log {
+            text.push_str(&std::fs::read_to_string(&record.file).unwrap());
+        }
         self.added.push(Added {
             name,
             generation: member.generation.clone(),
             format: member.format,
             values: text.lines().skip(2).map(str::to_owned).collect(),
+            records: member
+                .log
+                .iter()
+                .map(|record| (record.from.get(), record.through.get()))
+                .collect(),
         });
         self.last_file = Some(member.file.to_path_buf());
         Ok(())
@@ -273,6 +298,63 @@ async fn a_generations_fleet_gives_each_member_to_the_sink_restored_and_checked(
         sink.added[0].generation.effective,
         segment::timestamp_from_ms(created)
     );
+}
+
+/// Write `value` to `id` and ship: a base first, then a log record.
+async fn log_ship(host: &Host, id: &str, value: &str) {
+    let key = host.key(id);
+    let db = host.fleet.open(&key).await.unwrap();
+    TextEngine::write(db.handle(), value).unwrap();
+    drop(db);
+    host.fleet.ship_now(&key).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_log_fleet_gives_the_sink_the_base_and_its_records() {
+    let host = log_host();
+    for value in ["a1", "a2", "a3"] {
+        log_ship(&host, "acme", value).await;
+    }
+    log_ship(&host, "globex", "g1").await;
+    let first = host.lake().load(TextSink::default()).await.unwrap();
+    assert_eq!(names(&first), ["acme", "globex"]);
+    let sink = &first.lake;
+    assert_eq!(sink.added[0].format, LakeFormat::Generations);
+    assert_eq!(sink.added[0].values, ["a1", "a2", "a3"]);
+    assert_eq!(sink.added[0].records, [(1, 2), (2, 3)]);
+    assert_eq!(
+        sink.added[0].generation.segment,
+        Some((0, 3)),
+        "the state names the last record"
+    );
+    assert!(
+        sink.added[0].generation.effective
+            >= segment::timestamp_from_ms(host.complete("acme").last().unwrap().created_ms)
+    );
+    assert_eq!(sink.added[1].records, [], "a base with no record");
+    assert_eq!(sink.added[1].generation.segment, None);
+    assert!(!sink.leftover, "core removes each member and its records");
+
+    // A new record changes the state: the held member is restored again.
+    log_ship(&host, "acme", "a4").await;
+    host.fleet.close_all().await;
+    let held = first
+        .members
+        .iter()
+        .map(|m| (m.key.clone(), m.generation.clone()))
+        .collect();
+    let second = host
+        .lake()
+        .load(TextSink {
+            held,
+            ..TextSink::default()
+        })
+        .await
+        .unwrap();
+    let restored: Vec<bool> = second.members.iter().map(|m| m.restored).collect();
+    assert_eq!(restored, [true, false]);
+    assert_eq!(second.lake.added[0].values, ["a1", "a2", "a3", "a4"]);
+    assert_eq!(second.lake.added[0].generation.segment, Some((0, 4)));
 }
 
 #[tokio::test]
@@ -746,6 +828,7 @@ pub(super) fn put_generation(
         created_ms,
         epoch,
         files: listed,
+        log: None,
     };
     destination
         .put(

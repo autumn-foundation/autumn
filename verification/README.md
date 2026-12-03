@@ -161,7 +161,7 @@ same rules on the runtime.
 ## Fleet generations
 
 `fleet_generations.rs` models generation shipping (`ShipMode::Generations`
-in `crates/autumn-web/src/db/fleet_engine.rs`, the shipper in
+and `ShipMode::Log` in `crates/autumn-web/src/db/fleet_engine.rs`, the shipper in
 `crates/autumn-web/src/db/fleet/generations.rs`, and the fence in
 `crates/autumn-web/src/replication/fence.rs`). Verify it with:
 
@@ -187,10 +187,19 @@ It proves these properties:
 - The start phase of the ship timer is below `every`. So the first ship is
   less than `every` after the open, and the later ships are `every` apart.
   The model has no timer rounding. Tokio adds up to one millisecond.
+- `ShipMode::Log`: the restore walk (`log_chain`) gives a chain in which
+  each record starts where the one before it ends, from the base. A replay
+  of the base and such a chain holds exactly the changes through the end of
+  the chain: none is lost and none applies twice. With no record at the
+  base, nothing is replayed. Of two records at one position, the one kept
+  reaches as far as both. The engine drops its log only through a position
+  in the replica. A record is a put, so the fence holds in `Log` mode too.
 
-The unit tests in `generations.rs` and `db/fleet/generations_tests.rs`, the
-kit checks `fleet-fenced-ship` and `fleet-unchanged-files`, and the takeover
-test in `tests/sqlite_fleet/generations.rs` check the runtime. The TLA+ spec
+The unit tests in `generations.rs`, `db/fleet/generations_tests.rs` and
+`db/fleet/log_tests.rs`, the kit checks `fleet-fenced-ship`,
+`fleet-unchanged-files` and `fleet-log-replay`, and the tests in
+`tests/sqlite_fleet/generations.rs` and `tests/sqlite_fleet/log.rs` check
+the runtime. The TLA+ spec
 needs no change. A list and a put are still two steps. So the witness
 `StaleGenerationLandsLate` still holds. The (epoch, time) order is still
 necessary.

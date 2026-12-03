@@ -21,11 +21,14 @@
 //! | `fleet-fenced-ship` | A ship after a newer epoch marker is not refused, writes an object, or leaves this host the slot. Skipped with no replica, or in `Rebuild` mode. |
 //! | `fleet-unchanged-files` | A ship with no write puts an object. `Generations` only: skipped in the other modes. |
 //! | `fleet-epoch-stamp` | `epoch_stamp` reports another epoch than the open stamped. Skipped when the engine reports none. |
+//! | `fleet-log-replay` | A log ship with no write puts an object, a write after the base ships no record, or a restore of the base and its records loses a write. `Log` only: skipped in the other modes. |
 //!
 //! Each check uses its own fleet root under the scratch directory. The ship
 //! checks need a fixture that installs replication, with the `sqlite`
 //! feature: `autumn_web::fleet::install_replication` as at boot, or
 //! `DatabaseFleet::install_replication` for a replica of the fixture's own.
+//! For `fleet-log-replay`, give the engine a `base_every` of more than a
+//! minute: the check wants one base with records after it.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -96,6 +99,9 @@ const NO_SHIP: &str = "the fixture installs no replication, its engine is in `Re
 const NO_STAMP: &str = "the engine reports no epoch stamp: in `Generations` mode core restores \
                         from the replica at each new epoch of another owner";
 
+/// Why the log check skips.
+const NO_LOG: &str = "the fixture installs no replication, its engine is not in `Log` mode, or the build has no `sqlite` feature";
+
 /// Why the unchanged files check skips.
 const NO_FILES: &str = "the fixture installs no replication, its engine is not in `Generations` mode, or the build has no `sqlite` feature";
 
@@ -133,6 +139,7 @@ pub async fn run_fleet_conformance<F: FleetFixture>(
         )
         .await,
     );
+    checks.push(check("fleet-log-replay", NO_LOG, log_replay(fixture, scratch)).await);
     ConformanceReport {
         plugin_name: name.to_owned(),
         checks,
@@ -715,6 +722,110 @@ async fn unchanged_files<F: FleetFixture>(fixture: &F, scratch: &Path) -> Outcom
         Ok(Some(format!(
             "a ship with no write writes nothing ({} file(s) held); a write ships again",
             again.reused
+        )))
+    }
+    .await;
+    fleet.close_all().await;
+    outcome
+}
+
+#[cfg(not(feature = "sqlite"))]
+#[allow(clippy::unused_async, clippy::unnecessary_wraps)]
+async fn log_replay<F: FleetFixture>(_: &F, _: &Path) -> Outcome {
+    Ok(None)
+}
+
+/// In `Log` mode: a ship with no write ships nothing, each write after the
+/// base ships as a record, and a restore replays the records on the base.
+#[cfg(feature = "sqlite")]
+async fn log_replay<F: FleetFixture>(fixture: &F, scratch: &Path) -> Outcome {
+    let fleet = fleet(fixture, scratch, "log", 0).await?;
+    let Some(replication) = fleet.replication().cloned() else {
+        return Ok(None);
+    };
+    if !matches!(
+        fleet.engine().ship_mode(),
+        crate::db::fleet_engine::ShipMode::Log { .. }
+    ) {
+        return Ok(None);
+    }
+    let key = key(&fleet, "conformance-log")?;
+    let written = ["base", "first record", "second record"];
+    let outcome = async {
+        let db = fleet.open(&key).await.map_err(fail("open failed"))?;
+        fixture.write(db.handle(), written[0]).await?;
+        fleet
+            .ship_now(&key)
+            .await
+            .map_err(fail("the first ship failed"))?;
+        let before = replica_objects(&replication, &key)?;
+        let again = fleet
+            .ship_now(&key)
+            .await
+            .map_err(fail("the ship with no write failed"))?;
+        let after = replica_objects(&replication, &key)?;
+        if let Some(new) = after.iter().find(|object| !before.contains(object)) {
+            return Err(format!(
+                "a log ship with no write wrote {new}: return `LogRead::Empty` when nothing \
+                 is after the position"
+            ));
+        }
+        if again.shipped != 0 {
+            return Err(format!(
+                "a log ship with no write reports a ship: {again:?}"
+            ));
+        }
+        let base = newest_generation(&replication, &key)?
+            .ok_or("the first ship made no base generation")?;
+        for value in &written[1..] {
+            fixture.write(db.handle(), value).await?;
+            fleet
+                .ship_now(&key)
+                .await
+                .map_err(fail("a log ship after a write failed"))?;
+        }
+        drop(db);
+        // The close ships the last record.
+        fleet.close(&key).await;
+        if newest_generation(&replication, &key)? != Some(base.clone()) {
+            return Err(
+                "the writes after the base shipped a new base, not log records: return \
+                 `LogRead::Written` from `read_log`, and give the kit a `base_every` of more \
+                 than a minute"
+                    .to_owned(),
+            );
+        }
+        let records = replica_objects(&replication, &key)?
+            .into_iter()
+            .filter(|object| {
+                object.starts_with(&crate::db::fleet::generations::log_prefix(
+                    &replication.root_for(&key),
+                    &base,
+                ))
+            })
+            .count();
+        if records == 0 {
+            return Err("the writes after the base shipped no log record".to_owned());
+        }
+        fleet
+            .restore_latest(&key)
+            .await
+            .map_err(fail("the restore of the base and its records failed"))?;
+        let db = fleet
+            .open(&key)
+            .await
+            .map_err(fail("the open after the restore failed"))?;
+        let values = fixture.read(db.handle()).await?;
+        drop(db);
+        if values != written {
+            return Err(format!(
+                "the restore of the base and {records} record(s) gave {values:?}, not \
+                 {written:?}: `replay_log` must apply each record on the base"
+            ));
+        }
+        Ok(Some(format!(
+            "a ship with no write writes nothing; the base and {records} log record(s) \
+             restore every write"
         )))
     }
     .await;

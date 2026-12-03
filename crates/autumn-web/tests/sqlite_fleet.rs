@@ -18,6 +18,8 @@ use std::path::Path as FsPath;
 mod generations;
 #[path = "sqlite_fleet/lake_sink.rs"]
 mod lake_sink;
+#[path = "sqlite_fleet/log.rs"]
+mod log;
 
 use autumn_web::config::{AutumnConfig, DatabaseConfig, DatabaseFleetConfig};
 use autumn_web::db::fleet::DatabaseFleet;

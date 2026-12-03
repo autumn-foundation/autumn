@@ -1,13 +1,30 @@
-//! Generation shipping of a fleet (`ShipMode::Generations`, ADR 0040 §5).
+//! Generation shipping of a fleet (`ShipMode::Generations` and
+//! `ShipMode::Log`, ADR 0040 §5).
 //!
-//! Core ships the database. The engine only gives files (`snapshot`).
+//! Core ships the database. The engine only gives files (`snapshot`,
+//! `log_base`, `read_log`).
 //!
 //! ```text
 //! <root>/epochs/<epoch:020>                      one per epoch that wrote
 //! <root>/generations/<id>/epoch-<epoch:020>      the epoch of the generation
 //! <root>/generations/<id>/files/<sha256>         files new in this generation
 //! <root>/generations/<id>/manifest.json          written last: the commit
+//! <root>/generations/<id>/log/<from>-<through>-<ms>-<sha256>
+//!                                                `Log`: changes after the base
 //! <root>/tombstone                               the delete marker
+//! ```
+//!
+//! In `Log` mode a generation is a base: its manifest names the log
+//! position the files hold. Between two bases, each tick reads the log
+//! after the last record and ships it as one record of the base. A restore
+//! takes the records that follow the base without a gap, and the engine
+//! replays them on the base.
+//!
+//! ```text
+//! log tick
+//!   no base in this open, base due, or the log has a gap ─► ship a base
+//!   read_log(after the last record) ─► empty: ship nothing
+//!   fence ─► put the record ─► log_shipped
 //! ```
 //!
 //! ```text
@@ -44,6 +61,7 @@ use super::{
     Inner, Notify, Ordering, ShipReport, check_contained, discard_staging, staging_path,
     with_path_lock,
 };
+use crate::db::fleet_engine::{LogPosition, LogRead, LogRecord};
 use crate::db::fleet_replication::{
     ClosedBound, FleetReplication, GenerationRetry, UnshippedGeneration,
 };
@@ -67,6 +85,17 @@ const KEEP_GENERATIONS: usize = 2;
 /// Where a ship writes its snapshot, under the fleet's reserved directory.
 const SHIP_DIR: &str = "ship";
 
+/// The directory of a generation's log records (`ShipMode::Log`).
+pub const LOG_DIR: &str = "log";
+
+/// The suffix of the directory a restore puts its log records in, beside
+/// the staged database.
+const RECORDS_SUFFIX: &str = "log-records";
+
+/// The name of the file a log ship reads the log into, in its own scratch
+/// directory. A dot name: no database entry has it.
+const RECORD_FILE: &str = ".autumn-log-record";
+
 /// The commit marker of one generation: every file of the database.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Manifest {
@@ -81,6 +110,11 @@ pub struct Manifest {
     pub epoch: Option<u64>,
     /// Every file, in snapshot order.
     pub files: Vec<ManifestFile>,
+    /// `ShipMode::Log`: the files hold every change through this position.
+    /// The records of the generation start here. `None` in `Generations`
+    /// mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogPosition>,
 }
 
 /// One file of a [`Manifest`].
@@ -140,6 +174,12 @@ pub fn plan_ship<'a>(
             return None;
         }
     }
+    Some(plan_files(prev, files, id))
+}
+
+/// The plan of generation `id` over `prev`, also when its files are the
+/// files of `prev`: then it puts no file.
+pub fn plan_files<'a>(prev: Option<&Manifest>, files: &'a [LocalFile], id: &str) -> Planned<'a> {
     let mut held: HashMap<&str, &str> = prev
         .map(|prev| {
             prev.files
@@ -167,7 +207,89 @@ pub fn plan_ship<'a>(
             holder,
         });
     }
-    Some(Planned { put, files: out })
+    Planned { put, files: out }
+}
+
+/// One log record at the destination (`ShipMode::Log`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRecord {
+    /// The record holds the changes after this position.
+    pub from: LogPosition,
+    /// The position of its last change. Greater than `from`.
+    pub through: LogPosition,
+    /// When it was shipped, epoch milliseconds (app clock).
+    pub created_ms: i64,
+    /// Lowercase hex SHA-256 of its bytes.
+    pub sha256: String,
+}
+
+/// The key prefix of the log records of generation `id`.
+#[must_use]
+pub fn log_prefix(root: &str, id: &str) -> String {
+    format!("{}{LOG_DIR}/", segment::generation_prefix(root, id))
+}
+
+/// The key of `record` in generation `id`. Fixed widths: a listing is in
+/// position order.
+#[must_use]
+pub fn log_key(root: &str, id: &str, record: &RemoteRecord) -> String {
+    format!(
+        "{}{:020}-{:020}-{:013}-{}",
+        log_prefix(root, id),
+        record.from.get(),
+        record.through.get(),
+        record.created_ms.max(0),
+        record.sha256
+    )
+}
+
+/// The record of a key made by [`log_key`] for generation `id`. `None` for
+/// any other key, and for a record that does not move forward.
+#[must_use]
+pub fn parse_log_key(root: &str, id: &str, key: &str) -> Option<RemoteRecord> {
+    let name = key.strip_prefix(&log_prefix(root, id))?;
+    let mut parts = name.split('-');
+    let from = parts.next()?.parse().ok()?;
+    let through = parts.next()?.parse().ok()?;
+    let created_ms = parts.next()?.parse().ok()?;
+    let sha256 = parts.next()?.to_owned();
+    if parts.next().is_some() || through <= from || check_hash(&sha256).is_err() {
+        return None;
+    }
+    Some(RemoteRecord {
+        from: LogPosition::new(from),
+        through: LogPosition::new(through),
+        created_ms,
+        sha256,
+    })
+}
+
+/// The records a restore replays: from `start`, each next record starts
+/// where the one before it ends. Only records shipped at or before
+/// `target_ms` count. Of two records that start at one position, the one
+/// that reaches further wins: a put that failed after it landed is read
+/// again by the next tick. The chain stops at the first gap.
+#[must_use]
+pub fn log_chain(
+    records: &[RemoteRecord],
+    start: LogPosition,
+    target_ms: i64,
+) -> Vec<RemoteRecord> {
+    let mut best: HashMap<LogPosition, &RemoteRecord> = HashMap::new();
+    for record in records.iter().filter(|r| r.created_ms <= target_ms) {
+        let slot = best.entry(record.from).or_insert(record);
+        if record.through > slot.through {
+            *slot = record;
+        }
+    }
+    let mut chain = Vec::new();
+    let mut at = start;
+    // Each step moves `at` forward, so the walk ends.
+    while let Some(record) = best.get(&at) {
+        chain.push((*record).clone());
+        at = record.through;
+    }
+    chain
 }
 
 /// A complete generation: its manifest is at the destination.
@@ -449,6 +571,33 @@ pub struct GenerationSlot {
     track: Mutex<GenerationTrack>,
     /// The epoch of the open, 0 without ownership.
     epoch: u64,
+    /// `ShipMode::Log`: the base of this open and the end of its last
+    /// record. `None` until the first base ships.
+    log: Mutex<Option<LogTail>>,
+}
+
+/// The base of an open in `ShipMode::Log`, and the end of its last record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogTail {
+    /// The generation of the base.
+    pub generation: String,
+    /// When the base was made, epoch milliseconds.
+    pub created_ms: i64,
+    /// The last change in the replica: the base, or the last record.
+    pub through: LogPosition,
+    /// When the base or the last record shipped, epoch milliseconds. A later
+    /// record or base is never dated before it, also after a clock step
+    /// back: a restore to a time then keeps the ship order.
+    pub last_ms: i64,
+    /// When the base shipped, or was found unchanged.
+    pub base_at: Timestamp,
+}
+
+impl LogTail {
+    /// Whether a new base is due at `now`.
+    fn base_due(&self, now: Timestamp, base_every: Duration) -> bool {
+        Duration::try_from(now.duration_since(self.base_at)).unwrap_or(Duration::ZERO) >= base_every
+    }
 }
 
 impl GenerationSlot {
@@ -460,7 +609,21 @@ impl GenerationSlot {
             upload: Mutex::new(()),
             track: Mutex::new(GenerationTrack::new(now)),
             epoch,
+            log: Mutex::new(None),
         }
+    }
+
+    /// The base of this open and the end of its last record, in
+    /// `ShipMode::Log`.
+    pub fn log_tail(&self) -> Option<LogTail> {
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_log_tail(&self, tail: Option<LogTail>) {
+        *self.log.lock().unwrap_or_else(PoisonError::into_inner) = tail;
     }
 
     /// The epoch of the open, 0 without ownership.
@@ -571,12 +734,121 @@ pub fn download(
     Ok(bytes)
 }
 
-/// Remove a staged database: a file or a directory.
+/// Download the log records of `manifest` that a restore at or before
+/// `target` replays into `dir`, in order, and check each hash. Empty in
+/// `Generations` mode, and for a base with no record. Blocking.
+///
+/// # Errors
+///
+/// The destination failed, or a record does not match its hash.
+pub fn fetch_log(
+    destination: &dyn ReplicaDestination,
+    root: &str,
+    manifest: &Manifest,
+    target: Option<Timestamp>,
+    dir: &Path,
+) -> Result<Vec<LogRecord>, String> {
+    let Some(start) = manifest.log else {
+        return Ok(Vec::new());
+    };
+    let id = manifest.generation.as_str();
+    let keys = destination
+        .list(&log_prefix(root, id))
+        .map_err(|e| e.to_string())?;
+    let target_ms = target.map_or(i64::MAX, Timestamp::as_millisecond);
+    let chain = log_chain(&log_records(root, id, &keys), start, target_ms);
+    fetch_records(destination, root, id, &chain, dir)
+}
+
+/// The log records of generation `id` in `keys`.
+#[must_use]
+pub fn log_records(root: &str, id: &str, keys: &[String]) -> Vec<RemoteRecord> {
+    keys.iter()
+        .filter_map(|key| parse_log_key(root, id, key))
+        .collect()
+}
+
+/// Download `chain`, the records of generation `id`, into `dir` in order,
+/// and check each hash. Blocking.
+///
+/// # Errors
+///
+/// The destination failed, or a record does not match its hash.
+pub fn fetch_records(
+    destination: &dyn ReplicaDestination,
+    root: &str,
+    id: &str,
+    chain: &[RemoteRecord],
+    dir: &Path,
+) -> Result<Vec<LogRecord>, String> {
+    if chain.is_empty() {
+        return Ok(Vec::new());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut records = Vec::with_capacity(chain.len());
+    for (index, record) in chain.iter().enumerate() {
+        let file = dir.join(format!("{index:010}"));
+        destination
+            .get_to_file(&log_key(root, id, record), &file)
+            .map_err(|e| e.to_string())?;
+        let (sha256, _) = hash_file(&file).map_err(|e| e.to_string())?;
+        if sha256 != record.sha256 {
+            return Err(format!(
+                "the log record {}..{} of generation {id} does not match its hash",
+                record.from, record.through
+            ));
+        }
+        records.push(LogRecord::new(record.from, record.through, file));
+    }
+    Ok(records)
+}
+
+/// Where a restore of `staging` puts its log records: beside it, named
+/// after it. Each staged database has its own, also in a shared scratch
+/// directory.
+pub fn records_dir(staging: &Path) -> PathBuf {
+    let name = staging
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    staging.with_file_name(format!(".{name}.{RECORDS_SUFFIX}"))
+}
+
+/// Remove a staged database: a file or a directory, and its log records.
 fn discard(staging: &Path) {
+    let _ = std::fs::remove_dir_all(records_dir(staging));
     if staging.is_dir() {
         let _ = std::fs::remove_dir_all(staging);
     }
     discard_staging(staging);
+}
+
+/// Download the newest base `manifest` at `staging`, and replay its log
+/// records at or before `target` with `engine`. Blocking. Returns the bytes
+/// downloaded.
+fn stage<E: FleetEngine>(
+    engine: &E,
+    replication: &FleetReplication,
+    key: &FleetDbKey,
+    manifest: &Manifest,
+    target: Option<Timestamp>,
+    staging: &Path,
+) -> Result<u64, String> {
+    let destination = replication.destination().as_ref();
+    let root = replication.root_for(key);
+    let mut bytes = download(destination, &root, manifest, staging)?;
+    let records = fetch_log(destination, &root, manifest, target, &records_dir(staging))?;
+    if !records.is_empty() {
+        for record in &records {
+            bytes = bytes.saturating_add(
+                std::fs::metadata(&record.file).map_or(0, |metadata| metadata.len()),
+            );
+        }
+        engine
+            .replay_log(key, staging, &records)
+            .map_err(|e| format!("could not replay the log: {e}"))?;
+    }
+    let _ = std::fs::remove_dir_all(records_dir(staging));
+    Ok(bytes)
 }
 
 /// Put the staged database at `path`. `false` when a database appeared at
@@ -608,13 +880,18 @@ pub fn check_restore(
         std::fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
         let target = scratch.join(format!("{:016x}", replication.entropy().next_u64()));
         let outcome = newest(replication, key, None, false).and_then(|found| match found {
-            Some((_, manifest)) => download(
-                replication.destination().as_ref(),
-                &replication.root_for(key),
-                &manifest,
-                &target,
-            )
-            .map(|_| true),
+            Some((_, manifest)) => {
+                let (destination, root) = (
+                    replication.destination().as_ref(),
+                    replication.root_for(key),
+                );
+                // The log records are checked against their hashes. Only the
+                // engine can replay them.
+                download(destination, &root, &manifest, &target).and_then(|_| {
+                    fetch_log(destination, &root, &manifest, None, &records_dir(&target))
+                        .map(|_| true)
+                })
+            }
             None => Ok(false),
         });
         discard(&target);
@@ -641,6 +918,17 @@ fn ship_error(key: &FleetDbKey, error: DestinationError) -> FleetError {
             detail: format!("could not ship a generation: {error}"),
         },
     }
+}
+
+/// What a ship does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShipKind {
+    /// A whole generation: a snapshot, or a base in `ShipMode::Log`.
+    Base,
+    /// The next step: in `ShipMode::Log`, the log after the last record, or
+    /// a base when none shipped in this open, one is due, or the log has a
+    /// gap. A whole generation in `ShipMode::Generations`.
+    Next,
 }
 
 /// What a ship needs of an open database. No lease: the worker of a
@@ -729,12 +1017,13 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             })?;
         let target = ShipTarget::of(&db, slot);
         drop(db);
-        self.ship_target(replication, &target).await
+        self.ship_target(replication, &target, ShipKind::Next).await
     }
 
-    /// Ship one generation of `target`: snapshot, hash, put, prune. The
-    /// ship runs in an owned task: a dropped caller does not stop it half
-    /// way, and the turn stays held until it ends.
+    /// Ship `target`: a generation (snapshot, hash, put, prune) or, in
+    /// `ShipMode::Log`, the next log record. The ship runs in an owned
+    /// task: a dropped caller does not stop it half way, and the turn stays
+    /// held until it ends.
     ///
     /// # Errors
     ///
@@ -745,10 +1034,11 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         &self,
         replication: &Arc<FleetReplication>,
         target: &ShipTarget<E>,
+        kind: ShipKind,
     ) -> Result<ShipReport, FleetError> {
         let (fleet, replication, target) = (self.clone(), Arc::clone(replication), target.clone());
         let name = target.key.name();
-        tokio::spawn(async move { fleet.ship_owned(&replication, &target).await })
+        tokio::spawn(async move { fleet.ship_owned(&replication, &target, kind).await })
             .await
             .map_err(|e| FleetError::Unavailable {
                 name,
@@ -760,6 +1050,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         &self,
         replication: &Arc<FleetReplication>,
         target: &ShipTarget<E>,
+        kind: ShipKind,
     ) -> Result<ShipReport, FleetError> {
         // One ship at a time per database: a later snapshot never lands
         // before an earlier one.
@@ -769,7 +1060,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         let mark = replication.generation_mark();
         // Read before the snapshot: a commit at or before it is in the copy.
         let through = replication.now();
-        let shipped = self.ship_locked(replication, target).await;
+        let shipped = self.ship_locked(replication, target, kind).await;
         let now = replication.now();
         if shipped.is_ok() {
             // The snapshot held the writes of any record kept before `mark`.
@@ -837,6 +1128,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         &self,
         replication: &Arc<FleetReplication>,
         target: &ShipTarget<E>,
+        kind: ShipKind,
     ) -> Result<ShipReport, FleetError> {
         if target.retired.load(Ordering::Acquire) {
             return Err(ship_error(
@@ -852,35 +1144,171 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         let scratch =
             ship_scratch(self.root()).join(format!("{:016x}", replication.entropy().next_u64()));
         std::fs::create_dir_all(&scratch).map_err(super::io_error("create ship scratch"))?;
-        let files = self
-            .inner
-            .engine
-            .snapshot(&target.handle, &target.path, &scratch)
-            .await;
+        let shipped = self.ship_in(replication, target, kind, &scratch).await;
         // The copy is in scratch: opens of a held key may go on.
         target.set_hold(None);
-        let shipped = match files {
-            Ok(files) => {
-                let (fleet, replication, owned, scratch) = (
-                    self.clone(),
-                    Arc::clone(replication),
-                    target.clone(),
-                    scratch.clone(),
-                );
-                crate::time::spawn_blocking(move || {
-                    fleet.ship_blocking(&replication, &owned, &scratch, &files)
-                })
-                .await
-                .map_err(|e| FleetError::Unavailable {
-                    name: target.key.name(),
-                    detail: format!("the ship task failed: {e}"),
-                })
-                .and_then(|r| r)
-            }
-            Err(error) => Err(error),
-        };
         let _ = std::fs::remove_dir_all(&scratch);
         shipped
+    }
+
+    /// A ship under the ship lock, with `scratch` for the copy.
+    async fn ship_in(
+        &self,
+        replication: &Arc<FleetReplication>,
+        target: &ShipTarget<E>,
+        kind: ShipKind,
+        scratch: &Path,
+    ) -> Result<ShipReport, FleetError> {
+        let engine = &self.inner.engine;
+        let Some(base_every) = engine.ship_mode().base_every() else {
+            let files = engine.snapshot(&target.handle, &target.path, scratch).await;
+            target.set_hold(None);
+            return self
+                .ship_base(replication, target, scratch, files?, None)
+                .await;
+        };
+        let tail = target
+            .slot
+            .log_tail()
+            .filter(|tail| kind == ShipKind::Next && !tail.base_due(replication.now(), base_every));
+        if let Some(tail) = tail {
+            let out = scratch.join(RECORD_FILE);
+            let read = engine
+                .read_log(&target.handle, &target.path, tail.through, &out)
+                .await;
+            target.set_hold(None);
+            match read? {
+                LogRead::Empty => return Ok(ShipReport::default()),
+                LogRead::Written { through } if through > tail.through => {
+                    return self
+                        .ship_record(replication, target, tail, out, through)
+                        .await;
+                }
+                LogRead::Written { through } => {
+                    return Err(FleetError::Unavailable {
+                        name: target.key.name(),
+                        detail: format!(
+                            "the engine read the log after {} through {through}, which is not after it",
+                            tail.through
+                        ),
+                    });
+                }
+                LogRead::Gap => {
+                    tracing::info!(database = %target.key, after = %tail.through, "fleet log: the engine no longer has the log after the last record; a new base ships");
+                }
+            }
+        }
+        let base = engine.log_base(&target.handle, &target.path, scratch).await;
+        target.set_hold(None);
+        let base = base?;
+        self.ship_base(
+            replication,
+            target,
+            scratch,
+            base.files,
+            Some(base.position),
+        )
+        .await
+    }
+
+    /// Ship the copy in `scratch` as a generation. `position`: the log
+    /// position of a base in `ShipMode::Log`.
+    async fn ship_base(
+        &self,
+        replication: &Arc<FleetReplication>,
+        target: &ShipTarget<E>,
+        scratch: &Path,
+        files: Vec<PathBuf>,
+        position: Option<LogPosition>,
+    ) -> Result<ShipReport, FleetError> {
+        let (fleet, replication, owned, scratch) = (
+            self.clone(),
+            Arc::clone(replication),
+            target.clone(),
+            scratch.to_path_buf(),
+        );
+        crate::time::spawn_blocking(move || {
+            fleet.ship_blocking(&replication, &owned, &scratch, &files, position)
+        })
+        .await
+        .map_err(|e| FleetError::Unavailable {
+            name: target.key.name(),
+            detail: format!("the ship task failed: {e}"),
+        })
+        .and_then(|r| r)
+    }
+
+    /// Ship the log record in `file`: the changes after the last record of
+    /// `tail` through `through`.
+    async fn ship_record(
+        &self,
+        replication: &Arc<FleetReplication>,
+        target: &ShipTarget<E>,
+        tail: LogTail,
+        file: PathBuf,
+        through: LogPosition,
+    ) -> Result<ShipReport, FleetError> {
+        let (fleet, replication, owned) = (self.clone(), Arc::clone(replication), target.clone());
+        crate::time::spawn_blocking(move || {
+            fleet.record_blocking(&replication, &owned, &tail, &file, through)
+        })
+        .await
+        .map_err(|e| FleetError::Unavailable {
+            name: target.key.name(),
+            detail: format!("the ship task failed: {e}"),
+        })
+        .and_then(|r| r)
+    }
+
+    /// The blocking part of a record ship, under the upload lock.
+    fn record_blocking(
+        &self,
+        replication: &Arc<FleetReplication>,
+        target: &ShipTarget<E>,
+        tail: &LogTail,
+        file: &Path,
+        through: LogPosition,
+    ) -> Result<ShipReport, FleetError> {
+        let key = &target.key;
+        let _upload = target
+            .slot
+            .upload
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (sha256, len) = hash_file(file).map_err(|e| FleetError::Unavailable {
+            name: key.name(),
+            detail: format!("could not read the log record: {e}"),
+        })?;
+        let record = RemoteRecord {
+            from: tail.through,
+            through,
+            // Never before its base or the record before it: a restore to a
+            // time takes them in ship order.
+            created_ms: replication
+                .now()
+                .as_millisecond()
+                .max(tail.created_ms)
+                .max(tail.last_ms),
+            sha256,
+        };
+        let root = replication.root_for(key);
+        let epoch = target.epoch.map(crate::lock::FencingToken::get);
+        self.ship_destination(replication, target, epoch)
+            .put_file(&log_key(&root, &tail.generation, &record), file)
+            .map_err(|e| ship_error(key, e))?;
+        target.slot.set_log_tail(Some(LogTail {
+            through,
+            last_ms: record.created_ms,
+            ..tail.clone()
+        }));
+        self.inner.engine.log_shipped(&target.handle, through);
+        tracing::debug!(database = %key, generation = %tail.generation, from = %record.from, through = %through, bytes = len, "fleet log record shipped");
+        Ok(ShipReport {
+            generation: None,
+            shipped: 1,
+            reused: 0,
+            bytes: len,
+        })
     }
 
     /// The blocking part of a ship, under the upload lock.
@@ -890,6 +1318,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         target: &ShipTarget<E>,
         scratch: &Path,
         files: &[PathBuf],
+        position: Option<LogPosition>,
     ) -> Result<ShipReport, FleetError> {
         let key = &target.key;
         let slot = &target.slot;
@@ -910,18 +1339,24 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             .newest_generation(key)
             .map_err(unavailable)?
             .map(Timestamp::as_millisecond);
+        // After the last base, and after the last record of this open: a
+        // new base holds the records before it.
+        let record_floor = slot.log_tail().map_or(i64::MIN, |tail| tail.last_ms);
         let created_ms = replication
             .now()
             .as_millisecond()
-            .max(floor_ms.map_or(i64::MIN, |ms| ms.saturating_add(1)));
+            .max(floor_ms.map_or(i64::MIN, |ms| ms.saturating_add(1)))
+            .max(record_floor);
         let id = segment::generation_id(created_ms, replication.entropy().next_u64());
-        let Some(planned) = plan_ship(prev.as_ref(), &files, &id) else {
-            return Ok(ShipReport {
-                generation: None,
-                shipped: 0,
-                reused: files.len(),
-                bytes: 0,
-            });
+        let unchanged = ShipReport {
+            generation: None,
+            shipped: 0,
+            reused: files.len(),
+            bytes: 0,
+        };
+        let Some(planned) = plan_base(replication, slot, prev.as_ref(), &files, &id, position)
+        else {
+            return Ok(unchanged);
         };
         let epoch = target.epoch.map(crate::lock::FencingToken::get);
         let destination = self.ship_destination(replication, target, epoch);
@@ -954,12 +1389,23 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             created_ms,
             epoch: generation_epoch,
             files: planned.files,
+            log: position,
         };
         let body = serde_json::to_vec(&manifest).map_err(|e| unavailable(e.to_string()))?;
         // Last: the manifest makes the generation complete.
         destination
             .put(&manifest_key(&root, &id), &body)
             .map_err(|e| ship_error(key, e))?;
+        if let Some(position) = position {
+            slot.set_log_tail(Some(LogTail {
+                generation: id.clone(),
+                created_ms,
+                through: position,
+                last_ms: created_ms,
+                base_at: replication.now(),
+            }));
+            self.inner.engine.log_shipped(&target.handle, position);
+        }
         let report = ShipReport {
             generation: Some(id),
             shipped: planned.put.len(),
@@ -1093,7 +1539,8 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             return GenerationRetry::Retired;
         }
         target.set_hold(Some(hold));
-        let shipped = runtime.block_on(self.ship_target(replication, target));
+        // A whole base: the tail of the closed open is not known to hold.
+        let shipped = runtime.block_on(self.ship_target(replication, target, ShipKind::Base));
         target.set_hold(None);
         match shipped {
             Ok(_) => GenerationRetry::Shipped,
@@ -1108,6 +1555,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     /// Restore the missing database of `key` at `path` from its newest
     /// generation. Blocking: core holds the path lock.
     fn restore_missing_generation(
+        engine: &E,
         replication: &FleetReplication,
         key: &FleetDbKey,
         path: &Path,
@@ -1116,13 +1564,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             return Ok(false);
         };
         let staging = staging_path(path, "restoring").map_err(|e| e.to_string())?;
-        let result = download(
-            replication.destination().as_ref(),
-            &replication.root_for(key),
-            &manifest,
-            &staging,
-        )
-        .and_then(|bytes| {
+        let result = stage(engine, replication, key, &manifest, None, &staging).and_then(|bytes| {
             // `false`: another process published first. Its database opens.
             if publish(&staging, path)? {
                 tracing::info!(database = %key, bytes, generation = %manifest.generation, "fleet database restored from its generations");
@@ -1167,10 +1609,12 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             return Ok(false);
         }
         let staging = staging_path(path, "restoring")?;
-        let downloaded = download(
-            replication.destination().as_ref(),
-            &replication.root_for(key),
+        let downloaded = stage(
+            &self.inner.engine,
+            replication,
+            key,
             &manifest,
+            target,
             &staging,
         );
         let result = downloaded.map_err(failed).and_then(|_| {
@@ -1185,6 +1629,45 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         });
         discard(&staging);
         result
+    }
+}
+
+/// The plan of generation `id`. `None`: nothing ships.
+///
+/// In `ShipMode::Generations` (`position` is `None`), an unchanged set of
+/// files ships nothing. In `ShipMode::Log`, a base of this open with the
+/// same files and position stays the base: its due time moves on. Any other
+/// base starts a new generation, so the records of an open never follow the
+/// base of another.
+fn plan_base<'a>(
+    replication: &FleetReplication,
+    slot: &GenerationSlot,
+    prev: Option<&Manifest>,
+    files: &'a [LocalFile],
+    id: &str,
+    position: Option<LogPosition>,
+) -> Option<Planned<'a>> {
+    match (plan_ship(prev, files, id), position) {
+        (Some(planned), _) => Some(planned),
+        (None, None) => None,
+        (None, Some(position)) => {
+            let tail = slot.log_tail();
+            let current = tail.as_ref().is_some_and(|tail| {
+                prev.is_some_and(|prev| {
+                    prev.generation == tail.generation && prev.log == Some(position)
+                }) && tail.through == position
+            });
+            match (current, tail) {
+                (true, Some(tail)) => {
+                    slot.set_log_tail(Some(LogTail {
+                        base_at: replication.now(),
+                        ..tail
+                    }));
+                    None
+                }
+                _ => Some(plan_files(prev, files, id)),
+            }
+        }
     }
 }
 
@@ -1324,7 +1807,8 @@ impl<E: FleetEngine> FleetLifecycle<E> for GenerationShipper<E> {
         if !self.replication.restores_missing() {
             return Ok(false);
         }
-        DatabaseFleet::<E>::restore_missing_generation(&self.replication, key, path)
+        let inner = self.fleet.upgrade().ok_or("the fleet is gone")?;
+        DatabaseFleet::<E>::restore_missing_generation(&inner.engine, &self.replication, key, path)
     }
 
     fn on_open(&self, db: &FleetDatabase<E>) -> Result<(), String> {
@@ -1358,7 +1842,7 @@ impl<E: FleetEngine> FleetLifecycle<E> for GenerationShipper<E> {
                         let Some(fleet) = fleet.upgrade().map(|inner| DatabaseFleet { inner }) else {
                             return;
                         };
-                        if let Err(error) = fleet.ship_target(&replication, &target).await {
+                        if let Err(error) = fleet.ship_target(&replication, &target, ShipKind::Next).await {
                             tracing::warn!(database = %target.key, %error, "fleet generation ship failed; the next interval tries again");
                         }
                     }
@@ -1405,7 +1889,7 @@ impl<E: FleetEngine> FleetLifecycle<E> for GenerationShipper<E> {
                 (false, Some(fleet), Some(runtime)) => {
                     let target = ShipTarget::of(db, Arc::clone(&slot));
                     runtime
-                        .block_on(fleet.ship_target(&self.replication, &target))
+                        .block_on(fleet.ship_target(&self.replication, &target, ShipKind::Next))
                         .map(drop)
                 }
                 (true, ..) => Err(not_tried("the shutdown cutoff passed")),
@@ -1542,7 +2026,155 @@ mod tests {
             created_ms: 0,
             epoch: None,
             files,
+            log: None,
         }
+    }
+
+    fn record(from: u64, through: u64, created_ms: i64, fill: char) -> RemoteRecord {
+        RemoteRecord {
+            from: LogPosition::new(from),
+            through: LogPosition::new(through),
+            created_ms,
+            sha256: fill.to_string().repeat(64),
+        }
+    }
+
+    #[test]
+    fn a_log_key_round_trips_and_sorts_by_position() {
+        let root = "app/fleet/tenant/acme";
+        let first = record(9, 10, 5, 'a');
+        let second = record(10, 200, 6, 'b');
+        let (a, b) = (log_key(root, "g", &first), log_key(root, "g", &second));
+        assert!(a.starts_with(&log_prefix(root, "g")));
+        assert!(a < b, "the listing is in position order");
+        assert_eq!(parse_log_key(root, "g", &a), Some(first));
+        assert_eq!(parse_log_key(root, "g", &b), Some(second));
+        assert_eq!(parse_log_key(root, "other", &a), None);
+        assert_eq!(parse_log_key(root, "g", &manifest_key(root, "g")), None);
+    }
+
+    #[test]
+    fn a_log_key_that_does_not_move_forward_or_has_no_hash_is_refused() {
+        let root = "r";
+        let prefix = log_prefix(root, "g");
+        let hash = "a".repeat(64);
+        let back =
+            format!("{prefix}00000000000000000005-00000000000000000005-0000000000001-{hash}");
+        assert_eq!(parse_log_key(root, "g", &back), None, "an empty record");
+        let bad = format!("{prefix}00000000000000000001-00000000000000000005-0000000000001-xyz");
+        assert_eq!(parse_log_key(root, "g", &bad), None, "no SHA-256");
+        let long = format!("{prefix}1-5-1-{hash}-extra");
+        assert_eq!(parse_log_key(root, "g", &long), None);
+    }
+
+    #[test]
+    fn the_log_chain_follows_the_base_and_stops_at_a_gap() {
+        let records = [
+            record(2, 4, 20, 'b'),
+            record(0, 2, 10, 'a'),
+            // After a gap at 4..5: never replayed.
+            record(5, 6, 30, 'c'),
+        ];
+        let chain = log_chain(&records, LogPosition::new(0), i64::MAX);
+        assert_eq!(chain, [records[1].clone(), records[0].clone()]);
+        assert!(
+            log_chain(&records, LogPosition::new(1), i64::MAX).is_empty(),
+            "no record starts at the base"
+        );
+    }
+
+    #[test]
+    fn the_longer_of_two_records_at_one_position_wins() {
+        // A put that landed but reported a failure: the next tick read the
+        // same start again, through more.
+        let records = [
+            record(0, 2, 10, 'a'),
+            record(0, 3, 11, 'b'),
+            record(3, 4, 12, 'c'),
+        ];
+        let chain = log_chain(&records, LogPosition::new(0), i64::MAX);
+        assert_eq!(chain, [records[1].clone(), records[2].clone()]);
+        // At a time before the longer record, the shorter one stands.
+        let chain = log_chain(&records, LogPosition::new(0), 10);
+        assert_eq!(chain, [records[0].clone()]);
+    }
+
+    #[test]
+    fn the_log_chain_takes_only_records_at_or_before_the_target() {
+        let records = [record(0, 1, 10, 'a'), record(1, 2, 20, 'b')];
+        assert_eq!(log_chain(&records, LogPosition::new(0), 19).len(), 1);
+        assert_eq!(log_chain(&records, LogPosition::new(0), 20).len(), 2);
+        assert!(log_chain(&records, LogPosition::new(0), 9).is_empty());
+    }
+
+    #[test]
+    fn a_base_is_due_after_base_every() {
+        let at = Timestamp::from_millisecond(1_000_000).unwrap();
+        let tail = LogTail {
+            generation: "g".to_owned(),
+            created_ms: 0,
+            through: LogPosition::new(0),
+            last_ms: 0,
+            base_at: at,
+        };
+        let every = Duration::from_mins(1);
+        assert!(!tail.base_due(at, every));
+        let later = Timestamp::from_millisecond(1_059_999).unwrap();
+        assert!(!tail.base_due(later, every));
+        let due = Timestamp::from_millisecond(1_060_000).unwrap();
+        assert!(tail.base_due(due, every));
+        let earlier = Timestamp::from_millisecond(999_000).unwrap();
+        assert!(
+            !tail.base_due(earlier, every),
+            "a clock step back is not due"
+        );
+    }
+
+    #[test]
+    fn a_forced_plan_puts_no_held_file() {
+        let files = [local("db", b"same")];
+        let prev = manifest(
+            "0000000000001-0000000000000001",
+            vec![ManifestFile {
+                path: "db".to_owned(),
+                sha256: files[0].sha256.clone(),
+                len: files[0].len,
+                holder: "0000000000001-0000000000000001".to_owned(),
+            }],
+        );
+        assert!(plan_ship(Some(&prev), &files, "next").is_none());
+        let forced = plan_files(Some(&prev), &files, "next");
+        assert!(forced.put.is_empty(), "the file is held");
+        assert_eq!(forced.files[0].holder, prev.generation);
+    }
+
+    #[test]
+    fn each_staged_database_has_its_own_records_directory() {
+        let a = records_dir(Path::new("/scratch/0000000000000001"));
+        let b = records_dir(Path::new("/scratch/0000000000000002"));
+        assert_ne!(a, b);
+        assert_eq!(a, Path::new("/scratch/.0000000000000001.log-records"));
+        let staged = Path::new("/fleet/.acme.db.restoring-1-2/acme.db");
+        assert_eq!(
+            records_dir(staged),
+            Path::new("/fleet/.acme.db.restoring-1-2/.acme.db.log-records"),
+            "inside the staging directory"
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_a_log_position_reads_as_none() {
+        let mut manifest = manifest("0000000000001-0000000000000001", Vec::new());
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert!(
+            !json.contains("\"log\""),
+            "a generations manifest is unchanged"
+        );
+        manifest.log = Some(LogPosition::new(7));
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert!(json.contains("\"log\":7"), "{json}");
+        let back: Manifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.log, Some(LogPosition::new(7)));
     }
 
     #[test]

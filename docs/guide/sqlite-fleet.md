@@ -683,8 +683,8 @@ Rules:
   this process: a delete or a restore in another process does not clear it.
 - A clock step back that is shorter than one sync interval can escape the
   check. Keep the host clock in sync without steps (slew it).
-- In `generations` mode the bound is the instant before the last ship that
-  worked.
+- In `generations` and `log` mode the bound is the instant before the
+  last ship that worked.
 - The bound does not change `worst_lag_seconds`. Use the lag for alerts.
   Use the bound for a decision about one write.
 
@@ -868,7 +868,11 @@ let load = fleet.lake()?.load(MySink::open(..)).await?;
   `Unreplicated`.
 - A `LakeGeneration` holds the generation id and the WAL position. So a
   new commit in the same generation is a change. For generations it holds
-  the manifest's generation id, and no WAL position.
+  the manifest's generation id, and no WAL position. For a base of `Log`
+  mode it holds `(0, <position of the last record>)`.
+- A base of `ShipMode::Log` comes with its log records in
+  `LakeMember::log`, in order. The `file` holds only the base: a sink for
+  the engine replays the records on it first.
 - `finish()` gives the lake. A sink that keeps its lake between loads
   drops, at `finish`, each member that it got from neither `add` nor
   `keep`. A deleted tenant is gone then. So is a tenant that failed in
@@ -1038,7 +1042,7 @@ A move takes a row out of one fleet database and puts it into another. For
 example, an agent goes to the next cell. The move writes to two databases.
 Each database has its own replica, and a takeover can rewind one database
 and not the other. The rules apply to every engine that has a replica bound:
-SQLite, and the engine of a plugin in `generations` mode. An engine in
+SQLite, and the engine of a plugin in `generations` or `log` mode. An engine in
 `rebuild` mode, and a sidecar, have no bound of their own.
 
 ### Delete on acknowledgement loses rows
@@ -1322,7 +1326,8 @@ storage. Core does every write to the replica. The engine only gives files.
 
 | Mode | What core does | RPO |
 | --- | --- | --- |
-| `Continuous(_)` | Ships the changes as they commit. Only `SqliteEngine` (WAL shipping). `ContinuousShipper` is sealed. | `sync_interval` |
+| `Continuous(_)` | Ships the changes as they commit. Only `SqliteEngine` (WAL shipping). `ContinuousShipper` is sealed: a plugin engine uses `Log`. | `sync_interval` |
+| `Log { every, base_every }` | Continuous replication for a plugin engine. Ships a base (`log_base`) at the first ship of each open and every `base_every`, then the engine's log (`read_log`) every `every` and at close. A restore takes the base and replays the records after it (`replay_log`). See [Log mode](#log-mode-continuous-replication-for-a-plugin-engine). | `every` |
 | `Generations { every }` | Takes a `snapshot` every `every` and at close. The first `snapshot` is at a random time in the first `every` after the open. This spreads the ships of databases that open together. Ships only the files whose SHA-256 is not in the previous generation. | `every`. See [What a generation costs](#what-a-generation-costs). |
 | `Rebuild` | Ships nothing. `restore_latest` calls `FleetEngine::rebuild`. | none |
 
@@ -1416,8 +1421,83 @@ A generation of `Generations` mode is these objects:
   `DatabaseFleet::restore_latest(key)` restores from the newest replica, in
   every mode. Within the retention, it undoes a delete.
 
-`plugin_conformance::fleet` checks the engine side. `fleet-fenced-ship`
-and `fleet-unchanged-files` need a fixture that installs replication.
+`plugin_conformance::fleet` checks the engine side. `fleet-fenced-ship`,
+`fleet-unchanged-files` and `fleet-log-replay` need a fixture that installs
+replication.
+
+### Log mode: continuous replication for a plugin engine
+
+`Generations` ships each changed file whole. An engine that keeps a log of
+its changes (a write-ahead log, a journal, a sequence of write batches)
+ships only those changes in `Log` mode. A ship then costs the bytes
+written, not the size of the database, so `every` can be a second.
+
+```rust,ignore
+fn ship_mode(&self) -> ShipMode {
+    ShipMode::Log {
+        every: Duration::from_secs(1),
+        base_every: Duration::from_hours(1),
+    }
+}
+```
+
+The engine implements four more methods. A `LogPosition` is a place in its
+log: a byte offset or a sequence number. Within one base, a later change has
+a greater position.
+
+| Method | What it does |
+| --- | --- |
+| `log_base(handle, path, dir)` | Writes a copy, as `snapshot` does, and returns `LogBase::new(files, position)`: the copy holds every change through `position`. |
+| `read_log(handle, path, from, out)` | Writes the committed changes after `from` into the file `out`, ending at a commit. Returns `LogRead::Written { through }`, `LogRead::Empty` (no change; write no file), or `LogRead::Gap` (the log after `from` is gone). |
+| `log_shipped(handle, through)` | Every change through `through` is in the replica. The engine may drop its log up to there. |
+| `replay_log(key, path, records)` | Applies the records in order to a base copy at `path` that is not open. |
+
+A base is a generation, with the files, the manifest and the fence of
+`Generations` mode. Its manifest has the position of the base. A record is
+one more object under the base:
+
+```text
+<key prefix>/generations/<id>/manifest.json    the base; "log": <position>
+<key prefix>/generations/<id>/log/<from>-<through>-<ms>-<sha256>
+```
+
+- **Each open ships its own base.** The first ship of an open is a base,
+  so the records of an open never follow another open's base. The files
+  that did not change are held by the old base and not shipped again.
+- **A gap ships a base.** `LogRead::Gap` means the engine dropped or
+  rewrote its log after the last record. Core ships a new base at once.
+  So `log_shipped` is a hint: keep the log until it, or pay for a base.
+- **A due base.** Every `base_every` the next ship is a base. A base with
+  the same files and position as the last one ships nothing. Prune keeps
+  the two newest bases with their records, so `base_every` bounds how many
+  records a restore replays and how long the replica keeps them.
+- **Restore.** Core takes the newest base, by epoch and then by time. It
+  downloads the files, then the records that follow the base without a
+  gap, and checks the SHA-256 of each. Of two records at one position, the
+  one that reaches further wins: a put that landed but reported a failure
+  is read again by the next ship. Then `replay_log` applies them, before
+  the database is published. A record that does not match its hash, or a
+  replay that fails, keeps the database on disk.
+- **Point in time.** A restore to a time takes the newest base at or
+  before it, and the records shipped at or before it.
+- **Close.** The close ships the log after the last record, with the
+  closed handle: read the log files at `path`. A failed close ship is kept
+  as unshipped work, and its retry ships a whole base.
+- **One writer.** Only one process may write a database while one has it
+  open. Refuse a second open of the path in another process, with the
+  engine's own lock.
+- **Fence.** Each record is a put through the fence, as in every mode.
+- **Restore check.** The check downloads the base and its records and
+  checks every hash. Only the engine can replay, so the check does not.
+- **Lake.** A base reaches the sink as a `LakeFormat::Generations` member
+  with its records in `LakeMember::log`. A sink for the engine replays
+  them on `file` before it reads it. `LakeGeneration::segment` is
+  `(0, <position of the last record>)`, so a new record is a change.
+
+`fleet-log-replay` in the conformance kit checks the engine side: a ship
+with no write puts nothing, the writes after a base ship as records, and a
+restore of the base and its records gives every write. Give the kit's
+engine a `base_every` of more than a minute.
 
 ### What a generation costs
 
