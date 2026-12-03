@@ -649,7 +649,7 @@ impl IntoResponse for HtmxFragments {
 }
 
 #[cfg(feature = "maud")]
-fn has_oob_attribute(html: &str) -> bool {
+pub(crate) fn has_oob_attribute(html: &str) -> bool {
     let mut in_tag = false;
     let mut in_quote = None;
     let mut chars = html.char_indices().peekable();
