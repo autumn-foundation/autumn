@@ -121,7 +121,7 @@ fn cargo_test_args(user_args: &[String], workspace: bool) -> Vec<String> {
 /// `manifest`. True for a root package with workspace members and no
 /// `default-members`, such as an app made by `autumn new --ui`: there a bare
 /// `cargo test` tests only the root package.
-pub(crate) fn needs_workspace_flag(manifest: &str) -> bool {
+pub fn needs_workspace_flag(manifest: &str) -> bool {
     let Ok(manifest) = manifest.parse::<toml::Table>() else {
         return false;
     };
