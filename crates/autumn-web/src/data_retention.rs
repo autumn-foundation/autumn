@@ -988,8 +988,29 @@ fn sweep_order_clause(dataset: RetentionDataset) -> String {
         .unwrap_or_default()
 }
 
-/// The primary-key column each sweepable table batches by.
-#[cfg(feature = "db")]
+/// One batch `DELETE` of the Postgres sweep of `dataset`, or `None` when
+/// `dataset` is not sweep-enforced. `$1` is the cutoff and `$2` the batch size.
+///
+/// The sub-select gives the `ctid` of each row. The delete then reads each row
+/// from its heap page (a Tid Scan). It does not find each row again through
+/// the primary key.
+///
+/// The sub-select and the delete use one snapshot, so no `ctid` can point to a
+/// different row. The delete checks the predicate again, so each row it
+/// deletes is stale. A concurrent update gives a row a new `ctid`, so this
+/// batch keeps that row. A later batch or run deletes it if it is still stale.
+#[cfg(any(test, all(feature = "db", not(feature = "sqlite"))))]
+fn postgres_batch_sql(dataset: RetentionDataset) -> Option<String> {
+    let (table, predicate) = stale_row_predicate(dataset)?;
+    let order = sweep_order_clause(dataset);
+    Some(format!(
+        "DELETE FROM {table} WHERE {predicate} AND ctid = ANY(ARRAY(\
+         SELECT ctid FROM {table} WHERE {predicate}{order} LIMIT $2))"
+    ))
+}
+
+/// The primary-key column each sweepable table batches by on `SQLite`.
+#[cfg(all(feature = "db", feature = "sqlite"))]
 const fn sweep_key_column(dataset: RetentionDataset) -> &'static str {
     match dataset {
         RetentionDataset::JobTracking => "key",
@@ -1097,14 +1118,14 @@ async fn sweep_postgres(
 ) -> Result<SweptDataset, SweepFailure> {
     use diesel_async::RunQueryDsl as _;
 
-    let Some((table, predicate)) = stale_row_predicate(dataset) else {
+    let (Some((table, predicate)), Some(batch_sql)) =
+        (stale_row_predicate(dataset), postgres_batch_sql(dataset))
+    else {
         return Err(sweep_failed(
             0,
             format!("{dataset} is not a sweep-enforced dataset"),
         ));
     };
-    let key = sweep_key_column(dataset);
-    let order = sweep_order_clause(dataset);
     let mut conn = pool.get().await.map_err(|e| {
         sweep_failed(
             0,
@@ -1130,23 +1151,20 @@ async fn sweep_postgres(
     // stops qualifying after the sub-select (a dead letter replayed to `enqueued`) survives.
     let mut removed: u64 = 0;
     for _ in 0..SWEEP_MAX_BATCHES {
-        let affected = diesel::sql_query(format!(
-            "DELETE FROM {table} WHERE {predicate} AND {key} IN \
-             (SELECT {key} FROM {table} WHERE {predicate}{order} LIMIT $2)"
-        ))
-        .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(cutoff))
-        .bind::<diesel::sql_types::BigInt, _>(SWEEP_BATCH_ROWS)
-        .execute(&mut *conn)
-        .await
-        // `removed`, not 0: earlier batches autocommitted.
-        .map_err(|e| {
-            sweep_failed_at(
-                cutoff,
-                removed,
-                Some(eligible),
-                format!("retention sweep of {table} failed: {e}"),
-            )
-        })?;
+        let affected = diesel::sql_query(&batch_sql)
+            .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(cutoff))
+            .bind::<diesel::sql_types::BigInt, _>(SWEEP_BATCH_ROWS)
+            .execute(&mut *conn)
+            .await
+            // `removed`, not 0: earlier batches autocommitted.
+            .map_err(|e| {
+                sweep_failed_at(
+                    cutoff,
+                    removed,
+                    Some(eligible),
+                    format!("retention sweep of {table} failed: {e}"),
+                )
+            })?;
         removed = removed.saturating_add(u64::try_from(affected).unwrap_or(u64::MAX));
         // Stop on a batch that deleted nothing, not a short one: rows that stopped qualifying
         // after the sub-select make a batch short while stale rows remain.
@@ -2512,6 +2530,40 @@ mod tests {
             sweep_order_clause(RetentionDataset::ExperimentAssignments),
             ""
         );
+    }
+
+    #[test]
+    fn postgres_batches_name_their_rows_by_ctid() {
+        assert_eq!(
+            postgres_batch_sql(RetentionDataset::JobTracking).as_deref(),
+            Some(
+                "DELETE FROM autumn_job_tracking WHERE updated_at < $1 AND ctid = ANY(ARRAY(\
+                 SELECT ctid FROM autumn_job_tracking WHERE updated_at < $1 \
+                 ORDER BY updated_at LIMIT $2))"
+            )
+        );
+    }
+
+    #[test]
+    fn every_postgres_batch_rechecks_its_predicate_and_keeps_its_order() {
+        for dataset in RETENTION_DATASETS {
+            let Some((table, predicate)) = stale_row_predicate(dataset) else {
+                assert_eq!(postgres_batch_sql(dataset), None, "{dataset}");
+                continue;
+            };
+            let order = sweep_order_clause(dataset);
+            assert_eq!(
+                postgres_batch_sql(dataset).as_deref(),
+                Some(
+                    format!(
+                        "DELETE FROM {table} WHERE {predicate} AND ctid = ANY(ARRAY(\
+                         SELECT ctid FROM {table} WHERE {predicate}{order} LIMIT $2))"
+                    )
+                    .as_str()
+                ),
+                "{dataset}"
+            );
+        }
     }
 
     #[test]
