@@ -1146,10 +1146,29 @@ async fn a_completed_sweep_reports_truncated_false_and_audits_it() {
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_row_rewritten_while_its_batch_waits_is_reported_and_swept_next_pass() {
     // A batch finds its rows by tuple address. A concurrent UPDATE gives a row a new address.
-    // The batch can skip that row. The pass must then report `truncated`. The next pass must
-    // delete it. Postgres 16 skips the row. Postgres 11 deletes it. Both outcomes are correct.
+    // On Postgres 16 the TID scan skips that row. The pass must then report `truncated`, and
+    // the next pass must delete the row.
     let (pool, _url, _container) = start_pg_from(Postgres::default().with_tag("16-alpine")).await;
-    insert_job(&pool, "scrubbed", "completed", 90).await;
+    {
+        // 500 old stale rows fill batch 1. The scrubbed row is the youngest stale row, so it is
+        // alone in batch 2. The fresh rows and ANALYZE give the planner production statistics.
+        let mut conn = pool.get().await.expect("conn");
+        diesel_async::SimpleAsyncConnection::batch_execute(
+            &mut *conn,
+            "INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT 'old-' || g, 'demo', 'completed', NOW() - INTERVAL '90 days', \
+                    NOW() - INTERVAL '90 days' FROM generate_series(1, 500) AS g; \
+             INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT 'fresh-' || g, 'demo', 'completed', NOW(), NOW() \
+             FROM generate_series(1, 5000) AS g; \
+             INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             VALUES ('scrubbed', 'demo', 'completed', NOW() - INTERVAL '31 days', \
+                     NOW() - INTERVAL '31 days'); \
+             ANALYZE autumn_jobs",
+        )
+        .await
+        .expect("seed");
+    }
 
     // A scrub rewrites the stale row and keeps it stale. The scrub transaction holds the row
     // lock until COMMIT.
@@ -1166,52 +1185,83 @@ async fn a_row_rewritten_while_its_batch_waits_is_reported_and_swept_next_pass()
         dry_run: false,
         dataset: Some("job_history"),
     };
-    let (first, ()) = tokio::join!(run_retention(&state, &options), async {
-        // Commit the scrub only when the batch DELETE waits on the scrubbed row's lock.
+    let (first, plan) = tokio::join!(run_retention(&state, &options), async {
+        // Wait until the batch DELETE waits on the scrubbed row's lock.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while count(
-            &pool,
-            "SELECT COUNT(*) AS count FROM pg_stat_activity \
-             WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM autumn_jobs%'",
-        )
-        .await
-            == 0
-        {
+        let batch = loop {
+            let waiting = ids(
+                &pool,
+                "SELECT query AS value FROM pg_stat_activity \
+                 WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM autumn_jobs%'",
+            )
+            .await;
+            if let Some(batch) = waiting.into_iter().next() {
+                break batch;
+            }
             assert!(
                 std::time::Instant::now() < deadline,
                 "the batch DELETE never waited on the scrubbed row"
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        };
+        // The plan of the statement the sweep sent, with the same statistics.
+        let plan = plan_of(&pool, &batch).await;
         diesel_async::SimpleAsyncConnection::batch_execute(&mut *scrub, "COMMIT")
             .await
             .expect("commit scrub");
+        plan
     });
     drop(scrub);
-    let first = first.expect("sweep");
-    let left = count(
-        &pool,
-        "SELECT COUNT(*) AS count FROM autumn_jobs WHERE id = 'scrubbed'",
-    )
-    .await;
-    assert_eq!(first[0].eligible_rows, Some(1), "{:?}", first[0]);
-    assert_eq!(
-        u64::try_from(left).expect("count") + first[0].rows_removed,
-        1,
-        "{:?}",
-        first[0]
+    assert!(
+        plan.contains("TID Cond: (ctid = ANY"),
+        "the batch DELETE must read its rows with a TID scan:\n{plan}"
     );
-    assert_eq!(
+
+    let first = first.expect("sweep");
+    assert_eq!(first[0].eligible_rows, Some(501), "{:?}", first[0]);
+    assert_eq!(first[0].rows_removed, 500, "{:?}", first[0]);
+    assert!(
         first[0].truncated,
-        left == 1,
         "a pass that left a stale row must say so: {:?}",
         first[0]
     );
+    assert_eq!(
+        ids(
+            &pool,
+            "SELECT id AS value FROM autumn_jobs WHERE id NOT LIKE 'fresh-%'"
+        )
+        .await,
+        vec!["scrubbed".to_owned()]
+    );
 
     let second = run_retention(&state, &options).await.expect("second sweep");
+    assert_eq!(second[0].rows_removed, 1, "{:?}", second[0]);
     assert!(!second[0].truncated, "{:?}", second[0]);
     assert_eq!(
         count(&pool, "SELECT COUNT(*) AS count FROM autumn_jobs").await,
-        0
+        5_000
     );
+}
+
+#[derive(diesel::QueryableByName)]
+struct PlanRow {
+    #[diesel(sql_type = diesel::sql_types::Text, column_name = "QUERY PLAN")]
+    line: String,
+}
+
+/// `EXPLAIN (COSTS OFF)` of a sweep batch, with a 30-day cutoff and the batch size in place
+/// of `$1` and `$2`.
+async fn plan_of(pool: &Pool<AsyncPgConnection>, batch: &str) -> String {
+    let mut conn = pool.get().await.expect("conn");
+    let sql = batch
+        .replace("$1", "(NOW() - INTERVAL '30 days')")
+        .replace("$2", "500");
+    diesel::sql_query(format!("EXPLAIN (COSTS OFF) {sql}"))
+        .load::<PlanRow>(&mut conn)
+        .await
+        .expect("explain")
+        .into_iter()
+        .map(|row| row.line)
+        .collect::<Vec<_>>()
+        .join("\n")
 }

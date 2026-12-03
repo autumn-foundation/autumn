@@ -321,7 +321,7 @@ batch waits on the row lock gives the row a new `ctid`:
   as before: the outer predicate re-checks it.
 * A row that still qualifies (a scrubbed `last_error`): the `id IN` form
   deleted it. The `ctid` form skips it on the Postgres 13, 14 and 16 images
-  tested here. Postgres 11 deletes it. Both outcomes are correct.
+  tested here. Postgres 11 can delete it. Both outcomes are correct.
 
 The skipped row stays stale, so a later batch deletes it. If the skipped row
 was the only row of the last batch, the batch deletes 0 rows and the pass
@@ -329,7 +329,8 @@ stops. The recount then reports the pass `truncated`, and the next pass
 deletes the row.
 `a_row_rewritten_while_its_batch_waits_is_reported_and_swept_next_pass` in
 `crates/autumn-web/tests/integration/framework_retention_pg.rs` tests this on
-Postgres 16.
+Postgres 16. The test analyzes the table and checks that the batch plan is a
+TID scan.
 
 ## Write cost
 
