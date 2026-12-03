@@ -49,6 +49,7 @@ mod git_root;
 mod graph;
 mod http;
 mod i18n;
+mod iroh;
 mod jobs;
 mod lifecycle;
 mod maintenance;
@@ -1897,22 +1898,41 @@ enum Commands {
     Fleet(FleetCommands),
     /// Live monitoring dashboard for a running Autumn application
     Monitor {
-        /// URL of the running Autumn application
+        /// URL of the running Autumn application. An `iroh://` URL goes
+        /// over iroh (feature `iroh`).
         #[arg(short, long, default_value = "http://localhost:3000")]
         url: String,
         /// Polling interval in seconds
         #[arg(short, long, default_value = "1")]
         interval: u64,
+        #[command(flatten)]
+        iroh: iroh::IrohArgs,
     },
     /// Export an offline diagnostic snapshot of the application
     Export {
-        /// URL of the running Autumn application
+        /// URL of the running Autumn application. An `iroh://` URL goes
+        /// over iroh (feature `iroh`).
         #[arg(short, long, default_value = "http://localhost:3000")]
         url: String,
         /// Output file for diagnostics
         #[arg(short, long, default_value = "autumn-diag.json")]
         output: String,
+        #[command(flatten)]
+        iroh: iroh::IrohArgs,
     },
+    /// Reach an app over iroh, by its endpoint id. To go through NAT, set
+    /// `--iroh-relay`.
+    ///
+    /// `autumn iroh id` prints this machine's endpoint id. Add it to the
+    /// app's `[iroh] allowed_peers`. `autumn iroh forward` opens a local HTTP
+    /// port to the app. Needs the `iroh` feature.
+    ///
+    /// Examples:
+    ///   autumn iroh id
+    ///   autumn iroh forward iroh://<endpoint-id>@203.0.113.7:7947
+    ///   autumn monitor --url iroh://<endpoint-id>@203.0.113.7:7947
+    #[command(subcommand, verbatim_doc_comment)]
+    Iroh(iroh::IrohCommands),
     /// Export or import model data as CSV.
     ///
     /// `autumn data export` streams all rows of a model to a CSV file.
@@ -6081,8 +6101,15 @@ fn run_command(command: Commands) {
                 }
             }
         },
-        Commands::Monitor { url, interval } => monitor::run(&url, interval),
-        Commands::Export { url, output } => export::run(&url, &output),
+        Commands::Monitor {
+            url,
+            interval,
+            iroh,
+        } => monitor::run(&or_exit(iroh::local_url(&url, &iroh)), interval),
+        Commands::Export { url, output, iroh } => {
+            export::run(&or_exit(iroh::local_url(&url, &iroh)), &url, &output);
+        }
+        Commands::Iroh(command) => or_exit(iroh::run(command)),
         Commands::Data(DataCommands::Export {
             model,
             url,
@@ -8203,6 +8230,14 @@ fn run_graph(command: GraphSubcommands) {
     });
 }
 
+/// The value of `result`, or print its error and exit with status 1.
+fn or_exit<T>(result: Result<T, String>) -> T {
+    result.unwrap_or_else(|err| {
+        eprintln!("error: {err}");
+        std::process::exit(1);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -9418,7 +9453,7 @@ mod tests {
     fn parse_monitor_defaults() {
         let cli = Cli::try_parse_from(["autumn", "monitor"]).unwrap();
         match cli.command {
-            Commands::Monitor { url, interval } => {
+            Commands::Monitor { url, interval, .. } => {
                 assert_eq!(url, "http://localhost:3000");
                 assert_eq!(interval, 1);
             }
@@ -9431,7 +9466,7 @@ mod tests {
         let cli = Cli::try_parse_from(["autumn", "monitor", "-u", "http://prod:8080", "-i", "5"])
             .unwrap();
         match cli.command {
-            Commands::Monitor { url, interval } => {
+            Commands::Monitor { url, interval, .. } => {
                 assert_eq!(url, "http://prod:8080");
                 assert_eq!(interval, 5);
             }
@@ -9443,7 +9478,7 @@ mod tests {
     fn parse_export_defaults() {
         let cli = Cli::try_parse_from(["autumn", "export"]).unwrap();
         match cli.command {
-            Commands::Export { url, output } => {
+            Commands::Export { url, output, .. } => {
                 assert_eq!(url, "http://localhost:3000");
                 assert_eq!(output, "autumn-diag.json");
             }
@@ -9463,12 +9498,110 @@ mod tests {
         ])
         .unwrap();
         match cli.command {
-            Commands::Export { url, output } => {
+            Commands::Export { url, output, .. } => {
                 assert_eq!(url, "http://prod:8080");
                 assert_eq!(output, "snapshot.json");
             }
             _ => panic!("expected Export command"),
         }
+    }
+
+    #[test]
+    fn parse_monitor_with_an_iroh_url_and_relay() {
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "monitor",
+            "-u",
+            "iroh://af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d",
+            "--iroh-relay",
+            "n0",
+            "--iroh-n0-dns",
+            "--iroh-key",
+            "/keys/ops.key",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Monitor { url, iroh, .. } => {
+                assert!(url.starts_with("iroh://"));
+                assert_eq!(iroh.relay, vec!["n0".to_owned()]);
+                assert!(iroh.n0_dns);
+                assert_eq!(iroh.key, Some(std::path::PathBuf::from("/keys/ops.key")));
+            }
+            _ => panic!("expected Monitor command"),
+        }
+    }
+
+    #[test]
+    fn parse_export_with_iroh_relays() {
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "export",
+            "--iroh-relay",
+            "https://r1.example,https://r2.example",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Export { iroh, .. } => {
+                assert_eq!(iroh.relay.len(), 2);
+            }
+            _ => panic!("expected Export command"),
+        }
+    }
+
+    #[test]
+    fn parse_iroh_id() {
+        let cli = Cli::try_parse_from(["autumn", "iroh", "id"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Iroh(iroh::IrohCommands::Id { .. })
+        ));
+    }
+
+    #[test]
+    fn parse_iroh_forward_defaults_and_flags() {
+        let id = "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d";
+        let cli = Cli::try_parse_from(["autumn", "iroh", "forward", id]).unwrap();
+        match cli.command {
+            Commands::Iroh(iroh::IrohCommands::Forward {
+                peer,
+                listen,
+                allow_non_loopback,
+                timeout_secs,
+                ..
+            }) => {
+                assert_eq!(peer, id);
+                assert_eq!(listen.to_string(), iroh::DEFAULT_LISTEN);
+                assert!(!allow_non_loopback);
+                assert_eq!(timeout_secs, iroh::DEFAULT_TIMEOUT_SECS);
+            }
+            _ => panic!("expected iroh forward"),
+        }
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "iroh",
+            "forward",
+            id,
+            "--listen",
+            "0.0.0.0:9000",
+            "--allow-non-loopback",
+            "--timeout-secs",
+            "5",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Iroh(iroh::IrohCommands::Forward {
+                listen,
+                allow_non_loopback,
+                timeout_secs,
+                ..
+            }) => {
+                assert_eq!(listen.to_string(), "0.0.0.0:9000");
+                assert!(allow_non_loopback);
+                assert_eq!(timeout_secs, 5);
+            }
+            _ => panic!("expected iroh forward"),
+        }
+        assert!(Cli::try_parse_from(["autumn", "iroh", "forward"]).is_err());
     }
 
     #[test]

@@ -62,6 +62,9 @@ acme = ["tls", "autumn-web/acme"]
 # never co-built with the `postgres` bundle. Default builds target Postgres and
 # reference no SQLite symbol. (See autumn-web's `sqlite` feature for parity.)
 sqlite = ["autumn-web/sqlite", "diesel_migrations/sqlite"]
+# `autumn iroh` and `iroh://` URLs for `autumn monitor` and `autumn export`.
+# Off by default: it adds the iroh QUIC stack to the build.
+iroh = ["autumn-web/iroh"]
 
 [dependencies]
 # The env names the UI preview reads, for `autumn dev --ui`. std and maud only.
@@ -165,6 +168,8 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 windows-service = "0.8"
 
 [dev-dependencies]
+# The shutdown token of the iroh test peer (`IrohNode::run`).
+tokio-util = { workspace = true }
 # `form` (urlencoded bodies) is needed by the generated-app e2e gates that drive
 # the real, browser-facing form flow. `cookies` is already unified in from the
 # normal dependency above and is restated here only so the dev-only cookie jar

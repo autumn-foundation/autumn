@@ -2503,18 +2503,19 @@ impl RequestBuilder {
         // which other requests share.
         request.headers_mut().remove(reqwest::header::HOST);
         let start = crate::time::ambient_instant();
-        let response = crate::iroh::send_request(node, target, request, self.discard_response_body)
-            .await
-            .map_err(|error| match error {
-                SendError::NotSent(message) => AttemptError::Transient(message),
-                // The peer may have run the request: only an idempotent one is sent again.
-                SendError::Sent(message) if is_idempotent_method(&self.method) => {
-                    AttemptError::Transient(message)
-                }
-                SendError::Sent(message) | SendError::WrongPeer(message) => {
-                    AttemptError::Fatal(ClientError::Iroh(message))
-                }
-            })?;
+        let response =
+            crate::iroh::send_request(node, target, request, self.discard_response_body, None)
+                .await
+                .map_err(|error| match error {
+                    SendError::NotSent(message) => AttemptError::Transient(message),
+                    // The peer may have run the request: only an idempotent one is sent again.
+                    SendError::Sent(message) if is_idempotent_method(&self.method) => {
+                        AttemptError::Transient(message)
+                    }
+                    SendError::Sent(message) | SendError::WrongPeer(message) => {
+                        AttemptError::Fatal(ClientError::Iroh(message))
+                    }
+                })?;
         let (parts, body) = response.into_parts();
         log_request(
             self.method.as_str(),

@@ -123,9 +123,11 @@ release time.
   none, and on a shard the ci.yml matrix does not list. The pre-push lane
   reuses the same constants, so the two cannot drift.
 - **A CI clippy command stays one string literal on one line** in
-  `lanes.rs`, with `-p autumn-web`, a quoted `--features "…"` list and
+  `lanes.rs`, with `-p <package>`, a quoted `--features "…"` list and
   `-D warnings`. `check-panic-gate.sh` and `check-determinism-gate.sh` read
-  those lines to prove each gated module is linted with its feature on.
+  the `-p autumn-web` lines to prove each gated module is linted with its
+  feature on. A command for another package (`-p autumn-cli`) is not read
+  by those gates.
 - **A new script under `scripts/` needs a header comment.** `cargo xtask list`
   finds scripts by listing the directory and shows that header; a test fails
   on a script without one. No registry to edit.

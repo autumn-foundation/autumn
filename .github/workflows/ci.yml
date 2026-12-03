@@ -1770,6 +1770,11 @@ jobs:
             config::tests::cluster_iroh config::tests::env_override_sets_iroh \
             | tee "${RUNNER_TEMP}/iroh-lib.log"
           assert_ran "${RUNNER_TEMP}/iroh-lib.log" "autumn-web iroh unit tests"
+          # `autumn iroh` and `iroh://` URLs in the CLI. No default build has
+          # the CLI's `iroh` feature, so only this lane runs these.
+          cargo test -p autumn-cli --features iroh --bin autumn -- iroh:: \
+            | tee "${RUNNER_TEMP}/iroh-cli.log"
+          assert_ran "${RUNNER_TEMP}/iroh-cli.log" "autumn-cli iroh unit tests"
       - name: Run ACME-gated tests (certificate provisioning + renewal)
         if: matrix.lane == 'acme'
         # `acme` is not a default feature either, so the `test` job's workspace
@@ -3095,6 +3100,12 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- routes::tests:: \
             | tee "$RUNNER_TEMP/cli-routes-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-routes-cov.log"
+          # Same gap for `autumn iroh` and the `monitor`/`export` iroh URLs.
+          # They compile only with the CLI's `iroh` feature. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --features iroh --bin autumn -- \
+            iroh:: export:: parse_iroh parse_monitor parse_export \
+            | tee "$RUNNER_TEMP/cli-iroh-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-iroh-cov.log"
           # Issue #2572: same gap for `deps::`. Check the count.
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- deps:: \
             | tee "$RUNNER_TEMP/cli-deps-cov.log"
