@@ -629,8 +629,9 @@ mod tests {
 
     #[test]
     fn css_classes_skip_invalid_and_url_like_names() {
-        // `myurl(` is not `url(`, so it does not skip to a `)`.
-        let css = ".-1x{} .-a{} .x{a:myurl(} .y{}";
+        // `myurl(` is not `url(`, so it does not skip to a `)`. Nor is a
+        // `(` with no name before it.
+        let css = "(.-1x{} .-a{} .x{a:myurl(} .y{}";
         assert_eq!(css_classes(css), set(&["-a", "x", "y"]));
     }
 
