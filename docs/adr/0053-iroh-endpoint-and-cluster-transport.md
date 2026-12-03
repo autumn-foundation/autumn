@@ -57,8 +57,16 @@ Option 3.
   stop it, and are out of scope.
 - The endpoint closes after the cluster departs, because the farewell goes
   on it.
+- The cluster accepts a connection only from a known peer: a seed, or a
+  member that the node learned from a frame with a valid MAC. When
+  `[iroh] allowed_peers` is set, it replaces this list for connections in.
+  `[cluster] accept_any_iroh_peer` is the explicit opt-in for open join. The
+  cost is that a joining node must be in the seeds of a node that it dials.
+  If it is not, the operator must set the opt-in. A node that a peer refuses
+  waits longer between each dial.
 - The endpoint accepts 0-RTT data; iroh 1.5 has no switch for it (see ADR
-  0054). The cluster does not depend on it: the replay watermark drops a
+  0054). The endpoint keeps no TLS tickets, so its own connections never send
+  0-RTT data. The cluster does not depend on it: the replay watermark drops a
   replayed frame.
 
 ## Consequences
@@ -67,6 +75,11 @@ Option 3.
 - ring stays the only TLS backend. iroh adds ed25519 and other primitives
   for its keys and relays.
 - A node with a static `node_id` keeps its id when its key changes. Its new
-  record wins at a higher incarnation, as an address change does on TCP.
+  record wins at a higher incarnation, as an address change does on TCP. But
+  a new key is a new endpoint id, and peers refuse an id that they do not
+  know. Keep the key on a persistent volume, put the new id in the seeds, or
+  set `accept_any_iroh_peer`.
+- A node that restarts knows only its seeds until a seed answers. Give each
+  node more than one seed.
 - Serving the app over iroh and the `iroh://` client scheme build on
   `IrohNode` in later work.

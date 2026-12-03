@@ -264,6 +264,7 @@
 //! | `AUTUMN_CLUSTER__PUSH_INTERVAL_MS` | `cluster.push_interval_ms` | `u64` |
 //! | `AUTUMN_CLUSTER__SUSPICION_TIMEOUT_MS` | `cluster.suspicion_timeout_ms` | `u64` |
 //! | `AUTUMN_CLUSTER__TRANSPORT` | `cluster.transport` | `tcp` or `iroh` |
+//! | `AUTUMN_CLUSTER__ACCEPT_ANY_IROH_PEER` | `cluster.accept_any_iroh_peer` | `bool` |
 //! | `AUTUMN_IROH__ENABLED` | `iroh.enabled` | `bool` |
 //! | `AUTUMN_IROH__SECRET_KEY_PATH` | `iroh.secret_key_path` | path |
 //! | `AUTUMN_IROH__BIND_ADDR` | `iroh.bind_addr` | `String` |
@@ -3310,6 +3311,14 @@ pub struct ClusterConfig {
     /// `advertise_addr`, when set, is the direct `ip:port` that peers dial.
     #[serde(default)]
     pub transport: ClusterTransport,
+
+    /// With `transport = "iroh"`: accept a connection from any endpoint id.
+    /// The MAC check on each frame still applies. Off by default: the node
+    /// accepts only its seeds and the members that it has learned. When
+    /// `[iroh] allowed_peers` is set, the node accepts only that list, and
+    /// this key has no effect.
+    #[serde(default)]
+    pub accept_any_iroh_peer: bool,
 }
 
 /// How cluster nodes reach each other.
@@ -3443,6 +3452,7 @@ impl Default for ClusterConfig {
             push_interval_ms: default_cluster_push_interval_ms(),
             suspicion_timeout_ms: default_cluster_suspicion_timeout_ms(),
             transport: ClusterTransport::Tcp,
+            accept_any_iroh_peer: false,
         }
     }
 }
@@ -8382,6 +8392,11 @@ impl AutumnConfig {
             env,
             "AUTUMN_CLUSTER__TRANSPORT",
             &mut self.cluster.transport,
+        );
+        parse_env_bool(
+            env,
+            "AUTUMN_CLUSTER__ACCEPT_ANY_IROH_PEER",
+            &mut self.cluster.accept_any_iroh_peer,
         );
     }
 
@@ -21007,6 +21022,7 @@ path = "/healthz"
             assert!(iroh.contains(key), "missing iroh.{key}");
         }
         assert!(keys["cluster"].contains("transport"));
+        assert!(keys["cluster"].contains("accept_any_iroh_peer"));
     }
 
     fn iroh_error(toml_src: &str) -> String {
@@ -21173,7 +21189,8 @@ path = "/healthz"
             )
             .with("AUTUMN_IROH__ADDRESS_LOOKUP", "n0-dns")
             .with("AUTUMN_IROH__ALLOWED_PEERS", PEER_A)
-            .with("AUTUMN_CLUSTER__TRANSPORT", "iroh");
+            .with("AUTUMN_CLUSTER__TRANSPORT", "iroh")
+            .with("AUTUMN_CLUSTER__ACCEPT_ANY_IROH_PEER", "true");
         let mut config = AutumnConfig::default();
         config.apply_env_overrides_with_env(&env);
         let iroh = &config.iroh;
@@ -21188,6 +21205,7 @@ path = "/healthz"
         assert_eq!(iroh.address_lookup, IrohAddressLookup::N0Dns);
         assert_eq!(iroh.allowed_peers, vec![PEER_A.to_owned()]);
         assert_eq!(config.cluster.transport, ClusterTransport::Iroh);
+        assert!(config.cluster.accept_any_iroh_peer);
     }
 
     #[test]

@@ -797,10 +797,13 @@ fn peer_transport(
                      [iroh] enabled = true",
                 )
             })?;
-            Ok(Arc::new(
-                transport::IrohPeerTransport::new((*node).clone(), None)
-                    .with_inbound_idle_timeout(idle_timeout),
-            ))
+            let transport = transport::IrohPeerTransport::new((*node).clone(), None)
+                .with_inbound_idle_timeout(idle_timeout);
+            Ok(Arc::new(if config.accept_any_iroh_peer {
+                transport.accept_any_peer()
+            } else {
+                transport
+            }))
         }
         #[cfg(not(feature = "iroh"))]
         crate::config::ClusterTransport::Iroh => {

@@ -50,6 +50,8 @@ Option 3.
   with no switch, and a server cannot see which streams came as early data
   (`is_0rtt` is set at accept time, after the handshake). rustls makes each
   session ticket single-use, which limits a replay to one more run in a race.
+  The endpoint keeps no TLS tickets (`max_tls_tickets(0)`), so Autumn's own
+  clients never send early data. Only another client can.
   Routes that must not run twice use idempotency keys. A switch in iroh would
   let the app refuse early data; it is worth asking upstream.
 

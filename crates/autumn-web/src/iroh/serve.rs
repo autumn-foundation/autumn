@@ -458,6 +458,78 @@ mod tests {
         client.close().await;
     }
 
+    /// Rate limits key on the endpoint id: each peer has its own bucket. The
+    /// limiter trusts forwarded headers here, and the forwarded header that
+    /// `get` sends is the same for both peers. The serve path removes it, so
+    /// it cannot put both peers in one bucket.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rate_limits_key_on_the_endpoint_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = IrohNode::bind(&config(dir.path(), "first.key"))
+            .await
+            .unwrap();
+        let second = IrohNode::bind(&config(dir.path(), "second.key"))
+            .await
+            .unwrap();
+        let server = IrohNode::bind(&crate::config::IrohConfig {
+            allowed_peers: vec![first.id().to_string(), second.id().to_string()],
+            ..config(dir.path(), "server.key")
+        })
+        .await
+        .unwrap();
+        let limit = crate::security::config::RateLimitConfig {
+            enabled: true,
+            requests_per_second: 0.01,
+            burst: 1,
+            trust_forwarded_headers: true,
+            ..crate::security::config::RateLimitConfig::default()
+        };
+        let limited = app().layer(crate::security::rate_limit::RateLimitLayer::from_config(
+            &limit,
+        ));
+        let shutdown = CancellationToken::new();
+        tokio::spawn(server.clone().run(shutdown.clone()));
+        let serving = tokio::spawn(serve_app(
+            server.clone(),
+            limited.into_service(),
+            settings(),
+            None,
+            shutdown.clone(),
+        ));
+        let call = |client: &IrohNode| {
+            let client = client.clone();
+            let addr = server.dial_addr();
+            async move {
+                let conn = client.connect(&addr, APP_ALPN).await.expect("connects");
+                tokio::time::timeout(DEADLINE, get(conn, "/whoami"))
+                    .await
+                    .expect("in time")
+                    .0
+            }
+        };
+
+        assert_eq!(call(&first).await, axum::http::StatusCode::OK);
+        assert_eq!(
+            call(&first).await,
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            "the first peer spent its bucket"
+        );
+        assert_eq!(
+            call(&second).await,
+            axum::http::StatusCode::OK,
+            "the second peer has its own bucket"
+        );
+
+        shutdown.cancel();
+        tokio::time::timeout(DEADLINE, serving)
+            .await
+            .expect("the server drains in time")
+            .expect("no panic");
+        server.close().await;
+        first.close().await;
+        second.close().await;
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn spawn_app_serves_only_when_serve_app_is_on() {
         let dir = tempfile::tempdir().unwrap();

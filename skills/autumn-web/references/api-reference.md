@@ -2119,8 +2119,10 @@ endpoint instead of TCP: seeds are `<endpoint-id>` or
 `<endpoint-id>@<ip:port>`, `bind_addr` is not used, `advertise_addr` is the
 direct `ip:port` peers dial. One QUIC connection carries frames both ways, so
 a node behind NAT still converges. A frame whose sender's own record names
-another endpoint id is dropped (`reason="sender"`). Needs `[iroh] enabled =
-true`.
+another endpoint id is dropped (`reason="sender"`). A node accepts only known
+peers (its seeds and the members that it has learned), so a joining node must
+be in the `seed_peers` of a node that it dials; `accept_any_iroh_peer = true`
+is the opt-in for any peer. Needs `[iroh] enabled = true`.
 
 ### `[iroh]` (feature `iroh`, #3818)
 
@@ -2153,7 +2155,8 @@ allowed_peers = []                           # endpoint ids that may connect
   unless `allow_any_iroh_peer()`. The handshake proves the callee's key. No
   redirect following, `pin_to` or `get_ssrf_safe` (`ClientError::Iroh`).
 - `autumn_web::iroh::IrohNode` is on `AppState` when enabled:
-  `register(alpn)` (applies `allowed_peers`), `connect(peer, alpn)`, `id()`,
+  `register(alpn)` (applies `allowed_peers`), `register_with_filter(alpn, f)` (ignores `allowed_peers`),
+  `connect(peer, alpn)`, `id()`,
   `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.
 - `autumn_web::iroh::Gateway::new(node, peer)?.serve(listener, shutdown)`
   (with `http-client`) is a local HTTP/1.1 port to one iroh peer

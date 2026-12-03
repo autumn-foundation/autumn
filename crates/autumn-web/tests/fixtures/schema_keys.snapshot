@@ -147,6 +147,7 @@ channels.redis.key_prefix
 channels.redis.url
 channels.replay_buffer
 cluster
+cluster.accept_any_iroh_peer
 cluster.advertise_addr
 cluster.bind_addr
 cluster.cluster_name
