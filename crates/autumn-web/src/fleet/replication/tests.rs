@@ -14,7 +14,7 @@ use crate::db::fleet::test_engine::{TextEngine, Warnings};
 use crate::db::fleet::{DatabaseFleet, UNREPLICATED_WARNING};
 use crate::db::fleet_ownership::{FleetOwnership, MemoryOwnership, OwnerId, SlotRange};
 use crate::db::fleet_replication::{FLEET_REPLICATION_INDICATOR, FleetReplication};
-use crate::fleet_layout::{FleetMode, FleetName};
+use crate::fleet_layout::{FleetMode, FleetName, ReplicaKeyTemplate};
 
 const HOUR: Duration = Duration::from_hours(1);
 
@@ -35,6 +35,7 @@ fn config(root: &Path) -> DatabaseFleetConfig {
         replica_retention_after_delete: Duration::ZERO,
         restore_check_sample: 0,
         replication_workers: 1,
+        replica_key: None,
         mmap_size: 0,
         cache_size_kib: 0,
     }
@@ -401,6 +402,84 @@ fn objects(fleet: &DatabaseFleet<TextEngine>, tenant: &str) -> Vec<String> {
         .destination()
         .list(&format!("{}/", replication.root_for(&key)))
         .unwrap()
+}
+
+/// The installer puts every key of a database under `replica_key`.
+#[tokio::test]
+async fn the_installer_applies_the_replica_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = replicated_state(tmp.path()).await;
+    let config = DatabaseFleetConfig {
+        replica_key: Some("{base}/tenants/{tenant}".to_owned()),
+        ..config(&tmp.path().join("fleet"))
+    };
+    let fleet = fleet(&config, Some(HOUR));
+    install_replication(&state, &fleet, &config).unwrap();
+    let replication = fleet.replication().unwrap();
+    assert_eq!(
+        replication.replica_key().map(ReplicaKeyTemplate::as_str),
+        Some("{base}/tenants/{tenant}")
+    );
+    let key = fleet.key_for("acme").unwrap();
+    let root = replication.root_for(&key);
+    assert!(root.ends_with("/tenants/acme"), "{root}");
+    write_and_ship(&fleet, "acme", "row").await;
+    let shipped = objects(&fleet, "acme");
+    assert!(!shipped.is_empty());
+    assert!(
+        shipped
+            .iter()
+            .all(|object| object.starts_with(&format!("{root}/"))),
+        "{shipped:?}"
+    );
+    fleet.close_all().await;
+    stop(&fleet);
+}
+
+/// A `replica_key` that breaks a rule stops the install.
+#[tokio::test]
+async fn the_installer_refuses_an_invalid_replica_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = replicated_state(tmp.path()).await;
+    let config = DatabaseFleetConfig {
+        replica_key: Some("{base}/{tenant}".to_owned()),
+        ..config(&tmp.path().join("fleet"))
+    };
+    let fleet = fleet(&config, Some(HOUR));
+    let error = install_replication(&state, &fleet, &config).unwrap_err();
+    assert!(
+        matches!(error, InstallReplicationError::ReplicaKey(_)),
+        "{error}"
+    );
+    assert!(fleet.replication().is_none());
+}
+
+/// Two fleets whose replica keys can meet are refused, also with other
+/// names.
+#[tokio::test]
+async fn two_fleets_with_overlapping_replica_keys_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = replicated_state(tmp.path()).await;
+    let shared = Some("shared/tenants/{tenant}".to_owned());
+    let first_config = DatabaseFleetConfig {
+        replica_key: shared.clone(),
+        ..config(&tmp.path().join("sqlite"))
+    };
+    let first = fleet(&first_config, Some(HOUR));
+    let second_config = DatabaseFleetConfig {
+        replica_key: shared,
+        ..config(&tmp.path().join("duckdb"))
+    };
+    let second = fleet(&second_config, Some(HOUR)).named(duckdb()).unwrap();
+    install_replication(&state, &first, &first_config).unwrap();
+    let error = install_replication(&state, &second, &second_config).unwrap_err();
+    assert!(
+        matches!(error, InstallReplicationError::ReplicaKeyInUse { .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("shared/tenants/"), "{error}");
+    assert!(second.replication().is_none());
+    stop(&first);
 }
 
 /// Issue #3826: the default fleet and a named fleet replicate side by side.

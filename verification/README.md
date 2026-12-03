@@ -763,6 +763,21 @@ default fleet or two named fleets, and that two fleets never write one
 tombstone key. The tests in `crates/autumn-web/src/fleet_layout.rs` and
 `crates/autumn-web/src/fleet/replication/` check the runtime.
 
+## Fleet replica keys
+
+`fleet_replica_key.rs` models `ReplicaKeyTemplate` in
+`crates/autumn-web/src/fleet_layout/replica_key.rs` (issue #3831). Verify it
+with:
+
+```sh
+verus verification/fleet_replica_key.rs
+```
+
+It proves four rules. Two ids never share a key. A key gives back at most
+one id. One listing of the template prefix finds every key. Two fleets whose
+listing prefixes do not start with one another never meet. The tests in
+`crates/autumn-web/src/fleet_layout/replica_key.rs` check the runtime.
+
 ## Shared fleet ownership
 
 `fleet_shared_ownership.rs` models the release votes of the fleets that

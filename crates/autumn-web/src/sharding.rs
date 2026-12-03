@@ -3613,6 +3613,7 @@ mod tests {
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
             mmap_size: 0,

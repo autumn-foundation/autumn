@@ -13,7 +13,7 @@ use crate::config::DatabaseFleetConfig;
 use crate::db::fleet::DatabaseFleet;
 use crate::db::fleet_engine::FleetEngine;
 use crate::db::fleet_replication::{FLEET_REPLICATION_INDICATOR, FleetReplication};
-use crate::fleet_layout::FleetName;
+use crate::fleet_layout::{FleetLayoutError, FleetName, ReplicaKeyTemplate};
 use crate::replication::{ReplicaDestination, ReplicationSettings};
 
 /// What [`install_replication`] did.
@@ -61,6 +61,26 @@ pub enum InstallReplicationError {
         /// The name of the fleet that ships from it, or `default`.
         claimed_by: String,
     },
+    /// `replica_key` breaks a rule, or puts a root at or above the
+    /// replication root.
+    #[error("invalid fleet replica key: {0}")]
+    ReplicaKey(crate::fleet_layout::FleetLayoutError),
+    /// The replica keys of another fleet can meet the keys of this fleet.
+    #[error(
+        "the fleet {claimed_by:?} lists replica keys under {other:?}, and the fleet {name:?} \
+         lists them under {prefix:?}; one prefix starts with the other, so the two fleets can \
+         write the same keys: give each fleet its own replica_key"
+    )]
+    ReplicaKeyInUse {
+        /// The listing prefix of this fleet.
+        prefix: String,
+        /// The fleet name, or `default`.
+        name: String,
+        /// The listing prefix of the other fleet.
+        other: String,
+        /// The name of the other fleet, or `default`.
+        claimed_by: String,
+    },
     /// The OS did not start the replication thread. Stop the boot.
     #[error("could not start the fleet replication thread")]
     Thread(#[source] std::io::Error),
@@ -72,9 +92,17 @@ pub struct ReplicaSource {
     settings: ReplicationSettings,
     lag_alert_after: Duration,
     final_flush: Duration,
-    /// The fleet root of each fleet that ships here, by name. `None` is the
-    /// default fleet. One fleet of each name per source.
-    claimed: Mutex<BTreeMap<Option<FleetName>, PathBuf>>,
+    /// The fleets that ship here, by name. `None` is the default fleet. One
+    /// fleet of each name per source.
+    claimed: Mutex<BTreeMap<Option<FleetName>, Claim>>,
+}
+
+/// One fleet that ships to a [`ReplicaSource`].
+struct Claim {
+    /// The fleet root on the volume.
+    root: PathBuf,
+    /// The prefix that lists the replica of each database of the fleet.
+    listing: String,
 }
 
 impl ReplicaSource {
@@ -112,7 +140,7 @@ impl ReplicaSource {
 ///
 /// It builds the [`FleetReplication`] from `[replication]` and from
 /// `config` (`restore_missing`, `replica_retention_after_delete`,
-/// `restore_check_sample`, `replication_workers`). It keeps the tombstones
+/// `restore_check_sample`, `replication_workers`, `replica_key`). It keeps the tombstones
 /// on the control database, installs the replication on the fleet,
 /// registers the `replication:fleet` indicator and starts the loop. The
 /// `SQLite` fleet of `[database.fleet]` uses the same function.
@@ -135,7 +163,11 @@ impl ReplicaSource {
 ///
 /// [`InstallReplicationError::AlreadyReplicates`] for a second call on one
 /// fleet, [`InstallReplicationError::RootInUse`] when another fleet ships
-/// to the replica root, and [`InstallReplicationError::Thread`] when the
+/// to the replica root, [`InstallReplicationError::ReplicaKey`] for a
+/// `replica_key` that breaks a rule,
+/// [`InstallReplicationError::ReplicaKeyInUse`] when the replica keys of
+/// another fleet can meet the keys of this fleet, and
+/// [`InstallReplicationError::Thread`] when the
 /// loop thread does not start. After `Thread` the fleet keeps a replica
 /// with no loop: stop the boot.
 pub fn install_replication<E: FleetEngine>(
@@ -167,16 +199,17 @@ pub fn install_replication<E: FleetEngine>(
     // fleet. A second fleet of one name would write the same keys, also with
     // the same root and another template.
     let name = fleet.name().cloned();
+    let base = crate::fleet_layout::replica_base(&source.settings.root, name.as_ref());
     if let Some(other) = claimed.get(&name) {
         return Err(InstallReplicationError::RootInUse {
-            root: crate::fleet_layout::replica_base(&source.settings.root, name.as_ref()),
+            root: base,
             name: fleet.display_name().to_owned(),
-            claimed_by: other.display().to_string(),
+            claimed_by: other.root.display().to_string(),
         });
     }
     if let Some((other, _)) = claimed
         .iter()
-        .find(|(_, root)| root.as_path() == fleet.root())
+        .find(|(_, claim)| claim.root.as_path() == fleet.root())
     {
         return Err(InstallReplicationError::FleetRootShared {
             root: fleet.root().display().to_string(),
@@ -186,6 +219,7 @@ pub fn install_replication<E: FleetEngine>(
                 .to_owned(),
         });
     }
+    let (template, listing) = replica_keys(config, &base, &claimed, fleet.display_name())?;
     if config.restore_missing && config.ownership.is_none() {
         tracing::warn!(
             fleet = fleet.display_name(),
@@ -194,11 +228,20 @@ pub fn install_replication<E: FleetEngine>(
              hosts can write one database and diverge"
         );
     }
-    let replication = Arc::new(build(state, &source, config, name.as_ref()));
+    let replication = Arc::new(
+        build(state, &source, config, name.as_ref(), template)
+            .map_err(InstallReplicationError::ReplicaKey)?,
+    );
     fleet
         .install_replication(Arc::clone(&replication))
         .map_err(|_| InstallReplicationError::AlreadyReplicates)?;
-    claimed.insert(name.clone(), fleet.root().to_path_buf());
+    claimed.insert(
+        name.clone(),
+        Claim {
+            root: fleet.root().to_path_buf(),
+            listing: listing.clone(),
+        },
+    );
     drop(claimed);
     if let Err(e) = state.health_indicator_registry.register(
         replication_indicator(name.as_ref()),
@@ -212,16 +255,50 @@ pub fn install_replication<E: FleetEngine>(
         .map_err(InstallReplicationError::Thread)?;
     tracing::info!(
         fleet = fleet.display_name(),
-        prefix = %format!(
-            "{}/fleet/",
-            crate::fleet_layout::replica_base(&source.settings.root, name.as_ref())
-        ),
+        prefix = %listing,
         root = %fleet.root().display(),
         engine = std::any::type_name::<E>(),
         restore_missing = config.restore_missing,
         "fleet replication is enabled"
     );
     Ok(ReplicationInstall::Installed)
+}
+
+/// The replica key template of `config` and the prefix that lists the
+/// fleet under `base`. Refuses a template that breaks a rule, and a listing
+/// that meets the listing of a fleet in `claimed`.
+fn replica_keys(
+    config: &DatabaseFleetConfig,
+    base: &str,
+    claimed: &BTreeMap<Option<FleetName>, Claim>,
+    name: &str,
+) -> Result<(Option<ReplicaKeyTemplate>, String), InstallReplicationError> {
+    let template = config
+        .replica_key
+        .as_deref()
+        .map(|raw| {
+            let template = ReplicaKeyTemplate::parse(raw, config.mode)?;
+            template.check_base(base)?;
+            Ok(template)
+        })
+        .transpose()
+        .map_err(InstallReplicationError::ReplicaKey)?;
+    let listing = crate::fleet_layout::replica_listing(base, template.as_ref());
+    if let Some((other, claim)) = claimed
+        .iter()
+        .find(|(_, claim)| crate::fleet_layout::listings_overlap(&claim.listing, &listing))
+    {
+        return Err(InstallReplicationError::ReplicaKeyInUse {
+            prefix: listing,
+            name: name.to_owned(),
+            other: claim.listing.clone(),
+            claimed_by: other
+                .as_ref()
+                .map_or("default", FleetName::as_str)
+                .to_owned(),
+        });
+    }
+    Ok((template, listing))
 }
 
 /// The health indicator of the replication of the fleet `name`:
@@ -242,7 +319,8 @@ fn build(
     source: &ReplicaSource,
     config: &DatabaseFleetConfig,
     name: Option<&FleetName>,
-) -> FleetReplication {
+    template: Option<ReplicaKeyTemplate>,
+) -> Result<FleetReplication, FleetLayoutError> {
     let restore_check_sample = if state.capabilities().restore_check {
         config.restore_check_sample
     } else {
@@ -265,7 +343,11 @@ fn build(
     .with_restore_check(source.settings.verify_interval, restore_check_sample)
     .with_entropy(state.entropy_arc())
     .with_ship_workers(config.replication_workers);
-    if let Some(control) = state.pool() {
+    let replication = match template {
+        Some(template) => replication.with_replica_key(template)?,
+        None => replication,
+    };
+    Ok(if let Some(control) = state.pool() {
         replication.with_tombstones(Arc::new(
             crate::db::fleet_tombstones::FleetTombstones::new(control.clone(), state.clock_arc())
                 .for_fleet(name.cloned()),
@@ -276,7 +358,7 @@ fn build(
              replica is not retried"
         );
         replication
-    }
+    })
 }
 
 /// An app state as core boots it with `[replication]` on: a file replica

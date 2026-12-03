@@ -3399,7 +3399,9 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   repositories. `CrossShard` / `each_shard` open every database on disk —
   admin paths only.
 - With `[replication]` on, each open database ships its WAL under
-  `fleet/tenant/<id>` / `fleet/slot/<n>` (health `replication:fleet`);
+  `fleet/tenant/<id>` / `fleet/slot/<n>` (health `replication:fleet`;
+  `[database.fleet] replica_key = "{base}/tenants/{tenant}"` sets another
+  key);
   `restore_missing = true` serves a missing database from its replica on a
   fresh volume. It holds what the old owner shipped: after a crash, up to
   `rpo_secs` of committed writes that already returned success are missing.

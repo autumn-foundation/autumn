@@ -106,6 +106,7 @@
 //! | `AUTUMN_DATABASE__FLEET__REPLICA_RETENTION_AFTER_DELETE` | `database.fleet.replica_retention_after_delete` | duration; empty is `0` |
 //! | `AUTUMN_DATABASE__FLEET__RESTORE_CHECK_SAMPLE` | `database.fleet.restore_check_sample` | `usize` |
 //! | `AUTUMN_DATABASE__FLEET__REPLICATION_WORKERS` | `database.fleet.replication_workers` | `usize` |
+//! | `AUTUMN_DATABASE__FLEET__REPLICA_KEY` | `database.fleet.replica_key` | `String`; empty is the default |
 //! | `AUTUMN_DATABASE__FLEET__MMAP_SIZE` | `database.fleet.mmap_size` | `u64` (bytes; `0` = off) |
 //! | `AUTUMN_DATABASE__FLEET__CACHE_SIZE_KIB` | `database.fleet.cache_size_kib` | `u64` (KiB; `0` = `SQLite` default) |
 //! | `AUTUMN_DATABASE__FLEET__OWNERSHIP__OWNER` | `database.fleet.ownership.owner` | `String` (creates the section) |
@@ -12997,6 +12998,18 @@ pub struct DatabaseFleetConfig {
     #[serde(default = "default_fleet_replication_workers")]
     pub replication_workers: usize,
 
+    /// With `[replication]` on, the replica key of each database. Default:
+    /// `"{base}/fleet/tenant/{tenant}"` (`"{base}/fleet/slot/{slot}"` for
+    /// `mode = "slot"`).
+    ///
+    /// Set it to keep the key of a replica that an app shipped before it
+    /// moved to the fleet, so a new volume can restore it. `{base}` is the
+    /// replication root of the fleet. Every key of the database is under the
+    /// rendered root. See [`ReplicaKeyTemplate`](crate::fleet_layout::ReplicaKeyTemplate)
+    /// for the rules.
+    #[serde(default)]
+    pub replica_key: Option<String>,
+
     /// `PRAGMA mmap_size` for each fleet database connection, in bytes.
     /// Default: `0` (off). Separate from `database.mmap_size`.
     ///
@@ -13141,6 +13154,22 @@ impl DatabaseFleetConfig {
         self.max_open.saturating_mul(self.pool_size)
     }
 
+    /// The parsed [`replica_key`](Self::replica_key). `None` when it is not
+    /// set.
+    ///
+    /// # Errors
+    ///
+    /// A [`ConfigError::Validation`] for a template that breaks a rule.
+    pub fn replica_key_template(
+        &self,
+    ) -> Result<Option<crate::fleet_layout::ReplicaKeyTemplate>, ConfigError> {
+        self.replica_key
+            .as_deref()
+            .map(|raw| crate::fleet_layout::ReplicaKeyTemplate::parse(raw, self.mode))
+            .transpose()
+            .map_err(|e| ConfigError::Validation(e.to_string()))
+    }
+
     /// Whether a missing database is created on first use.
     #[must_use]
     pub fn effective_create_on_demand(&self) -> bool {
@@ -13183,6 +13212,7 @@ impl DatabaseFleetConfig {
                 "database.fleet.replication_workers must be 1 to 64".to_owned(),
             ));
         }
+        self.replica_key_template()?;
         check_sqlite_tuning(
             "database.fleet",
             self.sqlite_tuning(),
@@ -13225,6 +13255,7 @@ const fn default_fleet_section(
         replica_retention_after_delete: std::time::Duration::ZERO,
         restore_check_sample: default_fleet_restore_check_sample(),
         replication_workers: default_fleet_replication_workers(),
+        replica_key: None,
         mmap_size: 0,
         cache_size_kib: 0,
     }
@@ -14860,6 +14891,11 @@ fn apply_fleet_replica_env_overrides(fleet: &mut DatabaseFleetConfig, env: &dyn 
         env,
         "AUTUMN_DATABASE__FLEET__REPLICATION_WORKERS",
         &mut fleet.replication_workers,
+    );
+    parse_env_option_string(
+        env,
+        "AUTUMN_DATABASE__FLEET__REPLICA_KEY",
+        &mut fleet.replica_key,
     );
     parse_env(
         env,
@@ -23576,6 +23612,7 @@ path = "/healthz"
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: FleetMaxOpenPolicy::Soft,
             mmap_size: 0,
@@ -23838,6 +23875,73 @@ path = "/healthz"
         let mut config = AutumnConfig::default();
         config.apply_env_overrides_with_env(&env);
         assert_eq!(config.database.fleet.unwrap().replication_workers, 2);
+    }
+
+    #[test]
+    fn fleet_replica_key_default_parse_validate_and_env() {
+        let parse = |mode: &str, extra: &str| {
+            toml::from_str::<AutumnConfig>(&format!(
+                "[database]\nurl = \"sqlite:///var/lib/app/control.db\"\n\n\
+                 [database.fleet]\nmode = \"{mode}\"\nroot = \"/var/lib/app/fleet\"\n{extra}"
+            ))
+            .unwrap()
+            .database
+            .fleet
+            .unwrap()
+        };
+        let fleet = parse("tenant", "");
+        assert_eq!(fleet.replica_key, None);
+        assert_eq!(fleet.replica_key_template().unwrap(), None);
+        let fleet = parse("tenant", "replica_key = \"littleguy/tenants/{tenant}\"");
+        assert!(fleet.validate().is_ok());
+        assert_eq!(
+            fleet
+                .replica_key_template()
+                .unwrap()
+                .map(|t| t.as_str().to_owned()),
+            Some("littleguy/tenants/{tenant}".to_owned())
+        );
+        assert!(
+            parse("slot", "replica_key = \"{base}/slots/{slot}\"")
+                .validate()
+                .is_ok()
+        );
+        for (mode, bad) in [
+            ("tenant", "{base}/slots/{slot}"),
+            ("slot", "{base}/tenants/{tenant}"),
+            ("tenant", "{base}/{tenant}"),
+            ("tenant", "{base}/generations/{tenant}"),
+        ] {
+            let error = parse(mode, &format!("replica_key = \"{bad}\""))
+                .validate()
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("database.fleet.replica_key"), "{error}");
+        }
+        let env = MockEnv::new()
+            .with("AUTUMN_DATABASE__FLEET__MODE", "tenant")
+            .with("AUTUMN_DATABASE__FLEET__ROOT", "/data/fleet")
+            .with(
+                "AUTUMN_DATABASE__FLEET__REPLICA_KEY",
+                "{base}/tenants/{tenant}",
+            );
+        let mut config = AutumnConfig::default();
+        config.apply_env_overrides_with_env(&env);
+        assert_eq!(
+            config.database.fleet.unwrap().replica_key.as_deref(),
+            Some("{base}/tenants/{tenant}")
+        );
+        let env = MockEnv::new()
+            .with("AUTUMN_DATABASE__FLEET__MODE", "tenant")
+            .with("AUTUMN_DATABASE__FLEET__ROOT", "/data/fleet")
+            .with("AUTUMN_DATABASE__FLEET__REPLICA_KEY", "");
+        let mut config = AutumnConfig::default();
+        config.apply_env_overrides_with_env(&env);
+        assert_eq!(
+            config.database.fleet.unwrap().replica_key,
+            None,
+            "empty is the default"
+        );
     }
 
     #[test]

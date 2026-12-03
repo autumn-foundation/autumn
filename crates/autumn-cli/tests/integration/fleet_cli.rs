@@ -124,6 +124,7 @@ mod sqlite {
                 replica_retention_after_delete: std::time::Duration::ZERO,
                 restore_check_sample: 0,
                 replication_workers: 4,
+                replica_key: None,
                 min_residency: std::time::Duration::from_secs(2),
                 max_open_policy: autumn_web::config::FleetMaxOpenPolicy::Soft,
                 mmap_size: 0,
@@ -741,6 +742,15 @@ mod sqlite {
     /// The `fleet_replication` setup: a fleet that ships to a local replica
     /// directory, under the root `autumn.toml`'s `[replication]` resolves to.
     fn replicated_fleet(app: &App, replicas: &Path) -> (DatabaseFleet, Arc<FleetReplication>) {
+        replicated_fleet_keyed(app, replicas, None)
+    }
+
+    /// As [`replicated_fleet`], with the replica key template `template`.
+    fn replicated_fleet_keyed(
+        app: &App,
+        replicas: &Path,
+        template: Option<&str>,
+    ) -> (DatabaseFleet, Arc<FleetReplication>) {
         let fleet = app.fleet();
         let destination: Arc<dyn ReplicaDestination> =
             Arc::new(FileDestination::new(replicas).unwrap());
@@ -753,13 +763,22 @@ mod sqlite {
             retention: Duration::from_secs(24 * 3600),
             verify_interval: None,
         };
-        let replication = Arc::new(FleetReplication::new(
+        let replication = FleetReplication::new(
             destination,
             settings,
             Duration::from_secs(30),
             false,
             Arc::new(autumn_web::time::SystemClock),
-        ));
+        );
+        let replication = Arc::new(match template {
+            Some(raw) => replication
+                .with_replica_key(
+                    autumn_web::fleet_layout::ReplicaKeyTemplate::parse(raw, FleetMode::Tenant)
+                        .unwrap(),
+                )
+                .unwrap(),
+            None => replication,
+        });
         assert!(fleet.install_replication(Arc::clone(&replication)).is_ok());
         (fleet, replication)
     }
@@ -1269,6 +1288,46 @@ mod sqlite {
             }
             fleet.close_all().await;
         });
+    }
+
+    /// `fleet lake`, `fleet restore` and `fleet delete` use the keys of
+    /// `replica_key`.
+    #[test]
+    fn fleet_commands_use_the_replica_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let replicas = tmp.path().join("replicas");
+        let app = lake_app(&replicas, "replica_key = \"{base}/tenants/{tenant}\"\n\n");
+        let (fleet, _) = replicated_fleet_keyed(&app, &replicas, Some("{base}/tenants/{tenant}"));
+        runtime().block_on(async {
+            let key = fleet.key_for("acme").unwrap();
+            let db = fleet.provision(&key).await.unwrap();
+            exec(db.path(), "INSERT INTO notes VALUES ('offsite')");
+            drop(db);
+            fleet.close_all().await;
+        });
+        drop(fleet);
+        assert!(count_files(&replicas.join("app/dev/tenants/acme")) > 0);
+        assert_eq!(count_files(&replicas.join("app/dev/fleet")), 0);
+
+        std::fs::write(app.dir.join("q.sql"), PER_TENANT).unwrap();
+        let (stdout, stderr) = run_ok(&app.dir, &["fleet", "lake", "q.sql", "--markers-only"]);
+        assert_eq!(stdout, "tenant,n\nacme,1\n");
+        assert!(stderr.contains("prefix: app/dev/tenants/"), "{stderr}");
+
+        std::fs::remove_dir_all(app.root()).unwrap();
+        std::fs::create_dir(app.root()).unwrap();
+        let (_, stderr) = run_ok(&app.dir, &["fleet", "restore", "tenant:acme", "--force"]);
+        assert!(stderr.contains("prefix: app/dev/tenants/acme"), "{stderr}");
+        assert_eq!(count_notes(&app.path("acme")), 1);
+
+        let stderr = run_err(&app.dir, &["fleet", "restore", "tenant:globex", "--force"]);
+        assert!(
+            stderr.contains("tenant:globex has no replica under app/dev/tenants/globex"),
+            "{stderr}"
+        );
+
+        run_ok(&app.dir, &["fleet", "delete", "tenant:acme", "--force"]);
+        assert_eq!(count_files(&replicas.join("app/dev/tenants/acme")), 0);
     }
 
     fn lake_app(replicas: &Path, extra: &str) -> App {
