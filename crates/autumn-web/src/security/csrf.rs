@@ -745,7 +745,7 @@ async fn verify_csrf_token(
 /// body for downstream handlers. Mirrors the `collect_body` pattern in
 /// [`submit_token`](crate::security::submit_token) so both middlewares scan a
 /// bounded prefix and stream the remainder identically.
-enum CollectedBody {
+pub(super) enum CollectedBody {
     /// The whole body fit within the cap and is fully buffered. The same bytes
     /// serve as both the scan prefix and the rebuilt body.
     Full(Bytes),
@@ -761,7 +761,7 @@ enum CollectedBody {
 
 /// Buffer `body` up to `limit` bytes into a scan prefix without failing when the
 /// body is larger, reconstructing the full body for pass-through.
-async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
+pub(super) async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
     let mut buf = Vec::<u8>::new();
     let mut stream = body.into_data_stream();
     loop {

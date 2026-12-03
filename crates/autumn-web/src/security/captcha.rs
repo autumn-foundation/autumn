@@ -629,15 +629,20 @@ const fn is_safe_method(method: &axum::http::Method) -> bool {
     )
 }
 
-/// Extract the CAPTCHA token from a `application/x-www-form-urlencoded` body.
+/// Read the CAPTCHA token from an `application/x-www-form-urlencoded` body.
 ///
-/// Temporarily consumes the body, scans for `field_name`, then restores the
-/// body so downstream handlers can still parse it.
+/// Scans only the first `max_bytes` of the body. A token after them counts as
+/// missing. The handler gets the full body, with the same bytes.
+///
+/// # Errors
+///
+/// Returns the read error when the body stream fails. The body is then
+/// incomplete, so do not forward the request.
 async fn extract_token_from_form(
     req: &mut Request<axum::body::Body>,
     field_name: &str,
     max_bytes: usize,
-) -> Option<String> {
+) -> Result<Option<String>, axum::Error> {
     let content_type = req
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
@@ -645,25 +650,23 @@ async fn extract_token_from_form(
         .unwrap_or_default();
 
     if !crate::media_type::is_media_type(content_type, "application/x-www-form-urlencoded") {
-        return None;
+        return Ok(None);
     }
 
     let body = std::mem::replace(req.body_mut(), axum::body::Body::empty());
-    let bytes = axum::body::to_bytes(body, max_bytes)
-        .await
-        .unwrap_or_default();
-
-    let mut token = None;
-    for (key, value) in url::form_urlencoded::parse(&bytes) {
-        if key == field_name {
-            token = Some(value.into_owned());
-            break;
+    let (prefix, body) = match crate::security::csrf::collect_body_prefix(body, max_bytes).await {
+        crate::security::csrf::CollectedBody::Full(bytes) => {
+            (bytes.clone(), axum::body::Body::from(bytes))
         }
-    }
+        crate::security::csrf::CollectedBody::Oversized { prefix, body } => (prefix, body),
+        crate::security::csrf::CollectedBody::Errored(err) => return Err(err),
+    };
 
-    // Restore body for downstream handlers/extractors.
-    *req.body_mut() = axum::body::Body::from(bytes);
-    token
+    let token = url::form_urlencoded::parse(&prefix)
+        .find(|(key, _)| key == field_name)
+        .map(|(_, value)| value.into_owned());
+    *req.body_mut() = body;
+    Ok(token)
 }
 
 /// Build a 400 Problem Details response for a missing or invalid CAPTCHA token.
@@ -689,6 +692,16 @@ fn bot_protection_problem_response<ResBody: From<String> + Default>(
         .header(axum::http::header::CONTENT_TYPE, "application/problem+json")
         .body(ResBody::from(body))
         .unwrap_or_default()
+}
+
+/// The 400 response that refuses `req`.
+fn refusal<ResBody: From<String> + Default>(req: &Request<axum::body::Body>) -> Response<ResBody> {
+    let request_id = req
+        .extensions()
+        .get::<crate::middleware::RequestId>()
+        .map(std::string::ToString::to_string);
+    let instance = Some(req.uri().path().to_owned());
+    bot_protection_problem_response(request_id, instance)
 }
 
 /// Whether `req` must carry a CAPTCHA token: a urlencoded form sent with a
@@ -749,11 +762,25 @@ where
         std::mem::swap(&mut self.inner, &mut inner);
 
         Box::pin(async move {
-            // Do not scan when no token is required: a form over `max_scan_bytes` would be
-            // restored as an empty body downstream.
+            // Do not scan when no token is required: the scan buffers a part of the body.
             let token = if settings.provider.requires_token() {
-                extract_token_from_form(&mut req, &settings.form_field, settings.max_scan_bytes)
-                    .await
+                match extract_token_from_form(
+                    &mut req,
+                    &settings.form_field,
+                    settings.max_scan_bytes,
+                )
+                .await
+                {
+                    Ok(token) => token,
+                    Err(err) => {
+                        tracing::debug!(
+                            path = %req.uri().path(),
+                            error = %err,
+                            "bot_protection: body read failed, request refused"
+                        );
+                        return Ok(refusal(&req));
+                    }
+                }
             } else {
                 None
             };
@@ -768,17 +795,12 @@ where
             };
 
             if !valid {
-                let request_id = req
-                    .extensions()
-                    .get::<crate::middleware::RequestId>()
-                    .map(std::string::ToString::to_string);
-                let instance = Some(req.uri().path().to_owned());
                 tracing::debug!(
                     path = %req.uri().path(),
                     token_present = token.is_some(),
                     "bot_protection: CAPTCHA token missing or invalid"
                 );
-                return Ok(bot_protection_problem_response(request_id, instance));
+                return Ok(refusal(&req));
             }
 
             inner.call(req).await
@@ -1247,7 +1269,9 @@ mod tests {
             )
             .body(Body::from("captcha=abc&x=1"))
             .unwrap();
-        let token = extract_token_from_form(&mut req, "captcha", 1024).await;
+        let token = extract_token_from_form(&mut req, "captcha", 1024)
+            .await
+            .unwrap();
         assert_eq!(token.as_deref(), Some("abc"));
     }
 
@@ -1259,7 +1283,9 @@ mod tests {
             .body(Body::from("captcha=abc"))
             .unwrap();
         assert_eq!(
-            extract_token_from_form(&mut req, "captcha", 1024).await,
+            extract_token_from_form(&mut req, "captcha", 1024)
+                .await
+                .unwrap(),
             None
         );
     }
@@ -1640,5 +1666,131 @@ mod tests {
 
         assert_eq!(log.calls(), 4);
         assert_eq!(log.unready_calls(), 0);
+    }
+
+    // ── Bodies larger than the scan prefix ──────────────────────────────────
+
+    /// The scan prefix of the tests below.
+    const SCAN_BYTES: usize = 64;
+
+    /// A form larger than [`SCAN_BYTES`], with the token first.
+    fn oversized_form() -> String {
+        format!(
+            "cf-turnstile-response=tok&text={}",
+            "x".repeat(4 * SCAN_BYTES)
+        )
+    }
+
+    /// A urlencoded `POST /submit` with a body that arrives as `chunks`.
+    fn streamed_form(chunks: Vec<Result<axum::body::Bytes, std::io::Error>>) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/submit")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(Body::from_stream(futures::stream::iter(chunks)))
+            .unwrap()
+    }
+
+    /// `form` in chunks of 7 bytes, which is less than the prefix.
+    fn small_chunks(form: &str) -> Request<Body> {
+        streamed_form(
+            form.as_bytes()
+                .chunks(7)
+                .map(|chunk| Ok(axum::body::Bytes::copy_from_slice(chunk)))
+                .collect(),
+        )
+    }
+
+    #[tokio::test]
+    async fn oversized_form_with_leading_token_reaches_inner_intact() {
+        let layer = challenging_layer().with_max_scan_bytes(SCAN_BYTES);
+        let (mut svc, log) = probed(&layer, false);
+        let form = oversized_form();
+        let requests = [
+            ("one chunk", request_owned(&form)),
+            ("small chunks", small_chunks(&form)),
+        ];
+
+        for (name, req) in requests {
+            let response = drive(&mut svc, req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            assert_eq!(&body_of(response).await[..], form.as_bytes(), "{name}");
+        }
+        assert_eq!(log.calls(), 2);
+    }
+
+    #[tokio::test]
+    async fn token_after_the_scan_prefix_counts_as_missing() {
+        let layer = challenging_layer().with_max_scan_bytes(SCAN_BYTES);
+        let (mut svc, log) = probed(&layer, false);
+        let form = format!(
+            "text={}&cf-turnstile-response=tok",
+            "x".repeat(4 * SCAN_BYTES)
+        );
+        let requests = [
+            ("one chunk", request_owned(&form)),
+            ("small chunks", small_chunks(&form)),
+        ];
+
+        for (name, req) in requests {
+            let response = drive(&mut svc, req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{name}");
+        }
+        assert_eq!(log.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn body_read_error_is_refused_before_inner() {
+        let (mut svc, log) = probed(&challenging_layer(), false);
+        let req = streamed_form(vec![
+            Ok(axum::body::Bytes::from_static(
+                b"cf-turnstile-response=tok&a=1",
+            )),
+            Err(std::io::Error::other("connection reset")),
+        ]);
+
+        let response = drive(&mut svc, req).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            log.calls(),
+            0,
+            "a part of a body must not reach the handler"
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_form_gets_413_from_the_body_limit() {
+        async fn text(
+            axum::Form(form): axum::Form<std::collections::HashMap<String, String>>,
+        ) -> String {
+            form.get("text").cloned().unwrap_or_default()
+        }
+        // The router sets the scan prefix to the request size limit.
+        let app = Router::new()
+            .route("/submit", post(text))
+            .layer(challenging_layer().with_max_scan_bytes(SCAN_BYTES))
+            .layer(axum::extract::DefaultBodyLimit::max(SCAN_BYTES));
+
+        let response = app
+            .clone()
+            .oneshot(request_owned("cf-turnstile-response=tok&text=hi"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(&body_of(response).await[..], b"hi");
+
+        let response = app.oneshot(request_owned(&oversized_form())).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    /// A urlencoded `POST /submit` with `form` as one chunk.
+    fn request_owned(form: &str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/submit")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(Body::from(form.to_owned()))
+            .unwrap()
     }
 }
