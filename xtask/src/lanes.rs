@@ -78,7 +78,7 @@ pub const CLIPPY_REPL: &str =
 /// No other lane compiles the CLI with it. It runs in the `clippy-gated`
 /// shard, which already builds autumn-web with `iroh`.
 pub const CLIPPY_CLI_IROH: &str =
-    "cargo clippy -p autumn-cli --features iroh --bin autumn --tests -- -D warnings";
+    r#"cargo clippy -p autumn-cli --features "iroh" --bin autumn --tests -- -D warnings"#;
 
 /// One command in a lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
