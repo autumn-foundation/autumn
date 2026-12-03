@@ -133,7 +133,7 @@ fn handshake_group(
         conn.complete_io(&mut sock)?;
     }
     conn.negotiated_key_exchange_group()
-        .map(|group| group.name())
+        .map(rustls::crypto::SupportedKxGroup::name)
         .ok_or_else(|| std::io::Error::other("no key-exchange group"))
 }
 
