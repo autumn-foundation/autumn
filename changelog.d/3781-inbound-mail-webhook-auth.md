@@ -3,7 +3,8 @@
 - **inbound-mail:** a Mailgun endpoint accepts each signed token once (#3781).
   Mailgun signs `timestamp || token` and not the message, so a captured
   signature could carry any number of new bodies inside the 5-minute window.
-  A repeat of a token now gets `200` and dispatches nothing. A dispatch that
+  A repeat of a dispatched token now gets `200` and dispatches nothing; a
+  repeat while the first dispatch still runs gets `409`, which Mailgun retries. A dispatch that
   does not finish (an error, a panic, the request timeout) releases its token,
   so Mailgun's retry still goes through. The set is in
   memory, per endpoint and per process.

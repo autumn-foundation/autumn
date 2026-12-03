@@ -445,6 +445,8 @@ any message. A Mailgun endpoint therefore accepts each signed token once:
 - The first request with a token is dispatched. A later request with the same
   token, inside the 5-minute window, gets `200` and dispatches nothing. Mailgun
   stops retrying, and a second body on a captured signature goes nowhere.
+- A request with a token whose first request is still dispatching gets `409`.
+  Mailgun retries it, so it is not lost if the first dispatch fails.
 - When dispatch does not finish (a handler error, a panic, or the request
   timeout), the token is released, so Mailgun's retry is dispatched.
 - The tokens are kept in memory, one set per endpoint per process. Each replica

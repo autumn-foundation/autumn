@@ -2360,8 +2360,10 @@ const MAILGUN_TOKEN_CACHE_CAPACITY: usize = 100_000;
 enum TokenClaim {
     /// The token is new. The caller dispatches the message.
     Claimed,
-    /// The token was already claimed inside its window.
+    /// The token's message was dispatched inside its window.
     Seen,
+    /// Another request holds the token and its dispatch has not finished.
+    InFlight,
     /// The cache holds `capacity` live tokens. The caller rejects the request.
     Full,
 }
@@ -2377,8 +2379,17 @@ enum TokenClaim {
 #[derive(Debug)]
 struct MailgunTokenCache {
     capacity: usize,
-    /// Token to the signed timestamp it came with.
-    seen: std::sync::Mutex<HashMap<String, i64>>,
+    /// Token to its entry.
+    seen: std::sync::Mutex<HashMap<String, TokenEntry>>,
+}
+
+/// One claimed Mailgun token.
+#[derive(Debug, Clone, Copy)]
+struct TokenEntry {
+    /// The signed timestamp the token came with.
+    signed_at: i64,
+    /// `true` after its message was dispatched; `false` while dispatch runs.
+    done: bool,
 }
 
 impl MailgunTokenCache {
@@ -2395,17 +2406,39 @@ impl MailgunTokenCache {
             .seen
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if seen.contains_key(token) {
-            return TokenClaim::Seen;
+        if let Some(entry) = seen.get(token) {
+            return if entry.done {
+                TokenClaim::Seen
+            } else {
+                TokenClaim::InFlight
+            };
         }
         if seen.len() >= self.capacity {
-            seen.retain(|_, signed_at| now.abs_diff(*signed_at) <= MAILGUN_WINDOW_SECS);
+            seen.retain(|_, entry| now.abs_diff(entry.signed_at) <= MAILGUN_WINDOW_SECS);
             if seen.len() >= self.capacity {
                 return TokenClaim::Full;
             }
         }
-        seen.insert(token.to_owned(), ts);
+        seen.insert(
+            token.to_owned(),
+            TokenEntry {
+                signed_at: ts,
+                done: false,
+            },
+        );
         TokenClaim::Claimed
+    }
+
+    /// Mark `token` as dispatched. A later request with it is [`TokenClaim::Seen`].
+    fn complete(&self, token: &str) {
+        if let Some(entry) = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(token)
+        {
+            entry.done = true;
+        }
     }
 
     /// Forget `token`, so a retry of a failed delivery is accepted.
@@ -2418,6 +2451,9 @@ impl MailgunTokenCache {
 }
 
 /// A claimed Mailgun token. Drop releases it unless [`keep`](Self::keep) ran.
+///
+/// Drop runs also when the request future is cancelled, for example by the
+/// request timeout, so a dispatch that did not finish never holds the token.
 struct HeldToken {
     cache: Arc<MailgunTokenCache>,
     token: Option<String>,
@@ -2433,7 +2469,9 @@ impl HeldToken {
 
     /// Keep the token claimed: the message was dispatched.
     fn keep(mut self) {
-        self.token = None;
+        if let Some(token) = self.token.take() {
+            self.cache.complete(&token);
+        }
     }
 }
 
@@ -2488,6 +2526,13 @@ fn build_mailgun_route(
                         "inbound_mail.mailgun: token already used; message not dispatched"
                     );
                     return StatusCode::OK;
+                }
+                TokenClaim::InFlight => {
+                    // The first request may still fail. Answer a status Mailgun retries.
+                    tracing::warn!(
+                        "inbound_mail.mailgun: token is in use by a request still in progress"
+                    );
+                    return StatusCode::CONFLICT;
                 }
                 TokenClaim::Full => {
                     tracing::error!("inbound_mail.mailgun: token cache is full; request rejected");
@@ -3000,6 +3045,8 @@ mod tests {
     fn token_cache_claims_a_token_once() {
         let cache = MailgunTokenCache::new(8);
         assert_eq!(cache.claim("t1", 1_000, 1_000), TokenClaim::Claimed);
+        assert_eq!(cache.claim("t1", 1_000, 1_050), TokenClaim::InFlight);
+        cache.complete("t1");
         assert_eq!(cache.claim("t1", 1_000, 1_100), TokenClaim::Seen);
         assert_eq!(cache.claim("t2", 1_000, 1_100), TokenClaim::Claimed);
     }
@@ -3042,8 +3089,10 @@ mod tests {
         assert_eq!(cache.claim("a", 1_000, 1_000), TokenClaim::Claimed);
         assert_eq!(cache.claim("b", 1_000, 1_000), TokenClaim::Claimed);
         assert_eq!(cache.claim("c", 1_000, 1_000), TokenClaim::Full);
-        // A token already held is still reported as seen when the cache is full.
+        // A token already held is still reported when the cache is full.
+        cache.complete("a");
         assert_eq!(cache.claim("a", 1_000, 1_000), TokenClaim::Seen);
+        assert_eq!(cache.claim("b", 1_000, 1_000), TokenClaim::InFlight);
     }
 
     #[test]
@@ -3053,7 +3102,7 @@ mod tests {
         assert_eq!(cache.claim("live", 1_250, 1_250), TokenClaim::Claimed);
         // At 1_301 "old" is 301 s from now, out of the window; "live" is 51 s.
         assert_eq!(cache.claim("new", 1_301, 1_301), TokenClaim::Claimed);
-        assert_eq!(cache.claim("live", 1_250, 1_301), TokenClaim::Seen);
+        assert_eq!(cache.claim("live", 1_250, 1_301), TokenClaim::InFlight);
         // The cache forgot "old". The timestamp check rejects it at this time.
         assert_eq!(cache.claim("old", 1_000, 1_301), TokenClaim::Full);
     }
