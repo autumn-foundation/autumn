@@ -153,7 +153,9 @@ fn todo_item(todo: &Todo) -> Markup {
            class="group flex items-center gap-3 px-4 py-3 bg-white rounded-lg \
                   border border-stone-200 hover:border-stone-300 \
                   shadow-sm transition-colors" {
-            button hx-post=(paths::toggle(todo.id))
+            // htmx refocuses the element with this `id` after the swap.
+            button id=(format!("todo-{}-toggle", todo.id))
+                   hx-post=(paths::toggle(todo.id))
                    hx-target=(format!("#todo-{}", todo.id))
                    hx-swap="outerHTML"
                    aria-label=(toggle_label)
@@ -171,13 +173,23 @@ fn todo_item(todo: &Todo) -> Markup {
                    hx-swap="outerHTML"
                    hx-confirm="Delete this todo?"
                    aria-label=(delete_label)
-                   class="opacity-0 group-hover:opacity-100 text-stone-400 \
-                          hover:text-red-500 transition-all cursor-pointer p-1" {
+                   class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 \
+                          focus-visible:opacity-100 text-stone-400 hover:text-red-500 \
+                          transition-all cursor-pointer p-1" {
                 // Trash icon (SVG)
                 (autumn_web::PreEscaped(r#"<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>"#))
             }
         }
     }
+}
+
+/// What the title field does with focus when it shows errors.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorFocus {
+    /// Add `autofocus`. Use for a full-page submit response.
+    Move,
+    /// Do not move focus. Use for inline validation, which runs on blur.
+    Keep,
 }
 
 /// Render the title input field wrapper with htmx inline-validation attributes.
@@ -188,17 +200,22 @@ fn todo_item(todo: &Todo) -> Markup {
 ///   which htmx swaps in place with `outerHTML`.
 /// - No-JavaScript fallback: when htmx is absent the full form POST to
 ///   `POST /todos` re-renders this partial inside the full form response.
-fn title_field_partial(form: &ChangesetForm<TodoForm>) -> Markup {
+///
+/// With errors, `aria-describedby` points to the `title-error` block.
+fn title_field_partial(form: &ChangesetForm<TodoForm>, focus: ErrorFocus) -> Markup {
     let errors = form.errors_for("title");
+    let has_errors = !errors.is_empty();
     let value = form.field_value("title").unwrap_or_default();
     html! {
         div id="title-field" data-autumn-field-wrapper="title" class="flex-1 flex flex-col gap-1" {
-            input type="text" name="title"
+            input type="text" id="title" name="title"
                   aria-label="Todo title"
                   value=(value)
                   placeholder="What needs to be done?"
                   autocomplete="off"
-                  aria-invalid=(if errors.is_empty() { "false" } else { "true" })
+                  aria-invalid=(if has_errors { "true" } else { "false" })
+                  aria-describedby=[has_errors.then_some("title-error")]
+                  autofocus[has_errors && focus == ErrorFocus::Move]
                   hx-post=(paths::validate_title())
                   hx-trigger="change"
                   hx-target="closest [data-autumn-field-wrapper]"
@@ -208,8 +225,12 @@ fn title_field_partial(form: &ChangesetForm<TodoForm>) -> Markup {
                          text-sm placeholder-stone-400 \
                          focus:outline-none focus:ring-2 focus:ring-amber-400/50 \
                          focus:border-amber-400 transition-colors";
-            @for msg in errors {
-                p class="text-red-600 text-xs px-1" role="alert" { (msg) }
+            @if has_errors {
+                div id="title-error" role="alert" {
+                    @for msg in errors {
+                        p class="text-red-600 text-xs px-1" { (msg) }
+                    }
+                }
             }
         }
     }
@@ -223,7 +244,7 @@ fn new_todo_form(pending: &ChangesetForm<TodoForm>) -> Markup {
         html! {
             (autumn_web::webmcp::form_tool("add_todo", "Add an item to the todo list"))
             div class="flex gap-2 items-start" {
-                (title_field_partial(pending))
+                (title_field_partial(pending, ErrorFocus::Move))
                 button type="submit"
                        class="shrink-0 px-5 py-2.5 bg-amber-600 text-white text-sm font-medium rounded-lg \
                               shadow-sm hover:bg-amber-700 active:bg-amber-800 \
@@ -484,7 +505,7 @@ fn unix_seconds(utc: civil::DateTime) -> i64 {
 #[post("/todos/validate/title")]
 #[public]
 pub async fn validate_title(form: ChangesetForm<TodoForm>) -> Markup {
-    title_field_partial(&form)
+    title_field_partial(&form, ErrorFocus::Keep)
 }
 
 /// Create a new todo from a form submission.
@@ -762,6 +783,39 @@ mod tests {
         assert!(done.contains(r#"aria-hidden="true""#), "{done}");
     }
 
+    /// The delete button is hidden until hover. It must also show when a
+    /// keyboard user moves focus into the row.
+    #[test]
+    fn todo_item_delete_button_shows_on_keyboard_focus() {
+        let todo = Todo {
+            id: 7,
+            title: "Buy milk".into(),
+            completed: false,
+            created_at: unix_epoch(),
+        };
+        let html = todo_item(&todo).into_string();
+        assert!(html.contains("group-focus-within:opacity-100"), "{html}");
+        assert!(html.contains("focus-visible:opacity-100"), "{html}");
+    }
+
+    /// htmx puts focus back on an element with the same `id` after a swap.
+    /// A stable toggle `id` keeps keyboard focus on the toggle.
+    #[test]
+    fn todo_item_toggle_has_stable_id() {
+        let mut todo = Todo {
+            id: 7,
+            title: "Buy milk".into(),
+            completed: false,
+            created_at: unix_epoch(),
+        };
+        let open = todo_item(&todo).into_string();
+        todo.completed = true;
+        let done = todo_item(&todo).into_string();
+        for html in [open, done] {
+            assert!(html.contains(r#"id="todo-7-toggle""#), "{html}");
+        }
+    }
+
     /// A title with markup in it stays text inside the label.
     #[test]
     fn todo_item_button_labels_escape_the_title() {
@@ -889,6 +943,16 @@ mod inline_validation_tests {
     use super::*;
     use autumn_web::form::IntoChangeset;
 
+    /// A submitted form with an empty title, so it has errors.
+    fn invalid_form() -> ChangesetForm<TodoForm> {
+        ChangesetForm::from_changeset(
+            TodoForm {
+                title: String::new(),
+            }
+            .into_changeset(),
+        )
+    }
+
     // ── title_field_partial ──────────────────────────────────────
 
     #[test]
@@ -896,7 +960,7 @@ mod inline_validation_tests {
         let form = ChangesetForm::without_csrf(TodoForm {
             title: "Buy milk".into(),
         });
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, ErrorFocus::Keep).into_string();
         assert!(html.contains(r#"id="title-field""#), "{html}");
         assert!(
             html.contains(r#"data-autumn-field-wrapper="title""#),
@@ -909,7 +973,7 @@ mod inline_validation_tests {
         let form = ChangesetForm::without_csrf(TodoForm {
             title: "Buy milk".into(),
         });
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, ErrorFocus::Keep).into_string();
         assert!(html.contains(r#"aria-invalid="false""#), "{html}");
         assert!(!html.contains(r#"role="alert""#), "{html}");
         assert!(html.contains(r#"value="Buy milk""#), "{html}");
@@ -922,11 +986,63 @@ mod inline_validation_tests {
         }
         .into_changeset();
         let form = ChangesetForm::from_changeset(cs);
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, ErrorFocus::Keep).into_string();
         assert!(html.contains(r#"aria-invalid="true""#), "{html}");
         assert!(html.contains(r#"role="alert""#), "{html}");
         assert!(html.contains("Title must be 1"), "{html}");
         assert!(html.contains(r#"value="""#), "{html}");
+    }
+
+    /// The error block has an `id`, and the input points to it with
+    /// `aria-describedby`. A screen reader then reads the error with the field.
+    #[test]
+    fn title_field_partial_links_errors_to_input() {
+        let form = invalid_form();
+        let html = title_field_partial(&form, ErrorFocus::Keep).into_string();
+        assert!(html.contains(r#"id="title""#), "{html}");
+        assert!(html.contains(r#"aria-describedby="title-error""#), "{html}");
+        assert!(html.contains(r#"id="title-error" role="alert""#), "{html}");
+    }
+
+    /// No errors: no `aria-describedby`, so no reference to a missing `id`.
+    #[test]
+    fn title_field_partial_valid_has_no_describedby() {
+        let form = ChangesetForm::without_csrf(TodoForm {
+            title: "Buy milk".into(),
+        });
+        let html = title_field_partial(&form, ErrorFocus::Move).into_string();
+        assert!(html.contains(r#"id="title""#), "{html}");
+        assert!(!html.contains("aria-describedby"), "{html}");
+        assert!(!html.contains("title-error"), "{html}");
+        assert!(!html.contains("autofocus"), "{html}");
+    }
+
+    /// After a failed submit, focus goes to the invalid input.
+    #[test]
+    fn new_todo_form_focuses_invalid_title() {
+        let form = invalid_form();
+        let html = new_todo_form(&form).into_string();
+        assert!(html.contains("autofocus"), "{html}");
+    }
+
+    /// A normal page load does not move focus.
+    #[test]
+    fn new_todo_form_does_not_autofocus_when_clean() {
+        let form = ChangesetForm::without_csrf(TodoForm {
+            title: String::new(),
+        });
+        let html = new_todo_form(&form).into_string();
+        assert!(!html.contains("autofocus"), "{html}");
+    }
+
+    /// Inline validation runs on `change`, which fires on blur. The partial
+    /// must not pull focus back to the input.
+    #[tokio::test]
+    async fn inline_validation_does_not_move_focus() {
+        let form = invalid_form();
+        let html = validate_title(form).await.into_string();
+        assert!(html.contains(r#"aria-invalid="true""#), "{html}");
+        assert!(!html.contains("autofocus"), "{html}");
     }
 
     #[test]
@@ -934,7 +1050,7 @@ mod inline_validation_tests {
         let form = ChangesetForm::without_csrf(TodoForm {
             title: String::new(),
         });
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, ErrorFocus::Keep).into_string();
         assert!(
             html.contains(&format!(r#"hx-post="{}""#, paths::validate_title())),
             "{html}"
@@ -953,7 +1069,7 @@ mod inline_validation_tests {
         let form = ChangesetForm::without_csrf(TodoForm {
             title: String::new(),
         });
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, ErrorFocus::Keep).into_string();
         assert!(!html.contains(r#"type="submit""#), "{html}");
         assert!(!html.contains("Add"), "{html}");
     }
