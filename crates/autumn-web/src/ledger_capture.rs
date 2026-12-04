@@ -211,10 +211,37 @@ pub fn enabled() -> bool {
 ///
 /// Does nothing unless [`CAPTURE_DIR_ENV`] is set. Connections established
 /// before this call are not covered.
+///
+/// The first call also loads the debug info that finds a call site. That
+/// takes seconds in a debug build. A pool builder calls this before it builds
+/// the pool, so the load does not count against the create timeout of the
+/// first connection.
 pub fn install() {
     if enabled() {
+        load_symbols();
         let _ = diesel::connection::set_default_instrumentation(default_instrumentation);
     }
+}
+
+/// Set when [`install`] has loaded the debug info.
+static SYMBOLS: OnceLock<()> = OnceLock::new();
+
+/// Whether [`install`] has loaded the debug info in this process. A pool
+/// builder calls [`install`], so this is true before the first connection of
+/// a pool under the capture.
+#[must_use]
+pub fn symbols_loaded() -> bool {
+    SYMBOLS.get().is_some()
+}
+
+/// Resolve the current stack once per process, so that the debug info is
+/// loaded and cached.
+fn load_symbols() {
+    SYMBOLS.get_or_init(|| {
+        for ip in stack() {
+            backtrace::resolve(ip as *mut std::ffi::c_void, |_| {});
+        }
+    });
 }
 
 #[allow(clippy::unnecessary_wraps)] // diesel fixes this signature.
