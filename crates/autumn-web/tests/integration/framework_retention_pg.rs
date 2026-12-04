@@ -1265,3 +1265,63 @@ async fn plan_of(pool: &Pool<AsyncPgConnection>, batch: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_batch_that_fails_mid_pass_reports_the_rows_already_removed() {
+    // Each batch autocommits. When batch 2 fails, the 500 rows of batch 1 are gone, and the
+    // report must say so with the cutoff, the error and `truncated`.
+    let (pool, _url, _container) = start_pg().await;
+    {
+        // 500 old stale rows fill batch 1. The poison row is the youngest stale row, so it is
+        // in batch 2. A trigger makes any DELETE of the poison row fail.
+        let mut conn = pool.get().await.expect("conn");
+        diesel_async::SimpleAsyncConnection::batch_execute(
+            &mut *conn,
+            "INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT 'old-' || g, 'demo', 'completed', NOW() - INTERVAL '90 days', \
+                    NOW() - INTERVAL '90 days' FROM generate_series(1, 500) AS g; \
+             INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             VALUES ('poison', 'demo', 'completed', NOW() - INTERVAL '31 days', \
+                     NOW() - INTERVAL '31 days'); \
+             CREATE FUNCTION refuse_poison() RETURNS trigger AS $$ \
+             BEGIN \
+               IF OLD.id = 'poison' THEN RAISE EXCEPTION 'poison row'; END IF; \
+               RETURN OLD; \
+             END $$ LANGUAGE plpgsql; \
+             CREATE TRIGGER refuse_poison BEFORE DELETE ON autumn_jobs \
+             FOR EACH ROW EXECUTE PROCEDURE refuse_poison()",
+        )
+        .await
+        .expect("seed");
+    }
+
+    let state = state_with(&pool, config_with_windows());
+    let reports = run_retention(
+        &state,
+        &RetentionRunOptions {
+            dry_run: false,
+            dataset: Some("job_history"),
+        },
+    )
+    .await
+    .expect("the run itself must not fail");
+
+    let report = &reports[0];
+    assert_eq!(report.rows_removed, 500, "{report:?}");
+    assert_eq!(report.eligible_rows, Some(501), "{report:?}");
+    assert!(report.truncated, "{report:?}");
+    assert!(report.cutoff.is_some(), "{report:?}");
+    let error = report
+        .error
+        .as_deref()
+        .expect("the failed batch is reported");
+    assert!(
+        error.contains("retention sweep of autumn_jobs failed") && error.contains("poison row"),
+        "{error}"
+    );
+    assert_eq!(
+        ids(&pool, "SELECT id AS value FROM autumn_jobs").await,
+        vec!["poison".to_owned()]
+    );
+}
