@@ -1845,7 +1845,8 @@ enum Commands {
     ///   3. Run all pending app + framework migrations against it.
     ///   4. Shell out to `cargo test`, forwarding trailing args to the test
     ///      harness after `--` (like `cargo test -- <args>`), and exit with its
-    ///      exit code (a failing suite fails the command).
+    ///      exit code (a failing suite fails the command). A root package with
+    ///      workspace members and no default-members gets `--workspace`.
     ///
     /// `--reset` drops and recreates the database first (clean slate for schema
     /// drift). The command refuses to run against a non-test database name.

@@ -57,6 +57,8 @@ policy:
 - Each class has a rule in a linked stylesheet. This rule runs only when every
   linked stylesheet exists, so build the CSS first (`cargo build` in the app).
   A missing `/static/css/autumn.css` is not a problem: Tailwind writes it.
+  The check reads escaped characters and quoted strings in the stylesheet, so
+  a class such as `content-[';']` has its rule.
 
 ```rust
 // shop-ui/tests/catalogue.rs
@@ -68,6 +70,10 @@ fn every_fixture_passes_the_catalogue_check() {
     }
 }
 ```
+
+The generated CI and `autumn test` run `cargo test --workspace`, so this test
+runs with the app's tests. A bare `cargo test` in the app runs only the app's
+tests.
 
 `check::catalogue_with(&catalogue, fetch)` is the same check with a function
 that returns a file's bytes, for a test with no files.

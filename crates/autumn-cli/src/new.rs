@@ -475,6 +475,8 @@ pub fn framework_owned_files(
 
     let ci_yml = if opts.with_api {
         strip_ci_tailwind_note(&render(templates::CI_WORKFLOW))
+    } else if opts.with_ui {
+        inject_ui_ci(&render(templates::CI_WORKFLOW))
     } else {
         render(templates::CI_WORKFLOW)
     };
@@ -1363,6 +1365,27 @@ fn inject_ui_rerun(build_rs: &str, project_name: &str) -> String {
             "    println!(\"cargo:rerun-if-changed=src/\");\n    \
              println!(\"cargo:rerun-if-changed={project_name}-ui/src/\");\n"
         ),
+    )
+}
+
+/// CI lints and tests the UI crate too. A bare `cargo` command in a root
+/// package selects only that package.
+fn inject_ui_ci(ci_yml: &str) -> String {
+    let lint = replace_anchor(
+        ci_yml,
+        "run: cargo clippy --all-targets -- -D warnings\n",
+        "run: cargo clippy --workspace --all-targets -- -D warnings\n",
+    );
+    let test = replace_anchor(&lint, "run: cargo test\n", "run: cargo test --workspace\n");
+    let header = replace_anchor(
+        &test,
+        "#   - cargo clippy -D warnings\n#   - cargo build\n#   - cargo test\n",
+        "#   - cargo clippy --workspace -D warnings\n#   - cargo build\n#   - cargo test --workspace\n",
+    );
+    replace_anchor(
+        &header,
+        "run `cargo test -- --ignored`",
+        "run `cargo test --workspace -- --ignored`",
     )
 }
 
@@ -3896,6 +3919,40 @@ mod tests {
         assert!(!plain["autumn.toml"].contains("demo-ui"));
         assert!(!plain["static/css/input.css"].contains("@source"));
         assert!(!plain["Dockerfile"].contains("demo-ui"));
+    }
+
+    #[test]
+    fn ui_flag_tests_and_lints_every_workspace_member_in_ci() {
+        let ui = owned(GenerateOptions {
+            with_ui: true,
+            ..GenerateOptions::default()
+        });
+        let ci = &ui[".github/workflows/ci.yml"];
+        assert!(ci.contains("run: cargo test --workspace\n"), "{ci}");
+        assert!(
+            ci.contains("run: cargo clippy --workspace --all-targets -- -D warnings\n"),
+            "{ci}"
+        );
+        assert!(!ci.contains("run: cargo test\n"), "{ci}");
+        assert!(ci.contains("`cargo test --workspace -- --ignored`"), "{ci}");
+
+        let plain = owned(GenerateOptions::default());
+        assert!(
+            !plain[".github/workflows/ci.yml"].contains("--workspace"),
+            "a single-crate app keeps a bare `cargo test`"
+        );
+    }
+
+    #[test]
+    fn ui_flag_makes_autumn_test_run_the_ui_crate_tests() {
+        let (_tmp, dir) = ui_project("shop", GenerateOptions::default());
+        let cargo = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(crate::test_cmd::needs_workspace_flag(&cargo), "{cargo}");
+
+        let tmp = TempDir::new().unwrap();
+        generate("plain", tmp.path()).unwrap();
+        let plain = fs::read_to_string(tmp.path().join("plain/Cargo.toml")).unwrap();
+        assert!(!crate::test_cmd::needs_workspace_flag(&plain), "{plain}");
     }
 
     fn plain_toml_has_stories() -> bool {

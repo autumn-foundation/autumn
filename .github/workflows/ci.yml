@@ -3128,6 +3128,9 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- new:: \
             | tee "$RUNNER_TEMP/cli-new-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-new-cov.log"
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- test_cmd:: \
+            | tee "$RUNNER_TEMP/cli-test-cmd-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-test-cmd-cov.log"
           # Issue #2458: same gap for the `serve` ready-file parser tests. Check
           # the count.
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- serve::tests::ready_payload \
