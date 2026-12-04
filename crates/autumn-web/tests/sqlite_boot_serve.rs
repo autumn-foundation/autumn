@@ -114,3 +114,32 @@ async fn sqlite_pool_boots_and_serves_a_db_backed_request() {
         "response body is the row SELECTed from SQLite"
     );
 }
+
+/// Under the Ledger capture, the first statement of a process loads the debug
+/// info of the binary to find its call site. That takes seconds in a debug
+/// build. The pool builder loads it, so that the load does not count against
+/// the create timeout of the first connection.
+///
+/// Without `AUTUMN_LEDGER_CAPTURE_DIR` the capture is off and nothing is
+/// loaded. The Ledger lane of CI runs this with the capture on.
+#[cfg(feature = "ledger-capture")]
+#[test]
+fn a_pool_built_under_ledger_capture_has_loaded_the_symbols() {
+    use autumn_web::ledger_capture;
+    let tmp = tempfile::TempDir::new().expect("temp dir");
+    let config = DatabaseConfig {
+        url: Some(format!(
+            "sqlite://{}",
+            tmp.path().join("symbols.db").display()
+        )),
+        ..Default::default()
+    };
+    let _pool: SqlitePool = create_pool(&config)
+        .expect("sqlite pool builds")
+        .expect("a url is configured");
+    assert_eq!(
+        ledger_capture::symbols_loaded(),
+        ledger_capture::enabled(),
+        "the pool builder loads the symbols exactly when the capture is on"
+    );
+}
