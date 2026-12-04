@@ -649,6 +649,7 @@ server.tls.client_auth.mode
 server.tls.client_auth.reload_interval_secs
 server.tls.client_auth.required_paths
 server.tls.handshake_timeout_secs
+server.tls.key_exchange
 server.tls.key_path
 server.tls.reload_interval_secs
 server.unix_socket

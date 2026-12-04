@@ -153,7 +153,9 @@ fn todo_item(todo: &Todo) -> Markup {
            class="group flex items-center gap-3 px-4 py-3 bg-white rounded-lg \
                   border border-stone-200 hover:border-stone-300 \
                   shadow-sm transition-colors" {
-            button hx-post=(paths::toggle(todo.id))
+            // After the swap, htmx puts focus back on the element with this `id`.
+            button id=(format!("todo-{}-toggle", todo.id))
+                   hx-post=(paths::toggle(todo.id))
                    hx-target=(format!("#todo-{}", todo.id))
                    hx-swap="outerHTML"
                    aria-label=(toggle_label)
@@ -165,19 +167,36 @@ fn todo_item(todo: &Todo) -> Markup {
             a href=(paths::detail(todo.id))
                class=(title_classes) {
                 (todo.title)
+                // The line-through is visual only.
+                @if todo.completed {
+                    span class="sr-only" { " (done)" }
+                }
             }
             button hx-delete=(paths::delete_todo(todo.id))
                    hx-target=(format!("#todo-{}", todo.id))
                    hx-swap="outerHTML"
                    hx-confirm="Delete this todo?"
                    aria-label=(delete_label)
-                   class="opacity-0 group-hover:opacity-100 text-stone-400 \
+                   // Hidden for a mouse until hover or keyboard focus in the row.
+                   // Always shown on a touch screen, which has no hover.
+                   class="pointer-fine:opacity-0 group-hover:opacity-100 \
+                          group-has-[:focus-visible]:opacity-100 text-stone-400 \
                           hover:text-red-500 transition-all cursor-pointer p-1" {
                 // Trash icon (SVG)
                 (autumn_web::PreEscaped(r#"<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>"#))
             }
         }
     }
+}
+
+/// Whether a rendered part takes keyboard focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    /// Add `autofocus`. Use after an action that removes or resets the
+    /// focused element: a full-page submit, or a delete.
+    Move,
+    /// Do not move focus. Use for inline validation, which runs on blur.
+    Keep,
 }
 
 /// Render the title input field wrapper with htmx inline-validation attributes.
@@ -188,17 +207,25 @@ fn todo_item(todo: &Todo) -> Markup {
 ///   which htmx swaps in place with `outerHTML`.
 /// - No-JavaScript fallback: when htmx is absent the full form POST to
 ///   `POST /todos` re-renders this partial inside the full form response.
-fn title_field_partial(form: &ChangesetForm<TodoForm>) -> Markup {
+///
+/// When the field has errors, `aria-describedby` points to the `title-error`
+/// block. With [`Focus::Move`], the input takes focus, and its description
+/// reads the errors. With [`Focus::Keep`], focus is on a different element,
+/// so the block is an alert.
+fn title_field_partial(form: &ChangesetForm<TodoForm>, focus: Focus) -> Markup {
     let errors = form.errors_for("title");
+    let has_errors = !errors.is_empty();
     let value = form.field_value("title").unwrap_or_default();
     html! {
         div id="title-field" data-autumn-field-wrapper="title" class="flex-1 flex flex-col gap-1" {
-            input type="text" name="title"
+            input type="text" id="title" name="title"
                   aria-label="Todo title"
                   value=(value)
                   placeholder="What needs to be done?"
                   autocomplete="off"
-                  aria-invalid=(if errors.is_empty() { "false" } else { "true" })
+                  aria-invalid=(if has_errors { "true" } else { "false" })
+                  aria-describedby=[has_errors.then_some("title-error")]
+                  autofocus[has_errors && focus == Focus::Move]
                   hx-post=(paths::validate_title())
                   hx-trigger="change"
                   hx-target="closest [data-autumn-field-wrapper]"
@@ -208,8 +235,12 @@ fn title_field_partial(form: &ChangesetForm<TodoForm>) -> Markup {
                          text-sm placeholder-stone-400 \
                          focus:outline-none focus:ring-2 focus:ring-amber-400/50 \
                          focus:border-amber-400 transition-colors";
-            @for msg in errors {
-                p class="text-red-600 text-xs px-1" role="alert" { (msg) }
+            @if has_errors {
+                div id="title-error" role=[(focus == Focus::Keep).then_some("alert")] {
+                    @for msg in errors {
+                        p class="text-red-600 text-xs px-1" { (msg) }
+                    }
+                }
             }
         }
     }
@@ -223,7 +254,7 @@ fn new_todo_form(pending: &ChangesetForm<TodoForm>) -> Markup {
         html! {
             (autumn_web::webmcp::form_tool("add_todo", "Add an item to the todo list"))
             div class="flex gap-2 items-start" {
-                (title_field_partial(pending))
+                (title_field_partial(pending, Focus::Move))
                 button type="submit"
                        class="shrink-0 px-5 py-2.5 bg-amber-600 text-white text-sm font-medium rounded-lg \
                               shadow-sm hover:bg-amber-700 active:bg-amber-800 \
@@ -273,9 +304,17 @@ fn pagination_controls(page: &Page<Todo>, base_url: &str) -> Markup {
     }
 }
 
-fn todo_count_badge(total: i64, done: i64) -> Markup {
+/// Render the item count and the export button.
+///
+/// With [`Focus::Move`], the count takes focus. A screen reader then reads
+/// the new total.
+fn todo_count_badge(total: i64, done: i64, focus: Focus) -> Markup {
+    let take_focus = focus == Focus::Move;
     html! {
-        div id="todo-count" class="flex items-center justify-between mb-3 px-1" {
+        div id="todo-count"
+            tabindex=[take_focus.then_some("-1")]
+            autofocus[take_focus]
+            class="flex items-center justify-between mb-3 px-1" {
             @if total > 0 {
                 p class="text-xs text-stone-400" {
                     (total) " item"
@@ -293,7 +332,6 @@ fn todo_count_badge(total: i64, done: i64) -> Markup {
                 "Export CSV"
             }
         }
-        div id="export-status" {}
     }
 }
 
@@ -320,7 +358,8 @@ async fn list_page(
 
             (new_todo_form(pending))
 
-            (todo_count_badge(page_data.total_elements as i64, done_count))
+            (todo_count_badge(page_data.total_elements as i64, done_count, Focus::Keep))
+            div id="export-status" {}
 
             @if page_data.total_elements == 0 {
                 div class="text-center py-16" {
@@ -484,7 +523,7 @@ fn unix_seconds(utc: civil::DateTime) -> i64 {
 #[post("/todos/validate/title")]
 #[public]
 pub async fn validate_title(form: ChangesetForm<TodoForm>) -> Markup {
-    title_field_partial(&form)
+    title_field_partial(&form, Focus::Keep)
 }
 
 /// Create a new todo from a form submission.
@@ -579,7 +618,8 @@ pub async fn toggle(id: Path<i64>, mut db: Db, hx: HxRequest) -> AutumnResult<im
         let page_req = page_request_from_hx(&hx);
         let page_data = Todo::page(&page_req, &mut db).await?;
         let done_count = page_data.content.iter().filter(|t| t.completed).count() as i64;
-        let count_markup = todo_count_badge(page_data.total_elements as i64, done_count);
+        let count_markup =
+            todo_count_badge(page_data.total_elements as i64, done_count, Focus::Keep);
 
         Ok(autumn_web::htmx::HtmxFragments::new(todo_item(&updated))
             .oob("todo-count", count_markup)
@@ -620,7 +660,8 @@ pub async fn delete_todo(
         let page_req = page_request_from_hx(&hx);
         let page_data = Todo::page(&page_req, &mut db).await?;
         let done_count = page_data.content.iter().filter(|t| t.completed).count() as i64;
-        let count_markup = todo_count_badge(page_data.total_elements as i64, done_count);
+        let count_markup =
+            todo_count_badge(page_data.total_elements as i64, done_count, Focus::Move);
 
         Ok(autumn_web::htmx::HtmxFragments::oob_only()
             .oob("todo-count", count_markup)
@@ -642,10 +683,44 @@ autumn_web::paths![
 ];
 
 #[cfg(test)]
-mod tests {
-    #[allow(unused_imports)]
+mod test_support {
     use super::*;
     use autumn_web::form::IntoChangeset;
+
+    /// A submitted form with an empty title, so it has errors.
+    pub(super) fn invalid_form() -> ChangesetForm<TodoForm> {
+        ChangesetForm::from_changeset(
+            TodoForm {
+                title: String::new(),
+            }
+            .into_changeset(),
+        )
+    }
+
+    /// The opening tag that contains `marker`.
+    pub(super) fn tag_with<'a>(html: &'a str, marker: &str) -> &'a str {
+        let at = html
+            .find(marker)
+            .unwrap_or_else(|| panic!("{marker}: {html}"));
+        let start = html[..at].rfind('<').expect("tag start");
+        let end = at + html[at..].find('>').expect("tag end");
+        &html[start..=end]
+    }
+
+    /// The values of the `class` attribute in `tag`.
+    pub(super) fn classes(tag: &str) -> Vec<&str> {
+        let rest = &tag[tag.find(r#"class=""#).expect("class") + 7..];
+        rest[..rest.find('"').expect("class end")]
+            .split_whitespace()
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{classes, invalid_form, tag_with};
+    #[allow(unused_imports)]
+    use super::*;
 
     /// 1970-01-01T00:00:00 as a stored UTC wall-clock value.
     fn unix_epoch() -> civil::DateTime {
@@ -762,6 +837,81 @@ mod tests {
         assert!(done.contains(r#"aria-hidden="true""#), "{done}");
     }
 
+    /// With a mouse, the delete button shows on hover only. It also shows
+    /// when keyboard focus is in the row. On a touch screen it always shows.
+    #[test]
+    fn todo_item_delete_button_shows_on_focus_and_touch() {
+        let todo = Todo {
+            id: 7,
+            title: "Buy milk".into(),
+            completed: false,
+            created_at: unix_epoch(),
+        };
+        let html = todo_item(&todo).into_string();
+        let delete = classes(tag_with(&html, r#"hx-delete="/todos/7""#));
+        for class in [
+            "pointer-fine:opacity-0",
+            "group-hover:opacity-100",
+            "group-has-[:focus-visible]:opacity-100",
+        ] {
+            assert!(delete.contains(&class), "{class}: {delete:?}");
+        }
+        assert!(!delete.contains(&"opacity-0"), "{delete:?}");
+    }
+
+    /// htmx puts focus back on an element with the same `id` after a swap.
+    /// The toggle has a stable `id`, so keyboard focus stays on it.
+    #[test]
+    fn todo_item_toggle_has_stable_id() {
+        let mut todo = Todo {
+            id: 7,
+            title: "Buy milk".into(),
+            completed: false,
+            created_at: unix_epoch(),
+        };
+        let open = todo_item(&todo).into_string();
+        todo.completed = true;
+        let done = todo_item(&todo).into_string();
+        for html in [open, done] {
+            let toggle = tag_with(&html, r#"id="todo-7-toggle""#);
+            assert!(toggle.contains(r#"hx-post="/todos/7/toggle""#), "{toggle}");
+        }
+    }
+
+    /// The line-through is visual only. The link text also says "done".
+    #[test]
+    fn todo_item_link_names_done_state() {
+        let mut todo = Todo {
+            id: 7,
+            title: "Buy milk".into(),
+            completed: false,
+            created_at: unix_epoch(),
+        };
+        let open = todo_item(&todo).into_string();
+        assert!(!open.contains("(done)"), "{open}");
+        todo.completed = true;
+        let done = todo_item(&todo).into_string();
+        assert!(
+            done.contains(r#"Buy milk<span class="sr-only"> (done)</span></a>"#),
+            "{done}"
+        );
+    }
+
+    /// After a delete, the row is gone. Focus goes to the item count, which
+    /// also tells a screen reader the new total.
+    #[test]
+    fn todo_count_badge_takes_focus_after_delete() {
+        for total in [0, 3] {
+            let html = todo_count_badge(total, 0, Focus::Move).into_string();
+            let count = tag_with(&html, r#"id="todo-count""#);
+            assert!(count.contains(r#"tabindex="-1""#), "{count}");
+            assert!(count.contains(" autofocus"), "{count}");
+        }
+        let html = todo_count_badge(3, 0, Focus::Keep).into_string();
+        assert!(!html.contains("autofocus"), "{html}");
+        assert!(!html.contains("tabindex"), "{html}");
+    }
+
     /// A title with markup in it stays text inside the label.
     #[test]
     fn todo_item_button_labels_escape_the_title() {
@@ -777,11 +927,7 @@ mod tests {
 
     #[test]
     fn new_todo_form_shows_validation_errors() {
-        let cs = TodoForm {
-            title: String::new(),
-        }
-        .into_changeset();
-        let form = ChangesetForm::from_changeset(cs);
+        let form = invalid_form();
         let html = new_todo_form(&form).into_string();
         assert!(html.contains("Title must be 1"));
         assert!(html.contains(r#"aria-invalid="true""#));
@@ -795,6 +941,32 @@ mod tests {
         let html = new_todo_form(&form).into_string();
         assert!(html.contains(r#"aria-invalid="false""#));
         assert!(html.contains(r#"value="Buy milk""#));
+    }
+
+    /// After a failed submit, focus goes to the invalid input. Its
+    /// `aria-describedby` reads the errors, so the block is not an alert:
+    /// an alert would read them a second time.
+    #[test]
+    fn new_todo_form_autofocus_on_invalid_title() {
+        let html = new_todo_form(&invalid_form()).into_string();
+        let input = tag_with(&html, r#"id="title""#);
+        assert!(input.contains(" autofocus"), "{input}");
+        assert!(
+            input.contains(r#"aria-describedby="title-error""#),
+            "{input}"
+        );
+        assert!(html.contains(r#"id="title-error""#), "{html}");
+        assert!(!html.contains(r#"role="alert""#), "{html}");
+    }
+
+    /// A normal page load does not move focus.
+    #[test]
+    fn new_todo_form_autofocus_off_when_clean() {
+        let form = ChangesetForm::without_csrf(TodoForm {
+            title: String::new(),
+        });
+        let html = new_todo_form(&form).into_string();
+        assert!(!html.contains("autofocus"), "{html}");
     }
 
     /// Detail-page renders a plain `<form method="post">` that targets
@@ -886,6 +1058,7 @@ mod tests {
 /// Tests covering the htmx inline validation pattern (AC10, AC11).
 #[cfg(test)]
 mod inline_validation_tests {
+    use super::test_support::{invalid_form, tag_with};
     use super::*;
     use autumn_web::form::IntoChangeset;
 
@@ -896,7 +1069,7 @@ mod inline_validation_tests {
         let form = ChangesetForm::without_csrf(TodoForm {
             title: "Buy milk".into(),
         });
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, Focus::Keep).into_string();
         assert!(html.contains(r#"id="title-field""#), "{html}");
         assert!(
             html.contains(r#"data-autumn-field-wrapper="title""#),
@@ -909,24 +1082,64 @@ mod inline_validation_tests {
         let form = ChangesetForm::without_csrf(TodoForm {
             title: "Buy milk".into(),
         });
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, Focus::Keep).into_string();
         assert!(html.contains(r#"aria-invalid="false""#), "{html}");
         assert!(!html.contains(r#"role="alert""#), "{html}");
+        assert!(!html.contains("aria-describedby"), "{html}");
+        assert!(!html.contains("autofocus"), "{html}");
         assert!(html.contains(r#"value="Buy milk""#), "{html}");
     }
 
     #[test]
     fn title_field_partial_invalid_shows_errors_and_preserves_value() {
-        let cs = TodoForm {
-            title: String::new(),
-        }
-        .into_changeset();
-        let form = ChangesetForm::from_changeset(cs);
-        let html = title_field_partial(&form).into_string();
+        let form = invalid_form();
+        let html = title_field_partial(&form, Focus::Keep).into_string();
         assert!(html.contains(r#"aria-invalid="true""#), "{html}");
         assert!(html.contains(r#"role="alert""#), "{html}");
         assert!(html.contains("Title must be 1"), "{html}");
         assert!(html.contains(r#"value="""#), "{html}");
+    }
+
+    /// The error block has an `id`, and the input points to it with
+    /// `aria-describedby`. A screen reader then reads the error with the field.
+    /// Inline validation swaps the block in while focus is elsewhere, so the
+    /// block is one alert.
+    #[test]
+    fn title_field_partial_links_errors_to_input() {
+        let form = invalid_form();
+        let html = title_field_partial(&form, Focus::Keep).into_string();
+        let input = tag_with(&html, r#"id="title""#);
+        assert!(
+            input.contains(r#"aria-describedby="title-error""#),
+            "{input}"
+        );
+        let errors = tag_with(&html, r#"id="title-error""#);
+        assert!(errors.contains(r#"role="alert""#), "{errors}");
+        assert_eq!(html.matches(r#"role="alert""#).count(), 1, "{html}");
+    }
+
+    /// With no errors, the input has no `aria-describedby`. It must not point
+    /// to a missing `id`.
+    #[test]
+    fn title_field_partial_valid_has_no_describedby() {
+        let form = ChangesetForm::without_csrf(TodoForm {
+            title: "Buy milk".into(),
+        });
+        let html = title_field_partial(&form, Focus::Move).into_string();
+        assert!(html.contains(r#"id="title""#), "{html}");
+        assert!(!html.contains("aria-describedby"), "{html}");
+        assert!(!html.contains("title-error"), "{html}");
+        assert!(!html.contains("autofocus"), "{html}");
+    }
+
+    /// Inline validation runs on `change`, which fires on blur. The partial
+    /// must not pull focus back to the input.
+    #[tokio::test]
+    async fn validate_title_does_not_autofocus() {
+        let form = invalid_form();
+        let html = validate_title(form).await.into_string();
+        assert!(html.contains(r#"aria-invalid="true""#), "{html}");
+        assert!(!html.contains("autofocus"), "{html}");
     }
 
     #[test]
@@ -934,7 +1147,7 @@ mod inline_validation_tests {
         let form = ChangesetForm::without_csrf(TodoForm {
             title: String::new(),
         });
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, Focus::Keep).into_string();
         assert!(
             html.contains(&format!(r#"hx-post="{}""#, paths::validate_title())),
             "{html}"
@@ -953,7 +1166,7 @@ mod inline_validation_tests {
         let form = ChangesetForm::without_csrf(TodoForm {
             title: String::new(),
         });
-        let html = title_field_partial(&form).into_string();
+        let html = title_field_partial(&form, Focus::Keep).into_string();
         assert!(!html.contains(r#"type="submit""#), "{html}");
         assert!(!html.contains("Add"), "{html}");
     }

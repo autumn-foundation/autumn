@@ -106,11 +106,12 @@ With no `allowed_peers`, the cluster accepts only its seeds and the members
 that it knows, unless `[cluster] accept_any_iroh_peer = true`. See
 [who may connect over iroh](clustering.md#who-may-connect-over-iroh).
 
-The endpoint asks a client to prove its address (a QUIC retry) when many
-handshakes are in progress. A flood from spoofed addresses then holds no
-handshake slot.
+The endpoint asks each new client to prove its address (a QUIC retry) before
+the handshake. This adds one round trip to a new connection. A flood from
+spoofed addresses then holds no handshake slot.
 
-An unknown protocol (ALPN) fails the handshake.
+An unknown protocol (ALPN) fails the handshake, and the client gets the error
+at once.
 
 ## Serve the app over iroh
 

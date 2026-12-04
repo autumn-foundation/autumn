@@ -7404,6 +7404,7 @@ mod tests {
             reload_interval_secs: 60,
             handshake_timeout_secs: 10,
             acme: None,
+            key_exchange: crate::config::KeyExchange::Hybrid,
             client_auth: Some(crate::config::ClientAuthConfig {
                 mode: crate::config::ClientAuthMode::Optional,
                 ca_bundle_path: Some("client-ca.pem".into()),
@@ -12179,6 +12180,7 @@ enabled = true
             reload_interval_secs: 60,
             handshake_timeout_secs: 10,
             acme: None,
+            key_exchange: crate::config::KeyExchange::Hybrid,
             client_auth: Some(crate::config::ClientAuthConfig {
                 mode: crate::config::ClientAuthMode::Optional,
                 ca_bundle_path: Some("client-ca.pem".into()),

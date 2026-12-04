@@ -40,8 +40,10 @@ Option 3.
   per-ALPN allow-list closes other peers after the handshake, before a
   handler sees them. `[iroh] allowed_peers` is the list for every ALPN that
   registers with `register`.
-- Under load, an unvalidated client gets a QUIC retry before it takes a
-  handshake slot.
+- An unvalidated client gets a QUIC retry before it takes a handshake
+  slot. Before #3881 this happened only under load. A post-quantum
+  ClientHello needs two packets, and the QUIC layer sends a handshake
+  failure only to a proved address, so each client now proves it first.
 - `[cluster] transport = "iroh"` uses ALPN `autumn/cluster/1`. One QUIC uni
   stream carries one frame. The envelope, the MAC, the queues and the
   farewell lane do not change.
@@ -73,7 +75,8 @@ Option 3.
 
 - The feature is additive and off by default (`iroh`).
 - ring stays the only TLS backend. iroh adds ed25519 and other primitives
-  for its keys and relays.
+  for its keys and relays. (Superseded by ADR 0056: the endpoint now uses
+  the `aws-lc-rs` provider with post-quantum key exchange.)
 - A node with a static `node_id` keeps its id when its key changes. Its new
   record wins at a higher incarnation, as an address change does on TCP. But
   a new key is a new endpoint id, and peers refuse an id that they do not

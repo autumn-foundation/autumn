@@ -8958,10 +8958,12 @@ impl AutumnConfig {
         let tls_key = env.var("AUTUMN_SERVER__TLS__KEY_PATH").ok();
         let tls_reload = env.var("AUTUMN_SERVER__TLS__RELOAD_INTERVAL_SECS").ok();
         let tls_handshake = env.var("AUTUMN_SERVER__TLS__HANDSHAKE_TIMEOUT_SECS").ok();
+        let tls_key_exchange = env.var("AUTUMN_SERVER__TLS__KEY_EXCHANGE").is_ok();
         if tls_cert.is_some()
             || tls_key.is_some()
             || tls_reload.is_some()
             || tls_handshake.is_some()
+            || tls_key_exchange
         {
             let tls = self.server.tls.get_or_insert_with(TlsConfig::empty_for_env);
             if let Some(cert) = tls_cert {
@@ -8976,6 +8978,11 @@ impl AutumnConfig {
             if let Some(handshake) = tls_handshake.and_then(|v| v.trim().parse::<u64>().ok()) {
                 tls.handshake_timeout_secs = handshake;
             }
+            parse_env(
+                env,
+                "AUTUMN_SERVER__TLS__KEY_EXCHANGE",
+                &mut tls.key_exchange,
+            );
         }
     }
 
@@ -10785,7 +10792,8 @@ pub struct ServerConfig {
     /// `reload_interval_secs`, `handshake_timeout_secs`) or the matching
     /// `AUTUMN_SERVER__TLS__CERT_PATH` / `AUTUMN_SERVER__TLS__KEY_PATH` /
     /// `AUTUMN_SERVER__TLS__RELOAD_INTERVAL_SECS` /
-    /// `AUTUMN_SERVER__TLS__HANDSHAKE_TIMEOUT_SECS` env vars.
+    /// `AUTUMN_SERVER__TLS__HANDSHAKE_TIMEOUT_SECS` /
+    /// `AUTUMN_SERVER__TLS__KEY_EXCHANGE` env vars.
     #[serde(default)]
     pub tls: Option<TlsConfig>,
 
@@ -11189,6 +11197,41 @@ pub struct TlsConfig {
     /// off-by-default `tls` feature as the listener.
     #[serde(default)]
     pub client_auth: Option<ClientAuthConfig>,
+
+    /// The key-exchange groups that the HTTPS and HTTP/3 listeners accept
+    /// (#3881). The default, [`KeyExchange::Hybrid`], puts post-quantum groups
+    /// first and keeps classical ones for older clients. Set by
+    /// `key_exchange` or `AUTUMN_SERVER__TLS__KEY_EXCHANGE`.
+    #[serde(default)]
+    pub key_exchange: KeyExchange,
+}
+
+/// The key-exchange groups that a TLS listener accepts (#3881).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum KeyExchange {
+    /// Post-quantum groups first (`X25519MLKEM768`, `MLKEM1024`,
+    /// `SECP256R1MLKEM768`), then classical groups for older clients.
+    #[default]
+    Hybrid,
+    /// Post-quantum groups only. The listener refuses a client that offers no
+    /// ML-KEM group. For deployments that must meet NSA CNSA 2.0.
+    PostQuantumOnly,
+}
+
+impl std::str::FromStr for KeyExchange {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "hybrid" => Ok(Self::Hybrid),
+            "post_quantum_only" => Ok(Self::PostQuantumOnly),
+            other => Err(format!(
+                "unknown key_exchange {other:?}; expected \"hybrid\" or \"post_quantum_only\""
+            )),
+        }
+    }
 }
 
 impl TlsConfig {
@@ -11208,7 +11251,7 @@ impl TlsConfig {
     /// section that was absent from TOML. Both paths are unset (which fails
     /// fast at startup if neither a static cert nor ACME is configured), and the
     /// reload interval takes its default.
-    const fn empty_for_env() -> Self {
+    pub(crate) const fn empty_for_env() -> Self {
         Self {
             cert_path: None,
             key_path: None,
@@ -11216,6 +11259,7 @@ impl TlsConfig {
             handshake_timeout_secs: default_tls_handshake_timeout_secs(),
             acme: None,
             client_auth: None,
+            key_exchange: KeyExchange::Hybrid,
         }
     }
 
@@ -20907,6 +20951,54 @@ path = "/healthz"
     }
 
     #[test]
+    fn server_tls_key_exchange_defaults_to_hybrid_and_parses_post_quantum_only() {
+        let config = toml::from_str::<AutumnConfig>(
+            r#"
+            [server.tls]
+            cert_path = "cert.pem"
+            key_path = "key.pem"
+            "#,
+        )
+        .expect("parses");
+        assert_eq!(config.server.tls.unwrap().key_exchange, KeyExchange::Hybrid);
+        let config = toml::from_str::<AutumnConfig>(
+            r#"
+            [server.tls]
+            cert_path = "cert.pem"
+            key_path = "key.pem"
+            key_exchange = "post_quantum_only"
+            "#,
+        )
+        .expect("parses");
+        assert_eq!(
+            config.server.tls.unwrap().key_exchange,
+            KeyExchange::PostQuantumOnly
+        );
+        assert!(
+            toml::from_str::<AutumnConfig>(
+                r#"
+                [server.tls]
+                key_exchange = "classical"
+                "#,
+            )
+            .is_err(),
+            "an unknown mode is refused"
+        );
+    }
+
+    #[test]
+    fn env_override_sets_server_tls_key_exchange() {
+        let env = MockEnv::new()
+            .with("AUTUMN_SERVER__TLS__CERT_PATH", "/env/cert.pem")
+            .with("AUTUMN_SERVER__TLS__KEY_PATH", "/env/key.pem")
+            .with("AUTUMN_SERVER__TLS__KEY_EXCHANGE", "post_quantum_only");
+        let mut config = AutumnConfig::default();
+        config.apply_env_overrides_with_env(&env);
+        let tls = config.server.tls.expect("env should materialize tls");
+        assert_eq!(tls.key_exchange, KeyExchange::PostQuantumOnly);
+    }
+
+    #[test]
     fn env_override_materializes_server_tls() {
         let env = MockEnv::new()
             .with("AUTUMN_SERVER__TLS__CERT_PATH", "/env/cert.pem")
@@ -22411,6 +22503,7 @@ path = "/healthz"
             handshake_timeout_secs: default_tls_handshake_timeout_secs(),
             acme: None,
             client_auth: None,
+            key_exchange: KeyExchange::Hybrid,
         }
     }
 

@@ -8778,7 +8778,7 @@ pub(crate) mod tls {
     /// `libpq`/`psql` behavior for `require` (which self-signed and
     /// private-CA deployments rely on).
     fn relaxed_connector() -> Result<MakeRustlsConnect, ConnectionError> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = crate::tls_provider::provider();
         let config = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .map_err(|e| {
@@ -8818,7 +8818,7 @@ pub(crate) mod tls {
                 })?;
             }
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = crate::tls_provider::provider();
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| {

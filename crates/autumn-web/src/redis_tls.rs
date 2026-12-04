@@ -12,9 +12,8 @@
 //! ```
 //!
 //! rustls resolves implicitly only while exactly ONE of its `ring` /
-//! `aws-lc-rs` features is enabled. Autumn pins `ring` everywhere, but Cargo
-//! unifies features across the whole dependency graph, so any dependency that
-//! turns on `aws-lc-rs` (`telemetry-otlp` alone is enough) makes the choice
+//! `aws-lc-rs` features is enabled. Cargo unifies features across the whole
+//! dependency graph, so any dependency that turns on `ring` makes the choice
 //! ambiguous — and then every `rediss://` connection panics. Not a test
 //! artifact: the `azure-container-apps` release target provisions a Redis
 //! Cache with `non_ssl_port_enabled = false`, so it only ever hands the app a
@@ -51,8 +50,9 @@ pub fn url_needs_tls_crypto_provider(url: &str) -> bool {
         .is_ok_and(|info| matches!(info.addr(), redis::ConnectionAddr::TcpTls { .. }))
 }
 
-/// Install `ring` as the process-wide default `CryptoProvider` if `url` is a
-/// TLS Redis URL and nothing has installed one yet.
+/// Install the post-quantum [`crate::tls_provider`] as the process-wide
+/// default `CryptoProvider` if `url` is a TLS Redis URL and nothing has
+/// installed one yet.
 ///
 /// Call this before handing a URL to any Redis client constructor this module
 /// does not own — [`open_client`] already does it for you. Idempotent and
@@ -61,11 +61,8 @@ pub fn url_needs_tls_crypto_provider(url: &str) -> bool {
 /// replacing an application's deliberate choice would be worse than the panic
 /// this prevents.
 pub fn ensure_tls_crypto_provider(url: &str) {
-    if url_needs_tls_crypto_provider(url) && rustls::crypto::CryptoProvider::get_default().is_none()
-    {
-        // Errors only if another thread installed one first, which is just as
-        // good. `ring` matches the backend every other rustls call site pins.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+    if url_needs_tls_crypto_provider(url) {
+        crate::tls_provider::install_process_default();
     }
 }
 
@@ -410,6 +407,12 @@ mod tests {
              rustls `ClientConfig::builder()` call panics instead of \
              connecting (#2172)"
         );
+        let installed = rustls::crypto::CryptoProvider::get_default().expect("checked above");
+        assert_eq!(
+            crate::tls_provider::group_names(installed).first(),
+            Some(&rustls::NamedGroup::X25519MLKEM768),
+            "{subsystem} installed a provider with no post-quantum key exchange"
+        );
     }
 
     // Each scenario runs in its own forked process: installing a
@@ -514,14 +517,14 @@ mod tests {
         }
 
         /// The documented promise that an application's own provider is
-        /// never replaced. Installs a deliberately crippled `ring` (one
+        /// never replaced. Installs a deliberately crippled provider (one
         /// cipher suite), then asserts the guard leaves it alone — a
         /// refactor to an unconditional install, or to
         /// `install_default().expect(..)`, fails here.
         #[test]
         fn an_application_installed_provider_is_never_replaced() {
             assert_no_provider_yet();
-            let mut provider = rustls::crypto::ring::default_provider();
+            let mut provider = rustls::crypto::aws_lc_rs::default_provider();
             provider.cipher_suites.truncate(1);
             provider
                 .install_default()
