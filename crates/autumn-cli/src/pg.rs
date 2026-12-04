@@ -152,10 +152,10 @@ impl ServerCertVerifier for NoServerCertVerification {
 /// forces plaintext unconditionally regardless of `sslmode`, which broke
 /// connections to managed Postgres instances that require TLS.
 fn tls_connector() -> MakeRustlsConnect {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = autumn_web::tls_provider::provider();
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
-        .expect("ring provider supports rustls's default protocol versions")
+        .expect("aws-lc-rs provider supports rustls's default protocol versions")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoServerCertVerification((*provider).clone())))
         .with_no_client_auth();
@@ -3457,7 +3457,7 @@ mod tests {
     #[test]
     fn no_server_cert_verification_reports_supported_signature_schemes() {
         // With no supported schemes every handshake would fail its signature check.
-        let provider = rustls::crypto::ring::default_provider();
+        let provider = rustls::crypto::CryptoProvider::clone(&autumn_web::tls_provider::provider());
         let verifier = NoServerCertVerification(provider);
         assert!(!verifier.supported_verify_schemes().is_empty());
     }

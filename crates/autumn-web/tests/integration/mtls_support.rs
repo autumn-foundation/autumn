@@ -253,7 +253,7 @@ pub async fn mtls_get_with_headers(
 /// cache — which is what a long-lived client does, and the only way to observe
 /// whether the listener allows resumption.
 pub fn client_config(client: Option<(&str, &str)>) -> Arc<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("protocol versions")

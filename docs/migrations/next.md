@@ -119,6 +119,41 @@ DatabaseFleetConfig {
 **Automation:** `manual` — `None` keeps the old keys, but a codemod cannot
 know if the app wants a template.
 
+### TLS: `TlsConfig` has `key_exchange`
+
+**Why:** a listener can refuse clients with no post-quantum key exchange
+(#3881). See [Post-quantum key exchange](../guide/tls.md#post-quantum-key-exchange).
+The default `KeyExchange::Hybrid` keeps today's behavior: post-quantum groups
+first, classical groups as fallback.
+
+**You are affected only if your code builds a `TlsConfig` with a struct
+literal and no `..` spread.** TOML and `AUTUMN_*` config need no change.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+TlsConfig {
+    cert_path: Some("cert.pem".into()),
+    key_path: Some("key.pem".into()),
+    // ...every other field...
+    client_auth: None,
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+TlsConfig {
+    cert_path: Some("cert.pem".into()),
+    key_path: Some("key.pem".into()),
+    // ...every other field...
+    client_auth: None,
+    key_exchange: KeyExchange::Hybrid,
+}
+```
+
+**Automation:** `manual` — one new field; a codemod cannot tell a literal from a `..` spread it should leave alone.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.
