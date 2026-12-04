@@ -69,6 +69,8 @@ use std::task::{Context, Poll};
 use axum::http::{Request, Response, StatusCode};
 use tower::{Layer, Service};
 
+use super::body_prefix::CollectedBody;
+
 use serde::Deserialize;
 
 // ── Configuration ──────────────────────────────────────────────────────────
@@ -573,6 +575,9 @@ impl BotProtectionLayer {
     /// Override the maximum number of body bytes scanned when looking for the
     /// CAPTCHA token field.  Wired to `security.upload.max_request_size_bytes`
     /// by the framework so the limit matches the configured request size.
+    ///
+    /// The layer buffers at most this number of bytes. A urlencoded form that
+    /// is larger gets 413, and the handler does not run.
     #[must_use]
     pub fn with_max_scan_bytes(mut self, bytes: usize) -> Self {
         let settings = Arc::make_mut(&mut self.settings);
@@ -629,15 +634,27 @@ const fn is_safe_method(method: &axum::http::Method) -> bool {
     )
 }
 
-/// Extract the CAPTCHA token from a `application/x-www-form-urlencoded` body.
+/// The result of the token scan of a form body.
+enum FormScan {
+    /// The body is not larger than the limit. This is the token, if the form
+    /// has one. The handler gets the full body.
+    Token(Option<String>),
+    /// The body is larger than the limit.
+    TooLarge,
+    /// The body stream failed. The body is incomplete.
+    ReadFailed(axum::Error),
+}
+
+/// Read the CAPTCHA token from an `application/x-www-form-urlencoded` body.
 ///
-/// Temporarily consumes the body, scans for `field_name`, then restores the
-/// body so downstream handlers can still parse it.
+/// Buffers at most `max_bytes` bytes. When the body is larger, the scan stops
+/// and the request must get 413. When the body declares a larger size, the
+/// scan does not read it.
 async fn extract_token_from_form(
     req: &mut Request<axum::body::Body>,
     field_name: &str,
     max_bytes: usize,
-) -> Option<String> {
+) -> FormScan {
     let content_type = req
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
@@ -645,50 +662,81 @@ async fn extract_token_from_form(
         .unwrap_or_default();
 
     if !crate::media_type::is_media_type(content_type, "application/x-www-form-urlencoded") {
-        return None;
+        return FormScan::Token(None);
+    }
+
+    let declared = http_body::Body::size_hint(req.body()).lower();
+    if u64::try_from(max_bytes).is_ok_and(|max| declared > max) {
+        return FormScan::TooLarge;
     }
 
     let body = std::mem::replace(req.body_mut(), axum::body::Body::empty());
-    let bytes = axum::body::to_bytes(body, max_bytes)
-        .await
-        .unwrap_or_default();
-
-    let mut token = None;
-    for (key, value) in url::form_urlencoded::parse(&bytes) {
-        if key == field_name {
-            token = Some(value.into_owned());
-            break;
+    match super::body_prefix::collect_body_prefix(body, max_bytes).await {
+        CollectedBody::Full(bytes) => {
+            let token = url::form_urlencoded::parse(&bytes)
+                .find(|(key, _)| key == field_name)
+                .map(|(_, value)| value.into_owned());
+            *req.body_mut() = axum::body::Body::from(bytes);
+            FormScan::Token(token)
         }
+        CollectedBody::Oversized { .. } => FormScan::TooLarge,
+        CollectedBody::Errored(err) => FormScan::ReadFailed(err),
     }
-
-    // Restore body for downstream handlers/extractors.
-    *req.body_mut() = axum::body::Body::from(bytes);
-    token
 }
 
-/// Build a 400 Problem Details response for a missing or invalid CAPTCHA token.
-fn bot_protection_problem_response<ResBody: From<String> + Default>(
-    request_id: Option<String>,
-    instance: Option<String>,
+/// A Problem Details response for `req`.
+fn problem_response<ResBody: From<String> + Default>(
+    req: &Request<axum::body::Body>,
+    status: StatusCode,
+    detail: &str,
+    problem_type: Option<&'static str>,
 ) -> Response<ResBody> {
-    let detail = "CAPTCHA token missing or invalid. Please complete the challenge and try again.";
+    let request_id = req
+        .extensions()
+        .get::<crate::middleware::RequestId>()
+        .map(std::string::ToString::to_string);
+    let instance = Some(req.uri().path().to_owned());
     let mut problem = crate::error::problem_details(
-        StatusCode::BAD_REQUEST,
+        status,
         detail.to_owned(),
         None,
-        Some("https://autumn.dev/problems/bot-protection"),
+        problem_type,
         request_id,
         instance,
         true,
     );
-    "autumn.bot_protection".clone_into(&mut problem.code);
+    if problem_type.is_some() {
+        "autumn.bot_protection".clone_into(&mut problem.code);
+    }
     let body = crate::error::problem_details_to_json_string(&problem);
 
     Response::builder()
-        .status(StatusCode::BAD_REQUEST)
+        .status(status)
         .header(axum::http::header::CONTENT_TYPE, "application/problem+json")
         .body(ResBody::from(body))
         .unwrap_or_default()
+}
+
+/// The 400 response for a missing or invalid CAPTCHA token.
+fn refusal<ResBody: From<String> + Default>(req: &Request<axum::body::Body>) -> Response<ResBody> {
+    problem_response(
+        req,
+        StatusCode::BAD_REQUEST,
+        "CAPTCHA token missing or invalid. Please complete the challenge and try again.",
+        Some("https://autumn.dev/problems/bot-protection"),
+    )
+}
+
+/// The 413 response for a form larger than the scan limit.
+fn too_large<ResBody: From<String> + Default>(
+    req: &Request<axum::body::Body>,
+) -> Response<ResBody> {
+    problem_response(
+        req,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "Form body is larger than the CAPTCHA scan limit.",
+        None,
+    )
 }
 
 /// Whether `req` must carry a CAPTCHA token: a urlencoded form sent with a
@@ -749,11 +797,33 @@ where
         std::mem::swap(&mut self.inner, &mut inner);
 
         Box::pin(async move {
-            // Do not scan when no token is required: a form over `max_scan_bytes` would be
-            // restored as an empty body downstream.
+            // Do not scan when the provider needs no token. The scan buffers the body.
             let token = if settings.provider.requires_token() {
-                extract_token_from_form(&mut req, &settings.form_field, settings.max_scan_bytes)
-                    .await
+                match extract_token_from_form(
+                    &mut req,
+                    &settings.form_field,
+                    settings.max_scan_bytes,
+                )
+                .await
+                {
+                    FormScan::Token(token) => token,
+                    FormScan::TooLarge => {
+                        tracing::debug!(
+                            path = %req.uri().path(),
+                            max_scan_bytes = settings.max_scan_bytes,
+                            "bot_protection: form larger than the scan limit, request refused"
+                        );
+                        return Ok(too_large(&req));
+                    }
+                    FormScan::ReadFailed(err) => {
+                        tracing::debug!(
+                            path = %req.uri().path(),
+                            error = %err,
+                            "bot_protection: body read failed, request refused"
+                        );
+                        return Ok(refusal(&req));
+                    }
+                }
             } else {
                 None
             };
@@ -768,17 +838,12 @@ where
             };
 
             if !valid {
-                let request_id = req
-                    .extensions()
-                    .get::<crate::middleware::RequestId>()
-                    .map(std::string::ToString::to_string);
-                let instance = Some(req.uri().path().to_owned());
                 tracing::debug!(
                     path = %req.uri().path(),
                     token_present = token.is_some(),
                     "bot_protection: CAPTCHA token missing or invalid"
                 );
-                return Ok(bot_protection_problem_response(request_id, instance));
+                return Ok(refusal(&req));
             }
 
             inner.call(req).await
@@ -1247,8 +1312,8 @@ mod tests {
             )
             .body(Body::from("captcha=abc&x=1"))
             .unwrap();
-        let token = extract_token_from_form(&mut req, "captcha", 1024).await;
-        assert_eq!(token.as_deref(), Some("abc"));
+        let scan = extract_token_from_form(&mut req, "captcha", 1024).await;
+        assert!(matches!(scan, FormScan::Token(Some(ref t)) if t == "abc"));
     }
 
     #[tokio::test]
@@ -1258,10 +1323,10 @@ mod tests {
             .header("Content-Type", "text/plain")
             .body(Body::from("captcha=abc"))
             .unwrap();
-        assert_eq!(
+        assert!(matches!(
             extract_token_from_form(&mut req, "captcha", 1024).await,
-            None
-        );
+            FormScan::Token(None)
+        ));
     }
 
     #[test]
@@ -1640,5 +1705,200 @@ mod tests {
 
         assert_eq!(log.calls(), 4);
         assert_eq!(log.unready_calls(), 0);
+    }
+
+    // ── Bodies larger than the scan limit ───────────────────────────────────
+
+    /// The scan limit for the tests below.
+    const SCAN_BYTES: usize = 64;
+
+    /// Two forms larger than [`SCAN_BYTES`]: the token first, and the token
+    /// last. Widgets put the token near the end of the form.
+    fn oversized_forms() -> [String; 2] {
+        let text = "x".repeat(4 * SCAN_BYTES);
+        [
+            format!("cf-turnstile-response=tok&text={text}"),
+            format!("text={text}&cf-turnstile-response=tok"),
+        ]
+    }
+
+    /// A urlencoded `POST /submit` with `form` as one chunk.
+    fn form_request(form: &str) -> Request<Body> {
+        form_request_with(Body::from(form.to_owned()))
+    }
+
+    /// A urlencoded `POST /submit` with `body`.
+    fn form_request_with(body: Body) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/submit")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .unwrap()
+    }
+
+    /// A body that arrives as `chunks`. It has no size hint.
+    fn streamed(chunks: Vec<Result<axum::body::Bytes, std::io::Error>>) -> Body {
+        Body::from_stream(futures::stream::iter(chunks))
+    }
+
+    /// `form` in chunks of 7 bytes. Each chunk is smaller than the limit.
+    fn small_chunks(form: &str) -> Body {
+        streamed(
+            form.as_bytes()
+                .chunks(7)
+                .map(|chunk| Ok(axum::body::Bytes::copy_from_slice(chunk)))
+                .collect(),
+        )
+    }
+
+    /// A body that declares `0` bytes and never sends one. Reading it hangs.
+    struct DeclaredOnly(u64);
+
+    impl http_body::Body for DeclaredOnly {
+        type Data = axum::body::Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            Poll::Pending
+        }
+
+        fn size_hint(&self) -> http_body::SizeHint {
+            http_body::SizeHint::with_exact(self.0)
+        }
+    }
+
+    fn assert_too_large(response: &Response<Body>, name: &str) {
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "{name}");
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "application/problem+json",
+            "{name}"
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_form_gets_413_before_inner() {
+        let layer = challenging_layer().with_max_scan_bytes(SCAN_BYTES);
+        let (mut svc, log) = probed(&layer, false);
+
+        for (i, form) in oversized_forms().iter().enumerate() {
+            let requests = [
+                ("one chunk", form_request(form)),
+                ("small chunks", form_request_with(small_chunks(form))),
+            ];
+            for (name, req) in requests {
+                let response = drive(&mut svc, req).await.unwrap();
+                assert_too_large(&response, &format!("form {i}, {name}"));
+            }
+        }
+        assert_eq!(log.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn declared_oversized_body_gets_413_without_a_read() {
+        let layer = challenging_layer().with_max_scan_bytes(SCAN_BYTES);
+        let (mut svc, log) = probed(&layer, false);
+        let req = form_request_with(Body::new(DeclaredOnly(SCAN_BYTES as u64 + 1)));
+
+        let response =
+            tokio::time::timeout(std::time::Duration::from_secs(5), drive(&mut svc, req))
+                .await
+                .expect("the layer must not read a body declared over the limit")
+                .unwrap();
+
+        assert_too_large(&response, "declared");
+        assert_eq!(log.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn form_at_the_limit_reaches_inner_intact() {
+        let layer = challenging_layer().with_max_scan_bytes(SCAN_BYTES);
+        let (mut svc, log) = probed(&layer, false);
+        let head = "cf-turnstile-response=tok&text=";
+        let form = format!("{head}{}", "x".repeat(SCAN_BYTES - head.len()));
+        assert_eq!(form.len(), SCAN_BYTES);
+        let requests = [
+            ("one chunk", form_request(&form)),
+            ("small chunks", form_request_with(small_chunks(&form))),
+        ];
+
+        for (name, req) in requests {
+            let response = drive(&mut svc, req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            assert_eq!(&body_of(response).await[..], form.as_bytes(), "{name}");
+        }
+        assert_eq!(log.calls(), 2);
+        assert_eq!(log.unready_calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn provider_without_token_forwards_an_oversized_form_intact() {
+        let layer =
+            BotProtectionLayer::new(Arc::new(AlwaysPassProvider)).with_max_scan_bytes(SCAN_BYTES);
+        let (mut svc, log) = probed(&layer, false);
+        let [form, _] = oversized_forms();
+        let requests = [
+            ("one chunk", form_request(&form)),
+            ("small chunks", form_request_with(small_chunks(&form))),
+        ];
+
+        for (name, req) in requests {
+            let response = drive(&mut svc, req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            assert_eq!(&body_of(response).await[..], form.as_bytes(), "{name}");
+        }
+        assert_eq!(log.calls(), 2);
+        assert_eq!(log.unready_calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn body_read_error_is_refused_before_inner() {
+        let (mut svc, log) = probed(&challenging_layer(), false);
+        let req = form_request_with(streamed(vec![
+            Ok(axum::body::Bytes::from_static(
+                b"cf-turnstile-response=tok&a=1",
+            )),
+            Err(std::io::Error::other("connection reset")),
+        ]));
+
+        let response = drive(&mut svc, req).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            log.calls(),
+            0,
+            "a part of a body must not reach the handler"
+        );
+    }
+
+    #[tokio::test]
+    async fn app_gives_413_for_an_oversized_form() {
+        async fn text(
+            axum::Form(form): axum::Form<std::collections::HashMap<String, String>>,
+        ) -> String {
+            form.get("text").cloned().unwrap_or_default()
+        }
+        // The framework sets the scan limit to the request size limit. This test does the same.
+        let app = Router::new()
+            .route("/submit", post(text))
+            .layer(challenging_layer().with_max_scan_bytes(SCAN_BYTES))
+            .layer(axum::extract::DefaultBodyLimit::max(SCAN_BYTES));
+
+        let response = app
+            .clone()
+            .oneshot(form_request("cf-turnstile-response=tok&text=hi"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(&body_of(response).await[..], b"hi");
+
+        for form in oversized_forms() {
+            let response = app.clone().oneshot(form_request(&form)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "{form}");
+        }
     }
 }

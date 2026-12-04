@@ -71,6 +71,35 @@ async fn missing_token_response_is_problem_details() {
     resp.assert_header("content-type", "application/problem+json");
 }
 
+// ── Form over the request size limit → 413 ────────────────────────────────
+
+#[tokio::test]
+async fn form_over_the_request_size_limit_yields_413() {
+    let mut config = enabled_config();
+    config.security.upload.max_request_size_bytes = 1024;
+    let client = TestApp::new()
+        .routes(routes![submit])
+        .config(config)
+        .build();
+    let text = "x".repeat(4096);
+
+    // The token first, and the token last as a widget sends it.
+    for body in [
+        format!("cf-turnstile-response=tok&text={text}"),
+        format!("text={text}&cf-turnstile-response=tok"),
+    ] {
+        let resp = client
+            .post("/submit")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await;
+
+        resp.assert_status(413);
+        resp.assert_header("content-type", "application/problem+json");
+    }
+}
+
 // ── Dev bypass passes without token ────────────────────────────────────────
 
 #[tokio::test]
