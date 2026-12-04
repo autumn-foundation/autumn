@@ -2811,7 +2811,8 @@ jobs:
             --lib -- db::tests::sqlite_ db::tests::percent_decode db::fleet \
             fleet_layout:: app::fleet_boot_tests db::sqlite_types:: \
             plugin_conformance::fleet replication::fence fleet::replication:: \
-            migrate::tests::sqlite_sets_ \
+            migrate::tests::sqlite_sets_ migrate::tests::every_sqlite_ \
+            migrate::tests::a_sqlite_app_migration_ migrate::tests::an_app_migration_ \
             mail::db_suppression:: db::tests::sim_sqlite_ \
             time::tests::sim_spawn_blocking_ungated
           # The #1907 durable job queue and lease scheduler are a large slice of
