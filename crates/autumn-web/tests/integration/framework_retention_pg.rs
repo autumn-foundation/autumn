@@ -1386,3 +1386,80 @@ async fn a_job_replayed_while_a_batch_waits_on_it_survives() {
     assert_eq!(reports[0].rows_removed, 4);
     assert!(!reports[0].truncated, "{:?}", reports[0]);
 }
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn every_table_drains_past_one_batch_and_keeps_its_fresh_rows() {
+    // A batch names its rows by `ctid`. Stale rows and kept rows share heap
+    // pages. An update before the sweep gives every row a new `ctid`.
+    let (pool, url, _container) = start_pg().await;
+    insert_experiment(&pool, "live", "running").await;
+    PgConnection::establish(&url)
+        .expect("db connection")
+        .batch_execute(
+            "INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT 'job-' || g, 'demo', 'completed', NOW() - age, NOW() - age \
+             FROM generate_series(1, 1500) AS g, \
+                  LATERAL (SELECT CASE WHEN g % 3 = 0 THEN INTERVAL '1 day' \
+                                       ELSE INTERVAL '90 days' END AS age) AS a; \
+             INSERT INTO autumn_job_tracking (key, record, updated_at, expires_at) \
+             SELECT 'key-' || g, '{}'::JSONB, \
+                    NOW() - CASE WHEN g % 3 = 0 THEN INTERVAL '1 day' \
+                                 ELSE INTERVAL '90 days' END, \
+                    NOW() + INTERVAL '365 days' \
+             FROM generate_series(1, 1500) AS g; \
+             INSERT INTO autumn_repository_commit_hooks \
+                 (id, handler_key, hook_name, status, enqueued_at, finished_at) \
+             SELECT 'hook-' || g, 'h', 'after_save', 'completed', NOW() - age, NOW() - age \
+             FROM generate_series(1, 1500) AS g, \
+                  LATERAL (SELECT CASE WHEN g % 3 = 0 THEN INTERVAL '1 day' \
+                                       ELSE INTERVAL '90 days' END AS age) AS a; \
+             INSERT INTO autumn_experiment_assignments \
+                 (experiment, actor, variant, assigned_at) \
+             SELECT CASE WHEN g % 3 = 0 THEN 'live' ELSE 'gone' END, 'actor-' || g, \
+                    'control', NOW() - INTERVAL '90 days' \
+             FROM generate_series(1, 1500) AS g; \
+             UPDATE autumn_jobs SET name = 'moved'; \
+             UPDATE autumn_job_tracking SET record = '{\"moved\": true}'::JSONB; \
+             UPDATE autumn_repository_commit_hooks SET hook_name = 'moved'; \
+             UPDATE autumn_experiment_assignments SET variant = 'moved';",
+        )
+        .expect("seed");
+
+    let mut config = config_with_windows();
+    config.retention.commit_hooks = Some("30d".to_owned());
+    let state = state_with(&pool, config);
+    let reports = run_retention(&state, &RetentionRunOptions::default())
+        .await
+        .expect("sweep");
+
+    for (dataset, table) in [
+        ("job_history", "autumn_jobs"),
+        ("job_tracking", "autumn_job_tracking"),
+        ("commit_hooks", "autumn_repository_commit_hooks"),
+        ("experiment_assignments", "autumn_experiment_assignments"),
+    ] {
+        let report = reports
+            .iter()
+            .find(|r| r.dataset == dataset)
+            .unwrap_or_else(|| panic!("{dataset} reported"));
+        assert_eq!(report.error, None, "{report:?}");
+        assert_eq!(report.eligible_rows, Some(1_000), "{report:?}");
+        assert_eq!(report.rows_removed, 1_000, "{report:?}");
+        assert!(!report.truncated, "{report:?}");
+        assert_eq!(
+            count(&pool, &format!("SELECT COUNT(*) AS count FROM {table}")).await,
+            500,
+            "{table} keeps every fresh row"
+        );
+    }
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT COUNT(*) AS count FROM autumn_experiment_assignments \
+             WHERE experiment <> 'live'"
+        )
+        .await,
+        0
+    );
+}

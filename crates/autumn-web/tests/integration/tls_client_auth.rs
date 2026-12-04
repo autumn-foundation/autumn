@@ -601,7 +601,7 @@ async fn an_established_connection_survives_a_rotation_that_would_reject_it() {
     let trust = TrustFixture::write(CA_PEM, None);
     let server = serve_mtls(&trust, ClientAuthMode::Required, Vec::new()).await;
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let chain: Vec<CertificateDer<'static>> =
         CertificateDer::pem_slice_iter(CLIENT_CERT_PEM.as_bytes())
             .collect::<Result<_, _>>()

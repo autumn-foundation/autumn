@@ -11,7 +11,7 @@ indexes = [
   "idx_autumn_commit_hooks_finished",
 ]
 findings = []
-notes = "ledger_catalog.py renders this from a record of catalog_record.py. The plan is from an empty Postgres 16 schema of the framework migrations. On an empty table the planner filters a sequential scan by ctid. On a large table it plans a Tid Scan and reads no primary-key index. Measurements: docs/perf/retention-sweep/README.md, section \"Find each batch's rows by ctid\"."
+notes = "Rendered by ledger_catalog.py from a capture record that docs/perf/retention-sweep/catalog_record.py writes, with EXPLAIN (GENERIC_PLAN, COSTS OFF) on an empty Postgres 16 schema of the framework migrations. The batch names its rows by ctid, so the delete does not find them again through the primary key. On an empty schema, the generic plan reads the predicate index and filters each row on ctid. With many stale rows, the planner uses a Tid Scan. Workload numbers: docs/perf/retention-sweep-ctid."
 
 [[site]]
 file = "crates/autumn-web/src/data_retention.rs"
@@ -25,12 +25,11 @@ generic = [
   "Delete on autumn_repository_commit_hooks",
   "  InitPlan 1 (returns $0)",
   "    ->  Limit",
-  "          ->  Sort",
-  "                Sort Key: autumn_repository_commit_hooks_1.finished_at",
-  "                ->  Seq Scan on autumn_repository_commit_hooks autumn_repository_commit_hooks_1",
-  "                      Filter: ((finished_at IS NOT NULL) AND (finished_at < $1) AND (status = ANY ('{completed,failed,after_hook_failed}'::text[])))",
-  "  ->  Seq Scan on autumn_repository_commit_hooks",
-  "        Filter: ((finished_at IS NOT NULL) AND (finished_at < $1) AND (status = ANY ('{completed,failed,after_hook_failed}'::text[])) AND (ctid = ANY ($0)))",
+  "          ->  Index Scan using idx_autumn_commit_hooks_finished on autumn_repository_commit_hooks autumn_repository_commit_hooks_1",
+  "                Index Cond: ((finished_at IS NOT NULL) AND (finished_at < $1))",
+  "  ->  Index Scan using idx_autumn_commit_hooks_finished on autumn_repository_commit_hooks",
+  "        Index Cond: ((finished_at IS NOT NULL) AND (finished_at < $1))",
+  "        Filter: ((status = ANY ('{completed,failed,after_hook_failed}'::text[])) AND (ctid = ANY ($0)))",
 ]
 index_forced = [
   "Delete on autumn_repository_commit_hooks",

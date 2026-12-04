@@ -824,3 +824,19 @@ verus verification/devtools_guard.rs
 The proptests in `autumn-devtools-core` (`i1_…` to `i7_…`) check the same
 rules on the runtime code. The header parsing the guard depends on is covered
 by its table tests.
+
+## Bounded body read
+
+`body_prefix.rs` models `collect_body_prefix` in
+`crates/autumn-web/src/security/body_prefix.rs`. The CSRF, submit-token and
+bot-protection layers use it. Verify it with:
+
+```sh
+verus verification/body_prefix.rs
+```
+
+It proves three rules. When the body is not larger than the limit, the read
+returns all of it. When the body is larger, the prefix is the first `limit`
+bytes, and the replay has the same bytes as the body and fails only when the
+body fails. When the read fails before the limit, the result is an error. A
+proptest in the same Rust module checks the runtime code.

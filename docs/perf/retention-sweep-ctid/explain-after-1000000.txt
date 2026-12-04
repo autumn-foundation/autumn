@@ -1,0 +1,130 @@
+== autumn_jobs: batch 401 of a pass over 1000000 rows
+                                                                                                                                                  QUERY PLAN                                                                                                                                                   
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.autumn_jobs  (cost=183.40..223.59 rows=0 width=0) (actual rows=0 loops=1)
+   Buffers: shared hit=6016 dirtied=2
+   InitPlan 1 (returns $0)
+     ->  Limit  (cost=0.42..183.39 rows=500 width=23) (actual rows=500 loops=1)
+           Output: autumn_jobs_1.ctid, autumn_jobs_1.status, autumn_jobs_1.finished_at
+           Buffers: shared hit=5016
+           ->  Index Scan Backward using idx_autumn_jobs_status_finished on public.autumn_jobs autumn_jobs_1  (cost=0.42..152724.43 rows=417366 width=23) (actual rows=500 loops=1)
+                 Output: autumn_jobs_1.ctid, autumn_jobs_1.status, autumn_jobs_1.finished_at
+                 Index Cond: ((autumn_jobs_1.status = ANY ('{completed,failed,discarded}'::text[])) AND (autumn_jobs_1.finished_at IS NOT NULL) AND (autumn_jobs_1.finished_at < '2026-11-03 19:42:57.65522+00'::timestamp with time zone))
+                 Filter: ((autumn_jobs_1.unique_key IS NULL) OR (autumn_jobs_1.unique_window <> 'ttl'::text))
+                 Rows Removed by Filter: 2085
+                 Buffers: shared hit=5016
+   ->  Tid Scan on public.autumn_jobs  (cost=0.01..40.20 rows=4 width=6) (actual rows=500 loops=1)
+         Output: autumn_jobs.ctid
+         TID Cond: (autumn_jobs.ctid = ANY ($0))
+         Filter: ((autumn_jobs.finished_at IS NOT NULL) AND (autumn_jobs.finished_at < '2026-11-03 19:42:57.65522+00'::timestamp with time zone) AND ((autumn_jobs.unique_key IS NULL) OR (autumn_jobs.unique_window <> 'ttl'::text)) AND (autumn_jobs.status = ANY ('{completed,failed,discarded}'::text[])))
+         Buffers: shared hit=5516
+ Settings: plan_cache_mode = 'force_custom_plan'
+ Query Identifier: -440175901503541287
+ Planning:
+   Buffers: shared hit=2
+ Planning Time: 0.207 ms
+ Execution Time: 2.905 ms
+(23 rows)
+
+== autumn_job_tracking: batch 401 of a pass over 1000000 rows
+                                                                                         QUERY PLAN                                                                                          
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.autumn_job_tracking  (cost=80.29..120.41 rows=0 width=0) (actual rows=0 loops=1)
+   Buffers: shared hit=1686
+   InitPlan 1 (returns $0)
+     ->  Limit  (cost=0.42..80.27 rows=500 width=14) (actual rows=500 loops=1)
+           Output: autumn_job_tracking_1.ctid, autumn_job_tracking_1.updated_at
+           Buffers: shared hit=686
+           ->  Index Scan using idx_autumn_job_tracking_updated_at on public.autumn_job_tracking autumn_job_tracking_1  (cost=0.42..70505.36 rows=441486 width=14) (actual rows=500 loops=1)
+                 Output: autumn_job_tracking_1.ctid, autumn_job_tracking_1.updated_at
+                 Index Cond: (autumn_job_tracking_1.updated_at < '2026-11-03 19:42:59.434797+00'::timestamp with time zone)
+                 Buffers: shared hit=686
+   ->  Tid Scan on public.autumn_job_tracking  (cost=0.01..40.14 rows=4 width=6) (actual rows=500 loops=1)
+         Output: autumn_job_tracking.ctid
+         TID Cond: (autumn_job_tracking.ctid = ANY ($0))
+         Filter: (autumn_job_tracking.updated_at < '2026-11-03 19:42:59.434797+00'::timestamp with time zone)
+         Buffers: shared hit=1186
+ Settings: plan_cache_mode = 'force_custom_plan'
+ Query Identifier: 3086018666993291376
+ Planning Time: 0.091 ms
+ Execution Time: 1.298 ms
+(19 rows)
+
+== autumn_repository_commit_hooks: batch 401 of a pass over 1000000 rows
+                                                                                                                                         QUERY PLAN                                                                                                                                         
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.autumn_repository_commit_hooks  (cost=44.56..84.72 rows=0 width=0) (actual rows=0 loops=1)
+   Buffers: shared hit=1686
+   InitPlan 1 (returns $0)
+     ->  Limit  (cost=0.42..44.55 rows=500 width=14) (actual rows=500 loops=1)
+           Output: autumn_repository_commit_hooks_1.ctid, autumn_repository_commit_hooks_1.finished_at
+           Buffers: shared hit=686
+           ->  Index Scan using idx_autumn_commit_hooks_finished on public.autumn_repository_commit_hooks autumn_repository_commit_hooks_1  (cost=0.42..39325.37 rows=445626 width=14) (actual rows=500 loops=1)
+                 Output: autumn_repository_commit_hooks_1.ctid, autumn_repository_commit_hooks_1.finished_at
+                 Index Cond: ((autumn_repository_commit_hooks_1.finished_at IS NOT NULL) AND (autumn_repository_commit_hooks_1.finished_at < '2026-11-03 19:43:00.460223+00'::timestamp with time zone))
+                 Buffers: shared hit=686
+   ->  Tid Scan on public.autumn_repository_commit_hooks  (cost=0.01..40.18 rows=4 width=6) (actual rows=500 loops=1)
+         Output: autumn_repository_commit_hooks.ctid
+         TID Cond: (autumn_repository_commit_hooks.ctid = ANY ($0))
+         Filter: ((autumn_repository_commit_hooks.finished_at IS NOT NULL) AND (autumn_repository_commit_hooks.finished_at < '2026-11-03 19:43:00.460223+00'::timestamp with time zone) AND (autumn_repository_commit_hooks.status = ANY ('{completed,failed,after_hook_failed}'::text[])))
+         Buffers: shared hit=1186
+ Settings: plan_cache_mode = 'force_custom_plan'
+ Query Identifier: 4032907993628879792
+ Planning:
+   Buffers: shared hit=10
+ Planning Time: 0.206 ms
+ Execution Time: 1.610 ms
+(21 rows)
+
+== autumn_experiment_assignments: batch 401 of a pass over 1000000 rows
+                                                                                  QUERY PLAN                                                                                  
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.autumn_experiment_assignments  (cost=44.04..84.21 rows=0 width=0) (actual rows=0 loops=1)
+   Buffers: shared hit=3280
+   InitPlan 1 (returns $0)
+     ->  Limit  (cost=1.68..42.36 rows=500 width=6) (actual rows=500 loops=1)
+           Output: autumn_experiment_assignments_1.ctid
+           Buffers: shared hit=2279
+           ->  Hash Anti Join  (cost=1.68..26903.15 rows=330629 width=6) (actual rows=500 loops=1)
+                 Output: autumn_experiment_assignments_1.ctid
+                 Hash Cond: (autumn_experiment_assignments_1.experiment = e_1.name)
+                 Buffers: shared hit=2279
+                 ->  Seq Scan on public.autumn_experiment_assignments autumn_experiment_assignments_1  (cost=0.00..22314.00 rows=440839 width=12) (actual rows=31549 loops=1)
+                       Output: autumn_experiment_assignments_1.ctid, autumn_experiment_assignments_1.experiment
+                       Filter: (autumn_experiment_assignments_1.assigned_at < '2026-11-03 19:43:01.497049+00'::timestamp with time zone)
+                       Buffers: shared hit=2278
+                 ->  Hash  (cost=1.55..1.55 rows=10 width=6) (actual rows=10 loops=1)
+                       Output: e_1.name
+                       Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                       Buffers: shared hit=1
+                       ->  Seq Scan on public.autumn_experiments e_1  (cost=0.00..1.55 rows=10 width=6) (actual rows=10 loops=1)
+                             Output: e_1.name
+                             Filter: (e_1.state = ANY ('{draft,running,concluded}'::autumn_experiment_state[]))
+                             Rows Removed by Filter: 30
+                             Buffers: shared hit=1
+   ->  Hash Anti Join  (cost=1.69..41.85 rows=3 width=12) (actual rows=500 loops=1)
+         Output: autumn_experiment_assignments.ctid, e.ctid
+         Hash Cond: (autumn_experiment_assignments.experiment = e.name)
+         Buffers: shared hit=2780
+         ->  Tid Scan on public.autumn_experiment_assignments  (cost=0.01..40.14 rows=4 width=12) (actual rows=500 loops=1)
+               Output: autumn_experiment_assignments.ctid, autumn_experiment_assignments.experiment
+               TID Cond: (autumn_experiment_assignments.ctid = ANY ($0))
+               Filter: (autumn_experiment_assignments.assigned_at < '2026-11-03 19:43:01.497049+00'::timestamp with time zone)
+               Buffers: shared hit=2779
+         ->  Hash  (cost=1.55..1.55 rows=10 width=12) (actual rows=10 loops=1)
+               Output: e.ctid, e.name
+               Buckets: 1024  Batches: 1  Memory Usage: 9kB
+               Buffers: shared hit=1
+               ->  Seq Scan on public.autumn_experiments e  (cost=0.00..1.55 rows=10 width=12) (actual rows=10 loops=1)
+                     Output: e.ctid, e.name
+                     Filter: (e.state = ANY ('{draft,running,concluded}'::autumn_experiment_state[]))
+                     Rows Removed by Filter: 30
+                     Buffers: shared hit=1
+ Settings: plan_cache_mode = 'force_custom_plan'
+ Query Identifier: 4906418556798788048
+ Planning:
+   Buffers: shared hit=8
+ Planning Time: 0.242 ms
+ Execution Time: 8.325 ms
+(47 rows)
+

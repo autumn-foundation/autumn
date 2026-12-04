@@ -152,51 +152,57 @@ async fn hook_row_status(pool: &SqlitePool, id: &str) -> Option<(String, Option<
         .map(|row| (row.status, row.last_error))
 }
 
-/// Count the notes of one tenant, or of all tenants.
+/// Count `hook_notes` rows, with `tenant` as the only bind when it is given.
 ///
-/// In a shared-cache database a read of a table that another connection is
-/// writing fails at once with `SQLITE_LOCKED`. The busy timeout does not apply.
-/// The worker writes `hook_notes` while a test polls it, so retry for up to
-/// one second.
-async fn notes(pool: &SqlitePool, tenant: Option<&str>) -> i64 {
+/// The database is `cache=shared`. A read that meets the worker's write lock
+/// fails at once with "database table is locked": the busy timeout does not
+/// apply. Such a read is tried again.
+async fn count_rows(pool: &SqlitePool, sql: &str, tenant: Option<&str>) -> i64 {
     #[derive(diesel::QueryableByName)]
     struct CountRow {
         #[diesel(sql_type = diesel::sql_types::BigInt)]
         n: i64,
     }
-    for _ in 0..200 {
+    const ATTEMPTS: u32 = 200;
+    let mut attempt = 1;
+    loop {
         let mut conn = pool.get().await.expect("checkout");
         let result = match tenant {
             Some(tenant) => {
-                diesel::sql_query("SELECT COUNT(*) AS n FROM hook_notes WHERE tenant_id = ?")
+                diesel::sql_query(sql)
                     .bind::<diesel::sql_types::Text, _>(tenant)
                     .get_result::<CountRow>(&mut conn)
                     .await
             }
             None => {
-                diesel::sql_query("SELECT COUNT(*) AS n FROM hook_notes")
+                diesel::sql_query(sql)
                     .get_result::<CountRow>(&mut conn)
                     .await
             }
         };
         match result {
             Ok(row) => return row.n,
-            Err(e) if e.to_string().contains("database table is locked") => {
+            Err(error) if attempt < ATTEMPTS && error.to_string().contains("is locked") => {
+                attempt += 1;
                 drop(conn);
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            Err(e) => panic!("count notes: {e}"),
+            Err(error) => panic!("count notes: {error:?}"),
         }
     }
-    panic!("count notes: hook_notes stayed locked for one second");
 }
 
 async fn count_notes(pool: &SqlitePool, tenant: &str) -> i64 {
-    notes(pool, Some(tenant)).await
+    count_rows(
+        pool,
+        "SELECT COUNT(*) AS n FROM hook_notes WHERE tenant_id = ?",
+        Some(tenant),
+    )
+    .await
 }
 
 async fn total_notes(pool: &SqlitePool) -> i64 {
-    notes(pool, None).await
+    count_rows(pool, "SELECT COUNT(*) AS n FROM hook_notes", None).await
 }
 
 /// Enqueue a durable hook through the REAL enqueue surface, inside the ambient

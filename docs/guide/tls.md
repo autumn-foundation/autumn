@@ -59,6 +59,7 @@ cert_path = "/etc/letsencrypt/live/app.example.com/fullchain.pem"
 key_path = "/etc/letsencrypt/live/app.example.com/privkey.pem"
 # reload_interval_secs = 60      # certs hot-reload by polling file mtimes (default)
 # handshake_timeout_secs = 10    # TLS handshake timeout (default)
+# key_exchange = "hybrid"        # or "post_quantum_only" (see below)
 ```
 
 The `[features]` block above only *defines* the forwarding feature — because
@@ -97,6 +98,69 @@ Once it is running you should get a valid HTTPS response with no proxy in front:
 ```bash
 curl https://app.example.com/health   # -> {"status":"ok", ...}
 ```
+
+### Post-quantum key exchange
+
+Every TLS connection that Autumn makes or accepts offers post-quantum key
+exchange first. This covers the HTTPS and HTTP/3 listeners, the iroh
+endpoint, the framework HTTP client, outbound webhooks, Postgres, Redis, SMTP
+and the ACME client. They all
+use one rustls provider, `autumn_web::tls_provider::provider()`:
+
+| Order | Group | Who uses it |
+| --- | --- | --- |
+| 1 | `X25519MLKEM768` | Current browsers, curl, Go, rustls |
+| 2 | `MLKEM1024` | Peers on NSA CNSA 2.0 |
+| 3 | `SECP256R1MLKEM768` | Peers on NIST curves |
+| 4 | `X25519`, `SECP256R1`, `SECP384R1` | Peers with no post-quantum group yet |
+
+An attacker who records traffic today and gets a quantum computer later
+cannot decrypt a session that used groups 1 to 3. The classical groups stay,
+so an older client or database server still connects. TLS 1.3 signs the
+transcript, so a network attacker cannot force a classical group on two peers
+that both support a post-quantum one.
+
+The provider is `aws-lc-rs`, because `ring` has no ML-KEM. `aws-lc-rs` builds
+C code: the build needs a C compiler, as it does for `cc`-based crates. See
+[ADR 0056](../adr/0056-post-quantum-tls.md).
+
+A deployment that must meet NSA CNSA 2.0 can refuse every client that has no
+post-quantum group:
+
+```toml
+[server.tls]
+key_exchange = "post_quantum_only"   # AUTUMN_SERVER__TLS__KEY_EXCHANGE
+```
+
+The HTTPS and HTTP/3 listeners then accept only `X25519MLKEM768`, `MLKEM1024`
+and `SECP256R1MLKEM768`. A client without one of them fails the handshake.
+Current browsers and curl pass; older clients and some load-balancer health
+checks do not. The outbound clients keep the classical fallback, because the
+servers they call (Postgres, Redis, SMTP) set what they support.
+
+To check a deployed site, run
+`openssl s_client -groups X25519MLKEM768 -connect host:443` with OpenSSL 3.5
+or later. A handshake that succeeds used the post-quantum group.
+
+The certificate signature is still classical (RSA or ECDSA). Public CAs do
+not issue ML-DSA certificates yet. A signature cannot be broken after the
+fact, so this does not expose recorded traffic.
+
+The rest of Autumn's cryptography, and where it stands:
+
+| Surface | Primitive | Post-quantum status |
+| --- | --- | --- |
+| Sessions, signed cursors, confidential columns, credentials | AES-256-GCM, HMAC-SHA256 | Safe at these key sizes |
+| Outbound webhook signatures, `jwt` tenancy tokens | HMAC-SHA256 | Safe at these key sizes |
+| OIDC `id_token` | The identity provider's key (RS256 and others) | Set by the provider |
+| Web Push | P-256 ECDH, VAPID ES256 | Set by RFC 8291 and RFC 8292 |
+| WebAuthn passkeys | The authenticator's key | Set by the authenticator |
+| SES/SNS inbound mail | RSA signatures | Set by AWS |
+| Web Bot Auth | Ed25519 | Set by the spec |
+| iroh endpoint ids | Ed25519 | Set by iroh |
+
+Where a row says "set by", Autumn follows the other party and moves when it
+does.
 
 ### Fail-fast startup validation
 

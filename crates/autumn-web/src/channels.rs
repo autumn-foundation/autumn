@@ -504,21 +504,21 @@ impl Broadcast {
 
 #[cfg(feature = "maud")]
 fn htmx_oob_envelope(fragment: &maud::Markup) -> String {
-    use crate::htmx::HtmxFragments;
     use maud::Render;
-    HtmxFragments::oob_only()
-        .oob("", fragment.clone())
-        .render()
-        .into_string()
+    let html = fragment.render().into_string();
+    // A fragment that sets its own `hx-swap-oob` keeps it.
+    if crate::htmx::has_oob_attribute(&html) {
+        return html;
+    }
+    sse_oob_envelope("", &crate::htmx::OobSwap::True, &html)
 }
 
 /// Format an OOB fragment for delivery over SSE.
 ///
-/// Unlike HTTP responses (where htmx's full swap pipeline unwraps `<template>`
-/// elements), the SSE swap pipeline processes `hx-swap-oob` on the *element
-/// itself*. Wrapping in `<template hx-swap-oob="...">` causes the attribute to
-/// land on the template node, whose `childNodes` is always empty — so htmx
-/// performs the swap on nothing.
+/// htmx processes `hx-swap-oob` on the *element itself*. Wrapping in
+/// `<template hx-swap-oob="...">` causes the attribute to land on the
+/// template node, whose `childNodes` is always empty — so htmx performs the
+/// swap on nothing.
 ///
 /// Correct SSE formats:
 /// - **`OobSwap::True`** (update) — inject `hx-swap-oob="true"` onto the root
@@ -1581,8 +1581,33 @@ mod tests {
 
         assert_eq!(sent, 1);
         let msg = rx.recv().await?;
-        assert!(msg.as_str().contains("hx-swap-oob"));
-        assert!(msg.as_str().contains("<li id=\"item-1\">one</li>"));
+        assert_eq!(
+            msg.as_str(),
+            r#"<li hx-swap-oob="true" id="item-1">one</li>"#
+        );
+        Ok(())
+    }
+
+    /// A fragment that sets its own `hx-swap-oob` goes out unchanged. A second
+    /// attribute would lose: the browser keeps the first one.
+    #[cfg(all(feature = "ws", feature = "maud"))]
+    #[tokio::test]
+    async fn broadcast_publish_html_keeps_existing_oob_attribute()
+    -> Result<(), broadcast::error::RecvError> {
+        let channels = Channels::new(32);
+        let broadcast = Broadcast::new(channels.clone());
+        let mut rx = channels.subscribe("feed");
+
+        for fragment in [
+            maud::html! { li hx-swap-oob="beforeend:#feed" { "one" } },
+            maud::html! { li data-hx-swap-oob="beforeend:#feed" { "one" } },
+        ] {
+            let expected = fragment.0.clone();
+            broadcast
+                .publish_html("feed", &fragment)
+                .expect("html publish should succeed");
+            assert_eq!(rx.recv().await?.as_str(), expected);
+        }
         Ok(())
     }
 

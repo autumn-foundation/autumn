@@ -2,9 +2,9 @@
 """Print the retention sweep's Postgres SQL from crates/autumn-web/src/data_retention.rs.
 
 run.sh sources the output, so the harness measures the statements the source
-at the checked-out commit issues: the table, predicate and batch key per
-dataset, the COUNT, and the batched DELETE with every `{placeholder}` of its
-format! string filled in. `$1` is the cutoff and `$2` the batch size.
+at the checked-out commit issues: the table, the COUNT and the batched DELETE
+of each dataset, with every `{placeholder}` of the DELETE's format! string
+filled in. `$1` is the cutoff and `$2` the batch size.
 
     extract_sql.py [path/to/data_retention.rs]
 """
@@ -71,9 +71,10 @@ def lookup(fn, dataset):
     return literals(fn_body(fn).split("_ =>", 1)[1])[0]
 
 
-# The batch DELETE: in `sweep_batch_sql`, or, in older revisions, inline in
-# `sweep_postgres`.
-batch_fn = "sweep_batch_sql" if "fn sweep_batch_sql(" in text else "sweep_postgres"
+# The batch is in `postgres_batch_sql`. Some revisions have it in
+# `sweep_batch_sql`, and older ones in `sweep_postgres`.
+batch_fn = next(f for f in ("postgres_batch_sql", "sweep_batch_sql", "sweep_postgres")
+                if f"fn {f}(" in text)
 delete = next(s for s in literals(fn_body(batch_fn)) if s.startswith("DELETE FROM"))
 count = next(s for s in literals(fn_body("count_stale")) if s.startswith("SELECT COUNT"))
 
@@ -98,6 +99,5 @@ for var, dataset in (("JOBS", "JobHistory"), ("TRACK", "JobTracking"),
     for ph in set(re.findall(r"\{(\w+)\}", delete)) - set(values):
         values[ph] = helpers[ph](dataset)
     print(f"{var}_TABLE={shlex.quote(table)}")
-    print(f"{var}_KEY={shlex.quote(helpers['key'](dataset))}")
     print(f"{var}_COUNT={shlex.quote(count.format(**values))}")
     print(f"{var}_BATCH={shlex.quote(delete.format(**values))}")

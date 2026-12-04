@@ -336,6 +336,14 @@ impl IrohNode {
     ///
     /// Returns an [`IrohError`] when the key, a setting or the bind fails.
     pub async fn bind(config: &IrohConfig) -> Result<Self, IrohError> {
+        Self::bind_with_provider(config, crate::tls_provider::provider()).await
+    }
+
+    /// Bind as [`Self::bind`] does, with `provider` for the QUIC handshake.
+    async fn bind_with_provider(
+        config: &IrohConfig,
+        provider: Arc<rustls::crypto::CryptoProvider>,
+    ) -> Result<Self, IrohError> {
         let secret = load_or_create_secret_key_with(
             &config.secret_key_path,
             config.allow_readable_secret_key,
@@ -358,6 +366,7 @@ impl IrohNode {
             reason,
         };
         let mut builder = Endpoint::builder(presets::Minimal)
+            .crypto_provider(provider)
             .secret_key(secret)
             .relay_mode(relay_mode(config)?)
             .clear_ip_transports()
@@ -546,11 +555,13 @@ impl IrohNode {
                 () = shutdown.cancelled() => return,
             };
             let Some(incoming) = incoming else { return };
-            // Under load, ask the client to prove its address first. A spoofed
-            // source cannot answer, so it never holds a handshake slot.
-            if pending.available_permits() < MAX_PENDING_HANDSHAKES.div_euclid(2)
-                && !incoming.remote_addr_validated()
-            {
+            // Ask each client to prove its address first. A spoofed source
+            // cannot answer, so it never holds a handshake slot. The QUIC
+            // layer also sends a handshake failure only to a proved address.
+            // A post-quantum key share puts the ClientHello in two packets,
+            // so without the proof a refused ALPN gets no answer and the
+            // client waits until its idle timeout.
+            if !incoming.remote_addr_validated() {
                 if let Err(err) = incoming.retry() {
                     err.into_incoming().refuse();
                 }
@@ -782,6 +793,71 @@ mod tests {
         client.close().await;
     }
 
+    /// Connect `client` to `server` on [`ALPN`]. Return whether it connected.
+    async fn connects(server: &IrohNode, client: &IrohNode) -> bool {
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let _accepted = server.register(ALPN);
+        tokio::spawn(server.clone().run(shutdown.clone()));
+        let result =
+            tokio::time::timeout(DEADLINE, client.connect(&server.dial_addr(), ALPN)).await;
+        shutdown.cancel();
+        matches!(result, Ok(Ok(_)))
+    }
+
+    fn provider_with(
+        groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+    ) -> Arc<rustls::crypto::CryptoProvider> {
+        Arc::new(rustls::crypto::CryptoProvider {
+            kx_groups: groups,
+            ..rustls::crypto::CryptoProvider::clone(&crate::tls_provider::provider())
+        })
+    }
+
+    /// A peer that offers only ML-KEM-1024 (CNSA 2.0) connects. A node on a
+    /// provider with no post-quantum group would refuse it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_endpoint_offers_post_quantum_key_exchange() {
+        use rustls::crypto::aws_lc_rs::kx_group;
+        let dir = tempfile::tempdir().unwrap();
+        let server = IrohNode::bind(&config(dir.path(), "server.key"))
+            .await
+            .unwrap();
+        let cnsa = IrohNode::bind_with_provider(
+            &config(dir.path(), "cnsa.key"),
+            provider_with(vec![kx_group::MLKEM1024]),
+        )
+        .await
+        .unwrap();
+        assert!(
+            connects(&server, &cnsa).await,
+            "an ML-KEM-1024 peer connects"
+        );
+        server.close().await;
+        cnsa.close().await;
+    }
+
+    /// A peer with only classical groups still connects.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_classical_peer_still_connects() {
+        use rustls::crypto::aws_lc_rs::kx_group;
+        let dir = tempfile::tempdir().unwrap();
+        let server = IrohNode::bind(&config(dir.path(), "server.key"))
+            .await
+            .unwrap();
+        let classical = IrohNode::bind_with_provider(
+            &config(dir.path(), "classical.key"),
+            provider_with(vec![kx_group::X25519]),
+        )
+        .await
+        .unwrap();
+        assert!(
+            connects(&server, &classical).await,
+            "an X25519 peer connects"
+        );
+        server.close().await;
+        classical.close().await;
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_unregistered_alpn_is_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -797,8 +873,8 @@ mod tests {
         let result =
             tokio::time::timeout(DEADLINE, client.connect(&server.dial_addr(), OTHER_ALPN)).await;
         assert!(
-            !matches!(result, Ok(Ok(_))),
-            "a protocol nobody registered must not connect"
+            matches!(result, Ok(Err(_))),
+            "a protocol nobody registered is refused at once, not left to time out: {result:?}"
         );
         shutdown.cancel();
         server.close().await;

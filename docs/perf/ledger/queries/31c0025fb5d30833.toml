@@ -11,7 +11,7 @@ indexes = [
   "idx_autumn_job_tracking_updated_at",
 ]
 findings = []
-notes = "ledger_catalog.py renders this from a record of catalog_record.py. The plan is from an empty Postgres 16 schema of the framework migrations. On an empty table the planner filters a sequential scan by ctid. On a large table it plans a Tid Scan and reads no primary-key index. Measurements: docs/perf/retention-sweep/README.md, section \"Find each batch's rows by ctid\"."
+notes = "Rendered by ledger_catalog.py from a capture record that docs/perf/retention-sweep/catalog_record.py writes, with EXPLAIN (GENERIC_PLAN, COSTS OFF) on an empty Postgres 16 schema of the framework migrations. The batch names its rows by ctid, so the delete does not find them again through the primary key. On an empty schema, the generic plan reads the predicate index and filters each row on ctid. With many stale rows, the planner uses a Tid Scan. Workload numbers: docs/perf/retention-sweep-ctid."
 
 [[site]]
 file = "crates/autumn-web/src/data_retention.rs"
@@ -25,12 +25,13 @@ generic = [
   "Delete on autumn_job_tracking",
   "  InitPlan 1 (returns $0)",
   "    ->  Limit",
-  "          ->  Sort",
-  "                Sort Key: autumn_job_tracking_1.updated_at",
-  "                ->  Seq Scan on autumn_job_tracking autumn_job_tracking_1",
-  "                      Filter: (updated_at < $1)",
-  "  ->  Seq Scan on autumn_job_tracking",
-  "        Filter: ((updated_at < $1) AND (ctid = ANY ($0)))",
+  "          ->  Index Scan using idx_autumn_job_tracking_updated_at on autumn_job_tracking autumn_job_tracking_1",
+  "                Index Cond: (updated_at < $1)",
+  "  ->  Bitmap Heap Scan on autumn_job_tracking",
+  "        Recheck Cond: (updated_at < $1)",
+  "        Filter: (ctid = ANY ($0))",
+  "        ->  Bitmap Index Scan on idx_autumn_job_tracking_updated_at",
+  "              Index Cond: (updated_at < $1)",
 ]
 index_forced = [
   "Delete on autumn_job_tracking",
@@ -38,7 +39,9 @@ index_forced = [
   "    ->  Limit",
   "          ->  Index Scan using idx_autumn_job_tracking_updated_at on autumn_job_tracking autumn_job_tracking_1",
   "                Index Cond: (updated_at < $1)",
-  "  ->  Index Scan using idx_autumn_job_tracking_updated_at on autumn_job_tracking",
-  "        Index Cond: (updated_at < $1)",
+  "  ->  Bitmap Heap Scan on autumn_job_tracking",
+  "        Recheck Cond: (updated_at < $1)",
   "        Filter: (ctid = ANY ($0))",
+  "        ->  Bitmap Index Scan on idx_autumn_job_tracking_updated_at",
+  "              Index Cond: (updated_at < $1)",
 ]

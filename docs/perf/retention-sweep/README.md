@@ -1,8 +1,9 @@
 # Retention sweep: read each batch in index order
 
-> **Changed later.** Jobs no longer read in index order, and every batch now
-> finds its rows by `ctid`. New Ledger profiles replace the ones that "Ledger
-> catalog" names. See [Find each batch's rows by ctid](#find-each-batchs-rows-by-ctid)
+> **Changed later.** Every Postgres batch now finds its rows by `ctid`
+> (`../retention-sweep-ctid`). Jobs no longer read in index order. New Ledger
+> profiles replace the ones that "Ledger catalog" names. See
+> [Jobs in heap order, and SQLite batches by rowid](#jobs-in-heap-order-and-sqlite-batches-by-rowid)
 > at the end.
 
 Harness: `extract_sql.py` prints the Postgres SQL that `sweep_postgres` in
@@ -224,37 +225,39 @@ The three changed statements have new fingerprints. Their profiles
 `scripts/perf/ledger_catalog.py update`. The profiles of the replaced
 statements are removed.
 
-## Find each batch's rows by ctid
+A later change replaced these three profiles. See `../retention-sweep-ctid`.
+
+## Jobs in heap order, and SQLite batches by rowid
 
 Harness: `ctid-variants.py`, `ctid-matrix.sh`, `ctid-summary.py`, `steady.sh`,
 `sqlite-rowid-bench.py`. Artifacts are in `ctid/`.
 
 ### Change
 
-The batch was `DELETE … WHERE <predicate> AND id IN (SELECT id … LIMIT 500)`.
-The sub-select finds each row. Then the `DELETE` finds it again through the
-primary-key index: 500 index probes per batch, on random UUID leaf pages. Now
-the batch is `DELETE … WHERE <predicate> AND ctid = ANY(ARRAY(SELECT ctid …
-LIMIT 500))`. On a large table the `DELETE` reads the rows with a `Tid Scan`
-and does not touch the primary key. `explain-pg11-ctid.txt` shows this plan on
-Postgres 11.
+`../retention-sweep-ctid` made each Postgres batch find its rows by `ctid`.
+That is variant B below. This change adds two steps:
 
-Jobs also stop reading in index order. `idx_autumn_jobs_status_finished`
-returns the `ttl` unique jobs that the filter keeps, and each batch fetches
-them again. Hooks and tracking records keep their index order.
+* Jobs stop reading in index order (variant C).
+  `idx_autumn_jobs_status_finished` returns the `ttl` unique jobs that the
+  filter keeps, and each batch fetches them again. Hooks and tracking records
+  keep their index order.
+* On SQLite, the batch is `rowid IN (SELECT rowid …)`. Before, `id IN` found
+  each row again through the index of the text key.
 
-On SQLite, the batch is `rowid IN (SELECT rowid …)` for the same reason.
+These measurements were taken before the `ctid` change landed. They include
+its variant, B, and the last release, R. `explain-pg11-ctid.txt` shows the
+`Tid Scan` plan on Postgres 11.
 
 ### Variants
 
-`ctid-variants.py` writes six variants of the source before the change
+`ctid-variants.py` writes six variants of the source before both changes
 (`1e9446f`):
 
 | | finds rows by | index order for |
 |:--|:--|:--|
 | R (last release) | key | none |
 | A (`1e9446f`, not released) | key | jobs, hooks, tracking |
-| B | `ctid` | jobs, hooks, tracking |
+| B (`../retention-sweep-ctid`) | `ctid` | jobs, hooks, tracking |
 | **C (this change)** | `ctid` | hooks, tracking |
 | D | `ctid` | none |
 | E | key | hooks, tracking |
@@ -272,7 +275,18 @@ the last scan stopped (`synchronize_seqscans`). At 128 MB (4,096 pages) that
 is true of every table at 1,000,000 rows. At 2 GB it is true of no table
 here.
 
-1,000,000 rows:
+Only the jobs batch differs between B and C. Its buffers per pass:
+
+| shared_buffers | rows | B | C (this change) | C against B |
+|:--|--:|--:|--:|--:|
+| 128 MB | 100,000 | 293,735 | 103,633 | −65% |
+| 128 MB | 400,000 | 1,869,441 | 412,755 | −78% |
+| 128 MB | 1,000,000 | 7,306,214 | 1,032,589 | −86% |
+| 2 GB | 100,000 | 331,130 | 204,977 | −38% |
+| 2 GB | 400,000 | 1,833,418 | 2,087,267 | +14% |
+| 2 GB | 1,000,000 | 7,340,290 | 11,690,557 | +59% |
+
+Against the last release, 1,000,000 rows:
 
 | shared_buffers | table | R (release) | A (`1e9446f`) | C (this change) | C against R |
 |:--|:--|--:|--:|--:|--:|
@@ -286,8 +300,7 @@ here.
 | 2 GB | `autumn_experiment_assignments` | 3,856,916 | 3,856,903 | 2,665,016 | −31% |
 
 `ctid-summary.py ctid` prints every cell. C reads fewer buffers than R in
-every cell. Against A, C reads fewer in every cell but one: jobs at 2 GB and
-1,000,000 rows, +38%. There, B is −14%. A was never released.
+every cell.
 
 ### Steady tick
 
@@ -354,9 +367,9 @@ revisions leave identical tables. The edge cases are those of the first
 
 ### Ledger catalog
 
-The Postgres profiles come from `catalog_record.py` and
-`scripts/perf/ledger_catalog.py update`: `0d1389f5360a67ac`,
-`31c0025fb5d30833`, `a7c1811e94633dcd` and `7f68f4b8cfe82d9d`. The SQLite
+The jobs batch has a new profile, `0d1389f5360a67ac`, from `catalog_record.py`
+and `scripts/perf/ledger_catalog.py update`. It replaces `cd4b4da6e2411405`.
+The other three batches keep the profiles of `../retention-sweep-ctid`. The SQLite
 profiles come from a capture of `sqlite_framework_retention`:
 `4c5860a0e4126c27`, `c6d552a579b343ce` and `e4a14c18a6e0de2e`. Their plans
 find each row by `rowid`, not through `sqlite_autoindex_*`. The profiles of
