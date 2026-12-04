@@ -1169,7 +1169,8 @@ pub(crate) async fn load_or_register_account(
     Ok(account)
 }
 
-/// Pin the process-level rustls `CryptoProvider` to `ring` if nothing has set one.
+/// Install the post-quantum [`crate::tls_provider`] as the process-level rustls
+/// `CryptoProvider` if nothing has set one.
 ///
 /// `instant-acme` builds its HTTPS transport through `rustls::ClientConfig::builder()`,
 /// which resolves its provider from process-global state. That call does not
@@ -1181,11 +1182,9 @@ pub(crate) async fn load_or_register_account(
 /// ```
 ///
 /// rustls resolves implicitly only while exactly ONE of its `ring` /
-/// `aws-lc-rs` features is enabled. Autumn pins `ring` everywhere, but Cargo
-/// unifies features across the whole graph, so any dependency that turns on
-/// `aws-lc-rs` makes the choice ambiguous and every ACME order panics. That is
-/// not hypothetical or test-only: enabling `telemetry-otlp` alone is enough, and
-/// so are `testcontainers`/`bollard` and `postgresql_embedded`.
+/// `aws-lc-rs` features is enabled. Cargo unifies features across the whole
+/// graph, and `instant-acme` itself turns on `ring`, so the choice is
+/// ambiguous and every ACME order panics without an installed provider.
 ///
 /// Installing is process-wide and one-shot. If a provider is already installed —
 /// by an earlier call, or by the application itself — we keep it: the
@@ -1193,10 +1192,7 @@ pub(crate) async fn load_or_register_account(
 /// silently replacing an application's deliberate choice would be worse than
 /// the panic this prevents.
 pub(crate) fn ensure_default_crypto_provider() {
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // Errors only if another thread installed one first, which is just as good.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
+    crate::tls_provider::install_process_default();
 }
 
 /// Current UNIX time in seconds.

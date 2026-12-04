@@ -115,3 +115,58 @@ async fn framework_migrations_apply_on_sqlite() {
         );
     }
 }
+
+#[derive(diesel::QueryableByName)]
+struct IndexName {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    name: String,
+}
+
+/// The explicit indexes on `_autumn_version_history` after `set` applies.
+async fn version_history_indexes(
+    set: autumn_web::migrate::EmbeddedMigrations,
+    file: &str,
+) -> Vec<String> {
+    let tmp = tempfile::TempDir::new().expect("temp dir");
+    let url = format!("sqlite://{}", tmp.path().join(file).display());
+    run_pending_sqlite(&url, set).expect("migrations apply");
+    let config = DatabaseConfig {
+        url: Some(url),
+        ..Default::default()
+    };
+    let pool: SqlitePool = create_pool(&config)
+        .expect("sqlite pool builds")
+        .expect("a url is configured");
+    let mut conn = pool.get().await.expect("checkout a sqlite connection");
+    let rows: Vec<IndexName> = diesel::sql_query(
+        "SELECT name FROM sqlite_master \
+         WHERE type = 'index' AND tbl_name = '_autumn_version_history' AND sql IS NOT NULL \
+         ORDER BY name",
+    )
+    .load(&mut *conn)
+    .await
+    .expect("list indexes");
+    rows.into_iter().map(|row| row.name).collect()
+}
+
+/// History reads filter on `(table_name, record_id)`. No framework query reads
+/// by `actor` or by time alone, so the framework drops `_time` and `_actor`.
+#[tokio::test]
+async fn version_history_keeps_only_the_indexes_history_reads_use() {
+    let expected = [
+        "idx_autumn_version_history_record",
+        "idx_autumn_version_history_tenant_record",
+    ];
+    assert_eq!(
+        version_history_indexes(FRAMEWORK_MIGRATIONS, "control.db").await,
+        expected
+    );
+    assert_eq!(
+        version_history_indexes(
+            autumn_web::version_history::VERSION_HISTORY_MIGRATIONS,
+            "shard.db"
+        )
+        .await,
+        expected
+    );
+}

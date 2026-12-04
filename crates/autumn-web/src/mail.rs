@@ -2580,6 +2580,12 @@ impl SmtpTransport {
             .host
             .filter(|host| !host.trim().is_empty())
             .ok_or_else(|| MailError::InvalidMessage("mail.smtp.host is required".to_owned()))?;
+        if config.tls != TlsMode::Disabled {
+            // lettre builds its rustls config from the process default
+            // provider. Without one it uses `ring`, which has no
+            // post-quantum key exchange.
+            crate::tls_provider::install_process_default();
+        }
         let mut builder = match config.tls {
             TlsMode::Disabled => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host),
             TlsMode::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&host)?,

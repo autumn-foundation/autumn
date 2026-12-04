@@ -2811,7 +2811,8 @@ jobs:
             --lib -- db::tests::sqlite_ db::tests::percent_decode db::fleet \
             fleet_layout:: app::fleet_boot_tests db::sqlite_types:: \
             plugin_conformance::fleet replication::fence fleet::replication:: \
-            migrate::tests::sqlite_sets_ \
+            migrate::tests::sqlite_sets_ migrate::tests::every_sqlite_ \
+            migrate::tests::a_sqlite_app_migration_ migrate::tests::an_app_migration_ \
             mail::db_suppression:: db::tests::sim_sqlite_ \
             time::tests::sim_spawn_blocking_ungated
           # The #1907 durable job queue and lease scheduler are a large slice of
@@ -2947,7 +2948,7 @@ jobs:
           # (`scheduled_coordination_pg`) runs only there too. A filter that
           # matches nothing exits 0, so check the count.
           cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
-            --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: framework_retention_pg:: \
+            --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: \
             | tee "$RUNNER_TEMP/isolation-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/isolation-cov.log"
           # Issue #2555: the Postgres `TestDb::reset_table` runs only in this
@@ -2990,6 +2991,10 @@ jobs:
             --test integration_tests -- --ignored experiments_pg_integration:: \
             | tee "$RUNNER_TEMP/experiments-pg-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/experiments-pg-cov.log"
+          cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
+            --test integration_tests -- --ignored framework_retention_pg:: \
+            | tee "$RUNNER_TEMP/retention-pg-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/retention-pg-cov.log"
           # Issue #3325: the paged comment read, its page lookup and the
           # router's page paths run only in these Docker tests of the
           # consolidated binary. A filter that matches nothing exits 0, so

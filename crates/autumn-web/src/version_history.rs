@@ -1824,4 +1824,151 @@ mod tests {
         entry.actor = "reassigned-in-test".to_owned(); // allowed for test setup
         assert_eq!(entry.actor, "reassigned-in-test");
     }
+
+    // ── Shipped index migrations ────────────────────────────────────
+
+    /// One migration file's statements, with comments removed and white
+    /// space collapsed.
+    fn statements(sql: &str) -> Vec<String> {
+        let code: String = sql
+            .lines()
+            .map(|line| line.split("--").next().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join(" ");
+        code.split(';')
+            .map(|stmt| stmt.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|stmt| !stmt.is_empty())
+            .collect()
+    }
+
+    /// The index name after `prefix` in each statement of `sql`, in file
+    /// order. Fails if a statement names an index in another form.
+    fn index_names(sql: &str, prefix: &str) -> Vec<String> {
+        let stmts = statements(sql);
+        let names: Vec<String> = stmts
+            .iter()
+            .filter_map(|stmt| stmt.strip_prefix(prefix))
+            .filter_map(|rest| rest.split_whitespace().next())
+            .map(str::to_owned)
+            .collect();
+        let verb = prefix.split(" IF ").next().unwrap_or(prefix);
+        let all = stmts
+            .iter()
+            .filter(|stmt| stmt.to_uppercase().contains(verb))
+            .count();
+        assert_eq!(names.len(), all, "an index statement in another form");
+        names
+    }
+
+    /// `(create up.sql, drop up.sql, drop down.sql)` for each backend.
+    const INDEX_MIGRATIONS: [(&str, &str, &str); 2] = [
+        (
+            include_str!(
+                "../version_history_migrations/20260526000000_create_version_history/up.sql"
+            ),
+            include_str!(
+                "../version_history_migrations/20261203154127_drop_unread_version_history_indexes/up.sql"
+            ),
+            include_str!(
+                "../version_history_migrations/20261203154127_drop_unread_version_history_indexes/down.sql"
+            ),
+        ),
+        (
+            include_str!(
+                "../version_history_migrations_sqlite/20260526000000_create_version_history/up.sql"
+            ),
+            include_str!(
+                "../version_history_migrations_sqlite/20261203154127_drop_unread_version_history_indexes/up.sql"
+            ),
+            include_str!(
+                "../version_history_migrations_sqlite/20261203154127_drop_unread_version_history_indexes/down.sql"
+            ),
+        ),
+    ];
+
+    #[test]
+    fn history_table_keeps_only_the_indexes_history_reads_use() {
+        for (create, drop, _) in INDEX_MIGRATIONS {
+            let dropped = index_names(drop, "DROP INDEX IF EXISTS ");
+            let kept: Vec<String> = index_names(create, "CREATE INDEX IF NOT EXISTS ")
+                .into_iter()
+                .filter(|name| !dropped.contains(name))
+                .collect();
+            assert_eq!(
+                kept,
+                [
+                    "idx_autumn_version_history_record",
+                    "idx_autumn_version_history_tenant_record",
+                ]
+            );
+            assert_eq!(
+                dropped,
+                [
+                    "idx_autumn_version_history_time",
+                    "idx_autumn_version_history_actor",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn reverting_the_index_drop_restores_the_shipped_definitions() {
+        for (create, drop, revert) in INDEX_MIGRATIONS {
+            let shipped = statements(create);
+            let restored = statements(revert);
+            assert_eq!(
+                index_names(revert, "CREATE INDEX IF NOT EXISTS "),
+                index_names(drop, "DROP INDEX IF EXISTS "),
+                "down.sql restores each dropped index"
+            );
+            for stmt in &restored {
+                assert!(
+                    shipped.contains(stmt),
+                    "`{stmt}` is not the shipped definition"
+                );
+            }
+        }
+    }
+
+    /// The control-plane and shard-required sets share a version string, so
+    /// the set that runs first wins. The two copies must be the same.
+    #[test]
+    fn index_drop_is_identical_in_control_and_shard_sets() {
+        for (control, shard) in [
+            (
+                include_str!(
+                    "../migrations/20261203154127_drop_unread_version_history_indexes/up.sql"
+                ),
+                include_str!(
+                    "../version_history_migrations/20261203154127_drop_unread_version_history_indexes/up.sql"
+                ),
+            ),
+            (
+                include_str!(
+                    "../migrations/20261203154127_drop_unread_version_history_indexes/down.sql"
+                ),
+                include_str!(
+                    "../version_history_migrations/20261203154127_drop_unread_version_history_indexes/down.sql"
+                ),
+            ),
+            (
+                include_str!(
+                    "../migrations_sqlite/20261203154127_drop_unread_version_history_indexes/up.sql"
+                ),
+                include_str!(
+                    "../version_history_migrations_sqlite/20261203154127_drop_unread_version_history_indexes/up.sql"
+                ),
+            ),
+            (
+                include_str!(
+                    "../migrations_sqlite/20261203154127_drop_unread_version_history_indexes/down.sql"
+                ),
+                include_str!(
+                    "../version_history_migrations_sqlite/20261203154127_drop_unread_version_history_indexes/down.sql"
+                ),
+            ),
+        ] {
+            assert_eq!(control, shard);
+        }
+    }
 }

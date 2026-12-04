@@ -18,10 +18,6 @@ psql -q -X -v ON_ERROR_STOP=1 -v n="$n" -f "$here/fixture.sql" >/dev/null
 pass() { # table count-sql batch-sql
   local table=$1 count=$2 batch=$3
   sleep 1 # earlier sessions' table counters flush before the snapshot
-  # Each pass starts after a checkpoint, so the full-page images in its WAL do not
-  # depend on the time of the last checkpoint. Set max_wal_size high enough that no
-  # checkpoint runs during a pass.
-  psql -q -X -c "CHECKPOINT" >/dev/null
   psql -q -X -c "SELECT pg_stat_statements_reset()" >/dev/null
   psql -q -X -c "CREATE UNLOGGED TABLE IF NOT EXISTS ledger_counters AS SELECT * FROM pg_stat_user_tables LIMIT 0; TRUNCATE ledger_counters; INSERT INTO ledger_counters SELECT * FROM pg_stat_user_tables WHERE relid = '$table'::regclass" >/dev/null
   {

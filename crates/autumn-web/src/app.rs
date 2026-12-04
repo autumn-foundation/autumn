@@ -11502,7 +11502,7 @@ fn build_tls_listener(
     ),
     crate::tls::TlsError,
 > {
-    let provider = crate::tls::crypto_provider();
+    let provider = crate::tls::crypto_provider_for(cfg.key_exchange);
     // Only static-cert mode reaches here, and the pre-bind
     // `TlsConfig::validate()` guarantees it sets both paths.
     let cert_path = cfg
@@ -11714,7 +11714,7 @@ async fn build_acme_tls_listener(
 > {
     use crate::acme::store::{AcmeStore, CertId, FsAcmeStore};
 
-    let provider = crate::tls::crypto_provider();
+    let provider = crate::tls::crypto_provider_for(tls_cfg.key_exchange);
     let cert_id = CertId::from_domains(&acme_cfg.domains);
     let directory_label = crate::acme::directory_label(&acme_cfg.directory);
     let store: std::sync::Arc<dyn AcmeStore> = std::sync::Arc::new(FsAcmeStore::new(
@@ -19417,6 +19417,48 @@ mod tests {
         scheduler_only.retention = false;
         let kept = super::scheduled_tasks_for_capabilities(mixed_tasks(), &[], scheduler_only);
         assert_eq!(task_names(&kept), task_names(&mixed_tasks()));
+    }
+
+    /// `key_exchange = "post_quantum_only"` reaches the listener: a classical
+    /// client is refused, and a hybrid client gets `X25519MLKEM768`.
+    #[cfg(feature = "tls")]
+    #[tokio::test]
+    async fn a_post_quantum_only_listener_refuses_a_classical_client() {
+        use crate::tls_provider::test_support::{handshake_group, test_client};
+        use rustls::crypto::aws_lc_rs::kx_group;
+        async fn listen(
+            key_exchange: crate::config::KeyExchange,
+        ) -> std::sync::Arc<rustls::ServerConfig> {
+            let fixtures =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
+            let cfg = crate::config::TlsConfig {
+                cert_path: Some(fixtures.join("localhost.cert.pem")),
+                key_path: Some(fixtures.join("localhost.key.pem")),
+                key_exchange,
+                ..crate::config::TlsConfig::empty_for_env()
+            };
+            let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (_, _, _, parts) =
+                build_tls_listener(tcp, &cfg, tokio_util::sync::CancellationToken::new())
+                    .expect("listener builds");
+            parts.tcp_config().expect("config builds")
+        }
+        let classical = std::sync::Arc::new(rustls::crypto::CryptoProvider {
+            kx_groups: vec![kx_group::X25519, kx_group::SECP256R1],
+            ..rustls::crypto::aws_lc_rs::default_provider()
+        });
+
+        let strict = listen(crate::config::KeyExchange::PostQuantumOnly).await;
+        let refused = handshake_group(test_client(classical.clone(), &[]), strict.clone());
+        assert!(refused.is_err(), "{refused:?}");
+        let group = handshake_group(test_client(crate::tls::crypto_provider(), &[]), strict)
+            .expect("a hybrid client connects");
+        assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+
+        let hybrid = listen(crate::config::KeyExchange::Hybrid).await;
+        let group = handshake_group(test_client(classical, &[]), hybrid)
+            .expect("the default keeps classical clients");
+        assert_eq!(group, rustls::NamedGroup::X25519);
     }
 
     #[cfg(feature = "http3")]

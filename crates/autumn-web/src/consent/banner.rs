@@ -524,10 +524,9 @@ fn is_html_content_type(response: &Response<Body>) -> bool {
         })
 }
 
-/// Outcome of bounding how much of a body [`collect_body_prefix`] buffers.
-/// Mirrors `security::csrf`'s own `CollectedBody` shape (the same problem —
-/// bound memory use without dropping an oversized body — solved once there
-/// for a request body, adapted here for a response body).
+/// Outcome of [`collect_body_prefix`]. Like
+/// `security::body_prefix::CollectedBody`, but `Errored` keeps the bytes read
+/// and `Oversized` has no scan prefix.
 enum CollectedBody {
     /// The whole body fit within the cap and is fully buffered.
     Full(Bytes),
@@ -536,7 +535,7 @@ enum CollectedBody {
     /// so the client receives every byte with the tail streamed rather than
     /// buffered. This middleware does not attempt to splice into an oversized
     /// body (finding `</body>` would require buffering arbitrarily more), so
-    /// unlike the CSRF version there is no separate scan-prefix to return.
+    /// unlike `security::body_prefix` there is no scan prefix to return.
     Oversized(Body),
     /// The body stream errored before EOF. Carries the bytes read so far and
     /// the underlying error, so the caller can replay the prefix and then
@@ -546,10 +545,8 @@ enum CollectedBody {
     Errored { prefix: Bytes, error: axum::Error },
 }
 
-/// Buffer `body` up to `limit` bytes without failing when the body is larger,
-/// reconstructing the full body for pass-through in that case. See
-/// `security::csrf::collect_body_prefix` for the request-body sibling this
-/// mirrors.
+/// Read `body` up to `limit` bytes and keep the full body. See
+/// `security::body_prefix::collect_body_prefix`.
 async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
     let mut buf = Vec::<u8>::new();
     let mut stream = body.into_data_stream();
