@@ -102,6 +102,10 @@ peer not on the list completes the handshake, then the node closes the
 connection. No protocol handler sees it. When you set the list, add the
 cluster nodes too.
 
+With no `allowed_peers`, the cluster accepts only its seeds and the members
+that it knows, unless `[cluster] accept_any_iroh_peer = true`. See
+[who may connect over iroh](clustering.md#who-may-connect-over-iroh).
+
 The endpoint asks each new client to prove its address (a QUIC retry) before
 the handshake. This adds one round trip to a new connection. A flood from
 spoofed addresses then holds no handshake slot.
@@ -150,11 +154,17 @@ allowed_peers = ["af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f28938334
 - The request limits of `[server.http]` apply: head size and time, idle
   connections, `max_connections`. At shutdown, in-flight requests get
   `shutdown_timeout_secs` to finish, as on TCP.
-- **0-RTT.** The endpoint accepts TLS early data, and iroh 1.5 has no
-  switch to refuse it. rustls makes each session ticket single-use, so a
-  captured early request can run at most once more, in a race. Autumn's own
-  clients never send early data. A route that changes state and must not
-  run twice uses an idempotency key (the `idempotency` feature).
+- **0-RTT.** The endpoint keeps no TLS session tickets, so Autumn's own
+  clients (`http::Client`, the gateway, the cluster, the CLI) never send
+  early data. You cannot stop the server from accepting early data: iroh 1.5
+  has no switch for it. So another iroh client can send early data. rustls makes each session ticket single-use, so a captured
+  early request can run at most once more, in a race. A route that changes
+  state and must not run twice uses an idempotency key (the `idempotency`
+  feature).
+- **Rate limits.** `[security.rate_limit]` keys on the peer's `fd00::/8`
+  address, so each endpoint id has its own bucket. A forwarded header cannot
+  move a request to another bucket. A new endpoint id costs nothing, so set
+  `allowed_peers` to limit who can call.
 
 ## Call a service over iroh
 
@@ -313,11 +323,24 @@ secret = "a-shared-secret-at-least-16-bytes"
 seed_peers = ["af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d@10.0.0.4:7947"]
 ```
 
-See [Embedded Clustering](clustering.md#the-iroh-transport).
+The node at `10.0.0.4` must also name this node in its `seed_peers`: a node
+accepts only the peers that it knows. See
+[who may connect over iroh](clustering.md#who-may-connect-over-iroh).
 
 ## Check it
 
-`autumn doctor` has an `iroh` check. It fails when group or others can access
-the key file (it warns with `allow_readable_secret_key`), when the file holds
-no key, and when `[cluster] enabled = true` with `transport = "iroh"` is set
-and `[iroh]` is off. It shows the relay and lookup modes.
+`autumn doctor` has an `iroh` check. It fails when:
+
+- group or others can access the key file (it warns with
+  `allow_readable_secret_key`);
+- the file holds no key;
+- `[cluster] enabled = true` with `transport = "iroh"` is set and `[iroh]` is
+  off;
+- `serve_app = true` has no `allowed_peers` and no `serve_app_to_any_peer`.
+  Boot checks this also when `[iroh]` is off.
+
+It warns when `serve_app_to_any_peer` or `[cluster] accept_any_iroh_peer`
+admits any peer and `allowed_peers` is empty. It also warns when a cluster on
+iroh has no `seed_peers` (it then admits no peer), and when doctor cannot
+read the key file. It shows all the warnings at once, and the relay and
+lookup modes.

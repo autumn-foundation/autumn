@@ -220,6 +220,10 @@ impl ClusterNode {
             metrics: ClusterMetrics::default(),
         });
 
+        // Give the transport its targets before it accepts. The iroh transport
+        // accepts only the peers that it knows. The first push round starts
+        // one interval later.
+        let _ = push_targets(&inner.lock_state(), &inner);
         inner.transport.start(&inner.shutdown, &inner.entropy);
         runtime.spawn(push_loop(Arc::clone(&inner), inner.shutdown.child_token()));
         runtime.spawn(receive_loop(
