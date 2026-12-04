@@ -71,9 +71,10 @@ def lookup(fn, dataset):
     return literals(fn_body(fn).split("_ =>", 1)[1])[0]
 
 
-# The batch is in `postgres_batch_sql`. Revisions before it have the batch in
-# `sweep_postgres`.
-batch_fn = "postgres_batch_sql" if "fn postgres_batch_sql(" in text else "sweep_postgres"
+# The batch is in `postgres_batch_sql`. Some revisions have it in
+# `sweep_batch_sql`, and older ones in `sweep_postgres`.
+batch_fn = next(f for f in ("postgres_batch_sql", "sweep_batch_sql", "sweep_postgres")
+                if f"fn {f}(" in text)
 delete = next(s for s in literals(fn_body(batch_fn)) if s.startswith("DELETE FROM"))
 count = next(s for s in literals(fn_body("count_stale")) if s.startswith("SELECT COUNT"))
 
@@ -81,12 +82,15 @@ count = next(s for s in literals(fn_body("count_stale")) if s.startswith("SELECT
 def order(dataset):
     """`{order}`: " ORDER BY <sweep_order>", or "" where sweep_order is None."""
     got = arm("sweep_order", dataset)
+    if got is None:
+        sys.exit(f"extract_sql.py: no `sweep_order` arm names {dataset}")
     return f" ORDER BY {got[0]}" if got else ""
 
 
 # Per-dataset helpers the batch format! may name, besides the table and
-# predicate.
-helpers = {"key": lambda d: lookup("sweep_key_column", d), "order": order}
+# predicate. `key` is the primary key: equivalence.sh sorts the survivors by it.
+KEYS = {"JobTracking": "key"}
+helpers = {"key": lambda d: KEYS.get(d, "id"), "order": order}
 
 for var, dataset in (("JOBS", "JobHistory"), ("TRACK", "JobTracking"),
                      ("HOOKS", "CommitHooks"), ("EXP", "ExperimentAssignments")):

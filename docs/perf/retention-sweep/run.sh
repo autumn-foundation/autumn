@@ -6,13 +6,13 @@
 # from the source at the checked-out commit. pg_stat_statements and the table
 # counters are reset before each table's pass and printed after it.
 #
-#   run.sh <rows> [window_days]     (PG* env set; PGDATABASE default `ledger`)
+#   run.sh <rows> [window_days] [data_retention.rs]     (PG* env set; PGDATABASE default `ledger`)
 set -euo pipefail
-n=${1:?rows}; days=${2:-30}
+n=${1:?rows}; days=${2:-30}; src=${3:-}
 here=$(cd "$(dirname "$0")" && pwd)
 export PGDATABASE=${PGDATABASE:-ledger}
 export PGOPTIONS="${PGOPTIONS:-} -c client_min_messages=warning"
-eval "$(python3 "$here/extract_sql.py")"
+eval "$(python3 "$here/extract_sql.py" ${src:+"$src"})"
 psql -q -X -v ON_ERROR_STOP=1 -v n="$n" -f "$here/fixture.sql" >/dev/null
 
 pass() { # table count-sql batch-sql

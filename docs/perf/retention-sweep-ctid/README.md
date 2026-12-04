@@ -141,3 +141,8 @@ The four batch statements have new fingerprints: `cd4b4da6e2411405`
 (`autumn_experiment_assignments`). `../retention-sweep/catalog_record.py` and
 `scripts/perf/ledger_catalog.py update` wrote them. The profiles of the
 replaced statements are removed.
+
+Later, `autumn_jobs` batches lost their index order. Profile
+`0d1389f5360a67ac` replaced `cd4b4da6e2411405`. See
+`../retention-sweep/README.md`, "Jobs in heap order, and SQLite batches by
+rowid".
