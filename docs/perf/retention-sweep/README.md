@@ -218,3 +218,5 @@ The three changed statements have new fingerprints. Their profiles
 `7c6b620cb30dff6f.toml`) come from `catalog_record.py` and
 `scripts/perf/ledger_catalog.py update`. The profiles of the replaced
 statements are removed.
+
+A later change replaced these three profiles. See `../retention-sweep-ctid`.
