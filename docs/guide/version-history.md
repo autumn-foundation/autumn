@@ -56,6 +56,28 @@ migration appends rows going forward; existing rows are not backfilled (the
 table starts empty for that model). This is by design — retroactive history is
 unknowable.
 
+### Indexes
+
+The table has two secondary indexes. History reads use them:
+
+| Index | Columns |
+|---|---|
+| `idx_autumn_version_history_record` | `table_name, record_id, recorded_at` |
+| `idx_autumn_version_history_tenant_record` | `table_name, tenant_id, record_id, recorded_at` |
+
+Each append writes to every index, so Autumn keeps only the indexes that the
+framework reads. Migration `20261203154127_drop_unread_version_history_indexes`
+drops `idx_autumn_version_history_time` and `idx_autumn_version_history_actor`.
+See [ADR 0056](../adr/0056-version-history-indexes.md).
+
+If your app queries this table by `actor`, add your own index in an app
+migration. Use a name that does not start with `idx_autumn_`:
+
+```sql
+CREATE INDEX IF NOT EXISTS app_version_history_actor
+    ON _autumn_version_history (actor, recorded_at DESC);
+```
+
 ## Retrieving history
 
 The generated repository exposes a `version_history` method:
