@@ -980,6 +980,50 @@ async fn a_failing_dataset_is_reported_without_aborting_the_run() {
     assert!(failure.metadata.contains_key("error"), "{failure:?}");
 }
 
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_batch_that_fails_after_the_count_reports_the_count() {
+    // The count succeeds and the batch DELETE fails. The report keeps the
+    // count and names the table.
+    let (pool, _url, _container) = start_pg().await;
+    insert_assignment(&pool, "old-actor", 400).await;
+    {
+        let mut conn = pool.get().await.expect("conn");
+        diesel::sql_query(
+            "CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'delete refused'; END $$",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("create function");
+        diesel::sql_query(
+            "CREATE TRIGGER refuse_delete BEFORE DELETE ON autumn_experiment_assignments \
+             FOR EACH ROW EXECUTE PROCEDURE refuse_delete()",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("create trigger");
+    }
+
+    let state = state_with(&pool, config_with_windows());
+    let reports = run_retention(&state, &RetentionRunOptions::default())
+        .await
+        .expect("the run itself must not fail");
+
+    let assignments = reports
+        .iter()
+        .find(|r| r.dataset == "experiment_assignments")
+        .expect("reported");
+    let error = assignments.error.as_deref().expect("the batch failed");
+    assert!(
+        error.contains("autumn_experiment_assignments") && error.contains("delete refused"),
+        "{error}"
+    );
+    assert_eq!(assignments.eligible_rows, Some(1), "{assignments:?}");
+    assert_eq!(assignments.rows_removed, 0, "{assignments:?}");
+    assert!(assignments.truncated, "{assignments:?}");
+}
+
 /// An audit sink whose every write fails, like a full archive disk.
 struct UnwritableAuditSink;
 
