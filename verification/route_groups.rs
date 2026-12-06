@@ -6,7 +6,7 @@ verus! {
 //
 // The runtime is `RolePreset::mounts_group`, `Role::mounts_group`,
 // `retain_mounted_groups` in `crates/autumn-web/src/app.rs` and
-// `groups_mounted_by_no_preset` in `crates/autumn-web/src/config.rs`. A group is an
+// `groups_mounted_by_no_preset` in `crates/autumn-web/src/config/route_groups.rs`. A group is an
 // integer here. The proofs show:
 //
 // - A role without `mount` mounts every group.

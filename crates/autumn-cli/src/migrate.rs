@@ -1424,7 +1424,7 @@ fn profile_file_lookup_names(profile: &str) -> Vec<String> {
 }
 
 /// Read `autumn.toml`, layering profile overrides the same way the runtime
-/// loader does (see `crates/autumn-web/src/config.rs`):
+/// loader does (see `crates/autumn-web/src/config/load.rs`):
 ///
 ///   `autumn.toml` ← `[profile.{name}]` (inline) ← `autumn-{profile}.toml`
 ///
@@ -1557,7 +1557,7 @@ pub fn read_autumn_toml_table_with_profile_in_using(
 /// Deep-merge `overlay` into `base`: nested tables are merged recursively,
 /// every other value (scalars, arrays) in `overlay` replaces the matching key
 /// in `base`. Keys present only in `base` are preserved. This matches the
-/// framework's profile-overlay merge semantics (`crates/autumn-web/src/config.rs`).
+/// framework's profile-overlay merge semantics (`crates/autumn-web/src/config/env.rs`).
 fn deep_merge_toml(base: &mut toml::Table, overlay: toml::Table) {
     for (key, overlay_val) in overlay {
         match (base.get_mut(&key), overlay_val) {
