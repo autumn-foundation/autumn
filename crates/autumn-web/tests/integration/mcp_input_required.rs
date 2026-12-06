@@ -172,7 +172,7 @@ async fn declined_retry_asks_again() {
     assert_eq!(out["result"]["resultType"], "input_required", "{out}");
 }
 
-async fn assert_state_refused(resp: TestResponse) {
+fn assert_state_refused(resp: TestResponse) {
     let out = resp.json::<Value>();
     assert_eq!(out["error"]["code"], -32602, "{out}");
     assert!(
@@ -205,7 +205,7 @@ async fn tampered_state_is_refused() {
         json!({"body": {"repo": "acme/app"}}),
     )
     .await;
-    assert_state_refused(resp).await;
+    assert_state_refused(resp);
 }
 
 #[tokio::test]
@@ -223,7 +223,7 @@ async fn state_of_another_caller_is_refused() {
         json!({"body": {"repo": "acme/app"}}),
     )
     .await;
-    assert_state_refused(resp).await;
+    assert_state_refused(resp);
 }
 
 #[tokio::test]
@@ -241,7 +241,7 @@ async fn state_for_other_arguments_is_refused() {
         json!({"body": {"repo": "acme/secrets"}}),
     )
     .await;
-    assert_state_refused(resp).await;
+    assert_state_refused(resp);
 }
 
 #[tokio::test]
