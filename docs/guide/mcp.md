@@ -475,8 +475,9 @@ async fn list_issues(input: McpInput) -> Result<Json<Vec<String>>, InputRequired
   `supports_url_elicitation()` and `supports_form_elicitation()` read the
   capabilities that the client declared.
 
-**The sealed state.** The server seals `requestState` with
-`security.signing_secret` (HMAC-SHA256, with key rotation). The seal binds
+**The sealed state.** The server seals `requestState` with AES-256-GCM,
+under a key derived from `security.signing_secret` (with key rotation). The
+client can neither read nor change it. The seal binds
 the state to the credential digest of the caller (the one that tasks use),
 the tool name, a hash of the arguments, and an expiry of
 `STATE_TTL_SECS` (15 minutes). The server refuses a retry with a changed,
@@ -492,6 +493,9 @@ replica.
   never holds the handler state.
 - A direct HTTP call gets `428 Precondition Required` with
   `{"error": "input_required", "inputRequests": {...}}` and no state.
+- A task (§6) cannot carry an `InputRequiredResult`. The task completes
+  with the same tool error. The client calls the tool again after the user
+  acts.
 
 The audit records the first round as an outcome with status 428.
 

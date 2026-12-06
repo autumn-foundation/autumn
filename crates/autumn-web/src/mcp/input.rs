@@ -8,7 +8,8 @@
 //! [`McpInput`] extractor.
 //!
 //! The server seals the `requestState` of each `InputRequiredResult` with
-//! the app's signing secret. The seal binds the state to the credentials of
+//! AES-256-GCM, under a key derived from the app's signing secret. The
+//! client can neither read nor change it. The seal binds the state to the credentials of
 //! the caller, the tool, the arguments of the call and an expiry. A retry
 //! with a changed, foreign, stale or misplaced state is refused before the
 //! handler runs. The handler only sees state that it wrote itself.
@@ -31,6 +32,10 @@ use base64::Engine as _;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
+use hmac::{Hmac, Mac};
+
 use crate::security::config::ResolvedSigningKeys;
 
 /// The HTTP status of an [`InputRequired`] response to a direct call.
@@ -47,8 +52,8 @@ const MAX_STATE_BYTES: usize = 64 * 1024;
 /// The version of the sealed payload.
 const STATE_VERSION: u64 = 1;
 
-/// The domain of the MAC, so no other signed value of the app can pass as
-/// a request state.
+/// The domain of the state key and the AAD of each seal, so no other
+/// secret value of the app can pass as a request state.
 const STATE_DOMAIN: &str = "autumn-mcp-request-state.v1.";
 
 /// A handler's answer when it needs input before it can finish.
@@ -167,13 +172,13 @@ impl InputRequired {
     }
 
     /// The `InputRequiredResult` of the call, with the handler state sealed
-    /// to `binding`.
+    /// to `binding`. `None` when the state cannot be sealed.
     pub(super) fn result(
         &self,
         keys: &ResolvedSigningKeys,
         binding: &Binding<'_>,
         now_secs: i64,
-    ) -> Value {
+    ) -> Option<Value> {
         let mut result = Map::new();
         result.insert("resultType".to_owned(), json!("input_required"));
         if !self.requests.is_empty() {
@@ -184,9 +189,9 @@ impl InputRequired {
         }
         result.insert(
             "requestState".to_owned(),
-            Value::String(seal(keys, binding, now_secs, self.state.as_ref())),
+            Value::String(seal(keys, binding, now_secs, self.state.as_ref())?),
         );
-        Value::Object(result)
+        Some(Value::Object(result))
     }
 
     /// The text of a tool error for a client that cannot answer the
@@ -349,7 +354,7 @@ pub(super) struct Binding<'a> {
 pub(super) enum StateError {
     /// Not a sealed state of this server, or too large.
     Malformed,
-    /// The MAC does not verify under any signing key.
+    /// The state does not decrypt under any signing key.
     Signature,
     /// Another caller, tool or argument set.
     Binding,
@@ -361,20 +366,37 @@ impl StateError {
     pub(super) const fn message(self) -> &'static str {
         match self {
             Self::Malformed => "invalid requestState: not a sealed state",
-            Self::Signature => "invalid requestState: the seal does not verify",
+            Self::Signature => "invalid requestState: the seal does not open",
             Self::Binding => "invalid requestState: it belongs to another call",
             Self::Expired => "invalid requestState: it has expired",
         }
     }
 }
 
+/// The length of an AES-GCM nonce.
+const NONCE_LEN: usize = 12;
+
+/// The AES-256-GCM cipher of one signing key. The cipher key is
+/// `HMAC-SHA256(signing key, STATE_DOMAIN)`, so it is not the signing key
+/// itself and no other signed value of the app can open a state.
+fn state_cipher(signing_key: &[u8]) -> Option<Aes256Gcm> {
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(signing_key).ok()?;
+    mac.update(STATE_DOMAIN.as_bytes());
+    let key = mac.finalize().into_bytes();
+    Aes256Gcm::new_from_slice(&key).ok()
+}
+
 /// Seal `state` for one retry of the call that `binding` names.
+///
+/// The token is `base64url(nonce || AES-256-GCM(payload))`. The cipher
+/// gives both integrity and confidentiality: the client can neither read
+/// nor change the handler state. `None` when the OS random source fails.
 pub(super) fn seal(
     keys: &ResolvedSigningKeys,
     binding: &Binding<'_>,
     now_secs: i64,
     state: Option<&Value>,
-) -> String {
+) -> Option<String> {
     let payload = json!({
         "v": STATE_VERSION,
         "o": hex::encode(binding.owner),
@@ -383,9 +405,43 @@ pub(super) fn seal(
         "e": now_secs.saturating_add(STATE_TTL_SECS),
         "s": state,
     });
-    let body = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.to_string());
-    let mac = keys.sign(format!("{STATE_DOMAIN}{body}").as_bytes());
-    format!("{body}.{mac}")
+    let cipher = state_cipher(&keys.current)?;
+    let mut nonce = [0u8; NONCE_LEN];
+    getrandom::fill(&mut nonce).ok()?;
+    let plaintext = payload.to_string();
+    let ciphertext = cipher
+        .encrypt(
+            <&Nonce<_>>::from(&nonce),
+            Payload {
+                msg: plaintext.as_bytes(),
+                aad: STATE_DOMAIN.as_bytes(),
+            },
+        )
+        .ok()?;
+    let mut token = Vec::with_capacity(NONCE_LEN + ciphertext.len());
+    token.extend_from_slice(&nonce);
+    token.extend_from_slice(&ciphertext);
+    Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token))
+}
+
+/// Decrypt a token with the current key, then with each previous key.
+fn decrypt(keys: &ResolvedSigningKeys, token: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, ciphertext) = token.split_at_checked(NONCE_LEN)?;
+    let nonce = <&Nonce<_>>::try_from(nonce).ok()?;
+    std::iter::once(&keys.current)
+        .chain(&keys.previous)
+        .filter_map(|key| state_cipher(key))
+        .find_map(|cipher| {
+            cipher
+                .decrypt(
+                    nonce,
+                    Payload {
+                        msg: ciphertext,
+                        aad: STATE_DOMAIN.as_bytes(),
+                    },
+                )
+                .ok()
+        })
 }
 
 /// Open a sealed state. Returns the handler state on success.
@@ -398,14 +454,14 @@ pub(super) fn open(
     if token.len() > MAX_STATE_BYTES {
         return Err(StateError::Malformed);
     }
-    let (body, mac) = token.rsplit_once('.').ok_or(StateError::Malformed)?;
-    if !keys.verify(format!("{STATE_DOMAIN}{body}").as_bytes(), mac) {
-        return Err(StateError::Signature);
-    }
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(body)
+        .decode(token)
         .map_err(|_| StateError::Malformed)?;
-    let payload: Value = serde_json::from_slice(&bytes).map_err(|_| StateError::Malformed)?;
+    if bytes.len() <= NONCE_LEN {
+        return Err(StateError::Malformed);
+    }
+    let plaintext = decrypt(keys, &bytes).ok_or(StateError::Signature)?;
+    let payload: Value = serde_json::from_slice(&plaintext).map_err(|_| StateError::Malformed)?;
     if payload.get("v").and_then(Value::as_u64) != Some(STATE_VERSION) {
         return Err(StateError::Malformed);
     }
@@ -486,7 +542,7 @@ mod tests {
     #[test]
     fn a_sealed_state_opens_for_the_same_call() {
         let args = json!({"repo": "acme/app", "n": 1});
-        let token = seal(&keys("k"), &binding(&args), 100, Some(&json!({"x": 1})));
+        let token = seal(&keys("k"), &binding(&args), 100, Some(&json!({"x": 1}))).unwrap();
         let reordered = json!({"n": 1, "repo": "acme/app"});
         let state = open(&keys("k"), &binding(&reordered), 100, &token);
         assert_eq!(state, Ok(Some(json!({"x": 1}))));
@@ -495,14 +551,14 @@ mod tests {
     #[test]
     fn no_handler_state_opens_as_none() {
         let args = json!({});
-        let token = seal(&keys("k"), &binding(&args), 0, None);
+        let token = seal(&keys("k"), &binding(&args), 0, None).unwrap();
         assert_eq!(open(&keys("k"), &binding(&args), 0, &token), Ok(None));
     }
 
     #[test]
     fn another_key_does_not_verify() {
         let args = json!({});
-        let token = seal(&keys("k"), &binding(&args), 0, None);
+        let token = seal(&keys("k"), &binding(&args), 0, None).unwrap();
         assert_eq!(
             open(&keys("other"), &binding(&args), 0, &token),
             Err(StateError::Signature)
@@ -512,7 +568,7 @@ mod tests {
     #[test]
     fn a_previous_key_still_verifies() {
         let args = json!({});
-        let token = seal(&keys("old"), &binding(&args), 0, None);
+        let token = seal(&keys("old"), &binding(&args), 0, None).unwrap();
         let rotated = ResolvedSigningKeys::new(b"new".to_vec(), vec![b"old".to_vec()]);
         assert_eq!(open(&rotated, &binding(&args), 0, &token), Ok(None));
     }
@@ -520,7 +576,7 @@ mod tests {
     #[test]
     fn the_state_expires_after_the_ttl() {
         let args = json!({});
-        let token = seal(&keys("k"), &binding(&args), 0, None);
+        let token = seal(&keys("k"), &binding(&args), 0, None).unwrap();
         assert_eq!(
             open(&keys("k"), &binding(&args), STATE_TTL_SECS, &token),
             Ok(None)
@@ -534,7 +590,7 @@ mod tests {
     #[test]
     fn another_owner_tool_or_arguments_is_refused() {
         let args = json!({"repo": "a"});
-        let token = seal(&keys("k"), &binding(&args), 0, None);
+        let token = seal(&keys("k"), &binding(&args), 0, None).unwrap();
         let other_owner = Binding {
             owner: &[8; 32],
             tool: "list_issues",
@@ -555,11 +611,16 @@ mod tests {
     fn garbage_is_malformed_or_unsigned() {
         let args = json!({});
         assert_eq!(
-            open(&keys("k"), &binding(&args), 0, "no-dot"),
+            open(&keys("k"), &binding(&args), 0, "not base64!"),
             Err(StateError::Malformed)
         );
         assert_eq!(
-            open(&keys("k"), &binding(&args), 0, "abc.def"),
+            open(&keys("k"), &binding(&args), 0, "c2hvcnQ"),
+            Err(StateError::Malformed)
+        );
+        let forged = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 64]);
+        assert_eq!(
+            open(&keys("k"), &binding(&args), 0, &forged),
             Err(StateError::Signature)
         );
         let huge = "a".repeat(MAX_STATE_BYTES + 1);

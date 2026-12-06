@@ -2770,7 +2770,9 @@ async fn serve_tools_call(
             )
             .await;
         let result = if ctx.modern && asked.answerable(url, form) {
-            asked.result(&server.signing_keys, &binding, now_secs)
+            asked
+                .result(&server.signing_keys, &binding, now_secs)
+                .unwrap_or_else(|| tool_error("the server could not seal the request state"))
         } else {
             tool_error(&asked.fallback_text())
         };
@@ -3071,6 +3073,12 @@ async fn run_task(
     // A task has no HTTP response to carry `Set-Cookie` or `Server-Timing`.
     outcome.status = Some(status);
     outcome.request_id = request_id;
+    // A task result cannot carry an `InputRequiredResult`. The task completes
+    // with a tool error that holds each message and URL, and never the state.
+    if let Some(marker) = response.extensions().get::<input::InputRequiredMarker>() {
+        let result = tool_error(&marker.0.fallback_text());
+        return (result, outcome, Disposition::Settled, None);
+    }
     // Limit how many task results buffer at once. The caller keeps the
     // permit until the result is stored.
     let permit = server.tasks.buffer_permit().await;
