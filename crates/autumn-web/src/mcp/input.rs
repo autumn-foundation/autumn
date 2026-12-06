@@ -390,7 +390,8 @@ fn state_cipher(signing_key: &[u8]) -> Option<Aes256Gcm> {
 ///
 /// The token is `base64url(nonce || AES-256-GCM(payload))`. The cipher
 /// gives both integrity and confidentiality: the client can neither read
-/// nor change the handler state. `None` when the OS random source fails.
+/// nor change the handler state. `None` when the OS random source fails,
+/// or when the token is larger than `open` accepts.
 pub(super) fn seal(
     keys: &ResolvedSigningKeys,
     binding: &Binding<'_>,
@@ -421,7 +422,9 @@ pub(super) fn seal(
     let mut token = Vec::with_capacity(NONCE_LEN + ciphertext.len());
     token.extend_from_slice(&nonce);
     token.extend_from_slice(&ciphertext);
-    Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token))
+    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token);
+    // `open` refuses a larger token, so a larger one could never be used.
+    (token.len() <= MAX_STATE_BYTES).then_some(token)
 }
 
 /// Decrypt a token with the current key, then with each previous key.
@@ -605,6 +608,16 @@ mod tests {
         for b in [other_owner, other_tool, binding(&other_args)] {
             assert_eq!(open(&keys("k"), &b, 0, &token), Err(StateError::Binding));
         }
+    }
+
+    #[test]
+    fn a_state_too_large_to_open_is_not_sealed() {
+        let args = json!({});
+        let big = json!("x".repeat(MAX_STATE_BYTES));
+        assert_eq!(seal(&keys("k"), &binding(&args), 0, Some(&big)), None);
+        let fits = json!("x".repeat(MAX_STATE_BYTES / 2));
+        let token = seal(&keys("k"), &binding(&args), 0, Some(&fits)).unwrap();
+        assert_eq!(open(&keys("k"), &binding(&args), 0, &token), Ok(Some(fits)));
     }
 
     #[test]

@@ -2772,7 +2772,9 @@ async fn serve_tools_call(
         let result = if ctx.modern && asked.answerable(url, form) {
             asked
                 .result(&server.signing_keys, &binding, now_secs)
-                .unwrap_or_else(|| tool_error("the server could not seal the request state"))
+                .unwrap_or_else(|| {
+                    tool_error("the server could not seal the request state: it is too large")
+                })
         } else {
             tool_error(&asked.fallback_text())
         };
