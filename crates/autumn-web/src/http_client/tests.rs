@@ -14,6 +14,7 @@ use crate::retry_budget::{RetryBudget, RetryBudgets, RetryKind};
 use super::budget::{
     RetryGate, breaker_for_url, is_idempotent_method, is_iroh_url, is_retryable_status, url_host,
 };
+#[cfg(feature = "reporting")]
 use super::capsule::{caller_headers, http_error_kind, rebuild_client_error};
 use super::client::{Client, SharedThrottle, install_shared_throttle};
 use super::error::ClientError;
