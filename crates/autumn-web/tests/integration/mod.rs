@@ -260,6 +260,8 @@ mod maud_render;
 #[cfg(feature = "mcp")]
 mod mcp_endpoint;
 #[cfg(feature = "mcp")]
+mod mcp_input_required;
+#[cfg(feature = "mcp")]
 mod mcp_modern;
 #[cfg(feature = "mcp")]
 mod mcp_plugin;

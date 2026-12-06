@@ -433,6 +433,68 @@ curl -s http://127.0.0.1:3000/mcp \
 
 ---
 
+### Input required: ask the user, then retry
+
+A tool can need input before it can finish: a third-party account to
+connect, a confirmation, a missing value. On the modern protocol
+(`2026-07-28`), the handler returns `InputRequired`. The server answers
+`tools/call` with an `InputRequiredResult`. The client gets the input from
+the user and retries the call. The retry reaches the handler with the
+answers in `McpInput`.
+
+```rust,no_run
+use autumn_web::mcp::{InputRequired, McpInput};
+use autumn_web::prelude::*;
+use serde_json::json;
+
+#[post("/api/issues")]
+#[api_doc(mcp, summary = "List the issues of a repository")]
+async fn list_issues(input: McpInput) -> Result<Json<Vec<String>>, InputRequired> {
+    if !input.accepted("connect") {
+        return Err(InputRequired::new()
+            .elicit_url(
+                "connect",
+                "Connect your GitHub account.",
+                "https://app.example.com/connect/github",
+            )
+            .state(json!({ "repo": "acme/app" })));
+    }
+    // input.state() is the state of the first round: {"repo": "acme/app"}.
+    Ok(Json(vec![]))
+}
+```
+
+- `elicit_url(key, message, url)` asks the client to open a URL. Use it
+  for a third-party OAuth flow. The credential never passes through the
+  client. Your connect page must check that the user who opens the URL is
+  the user who made the call.
+- `elicit_form(key, message, schema)` asks for values that match a flat
+  JSON Schema.
+- `McpInput::response(key)`, `action(key)` and `accepted(key)` read the
+  answers of the retry. `state()` reads the state of the first round.
+  `supports_url_elicitation()` and `supports_form_elicitation()` read the
+  capabilities that the client declared.
+
+**The sealed state.** The server seals `requestState` with
+`security.signing_secret` (HMAC-SHA256, with key rotation). The seal binds
+the state to the credential digest of the caller (the one that tasks use),
+the tool name, a hash of the arguments, and an expiry of
+`STATE_TTL_SECS` (15 minutes). The server refuses a retry with a changed,
+foreign, expired or misplaced state with `-32602` before the handler runs.
+A handler sees only state that it wrote itself. With no signing secret,
+the key is random for each process. Then a retry must reach the same
+replica.
+
+**Fallbacks.**
+
+- A legacy client, or a modern client that does not declare a requested
+  mode, gets a tool error. The error lists each message and each URL. It
+  never holds the handler state.
+- A direct HTTP call gets `428 Precondition Required` with
+  `{"error": "input_required", "inputRequests": {...}}` and no state.
+
+The audit records the first round as an outcome with status 428.
+
 ## 5. Streaming progressive results over SSE
 
 A long-running tool — a code search over a large graph, a multi-step report, a

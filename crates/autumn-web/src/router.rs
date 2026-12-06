@@ -942,6 +942,12 @@ fn build_router_pre_state(
                 tasks,
                 instructions,
                 catalog,
+                // Seals the `requestState` of an `InputRequiredResult`. With no
+                // configured secret the key is random per process, so a retry
+                // that reaches another replica asks for the input again.
+                signing_keys: std::sync::Arc::new(crate::security::config::resolve_signing_keys(
+                    &config.security.signing_secret,
+                )),
             };
             let mut mcp_router =
                 crate::mcp::build_mcp_router(&mount_path, tools, dispatch, wiring, endpoint_layer);
@@ -8309,6 +8315,10 @@ mod tests {
             tasks: crate::mcp::McpTaskConfig::default(),
             instructions: None,
             catalog: crate::mcp::McpCatalog::Full,
+            signing_keys: std::sync::Arc::new(crate::security::config::ResolvedSigningKeys::new(
+                b"test".to_vec(),
+                Vec::new(),
+            )),
         };
         let mcp_router =
             crate::mcp::build_mcp_router("/mcp", Vec::new(), axum::Router::new(), wiring, None);
