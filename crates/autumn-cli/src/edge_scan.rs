@@ -204,6 +204,7 @@ const ORIGIN_ONLY_EXTRACTORS: &[(&str, &str)] = &[
     ("Csv", "a request body"),
     ("Multipart", "a request body"),
     ("Request", "the whole request"),
+    ("McpInput", "MCP retry input"),
     // axum's own extractors. The edge passes only `Path`, `Query` and
     // `HeaderMap` from the request.
     ("Bytes", "a request body"),

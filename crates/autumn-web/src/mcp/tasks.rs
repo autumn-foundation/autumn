@@ -160,6 +160,11 @@ impl Owner {
         Self(hasher.finalize().into())
     }
 
+    /// The digest bytes.
+    pub(super) const fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     fn matches(&self, other: &Self) -> bool {
         self.0.ct_eq(&other.0).into()
     }
