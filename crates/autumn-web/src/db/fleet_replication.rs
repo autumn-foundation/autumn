@@ -4054,15 +4054,9 @@ mod tests {
         let (fleet, replication, flaky) = outage_fleet(tmp.path(), Duration::from_secs(5));
         let key = park_one(&fleet).await;
         flaky.down.store(false, Ordering::SeqCst);
-        // Another thread holds the replica for three seconds.
+        // Another thread holds the replica until the pass returns.
         let replica = replication.parked().get(&key).cloned().unwrap();
-        let (held_tx, held) = std::sync::mpsc::channel();
-        let holder = std::thread::spawn(move || {
-            let _guard = replica.replicator.lock().unwrap();
-            held_tx.send(()).unwrap();
-            std::thread::sleep(Duration::from_secs(3));
-        });
-        held.recv().unwrap();
+        let (holder, release) = hold_replica_lock(replica);
         let reads = std::sync::atomic::AtomicUsize::new(0);
         let began = std::time::Instant::now();
         crate::time::spawn_blocking({
@@ -4080,12 +4074,12 @@ mod tests {
         })
         .await
         .unwrap();
+        // The lock is still held, so the pass returned without it.
         assert!(
-            began.elapsed() < Duration::from_secs(2),
+            release_replica_lock(holder, &release),
             "the pass must not wait out the lock: {:?}",
             began.elapsed()
         );
-        holder.join().unwrap();
         assert_eq!(replication.closing(), 1, "nothing shipped");
     }
 
@@ -4098,25 +4092,51 @@ mod tests {
         let db = fleet.open(&key).await.unwrap();
         exec(&db, "CREATE TABLE notes (body TEXT NOT NULL)").await;
         drop(db);
-        // The loop thread holds the replica for three seconds.
+        // The loop thread holds the replica until the close returns.
         let replica = replication.active().get(&key).cloned().unwrap();
-        let (held_tx, held) = std::sync::mpsc::channel();
-        let holder = std::thread::spawn(move || {
-            let _guard = replica.replicator.lock().unwrap();
-            held_tx.send(()).unwrap();
-            std::thread::sleep(Duration::from_secs(3));
-        });
-        held.recv().unwrap();
+        let (holder, release) = hold_replica_lock(replica);
         replication.set_shutdown_cutoff(Some(std::time::Instant::now()));
         let began = std::time::Instant::now();
         fleet.close(&key).await;
+        // The lock is still held, so the close returned without it.
         assert!(
-            began.elapsed() < Duration::from_secs(2),
+            release_replica_lock(holder, &release),
             "the close must not wait out the lock: {:?}",
             began.elapsed()
         );
-        holder.join().unwrap();
         assert_eq!(replication.closing(), 1, "parked, not shipped");
+    }
+
+    /// How long a test holder keeps a replica's lock when nobody releases it.
+    /// A call that waits for the lock returns only after this.
+    const HOLD_LIMIT: Duration = Duration::from_secs(30);
+
+    /// Hold `replica`'s lock on another thread until the returned sender
+    /// fires, or for [`HOLD_LIMIT`]. Returns once the lock is held.
+    fn hold_replica_lock(
+        replica: Arc<ActiveReplica>,
+    ) -> (std::thread::JoinHandle<bool>, std::sync::mpsc::Sender<()>) {
+        let (held_tx, held) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _guard = replica.replicator.lock().unwrap();
+            held_tx.send(()).unwrap();
+            // `true` when released by the test, `false` when the limit ran out.
+            release.recv_timeout(HOLD_LIMIT).is_ok()
+        });
+        held.recv().unwrap();
+        (holder, release_tx)
+    }
+
+    /// Release a lock taken by [`hold_replica_lock`]. `true` if the holder
+    /// still held it, that is, the call under test returned without the lock.
+    /// No wall-clock budget: a slow runner cannot fail it.
+    fn release_replica_lock(
+        holder: std::thread::JoinHandle<bool>,
+        release: &std::sync::mpsc::Sender<()>,
+    ) -> bool {
+        let _ = release.send(());
+        holder.join().unwrap()
     }
 
     // --- Many busy databases per process ---
