@@ -195,6 +195,7 @@ fn plan_model_with_options_impl(
 ) -> Result<Plan, GenerateError> {
     ensure_project_root(project_root)?;
     validate_resource_name(name)?;
+    validate_table_inference(name)?;
     let mut fields = parse_fields(field_tokens)?;
     apply_unique_flags(&mut fields, &options.uniques)?;
     validate_field_names(&fields)?;
@@ -1682,17 +1683,17 @@ pub(super) fn validate_resource_name(name: &str) -> Result<(), GenerateError> {
             ),
         ));
     }
-    validate_table_inference(name, &snake_name)
+    Ok(())
 }
 
-/// The generators name the table from the resource name and emit a bare
-/// `#[autumn_web::model]` on its `PascalCase` struct, which infers the table
-/// back from the struct name (#1753). A segment that starts with a digit, a
+/// For a generator that names the table from the resource name and emits a
+/// bare `#[autumn_web::model]` on its `PascalCase` struct, which infers the
+/// table back from the struct name (#1753). A segment that starts with a digit, a
 /// doubled `_` or a trailing `_` does not survive that trip (`post_2` →
 /// `Post2` → `post2s`), so the app would name a schema module that does not
 /// exist.
-fn validate_table_inference(name: &str, snake_name: &str) -> Result<(), GenerateError> {
-    let table = super::naming::pluralize(snake_name);
+pub(super) fn validate_table_inference(name: &str) -> Result<(), GenerateError> {
+    let table = super::naming::pluralize(&super::naming::snake(name));
     let struct_name = super::naming::pascal(name);
     let ident = syn::Ident::new(&struct_name, proc_macro2::Span::call_site());
     let inferred = autumn_macros_support::naming::infer_table_name(&ident);
@@ -3200,6 +3201,18 @@ mod tests {
                     "'{part}' missing from: {msg}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn resource_name_check_alone_still_accepts_names_model_cannot_infer() {
+        // `db pull` and the non-model generators share `validate_resource_name`.
+        // Introspection writes `#[model(table = "post_2s")]` explicitly, so a
+        // `post_2s` table must still pull; only the bare-`#[model]` generators
+        // add `validate_table_inference`.
+        for name in ["post_2", "post_", "blog__post", "HTTP_log"] {
+            assert!(validate_resource_name(name).is_ok(), "{name}");
+            assert!(validate_table_inference(name).is_err(), "{name}");
         }
     }
 

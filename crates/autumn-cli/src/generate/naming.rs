@@ -368,14 +368,19 @@ mod tests {
             );
         }
 
-        /// Every resource name `generate model` accepts names the same table
-        /// in `schema.rs` as `#[model]` infers from the emitted struct.
+        /// Every resource name the model generators accept names the same
+        /// table in `schema.rs` as `#[model]` infers from the emitted struct.
         #[test]
         fn accepted_resource_names_round_trip_to_the_inferred_table(
             name in "[a-zA-Z][a-zA-Z0-9_]{0,12}"
         ) {
             proptest::prop_assume!(super::super::model::validate_resource_name(&name).is_ok());
-            proptest::prop_assert_eq!(pluralize(&snake(&name)), macro_inferred_table(&name));
+            let refused = super::super::model::validate_table_inference(&name).is_err();
+            proptest::prop_assert_eq!(
+                refused,
+                pluralize(&snake(&name)) != macro_inferred_table(&name),
+                "the model generators must refuse exactly the names whose table #[model] cannot infer"
+            );
         }
     }
 }
