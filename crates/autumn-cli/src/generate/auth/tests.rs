@@ -6885,3 +6885,120 @@ fn plan_auth_model_includes_delete_requested_at_field() {
         "User model must include deletion tracking field: {model}"
     );
 }
+
+// ── Scheduled deletion signs out every device (issue #3915) ──────────────
+
+/// The source of the generated `schedule_account_deletion` helper.
+fn schedule_helper(routes: &str) -> &str {
+    let start = routes
+        .find("async fn schedule_account_deletion(")
+        .expect("schedule_account_deletion missing");
+    let len = routes[start..]
+        .find("\n}\n")
+        .expect("schedule_account_deletion has no end");
+    &routes[start..start + len]
+}
+
+/// #3915: one transaction schedules the deletion and revokes every tracked
+/// session and remember chain of the account.
+#[test]
+fn schedule_account_deletion_revokes_all_credentials_in_one_txn() {
+    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let helper = schedule_helper(&routes);
+    let txn_at = helper
+        .find(".transaction::<")
+        .unwrap_or_else(|| panic!("no transaction: {helper}"));
+    let txn = &helper[txn_at..];
+    for needle in [
+        "users::delete_requested_at.eq(Some(",
+        "users::delete_scheduled_at.eq(Some(",
+        "user_sessions::table.filter(user_sessions::user_id.eq(user_id))",
+        "user_remember_tokens::table.filter(user_remember_tokens::user_id.eq(user_id))",
+    ] {
+        assert!(txn.contains(needle), "txn must contain `{needle}`: {txn}");
+    }
+    assert!(
+        !txn.contains("token_digest.ne("),
+        "the txn must revoke every session, the current one too: {txn}"
+    );
+}
+
+/// #3915: the self-service and the admin route both use the helper.
+#[test]
+fn both_deletion_routes_use_schedule_account_deletion() {
+    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    for (handler, call) in [
+        (
+            "delete_account",
+            "schedule_account_deletion(&mut db, user_id).await?",
+        ),
+        (
+            "admin_delete_account",
+            "let updated = schedule_account_deletion(&mut db, user_id).await?",
+        ),
+    ] {
+        let body = handler_body(&routes, handler);
+        assert!(body.contains(call), "{handler} must call `{call}`: {body}");
+        assert!(
+            !body.contains("delete_requested_at.eq(Some("),
+            "{handler} must not set the columns outside the helper: {body}"
+        );
+    }
+}
+
+/// #3915: a wrong confirmation must not sign the user out anywhere.
+#[test]
+fn delete_account_revokes_only_after_confirmation_matches() {
+    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let body = handler_body(&routes, "delete_account");
+    let confirm_at = body
+        .find("form.confirmation.trim() != \"DELETE\"")
+        .expect("delete_account must check the confirmation");
+    let call_at = body
+        .find("schedule_account_deletion(")
+        .expect("schedule call missing");
+    assert!(confirm_at < call_at, "confirm before revoke: {body}");
+}
+
+/// #3915: `delete_account` clears the remember cookie on this browser, so
+/// `remember_me` cannot sign the user in again on the next request.
+#[test]
+fn delete_account_clears_remember_cookie() {
+    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let body = handler_body(&routes, "delete_account");
+    assert!(
+        body.contains("append_set_cookie(&mut response, &build_remember_clear_cookie("),
+        "delete_account must clear the remember cookie: {body}"
+    );
+    assert!(
+        body.contains("session.destroy().await"),
+        "delete_account must destroy the session: {body}"
+    );
+}
+
+/// #3915: cancel needs the same step-up as delete, so a stale device cannot
+/// undo an erasure without the password.
+#[test]
+fn cancel_delete_account_requires_step_up() {
+    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let fn_at = routes
+        .find("pub async fn cancel_delete_account(")
+        .expect("cancel_delete_account missing");
+    let attrs_at = routes[..fn_at]
+        .rfind("\n///")
+        .expect("cancel_delete_account has no doc comment");
+    let attrs = &routes[attrs_at..fn_at];
+    assert!(attrs.contains("#[secured]"), "missing #[secured]: {attrs}");
+    assert!(attrs.contains("#[step_up]"), "missing #[step_up]: {attrs}");
+}
+
+/// #3915: the GDPR guide tells the developer that a scheduled deletion signs
+/// out every device.
+#[test]
+fn gdpr_docs_state_scheduled_deletion_signs_out_every_device() {
+    let docs = super::docs_template::render_gdpr_docs_file();
+    assert!(
+        docs.contains("Signs out every device (sessions and remember-me chains)"),
+        "gdpr guide must state the sign-out: {docs}"
+    );
+}

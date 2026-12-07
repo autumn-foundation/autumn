@@ -965,6 +965,63 @@ fn revoke_other_sessions_keeps_current_session_alive() {{
         "sessions page must render for the surviving session:\n{{resp_page}}"
     );
 }}
+
+/// The `name=value` of the cookie `name` in the `Set-Cookie` headers.
+fn named_cookie(resp: &str, name: &str) -> Option<String> {{
+    resp.lines()
+        .filter(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
+        .filter_map(|l| l.splitn(2, ':').nth(1))
+        .map(|v| v.split(';').next().unwrap_or("").trim().to_owned())
+        .find(|c| c.starts_with(&format!("{{name}}=")))
+}}
+
+/// Scheduling account deletion signs out every device, also the
+/// remember-me cookie (issue #3915). The test cancels the deletion before it
+/// asserts, so the shared account stays usable.
+#[test]
+fn scheduled_deletion_signs_out_every_device() {{
+    let Some(base) = base_url() else {{
+        eprintln!("skipping: AUTUMN_TEST_BASE_URL not set");
+        return;
+    }};
+    let Some((email, password)) = confirmed_account() else {{
+        eprintln!("skipping: AUTUMN_TEST_CONFIRMED_EMAIL/PASSWORD not set");
+        return;
+    }};
+    let _serial = REVOKE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let cookie_a = login(&base, &email, &password);
+    let cookie_b = login(&base, &email, &password);
+    let remember_login = post_form(
+        &base,
+        "/login",
+        &format!("email={{email}}&password={{password}}&remember=on"),
+        "",
+    );
+    // `None` when `[auth.remember]` is off or uses another cookie name.
+    let remember = named_cookie(&remember_login, "autumn.remember");
+
+    let deleted = post_form(&base, "/account/delete", "confirmation=DELETE", &cookie_a);
+    let resp_b = get(&base, "/account", &cookie_b);
+    let resp_remember = remember.as_ref().map(|c| get(&base, "/account", c));
+
+    // Cancel first, so a failed assert does not leave the account scheduled.
+    let cookie_c = login(&base, &email, &password);
+    let cancelled = post_form(&base, "/account/delete/cancel", "", &cookie_c);
+
+    assert!(deleted.contains(" 200"), "delete failed:\n{{deleted}}");
+    assert!(
+        resp_b.contains("HTTP/1.1 401") || resp_b.contains("HTTP/1.0 401"),
+        "another device must be signed out:\n{{resp_b}}"
+    );
+    if let Some(resp) = resp_remember {{
+        assert!(
+            !resp.contains(" 200"),
+            "the remember-me cookie must not sign in again:\n{{resp}}"
+        );
+    }}
+    assert!(cancelled.contains(" 30"), "cancel failed:\n{{cancelled}}");
+}}
 "#
     )
 }

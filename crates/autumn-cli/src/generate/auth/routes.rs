@@ -3303,11 +3303,43 @@ pub async fn delete_account_form(
     }}).into_response())
 }}
 
+/// Schedules the deletion of `{snake_name}_id` (30-day grace period) and signs
+/// the account out on every device, in one transaction (#3915).
+///
+/// Deletes all `{sess_table}` rows, the current one too, and all
+/// `{rem_table}` chains. A soft schedule deletes no account row, so the FK
+/// cascade does not do this. Returns the count of updated account rows: 0
+/// when the account does not exist.
+async fn schedule_account_deletion(db: &mut Db, {snake_name}_id: i64) -> AutumnResult<usize> {{
+    let now = autumn_web::time::ambient_civil_utc();
+    let grace_until = now + autumn_web::time::SignedDuration::from_hours(30 * 24);
+    (**db)
+        .transaction::<_, diesel::result::Error, _>(async move |conn| {{
+            let updated = diesel::update({table}::table.find({snake_name}_id))
+                .set((
+                    {table}::delete_requested_at.eq(Some(autumn_web::db::SqlDateTime::from(now))),
+                    {table}::delete_scheduled_at.eq(Some(autumn_web::db::SqlDateTime::from(grace_until))),
+                ))
+                .execute(conn)
+                .await?;
+            diesel::delete({sess_table}::table.filter({sess_table}::user_id.eq({snake_name}_id)))
+                .execute(conn)
+                .await?;
+            diesel::delete({rem_table}::table.filter({rem_table}::user_id.eq({snake_name}_id)))
+                .execute(conn)
+                .await?;
+            Ok(updated)
+        }})
+        .await
+        .map_err(|_| AutumnError::internal_server_error_msg("Failed to schedule deletion."))
+}}
+
 /// `POST /account/delete` — schedule account for deletion (GDPR Article 17).
 ///
 /// Records `delete_requested_at` and `delete_scheduled_at` (30-day grace period)
 /// then writes an audit log entry. A background sweeper handles the hard-delete
-/// once the grace period expires. The user is logged out immediately.
+/// once the grace period expires. The user is logged out on every device: one
+/// transaction deletes all tracked sessions and remember-me chains (#3915).
 #[secured]
 #[step_up]
 #[post("/account/delete")]
@@ -3328,17 +3360,7 @@ pub async fn delete_account(
         }}).into_response());
     }}
 
-    let now = autumn_web::time::ambient_civil_utc();
-    let grace_until = now + autumn_web::time::SignedDuration::from_hours(30 * 24);
-
-    diesel::update({table}::table.find({snake_name}_id))
-        .set((
-            {table}::delete_requested_at.eq(Some(autumn_web::db::SqlDateTime::from(now))),
-            {table}::delete_scheduled_at.eq(Some(autumn_web::db::SqlDateTime::from(grace_until))),
-        ))
-        .execute(&mut *db)
-        .await
-        .map_err(|_| AutumnError::internal_server_error_msg("Failed to schedule deletion."))?;
+    schedule_account_deletion(&mut db, {snake_name}_id).await?;
 
     autumn_web::audit::write_from_state(
         &state,
@@ -3355,7 +3377,7 @@ pub async fn delete_account(
 
     session.destroy().await;
 
-    Ok(crate::layout("Deletion Scheduled", "/account/delete", html! {{}}, html! {{
+    let mut response = crate::layout("Deletion Scheduled", "/account/delete", html! {{}}, html! {{
         h1 {{ "Account Deletion Scheduled" }}
         p {{
             "Your account has been scheduled for deletion in 30 days. \
@@ -3365,15 +3387,21 @@ pub async fn delete_account(
             "If you change your mind, log in within 30 days and visit \
              your account settings to cancel."
         }}
-    }}).into_response())
+    }}).into_response();
+    // Remove the remember-me cookie from this browser. Its chain is gone.
+    let config = state.config_arc();
+    append_set_cookie(&mut response, &build_remember_clear_cookie(&config.auth.remember));
+    Ok(response)
 }}
 
 /// `POST /account/delete/cancel` — cancel a pending account deletion.
 ///
 /// Clears the `delete_requested_at` / `delete_scheduled_at` columns and writes
 /// an audit log entry. Returns an error if no deletion is pending or the grace
-/// period has already elapsed.
+/// period has already elapsed. Needs the same step-up as `delete_account`. A
+/// fresh password login gives it.
 #[secured]
+#[step_up]
 #[post("/account/delete/cancel")]
 pub async fn cancel_delete_account(
     session: Session,
@@ -3483,7 +3511,8 @@ pub async fn admin_data_export(
 
 /// `POST /admin/{table}/{{id}}/delete` — admin triggers account erasure for a user.
 ///
-/// Schedules the account for deletion (30-day grace period).
+/// Schedules the account for deletion (30-day grace period) and signs the
+/// user out on every device (#3915).
 /// Records `actor_id` (the operator), `reason`, and timestamp in the audit log.
 /// Requires the caller to have the `"admin"` role in their session.
 #[secured("admin")]
@@ -3504,17 +3533,7 @@ pub async fn admin_delete_account(
         return Err(AutumnError::unprocessable_msg("Reason is required for admin GDPR actions."));
     }}
 
-    let now = autumn_web::time::ambient_civil_utc();
-    let grace_until = now + autumn_web::time::SignedDuration::from_hours(30 * 24);
-
-    let updated = diesel::update({table}::table.find(user_id))
-        .set((
-            {table}::delete_requested_at.eq(Some(autumn_web::db::SqlDateTime::from(now))),
-            {table}::delete_scheduled_at.eq(Some(autumn_web::db::SqlDateTime::from(grace_until))),
-        ))
-        .execute(&mut *db)
-        .await
-        .map_err(|_| AutumnError::internal_server_error_msg("Failed to schedule deletion."))?;
+    let updated = schedule_account_deletion(&mut db, user_id).await?;
 
     if updated == 0 {{
         return Err(AutumnError::not_found_msg("User not found."));

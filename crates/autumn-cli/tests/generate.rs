@@ -6742,6 +6742,7 @@ fn generate_auth_sessions_tests_emitted() {
         "fn sessions_page_rejects_anonymous",
         "fn revoked_session_next_request_401s",
         "fn revoke_other_sessions_keeps_current_session_alive",
+        "fn scheduled_deletion_signs_out_every_device",
         "/account/sessions",
     ] {
         assert!(
