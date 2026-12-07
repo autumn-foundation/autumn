@@ -138,13 +138,13 @@ async fn posts_index_issues_one_query() {
 
     let buf = InspectorBuffer::new(10);
     let layer = InspectorLayer::new(buf.clone(), 5, "/_autumn/inspect".to_owned());
-    let app = /* build your test router */axum::Router::new()
-        .route("/posts", axum::routing::get(index))
+    let app = /* build your test router */autumn_web::reexports::axum::Router::new()
+        .route("/posts", autumn_web::reexports::axum::routing::get(index))
         .layer(layer);
 
-    let req = axum::http::Request::builder()
+    let req = autumn_web::reexports::axum::http::Request::builder()
         .uri("/posts")
-        .body(axum::body::Body::empty())
+        .body(autumn_web::reexports::axum::body::Body::empty())
         .unwrap();
     let _ = tower::ServiceExt::oneshot(app, req).await.unwrap();
 

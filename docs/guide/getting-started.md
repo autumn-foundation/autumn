@@ -1427,8 +1427,8 @@ async fn main() {
     // than adding one just to spell this.
     use autumn_web::reexports::axum;
 
-    let graphql = axum::Router::<AppState>::new()
-        .route("/graphql", axum::routing::get(|| async { "graphql endpoint" }));
+    let graphql = autumn_web::reexports::axum::Router::<AppState>::new()
+        .route("/graphql", autumn_web::reexports::axum::routing::get(|| async { "graphql endpoint" }));
 
     autumn_web::app()
         .routes(routes![index])   // Autumn-managed routes

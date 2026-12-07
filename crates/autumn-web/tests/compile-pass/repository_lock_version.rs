@@ -50,8 +50,8 @@ mod guide_conflict_handler {
     // guide:begin
     use autumn_web::prelude::*;
     use autumn_web::RepositoryError;
-    use axum::http::StatusCode;
-    use axum::response::{IntoResponse, Response};
+    use autumn_web::reexports::axum::http::StatusCode;
+    use autumn_web::reexports::axum::response::{IntoResponse, Response};
 
     async fn update_article(
         repo: PgArticleRepository,

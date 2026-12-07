@@ -989,7 +989,7 @@ pub async fn payments_webhook(webhook: SignedWebhook) -> AutumnResult<Json<serde
         // TODO: fill this in
         "payment_intent.succeeded" => on_payment_intent_succeeded(&event).await?,
         // …one arm and one `on_*` stub function per preset event…
-        _ => tracing::debug!(event_type, "unhandled webhook event — acknowledged and ignored"),
+        _ => autumn_web::reexports::tracing::debug!(event_type, "unhandled webhook event — acknowledged and ignored"),
     }
     Ok(Json(serde_json::json!({ "received": true })))
 }

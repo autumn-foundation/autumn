@@ -188,7 +188,7 @@ the one `conn` the closure is handed. Returning `Err` from anywhere in the
 closure rolls the **whole** transaction back.
 
 ```rust
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn save_collection(
     db: &mut Db,

@@ -377,7 +377,7 @@ async fn mount_offline_sync(app: autumn_web::app::AppBuilder) -> autumn_web::app
     app.nest(
         "/sync",
         server::router(backend, Arc::new(LwwResolver))
-            .layer(axum::middleware::from_fn(require_sync_auth)),
+            .layer(autumn_web::reexports::axum::middleware::from_fn(require_sync_auth)),
     )
 }
 ```
@@ -421,18 +421,18 @@ async fn require_sync_auth(
     // `Authorization: Bearer ` header would authenticate.
     let expected = std::env::var("SYNC_TOKEN").unwrap_or_default();
     if expected.is_empty() {
-        return Err(http::StatusCode::INTERNAL_SERVER_ERROR);
+        return Err(autumn_web::reexports::http::StatusCode::INTERNAL_SERVER_ERROR);
     }
     let authorized = request
         .headers()
-        .get(http::header::AUTHORIZATION)
+        .get(autumn_web::reexports::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .is_some_and(|token| autumn_web::sync::server::constant_time_token_eq(token, &expected));
     if authorized {
         Ok(next.run(request).await)
     } else {
-        Err(http::StatusCode::UNAUTHORIZED)
+        Err(autumn_web::reexports::http::StatusCode::UNAUTHORIZED)
     }
 }
 ```
@@ -484,9 +484,9 @@ been verified. Extending `require_sync_auth` from above:
 use autumn_web::sync::SyncScope;
 
 async fn require_sync_auth(
-    mut request: axum::extract::Request,
+    mut request: autumn_web::reexports::axum::extract::Request,
     next: Next,
-) -> Result<axum::response::Response, StatusCode> {
+) -> Result<autumn_web::reexports::axum::response::Response, StatusCode> {
     // ... the fail-closed token validation from the previous section,
     //     yielding the authenticated user ...
     let user_id = authenticated_user_id.ok_or(StatusCode::UNAUTHORIZED)?;
@@ -677,7 +677,7 @@ async fn notes_index() -> maud::Markup {
 async fn notes_create(form: Form<Note>) -> Redirect {
     // Client-generated pk — NEVER a serial id: offline devices must be able
     // to create rows concurrently without colliding.
-    let pk = uuid::Uuid::new_v4().to_string();
+    let pk = autumn_web::reexports::uuid::Uuid::new_v4().to_string();
     notes_store().put("notes", &pk, &*form).expect("local write failed");
     Redirect::to("/notes")
 }
