@@ -51,8 +51,9 @@ The `scripts/check-docs-*.sh` gates are being ported to
   code spans removed), heading anchors and link destinations.
 - One module per gate: [`links.rs`](src/docs/links.rs),
   [`guide_index.rs`](src/docs/guide_index.rs),
-  [`aliases.rs`](src/docs/aliases.rs) and
-  [`routes.rs`](src/docs/routes.rs). The guide-index gate reads
+  [`aliases.rs`](src/docs/aliases.rs),
+  [`routes.rs`](src/docs/routes.rs) and
+  [`paths.rs`](src/docs/paths.rs) (new here, not a port). The guide-index gate reads
   links inside block quotes, list items and raw HTML, so it carries a finer,
   character-indexed model of its own in `src/docs/guide_index/`.
 

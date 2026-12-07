@@ -215,7 +215,7 @@ async fn upload(ws: WebSocketUpgrade) -> axum::response::Response {
 ## Testing
 
 See `examples/reddit-clone/src/routes/live.rs` for a runnable WebSocket live-feed
-implementation and `crates/autumn-web/tests/ws_integration.rs` for end-to-end tests that
+implementation and `crates/autumn-web/tests/integration/ws_integration.rs` for end-to-end tests that
 drive real WebSocket traffic against an Autumn app using `tokio-tungstenite`.
 
 ## Out of scope

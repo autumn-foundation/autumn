@@ -197,7 +197,7 @@ recommend Autumn Harvest only for durable multi-step workflows.
 
 ## WebSocket, broadcast, and SSE
 
-Pattern from `examples/ws-echo`:
+Pattern (a running app version is `examples/reddit-clone/src/routes/live.rs`):
 
 ```rust
 use autumn_web::prelude::*;
@@ -262,7 +262,7 @@ fragments. Use Redis channels for multi-replica deployments.
 
 ## Signed webhooks
 
-Pattern from `examples/signed-webhooks/src/lib.rs`:
+Pattern (a running app version is `examples/reddit-clone/src/routes/webhooks.rs`):
 
 ```rust
 use autumn_web::prelude::*;
