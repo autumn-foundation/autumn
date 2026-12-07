@@ -328,7 +328,14 @@ pub fn check_pages(
                     continue;
                 }
                 report.checked += 1;
-                if let Some(k) = report.unannounced.iter().find(|k| names(code, k)) {
+                // Inside the braces of `use a::{b::c, d}` paths are relative
+                // to `a`, so only the text before the first brace holds a root.
+                let roots = if code.starts_with("use ") || code.starts_with("pub use ") {
+                    code.split('{').next().unwrap_or(code)
+                } else {
+                    code
+                };
+                if let Some(k) = report.unannounced.iter().find(|k| names(roots, k)) {
                     report.defects.push(Defect {
                         page: page.clone(),
                         line: line_no,
@@ -558,6 +565,21 @@ mod tests {
             .map(|d| (d.line, d.krate.as_str()))
             .collect();
         assert_eq!(found, vec![(5, "http")]);
+    }
+
+    #[test]
+    fn a_single_line_use_group_names_only_its_root() {
+        let pages = vec![(
+            "m.md".to_owned(),
+            "```rust\nuse autumn_web::reexports::axum::{error_handling::HandleErrorLayer, http::StatusCode};\nuse axum::{http::StatusCode};\n```\n".to_owned(),
+        )];
+        let r = check_pages(&pages, &set(&["http", "axum"]), &set(&["autumn_web"]));
+        let found: Vec<(usize, &str)> = r
+            .defects
+            .iter()
+            .map(|d| (d.line, d.krate.as_str()))
+            .collect();
+        assert_eq!(found, vec![(3, "axum")]);
     }
 
     #[test]

@@ -324,7 +324,7 @@ raw `TimeoutLayer`, though for request deadlines prefer the built-in above):
 ```rust,no_run
 use std::time::Duration;
 use autumn_web::prelude::*;
-use autumn_web::reexports::axum::{error_handling::HandleErrorLayer, autumn_web::reexports::http::StatusCode};
+use autumn_web::reexports::axum::{error_handling::HandleErrorLayer, http::StatusCode};
 use tower::{ServiceBuilder, timeout::TimeoutLayer};
 
 #[get("/slow")]
