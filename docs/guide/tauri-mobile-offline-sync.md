@@ -377,7 +377,7 @@ async fn mount_offline_sync(app: autumn_web::app::AppBuilder) -> autumn_web::app
     app.nest(
         "/sync",
         server::router(backend, Arc::new(LwwResolver))
-            .layer(autumn_web::reexports::axum::middleware::from_fn(require_sync_auth)),
+            .layer(axum::middleware::from_fn(require_sync_auth)),
     )
 }
 ```

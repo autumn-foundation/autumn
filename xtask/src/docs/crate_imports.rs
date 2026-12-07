@@ -204,6 +204,34 @@ fn announced_in(text: &str, into: &mut BTreeSet<String>) {
     }
 }
 
+pattern! {
+    /// `use autumn_web::reexports::axum;` or `::{axum, tokio}`.
+    static LOCAL_REEXPORT = r"\buse\s+(?:::)?autumn_web::reexports::(?:([A-Za-z_][A-Za-z0-9_]*)\s*;|\{([^}]*)\})";
+}
+
+/// The crates a fence imports by name through `autumn_web::reexports`. An
+/// import renamed with `as` is left out: the new name is what is in scope.
+fn reexports_in_scope(body: &[(usize, String)]) -> BTreeSet<String> {
+    let text: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
+    let text = text.join("\n");
+    let mut out = BTreeSet::new();
+    for c in LOCAL_REEXPORT.captures_iter(&text) {
+        if let Some(one) = c.get(1) {
+            out.insert(one.as_str().to_owned());
+        }
+        if let Some(many) = c.get(2) {
+            for item in many.as_str().split(',') {
+                let item = item.trim();
+                if !item.is_empty() && item.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    out.insert(item.to_owned());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `code` up to a `//` comment that is not inside a string literal.
 fn strip_line_comment(code: &str) -> &str {
     let b = code.as_bytes();
@@ -308,6 +336,10 @@ pub fn check_pages(
             if !is_rust(&info) {
                 continue;
             }
+            // A crate the fence itself brings into scope through the
+            // re-export (`use autumn_web::reexports::axum;`) is a valid root
+            // for the rest of the fence.
+            let local = reexports_in_scope(&body);
             // Open braces of a multi-line `use a::{ … }`: the lines inside
             // name paths below `a`, not crate roots.
             let mut group = 0_usize;
@@ -335,7 +367,11 @@ pub fn check_pages(
                 } else {
                     code
                 };
-                if let Some(k) = report.unannounced.iter().find(|k| names(roots, k)) {
+                if let Some(k) = report
+                    .unannounced
+                    .iter()
+                    .find(|k| !local.contains(*k) && names(roots, k))
+                {
                     report.defects.push(Defect {
                         page: page.clone(),
                         line: line_no,
@@ -580,6 +616,17 @@ mod tests {
             .map(|d| (d.line, d.krate.as_str()))
             .collect();
         assert_eq!(found, vec![(3, "axum")]);
+    }
+
+    #[test]
+    fn a_crate_the_fence_imports_through_the_reexport_is_a_valid_root() {
+        let pages = vec![(
+            "s.md".to_owned(),
+            "```rust\nuse autumn_web::reexports::axum;\nuse autumn_web::reexports::{http, tokio};\nlet r = axum::Router::new();\nlet s = http::StatusCode::OK;\n```\n\n```rust\nlet r = axum::Router::new();\n```\n".to_owned(),
+        )];
+        let r = check_pages(&pages, &set(&["http", "axum"]), &set(&["autumn_web"]));
+        let found: Vec<usize> = r.defects.iter().map(|d| d.line).collect();
+        assert_eq!(found, vec![9], "scope is per fence");
     }
 
     #[test]
