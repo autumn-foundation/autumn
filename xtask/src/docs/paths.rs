@@ -184,8 +184,7 @@ fn check_page(page: &str, text: &str, tracked: &HashSet<String>, report: &mut Re
     let mut used = vec![false; waivers.len()];
     let live = blank_comments(text);
     for (i, line) in live.lines().enumerate() {
-        for c in PATH.captures_iter(line) {
-            let Some(m) = c.get(1) else { continue };
+        for m in PATH.captures_iter(line).filter_map(|c| c.get(1)) {
             if line[m.end()..].starts_with(['*', '{', '<']) {
                 continue;
             }
@@ -391,6 +390,63 @@ mod tests {
             missing("text\n<!-- repo-path-allow: examples/gone: no longer named -->\n"),
             ["2:UnusedWaiver:examples/gone"]
         );
+    }
+
+    /// A throwaway git checkout: one tracked crate file and one guide page.
+    fn checkout(page: &str) -> smop::fs::TempDir {
+        let tmp = smop::fs::temp_dir().unwrap();
+        let dir = tmp.path();
+        for (rel, body) in [("crates/a/src/lib.rs", ""), ("docs/guide/x.md", page)] {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        // Untracked, so it must not count as present.
+        std::fs::create_dir_all(dir.join("crates/a/target")).unwrap();
+        std::fs::write(dir.join("crates/a/target/out.rs"), "").unwrap();
+        for args in [&["init", "-q"][..], &["add", "docs", "crates/a/src"]] {
+            sh::cmd("git").args(args).dir(dir).output().unwrap();
+        }
+        tmp
+    }
+
+    fn run_on(page: &str) -> (bool, String) {
+        let tmp = checkout(page);
+        let mut out = Vec::new();
+        let passed = run(tmp.path(), &mut out).unwrap();
+        (passed, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn run_passes_a_checkout_whose_paths_are_tracked() {
+        let (passed, out) = run_on(
+            "<!-- repo-path-allow: crates/a/exports — made below -->\n\
+             See `crates/a/src/lib.rs`; mkdir crates/a/exports\n",
+        );
+        assert!(passed, "{out}");
+        assert!(out.contains("checked: 2 repository paths"), "{out}");
+        assert!(out.contains("defects: 0 (1 waived)"), "{out}");
+        assert!(out.contains("Repository path gate OK."), "{out}");
+    }
+
+    #[test]
+    fn run_reports_untracked_paths_and_unused_waivers() {
+        let (passed, out) = run_on(
+            "<!-- repo-path-allow: crates/gone — old -->\n\
+             See `crates/a/target/out.rs`.\n",
+        );
+        assert!(!passed, "{out}");
+        assert!(
+            out.contains("docs/guide/x.md:2: `crates/a/target/out.rs` is not in the tree"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "docs/guide/x.md:1: waiver `repo-path-allow: crates/gone` matches no path"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("defects: 2\n"), "{out}");
     }
 
     #[test]
