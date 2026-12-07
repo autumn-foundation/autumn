@@ -3748,6 +3748,11 @@ slower, 0 when not; `--rollback` writes the flag on a slowdown:
 autumn canary verdict --baseline stable.log --candidate canary.log --rollback
 ```
 
+`--by-route` judges each `METHOD route` of the access log on its own (the
+significance is split over the routes tested), so one slow low-traffic route
+is named instead of averaged away; `--min-requests` (default 30) and
+`--max-routes` (default 256) bound what is tested and kept.
+
 The rollback flag file lives at `tmp/autumn-canary-rollback.json`. A controller
 that cannot exec into the replica can write it directly. The flag is sticky
 across restarts — clear it with `autumn canary promote` once traffic has moved.

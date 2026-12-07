@@ -33,6 +33,8 @@ use std::path::Path;
 use autumn_sketch::drift::{self, Drift};
 use autumn_sketch::quantiles::DdSketch;
 
+pub mod routes;
+
 /// The exit code for a canary that is significantly slower.
 pub const EXIT_SLOWER: i32 = 2;
 
@@ -48,6 +50,14 @@ pub struct VerdictOptions<'a> {
     pub rollback: bool,
     /// Override the rollback flag path (used in tests).
     pub flag_file: Option<&'a Path>,
+    /// Judge each `METHOD route` on its own ([`routes`]).
+    pub by_route: bool,
+    /// With `by_route`, the fewest requests a route needs on each side to be
+    /// tested.
+    pub min_requests: u64,
+    /// With `by_route`, the most routes kept apart before the rest share one
+    /// sketch.
+    pub max_routes: usize,
 }
 
 /// The latencies read from one log.
@@ -317,6 +327,9 @@ fn read_file(path: &Path, which: &'static str, accuracy: f64) -> Result<Samples,
 /// Reads both logs and reaches a verdict. Returns the process exit code.
 #[must_use]
 pub fn run(opts: &VerdictOptions<'_>) -> i32 {
+    if opts.by_route {
+        return routes::run(opts);
+    }
     let verdict = read_file(opts.baseline, "baseline", opts.accuracy).and_then(|baseline| {
         let candidate = read_file(opts.candidate, "candidate", opts.accuracy)?;
         judge(baseline, candidate, opts.significance)
@@ -492,6 +505,9 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             accuracy: 0.01,
             rollback: true,
             flag_file: Some(&flag),
+            by_route: false,
+            min_requests: 30,
+            max_routes: 64,
         };
         assert_eq!(run(&opts), EXIT_SLOWER);
         let signal = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
@@ -521,6 +537,9 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             accuracy: 0.01,
             rollback: false,
             flag_file: None,
+            by_route: false,
+            min_requests: 30,
+            max_routes: 64,
         };
         assert_eq!(run(&opts), 1);
     }
