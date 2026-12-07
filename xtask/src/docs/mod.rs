@@ -7,6 +7,7 @@
 //! - [`aliases`]: every capability page carries the word readers search by.
 //! - [`guide_index`]: every guide page listed in the index that owns it.
 //! - [`routes`]: every documented `/actuator/…` path is one the framework mounts.
+//! - [`paths`]: every path into this checkout the docs name is one git tracks.
 //!
 //! A ported gate replaces its script only once it gives the same result on
 //! the tree, with the script's self-test carried over as `#[test]`s. See
@@ -17,6 +18,7 @@ pub mod corpus;
 pub mod guide_index;
 pub mod links;
 pub mod markdown;
+pub mod paths;
 mod re;
 pub mod routes;
 
@@ -102,6 +104,13 @@ pub const GATES: &[Gate] = &[
         run: |root, mut out| routes::run(root, &mut out),
         corpus: Some(routes::sorted_corpus),
         list: Some(routes::surface),
+    },
+    Gate {
+        name: "docs-paths",
+        about: "Repository-path gate: every `crates/…`, `examples/…` or `scripts/…` path the reader-facing docs name is tracked.",
+        run: |root, mut out| paths::run(root, &mut out),
+        corpus: Some(routes::sorted_corpus),
+        list: None,
     },
 ];
 

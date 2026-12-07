@@ -412,7 +412,7 @@ the signal changes. Use `autumn doctor` to check for deprecated config keys
 without starting the full application; the `deprecated_keys` check appears in
 plain-text and `--json` output.
 
-A CI guard (`crates/autumn-web/tests/schema_drift_guard.rs`) enforces that any key
+A CI guard (`crates/autumn-web/tests/integration/schema_drift_guard.rs`) enforces that any key
 removed from the compiled schema has a corresponding entry in the registry.
 Regenerate its snapshot after schema changes:
 

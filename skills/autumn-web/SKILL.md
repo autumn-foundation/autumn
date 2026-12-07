@@ -1619,7 +1619,7 @@ derived from that block by the framework, so none are written), and tests
 asserting 200/400/401/409 for valid/missing/wrong-signature/replayed
 deliveries. Presets: `stripe`, `github`, `slack`, `generic`.
 
-Read `docs/guide/signed-webhooks.md` and `examples/signed-webhooks/`.
+Read `docs/guide/signed-webhooks.md` and `examples/reddit-clone/src/routes/webhooks.rs`.
 
 Everything above is webhooks arriving **in**. For the other direction — letting
 your own users/customers register an endpoint and dispatching signed events to
