@@ -93,8 +93,13 @@ impl TrustFixture {
             .rotations
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
-        let later = filetime::FileTime::from_unix_time(now_unix() + nth, 0);
-        filetime::set_file_mtime(path, later).expect("set mtime");
+        let later = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs((now_unix() + nth).unsigned_abs());
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(later))
+            .expect("set mtime");
     }
 }
 

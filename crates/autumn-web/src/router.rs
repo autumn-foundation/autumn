@@ -8425,9 +8425,19 @@ mod tests {
             "To: second@example.com\nSubject: Second\nDate: Tue, 05 May 2026 10:01:00 +0000\nMessage-Id: <second@example.com>\n\nsecond body\n",
         )
         .expect("write newer eml");
-        filetime::set_file_mtime(&older, filetime::FileTime::from_unix_time(100, 0))
+        std::fs::File::options()
+            .write(true)
+            .open(&older)
+            .and_then(|f| {
+                f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(100))
+            })
             .expect("set older mtime");
-        filetime::set_file_mtime(&newer, filetime::FileTime::from_unix_time(200, 0))
+        std::fs::File::options()
+            .write(true)
+            .open(&newer)
+            .and_then(|f| {
+                f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(200))
+            })
             .expect("set newer mtime");
 
         let config = dev_mail_preview_config(dir.path());
