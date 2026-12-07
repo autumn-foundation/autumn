@@ -4292,8 +4292,6 @@ impl Db {
     pub(crate) async fn checkout(params: DbCheckoutParams<'_>) -> Result<Self, AutumnError> {
         // `SET statement_timeout` is a Postgres GUC. SQLite rejects it, which would
         // 503 every `Db` route, so everything around it is gated off under `sqlite`.
-        #[cfg(not(feature = "sqlite"))]
-        use diesel_async::RunQueryDsl as _;
 
         // The span lasts until `Db` drops, so it measures the whole connection hold,
         // not just `pool.get()`.
@@ -4389,26 +4387,23 @@ impl Db {
             }
         }
 
+        // The `SET` goes over the simple query protocol: one round trip, where
+        // `sql_query(..).execute` would prepare an unnamed statement first and take two.
         // With capsule capture armed (#1598), the attribution marker rides in the same
         // round trip as the `SET`, so it adds no checkout latency.
         #[cfg(not(feature = "sqlite"))]
         {
+            use diesel_async::SimpleAsyncConnection as _;
             #[cfg(feature = "reporting")]
             let capture_gap = params.capture_gap.as_deref();
             #[cfg(not(feature = "reporting"))]
             let capture_gap = None;
-            let outcome = match capsule_checkout_marker(capture_gap) {
-                Some(marker) => {
-                    use diesel_async::SimpleAsyncConnection as _;
-                    conn.batch_execute(&format!("SET statement_timeout = {timeout_ms}; {marker}"))
-                        .await
-                }
-                None => diesel::sql_query(format!("SET statement_timeout = {timeout_ms}"))
-                    .execute(&mut conn)
-                    .await
-                    .map(|_| ()),
-            };
-            outcome.map_err(|e| {
+            let mut sql = format!("SET statement_timeout = {timeout_ms}");
+            if let Some(marker) = capsule_checkout_marker(capture_gap) {
+                sql.push_str("; ");
+                sql.push_str(&marker);
+            }
+            conn.batch_execute(&sql).await.map_err(|e| {
                 tracing::error!("Failed to set database statement_timeout to {timeout_ms}ms: {e}");
                 AutumnError::service_unavailable_msg(format!("Database initialization error: {e}"))
             })?;
