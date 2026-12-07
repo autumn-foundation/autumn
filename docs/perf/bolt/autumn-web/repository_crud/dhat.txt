@@ -2,9 +2,9 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 59,213
+bytes allocated: 59,295
 blocks allocated: 404
-peak live bytes (whole run): 137,787
+peak live bytes (whole run): 138,182
 
          bytes      blocks  site
 
@@ -15,7 +15,7 @@ peak live bytes (whole run): 137,787
          3,600          72  futures_channel::mpsc::channel
          3,264          26  <tokio_postgres::row::Row>::new
          2,973          32  <diesel::pg::query_builder::PgQueryBuilder as diesel::query_builder::QueryBuilder>::push_sql
-         1,961          44  <(i64, alloc::string::String, alloc::string::String, i64, bool, chrono::naive::datetime::NaiveDateTime) as diesel::deserialize::FromStaticSqlRow>::build_from_row
+         1,961          44  <(i64, alloc::string::String, alloc::string::String, i64, bool, autumn_web::db::sql_time::SqlDateTime) as diesel::deserialize::FromStaticSqlRow>::build_from_row
          1,928          23  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
          1,680          10  <diesel_async::pg::AsyncPgConnection>::run_with_connection_future
          1,392          12  <(alloc::vec::Vec, alloc::vec::Vec) as core::iter::traits::collect::default_extend::SpecExtend>::extend
