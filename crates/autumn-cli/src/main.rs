@@ -4345,6 +4345,8 @@ enum CanaryCommands {
     ///   autumn canary verdict --baseline stable.log --candidate canary.log
     ///   autumn canary verdict --baseline stable.log --candidate canary.log \
     ///       --significance 0.001 --rollback
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --by-route
     #[command(verbatim_doc_comment)]
     Verdict {
         /// Request log of the stable version.
@@ -4364,6 +4366,19 @@ enum CanaryCommands {
         /// `autumn canary rollback` does) so the canary replica drains.
         #[arg(long)]
         rollback: bool,
+        /// Judge each `METHOD route` of the access log on its own, so a slow
+        /// route that carries little traffic is not hidden by the rest. The
+        /// significance is split over the routes tested (Bonferroni).
+        #[arg(long)]
+        by_route: bool,
+        /// With --by-route, the fewest requests a route needs in each log to
+        /// be tested.
+        #[arg(long, value_name = "N", default_value_t = 30, requires = "by_route")]
+        min_requests: u64,
+        /// With --by-route, the most routes kept apart; the rest share one
+        /// `(other routes)` sketch.
+        #[arg(long, value_name = "N", default_value_t = 256, requires = "by_route")]
+        max_routes: usize,
     },
 }
 
@@ -6088,6 +6103,9 @@ fn run_command(command: Commands) {
                 significance,
                 accuracy,
                 rollback,
+                by_route,
+                min_requests,
+                max_routes,
             } => {
                 let code = canary_verdict::run(&canary_verdict::VerdictOptions {
                     baseline: &baseline,
@@ -6096,6 +6114,9 @@ fn run_command(command: Commands) {
                     accuracy,
                     rollback,
                     flag_file: None,
+                    by_route,
+                    min_requests,
+                    max_routes,
                 });
                 if code != 0 {
                     std::process::exit(code);
