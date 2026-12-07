@@ -47,7 +47,7 @@ use super::execution::record_recovered_failure;
 use super::execution::record_recovered_requeue;
 #[cfg(feature = "postgres")]
 use super::handler::build_job_consumer_span;
-#[cfg(feature = "telemetry-otlp")]
+#[cfg(all(feature = "postgres", feature = "telemetry-otlp"))]
 use super::handler::restore_job_trace_context;
 #[cfg(feature = "postgres")]
 use super::handler::run_claimed_job_handler;

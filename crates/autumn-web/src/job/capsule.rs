@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-#[cfg(feature = "reporting")]
+#[cfg(any(test, feature = "reporting"))]
 use crate::time::SignedDuration;
 use crate::time::Timestamp;
 use crate::{AppState, AutumnError, AutumnResult};

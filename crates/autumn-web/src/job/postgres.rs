@@ -30,7 +30,7 @@ use super::execution::BatchEnqueueRow;
 use super::execution::EnqueueOutcome;
 #[cfg(feature = "postgres")]
 use super::execution::ResolvedJobConstraints;
-#[cfg(feature = "telemetry-otlp")]
+#[cfg(all(feature = "postgres", feature = "telemetry-otlp"))]
 use super::handler::capture_job_trace_context;
 #[cfg(feature = "postgres")]
 use super::info::JobUniquenessWindow;

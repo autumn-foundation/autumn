@@ -52,7 +52,7 @@ use super::execution::runtime_visibility_timeout_ms;
 use super::execution::{record_redis_recovered_requeue, settle_redis_record};
 #[cfg(feature = "redis")]
 use super::handler::build_job_consumer_span;
-#[cfg(feature = "telemetry-otlp")]
+#[cfg(all(feature = "redis", feature = "telemetry-otlp"))]
 use super::handler::restore_job_trace_context;
 #[cfg(feature = "redis")]
 use super::handler::run_claimed_job_handler;

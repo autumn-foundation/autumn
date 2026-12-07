@@ -21,7 +21,7 @@ use super::admin::is_final_attempt;
 use super::execution::EnqueueOutcome;
 #[cfg(feature = "redis")]
 use super::execution::ResolvedJobConstraints;
-#[cfg(feature = "telemetry-otlp")]
+#[cfg(all(feature = "redis", feature = "telemetry-otlp"))]
 use super::handler::capture_job_trace_context;
 #[cfg(feature = "redis")]
 use super::info::JobInfo;

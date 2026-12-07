@@ -6,20 +6,22 @@ use super::admin::{
 };
 #[cfg(any(test, feature = "reporting"))]
 use super::capsule::recorded_delay;
-use super::capsule::{
-    EnqueueSchedule, after_commit_seam, delay_seconds, run_handler_with_interceptor,
-};
+#[cfg(feature = "reporting")]
+use super::capsule::{EnqueueSchedule, after_commit_seam};
+use super::capsule::{delay_seconds, run_handler_with_interceptor};
 use super::enqueue::{
     RelativeDelay, clear_global_job_client, due_at_from, due_origin_for, enqueue,
     enqueue_after_commit, enqueue_at, enqueue_at_after_commit, enqueue_in, enqueue_in_after_commit,
     global_job_client, global_job_runtime_test_lock, init_global_job_client, require_job_client,
 };
+#[cfg(any(feature = "redis", not(feature = "sqlite")))]
+use super::execution::EnqueueOutcome;
 #[cfg(feature = "redis")]
 use super::execution::LeaseRenewal;
 #[cfg(all(any(feature = "db", feature = "redis"), not(feature = "sqlite")))]
 use super::execution::record_recovered_failure;
 use super::execution::{
-    EnqueueOutcome, ExecutionBounds, JobClient, JobExecutionOutcome, JobRuntimeSettings, QueuedJob,
+    ExecutionBounds, JobClient, JobExecutionOutcome, JobRuntimeSettings, QueuedJob,
     ResolvedJobConstraints,
 };
 #[cfg(feature = "reporting")]
