@@ -1,0 +1,6 @@
+NOTICE:  batches 882
+                    q                     | calls |  rows  | buffers | read 
+------------------------------------------+-------+--------+---------+------
+ DELETE FROM autumn_jobs WHERE status IN  |   882 | 440134 | 1418766 |    0
+(1 row)
+

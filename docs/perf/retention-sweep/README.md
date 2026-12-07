@@ -3,7 +3,9 @@
 > **Changed later.** Every Postgres batch now finds its rows by `ctid`
 > (`../retention-sweep-ctid`). Jobs no longer read in index order. New Ledger
 > profiles replace the ones that "Ledger catalog" names. See
-> [Jobs in heap order, and SQLite batches by rowid](#jobs-in-heap-order-and-sqlite-batches-by-rowid)
+> [Jobs in heap order, and SQLite batches by rowid](#jobs-in-heap-order-and-sqlite-batches-by-rowid).
+> Heap-order batches now start where the last batch stopped. See
+> [Heap-order batches start at a block](#heap-order-batches-start-at-a-block)
 > at the end.
 
 Harness: `extract_sql.py` prints the Postgres SQL that `sweep_postgres` in
@@ -337,8 +339,8 @@ That is about 500 more buffer hits per tick, with no extra reads.
 Without synchronized scans, each batch reads from the first page again. The
 cap stops the growth that comes from pages earlier batches emptied. It does
 not stop the reads of pages that hold kept rows before the first stale row.
-A cursor that each batch passes to the next one removes both. That is a
-change to the loop, and it is not in this change.
+A cursor that each batch passes to the next one removes both. See
+[Heap-order batches start at a block](#heap-order-batches-start-at-a-block).
 
 ### Concurrent updates
 
@@ -374,3 +376,104 @@ profiles come from a capture of `sqlite_framework_retention`:
 `4c5860a0e4126c27`, `c6d552a579b343ce` and `e4a14c18a6e0de2e`. Their plans
 find each row by `rowid`, not through `sqlite_autoindex_*`. The profiles of
 the replaced statements are removed.
+
+## Heap-order batches start at a block
+
+Issue #3889. Harness: `batch-loop.sh` runs one batch loop for `run.sh`,
+`steady.sh` and `equivalence.sh`. Artifacts are in `cursor/`.
+
+### Change
+
+Jobs and experiment assignments have no index order (`sweep_order` is
+`None`). Each of their batches was one `DELETE` whose sub-select read from
+block 0. Now a batch is two statements:
+
+```sql
+SELECT ctid::TEXT AS tid FROM <table> WHERE <predicate> AND ctid >= $3::tid LIMIT $2
+DELETE FROM <table> WHERE <predicate> AND ctid = ANY($2::tid[])
+```
+
+`$3` is the first tuple id of the start block. Postgres 14 and later read the
+`SELECT` with a Tid Range Scan, in block order. `next_start` in
+`crates/autumn-web/src/data_retention/heap_cursor.rs` picks the next start:
+
+* A full batch moves the start to the highest block that it selected.
+* A short or empty batch starts a new lap at block 0. A synchronized scan
+  can wrap, and a concurrent update can move a row before the start. The
+  next lap reads those rows.
+* The pass ends only when a batch from block 0 deletes nothing. That is the
+  stop rule from before, so a full pass deletes the same rows.
+
+`verification/retention_heap_cursor.rs` proves these rules. Hooks and
+tracking records keep their one-statement batch in index order.
+
+### Rejected: one statement with `RETURNING`
+
+`DELETE … RETURNING (ctid::text::point)[0]` gives the last block in one
+statement. A `RETURNING` clause makes the delete fetch each deleted row once
+more. At 1,000,000 rows the jobs pass then reads 1,418,766 buffers at both
+values of `shared_buffers`: 37% more than the last release at 128 MB. The
+client learns the last block from the `SELECT` instead.
+
+### Backlog pass
+
+`run.sh 1000000`, 30-day window, Postgres 16. Buffers of one full pass
+(`SELECT` and `DELETE` together), from `pg_stat_statements`. Before is the
+last commit without this change:
+
+| shared_buffers | table | before | after | delta |
+|:--|:--|--:|--:|--:|
+| 128 MB | `autumn_jobs` | 1,032,589 | 978,632 | −5% |
+| 2 GB | `autumn_jobs` | 11,690,558 | 978,632 | −92% |
+| 128 MB | `autumn_experiment_assignments` | 806,102 | 790,859 | −2% |
+| 2 GB | `autumn_experiment_assignments` | 2,665,016 | 790,859 | −70% |
+
+The jobs pass at 2 GB now reads what it reads at 128 MB: the result no
+longer depends on `synchronize_seqscans`. The batch count is the same (882
+and 770). Statement WAL is the same within 0.2%. Hooks and tracking records
+do not change. `temp_blks_written` is 0.
+
+A batch with an empty `SELECT` sends no `DELETE`, so a pass sends one
+statement fewer than twice its batches.
+
+### Steady tick
+
+`steady.sh 1000000`, 2 GB (`cursor/steady-*.txt`): the pass after the
+backlog is gone, with the cutoff one hour later. Buffers of the pass:
+
+| table | before | after |
+|--:|--:|--:|
+| `autumn_jobs` | 21,051 | 22,342 (+6%) |
+| `autumn_experiment_assignments` | 34,217 | 33,948 (−1%) |
+
+A full first batch moves the start forward. The short batch after it starts
+a new lap, and the lap from block 0 reads the table once more. That costs
+about 1,300 buffers per tick on jobs. The backlog pass at 2 GB saves
+10,711,926, which is the cost of about 8,000 ticks.
+
+### Postgres 13 and older
+
+There is no Tid Range Scan. `ctid >= $3::tid` is a filter on a sequential
+scan, which reads from block 0 as before. A pass deletes the same rows. The
+last lap reads the table once more.
+
+### Equivalence
+
+`equivalence.sh f5f78cc <this change> 1000000` (`cursor/equivalence.txt`).
+Both revisions leave identical tables, with the edge cases of the first
+"Equivalence" section.
+
+`a_row_rewritten_while_its_batch_waits_is_swept_by_the_next_lap` in
+`framework_retention_pg.rs` changes. A row that a concurrent update moved
+during its batch used to stay until the next run, and the pass reported
+`truncated`. Now the short batch starts a new lap, and that lap deletes the
+row in the same pass. `a_pass_that_stops_at_the_batch_cap_reports_truncated`
+shows that a pass that stops at the cap still reports `truncated`.
+
+### Ledger catalog
+
+The jobs and assignments batches have new profiles, from `catalog_record.py`
+and `scripts/perf/ledger_catalog.py update`: `SELECT` `44635ac109c57b39` and
+`64fff2acc01e5c23`, `DELETE` `6c0704cd4ea985e6` and `2493bc76d1659023`. They
+replace `0d1389f5360a67ac` and `7f68f4b8cfe82d9d`. The hooks and tracking
+batches do not change.
