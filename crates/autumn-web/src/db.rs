@@ -4241,6 +4241,17 @@ pub(crate) struct DbCheckoutParams<'a> {
 /// built with recording pools (TLS, a custom provider), the scope is noted
 /// and truncated instead — there is no recorder on the wire for a marker to
 /// reach.
+/// The statement `Db::checkout` sends on every Postgres checkout: the session
+/// `SET statement_timeout`, with the capsule marker (when one is armed) in the
+/// same simple-query batch so it costs no extra round trip.
+#[cfg(not(feature = "sqlite"))]
+fn checkout_set_sql(timeout_ms: u64, marker: Option<&str>) -> String {
+    marker.map_or_else(
+        || format!("SET statement_timeout = {timeout_ms}"),
+        |marker| format!("SET statement_timeout = {timeout_ms}; {marker}"),
+    )
+}
+
 #[cfg(not(feature = "sqlite"))]
 fn capsule_checkout_marker(capture_gap: Option<&str>) -> Option<String> {
     #[cfg(feature = "reporting")]
@@ -4398,11 +4409,7 @@ impl Db {
             let capture_gap = params.capture_gap.as_deref();
             #[cfg(not(feature = "reporting"))]
             let capture_gap = None;
-            let mut sql = format!("SET statement_timeout = {timeout_ms}");
-            if let Some(marker) = capsule_checkout_marker(capture_gap) {
-                sql.push_str("; ");
-                sql.push_str(&marker);
-            }
+            let sql = checkout_set_sql(timeout_ms, capsule_checkout_marker(capture_gap).as_deref());
             conn.batch_execute(&sql).await.map_err(|e| {
                 tracing::error!("Failed to set database statement_timeout to {timeout_ms}ms: {e}");
                 AutumnError::service_unavailable_msg(format!("Database initialization error: {e}"))
@@ -6697,6 +6704,16 @@ mod tests {
     // `Db::checkout` and `#[repository]` code run `SET statement_timeout` on every
     // acquire, which already proves the connection is alive, so the pool skips the
     // extra round trip of deadpool's default `Verified` recycling (#2485).
+    #[cfg(not(feature = "sqlite"))]
+    #[test]
+    fn checkout_set_sql_carries_the_marker_in_the_same_batch() {
+        assert_eq!(checkout_set_sql(5000, None), "SET statement_timeout = 5000");
+        assert_eq!(
+            checkout_set_sql(0, Some("SET autumn.capsule_request = 'abc'")),
+            "SET statement_timeout = 0; SET autumn.capsule_request = 'abc'"
+        );
+    }
+
     #[cfg(not(feature = "sqlite"))]
     #[test]
     fn pg_manager_config_uses_fast_recycling_without_tls() {
