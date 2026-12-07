@@ -33,6 +33,22 @@ scripts/verify-verus.sh                          # uses `verus` on PATH
 VERUS_BIN=/path/to/verus scripts/verify-verus.sh
 ```
 
+## Retention heap cursor
+
+`retention_heap_cursor.rs` models `next_start` in
+`crates/autumn-web/src/data_retention/heap_cursor.rs` (issue #3889). It picks
+the start block of each heap-order retention batch. Verify it with:
+
+```sh
+verus verification/retention_heap_cursor.rs
+```
+
+It proves that a pass ends only after a batch from block 0 deletes nothing.
+In a lap the start block never goes back. A short or empty batch starts a new
+lap at block 0, and two empty batches in a row end the pass. The proptest
+`a_pass_deletes_every_stale_row_in_bounded_batches` checks the runtime on a
+model heap whose scans can wrap.
+
 ## Protobuf field numbers
 
 `proto_field_numbers.rs` models how `autumn contracts export --proto` gives
