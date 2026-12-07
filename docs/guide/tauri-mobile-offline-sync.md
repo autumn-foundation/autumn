@@ -421,18 +421,18 @@ async fn require_sync_auth(
     // `Authorization: Bearer ` header would authenticate.
     let expected = std::env::var("SYNC_TOKEN").unwrap_or_default();
     if expected.is_empty() {
-        return Err(autumn_web::reexports::http::StatusCode::INTERNAL_SERVER_ERROR);
+        return Err(http::StatusCode::INTERNAL_SERVER_ERROR);
     }
     let authorized = request
         .headers()
-        .get(autumn_web::reexports::http::header::AUTHORIZATION)
+        .get(http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .is_some_and(|token| autumn_web::sync::server::constant_time_token_eq(token, &expected));
     if authorized {
         Ok(next.run(request).await)
     } else {
-        Err(autumn_web::reexports::http::StatusCode::UNAUTHORIZED)
+        Err(http::StatusCode::UNAUTHORIZED)
     }
 }
 ```

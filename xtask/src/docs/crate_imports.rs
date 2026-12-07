@@ -205,21 +205,27 @@ fn announced_in(text: &str, into: &mut BTreeSet<String>) {
 }
 
 pattern! {
-    /// `use autumn_web::reexports::axum;` or `::{axum, tokio}`.
-    static LOCAL_REEXPORT = r"\buse\s+(?:::)?autumn_web::reexports::(?:([A-Za-z_][A-Za-z0-9_]*)\s*;|\{([^}]*)\})";
+    /// A name brought in from the framework: `use autumn_web::reexports::axum;`,
+    /// `use autumn_web::reexports::axum::http;`, `… as name;`, or
+    /// `use autumn_web::reexports::{axum, tokio};`.
+    static LOCAL_REEXPORT = concat!(
+        r"\buse\s+(?:::)?autumn_web::(?:[A-Za-z_][A-Za-z0-9_]*::)*",
+        r"(?:([A-Za-z_][A-Za-z0-9_]*)\s*;|[A-Za-z_][A-Za-z0-9_]*\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s*;|\{([^}]*)\})",
+    );
 }
 
-/// The crates a fence imports by name through `autumn_web::reexports`. An
-/// import renamed with `as` is left out: the new name is what is in scope.
+/// The names a fence imports from `autumn_web`, which are valid path roots
+/// for the rest of the fence: the last segment of a `use autumn_web::…;`, the
+/// alias of an `as`, and each plain name in a braced `use autumn_web::…::{…}`.
 fn reexports_in_scope(body: &[(usize, String)]) -> BTreeSet<String> {
     let text: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
     let text = text.join("\n");
     let mut out = BTreeSet::new();
     for c in LOCAL_REEXPORT.captures_iter(&text) {
-        if let Some(one) = c.get(1) {
+        if let Some(one) = c.get(1).or_else(|| c.get(2)) {
             out.insert(one.as_str().to_owned());
         }
-        if let Some(many) = c.get(2) {
+        if let Some(many) = c.get(3) {
             for item in many.as_str().split(',') {
                 let item = item.trim();
                 if !item.is_empty() && item.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -622,11 +628,15 @@ mod tests {
     fn a_crate_the_fence_imports_through_the_reexport_is_a_valid_root() {
         let pages = vec![(
             "s.md".to_owned(),
-            "```rust\nuse autumn_web::reexports::axum;\nuse autumn_web::reexports::{http, tokio};\nlet r = axum::Router::new();\nlet s = http::StatusCode::OK;\n```\n\n```rust\nlet r = axum::Router::new();\n```\n".to_owned(),
+            "```rust\nuse autumn_web::reexports::axum;\nuse autumn_web::reexports::{http, tokio};\nlet r = axum::Router::new();\nlet s = http::StatusCode::OK;\n```\n\n```rust\nlet r = axum::Router::new();\n```\n\n```rust\nuse autumn_web::reexports::axum::http;\nuse autumn_web::reexports::axum as ax;\nlet s = http::StatusCode::OK;\nlet t = axum::Router::new();\n```\n".to_owned(),
         )];
         let r = check_pages(&pages, &set(&["http", "axum"]), &set(&["autumn_web"]));
         let found: Vec<usize> = r.defects.iter().map(|d| d.line).collect();
-        assert_eq!(found, vec![9], "scope is per fence");
+        assert_eq!(
+            found,
+            vec![9, 16],
+            "scope is per fence; an alias replaces the name"
+        );
     }
 
     #[test]
