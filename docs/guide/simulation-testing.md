@@ -710,7 +710,7 @@ under a fixed sim seed. Issue #3054 moved the helper to `autumn_web::backoff`
 and applied it to every job backend and to the HTTP client. See
 `crates/autumn-web/tests/integration/sim_retry_storm.rs` and
 `crates/autumn-web/tests/integration/sim_retry_storm_http.rs` for the tests, and
-`job_retry_delay_ms` in `crates/autumn-web/src/job.rs` for the job side.
+`job_retry_delay_ms` in `crates/autumn-web/src/job/local.rs` for the job side.
 
 ---
 

@@ -5401,7 +5401,7 @@ fn role_label(role: &Role) -> String {
 /// effective schedule and drains), so any hard-fail it asserts false-positives
 /// on valid deployments. The authoritative zero-coverage guard is instead the
 /// runtime startup warning (`warn_pinned_uncovered_queues` in
-/// `crates/autumn-web/src/job.rs`), which has the job registry and the real effective
+/// `crates/autumn-web/src/job/local.rs`), which has the job registry and the real effective
 /// schedule. This check only reports, for operator awareness, what this process
 /// claims and which queues it does not.
 ///

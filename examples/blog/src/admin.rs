@@ -419,7 +419,7 @@ impl AdminModel for PostAdmin {
 /// `--bin`-only crate (no `src/lib.rs`, see `Cargo.toml`): `admin::PostAdmin`
 /// isn't `pub` outside the crate, so an external `tests/*.rs` file can't
 /// reach it. A `--bin` unit test is the same home CLAUDE.md already
-/// validates for a crate-private Docker test (`crates/autumn-web/src/job.rs`'s Redis
+/// validates for a crate-private Docker test (`crates/autumn-web/src/job/tests.rs`'s Redis
 /// job-admin suite). No bare `--ignored` sweep runs over `blog` (unlike
 /// `autumn`/`autumn-cli`, see CLAUDE.md), so this specific test target is
 /// named explicitly in `.github/workflows/ci.yml`'s Docker-dependent step,

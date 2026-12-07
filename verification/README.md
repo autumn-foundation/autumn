@@ -508,7 +508,7 @@ panic there.
 
 | Model | Production code | Properties |
 | --- | --- | --- |
-| `job_claim` | `crates/autumn-web/src/job.rs` (`docs/adr/0016-durable-job-claim-lease.md`) | A stale holder's settle is rejected. At most one execution runs at a time. |
+| `job_claim` | `crates/autumn-web/src/job/` (`docs/adr/0016-durable-job-claim-lease.md`) | A stale holder's settle is rejected. At most one execution runs at a time. |
 | `tick_election` | `crates/autumn-web/src/scheduler.rs`, `execute_cron_task` (#3052) | Each tick runs at most once. |
 | `lease_lock` | `crates/autumn-web/src/lock/lease.rs` (`docs/adr/0015-fencing-lease-lock.md`) | A stale holder's write is rejected. Tokens are unique per grant. At most one holder trusts its lease. |
 
@@ -543,7 +543,7 @@ fourth checks the fleet slot ownership over every interleaving:
 
 | Spec | Production code | Properties |
 | --- | --- | --- |
-| `JobClaim` | `crates/autumn-web/src/job.rs` | A stale holder's settle is rejected. At most one execution runs at a time. |
+| `JobClaim` | `crates/autumn-web/src/job/` | A stale holder's settle is rejected. At most one execution runs at a time. |
 | `TickElection` | `crates/autumn-web/src/scheduler.rs` | Each tick runs at most once. |
 | `LeaseLock` | `crates/autumn-web/src/lock/lease.rs` | A stale write is rejected. Tokens are unique. At most one holder trusts its lease. |
 | `FleetSlotOwnership` | `crates/autumn-web/src/db/fleet_ownership.rs`, `crates/autumn-web/src/replication/engine.rs`, `restore.rs` | At most one host serves. A serving host's epoch is current. Epochs are unique. A restore takes the newest epoch. The current owner is never fenced. |
