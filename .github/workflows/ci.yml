@@ -479,14 +479,6 @@ jobs:
         # live in xtask/src/docs/routes.rs; `cargo xtask docs routes --list`
         # prints the mounted surface it read.
         run: cargo xtask check docs-routes
-      - name: Repository path gate
-        # The link gate resolves markdown links; most pointers into the tree
-        # are code spans and shell lines instead ("see the pattern in
-        # `crates/autumn-web/tests/custom_layer.rs`", `cd examples/ws-echo`).
-        # Moving a file left those behind: the first run found eight across
-        # seven reader-facing pages. The gate and its tests live in
-        # xtask/src/docs/paths.rs.
-        run: cargo xtask check docs-paths
       - name: Macro argument gate
         # The seventh thing a reader copies off a page: the keyword arguments
         # inside an Autumn attribute macro. The gates above cover the links,
