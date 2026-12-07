@@ -620,7 +620,7 @@ autumn_web::app()
 ### Custom header injection (legacy system integration)
 
 Write a small `Layer`/`Service` pair (see the pattern in
-`crates/autumn-web/tests/custom_layer.rs`) that rewrites or inserts request/response
+`crates/autumn-web/tests/integration/custom_layer.rs`) that rewrites or inserts request/response
 headers, then register it with `.layer(MyLayer)`. Because the layer sits
 inside `RequestIdLayer`, you can read the request ID. Note that `http_client`
 already sends it as `x-request-id` on outbound calls.

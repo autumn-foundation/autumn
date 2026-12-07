@@ -476,8 +476,7 @@ bounded ring buffer.
 
 ## Two-Replica Smoke
 
-The dedicated two-replica smoke test that lived in `examples/ws-echo` has been
-consolidated into `examples/reddit-clone`, which demonstrates the same
+`examples/reddit-clone` demonstrates the
 Redis pub/sub fan-out pattern through its live-feed WebSocket route
 (`src/routes/live.rs`). The reddit-clone Docker Compose file only starts the
 Postgres and Redis infrastructure; to run a multi-replica smoke you would

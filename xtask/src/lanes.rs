@@ -316,8 +316,20 @@ pub fn lint() -> Lane {
                 "cargo run -p autumn-cli --bin autumn -- a11y verify .",
             )
             .in_shard(GATES),
+            docs_paths().in_shard(GATES),
         ],
     }
+}
+
+/// Every `crates/…`, `examples/…` or `scripts/…` path the reader-facing docs
+/// name is tracked (`xtask/src/docs/paths.rs`). The link gate resolves
+/// markdown links only; this covers code spans and shell lines.
+fn docs_paths() -> Step {
+    Step::cmd(
+        "docs-paths",
+        "Repository path gate (docs name only tracked paths)",
+        "cargo xtask check docs-paths",
+    )
 }
 
 /// The lint shard for every step that is not a clippy lane: formatting, the
@@ -381,6 +393,7 @@ pub fn pre_push() -> Lane {
                 "check-changelog-fragments.sh",
                 &[],
             ),
+            docs_paths(),
             Step::cmd("fmt", "Check formatting", FMT_CHECK),
             // Without CI's `-j 2`: a developer machine sets its own limit.
             Step::cmd(

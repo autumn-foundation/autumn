@@ -1619,7 +1619,7 @@ derived from that block by the framework, so none are written), and tests
 asserting 200/400/401/409 for valid/missing/wrong-signature/replayed
 deliveries. Presets: `stripe`, `github`, `slack`, `generic`.
 
-Read `docs/guide/signed-webhooks.md` and `examples/signed-webhooks/`.
+Read `docs/guide/signed-webhooks.md` and `examples/reddit-clone/src/routes/webhooks.rs`.
 
 Everything above is webhooks arriving **in**. For the other direction — letting
 your own users/customers register an endpoint and dispatching signed events to
@@ -3747,6 +3747,11 @@ slower, 0 when not; `--rollback` writes the flag on a slowdown:
 ```bash
 autumn canary verdict --baseline stable.log --candidate canary.log --rollback
 ```
+
+`--by-route` judges each `METHOD route` of the access log on its own (the
+significance is split over the routes tested), so one slow low-traffic route
+is named instead of averaged away; `--min-requests` (default 30) and
+`--max-routes` (default 256) bound what is tested and kept.
 
 The rollback flag file lives at `tmp/autumn-canary-rollback.json`. A controller
 that cannot exec into the replica can write it directly. The flag is sticky

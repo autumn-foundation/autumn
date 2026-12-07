@@ -374,6 +374,42 @@ when a log cannot be read, so a pipeline step can gate on it. `--significance`
 sets the false-alarm rate (default `0.01`). `--rollback` also writes the
 rollback flag below when the canary is slower.
 
+#### Which route got slower?
+
+The whole-log test can miss a slow route that carries little traffic. Here
+`/search` is 2% of requests and ten times slower on the canary, and the
+whole log is still within chance. `--by-route` keeps one sketch per
+`METHOD route` (the `method` and `route` fields of the access log) and tests
+each one on its own:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --by-route
+```
+
+```text
+🍂 Canary verdict by route
+      route             stable   canary p50 stable→canary p99 stable→canary  slowdown   allowed
+   ❌ GET /search           40       40    10.1ms→100.5ms    19.9ms→198.4ms     0.900     0.378
+   ✅ (all routes)        2045     2045     10.9ms→10.9ms    19.9ms→100.5ms     0.018     0.053
+   ✅ GET /items/{id}     2000     2000     10.1ms→10.1ms     19.9ms→19.9ms     0.000     0.053
+   ·  POST /login            5        5     30.0ms→30.0ms     30.0ms→30.0ms   too few         -
+
+   3 key(s) tested at significance 3.33e-3 each (0.01 overall, Bonferroni); keys with fewer than 30 requests on either side are not tested.
+
+   ❌ SLOWER: GET /search. Roll back.
+```
+
+Testing many routes at one significance would call some route slower by
+chance alone, so the significance is split evenly over the keys tested
+(the Bonferroni correction): the chance that any key is called slower when
+none is stays at `--significance`. A route needs `--min-requests` (default
+`30`) in each log to be tested. Past `--max-routes` (default `256`) keys, the
+rest share one `(other routes)` sketch, so a log of raw paths still runs in
+bounded memory. The canary log keeps the routes the stable log kept, so
+`(other routes)` holds the same routes on both sides. Lines without a route, such as bare numbers, are grouped
+under `(no route)`. The exit codes and `--rollback` work as above, and the
+rollback reason names the slower routes.
+
 ### 5. Roll back cleanly
 
 When the controller decides the canary is unhealthy, it triggers a rollback. The

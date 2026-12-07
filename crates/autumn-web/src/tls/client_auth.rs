@@ -1978,8 +1978,13 @@ mod tests {
     /// Stamp a strictly later mtime, so a rewrite inside one filesystem
     /// timestamp tick is still visible to the mtime poller.
     fn bump_mtime(path: &Path) {
-        let later = filetime::FileTime::from_unix_time(super::super::now_unix() + 60, 0);
-        filetime::set_file_mtime(path, later).expect("set mtime");
+        let later = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs((super::super::now_unix() + 60).unsigned_abs());
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(later))
+            .expect("set mtime");
     }
 
     // ── diagnostics ─────────────────────────────────────────────────────────

@@ -1,0 +1,86 @@
+diff --git a/crates/autumn-web/src/app.rs b/crates/autumn-web/src/app.rs
+index 06195edd..f2b63dd9 100644
+--- a/crates/autumn-web/src/app.rs
++++ b/crates/autumn-web/src/app.rs
+@@ -17160,7 +17160,7 @@ fn build_state(
+     let presence = crate::presence::Presence::new(channels.clone());
+ 
+     let state = crate::state::AppState::from_inner(crate::state::AppStateInner {
+-        extensions: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
++        extensions: std::sync::Arc::new(std::sync::RwLock::new(crate::state::ExtMap::default())),
+         #[cfg(feature = "db")]
+         pool: database_topology.map(|topology| topology.primary().clone()),
+         #[cfg(feature = "db")]
+diff --git a/crates/autumn-web/src/state.rs b/crates/autumn-web/src/state.rs
+index 9ffe5ad7..bb3d6c5a 100644
+--- a/crates/autumn-web/src/state.rs
++++ b/crates/autumn-web/src/state.rs
+@@ -45,6 +45,17 @@ use crate::presence::Presence;
+ use crate::probe;
+ use tokio_util::sync::CancellationToken;
+ 
++/// APPARATUS (Prospect 2026-12-07): identity hasher for TypeId keys.
++#[derive(Default)]
++pub struct IdHasher(u64);
++impl std::hash::Hasher for IdHasher {
++    fn write(&mut self, _: &[u8]) { unreachable!("TypeId calls write_u64") }
++    #[inline] fn write_u64(&mut self, id: u64) { self.0 = id; }
++    #[inline] fn finish(&self) -> u64 { self.0 }
++}
++pub type ExtMap = HashMap<TypeId, Arc<dyn Any + Send + Sync>, std::hash::BuildHasherDefault<IdHasher>>;
++
++
+ /// A read-only view of one [`AppState`]'s extension map, for a caller that
+ /// cannot hold the state itself.
+ ///
+@@ -57,7 +68,7 @@ use tokio_util::sync::CancellationToken;
+ /// Get one from [`AppState::late_extensions`].
+ #[cfg_attr(not(feature = "custom-domains"), allow(dead_code))]
+ #[derive(Clone)]
+-pub struct LateExtensions(Arc<std::sync::RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>);
++pub struct LateExtensions(Arc<std::sync::RwLock<ExtMap>>);
+ 
+ #[cfg_attr(not(feature = "custom-domains"), allow(dead_code))]
+ impl LateExtensions {
+@@ -129,7 +140,7 @@ pub struct AppState {
+ pub struct AppStateInner {
+     /// Runtime-managed typed extensions installed by integrations after the app
+     /// state has been constructed.
+-    pub(crate) extensions: Arc<std::sync::RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>,
++    pub(crate) extensions: Arc<std::sync::RwLock<ExtMap>>,
+ 
+     /// Primary/write database connection pool, or `None` when no
+     /// `database.primary_url` or legacy `database.url` is configured.
+@@ -1187,7 +1198,7 @@ impl AppState {
+         #[cfg(feature = "presence")]
+         let presence = Presence::new(channels.clone());
+         Self::from_inner(AppStateInner {
+-            extensions: Arc::new(std::sync::RwLock::new(HashMap::new())),
++            extensions: Arc::new(std::sync::RwLock::new(ExtMap::default())),
+             #[cfg(feature = "db")]
+             pool: None,
+             #[cfg(feature = "db")]
+@@ -1549,9 +1560,7 @@ impl AppStateInner {
+         #[cfg(feature = "presence")]
+         let presence = crate::presence::Presence::new(channels.clone());
+         Self {
+-            extensions: std::sync::Arc::new(std::sync::RwLock::new(
+-                std::collections::HashMap::new(),
+-            )),
++            extensions: std::sync::Arc::new(std::sync::RwLock::new(ExtMap::default())),
+             #[cfg(feature = "db")]
+             pool: None,
+             #[cfg(feature = "db")]
+diff --git a/crates/autumn-web/src/test.rs b/crates/autumn-web/src/test.rs
+index 1b402d21..a862ddf5 100644
+--- a/crates/autumn-web/src/test.rs
++++ b/crates/autumn-web/src/test.rs
+@@ -2256,7 +2256,7 @@ impl TestApp {
+         #[cfg_attr(not(feature = "ws"), allow(unused_mut))]
+         let mut state = crate::state::AppState::from_inner(crate::state::AppStateInner {
+             extensions: std::sync::Arc::new(std::sync::RwLock::new(
+-                std::collections::HashMap::new(),
++                crate::state::ExtMap::default(),
+             )),
+             #[cfg(feature = "db")]
+             pool,
