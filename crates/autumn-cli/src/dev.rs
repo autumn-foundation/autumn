@@ -3286,7 +3286,7 @@ mod tests {
 
     #[test]
     fn the_ready_file_env_var_is_the_one_the_runtime_reads() {
-        // `crates/autumn-web/src/app.rs::signal_serve_ready` reads this exact name; a
+        // `crates/autumn-web/src/app/lifecycle.rs::signal_serve_ready` reads this exact name; a
         // rename on either side silently returns `autumn dev` to guessing.
         assert_eq!(SERVE_READY_FILE_ENV, "AUTUMN_SERVE_READY_FILE");
         assert_eq!(SERVE_READY_FILE_ENV, crate::serve::SERVE_READY_FILE_ENV);
