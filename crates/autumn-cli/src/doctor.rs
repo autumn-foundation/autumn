@@ -20812,7 +20812,7 @@ foo = "bar"
     fn documented_fleet_topology_examples_pass_the_coverage_check() {
         const GUIDE: &str = include_str!("../../../docs/guide/jobs.md");
         // The `JobFleetConfig` rustdoc mirrors the example; scan both so they cannot drift.
-        const CONFIG_RS: &str = include_str!("../../autumn-web/src/config.rs");
+        const CONFIG_RS: &str = include_str!("../../autumn-web/src/config/jobs.rs");
 
         // Check only the blocks that declare a topology. Rustdoc fences carry a `/// ` prefix
         // on every line, so strip it.

@@ -57,7 +57,7 @@ fn markdown_section<'a>(markdown: &'a str, heading: &str) -> &'a str {
 
 #[test]
 fn request_timeout_docs_name_503_not_408() {
-    let config = read("crates/autumn-web/src/config.rs");
+    let config = read("crates/autumn-web/src/config/server.rs");
     let doc = struct_doc(&config, "RequestTimeoutsConfig");
     assert!(
         doc.starts_with("Per-request timeout configuration."),
@@ -77,7 +77,7 @@ fn request_timeout_docs_name_503_not_408() {
 
 #[test]
 fn server_config_keeps_its_own_doc() {
-    let config = read("crates/autumn-web/src/config.rs");
+    let config = read("crates/autumn-web/src/config/server.rs");
     let doc = struct_doc(&config, "ServerConfig");
     assert!(
         doc.starts_with("HTTP server configuration."),

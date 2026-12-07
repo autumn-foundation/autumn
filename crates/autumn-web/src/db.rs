@@ -7762,7 +7762,7 @@ mod tests {
     // can still be accurate and is not matched.
     #[test]
     fn no_source_doc_still_calls_the_sqlite_runtime_unwired() {
-        let sources = [
+        let mut sources: Vec<(String, String)> = [
             ("crates/autumn-web/src/db.rs", include_str!("db.rs")),
             ("crates/autumn-web/src/config.rs", include_str!("config.rs")),
             (
@@ -7773,7 +7773,23 @@ mod tests {
                 "docs/guide/sqlite-in-production.md",
                 include_str!("../../../docs/guide/sqlite-in-production.md"),
             ),
-        ];
+        ]
+        .into_iter()
+        .map(|(name, text)| (name.to_owned(), text.to_owned()))
+        .collect();
+        // The config module keeps its sections in `src/config/`.
+        let config_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/config");
+        for entry in std::fs::read_dir(&config_dir).expect("read src/config") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().is_some_and(|ext| ext == "rs") {
+                let name = format!(
+                    "crates/autumn-web/src/config/{}",
+                    path.file_name().expect("file name").to_string_lossy()
+                );
+                let text = std::fs::read_to_string(&path).expect("read config source");
+                sources.push((name, text));
+            }
+        }
         // Split, because this file is one of the files scanned: a phrase
         // written whole here would be a finding against itself.
         let stale = [
