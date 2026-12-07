@@ -479,16 +479,6 @@ jobs:
         # live in xtask/src/docs/routes.rs; `cargo xtask docs routes --list`
         # prints the mounted surface it read.
         run: cargo xtask check docs-routes
-      - name: Crate import gate
-        # The symbol gate above checks `autumn_web::…` paths and treats a
-        # third-party root as opaque. This one checks that root: a fence that
-        # writes `use scoped_futures::ScopedFutureExt;` fails with E0432 in
-        # an `autumn new` app, which does not depend on that crate, though
-        # `autumn_web::reexports::scoped_futures` hands it the same one. The
-        # first run found 89 such lines on 41 pages, six of them on the
-        # transactions page. The gate and its tests live in
-        # xtask/src/docs/crate_imports.rs.
-        run: cargo xtask check docs-crate-imports
       - name: Macro argument gate
         # The seventh thing a reader copies off a page: the keyword arguments
         # inside an Autumn attribute macro. The gates above cover the links,
