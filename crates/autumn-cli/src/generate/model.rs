@@ -195,7 +195,11 @@ fn plan_model_with_options_impl(
 ) -> Result<Plan, GenerateError> {
     ensure_project_root(project_root)?;
     validate_resource_name(name)?;
-    validate_table_inference(name)?;
+    // `destroy` recomputes the plan for a resource generated before this check
+    // existed; it must still be able to remove it.
+    if !for_revert {
+        validate_table_inference(name)?;
+    }
     let mut fields = parse_fields(field_tokens)?;
     apply_unique_flags(&mut fields, &options.uniques)?;
     validate_field_names(&fields)?;
@@ -3214,6 +3218,23 @@ mod tests {
             assert!(validate_resource_name(name).is_ok(), "{name}");
             assert!(validate_table_inference(name).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn revert_plan_still_accepts_names_model_cannot_infer() {
+        // `destroy model`/`destroy scaffold` must remove a `post_2` generated
+        // before the check existed.
+        let tmp = project();
+        assert!(
+            plan_model_with_options_for_revert(
+                tmp.path(),
+                "post_2",
+                &[],
+                "20260427000000",
+                &ModelOptions::default(),
+            )
+            .is_ok()
+        );
     }
 
     #[test]

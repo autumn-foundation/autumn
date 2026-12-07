@@ -136,7 +136,10 @@ fn plan_auth_with_providers_ex_impl(
 ) -> Result<Plan, GenerateError> {
     ensure_project_root(project_root)?;
     super::model::validate_resource_name(name)?;
-    super::model::validate_table_inference(name)?;
+    // `destroy auth` must still remove a resource generated before this check.
+    if !for_revert {
+        super::model::validate_table_inference(name)?;
+    }
 
     // Backend-aware DDL (#1927): SQLite gets `INTEGER PRIMARY KEY AUTOINCREMENT` and
     // `CURRENT_TIMESTAMP` instead of Postgres `BIGSERIAL`/`NOW()`. Generate and destroy read the
