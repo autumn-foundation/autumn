@@ -79,7 +79,7 @@ pub struct RoutesOptions<'a> {
 pub const DUMP_ENV: &str = "AUTUMN_DUMP_ROUTES";
 
 /// Every one-shot, no-boot mode `AppBuilder::run` dispatches before starting
-/// the server, in the exact order it checks them (see `crates/autumn-web/src/app.rs::run`).
+/// the server, in the exact order it checks them (see `crates/autumn-web/src/app/run.rs::run`).
 ///
 /// `Command` inherits the parent's environment, so any of these left over
 /// from an unrelated ambient export (a build-oriented CI job, a previous
