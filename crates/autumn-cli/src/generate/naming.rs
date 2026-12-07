@@ -300,4 +300,82 @@ mod tests {
     fn singularize_of_empty_is_empty() {
         assert_eq!(singularize(""), "");
     }
+
+    // Table-name inference is written twice: `autumn_web::format::pluralize_word`
+    // (used here, and by the view-layer `pluralize` helper) and
+    // `autumn_macros_support::naming::pluralize_word` (used by `#[model]` and
+    // `#[repository]`, which cannot depend on autumn-web). `generate model`
+    // emits a bare `#[autumn_web::model]` and a `schema.rs` table named here, so
+    // the two copies must agree or the generated app names a schema module that
+    // does not exist (#1753). This crate depends on both, so it is where a drift
+    // between them fails a test.
+
+    /// The struct-name inference `#[model]` runs on the struct `generate model`
+    /// emits for `name`.
+    fn macro_inferred_table(name: &str) -> String {
+        let ident = syn::Ident::new(&pascal(name), proc_macro2::Span::call_site());
+        autumn_macros_support::naming::infer_table_name(&ident)
+    }
+
+    #[test]
+    fn pluralize_word_copies_agree_on_every_rule() {
+        let words = [
+            "", "post", "Post", "category", "Category", "day", "key", "box", "buzz", "class",
+            "watch", "dish", "person", "child", "man", "woman", "mouse", "goose", "Person",
+            "status", "y", "s", "x", "quiz", "address", "toy", "fly",
+        ];
+        for word in words {
+            assert_eq!(
+                autumn_macros_support::naming::pluralize_word(word),
+                autumn_web::format::pluralize_word(word),
+                "pluralize_word copies disagree on {word:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn generated_table_matches_model_inference_for_ordinary_names() {
+        for name in [
+            "post",
+            "Post",
+            "BlogPost",
+            "blog_post",
+            "Blog_Post",
+            "blogPost",
+            "category",
+            "Person",
+            "blog_person",
+            "post2",
+            "v2_post",
+            "post_v2",
+            "HTTPLog",
+            "item_box",
+        ] {
+            assert_eq!(
+                pluralize(&snake(name)),
+                macro_inferred_table(name),
+                "resource {name:?}"
+            );
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn pluralize_word_copies_agree(word in "[a-zA-Z]{0,12}") {
+            proptest::prop_assert_eq!(
+                autumn_macros_support::naming::pluralize_word(&word),
+                autumn_web::format::pluralize_word(&word)
+            );
+        }
+
+        /// Every resource name `generate model` accepts names the same table
+        /// in `schema.rs` as `#[model]` infers from the emitted struct.
+        #[test]
+        fn accepted_resource_names_round_trip_to_the_inferred_table(
+            name in "[a-zA-Z][a-zA-Z0-9_]{0,12}"
+        ) {
+            proptest::prop_assume!(super::super::model::validate_resource_name(&name).is_ok());
+            proptest::prop_assert_eq!(pluralize(&snake(&name)), macro_inferred_table(&name));
+        }
+    }
 }
