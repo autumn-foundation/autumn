@@ -990,7 +990,6 @@ dependencies = [
  "diesel_migrations",
  "ed25519-dalek",
  "fd-lock",
- "filetime",
  "flate2",
  "foldhash 0.2.0",
  "futures",

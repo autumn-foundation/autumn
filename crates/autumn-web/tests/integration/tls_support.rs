@@ -152,9 +152,18 @@ impl CertFixture {
             .renewals
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
-        let later = filetime::FileTime::from_unix_time(now_unix() + nth, 0);
-        filetime::set_file_mtime(&self.cert, later).unwrap();
-        filetime::set_file_mtime(&self.key, later).unwrap();
+        let later = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs((now_unix() + nth).unsigned_abs());
+        std::fs::File::options()
+            .write(true)
+            .open(&self.cert)
+            .and_then(|f| f.set_modified(later))
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&self.key)
+            .and_then(|f| f.set_modified(later))
+            .unwrap();
     }
 
     /// Overwrite the certificate with bytes that are not a certificate at all —
