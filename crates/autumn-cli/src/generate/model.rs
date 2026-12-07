@@ -1682,7 +1682,31 @@ pub(super) fn validate_resource_name(name: &str) -> Result<(), GenerateError> {
             ),
         ));
     }
-    Ok(())
+    validate_table_inference(name, &snake_name)
+}
+
+/// The generators name the table from the resource name and emit a bare
+/// `#[autumn_web::model]` on its `PascalCase` struct, which infers the table
+/// back from the struct name (#1753). A segment that starts with a digit, a
+/// doubled `_` or a trailing `_` does not survive that trip (`post_2` →
+/// `Post2` → `post2s`), so the app would name a schema module that does not
+/// exist.
+fn validate_table_inference(name: &str, snake_name: &str) -> Result<(), GenerateError> {
+    let table = super::naming::pluralize(snake_name);
+    let struct_name = super::naming::pascal(name);
+    let ident = syn::Ident::new(&struct_name, proc_macro2::Span::call_site());
+    let inferred = autumn_macros_support::naming::infer_table_name(&ident);
+    if table == inferred {
+        return Ok(());
+    }
+    let suggestion = autumn_macros_support::naming::pascal_to_snake(&struct_name);
+    Err(GenerateError::InvalidName(
+        name.to_owned(),
+        format!(
+            "'{name}' would name the table '{table}', but `#[model]` on its struct \
+             `{struct_name}` reads the table as '{inferred}'; use '{suggestion}' instead"
+        ),
+    ))
 }
 
 /// Field names the model template emits unconditionally (`id` and
@@ -3147,6 +3171,53 @@ mod tests {
             assert!(
                 err.to_string().contains("keyword"),
                 "expected keyword error for '{name}'; got: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn plan_rejects_names_whose_table_model_cannot_infer() {
+        // The plan names the table from the resource name; the bare
+        // `#[autumn_web::model]` it emits reads the table back from the struct
+        // name. These names lose a `_` on the way to `PascalCase`, so the two
+        // disagree and the app names a missing schema module (#1753).
+        for (name, table, inferred, suggestion) in [
+            ("post_2", "post_2s", "post2s", "post2"),
+            ("post_", "post_", "posts", "post"),
+            ("blog__post", "blog__posts", "blog_posts", "blog_post"),
+            ("HTTP_log", "http_logs", "h_t_t_p_logs", "h_t_t_p_log"),
+        ] {
+            let tmp = project();
+            let err = plan_model(tmp.path(), name, &[], "20260427000000").unwrap_err();
+            let msg = err.to_string();
+            assert!(
+                matches!(err, GenerateError::InvalidName(_, _)),
+                "expected '{name}' to be rejected; got: {msg}"
+            );
+            for part in [table, inferred, suggestion] {
+                assert!(
+                    msg.contains(&format!("'{part}'")),
+                    "'{part}' missing from: {msg}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plan_accepts_names_whose_table_model_infers() {
+        for name in [
+            "post2",
+            "Post2",
+            "blog_post",
+            "BlogPost",
+            "Blog_Post",
+            "HTTPLog",
+            "Person",
+        ] {
+            let tmp = project();
+            assert!(
+                plan_model(tmp.path(), name, &[], "20260427000000").is_ok(),
+                "expected '{name}' to be accepted"
             );
         }
     }
