@@ -312,7 +312,7 @@ pub fn static_get_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // meaningfully gate a `#[static_get]` route: cached SSG/ISR responses
     // are served by the static-first middleware *before* the inner router
     // (session, auth) is ever reached (see `AppBuilder::static_gate`'s doc
-    // comment in `crates/autumn-web/src/app.rs`), so a route-level guard here only
+    // comment in `crates/autumn-web/src/app/builder.rs`), so a route-level guard here only
     // ever runs on the rare synchronous render/revalidate call, never on a
     // cache hit — the overwhelming majority of live traffic to a cached
     // page. An earlier version of this macro derived `secured: true` from

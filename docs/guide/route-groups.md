@@ -141,7 +141,7 @@ not shared. Put the callback in a group that each role which starts a login
 mounts.
 
 The test `framework_routes_are_shared_by_every_role` in
-`crates/autumn-web/src/app.rs` checks that a narrow role keeps each framework route of a
+`crates/autumn-web/src/app/tests.rs` checks that a narrow role keeps each framework route of a
 full role, with the default config. The integration tests in
 `crates/autumn-web/tests/integration/route_groups.rs` send requests to the probes and
 the actuator on each role.
