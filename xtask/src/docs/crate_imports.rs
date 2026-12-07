@@ -648,6 +648,110 @@ mod tests {
         assert!(!frozen("docs/guide/0.8.0.md"));
     }
 
+    /// A throwaway git repository with the two truth-set files and the
+    /// given pages, all tracked.
+    fn tree(pages: &[(&str, &str)]) -> smop::fs::TempDir {
+        let tmp = smop::fs::temp_dir().unwrap();
+        let dir = tmp.path();
+        let write = |rel: &str, text: &str| {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            REEXPORTS,
+            "pub mod reexports {\n    pub use axum;\n    pub use scoped_futures;\n}\n",
+        );
+        write(
+            SCAFFOLD,
+            "[package]\nname = \"x\"\n\n[dependencies]\nautumn-web = \"1\"\n",
+        );
+        for (rel, text) in pages {
+            write(rel, text);
+        }
+        let git = |args: &[&str]| {
+            smop::sh::cmd("git").args(args).dir(dir).output().unwrap();
+        };
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        tmp
+    }
+
+    #[test]
+    fn a_clean_tree_passes_and_reports_its_counts() {
+        let t = tree(&[(
+            "docs/guide/tx.md",
+            "```rust\nuse autumn_web::reexports::scoped_futures::ScopedFutureExt;\n```\n",
+        )]);
+        let mut out = Vec::new();
+        assert!(run(t.path(), &mut out).unwrap());
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("corpus: 1 reader-facing"), "{out}");
+        assert!(out.contains("add: axum, scoped_futures"), "{out}");
+        assert!(out.contains("Crate import gate OK."), "{out}");
+        assert_eq!(surface(t.path()).unwrap(), vec!["axum", "scoped_futures"]);
+        assert_eq!(sorted_corpus(t.path()).unwrap(), vec!["docs/guide/tx.md"]);
+    }
+
+    #[test]
+    fn a_defect_fails_the_run_and_names_the_line() {
+        let t = tree(&[
+            (
+                "docs/guide/tx.md",
+                "```rust\nuse scoped_futures::ScopedFutureExt;\n```\n",
+            ),
+            (
+                "docs/migrations/0.8.0.md",
+                "```rust\nuse axum::Router;\n```\n",
+            ),
+        ]);
+        let mut out = Vec::new();
+        assert!(!run(t.path(), &mut out).unwrap());
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("docs/guide/tx.md:2: `scoped_futures` is not a dependency"),
+            "{out}"
+        );
+        assert!(
+            !out.contains("0.8.0.md"),
+            "a frozen guide is not read: {out}"
+        );
+        assert!(out.contains("defects: 1"), "{out}");
+        let gate = crate::docs::gate("docs-crate-imports").unwrap();
+        assert!(!gate.run(t.path(), &mut Vec::new()).unwrap());
+    }
+
+    #[test]
+    fn a_tree_without_a_truth_set_is_an_error() {
+        let t = tree(&[]);
+        std::fs::write(t.path().join(REEXPORTS), "pub mod other {}\n").unwrap();
+        assert!(check(t.path()).is_err());
+        let t = tree(&[]);
+        std::fs::write(t.path().join(SCAFFOLD), "[package]\nname = \"x\"\n").unwrap();
+        assert!(check(t.path()).is_err());
+        let t = tree(&[]);
+        std::fs::remove_file(t.path().join(SCAFFOLD)).unwrap();
+        assert!(check(t.path()).is_err());
+    }
+
+    #[test]
+    fn a_comment_marker_inside_a_string_is_code() {
+        assert_eq!(
+            strip_line_comment(r#"let u = "a//b"; // c"#),
+            r#"let u = "a//b"; "#
+        );
+        assert_eq!(
+            strip_line_comment(r#"let q = "\"//"; x"#),
+            r#"let q = "\"//"; x"#
+        );
+        assert_eq!(strip_line_comment("plain"), "plain");
+    }
+
+    #[test]
+    fn this_tree_passes() {
+        assert!(run(crate::repo_root(), &mut Vec::new()).unwrap());
+    }
+
     #[test]
     fn this_tree_has_a_truth_set() {
         let root = crate::repo_root();
