@@ -413,7 +413,9 @@ mod tests {
     fn run_on(page: &str) -> (bool, String) {
         let tmp = checkout(page);
         let mut out = Vec::new();
-        let passed = run(tmp.path(), &mut out).unwrap();
+        // Through the registered gate, as `cargo xtask check docs-paths` runs it.
+        let gate = crate::docs::gate("docs-paths").unwrap();
+        let passed = gate.run(tmp.path(), &mut out).unwrap();
         (passed, String::from_utf8(out).unwrap())
     }
 
