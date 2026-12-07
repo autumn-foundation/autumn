@@ -18,7 +18,9 @@
 //! none is stays at or below the `--significance` asked for.
 //!
 //! Memory stays bounded on a log of raw paths too: past `max_routes` keys,
-//! new keys share one `(other routes)` sketch.
+//! new keys share one `(other routes)` sketch. The candidate log is read
+//! with the baseline's set of kept keys, so `(other routes)` holds the same
+//! routes on both sides.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -53,6 +55,11 @@ pub struct RouteSamples {
 /// Reads every latency in `reader` into a sketch per route, keeping at most
 /// `max_routes` named keys.
 ///
+/// With `shared` (the baseline, when reading the candidate), a key is kept
+/// only where the baseline would have kept it too: a key the baseline kept,
+/// or a new key while the baseline never overflowed and there is room. Every
+/// other key goes to [`OTHER`], so both sides map a route the same way.
+///
 /// # Errors
 ///
 /// The reader's I/O error.
@@ -60,7 +67,9 @@ pub fn read_route_samples(
     reader: impl BufRead,
     accuracy: f64,
     max_routes: usize,
+    shared: Option<&RouteSamples>,
 ) -> std::io::Result<RouteSamples> {
+    let shared_overflowed = shared.is_some_and(|shared| shared.routes.contains_key(OTHER));
     let mut samples = RouteSamples {
         routes: BTreeMap::new(),
         all: DdSketch::new(accuracy),
@@ -82,11 +91,12 @@ pub fn read_route_samples(
             .keys()
             .filter(|k| k.as_str() != UNLABELED && k.as_str() != OTHER)
             .count();
-        let key = if samples.routes.contains_key(&key) || key == UNLABELED || named < max_routes {
-            key
-        } else {
-            OTHER.to_owned()
-        };
+        let kept = key == UNLABELED
+            || samples.routes.contains_key(&key)
+            || shared.map_or(named < max_routes, |shared| {
+                shared.routes.contains_key(&key) || (!shared_overflowed && named < max_routes)
+            });
+        let key = if kept { key } else { OTHER.to_owned() };
         samples
             .routes
             .entry(key)
@@ -402,9 +412,10 @@ fn read_file(
     which: &'static str,
     accuracy: f64,
     max_routes: usize,
+    like: Option<&RouteSamples>,
 ) -> Result<RouteSamples, VerdictError> {
     let file = std::fs::File::open(path).map_err(|source| VerdictError::Read { which, source })?;
-    read_route_samples(std::io::BufReader::new(file), accuracy, max_routes)
+    read_route_samples(std::io::BufReader::new(file), accuracy, max_routes, like)
         .map_err(|source| VerdictError::Read { which, source })
 }
 
@@ -412,11 +423,23 @@ fn read_file(
 /// code: `0`, [`super::EXIT_SLOWER`] or `1`.
 #[must_use]
 pub fn run(opts: &VerdictOptions<'_>) -> i32 {
-    let report =
-        read_file(opts.baseline, "baseline", opts.accuracy, opts.max_routes).and_then(|baseline| {
-            let candidate = read_file(opts.candidate, "candidate", opts.accuracy, opts.max_routes)?;
-            judge_routes(baseline, candidate, opts.significance, opts.min_requests)
-        });
+    let report = read_file(
+        opts.baseline,
+        "baseline",
+        opts.accuracy,
+        opts.max_routes,
+        None,
+    )
+    .and_then(|baseline| {
+        let candidate = read_file(
+            opts.candidate,
+            "candidate",
+            opts.accuracy,
+            opts.max_routes,
+            Some(&baseline),
+        )?;
+        judge_routes(baseline, candidate, opts.significance, opts.min_requests)
+    });
     let report = match report {
         Ok(report) => report,
         Err(e) => {
@@ -455,7 +478,11 @@ mod tests {
     use super::*;
 
     fn read(text: &str, max_routes: usize) -> RouteSamples {
-        read_route_samples(text.as_bytes(), 0.01, max_routes).unwrap()
+        read_route_samples(text.as_bytes(), 0.01, max_routes, None).unwrap()
+    }
+
+    fn read_like(text: &str, max_routes: usize, baseline: &RouteSamples) -> RouteSamples {
+        read_route_samples(text.as_bytes(), 0.01, max_routes, Some(baseline)).unwrap()
     }
 
     /// A JSON access-log line, as Autumn writes it.
@@ -535,6 +562,36 @@ not a latency
         assert_eq!(s.routes["GET /users/0"].count(), 2);
         assert_eq!(s.routes[OTHER].count(), 7);
         assert_eq!(s.all.count(), 12);
+    }
+
+    #[test]
+    fn the_route_cap_maps_both_logs_the_same_way() {
+        // Identical traffic, written in a different order: past the cap, the
+        // two logs must still put the same routes under `(other routes)`.
+        let fast: String = (0..100).map(|_| json("GET", "/fast", 1.0)).collect();
+        let slow: String = (0..100).map(|_| json("GET", "/slow", 100.0)).collect();
+        let baseline = read(&format!("{slow}{fast}"), 1);
+        let candidate = read_like(&format!("{fast}{slow}"), 1, &baseline);
+        assert_eq!(candidate.routes["GET /slow"].count(), 100);
+        assert_eq!(candidate.routes[OTHER].count(), 100);
+        assert!(!candidate.routes.contains_key("GET /fast"));
+
+        let report = judge_routes(baseline, candidate, 0.01, 30).unwrap();
+        assert!(!report.is_slower(), "{}", render(&report));
+        assert_eq!(report.judged(), 3);
+    }
+
+    #[test]
+    fn a_new_candidate_route_is_kept_only_while_the_baseline_never_overflowed() {
+        let baseline = read(&json("GET", "/a", 1.0), 2);
+        let candidate = read_like(&json("GET", "/b", 1.0), 2, &baseline);
+        assert!(candidate.routes.contains_key("GET /b"));
+
+        let baseline = read(&(json("GET", "/a", 1.0) + &json("GET", "/b", 1.0)), 1);
+        assert!(baseline.routes.contains_key(OTHER));
+        let candidate = read_like(&json("GET", "/c", 1.0), 1, &baseline);
+        assert_eq!(candidate.routes[OTHER].count(), 1);
+        assert!(!candidate.routes.contains_key("GET /c"));
     }
 
     #[test]

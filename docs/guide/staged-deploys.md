@@ -405,7 +405,8 @@ chance alone, so the significance is split evenly over the keys tested
 none is stays at `--significance`. A route needs `--min-requests` (default
 `30`) in each log to be tested. Past `--max-routes` (default `256`) keys, the
 rest share one `(other routes)` sketch, so a log of raw paths still runs in
-bounded memory. Lines without a route, such as bare numbers, are grouped
+bounded memory. The canary log keeps the routes the stable log kept, so
+`(other routes)` holds the same routes on both sides. Lines without a route, such as bare numbers, are grouped
 under `(no route)`. The exit codes and `--rollback` work as above, and the
 rollback reason names the slower routes.
 
