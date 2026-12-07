@@ -6984,12 +6984,20 @@ fn cancel_delete_account_requires_step_up() {
     let fn_at = routes
         .find("pub async fn cancel_delete_account(")
         .expect("cancel_delete_account missing");
-    let attrs_at = routes[..fn_at]
-        .rfind("\n///")
-        .expect("cancel_delete_account has no doc comment");
-    let attrs = &routes[attrs_at..fn_at];
-    assert!(attrs.contains("#[secured]"), "missing #[secured]: {attrs}");
-    assert!(attrs.contains("#[step_up]"), "missing #[step_up]: {attrs}");
+    // Only the attribute lines directly above the fn, not an earlier handler's.
+    let attrs: Vec<&str> = routes[..fn_at]
+        .lines()
+        .rev()
+        .take_while(|l| l.starts_with("#["))
+        .collect();
+    assert!(
+        attrs.contains(&"#[secured]"),
+        "missing #[secured]: {attrs:?}"
+    );
+    assert!(
+        attrs.contains(&"#[step_up]"),
+        "missing #[step_up]: {attrs:?}"
+    );
 }
 
 /// #3915: the GDPR guide tells the developer that a scheduled deletion signs

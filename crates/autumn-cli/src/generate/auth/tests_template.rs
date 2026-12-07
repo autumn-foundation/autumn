@@ -796,6 +796,14 @@ pub(super) fn render_sessions_tests_file(pascal_name: &str, _snake_name: &str) -
 //! export AUTUMN_TEST_CONFIRMED_PASSWORD=some-password-123
 //! ```
 //!
+//! The account-deletion test needs a second confirmed account. It signs out
+//! every session of that account:
+//!
+//! ```sh
+//! export AUTUMN_TEST_DELETION_EMAIL=deleter@example.com
+//! export AUTUMN_TEST_DELETION_PASSWORD=some-password-456
+//! ```
+//!
 //! Seed it directly if needed (replace `users` with your table name):
 //!
 //! ```sql
@@ -975,20 +983,25 @@ fn named_cookie(resp: &str, name: &str) -> Option<String> {{
         .find(|c| c.starts_with(&format!("{{name}}=")))
 }}
 
-/// Scheduling account deletion signs out every device, also the
-/// remember-me cookie (issue #3915). The test cancels the deletion before it
-/// asserts, so the shared account stays usable.
+/// A scheduled account deletion signs out every device. The remember-me
+/// cookie stops working too (issue #3915).
+///
+/// It signs out all sessions of the account, so it uses its own confirmed
+/// account: `AUTUMN_TEST_DELETION_EMAIL` / `AUTUMN_TEST_DELETION_PASSWORD`.
+/// The test cancels the deletion before it asserts.
 #[test]
 fn scheduled_deletion_signs_out_every_device() {{
     let Some(base) = base_url() else {{
         eprintln!("skipping: AUTUMN_TEST_BASE_URL not set");
         return;
     }};
-    let Some((email, password)) = confirmed_account() else {{
-        eprintln!("skipping: AUTUMN_TEST_CONFIRMED_EMAIL/PASSWORD not set");
+    let (Ok(email), Ok(password)) = (
+        std::env::var("AUTUMN_TEST_DELETION_EMAIL"),
+        std::env::var("AUTUMN_TEST_DELETION_PASSWORD"),
+    ) else {{
+        eprintln!("skipping: AUTUMN_TEST_DELETION_EMAIL/PASSWORD not set");
         return;
     }};
-    let _serial = REVOKE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let cookie_a = login(&base, &email, &password);
     let cookie_b = login(&base, &email, &password);
@@ -997,6 +1010,10 @@ fn scheduled_deletion_signs_out_every_device() {{
         "/login",
         &format!("email={{email}}&password={{password}}&remember=on"),
         "",
+    );
+    assert!(
+        remember_login.contains(" 30"),
+        "remember-me login failed:\n{{remember_login}}"
     );
     // `None` when `[auth.remember]` is off or uses another cookie name.
     let remember = named_cookie(&remember_login, "autumn.remember");

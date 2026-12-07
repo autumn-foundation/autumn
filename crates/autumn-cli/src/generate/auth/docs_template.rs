@@ -93,6 +93,9 @@ revoke_on_credential_change = true  # default
 last_seen_update_secs = 60          # default
 ```
 
+A scheduled account deletion revokes all sessions and remember-me chains,
+the current one too. `revoke_on_credential_change` does not control this.
+
 ## Privacy posture for stored IP and User-Agent
 
 The session row stores the login IP and User-Agent so a person can

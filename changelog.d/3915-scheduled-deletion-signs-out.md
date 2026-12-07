@@ -6,5 +6,6 @@
   tracked sessions and remember-me chains in the same transaction. The
   self-service route also clears the remember-me cookie.
   `POST /account/delete/cancel` now needs step-up, the same as the delete. A
-  fresh password login gives it. Apps generated before this change keep the
+  recent password, TOTP or passkey login gives it. Otherwise the user goes to
+  `/reauth`. Apps generated before this change keep the
   old code. Copy the change into `src/routes/auth.rs` to get it.

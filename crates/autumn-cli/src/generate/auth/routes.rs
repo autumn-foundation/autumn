@@ -1687,7 +1687,7 @@ pub async fn account(session: Session, State(state): State<AppState>, mut db: Db
                 p {{
                     "⚠️ Your account is scheduled for deletion on "
                     (scheduled.strftime("%Y-%m-%d").to_string())
-                    ". Log in before then to cancel."
+                    ". To keep it, cancel the deletion. You may need to enter your password again."
                 }}
                 form action="/account/delete/cancel" method="post" {{
                     @if let Some(ref csrf) = csrf {{
@@ -3279,7 +3279,8 @@ pub async fn delete_account_form(
         h1 {{ "Delete My Account" }}
         p class="warning" {{
             "⚠️ This action schedules your account for permanent deletion after a \
-             30-day grace period. You may cancel during the grace period by logging in."
+             30-day grace period. You are signed out on every device now. To cancel, \
+             log in during the grace period."
         }}
         p {{
             "All data we hold about you will be erased. Data we are legally required \
@@ -3303,13 +3304,13 @@ pub async fn delete_account_form(
     }}).into_response())
 }}
 
-/// Schedules the deletion of `{snake_name}_id` (30-day grace period) and signs
-/// the account out on every device, in one transaction (#3915).
+/// Schedules deletion of the account `{snake_name}_id` (30-day grace period).
 ///
-/// Deletes all `{sess_table}` rows, the current one too, and all
-/// `{rem_table}` chains. A soft schedule deletes no account row, so the FK
-/// cascade does not do this. Returns the count of updated account rows: 0
-/// when the account does not exist.
+/// In the same transaction, it deletes all `{sess_table}` rows and
+/// `{rem_table}` chains of the account, the current session too (#3915). A
+/// soft schedule deletes no account row, so the FK cascade does not do this.
+/// Returns the count of updated account rows: 0 when the account does not
+/// exist.
 async fn schedule_account_deletion(db: &mut Db, {snake_name}_id: i64) -> AutumnResult<usize> {{
     let now = autumn_web::time::ambient_civil_utc();
     let grace_until = now + autumn_web::time::SignedDuration::from_hours(30 * 24);
@@ -3331,15 +3332,18 @@ async fn schedule_account_deletion(db: &mut Db, {snake_name}_id: i64) -> AutumnR
             Ok(updated)
         }})
         .await
-        .map_err(|_| AutumnError::internal_server_error_msg("Failed to schedule deletion."))
+        .map_err(|e| {{
+            AutumnError::internal_server_error_msg(format!("Failed to schedule deletion: {{e}}"))
+        }})
 }}
 
 /// `POST /account/delete` — schedule account for deletion (GDPR Article 17).
 ///
 /// Records `delete_requested_at` and `delete_scheduled_at` (30-day grace period)
-/// then writes an audit log entry. A background sweeper handles the hard-delete
-/// once the grace period expires. The user is logged out on every device: one
-/// transaction deletes all tracked sessions and remember-me chains (#3915).
+/// then writes an audit log entry. The application must supply a sweeper that
+/// hard-deletes the account after the grace period. It signs the user out on
+/// every device. One transaction deletes all tracked sessions and remember-me
+/// chains (#3915).
 #[secured]
 #[step_up]
 #[post("/account/delete")]
@@ -3399,7 +3403,8 @@ pub async fn delete_account(
 /// Clears the `delete_requested_at` / `delete_scheduled_at` columns and writes
 /// an audit log entry. Returns an error if no deletion is pending or the grace
 /// period has already elapsed. Needs the same step-up as `delete_account`. A
-/// fresh password login gives it.
+/// recent password, TOTP or passkey login gives it (default: 5 minutes).
+/// Otherwise the route sends the user to `/reauth`.
 #[secured]
 #[step_up]
 #[post("/account/delete/cancel")]
