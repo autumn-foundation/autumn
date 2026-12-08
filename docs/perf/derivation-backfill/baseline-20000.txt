@@ -1,0 +1,85 @@
+== mode=twice posts=20000 batch=1000 phase=adopt
+Pager usage is off.
+ wal_total | wal_bytes
+-----------+-----------
+ 15 MB     |  15338000
+(1 row)
+
+                                                      stmt                                                      | calls | rows  | buffers | pct_buf | pct_calls |  hit   | read | dirtied | temp_w | wal_bytes
+----------------------------------------------------------------------------------------------------------------+-------+-------+---------+---------+-----------+--------+------+---------+--------+-----------
+ UPDATE "posts" SET "visible_score" = (SELECT COALESCE(SUM(__autumn_cc_child."score"), $1) FROM "comments" AS _ |    19 | 19000 |  640441 |    43.8 |       9.0 | 640441 |    0 |     238 |      0 |   4985180
+ UPDATE "posts" SET "published_comment_count" = (SELECT COUNT(*) FROM "comments" AS __autumn_cc_child WHERE __a |    19 | 18895 |  628232 |    43.0 |       9.0 | 625847 | 2385 |     334 |      0 |   5456016
+ SELECT "id" AS id FROM "posts" WHERE "id" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$ |    38 | 38000 |  124460 |     8.5 |      18.0 | 124460 |    0 |     240 |      0 |   3965652
+ PREPARE next_page(bigint) AS SELECT "id" AS id FROM "posts" WHERE "id" > $1 ORDER BY "id" LIMIT $2             |    40 | 37200 |   35617 |     2.4 |      19.0 |  35617 |    0 |       0 |      0 |     53939
+ UPDATE "posts" SET "visible_score" = (SELECT COALESCE(SUM(__autumn_cc_child."score"), $1) FROM "comments" AS _ |     1 |   600 |   14112 |     1.0 |       0.5 |  14112 |    0 |       7 |      0 |    154242
+ UPDATE "posts" SET "published_comment_count" = (SELECT COUNT(*) FROM "comments" AS __autumn_cc_child WHERE __a |     1 |   582 |   13104 |     0.9 |       0.5 |  13104 |    0 |      10 |      0 |    156897
+ SELECT "id" AS id FROM "posts" WHERE "id" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$ |     2 |  1200 |    4469 |     0.3 |       0.9 |   4469 |    0 |       6 |      0 |    112614
+ PREPARE first_page AS SELECT "id" AS id FROM "posts" ORDER BY "id" LIMIT $1                                    |     2 |  2000 |    1982 |     0.1 |       0.9 |   1982 |    0 |       0 |      0 |      2803
+ UPDATE _autumn_derivations SET checkpoint = $1, backfilled_rows = backfilled_rows + $2, backfill_state = $3, u |    40 |    40 |     120 |     0.0 |      19.0 |    120 |    0 |       0 |      0 |      3574
+ PREPARE lock_state(text) AS SELECT definition_hash, backfill_state, checkpoint FROM _autumn_derivations WHERE  |    42 |    42 |      84 |     0.0 |      19.9 |     84 |    0 |       0 |      0 |      2268
+ INSERT INTO _autumn_derivations (name, definition_hash, backfill_state, checkpoint, backfilled_rows, updated_a |     2 |     2 |      21 |     0.0 |       0.9 |     21 |    0 |       3 |      0 |       616
+ PREPARE complete(text, text) AS UPDATE _autumn_derivations SET backfill_state = $3, updated_at = CURRENT_TIMES |     2 |     2 |       6 |     0.0 |       0.9 |      6 |    0 |       0 |      0 |       204
+(12 rows)
+
+ statements | total_buffers | temp_blks_written | stmt_wal_bytes
+------------+---------------+-------------------+----------------
+        295 |       1462652 |                 0 |       14894005
+(1 row)
+
+       relname       | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_upd | n_tup_hot_upd | n_dead_tup
+---------------------+----------+--------------+----------+---------------+-----------+---------------+------------
+ _autumn_derivations |       85 |          170 |        2 |             0 |        42 |            42 |         42
+ comments            |        0 |            0 |    78277 |        751774 |         0 |             0 |          0
+ posts               |        0 |            0 |    78442 |        117600 |     39077 |          2003 |      38442
+(3 rows)
+
+       relname       | heap_blks | idx_blks
+---------------------+-----------+----------
+ _autumn_derivations |       214 |        7
+ comments            |    778986 |   156592
+ posts               |    288733 |   238103
+(3 rows)
+
+== mode=twice posts=20000 batch=1000 phase=resweep
+Pager usage is off.
+ wal_total | wal_bytes
+-----------+-----------
+ 4515 kB   |   4623096
+(1 row)
+
+                                                      stmt                                                      | calls | rows  | buffers | pct_buf | pct_calls |  hit   | read | dirtied | temp_w | wal_bytes
+----------------------------------------------------------------------------------------------------------------+-------+-------+---------+---------+-----------+--------+------+---------+--------+-----------
+ UPDATE "posts" SET "visible_score" = (SELECT COALESCE(SUM(__autumn_cc_child."score"), $1) FROM "comments" AS _ |    19 |     0 |  269232 |    37.8 |       9.0 | 269232 |    0 |       0 |      0 |         0
+ UPDATE "posts" SET "published_comment_count" = (SELECT COUNT(*) FROM "comments" AS __autumn_cc_child WHERE __a |    19 |     0 |  269232 |    37.8 |       9.0 | 269232 |    0 |       0 |      0 |         0
+ SELECT "id" AS id FROM "posts" WHERE "id" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$ |    38 | 38000 |  116477 |    16.4 |      18.0 | 116477 |    0 |       5 |      0 |   4259415
+ PREPARE next_page(bigint) AS SELECT "id" AS id FROM "posts" WHERE "id" > $1 ORDER BY "id" LIMIT $2             |    40 | 37200 |   38651 |     5.4 |      19.0 |  38651 |    0 |     765 |      0 |    122004
+ UPDATE "posts" SET "published_comment_count" = (SELECT COUNT(*) FROM "comments" AS __autumn_cc_child WHERE __a |     1 |     0 |    5810 |     0.8 |       0.5 |   5810 |    0 |       0 |      0 |         0
+ UPDATE "posts" SET "visible_score" = (SELECT COALESCE(SUM(__autumn_cc_child."score"), $1) FROM "comments" AS _ |     1 |     0 |    5810 |     0.8 |       0.5 |   5810 |    0 |       0 |      0 |         0
+ SELECT "id" AS id FROM "posts" WHERE "id" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$ |     2 |  1200 |    4830 |     0.7 |       0.9 |   4830 |    0 |       0 |      0 |    127466
+ PREPARE first_page AS SELECT "id" AS id FROM "posts" ORDER BY "id" LIMIT $1                                    |     2 |  2000 |    2048 |     0.3 |       0.9 |   2048 |    0 |      44 |      0 |      9012
+ UPDATE _autumn_derivations SET checkpoint = $1, backfilled_rows = backfilled_rows + $2, backfill_state = $3, u |    40 |    40 |     120 |     0.0 |      19.0 |    120 |    0 |       0 |      0 |      3564
+ PREPARE lock_state(text) AS SELECT definition_hash, backfill_state, checkpoint FROM _autumn_derivations WHERE  |    42 |    42 |      84 |     0.0 |      19.9 |     84 |    0 |       0 |      0 |      2455
+ INSERT INTO _autumn_derivations (name, definition_hash, backfill_state, checkpoint, backfilled_rows, updated_a |     2 |     2 |      20 |     0.0 |       0.9 |     20 |    0 |       1 |      0 |      5237
+ PREPARE complete(text, text) AS UPDATE _autumn_derivations SET backfill_state = $3, updated_at = CURRENT_TIMES |     2 |     2 |       6 |     0.0 |       0.9 |      6 |    0 |       0 |      0 |       203
+(12 rows)
+
+ statements | total_buffers | temp_blks_written | stmt_wal_bytes
+------------+---------------+-------------------+----------------
+        295 |        712324 |                 0 |        4529356
+(1 row)
+
+       relname       | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_upd | n_tup_hot_upd | n_dead_tup
+---------------------+----------+--------------+----------+---------------+-----------+---------------+------------
+ _autumn_derivations |       85 |          170 |        2 |             2 |        44 |            44 |         11
+ comments            |        0 |            0 |    39200 |        375940 |         0 |             0 |          0
+ posts               |        0 |            0 |    78442 |        117600 |         0 |             0 |          0
+(3 rows)
+
+       relname       | heap_blks | idx_blks
+---------------------+-----------+----------
+ _autumn_derivations |       217 |        3
+ comments            |    389562 |    78420
+ posts               |     85877 |   158231
+(3 rows)
+
+== result md5 mode=twice posts=20000: 2d19a2fa7254675bd6d6ef52b4815fb7  -
