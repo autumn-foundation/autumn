@@ -1615,7 +1615,7 @@ online-safe snapshot of the file with no external tools.
 
 ### MediaMTX host provisioning (`[media]`)
 
-An app that uses the [autumn-media](../../autumn-media-plugin/README.md) plugin
+An app that uses the [autumn-media](../../crates/autumn-media-plugin/README.md) plugin
 (RTMP/WHIP ingest, HLS/WebRTC playback, recording) can have `autumn deploy`
 provision **MediaMTX** as a host **systemd unit** on the same box — exactly as it
 already provisions kamal-proxy (#2051). It is **opt-in and disabled by default**,
@@ -1724,7 +1724,7 @@ binary, then deploy again.
 Two layers exercise the real `autumn deploy` lifecycle over real ssh/scp +
 systemd + kamal-proxy — nothing is mocked:
 
-- **Container e2e (`Test (Docker deploy)` CI job):** `autumn-cli/tests/deploy_e2e.rs` drives first
+- **Container e2e (`Test (Docker deploy)` CI job):** `crates/autumn-cli/tests/deploy_e2e.rs` drives first
   deploy, zero-downtime redeploy, on-demand rollback, and forced-failure
   auto-rollback against a privileged systemd+sshd container. The same binary also
   drives a **two-host fleet lifecycle** across two containers — rolling both
@@ -3256,6 +3256,9 @@ Exporting diagnostics from http://your-host:3000
 Successfully exported diagnostics to autumn-diag.json
 ```
 
+`--url` also takes `iroh://<endpoint-id>@<ip:port>` (CLI feature `iroh`).
+See [iroh](iroh.md#reach-a-node-from-the-cli).
+
 Both flags are optional: `--url` defaults to `http://localhost:3000`, and
 `--output` to `autumn-diag.json` in the working directory. It runs once and
 exits rather than streaming — for a live view of the same app, see
@@ -3574,7 +3577,8 @@ workflow, the replacement strategies, and the full drill.
 Once the container is running:
 
 - **Monitor**: `autumn monitor --url http://your-host:3000` for a live TUI
-  dashboard of metrics, logs, and routes. For a one-shot snapshot written to a
+  dashboard of metrics, logs, and routes. `--url` also takes
+  `iroh://<endpoint-id>@<ip:port>` (see [iroh](iroh.md#reach-a-node-from-the-cli)). For a one-shot snapshot written to a
   file instead — what a bug report wants attached — see [Capturing a diagnostic
   snapshot](#capturing-a-diagnostic-snapshot-for-a-bug-report-autumn-export).
 - **Scale**: add `min_machines_running = 1` in `fly.toml` to keep a warm

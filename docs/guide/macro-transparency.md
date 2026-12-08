@@ -10,7 +10,7 @@ The code snippets are **illustrative**, not compiled doctests: the "what it
 expands to" blocks are hand-written conceptual expansions (the real output has
 more fully-qualified paths and hidden spans). To see the byte-for-byte truth,
 run `cargo expand` (see below). The macros themselves are covered by unit tests
-in `autumn-macros/src/*.rs` and by trybuild/integration tests.
+in `crates/autumn-macros/src/*.rs` and by trybuild/integration tests.
 
 ---
 
@@ -107,7 +107,9 @@ env vars, profile overrides, and TOML settings are all taking effect.
 1. **Load configuration** -- 5-layer merge (defaults → profile smart defaults
    → `autumn.toml` → `autumn-{profile}.toml` → `AUTUMN_*` env vars)
 2. **Initialize logging** -- format and level come from the merged config
-3. **Validate routes** -- panics immediately if no routes are registered
+3. **Validate routes** -- panics on a duplicate route or an unguarded
+   repository API. An app with no routes is allowed (a worker, or a plugin
+   that mounts its own router)
 4. **Log banner** -- version and active profile
 5. **Create database pool** -- or log "Database not configured" if no URL
 6. **Run migrations** -- if `.migrations()` was called and a DB URL exists
@@ -1197,7 +1199,7 @@ async fn get_user(id: i64) -> AutumnResult<User> {
     // #1716: registers this read in the cache-coherence manifest. It lives in
     // the BODY, not beside the function, because it expands to an anonymous
     // `const _` that an `impl` block cannot hold.
-    inventory::submit! {
+    autumn_web::reexports::inventory::submit! {
         CachedReadDescriptor {
             id: concat!(module_path!(), "::", "get_user"),
             kind: ReadKind::Cached,
@@ -1705,7 +1707,7 @@ an `InboundMailRouter`.
 ```rust
 #[inbound_mail(to = "support@company.com")]
 async fn handle_support(email: InboundEmail) -> AutumnResult<()> {
-    tracing::info!(from = %email.from, "inbound support email");
+    autumn_web::reexports::tracing::info!(from = %email.from, "inbound support email");
     Ok(())
 }
 

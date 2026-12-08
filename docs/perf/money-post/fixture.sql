@@ -1,4 +1,4 @@
--- Production-shaped money ledger (autumn/src/money/ledger.rs) for the post
+-- Production-shaped money ledger (crates/autumn-web/src/money/ledger.rs) for the post
 -- harness. Seeded and deterministic. psql -v txns=N.
 --
 -- A marketplace: 200,000 customer wallets, 20,000 seller accounts, three

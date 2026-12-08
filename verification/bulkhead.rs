@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 verus! {
 
-// The per-tenant bulkhead in `autumn/src/bulkhead.rs`.
+// The per-tenant bulkhead in `crates/autumn-web/src/bulkhead.rs`.
 //
 // The runtime keeps a `HashMap<String, usize>` of permits out per tenant,
 // under one lock. Here the map is a `Map<int, nat>` from tenant to count.

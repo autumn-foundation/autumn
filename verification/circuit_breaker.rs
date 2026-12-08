@@ -3,7 +3,7 @@ use vstd::prelude::*;
 verus! {
 
 // Half-open accounting of the circuit breaker in
-// `autumn/src/circuit_breaker.rs`.
+// `crates/autumn-web/src/circuit_breaker.rs`.
 //
 // `state` is 0 for `Closed`, 1 for `Open` and 2 for `HalfOpen`. Time is not
 // modelled: `half_open_if_due` is the step that the clock allows, and `trip`

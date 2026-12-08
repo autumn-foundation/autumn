@@ -53,15 +53,15 @@ anyone reaches for N=10 in practice and finds out the hard way.
   parent assay this follows up on; explicitly names N>5 as an untested gap
   and its own guide edit says so in `docs/guide/clustering.md` (lines
   783-797, read directly before writing this pre-registration).
-- `grep -rn "O(N" docs/ autumn/src/cluster/` and a search of every
+- `grep -rn "O(N" docs/ crates/autumn-web/src/cluster/` and a search of every
   `docs/reports/*prospect*` file — no other assay or report touches cluster
   scale past N=5. This specific pit (N=10) has not been dug before.
-- `autumn/tests/integration/cluster_two_node.rs` and
-  `autumn/src/cluster/tests.rs` — still only N=2 (plus the one N=3
+- `crates/autumn-web/tests/integration/cluster_two_node.rs` and
+  `crates/autumn-web/src/cluster/tests.rs` — still only N=2 (plus the one N=3
   wrong-secret auth test, unrelated to scale) in the committed test suite;
   the N=5 assay's own throwaway apparatus was never committed (by design,
   per its own containment rule).
-- Read `autumn/src/cluster/wire.rs` directly:
+- Read `crates/autumn-web/src/cluster/wire.rs` directly:
   `MAX_FRAME_BYTES = 65_536`. A 10-member document (10 rows of
   `{id, addr, status, incarnation}` plus up to 10 counter cells) is on the
   order of 1-2KB serialized — orders of magnitude under the frame cap, so
@@ -143,8 +143,8 @@ Committed before any node is started or any assertion is written.
   sandbox's baseline is healthy before trusting any N=10 result on it —
   same discipline the N=5 assay used.
 - **Containment:** apparatus is one new, throwaway test file
-  (`autumn/tests/prospect_cluster_scale_n10.rs`) plus a temporary
-  `[[test]]` entry in `autumn/Cargo.toml`, both added on this branch, run
+  (`crates/autumn-web/tests/prospect_cluster_scale_n10.rs`) plus a temporary
+  `[[test]]` entry in `crates/autumn-web/Cargo.toml`, both added on this branch, run
   only via local `cargo test` in this sandbox — never pushed to CI, never
   added to `tests/integration/mod.rs`'s consolidated binary. Both are
   reverted before this report's final commit, with the apparatus's full
@@ -156,7 +156,7 @@ Committed before any node is started or any assertion is written.
 
 ## 🧪 Apparatus
 
-One throwaway test file, `autumn/tests/prospect_cluster_scale_n10.rs`,
+One throwaway test file, `crates/autumn-web/tests/prospect_cluster_scale_n10.rs`,
 copying the N=5 assay's own (heavily corrected) design directly rather than
 re-deriving it — every correction that assay's Codex reviews forced is
 baked in from the start here:
@@ -224,7 +224,7 @@ proves):
   size; extrapolating the clean N=5→N=10 trend further is exactly the
   inadmissible move this role's evidence rules forbid.
 - **No frame-size or bandwidth instrumentation.** `MAX_FRAME_BYTES` (64KB,
-  confirmed by reading `autumn/src/cluster/wire.rs`) is orders of magnitude
+  confirmed by reading `crates/autumn-web/src/cluster/wire.rs`) is orders of magnitude
   above what a 10-member document serializes to, so
   `autumn_cluster_pushes_unsendable_total` was judged not worth wiring up
   for this N — it would almost certainly read zero regardless of whether
@@ -295,11 +295,11 @@ after a wrong result, since no run had happened yet:**
    `Vec<TestClient>` from `spawn_star_cluster`/`install_node` instead — see
    the `Node` doc comment in **Reproduce** for the full reasoning.
 2. **Second compile attempt:** `TestApp::new().config(...).build()` returns
-   `TestClient`, not `TestApp` (confirmed by reading `autumn/src/test.rs`
+   `TestClient`, not `TestApp` (confirmed by reading `crates/autumn-web/src/test.rs`
    directly: `TestApp` is the builder, `.build()` consumes it into
    `TestClient`) — and `AppState::extension::<T>()` returns `Arc<T>`, not
-   `T` (confirmed the same way in `autumn/src/state.rs`), unlike the
-   `AppState`-inherent `extension` at `autumn/src/app.rs:1760`. Fixed the
+   `T` (confirmed the same way in `crates/autumn-web/src/state.rs`), unlike the
+   `AppState`-inherent `extension` at `crates/autumn-web/src/app.rs:1760`. Fixed the
    type annotations accordingly; no logic changed.
 
 Neither bug ever produced a passing or failing test run — both were compile
@@ -384,14 +384,14 @@ pre-registered assay, per this role's charter — none is chartered here.
 ## 🔬 Reproduce
 
 ```bash
-# Temporary [[test]] entry added to autumn/Cargo.toml (reverted after this
+# Temporary [[test]] entry added to crates/autumn-web/Cargo.toml (reverted after this
 # assay; re-add before running):
 #
 # [[test]]
 # name = "prospect_cluster_scale_n10"
 # path = "tests/prospect_cluster_scale_n10.rs"
 
-cat > autumn/tests/prospect_cluster_scale_n10.rs <<'RUST_EOF'
+cat > crates/autumn-web/tests/prospect_cluster_scale_n10.rs <<'RUST_EOF'
 //! Throwaway Prospect apparatus: does the gossip cluster still converge
 //! correctly at N=10 (double the previously-verified N=5)?
 //!
@@ -721,6 +721,6 @@ cargo test -p autumn-web --features test-support --test integration_tests cluste
 cargo test -p autumn-web --features test-support --test prospect_cluster_scale_n10 -- --nocapture
 
 # Cleanup (done before this report's final commit):
-rm autumn/tests/prospect_cluster_scale_n10.rs
+rm crates/autumn-web/tests/prospect_cluster_scale_n10.rs
 # ...and remove the temporary [[test]] entry from autumn/Cargo.toml.
 ```

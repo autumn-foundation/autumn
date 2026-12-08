@@ -94,10 +94,12 @@ AUTUMN_CLUSTER__SUSPICION_TIMEOUT_MS=2500
 | `cluster_name` | string | `"autumn"` | Logical cluster name. Covered by the MAC, so two clusters cannot mix. |
 | `bind_addr` | socket addr | `"127.0.0.1:0"` | Where the cluster listener binds. Port `0` picks an ephemeral port. |
 | `advertise_addr` | socket addr | none | The address peers should dial. Defaults to the bound address. |
-| `seed_peers` | list of socket addrs | `[]` | Addresses to dial on startup. CSV in the env form. |
+| `seed_peers` | list of socket addrs | `[]` | Addresses to dial on startup. CSV in the env form. With `transport = "iroh"`, a seed may also connect to this node. |
 | `node_id` | string | none | Stable node identity. Defaults to a per-boot random id. |
 | `push_interval_ms` | u64 | `500` | Base period of the state push, carrying ±20% per-node jitter. |
 | `suspicion_timeout_ms` | u64 | `2500` | Silence after which a peer is locally down and leaves the view. |
+| `transport` | `"tcp"` or `"iroh"` | `"tcp"` | How nodes reach each other. See [the iroh transport](#the-iroh-transport). |
+| `accept_any_iroh_peer` | bool | `false` | With `transport = "iroh"`: accept a connection from any endpoint id. See [who may connect](#who-may-connect-over-iroh). |
 
 ### Validation
 
@@ -109,6 +111,10 @@ warning:
 - `suspicion_timeout_ms` must be at least `3 × push_interval_ms`. Below that
   ratio a single delayed push evicts a healthy peer and the view flaps.
 - `push_interval_ms` must be at least `10`.
+- With `transport = "iroh"`: each seed is `<endpoint-id>` or
+  `<endpoint-id>@<ip:port>`, `bind_addr` is not checked, `advertise_addr` must
+  be a dialable `ip:port` (not a wildcard, not port `0`), and `[iroh] enabled`
+  must be `true`. The next item is for `transport = "tcp"`.
 - `bind_addr`, `advertise_addr`, and every entry of `seed_peers` must parse as
   a `SocketAddr` (`host:port`, IP literal — hostnames are not resolved). Only
   `bind_addr` may carry port `0`: there it means "any free port" and the node
@@ -120,6 +126,9 @@ warning:
 - An unknown key under `[cluster]` is a config error, like every other section.
 
 ### Choosing addresses
+
+This section is for `transport = "tcp"`. The iroh transport sends replies on
+the connection that a peer opened; see [the iroh transport](#the-iroh-transport).
 
 `bind_addr` is a local bind; `advertise_addr` is what other nodes dial. They
 differ whenever the bind is a wildcard or the node sits behind NAT:
@@ -144,7 +153,75 @@ differ whenever the bind is a wildcard or the node sits behind NAT:
 - `seed_peers` is a dial list, not a membership list. It is used to make first
   contact; after that each node learns peers (and their advertised addresses)
   from the pushed state. Seeding one direction is enough — node B pointed at
-  node A produces a two-member view on both.
+  node A produces a two-member view on both. On iroh it is not enough; see
+  [who may connect over iroh](#who-may-connect-over-iroh).
+
+### The iroh transport
+
+With the `iroh` feature, `transport = "iroh"` runs the cluster on the
+[`[iroh]` endpoint](iroh.md). Nodes dial each other by endpoint id.
+
+- `seed_peers` are `<endpoint-id>` or `<endpoint-id>@<ip:port>`.
+- `bind_addr` is not used. The endpoint binds `[iroh] bind_addr`.
+- A node advertises `<endpoint-id>@<ip:port>`. `advertise_addr`, when set, is
+  the direct `ip:port` (for example, a port forward). Set it when `[iroh]
+  bind_addr` is a wildcard: else the node picks one interface address, and it
+  may be one that peers cannot route to.
+- One QUIC connection carries frames in both directions. When a peer dials
+  this node, this node also writes to the peer on that connection. So a node
+  behind NAT that can dial out gets every push back: no one-way cluster.
+- Each frame goes on its own QUIC stream. The envelope, the MAC, the queues
+  and the farewell are the same as on TCP. QUIC also encrypts the frames.
+- The handshake proves the peer's endpoint id. A frame whose sender's own
+  record names another id is dropped (`reason="sender"`).
+
+The shared secret is still the root of trust. A holder of the secret can
+gossip false records about other nodes. A node that sees a false record about
+itself refutes it at a higher incarnation. Keep the secret to the nodes you
+run.
+
+#### Who may connect over iroh
+
+A node accepts a connection only from a peer that it knows:
+
+- a seed in its `seed_peers`, or
+- a member that it learned from a frame with a valid MAC. A down or departed
+  member stays known until its record is pruned.
+
+The node closes a connection from any other endpoint id after the handshake,
+before it reads a frame. So a node that joins must be in the `seed_peers` of
+a node that it dials. Seeding one direction is not enough: when node B seeds
+only node A, node A refuses node B.
+
+Give every node the same seed list. A node skips its own id. If node A cannot
+dial node B, put the id of node B in the seeds of node A, with no address:
+
+```toml
+# Node A. It cannot dial B (B is behind NAT), but it admits B.
+[cluster]
+transport = "iroh"
+seed_peers = ["<endpoint-id-of-b>"]
+```
+
+When `[iroh] allowed_peers` is set, the cluster accepts connections only
+from that list. The seeds, the members and `accept_any_iroh_peer` then have
+no effect on who can connect in. The node still dials its seeds and members.
+
+`accept_any_iroh_peer = true` accepts any endpoint id. Then only the MAC
+check stops a stranger. Use it for nodes that join at any time, for example
+in an autoscaling group. The env form is
+`AUTUMN_CLUSTER__ACCEPT_ANY_IROH_PEER=true`. `autumn doctor` warns about it.
+
+Keep these limits in mind:
+
+- **Restarts.** A node that restarts knows only its seeds until a seed
+  answers. Other members dial it and it refuses them. Give every node more
+  than one seed, so one dead seed does not isolate a restarted node.
+- **The key is the identity.** A node with a new secret key has a new
+  endpoint id, and its peers do not know it. Keep `[iroh] secret_key_path`
+  on a persistent volume, or give peers the new id.
+- A refused node waits longer between each dial, up to two seconds. The node
+  that refuses logs a warning with the peer's endpoint id.
 
 ## Using the counter
 
@@ -410,7 +487,13 @@ charged, because the frame carried a valid MAC.
    resets the sequence watermark.
 7. **Payload parse** — only now is `payload` deserialized. An unknown message
    type or malformed body is dropped (`reason="payload"`).
-8. **Merge** — the message is applied, and receipt is recorded against the
+8. **Sender identity** (iroh transport only) — the record that the sender
+   gives for itself must name the endpoint id of the connection. A Leave must
+   come from the id that this node has for the sender. A push without the
+   sender's own record, and a Leave from a sender this node never met, are
+   dropped too (`reason="sender"`). The check runs before the replay
+   watermark moves, so a dropped frame cannot silence the real sender.
+9. **Merge** — the message is applied, and receipt is recorded against the
    sender for the liveness overlay.
 
 ### Messages

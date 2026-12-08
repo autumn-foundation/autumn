@@ -10,8 +10,8 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/job.rs"
-function = "autumn_web::job::ensure_shard_job_schema"
+file = "crates/autumn-web/src/job/pg_runtime.rs"
+function = "autumn_web::job::pg_runtime::ensure_shard_job_schema"
 
 [plan]
 status = "not planned: not a Postgres read or write"

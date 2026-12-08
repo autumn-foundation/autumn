@@ -14,8 +14,8 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/job.rs"
-function = "autumn_web::job::pg_ack_success"
+file = "crates/autumn-web/src/job/pg_worker.rs"
+function = "autumn_web::job::pg_worker::pg_ack_success"
 
 [plan]
 status = "ok"

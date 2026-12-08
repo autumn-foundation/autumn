@@ -79,7 +79,7 @@ die() {
 # header. Keep this list in sync with CONTRIBUTING.md "Request-path panic gate".
 #
 # The `<cargo feature>` suffix is the feature that gates the module's `mod`
-# declaration (verified against `autumn/src/lib.rs` and the relevant `mod.rs`
+# declaration (verified against `crates/autumn-web/src/lib.rs` and the relevant `mod.rs`
 # files, NOT guessed): it drives the feature-reachability check below. Use
 # `default` for a module compiled by a plain `cargo clippy --workspace` — that
 # includes `autumn-search`, a separate always-built crate. A feature named here
@@ -90,109 +90,117 @@ die() {
 # Suffix syntax rather than a parallel array on purpose: a path and its feature
 # cannot drift apart when they live in one token.
 REQUEST_PATH_MODULES=(
-  autumn/src/form.rs:default
-  autumn/src/nested_form.rs:default
-  autumn/src/extract.rs:default
-  autumn/src/query_string.rs:default
-  autumn/src/idempotency.rs:default
-  autumn/src/time_math.rs:default
-  autumn/src/time/compat.rs:default
-  autumn/src/mail.rs:mail
-  autumn/src/inbound_mail.rs:inbound-mail
-  autumn/src/channels.rs:ws
-  autumn/src/job.rs:default
+  crates/autumn-web/src/form.rs:default
+  crates/autumn-web/src/nested_form.rs:default
+  crates/autumn-web/src/extract.rs:default
+  crates/autumn-web/src/query_string.rs:default
+  crates/autumn-web/src/idempotency.rs:default
+  crates/autumn-web/src/time_math.rs:default
+  crates/autumn-web/src/time/compat.rs:default
+  crates/autumn-web/src/mail.rs:mail
+  crates/autumn-web/src/inbound_mail.rs:inbound-mail
+  crates/autumn-web/src/channels.rs:ws
+  crates/autumn-web/src/job.rs:default
   # The durable SQLite job backend (#1907): a submodule of the gated job.rs,
   # listed on its own because its enforcing clippy lane is the sqlite one.
-  autumn/src/job/sqlite.rs:sqlite
-  autumn/src/job_tracking.rs:default
-  autumn/src/session.rs:default
-  autumn/src/session_redis.rs:redis
-  autumn/src/scheduler.rs:default
-  autumn/src/security/trusted_proxies.rs:default
-  autumn/src/storage/blob.rs:storage
-  autumn/src/storage/direct_upload.rs:storage
-  autumn/src/sync/store.rs:offline-sync
-  autumn/src/sync/server.rs:offline-sync
-  autumn/src/sync/engine.rs:offline-sync
-  autumn/src/middleware/access_log.rs:default
-  autumn/src/middleware/exception_filter.rs:default
-  autumn/src/middleware/request_id.rs:default
-  autumn/src/middleware/method_override.rs:default
-  autumn/src/middleware/metrics.rs:default
-  autumn/src/middleware/trace_context.rs:telemetry-otlp
-  autumn/src/middleware/maintenance.rs:default
-  autumn/src/middleware/error_page_filter.rs:default
-  autumn/src/middleware/load_shed.rs:default
-  autumn/src/middleware/criticality.rs:default
-  autumn/src/admission.rs:default
-  autumn/src/bulkhead.rs:default
-  autumn/src/heavy_hitters.rs:default
-  autumn/src/distinct.rs:default
-  autumn/src/middleware/short_circuit.rs:default
-  autumn/src/capsule/capture.rs:reporting
-  autumn/src/capsule/wire.rs:db
-  autumn/src/capsule/record_db.rs:db
-  autumn/src/capsule/clock.rs:reporting
-  autumn/src/capsule/entropy.rs:reporting
-  autumn/src/capsule/effects.rs:reporting
-  autumn/src/capsule/boundary.rs:reporting
-  autumn/src/capsule/persist.rs:reporting
-  autumn/src/capsule/redact.rs:reporting
-  autumn/src/capsule/schema.rs:reporting
-  autumn/src/search.rs:db
+  crates/autumn-web/src/job/sqlite.rs:sqlite
+  crates/autumn-web/src/job_tracking.rs:default
+  crates/autumn-web/src/session.rs:default
+  crates/autumn-web/src/session_redis.rs:redis
+  crates/autumn-web/src/scheduler.rs:default
+  crates/autumn-web/src/security/trusted_proxies.rs:default
+  crates/autumn-web/src/storage/blob.rs:storage
+  crates/autumn-web/src/storage/direct_upload.rs:storage
+  crates/autumn-web/src/sync/store.rs:offline-sync
+  crates/autumn-web/src/sync/server.rs:offline-sync
+  crates/autumn-web/src/sync/engine.rs:offline-sync
+  crates/autumn-web/src/middleware/access_log.rs:default
+  crates/autumn-web/src/middleware/exception_filter.rs:default
+  crates/autumn-web/src/middleware/request_id.rs:default
+  crates/autumn-web/src/middleware/method_override.rs:default
+  crates/autumn-web/src/middleware/metrics.rs:default
+  crates/autumn-web/src/middleware/trace_context.rs:telemetry-otlp
+  crates/autumn-web/src/middleware/maintenance.rs:default
+  crates/autumn-web/src/middleware/error_page_filter.rs:default
+  crates/autumn-web/src/middleware/load_shed.rs:default
+  crates/autumn-web/src/middleware/criticality.rs:default
+  crates/autumn-web/src/admission.rs:default
+  crates/autumn-web/src/bulkhead.rs:default
+  crates/autumn-sketch/src/heavy_hitters.rs:default
+  crates/autumn-sketch/src/bloom.rs:default
+  crates/autumn-sketch/src/distinct.rs:default
+  crates/autumn-sketch/src/drift.rs:default
+  crates/autumn-sketch/src/frequency.rs:default
+  crates/autumn-sketch/src/minhash.rs:default
+  crates/autumn-sketch/src/quantiles.rs:default
+  crates/autumn-sketch/src/reservoir.rs:default
+  crates/autumn-web/src/middleware/short_circuit.rs:default
+  crates/autumn-web/src/capsule/capture.rs:reporting
+  crates/autumn-web/src/capsule/wire.rs:db
+  crates/autumn-web/src/capsule/record_db.rs:db
+  crates/autumn-web/src/capsule/clock.rs:reporting
+  crates/autumn-web/src/capsule/entropy.rs:reporting
+  crates/autumn-web/src/capsule/effects.rs:reporting
+  crates/autumn-web/src/capsule/boundary.rs:reporting
+  crates/autumn-web/src/capsule/persist.rs:reporting
+  crates/autumn-web/src/capsule/redact.rs:reporting
+  crates/autumn-web/src/capsule/schema.rs:reporting
+  crates/autumn-web/src/search.rs:db
   # Money and the double-entry ledger (#1837). A posting runs in a request
   # handler, and a panic there is a half-written charge.
-  autumn/src/money/mod.rs:default
-  autumn/src/money/ledger.rs:db
+  crates/autumn-web/src/money/mod.rs:default
+  crates/autumn-web/src/money/ledger.rs:db
   # Calendar-aware SLA obligations (#1826). The Sla extractor calculates
   # deadlines on the request path.
-  autumn/src/sla/mod.rs:sla
-  autumn/src/cluster/mod.rs:default
-  autumn/src/cluster/counter.rs:default
-  autumn/src/cluster/membership.rs:default
-  autumn/src/cluster/wire.rs:default
-  autumn/src/cluster/transport.rs:default
-  autumn/src/cluster/node.rs:default
-  autumn/src/shadow/diff.rs:default
-  autumn/src/shadow/sample.rs:default
-  autumn/src/shadow/transport.rs:default
-  autumn/src/shadow/layer.rs:default
-  autumn/src/shadow/registry.rs:default
-  autumn/src/fault_injection/mod.rs:default
-  autumn/src/fault_injection/layer.rs:default
-  autumn/src/plugin_sandbox/host.rs:plugin-sandbox
-  autumn/src/plugin_sandbox/wire.rs:plugin-sandbox
-  autumn/src/plugin_sandbox/plugin.rs:plugin-sandbox
-  autumn/src/plugin_sandbox/capability/mod.rs:plugin-sandbox
-  autumn/src/plugin_sandbox/grants.rs:plugin-sandbox
-  autumn/src/plugin_sandbox/slots.rs:plugin-sandbox
-  autumn/src/plugin_sandbox/dynamic.rs:plugin-sandbox
-  autumn-search/src/lib.rs:default
-  autumn/src/replication/wal.rs:db
-  autumn/src/replication/segment.rs:db
-  autumn/src/replication/destination.rs:db
-  autumn/src/replication/sqlite.rs:db
-  autumn/src/replication/restore.rs:db
-  autumn/src/replication/engine.rs:db
-  autumn/src/replication/fence.rs:db
-  autumn/src/replication/status.rs:db
-  autumn/src/replication/s3.rs:http-client
-  autumn/src/sigv4.rs:default
-  autumn/src/constela/mod.rs:constela
-  autumn/src/constela/ast.rs:constela
-  autumn/src/constela/error.rs:constela
-  autumn/src/constela/parse.rs:constela
-  autumn/src/constela/policy.rs:constela
-  autumn/src/constela/eval.rs:constela
-  autumn/src/constela/validate.rs:constela
-  autumn/src/constela/render.rs:constela
-  autumn/src/constela/dispatch.rs:constela
-  autumn/src/constela/budget.rs:constela
-  autumn/src/constela/path.rs:constela
-  autumn-billing/src/money.rs:default
-  autumn-billing/src/reconcile.rs:default
-  autumn-billing/src/gate.rs:default
-  autumn-billing/src/routes.rs:default
+  crates/autumn-web/src/sla/mod.rs:sla
+  crates/autumn-web/src/cluster/mod.rs:default
+  crates/autumn-web/src/cluster/counter.rs:default
+  crates/autumn-web/src/cluster/membership.rs:default
+  crates/autumn-web/src/cluster/wire.rs:default
+  crates/autumn-web/src/cluster/transport.rs:default
+  crates/autumn-web/src/cluster/node.rs:default
+  # The iroh endpoint's accept loop: any peer on the network reaches it.
+  crates/autumn-web/src/iroh.rs:iroh
+  crates/autumn-web/src/shadow/diff.rs:default
+  crates/autumn-web/src/shadow/sample.rs:default
+  crates/autumn-web/src/shadow/transport.rs:default
+  crates/autumn-web/src/shadow/layer.rs:default
+  crates/autumn-web/src/shadow/registry.rs:default
+  crates/autumn-web/src/fault_injection/mod.rs:default
+  crates/autumn-web/src/fault_injection/layer.rs:default
+  crates/autumn-web/src/plugin_sandbox/host.rs:plugin-sandbox
+  crates/autumn-web/src/plugin_sandbox/wire.rs:plugin-sandbox
+  crates/autumn-web/src/plugin_sandbox/plugin.rs:plugin-sandbox
+  crates/autumn-web/src/plugin_sandbox/capability/mod.rs:plugin-sandbox
+  crates/autumn-web/src/plugin_sandbox/grants.rs:plugin-sandbox
+  crates/autumn-web/src/plugin_sandbox/slots.rs:plugin-sandbox
+  crates/autumn-web/src/plugin_sandbox/dynamic.rs:plugin-sandbox
+  crates/autumn-search/src/lib.rs:default
+  crates/autumn-web/src/replication/wal.rs:db
+  crates/autumn-web/src/replication/segment.rs:db
+  crates/autumn-web/src/replication/destination.rs:db
+  crates/autumn-web/src/replication/sqlite.rs:db
+  crates/autumn-web/src/replication/restore.rs:db
+  crates/autumn-web/src/replication/engine.rs:db
+  crates/autumn-web/src/replication/fence.rs:db
+  crates/autumn-web/src/replication/status.rs:db
+  crates/autumn-web/src/replication/s3.rs:http-client
+  crates/autumn-web/src/sigv4.rs:default
+  crates/autumn-web/src/constela/mod.rs:constela
+  crates/autumn-web/src/constela/ast.rs:constela
+  crates/autumn-web/src/constela/error.rs:constela
+  crates/autumn-web/src/constela/parse.rs:constela
+  crates/autumn-web/src/constela/policy.rs:constela
+  crates/autumn-web/src/constela/eval.rs:constela
+  crates/autumn-web/src/constela/validate.rs:constela
+  crates/autumn-web/src/constela/render.rs:constela
+  crates/autumn-web/src/constela/dispatch.rs:constela
+  crates/autumn-web/src/constela/budget.rs:constela
+  crates/autumn-web/src/constela/path.rs:constela
+  crates/autumn-billing/src/money.rs:default
+  crates/autumn-billing/src/reconcile.rs:default
+  crates/autumn-billing/src/gate.rs:default
+  crates/autumn-billing/src/routes.rs:default
 )
 
 # The manifest may grow, never shrink. Deleting a gated module is a deliberate
@@ -223,16 +231,16 @@ FEATURE_LINT_EXEMPT=()
 GATE_FEATURE_EXEMPT=(${FEATURE_LINT_EXEMPT[@]+"${FEATURE_LINT_EXEMPT[@]}"})
 
 # Source roots swept by the reverse-manifest and inner-suppression scans. The
-# request-path modules live in autumn/src + autumn-search/src, but a module-wide
+# request-path modules live in crates/autumn-web/src + crates/autumn-search/src, but a module-wide
 # panic-lint allow anywhere in a library crate that ships on/near the request
 # path is a hole, so the sibling framework crates are swept too. `autumn-cli`
 # (an operator tool) and `autumn-macros` (compile-time proc-macro internals) are
 # deliberately EXEMPT and absent here.
-SCAN_DIRS="autumn/src,autumn-search/src,autumn-admin-plugin/src,autumn-media-plugin/src,autumn-storage-s3/src,autumn-cache-redis/src,autumn-billing/src"
+SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-ui/src,crates/autumn-devtools-core/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src"
 
 # Read-only inputs for the feature-reachability check.
 CI_WORKFLOW=".github/workflows/ci.yml"
-AUTUMN_MANIFEST="autumn/Cargo.toml"
+AUTUMN_MANIFEST="crates/autumn-web/Cargo.toml"
 
 # Canonical panic-class lints every gated module must deny on the production
 # code path. The header spells each as a fully-qualified `clippy::<lint>` token

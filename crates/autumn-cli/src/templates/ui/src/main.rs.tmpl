@@ -1,0 +1,5 @@
+//! The UI preview. `autumn dev --ui` builds and runs it.
+
+fn main() -> std::io::Result<()> {
+    autumn_ui::preview::run({{crate_name}}_ui::catalogue())
+}

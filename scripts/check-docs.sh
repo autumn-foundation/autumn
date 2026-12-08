@@ -41,7 +41,7 @@ echo ""
 # Build each publishable crate with its declared docs.rs feature set.
 # autumn-web declares [package.metadata.docs.rs].features which cargo doc
 # does not read directly — we pass them explicitly here.
-AUTUMN_WEB_DOCS_FEATURES="maud,htmx,tailwind,db,postgres,cache-moka,ws,flash,multipart,http-client,oauth2,openapi,mcp,redis,i18n,storage,variants,mail,seed,system-info,markdown,csv,pdf,edge,plugin-sandbox,tls,sla,ledger,experiments,feature-flags,idempotency,custom-domains,job-tracking,upgrade,nested-form,alerts,data-retention,version-history,wizard,money,gdpr,slo,graph,jwt,push,cluster,plugin-conformance,runtime-config,axum-ws,widgets-search,widgets-social,widgets-workflow,widgets-charts"
+AUTUMN_WEB_DOCS_FEATURES="maud,htmx,tailwind,db,postgres,cache-moka,ws,flash,multipart,http-client,oauth2,openapi,mcp,redis,i18n,storage,variants,mail,seed,system-info,markdown,csv,pdf,edge,plugin-sandbox,tls,http3,iroh,sla,ledger,experiments,feature-flags,idempotency,custom-domains,job-tracking,upgrade,nested-form,alerts,data-retention,version-history,wizard,money,gdpr,slo,graph,jwt,push,cluster,plugin-conformance,runtime-config,axum-ws,widgets-search,widgets-social,widgets-workflow,widgets-charts"
 
 echo "==> autumn-web (explicit docs.rs features)"
 cargo doc -p autumn-web --no-deps \
@@ -56,7 +56,7 @@ cargo doc -p autumn-edge --no-deps --all-features 2>&1
 
 # All other publishable crates: use their default features (no
 # [package.metadata.docs.rs] section means docs.rs uses defaults).
-for crate in autumn-macros autumn-macros-support autumn-macros-model autumn-macros-repository autumn-cli autumn-admin-plugin autumn-storage-s3 autumn-cache-redis autumn-search autumn-billing; do
+for crate in autumn-macros autumn-macros-support autumn-macros-model autumn-macros-repository autumn-cli autumn-admin-plugin autumn-storage-s3 autumn-cache-redis autumn-search autumn-billing autumn-sketch autumn-ui autumn-devtools-core; do
   echo ""
   echo "==> $crate (default features)"
   cargo doc -p "$crate" --no-deps 2>&1

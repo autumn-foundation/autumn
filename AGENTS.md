@@ -22,10 +22,10 @@ by name.
 ## Performance agents (Bolt)
 
 **Do not profile or optimize the `request_pipeline` workload**
-(`autumn/benches/request_pipeline.rs`). It is exhausted: repeated callgrind +
+(`crates/autumn-web/benches/request_pipeline.rs`). It is exhausted: repeated callgrind +
 dhat passes have taken it to the floor, and the remainder is allocator cost
 driven by the tower layer-clone cascade (tracked in #2830). Pick another
-`autumn/benches/*` target instead, and skip building that bench.
+`crates/autumn-web/benches/*` target instead, and skip building that bench.
 
 ## Performance profiles (Bolt and Ledger)
 
@@ -123,9 +123,11 @@ release time.
   none, and on a shard the ci.yml matrix does not list. The pre-push lane
   reuses the same constants, so the two cannot drift.
 - **A CI clippy command stays one string literal on one line** in
-  `lanes.rs`, with `-p autumn-web`, a quoted `--features "…"` list and
+  `lanes.rs`, with `-p <package>`, a quoted `--features "…"` list and
   `-D warnings`. `check-panic-gate.sh` and `check-determinism-gate.sh` read
-  those lines to prove each gated module is linted with its feature on.
+  the `-p autumn-web` lines to prove each gated module is linted with its
+  feature on. A command for another package (`-p autumn-cli`) is not read
+  by those gates.
 - **A new script under `scripts/` needs a header comment.** `cargo xtask list`
   finds scripts by listing the directory and shows that header; a test fails
   on a script without one. No registry to edit.
@@ -202,7 +204,7 @@ added to the step's `--skip` list. The one unconditionally-compiled exception
 As of #1945, ci.yml's "Run Docker-dependent tests" step also runs a bare
 `--ignored` sweep over **`autumn-cli`**'s consolidated `cli_tests` binary, so a
 new house-pattern `#[ignore = "requires Docker (testcontainers)"]` test added
-to *any* module under `autumn-cli/tests/integration/` — new or existing —
+to *any* module under `crates/autumn-cli/tests/integration/` — new or existing —
 executes in CI with no workflow edit, the same guarantee the `autumn` sweep
 above gives. Before this, `cli_tests`'s Docker-gated tests were NOT
 auto-swept; only two filtered invocations ran anything (`offsite`,
@@ -223,7 +225,7 @@ Adding a new cold-start-compile test — to a new module, or an existing
 skipped one — needs BOTH a `--skip <exact test name>` line added to ci.yml's
 sweep AND its own named step in `generator-conformance.yml`, or it runs in
 the (wrong, slow, but not silently dark) Docker step, or never runs at all,
-respectively. `autumn-cli/tests/integration/repo_hygiene.rs`'s
+respectively. `crates/autumn-cli/tests/integration/repo_hygiene.rs`'s
 `cli_tests_cold_start_ignored_tests_are_ci_named` test enforces the
 generator-conformance.yml half for the tests #1945 added; extend its list
 when adding another.

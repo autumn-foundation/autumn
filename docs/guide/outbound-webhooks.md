@@ -68,6 +68,8 @@ To use another pool, build the store yourself: `OutboundWebhookPlugin::new(Arc::
 
 The tables are `autumn_webhook_subscriptions` and `autumn_webhook_deliveries`. The `secret` column holds each signing secret. Limit read access to it. Nothing deletes delivery logs for you: call `purge_deliveries_before(cutoff)` on a schedule. It deletes only delivered (2xx) logs: pending and retrying deliveries, DLQ logs, and logs of deliveries skipped for a disabled or failed subscription stay.
 
+The purge reads `idx_autumn_webhook_deliveries_delivered`, a partial index on `logged_at` of the delivered logs. `ensure_schema` creates it with new tables. For tables made before it existed, `ensure_schema` builds it in the background with `CREATE INDEX CONCURRENTLY`, which blocks no writes. If the app role cannot create indexes, run that statement before the deploy. Until the index exists, every purge reads the whole delivery log.
+
 ---
 
 ## 3. Stripe-Style Payload Signing
@@ -102,7 +104,7 @@ The consumer receives the header, extracts `t` and `v1`, concatenates `t` and th
 
 If a webhook delivery fails (network exception, connection timeout, or a non-2xx HTTP status code), the background job initiates a robust retry flow:
 
-* **Exponential backoff with full jitter.** Every backend (`local`, `postgres`, `redis`, `sqlite`) waits a random time in `[0, min(cap, initial_backoff_ms * 2^(attempt-1))]` before a retry (`job_retry_delay_ms` in `autumn/src/job.rs`, which uses `autumn_web::backoff`). With the default 1000 ms base, the ceilings are 1 s, 2 s, 4 s, 8 s. The jitter stops deliveries that fail together from retrying together. The cap is `[jobs] max_backoff_ms` (default 1 h).
+* **Exponential backoff with full jitter.** Every backend (`local`, `postgres`, `redis`, `sqlite`) waits a random time in `[0, min(cap, initial_backoff_ms * 2^(attempt-1))]` before a retry (`job_retry_delay_ms` in `crates/autumn-web/src/job/local.rs`, which uses `autumn_web::backoff`). With the default 1000 ms base, the ceilings are 1 s, 2 s, 4 s, 8 s. The jitter stops deliveries that fail together from retrying together. The cap is `[jobs] max_backoff_ms` (default 1 h).
 * **Capped attempts.** A delivery has **5 attempts** by default. Change this with `OutboundWebhookPlugin::with_max_attempts(n)`.
   A lower limit also applies to a delivery that already waits for a retry: when it has used up the new limit, it goes to the DLQ without another request. A manual DLQ replay is not limited.
 * **Dead Letter Queue (DLQ)**: If all attempts fail, the delivery log is permanently archived as `is_dlq = true` and retired from active background processing.

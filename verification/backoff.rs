@@ -13,8 +13,8 @@ verus! {
 
 // Capped exponential backoff with jitter (issue #3054).
 //
-// `ceiling_ms` and `full_jitter_ms` are in `autumn/src/backoff.rs`; the outbox
-// relay's equal jitter is `retry_delay_ms` in `autumn/src/outbox.rs`. The
+// `ceiling_ms` and `full_jitter_ms` are in `crates/autumn-web/src/backoff.rs`; the outbox
+// relay's equal jitter is `retry_delay_ms` in `crates/autumn-web/src/outbox.rs`. The
 // executable functions here use the runtime's `u64` arithmetic. Kani checks
 // the runtime functions themselves (`cargo kani -p autumn-web --lib`); this
 // file proves the closed forms that those harnesses compare against.
@@ -55,7 +55,7 @@ pub fn ceiling_ms(base: u64, cap: u64, retry: u64) -> (r: u64)
         lemma_pow2_pos(retry as nat);
     }
     // `base.saturating_mul(factor)`.
-    let p = Ghost(pow2(retry as nat));
+    let p: Ghost<nat> = Ghost(pow2(retry as nat));
     let raw: u64 = if base > u64::MAX / factor {
         proof {
             assert(base as nat * factor as nat > u64::MAX) by (nonlinear_arith)

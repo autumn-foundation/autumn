@@ -31,7 +31,7 @@
 #      one this script cannot parse is REPORTED, not skipped.
 #
 # TRUTH SETS (all already in the tree; nothing to regenerate here):
-#   - `autumn/tests/fixtures/schema_keys.snapshot` — 484 config paths of
+#   - `crates/autumn-web/tests/fixtures/schema_keys.snapshot` — 484 config paths of
 #     `AutumnConfig` (397 of them leaves), used to bound the open-ended shard
 #     template and to check the module-doc table's declared paths. Produced by
 #     the same `get_schema_keys()` walk that backs
@@ -381,8 +381,8 @@ import os, re, subprocess, sys, pathlib, collections, bisect
 MODE = sys.argv[1]
 ROOT = pathlib.Path(sys.argv[2])
 
-SNAPSHOT = ROOT / 'autumn' / 'tests' / 'fixtures' / 'schema_keys.snapshot'
-CONFIG_RS = ROOT / 'autumn' / 'src' / 'config.rs'
+SNAPSHOT = ROOT / 'crates' / 'autumn-web' / 'tests' / 'fixtures' / 'schema_keys.snapshot'
+CONFIG_RS = ROOT / 'crates' / 'autumn-web' / 'src' / 'config.rs'
 
 # This script is not evidence for its own check. Its header documents the waiver
 # syntax with a worked example (`AUTUMN_SECTION__OLD_KEY`), and the moment the
@@ -1235,7 +1235,7 @@ YAML_KEY = re.compile(r'^(\s*)(-\s+)?' + YAML_KEY_NAME + r':(?=\s|$)')
 #
 # So the file says which consumer it has, and the consumer says which POSITION
 # it executes. A workflow is recognised by its shape rather than its path —
-# `autumn-cli/src/templates/release/*-deploy.yml.tmpl` are real GitHub Actions
+# `crates/autumn-cli/src/templates/release/*-deploy.yml.tmpl` are real GitHub Actions
 # workflows generated into the reader's repo, and 16 of the names here come
 # from them, so a `.github/workflows/` path test would have dropped them.
 # Measured before narrowing, which is what turned that up.
@@ -2806,7 +2806,7 @@ def built_patterns(root, leaves):
         # across the two readers of the tree is how the last two rounds' defects
         # got in — and the split had survived one rung deeper than that fix
         # reached. A module is test-only when a `#[cfg(test)] mod x;` says so
-        # and nothing in the FILE does: `autumn/src/cluster/tests.rs` is read as
+        # and nothing in the FILE does: `crates/autumn-web/src/cluster/tests.rs` is read as
         # production here while the token sweep skips it, so a `format!` in it
         # would bless documentation globally. Measured: the five templates are
         # unchanged by both exclusions.
@@ -2861,7 +2861,7 @@ def built_patterns(root, leaves):
 # resolve the very variable the gate exists to catch — the injected regression
 # probe stopped failing. Requiring a use-shape means a comment can name a
 # variable to explain it without thereby asserting that something reads it.
-# The quote may be escaped: `autumn-cli/src/generate/admin.rs` emits the
+# The quote may be escaped: `crates/autumn-cli/src/generate/admin.rs` emits the
 # reader's test file as a Rust string, so the read inside it is written
 # `std::env::var(\"AUTUMN_TEST_ADMIN_SESSION\")`. Requiring a bare quote missed
 # every name in a generated code template — a real read, in the source that
@@ -2870,7 +2870,7 @@ QUOTED = re.compile(r'\\?["\'](AUTUMN_[A-Z0-9_]+)\\?["\']')
 # A shell assignment counts when it reaches a process: `export NAME=…`, or the
 # prefix form `NAME=… some-command`. A bare `NAME=…` on its own line is a
 # script-local variable — `scripts/check-panic-gate.sh` sets
-# `AUTUMN_MANIFEST="autumn/Cargo.toml"` as a path it reads itself, and that was
+# `AUTUMN_MANIFEST="crates/autumn-web/Cargo.toml"` as a path it reads itself, and that was
 # blessing `AUTUMN_MANIFEST` as application configuration. The names this drops
 # that ARE real (`AUTUMN_LOG__LEVEL`, `AUTUMN_SERVER__HOST`, …) resolve through
 # the source rung instead, which is where their evidence actually lives.
@@ -3200,7 +3200,7 @@ class _PrefixAssignment:
 ASSIGNED_PREFIX = _PrefixAssignment()
 
 # A file that assigns a name to itself OWNS it: `check-panic-gate.sh` sets
-# `AUTUMN_MANIFEST="autumn/Cargo.toml"` and later reads `"$AUTUMN_MANIFEST"`,
+# `AUTUMN_MANIFEST="crates/autumn-web/Cargo.toml"` and later reads `"$AUTUMN_MANIFEST"`,
 # which is a script-local variable being used, not evidence that the
 # application reads one. Expansions of a locally-assigned name are therefore
 # ignored in the file that assigns it — while `${AUTUMN_MEDIA__FFMPEG__BIN}`,
@@ -3331,11 +3331,11 @@ def _shell_function_locals(code):
 # A quoted name counts only where the code BINDS it as an environment-variable
 # name or READS the environment with it. Any quoted string was the earlier rule
 # and it kept admitting fixtures: a test may name a variable precisely to prove
-# the runtime ignores it. `autumn-cli/src/doctor.rs` sets
+# the runtime ignores it. `crates/autumn-cli/src/doctor.rs` sets
 # `MockEnv::new().with("AUTUMN_SERVER__TLS__ENABLED", "false")` under a test
 # named `unrecognized_tls_env_var_is_not_detected` — the key is absent from the
 # schema and the server serves plain HTTP for it — and
-# `autumn-cli/tests/generate.rs` asserts `!test.contains(
+# `crates/autumn-cli/tests/generate.rs` asserts `!test.contains(
 # "AUTUMN_TEST_SESSION_COOKIE")`. Both are assertions that a name does NOT work,
 # and both were being read as proof that it does.
 #
@@ -3433,7 +3433,7 @@ BOUND = re.compile(
 # no derivation: a QUALIFIED std path, where `env::` is the module and not a
 # variable somebody named.
 # …and a COMPILE-TIME read is a read. `option_env!("AUTUMN_BUILD_GIT_SHA")` in
-# `autumn-macros/src/main_macro.rs` is how five of the build-stamp variables
+# `crates/autumn-macros/src/main_macro.rs` is how five of the build-stamp variables
 # reach the binary, and the pattern knew only the runtime call — so a page
 # documenting one of them rested on an unrelated Dockerfile `ARG` happening to
 # carry the same name. `env!` and `option_env!` take the key first, like the
@@ -3481,7 +3481,7 @@ ALIAS_CALL = re.compile(r'([A-Za-z_]\w*)\s*::\s*(?:var|var_os|set_var)\s*\(')
 # `impl Env for OsEnv` — the types that ARE an environment.
 #
 # The trait may be written QUALIFIED. `impl<F> autumn_web::config::Env for
-# FnEnv<F>` is a real one in `autumn-cli/src/generate/mod.rs`, and requiring
+# FnEnv<F>` is a real one in `crates/autumn-cli/src/generate/mod.rs`, and requiring
 # the bare token straight after `impl` meant `FnEnv` never became an
 # environment type — so `let base = FnEnv(&env_var)` was not a receiver and a
 # key implemented only through it would have been reported. A rule about how a
@@ -3526,7 +3526,7 @@ CARGO_NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"', re.M)
 def _crates(root):
     """Directory -> crate name, from each `Cargo.toml`'s package name.
 
-    The directory is NOT the crate: `autumn/` builds `autumn-web`, which is how
+    The directory is NOT the crate: `crates/autumn-web/` builds `autumn_web`, which is how
     every other crate spells it in a `use`. Module segments alone are no proof
     of identity either — every crate here has a `config` under a `src`.
     """
@@ -3571,8 +3571,8 @@ def _module_of(rel, crates):
 # accessor. `_module_of` answers where the FILE sits; this answers where an
 # OFFSET sits, which is the question a declaration and a `use` both ask.
 # A brace inside a LITERAL is not a brace, and the walks below count braces. A
-# `'{'` in `autumn-cli/src/i18n.rs`, which matches on brace characters to decode
-# escaped braces, opened three scopes that never closed; `autumn/src/router.rs`
+# `'{'` in `crates/autumn-cli/src/i18n.rs`, which matches on brace characters to decode
+# escaped braces, opened three scopes that never closed; `crates/autumn-web/src/router.rs`
 # opened one. A scope whose brace never balances runs to the end of the file, so
 # `build_router_pre_state`'s `env` reached every function written after it — the
 # over-admission this rung exists to remove, one level under it.
@@ -3581,11 +3581,11 @@ def _module_of(rel, crates):
 # recomputed from the text these walks are handed, and that distinction is the
 # whole fix. I tried recomputing it twice and each attempt regressed a different
 # file in a different direction. Blanking character literals alone unbalances
-# `autumn-media-plugin/src/config.rs`, which writes
+# `crates/autumn-media-plugin/src/config.rs`, which writes
 # `strip_prefix("${")?.strip_suffix('}')?` — a `{` in a string and a `}` in a
 # char literal, two wrong counts that cancel — and nested five sibling functions
 # inside `resolve_placeholder`. Blanking both by re-running `_rust_classes` over
-# the masked text unbalanced `autumn-cli/src/migrate.rs` instead and let `fn
+# the masked text unbalanced `crates/autumn-cli/src/migrate.rs` instead and let `fn
 # run` swallow the four functions after it, because text whose comments have
 # already been DROPPED is not the file, and classifying it is not the same
 # question. Half a fix to a symmetric bug is a new bug.
@@ -3922,7 +3922,7 @@ def _lexical_spans(masked, literals=None):
                 spans.append((head, i, label))
     # A scope whose brace never balances runs to the end of the file, which is
     # what the walk this replaces did by leaving the path extended. Recording
-    # spans only when they CLOSE quietly dropped those, and `autumn/src/router.rs`
+    # spans only when they CLOSE quietly dropped those, and `crates/autumn-web/src/router.rs`
     # — where a `'{'` char literal counts as a brace — lost the `env` parameter
     # of `build_router_pre_state` to module scope, widening exactly what the
     # scoping rung exists to narrow. The second-order measurement caught it;
@@ -4440,7 +4440,7 @@ def accessor(root, test_files=frozenset()):
         derived — rather than a same-named item somewhere else.
 
         A set of segments was not identity: `OsEnv` lives in
-        `autumn/src/config.rs`, whose segments are `config` and `src`, and
+        `crates/autumn-web/src/config.rs`, whose segments are `config` and `src`, and
         every crate in this workspace has both. Nor was "the declaring module
         appears somewhere in order", which let a longer path that merely
         CONTAINS the right module resolve. The path is normalised to an
@@ -4986,7 +4986,7 @@ def test_code(rel, test_files):
     One predicate because two rungs ask the question, and a rule that lives in
     two places is a rule that gets fixed in one of them. That is exactly what
     happened: the token sweep learned about `#[cfg(test)] mod x;` modules and
-    `built_patterns` did not, leaving `autumn/src/cluster/tests.rs` able to
+    `built_patterns` did not, leaving `crates/autumn-web/src/cluster/tests.rs` able to
     define a name pattern that blesses documentation everywhere.
     """
     # Through `.tmpl`, like every other path rule here: `TEST_PATH`'s directory
@@ -5540,7 +5540,7 @@ def source_tokens(root):
         for n, line in enumerate(lines):
             # `NAME=` is how a SHELL names a variable; in Rust it is just text
             # inside a string, and the text is often not an environment variable
-            # at all. `autumn-cli/src/db/retention.rs` frames a line of stdout
+            # at all. `crates/autumn-cli/src/db/retention.rs` frames a line of stdout
             # with the prefix `AUTUMN_DB_RETENTION_REPORT=`, and a test fixture
             # contains that framed line verbatim — neither is an env read, and
             # both were putting the name into the truth set.
@@ -6745,15 +6745,15 @@ def self_test():
     # asking only about the path, so a `format!` in a `#[cfg(test)] mod tests;`
     # module could have blessed documentation globally.
     case('a cfg-only test module is test code by declaration',
-         (test_code('autumn/src/cluster/tests.rs', test_module_files(ROOT)),
-          test_code('autumn/src/config.rs', test_module_files(ROOT)),
-          test_code('autumn/tests/integration/a11y.rs', set())),
+         (test_code('crates/autumn-web/src/cluster/tests.rs', test_module_files(ROOT)),
+          test_code('crates/autumn-web/src/config.rs', test_module_files(ROOT)),
+          test_code('crates/autumn-web/tests/integration/a11y.rs', set())),
          (True, False, True))
     # …and a path rule reads through `.tmpl` like every other one here.
     case('a test path is a test path through .tmpl too',
          (test_code('a/foo_test.rs.tmpl', set()),
-          test_code('autumn-cli/src/templates/tests/x.rs.tmpl', set()),
-          test_code('autumn-cli/src/templates/main.rs.tmpl', set())),
+          test_code('crates/autumn-cli/src/templates/tests/x.rs.tmpl', set()),
+          test_code('crates/autumn-cli/src/templates/main.rs.tmpl', set())),
          (True, True, False))
     case('a fused namespace is scanned',
          [m.group(0) for m in FUSED.finditer('export AUTUMNLOG__LEVEL=debug')
@@ -7323,14 +7323,14 @@ def self_test():
          "fn f<'a>(s: &'a str) { }")
     case('a test-only name is not swept in', 'AUTUMN_DEV' in swept, False)
     case('a test path is not swept',
-         (bool(TEST_PATH.search('autumn/tests/integration/a11y.rs')),
-          bool(TEST_PATH.search('autumn/src/config.rs'))), (True, False))
+         (bool(TEST_PATH.search('crates/autumn-web/tests/integration/a11y.rs')),
+          bool(TEST_PATH.search('crates/autumn-web/src/config.rs'))), (True, False))
     # A module can be test-only without anything in its own FILE saying so:
     # `cluster/mod.rs` declares `#[cfg(test)] mod tests;`, and helpers in
     # `cluster/tests.rs` beside the `#[test]` functions were reading as
     # production. Read out of the tree, so a module named anything is covered.
     case('an externally declared test module is not swept',
-         'autumn/src/cluster/tests.rs' in test_module_files(ROOT), True)
+         'crates/autumn-web/src/cluster/tests.rs' in test_module_files(ROOT), True)
     case('the declaration is matched by cfg, not by name',
          (TEST_MOD.findall('#[cfg(test)]\nmod tests;'),
           TEST_MOD.findall('#[cfg(feature = "db")]\nmod tests;')),
@@ -7404,14 +7404,14 @@ def self_test():
     # A markdown TEMPLATE is prose too. Reading it as source made its example
     # `AUTUMN_DATABASE__URL` a shell assignment in the truth set.
     case('a markdown template is markdown',
-         (effective_suffix('autumn-cli/src/templates/README.md.tmpl'),
+         (effective_suffix('crates/autumn-cli/src/templates/README.md.tmpl'),
           effective_suffix('Cargo.toml.tmpl'), effective_suffix('x.rs')),
          ('.md', '.toml', '.rs'))
     # …and it is a page a reader holds: `new.rs` writes it as every scaffolded
     # app's `README.md`, so it belongs in the CORPUS rather than merely being
     # skipped as source.
     case('a markdown template is a checked page',
-         'autumn-cli/src/templates/README.md.tmpl' in corpus(ROOT), True)
+         'crates/autumn-cli/src/templates/README.md.tmpl' in corpus(ROOT), True)
     # A live guide sitting outside `docs/guide/` is still a page a reader
     # lands on — seven corpus pages link to `docs/plugins.md` as *the* plugin
     # guide, and its `AUTUMN_PLUGIN_CONTRACT=warn` instruction went unscanned
@@ -7480,7 +7480,7 @@ def self_test():
           comment_leader('README.md.tmpl')), (None, None, None))
     case('a Dockerfile is recognised by name',
          (comment_leader('Dockerfile'),
-          comment_leader('autumn-cli/src/templates/Dockerfile.api.tmpl'),
+          comment_leader('crates/autumn-cli/src/templates/Dockerfile.api.tmpl'),
           comment_leader('benchmarks/runtime/autumn/Dockerfile')),
          ('#', '#', '#'))
     # …and its declaration form is recognised alongside, because `ARG NAME=`
@@ -7496,7 +7496,7 @@ def self_test():
     # A quoted name counts as its accessor's ARGUMENT, not as its neighbour. The
     # window this replaced took a name off any line within three of a call.
     _acc_for, real_index = accessor(ROOT, test_module_files(ROOT))
-    real_acc = _acc_for('autumn/src/config.rs')
+    real_acc = _acc_for('crates/autumn-web/src/config/load.rs')
 
     def args_of(text, acc=ACCESSOR, index=None):
         m = acc.search(text)
@@ -7525,12 +7525,12 @@ def self_test():
     # about the calls rather than a table of arities.
     # …read through the accessor of the module that DEFINES the helper, since
     # `override_string` is the media plugin's function and means nothing in
-    # `config.rs`. That scoping is the point, so the test asks the right file.
+    # `config/load.rs`. That scoping is the point, so the test asks the right file.
     # A MODULE import is not a macro shadow: Rust keeps the namespaces apart,
     # so `use std::env;` leaves `env!` the std macro. Reading the local
     # spelling alone withheld the alternative from most of the tree.
     case('importing the module does not shadow the macro',
-         bool(_acc_for('autumn-macros/src/main_macro.rs')
+         bool(_acc_for('crates/autumn-macros/src/main_macro.rs')
               .search('option_env!("AUTUMN_BUILD_GIT_SHA")')), True)
     case('only a macro_rules declaration shadows',
          [bool(MACRO_SHADOW.search(t)) for t in
@@ -7538,12 +7538,12 @@ def self_test():
            'use std::env;', 'macro_rules! envelope {')],
          [True, True, False, False])
     case('a compile-time env macro is an accessor',
-         [bool(_acc_for('autumn-macros/src/main_macro.rs').search(t)) for t in
+         [bool(_acc_for('crates/autumn-macros/src/main_macro.rs').search(t)) for t in
           ('option_env!("AUTUMN_BUILD_GIT_SHA")', 'env!("AUTUMN_X")',
            'std::env!("AUTUMN_X")', 'envelope!("AUTUMN_X")',
            'some_env!("AUTUMN_X")')],
          [True, True, True, False, False])
-    _media_acc = _acc_for('autumn-media-plugin/src/config.rs')
+    _media_acc = _acc_for('crates/autumn-media-plugin/src/config.rs')
     # A NAME PREFIX is not an interface. `env`-prefixed receivers and
     # `env`-prefixed helper names stood here as a static floor, and an
     # `envelope.var("AUTUMN_…")` — a method on an envelope — put a name the
@@ -7553,7 +7553,7 @@ def self_test():
     # environment IN THAT MODULE, and nothing is admitted on its spelling.
     case('an env-prefixed receiver is not an accessor',
          (bool(_media_acc.search('envelope.var("AUTUMN_LOG__LEVL")')),
-          bool(_acc_for('autumn/src/config.rs')
+          bool(_acc_for('crates/autumn-web/src/config/load.rs')
                .search('envelope.var("AUTUMN_LOG__LEVL")'))),
          (False, False))
     case('…nor is an env-prefixed function name',
@@ -7567,13 +7567,13 @@ def self_test():
     # while it sat in the floor, which is exactly what made a name a claim.
     case('the receiver rules are scoped to the modules that declare them',
          [bool(_acc_for(f).search('let v = env.get("AUTUMN_LOG__LEVEL");'))
-          for f in ('autumn/src/lib.rs', 'autumn-cli/src/main.rs',
-                    'autumn/src/config.rs')],
+          for f in ('crates/autumn-web/src/lib.rs', 'crates/autumn-cli/src/main.rs',
+                    'crates/autumn-web/src/config/load.rs')],
          [False, False, True])
     # The house `Env` trait is still read as a method, which is what the first
     # cut of this rule dropped 27 names by refusing.
     case('an Env-typed receiver still reads',
-         bool(_acc_for('autumn/src/config.rs')
+         bool(_acc_for('crates/autumn-web/src/config/load.rs')
               .search('env.var("AUTUMN_MASTER_KEY")')), True)
     case('the environment type is read out of the helper signature',
          (_env_param_type('target: &mut String, '
@@ -7602,7 +7602,7 @@ def self_test():
          [('Env', 'crate::i18n::Env'), ('Alias', 'crate::i18n::RootedEnv'),
           ('OsEnv', 'crate::config::OsEnv'),
           ('config', 'crate::config'), ('Cfg', 'crate::config::OsEnv')])
-    _cr = {'autumn': 'autumn_web'}
+    _cr = {'crates/autumn-web': 'autumn_web'}
     # A file is not one module, and a `use` is scoped like everything else.
     # Sibling `mod` blocks are two scopes: filing every declaration under the
     # FILE let one module's unrelated type be the other's environment.
@@ -7620,9 +7620,9 @@ def self_test():
          [(), ()])
     # A relative path inside an inline module is relative to THAT module.
     case('a relative import resolves from its inline module',
-         (_absolute_path('autumn/src/i18n.rs', 'self::sub::RootedEnv', _cr,
+         (_absolute_path('crates/autumn-web/src/i18n.rs', 'self::sub::RootedEnv', _cr,
                          ('inner',)),
-          _absolute_path('autumn/src/i18n.rs', 'super::RootedEnv', _cr,
+          _absolute_path('crates/autumn-web/src/i18n.rs', 'super::RootedEnv', _cr,
                          ('inner',))),
          (('autumn_web', ('i18n', 'inner', 'sub')),
           ('autumn_web', ('i18n',))))
@@ -7683,7 +7683,7 @@ def self_test():
     # module resolved against a crate-root `i18n::X` that a different module
     # declares. Both are answerable exactly.
     case('a relative import is normalised against the importing module',
-         [_absolute_path('autumn/src/i18n/locale.rs', p, _cr) for p in
+         [_absolute_path('crates/autumn-web/src/i18n/locale.rs', p, _cr) for p in
           ('self::i18n::RootedEnv', 'super::RootedEnv', 'crate::i18n::RootedEnv',
            'autumn_web::i18n::RootedEnv', 'super::super::RootedEnv')],
          [('autumn_web', ('i18n', 'locale', 'i18n')),
@@ -7694,9 +7694,9 @@ def self_test():
     # …and identity is EXACT. "The declaring module appears somewhere in order"
     # let a longer path that merely contains the right module resolve.
     case('a containing path is not the declaring one',
-         (_absolute_path('autumn/src/lib.rs', 'crate::i18n::sub::RootedEnv',
+         (_absolute_path('crates/autumn-web/src/lib.rs', 'crate::i18n::sub::RootedEnv',
                          _cr),
-          _absolute_path('autumn/src/lib.rs', 'crate::i18n::RootedEnv', _cr)),
+          _absolute_path('crates/autumn-web/src/lib.rs', 'crate::i18n::RootedEnv', _cr)),
          (('autumn_web', ('i18n', 'sub')), ('autumn_web', ('i18n',))))
     # A parameter DECLARED with a concrete environment type is a receiver:
     # `ENV_BOUND` asks for the literal word `Env` in the annotation, which is a
@@ -7709,7 +7709,7 @@ def self_test():
     # and the scan computes its own spans over the body it is scanning — so
     # what crosses between derivation and scan is a module NAME, never an
     # offset.
-    _scoped = _acc_for('autumn/src/config.rs')
+    _scoped = _acc_for('crates/autumn-web/src/config/load.rs')
     # Visibility is by PREFIX, which is what a Rust binding does: an inner
     # block sees the function's parameters and the module's items, a sibling
     # sees neither. Asserted on a constructed scope table rather than on the
@@ -8281,7 +8281,7 @@ def self_test():
     # …and the receiver must be an ENVIRONMENT one, derived from the tree and
     # SCOPED to the file that declares it: a binding name is file-local, while
     # a type name is not. `inner` is a field of a wrapper in `deploy.rs`, so it
-    # is an accessor there and an ordinary method name in `config.rs`. `off` is
+    # is an accessor there and an ordinary method name in `config/load.rs`. `off` is
     # bound only inside a test module, so it is derived nowhere — which costs
     # nothing, since the calls using it are test code and already masked.
     case('an accessor needs an environment receiver, scoped to its file',
@@ -8293,22 +8293,22 @@ def self_test():
           bool(real_acc.search('env::var("AUTUMN_X")')),
           bool(real_acc.search('env.var("AUTUMN_X")')),
           bool(real_acc.search('OsEnv.var("AUTUMN_X")')),
-          bool(_acc_for('autumn-cli/src/deploy.rs')
+          bool(_acc_for('crates/autumn-cli/src/deploy.rs')
                .search('self.inner.var("AUTUMN_X")')),
           bool(real_acc.search('self.inner.var("AUTUMN_X")'))),
          (False, False, False, False, True, False, True, True, True, False))
     # …and BARE `env::var(` is the std accessor only where the file imported
     # `std::env`. It used to be spelled into the base pattern, which is what
     # let `crate::env::var(…)` — an ordinary module somebody named `env` — read
-    # as std. `config.rs` does not import it and `system_info.rs` does, so the
+    # as std. `config/load.rs` does not import it and `system_info.rs` does, so the
     # same call text is an accessor in one file and not in the other; the
     # qualified path needs no import in either.
     case('a bare env:: path is the std module only where it is imported',
          (bool(real_acc.search('env::var("AUTUMN_X")')),
-          bool(_acc_for('autumn/src/system_info.rs')
+          bool(_acc_for('crates/autumn-web/src/system_info.rs')
                .search('env::var("AUTUMN_X")')),
           bool(real_acc.search('crate::env::var("AUTUMN_X")')),
-          bool(_acc_for('autumn/src/system_info.rs')
+          bool(_acc_for('crates/autumn-web/src/system_info.rs')
                .search('crate::env::var("AUTUMN_X")'))),
          (False, True, False, False))
     # The qualified form needs no import and takes no path in front of it.
@@ -8466,9 +8466,9 @@ def self_test():
     case('the shell shapes apply only to formats that interpret them',
          [shell_shapes(f) for f in
           ('scripts/x.sh', 'docker-compose.yml', '.env.example',
-           'autumn-cli/src/templates/Dockerfile.api.tmpl', 'scripts/install.ps1',
-           'autumn/src/config.rs', 'autumn-cli/src/templates/main.rs.tmpl',
-           'autumn-admin-plugin/src/admin.js', 'autumn/Cargo.toml', 'a.golden')],
+           'crates/autumn-cli/src/templates/Dockerfile.api.tmpl', 'scripts/install.ps1',
+           'crates/autumn-web/src/config.rs', 'crates/autumn-cli/src/templates/main.rs.tmpl',
+           'crates/autumn-admin-plugin/src/admin.js', 'crates/autumn-web/Cargo.toml', 'a.golden')],
          [True] * 5 + [False] * 5)
     # A YAML block scalar is a string; whether it is ever executed is the
     # CONSUMER's rule, so the executed keys are enumerated. Every name a block
@@ -8492,7 +8492,7 @@ def self_test():
               '      AUTUMN_LOG__LEVEL: "${AUTUMN_LOG__LEVEL:?err}"\n',
               _yaml_interpolated('examples/x/docker-compose.yml'))),
           _yaml_interpolated(
-              'autumn-cli/src/templates/release/docker-compose.yml.tmpl')),
+              'crates/autumn-cli/src/templates/release/docker-compose.yml.tmpl')),
          (['AUTUMN_LOG__LEVEL'], ['AUTUMN_LOG__LEVEL'], True))
     # A declaration need not carry an `=` at all: `ARG AUTUMN_X` and the legacy
     # `ENV AUTUMN_X value` are both valid, and the continuation reader must
@@ -8535,8 +8535,8 @@ def self_test():
     # A Rust TEMPLATE is Rust: `build.rs.tmpl` needs the test mask too, and
     # `rel.endswith('.rs')` did not see it.
     case('a Rust template is Rust for the test mask as well',
-         (effective_suffix('autumn-cli/src/templates/build.rs.tmpl'),
-          'autumn-cli/src/templates/build.rs.tmpl'.endswith('.rs')),
+         (effective_suffix('crates/autumn-cli/src/templates/build.rs.tmpl'),
+          'crates/autumn-cli/src/templates/build.rs.tmpl'.endswith('.rs')),
          ('.rs', False))
     # Line count was a proxy; the test is whether the string is a Rust
     # PROGRAM. A multi-line help constant that quotes one accessor line is not
@@ -8768,9 +8768,9 @@ def self_test():
     # crate here has a `config` under a `src`.
     _cr = _crates(ROOT)
     case('a Rust file resolves to its crate and module path',
-         (_module_of('autumn/src/config.rs', _cr),
-          _module_of('autumn-cli/src/i18n.rs', _cr),
-          _module_of('autumn/src/lib.rs', _cr)),
+         (_module_of('crates/autumn-web/src/config.rs', _cr),
+          _module_of('crates/autumn-cli/src/i18n.rs', _cr),
+          _module_of('crates/autumn-web/src/lib.rs', _cr)),
          (('autumn_web', ('config',)), ('autumn_cli', ('i18n',)),
           ('autumn_web', ())))
     # Sequence options end at an operand, exactly as the inline ones do.
@@ -8943,9 +8943,9 @@ def self_test():
     # cannot tell a call — or a declaration — from a string containing one,
     # because `_rust_classes` is what answers that.
     case('the Rust-shaped rungs belong to Rust',
-         (effective_suffix('autumn/src/config.rs') == '.rs',
-          effective_suffix('autumn-admin-plugin/src/admin.js') == '.rs',
-          effective_suffix('autumn/src/security/rate_limit.lua') == '.rs',
+         (effective_suffix('crates/autumn-web/src/config.rs') == '.rs',
+          effective_suffix('crates/autumn-admin-plugin/src/admin.js') == '.rs',
+          effective_suffix('crates/autumn-web/src/security/rate_limit.lua') == '.rs',
           [m.group(2) for m in BOUND.finditer(
               'const FAKE_ENV: &str = "AUTUMN_X";')]),
          (True, False, False, ['AUTUMN_X']))

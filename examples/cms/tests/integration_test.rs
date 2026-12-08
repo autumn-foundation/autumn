@@ -11471,6 +11471,17 @@ async fn deleting_an_author_takes_the_hierarchy_lock() {
         .execute(&mut holder)
         .await
         .expect("release the lock");
+
+        // The timeout dropped the deletion inside its transaction, with its
+        // lock request already sent. With the lock free, that request is
+        // granted to `worker`'s still-open transaction. End the transaction
+        // here: a pooled connection idle in a transaction keeps the lock, and
+        // the deletion below would wait on it forever.
+        use diesel_async::SimpleAsyncConnection as _;
+        worker
+            .batch_execute("ROLLBACK")
+            .await
+            .expect("end the abandoned deletion's transaction");
     }
 
     // With the lock released it completes.

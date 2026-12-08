@@ -15,20 +15,20 @@ Unmarked entries predate 0.6.0.
 
 | Crate | Directory | Notes |
 |---|---|---|
-| `autumn-macros-support` | `autumn-macros-support/` | Shared codegen helpers; no Autumn runtime deps, every macro crate pins it, so publish first |
-| `autumn-macros` | `autumn-macros/` | Core proc macros (routes, handlers, edge); depends on `autumn-macros-support` |
-| `autumn-macros-model` | `autumn-macros-model/` | `#[model]` / `#[commentable]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-macros-repository` | `autumn-macros-repository/` | `#[repository]` / `#[service]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-schema-core` | `autumn-schema-core/` | Schema primitives shared by the CLI; no Autumn runtime deps |
-| `autumn-edge` | `autumn-edge/` | Edge/WASM capsule runtime; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-web` | `autumn/` | Main framework crate; import path `autumn_web` |
-| `autumn-cli` | `autumn-cli/` | Binary crate; binary name `autumn` |
-| `autumn-admin-plugin` | `autumn-admin-plugin/` | First-party admin UI plugin |
-| `autumn-media-plugin` | `autumn-media-plugin/` | Live-streaming media plugin (broadcast + rooms) |
-| `autumn-storage-s3` | `autumn-storage-s3/` | S3-compatible `BlobStore` plugin |
-| `autumn-cache-redis` | `autumn-cache-redis/` | Redis cache plugin |
-| `autumn-search` | `autumn-search/` | Keyword + vector search plugin |
-| `autumn-billing` | `autumn-billing/` | Stripe subscription billing plugin |
+| `autumn-macros-support` | `crates/autumn-macros-support/` | Shared codegen helpers; no Autumn runtime deps, every macro crate pins it, so publish first |
+| `autumn-macros` | `crates/autumn-macros/` | Core proc macros (routes, handlers, edge); depends on `autumn-macros-support` |
+| `autumn-macros-model` | `crates/autumn-macros-model/` | `#[model]` / `#[commentable]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-macros-repository` | `crates/autumn-macros-repository/` | `#[repository]` / `#[service]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-schema-core` | `crates/autumn-schema-core/` | Schema primitives shared by the CLI; no Autumn runtime deps |
+| `autumn-edge` | `crates/autumn-edge/` | Edge/WASM capsule runtime; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-web` | `crates/autumn-web/` | Main framework crate; import path `autumn_web` |
+| `autumn-cli` | `crates/autumn-cli/` | Binary crate; binary name `autumn` |
+| `autumn-admin-plugin` | `crates/autumn-admin-plugin/` | First-party admin UI plugin |
+| `autumn-media-plugin` | `crates/autumn-media-plugin/` | Live-streaming media plugin (broadcast + rooms) |
+| `autumn-storage-s3` | `crates/autumn-storage-s3/` | S3-compatible `BlobStore` plugin |
+| `autumn-cache-redis` | `crates/autumn-cache-redis/` | Redis cache plugin |
+| `autumn-search` | `crates/autumn-search/` | Keyword + vector search plugin |
+| `autumn-billing` | `crates/autumn-billing/` | Stripe subscription billing plugin |
 
 All publishable crates share the `[workspace.package]` version and release
 together at `0.11.0`. This table lists the same crates, in the same order, as
@@ -207,7 +207,7 @@ consumed by `#[model]` itself, not separately-registered proc macros.
 `#[has_many(Target, through = join_table)]` declares a
 many-to-many association through a join table, adding `add_{singular}` /
 `remove_{singular}` / `set_{plural}` mutation helpers to the generated
-`#[repository]`. See the `#[model]` doc comment in `autumn-macros/src/lib.rs`
+`#[repository]`. See the `#[model]` doc comment in `crates/autumn-macros/src/lib.rs`
 and `docs/adr/0008-associations-and-eager-loading.md`.
 
 `#[model]` also consumes the `#[state_machine(transitions(from -> to,
@@ -1527,7 +1527,7 @@ double-submits and replays.
 
 | Method | Notes |
 |---|---|
-| `routes(Vec<Route>)` | Main route registration |
+| `routes(Vec<Route>)` | Main route registration. Optional: an app with no routes starts and serves `/health` and actuator. A worker, or a plugin that mounts its services with `merge`/`nest` (gRPC), needs no placeholder route (trunk-dev) |
 | `static_routes(Vec<StaticRouteMeta>)` | Static pre-render metadata |
 | `tasks(Vec<TaskInfo>)` | Scheduled tasks |
 | `jobs(Vec<JobInfo>)` | Background jobs |
@@ -1535,6 +1535,7 @@ double-submits and replays.
 | `migrations(EmbeddedMigrations)` | Diesel embedded migrations |
 | `openapi(OpenApiConfig)` | OpenAPI generation; `register_schema(key, json)` seeds a hand-written component schema (seeded first, so it wins over anything derived, in both request and response positions). Get the document out with `autumn openapi export` — no boot, no database (#802). A type with different request and response shapes gets two components, `Widget` and `WidgetRequest` (#2607). To render a ref yourself, use `openapi::schema_entry_to_value_in(entry, &openapi::schema_component_index_for(&config, &routes), SchemaDirection::Request)` for a request; `schema_entry_to_value` renders a response |
 | `mount_mcp(path)`, `expose_all_as_mcp()`, `secure_mcp(layer)`, `mcp_tasks(config)`, `mcp_instructions(text)`, `mcp_catalog(catalog)` | MCP endpoint projection (`mcp`); `Route::mcp()/mcp_exclude()/mcp_stream()/mcp_task()/mcp_core()` toggle exposure per route (plugin fluent opt-in); `mcp_tasks` sets task-tool limits; `mcp_instructions` sets the server instructions; `mcp_catalog(McpCatalog::Progressive)` lists core tools plus `search_tools` and `call_tool` |
+| `autumn_web::mcp::{InputRequired, McpInput}` | Multi round-trip input for `tools/call` on MCP `2026-07-28` (`mcp`). Return `Err(InputRequired::new().elicit_url(key, message, url))` (or `elicit_form(key, message, schema)`, plus `.state(json)`) to ask the user, for example to connect a third-party account; read the retry with the `McpInput` extractor (`accepted(key)`, `response(key)`, `state()`). The server seals `requestState` to the caller, tool, arguments and a 15-minute expiry. Legacy clients get a tool error with the URLs; direct HTTP calls get `428`. Guide: `docs/guide/mcp.md` |
 | `exception_filter(...)`, `error_pages(...)` | Error rendering |
 | `scoped(prefix, layer, routes)` | Scoped route group |
 | `scoped_guarded(prefix, layer, routes)` | Scoped group whose `layer` is the auth guard, such as `RequireApiToken` (trunk-dev, #2468). `routes audit` lists its unclassified routes as `gated` with `provenance: "declared"`. The audit cannot check the claim. Do not use it with a layer that does not authenticate. A plugin cannot use it for its own routes |
@@ -2114,6 +2115,60 @@ suspicion_timeout_ms = 2500       # ≥ 3× push_interval_ms enforced
 Env form `AUTUMN_CLUSTER__<KEY>`; addresses are IP literals (no hostname
 resolution).
 
+`transport = "iroh"` (feature `iroh`, #3818) runs the cluster on the `[iroh]`
+endpoint instead of TCP: seeds are `<endpoint-id>` or
+`<endpoint-id>@<ip:port>`, `bind_addr` is not used, `advertise_addr` is the
+direct `ip:port` peers dial. One QUIC connection carries frames both ways, so
+a node behind NAT still converges. A frame whose sender's own record names
+another endpoint id is dropped (`reason="sender"`). A node accepts only known
+peers (its seeds and the members that it has learned), so a joining node must
+be in the `seed_peers` of a node that it dials; `accept_any_iroh_peer = true`
+is the opt-in for any peer. Needs `[iroh] enabled = true`.
+
+### `[iroh]` (feature `iroh`, #3818)
+
+One iroh QUIC endpoint per process, dialed by its ed25519 public key (the
+endpoint id). Off by default.
+
+```toml
+[iroh]
+enabled = true
+secret_key_path = ".autumn/iroh/secret.key"  # created 0600; the node's identity
+bind_addr = "0.0.0.0:7947"                   # UDP; port 0 = any free port
+relay = "disabled"                           # "disabled" | "n0" | ["https://relay.example"] | "custom" (+ relay_urls)
+address_lookup = "static"                    # "static" | "n0-dns"
+allowed_peers = []                           # endpoint ids that may connect
+```
+
+- Defaults talk to no third party. NAT traversal needs a relay.
+- A key file that group or others can access is refused, unless
+  `allow_readable_secret_key = true`. `http://` relay URLs need
+  `allow_http_relay = true`.
+- `serve_app = true` serves the app to iroh peers as HTTP/3 on ALPN `h3`
+  (needs `allowed_peers`, or `serve_app_to_any_peer = true`). Handlers take
+  `autumn_web::iroh::IrohPeer { endpoint_id, .. }` (403 off iroh) or
+  `OptionalIrohPeer`. `ConnectInfo` is a per-peer `fd00::/8` address;
+  forwarded headers are removed.
+- `http::Client` sends `iroh://<endpoint-id>[@<ip:port>]/path` as HTTP/3
+  through the app's endpoint (`Client::from_state`, or `with_iroh(node)`),
+  so `[http.client.base_urls]` and `wire_client!` work over iroh. Only to a
+  peer the app named (`allowed_peers`, `base_urls`, the client's base URL)
+  unless `allow_any_iroh_peer()`. The handshake proves the callee's key. No
+  redirect following, `pin_to` or `get_ssrf_safe` (`ClientError::Iroh`).
+- `autumn_web::iroh::IrohNode` is on `AppState` when enabled:
+  `register(alpn)` (applies `allowed_peers`), `register_with_filter(alpn, f)` (ignores `allowed_peers`),
+  `connect(peer, alpn)`, `id()`,
+  `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.
+- `autumn_web::iroh::Gateway::new(node, peer)?.serve(listener, shutdown)`
+  (with `http-client`) is a local HTTP/1.1 port to one iroh peer
+  (`max_body_bytes`, `max_response_bytes`, `max_in_flight`, `timeout`). It
+  refuses cross-site browser requests unless `allow_any_host()`.
+  The CLI (`--features iroh`): `autumn iroh id` prints its endpoint id for
+  `allowed_peers`; `autumn iroh forward <peer>` opens `127.0.0.1:7070` to
+  the node (`/actuator/health`, `/mcp`, `curl`); `autumn monitor` and
+  `autumn export` take `iroh://` URLs. Flags: `--iroh-relay`,
+  `--iroh-n0-dns`, `--iroh-key`.
+
 ### `[failure_capture]` — failure capsules (0.7.0, #1598)
 
 Opt-in deterministic replay capsules: every caught handler panic or 5xx writes
@@ -2192,6 +2247,36 @@ In-process HTTPS termination on the same host:port (off by default).
   `AUTUMN_HEALTHCHECK_INSECURE=1` so the generated Dockerfile's HEALTHCHECK
   probes its own loopback listener over TLS instead of failing forever. See
   `docs/guide/tls.md`.
+- **Post-quantum key exchange (#3881):** every framework TLS config (this
+  listener, HTTP/3, iroh, the HTTP client, webhooks, Postgres, Redis, SMTP,
+  ACME)
+  uses `autumn_web::tls_provider::provider()`: `aws-lc-rs` with
+  `X25519MLKEM768`, then `MLKEM1024`, first, and classical groups as fallback.
+  Build your own rustls configs from that provider, not
+  `rustls::crypto::ring::default_provider()` (no ML-KEM). For a dependency
+  that reads the process default, call
+  `autumn_web::tls_provider::install_process_default()`. The build needs a C
+  compiler for `aws-lc-sys`. See ADR 0056.
+- `key_exchange` (default `"hybrid"`): `"post_quantum_only"` makes the HTTPS
+  and HTTP/3 listeners refuse a client with no ML-KEM group (CNSA 2.0).
+  `AUTUMN_SERVER__TLS__KEY_EXCHANGE`. `TlsConfig` gained the field, so a
+  struct literal needs `key_exchange: KeyExchange::Hybrid` or `..`.
+
+### `[server.http3]` (feature `http3`)
+
+HTTP/3 over QUIC (UDP) beside the `[server.tls]` listener (off by default).
+
+- `enabled` (default `false`). Needs `[server.tls]`; `validate()` rejects it
+  without.
+- `port` (default: the TCP port), `max_idle_timeout_secs` (default `30`),
+  `max_concurrent_bidi_streams` (default `100`), `alt_svc_max_age` (default
+  `86400`). Env: `AUTUMN_SERVER__HTTP3__*`.
+- QUIC shares the TLS certificate resolver and the mTLS verifier. TLS 1.3
+  only, no 0-RTT, no extended CONNECT (WebSockets stay on h1/h2).
+- TCP responses get `Alt-Svc: h3=":<port>"; ma=<alt_svc_max_age>`, unless the
+  app sets `Alt-Svc`.
+- `autumn_web::http3::{Http3Listener, Http3Settings, AltSvcLayer}` are the
+  public parts. See `docs/guide/tls.md`.
 
 ### `[server.tls.client_auth]` (feature `tls`, 0.8.0, #1640)
 

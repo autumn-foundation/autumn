@@ -202,6 +202,36 @@ configuration:
 
 See issue #1852.
 
+## HTTP/3 check
+
+`autumn doctor` has an `http3` check for `[server.http3]`:
+
+- **Pass** — HTTP/3 is off, or it is on with `[server.tls]`. The detail names
+  the UDP port. Make sure that this port is open end to end.
+- **Warn** — HTTP/3 is on and Linux `net.core.rmem_max` is below 7500000 bytes.
+- **Fail** — HTTP/3 is on without `[server.tls]`. The app does not start.
+
+The check reads the config only. It cannot see whether the app was built with
+the `http3` feature. Without the feature, the app does not start.
+
+## iroh check
+
+`autumn doctor` has an `iroh` check for `[iroh]`:
+
+- **Pass** — iroh is off, or it is on with an owner-only key file (or none
+  yet: the app creates it). The detail names the relay and lookup modes, and
+  says when peers need a direct address.
+- **Warn** — doctor cannot read the key file, or group or others can access
+  it and `allow_readable_secret_key = true` lets it through. Also when
+  `serve_app_to_any_peer` or `[cluster] accept_any_iroh_peer` lets any peer
+  in, with no `allowed_peers`, and when a cluster on iroh has no
+  `seed_peers`. The detail names every warning.
+- **Fail** — group or others can access the key file, the file holds no key,
+  `[cluster] enabled = true` with `transport = "iroh"` and `[iroh]` off, or
+  `serve_app = true` with no `allowed_peers` and no `serve_app_to_any_peer`.
+
+See `docs/guide/iroh.md`.
+
 ## mTLS client-auth check (0.8.0, issue #1640)
 
 `autumn doctor` adds a `tls_client_auth` check that grades the

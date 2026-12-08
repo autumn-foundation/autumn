@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-autumn-web = { path = "../../autumn" }
+autumn-web = { path = "../../crates/autumn-web" }
 serde = { workspace = true }
 
 [dev-dependencies]

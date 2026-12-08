@@ -672,7 +672,9 @@ A fleet app can ask if one write is offsite.
 database at or before it is in the replica. `fleet.wait_replicated` waits
 for it. Wait for it before you write the second half of a write that spans
 two databases. Then a takeover cannot lose one half. See
-[Know when a write is in the replica](sqlite-fleet.md#know-when-a-write-is-in-the-replica).
+[Know when a write is in the replica](sqlite-fleet.md#know-when-a-write-is-in-the-replica),
+and for a row that moves,
+[Move rows between fleet databases](sqlite-fleet.md#move-rows-between-fleet-databases).
 
 **What you actually pay for.** Steady-state upload is the size of your WAL
 writes, not the size of your database. The `-wal` file cannot grow forever, so
@@ -836,7 +838,7 @@ use autumn_web::db::sqlite_types::SqliteUuid;
 
 let id: SqliteUuid = some_uuid.into();
 assert_eq!(id.to_string(), some_uuid.to_string());
-let back: uuid::Uuid = *id;
+let back: autumn_web::reexports::uuid::Uuid = *id;
 ```
 
 Both store `TEXT`, and both write a **canonical** form, because SQLite compares

@@ -33,7 +33,7 @@ let sla = SlaPlugin::new()
     .calendar("support", support)
     .on_breach("first_response", |state, breach| async move {
         // `breach` is a typed `SlaBreach`.
-        tracing::warn!(key = %breach.key, due = %breach.due_at, "SLA breached");
+        autumn_web::reexports::tracing::warn!(key = %breach.key, due = %breach.due_at, "SLA breached");
         Ok(())
     });
 
@@ -287,7 +287,7 @@ async fn first_response_breaches_after_the_holiday(mut sim: Sim) {
 }
 ```
 
-`autumn/tests/integration/sim_sla.rs` runs a full quarter of a support desk:
+`crates/autumn-web/tests/integration/sim_sla.rs` runs a full quarter of a support desk:
 182 tickets, three holidays and a daylight-saving change. It checks each
 deadline against a minute-by-minute oracle. It takes about 0.25 s of wall
 time.

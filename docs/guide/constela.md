@@ -106,7 +106,7 @@ The lists are fixed, with no per-app configuration, for the same reason
 `RICH_TEXT_ALLOWED_TAGS` has none: a guarantee that varies per call site is a
 guarantee nobody can state. They live in `autumn_web::constela::policy`, and
 the adversarial corpus that locks them down is
-`autumn/tests/integration/constela.rs`.
+`crates/autumn-web/tests/integration/constela.rs`.
 
 ### A panic is a vulnerability here, so it is a build failure
 
@@ -301,7 +301,7 @@ for effect in outcome.effects {
     match effect {
         Effect::Fetch { url, .. } if my_allowlist.permits(&url) => proxy(&url).await?,
         Effect::Navigate { url, .. } => return Ok(Redirect::to(&url).into_response()),
-        other => tracing::debug!(?other, "declined effect from a generated document"),
+        other => autumn_web::reexports::tracing::debug!(?other, "declined effect from a generated document"),
     }
 }
 ```
@@ -483,4 +483,4 @@ unambiguously an ordering mistake, and it is caught.
 - [Rich text](rich-text.md) — the other untrusted-content path, and the
   allowlist this one is modelled on.
 - `autumn_web::constela::policy` — the tag, attribute and URL allowlists.
-- `autumn/tests/integration/constela.rs` — the adversarial corpus.
+- `crates/autumn-web/tests/integration/constela.rs` — the adversarial corpus.

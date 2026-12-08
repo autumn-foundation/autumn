@@ -6,7 +6,7 @@ have to pick an SDK, design a key scheme, or hand-roll URL signing
 every time.
 
 This is the layer that turns the
-[`Multipart`](../../autumn/src/extract.rs) extractor's "stream-to-disk"
+[`Multipart`](../../crates/autumn-web/src/extract.rs) extractor's "stream-to-disk"
 primitive into something that survives container restarts and works
 across replicas.
 
@@ -96,7 +96,7 @@ force_path_style = false
 ```
 
 Every field is overridable via `AUTUMN_STORAGE__*` env vars (see the
-in-source [config docs](../../autumn/src/config.rs) for the canonical
+in-source [config docs](../../crates/autumn-web/src/config.rs) for the canonical
 list).
 
 ## Profile-aware defaults
@@ -387,7 +387,7 @@ async fn presign(
     }
     // Your app picks the key. Put the user id in it: the browser can change
     // the hidden field before the form is sent.
-    let key = format!("uploads/{}/{}", current_user_id, uuid::Uuid::new_v4());
+    let key = format!("uploads/{}/{}", current_user_id, autumn_web::reexports::uuid::Uuid::new_v4());
     let result: PresignPutResult = store
         .presign_put(&key, &req.content_type, Duration::from_secs(300))
         .await?;

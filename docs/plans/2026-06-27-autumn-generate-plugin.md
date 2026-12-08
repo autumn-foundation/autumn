@@ -13,18 +13,18 @@
 ### Task 1: Create the plugin generator skeleton and tests
 
 **Files:**
-- Create: `autumn-cli/src/generate/plugin.rs`
-- Modify: `autumn-cli/src/generate/mod.rs`
+- Create: `crates/autumn-cli/src/generate/plugin.rs`
+- Modify: `crates/autumn-cli/src/generate/mod.rs`
 
 **Step 1: Write the failing test**
-In `autumn-cli/src/generate/plugin.rs`, write a unit test `plan_creates_plugin_files` verifying that `plan_plugin` creates `Cargo.toml`, `src/lib.rs`, `README.md`, and `tests/conformance.rs` at the correct target path.
+In `crates/autumn-cli/src/generate/plugin.rs`, write a unit test `plan_creates_plugin_files` verifying that `plan_plugin` creates `Cargo.toml`, `src/lib.rs`, `README.md`, and `tests/conformance.rs` at the correct target path.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo test -p autumn-cli --lib generate::plugin::tests`
 Expected: Fails because the module doesn't exist or isn't declared.
 
 **Step 3: Write minimal implementation**
-Declare `pub mod plugin;` in `autumn-cli/src/generate/mod.rs` and write a stub `plan_plugin` function in `autumn-cli/src/generate/plugin.rs` returning a plan with those files.
+Declare `pub mod plugin;` in `crates/autumn-cli/src/generate/mod.rs` and write a stub `plan_plugin` function in `crates/autumn-cli/src/generate/plugin.rs` returning a plan with those files.
 
 **Step 4: Run test to verify it passes**
 Run: `cargo test -p autumn-cli --lib generate::plugin::tests`
@@ -37,7 +37,7 @@ Expected: PASS
 ### Task 2: Implement full file generation with dynamic version pinning
 
 **Files:**
-- Modify: `autumn-cli/src/generate/plugin.rs`
+- Modify: `crates/autumn-cli/src/generate/plugin.rs`
 
 **Step 1: Write the failing test**
 Add a test `plan_includes_correct_contents_and_conformance_run` checking that:
@@ -66,17 +66,17 @@ Expected: PASS
 ### Task 3: Wire into the main CLI interface
 
 **Files:**
-- Modify: `autumn-cli/src/main.rs`
+- Modify: `crates/autumn-cli/src/main.rs`
 
 **Step 1: Write the failing test**
-We will add `Plugin` to `GenerateCommands` Clap CLI definition in `autumn-cli/src/main.rs`.
+We will add `Plugin` to `GenerateCommands` Clap CLI definition in `crates/autumn-cli/src/main.rs`.
 
 **Step 2: Run test to verify it fails**
 Run: `cargo check -p autumn-cli`
-Expected: Fails because `GenerateCommands::Plugin` is not handled in the match statements in `autumn-cli/src/main.rs`.
+Expected: Fails because `GenerateCommands::Plugin` is not handled in the match statements in `crates/autumn-cli/src/main.rs`.
 
 **Step 3: Write minimal implementation**
-- Add `GenerateCommands::Plugin` variant to `GenerateCommands` in `autumn-cli/src/main.rs` with fields `name`, `path`, `dry_run`, `force`.
+- Add `GenerateCommands::Plugin` variant to `GenerateCommands` in `crates/autumn-cli/src/main.rs` with fields `name`, `path`, `dry_run`, `force`.
 - Document it with a doc-comment detailing the emitted file plan.
 - Implement the match arm in `run_generate_command` to execute the plugin generator.
 

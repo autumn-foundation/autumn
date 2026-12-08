@@ -59,6 +59,7 @@ cert_path = "/etc/letsencrypt/live/app.example.com/fullchain.pem"
 key_path = "/etc/letsencrypt/live/app.example.com/privkey.pem"
 # reload_interval_secs = 60      # certs hot-reload by polling file mtimes (default)
 # handshake_timeout_secs = 10    # TLS handshake timeout (default)
+# key_exchange = "hybrid"        # or "post_quantum_only" (see below)
 ```
 
 The `[features]` block above only *defines* the forwarding feature — because
@@ -98,6 +99,69 @@ Once it is running you should get a valid HTTPS response with no proxy in front:
 curl https://app.example.com/health   # -> {"status":"ok", ...}
 ```
 
+### Post-quantum key exchange
+
+Every TLS connection that Autumn makes or accepts offers post-quantum key
+exchange first. This covers the HTTPS and HTTP/3 listeners, the iroh
+endpoint, the framework HTTP client, outbound webhooks, Postgres, Redis, SMTP
+and the ACME client. They all
+use one rustls provider, `autumn_web::tls_provider::provider()`:
+
+| Order | Group | Who uses it |
+| --- | --- | --- |
+| 1 | `X25519MLKEM768` | Current browsers, curl, Go, rustls |
+| 2 | `MLKEM1024` | Peers on NSA CNSA 2.0 |
+| 3 | `SECP256R1MLKEM768` | Peers on NIST curves |
+| 4 | `X25519`, `SECP256R1`, `SECP384R1` | Peers with no post-quantum group yet |
+
+An attacker who records traffic today and gets a quantum computer later
+cannot decrypt a session that used groups 1 to 3. The classical groups stay,
+so an older client or database server still connects. TLS 1.3 signs the
+transcript, so a network attacker cannot force a classical group on two peers
+that both support a post-quantum one.
+
+The provider is `aws-lc-rs`, because `ring` has no ML-KEM. `aws-lc-rs` builds
+C code: the build needs a C compiler, as it does for `cc`-based crates. See
+[ADR 0056](../adr/0056-post-quantum-tls.md).
+
+A deployment that must meet NSA CNSA 2.0 can refuse every client that has no
+post-quantum group:
+
+```toml
+[server.tls]
+key_exchange = "post_quantum_only"   # AUTUMN_SERVER__TLS__KEY_EXCHANGE
+```
+
+The HTTPS and HTTP/3 listeners then accept only `X25519MLKEM768`, `MLKEM1024`
+and `SECP256R1MLKEM768`. A client without one of them fails the handshake.
+Current browsers and curl pass; older clients and some load-balancer health
+checks do not. The outbound clients keep the classical fallback, because the
+servers they call (Postgres, Redis, SMTP) set what they support.
+
+To check a deployed site, run
+`openssl s_client -groups X25519MLKEM768 -connect host:443` with OpenSSL 3.5
+or later. A handshake that succeeds used the post-quantum group.
+
+The certificate signature is still classical (RSA or ECDSA). Public CAs do
+not issue ML-DSA certificates yet. A signature cannot be broken after the
+fact, so this does not expose recorded traffic.
+
+The rest of Autumn's cryptography, and where it stands:
+
+| Surface | Primitive | Post-quantum status |
+| --- | --- | --- |
+| Sessions, signed cursors, confidential columns, credentials | AES-256-GCM, HMAC-SHA256 | Safe at these key sizes |
+| Outbound webhook signatures, `jwt` tenancy tokens | HMAC-SHA256 | Safe at these key sizes |
+| OIDC `id_token` | The identity provider's key (RS256 and others) | Set by the provider |
+| Web Push | P-256 ECDH, VAPID ES256 | Set by RFC 8291 and RFC 8292 |
+| WebAuthn passkeys | The authenticator's key | Set by the authenticator |
+| SES/SNS inbound mail | RSA signatures | Set by AWS |
+| Web Bot Auth | Ed25519 | Set by the spec |
+| iroh endpoint ids | Ed25519 | Set by iroh |
+
+Where a row says "set by", Autumn follows the other party and moves when it
+does.
+
 ### Fail-fast startup validation
 
 The certificate is validated at startup, so a broken cert stops the boot instead
@@ -132,7 +196,7 @@ and graceful shutdown of an in-flight request all behave exactly as they do over
 plain HTTP — including that an SSE body still streams incrementally rather than
 being buffered, and that a stream is still exempt from the request deadline.
 
-That parity is enforced, not asserted: `autumn/tests/integration/tls_app_surface.rs`
+That parity is enforced, not asserted: `crates/autumn-web/tests/integration/tls_app_surface.rs`
 serves the *same* router twice — once over the TLS listener, once over plain TCP
 — and requires each probe response to match on status, body, and content type;
 it also drives a `wss://` echo, an SSE stream, a timed-out handler, and a
@@ -1382,6 +1446,96 @@ Add `crl_path = "client-ca.crl.pem"`; the next poll picks it up, and
 - **mTLS on outbound calls** (`http_client`) and database connections.
 - **Mapping certificates to human user accounts** (PIV / smart-card login).
   Machine identity only.
+
+---
+
+## HTTP/3 over QUIC (`[server.http3]`)
+
+HTTP/3 runs over QUIC on UDP. It sets up a connection faster and has no
+head-of-line blocking on lossy networks. Use it only when the app is directly
+on the internet. Most load balancers, PaaS tiers and ingress controllers do not
+forward UDP. A CDN in front of the app already gives h3 to the browser.
+
+Build with the `http3` feature. It needs `[server.tls]` (static or ACME):
+
+```toml
+[server.tls]
+cert_path = "/etc/autumn/tls/fullchain.pem"
+key_path = "/etc/autumn/tls/privkey.pem"
+
+[server.http3]
+enabled = true
+# port = 443                       # UDP port. Default: the TCP port
+# max_idle_timeout_secs = 30       # close an idle connection
+# max_concurrent_bidi_streams = 100 # requests in flight per connection
+# alt_svc_max_age = 86400          # seconds a browser keeps the Alt-Svc hint
+```
+
+Each key has an `AUTUMN_SERVER__HTTP3__*` env var, for example
+`AUTUMN_SERVER__HTTP3__ENABLED=true`.
+
+### How it works
+
+- The app binds a UDP endpoint on the TCP listener's IP address. The UDP port
+  is `port`, or the TCP port. A bind failure stops the boot.
+- QUIC uses the TLS listener's certificate resolver. A renewal (file reload
+  or ACME) applies to the next h3 connection. The endpoint does not restart.
+- `[server.tls.client_auth]` applies to QUIC too. UDP is not a way around mTLS.
+- TCP responses get `Alt-Svc: h3=":<port>"; ma=<alt_svc_max_age>`. A browser
+  tries h3 after it sees this header. An `Alt-Svc` header that the app sets
+  stays as it is.
+- h3 requests go through the same middleware as TCP requests:
+  `TrustedProxiesLayer`, `MethodOverrideLayer` and the router. Each request
+  has the peer address, so `X-Forwarded-For` from an untrusted peer has no
+  effect.
+- A request without `Host` gets one from `:authority`.
+- A request with a connection-specific header (`Connection`, `TE` other than
+  `trailers`, and so on) gets `400`. HTTP/3 forbids these headers.
+- `[server.http]` limits apply:
+  - `max_header_bytes` limits the request head and the trailers (default
+    64 KiB).
+  - `header_read_timeout_ms` limits the time to receive the head (default
+    30 seconds).
+  - `keep_alive_timeout_ms` closes a connection with no request in flight.
+  - `max_connections` limits QUIC connections. QUIC connections have a
+    separate limit. Its value is `max_connections`.
+- Under handshake load, the server sends a QUIC Retry to an unvalidated
+  client. The Retry makes the client prove its address before the server
+  signs a handshake.
+- On shutdown the endpoint stops accepting and sends GOAWAY. In-flight
+  requests get `shutdown_timeout_secs` to finish, as over TCP. Then the
+  connection closes.
+
+### What stays off
+
+- **WebSockets over h3.** Extended CONNECT (RFC 9220) is not advertised, so
+  browsers open `wss://` over HTTP/2 or HTTP/1.1.
+- **0-RTT.** Early data can be replayed, so the server refuses it.
+- **QUIC datagrams** and **WebTransport**.
+- **DNS HTTPS records.** Browsers learn of h3 from `Alt-Svc` only.
+
+### Operator checklist
+
+1. **Open UDP 443 (or `port`) end to end.** Open it in the host firewall, in
+   the cloud security group, and in each NAT device between the client and
+   the app. When UDP is blocked, browsers use TCP. No error occurs. Thus, you
+   can easily miss this problem.
+2. **On Linux, raise the UDP receive buffer.** quinn asks for a large buffer.
+   The default `net.core.rmem_max` caps it. quinn then logs a warning and drops
+   packets under load:
+
+   ```bash
+   sudo sysctl -w net.core.rmem_max=7500000 net.core.wmem_max=7500000
+   ```
+
+   Add the same keys to `/etc/sysctl.d/` so that they stay after a reboot.
+3. **Run `autumn doctor`.** The `http3` check fails when `[server.http3]` is
+   on without `[server.tls]`, and warns when `net.core.rmem_max` is too small.
+   It reads the config only. A binary without the `http3` feature does not
+   start when `[server.http3]` is on.
+
+For many replicas behind a load balancer, terminate TLS (and h3) at the load
+balancer. That stays the recommended setup.
 
 ---
 

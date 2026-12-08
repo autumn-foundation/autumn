@@ -56,7 +56,7 @@ pub const CLIPPY_WORKSPACE: &str = "cargo clippy -j 2 --workspace --all-targets 
 ///
 /// `--all-features` is not usable: `managed-pg-bundled` downloads Postgres in
 /// its build script.
-pub const CLIPPY_GATED: &str = r#"cargo clippy -p autumn-web --features "ws,mail,offline-sync,collab,redis,markdown,constela,inbound-mail,inbound-mailgun,inbound-ses,storage,tls,acme,i18n,presence,sla" --all-targets -- -D warnings"#;
+pub const CLIPPY_GATED: &str = r#"cargo clippy -p autumn-web --features "ws,mail,offline-sync,collab,redis,markdown,constela,inbound-mail,inbound-mailgun,inbound-ses,storage,tls,acme,http3,iroh,i18n,presence,sla" --all-targets -- -D warnings"#;
 
 /// Clippy over autumn-web's plugin sandbox (#1609).
 ///
@@ -72,6 +72,13 @@ pub const CLIPPY_PLUGIN_SANDBOX: &str = r#"cargo clippy -p autumn-web --features
 /// [`CLIPPY_GATED`].
 pub const CLIPPY_REPL: &str =
     "cargo clippy -p autumn-web --features repl --all-targets -- -D warnings";
+
+/// Clippy over the CLI's off-by-default `iroh` feature (`autumn iroh`).
+///
+/// No other lane compiles the CLI with it. It runs in the `clippy-gated`
+/// shard, which already builds autumn-web with `iroh`.
+pub const CLIPPY_CLI_IROH: &str =
+    r#"cargo clippy -p autumn-cli --features "iroh" --bin autumn --tests -- -D warnings"#;
 
 /// One command in a lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +96,18 @@ pub struct Step {
     /// (`cargo xtask ci lint --shard <name>`). Every step of [`lint`] has one.
     pub shard: Option<&'static str>,
 }
+
+/// The crate-import docs gate, shared by the lint and pre-push lanes.
+fn docs_crate_imports() -> Step {
+    Step::cmd(
+        "docs-crate-imports",
+        "Guide fences import re-exported crates through autumn_web::reexports",
+        DOCS_CRATE_IMPORTS,
+    )
+}
+
+/// `cargo xtask check docs-crate-imports`.
+const DOCS_CRATE_IMPORTS: &str = "cargo xtask check docs-crate-imports";
 
 impl Step {
     /// A step from a command line written as one string.
@@ -206,7 +225,7 @@ pub fn lint() -> Lane {
             Step::cmd(
                 "widget-runtime-parses",
                 "Check the widget runtime parses",
-                "node --check autumn/vendor/autumn-widgets.js",
+                "node --check crates/autumn-web/vendor/autumn-widgets.js",
             )
             .in_shard(GATES),
             // The search family's runtime (#3408) is its own file. The server
@@ -214,7 +233,7 @@ pub fn lint() -> Lane {
             Step::cmd(
                 "widget-search-runtime-parses",
                 "Check the search widget runtime parses",
-                "node --check autumn/vendor/autumn-widgets-search.js",
+                "node --check crates/autumn-web/vendor/autumn-widgets-search.js",
             )
             .in_shard(GATES),
             panic_gate().in_shard(GATES),
@@ -235,11 +254,39 @@ pub fn lint() -> Lane {
                 &["bolt"],
             )
             .in_shard(GATES),
+            // The Ledger plan readers, on fixed Postgres and SQLite plans.
+            Step::script(
+                "ledger-catalog-self-test",
+                "Ledger plan reader (self-test)",
+                "perf/ledger_catalog.py",
+                &["self-test"],
+            )
+            .in_shard(GATES),
+            // The from-source `cargo install --path ...` lines in README.md and
+            // getting-started.md name the autumn-cli crate directory. No build;
+            // quickstart-gate.yml runs the commands themselves.
+            Step::script(
+                "local-dev-install-paths",
+                "Documented from-source CLI install names autumn-cli",
+                "check-local-dev-install.sh",
+                &["paths"],
+            )
+            .in_shard(GATES),
+            // No guide fence imports a crate `autumn_web` re-exports that an
+            // `autumn new` app does not depend on (E0432 in the reader's own
+            // file). No build. See xtask/src/docs/crate_imports.rs.
+            docs_crate_imports().in_shard(GATES),
             Step::cmd("clippy-workspace", "Clippy", CLIPPY_WORKSPACE).in_shard("clippy-workspace"),
             Step::cmd(
                 "clippy-gated",
                 "Clippy (autumn-web, gated request-path features — panic gate)",
                 CLIPPY_GATED,
+            )
+            .in_shard("clippy-gated"),
+            Step::cmd(
+                "clippy-cli-iroh",
+                "Clippy (autumn-cli, iroh)",
+                CLIPPY_CLI_IROH,
             )
             .in_shard("clippy-gated"),
             Step::cmd(
@@ -269,8 +316,20 @@ pub fn lint() -> Lane {
                 "cargo run -p autumn-cli --bin autumn -- a11y verify .",
             )
             .in_shard(GATES),
+            docs_paths().in_shard(GATES),
         ],
     }
+}
+
+/// Every `crates/…`, `examples/…` or `scripts/…` path the reader-facing docs
+/// name is tracked (`xtask/src/docs/paths.rs`). The link gate resolves
+/// markdown links only; this covers code spans and shell lines.
+fn docs_paths() -> Step {
+    Step::cmd(
+        "docs-paths",
+        "Repository path gate (docs name only tracked paths)",
+        "cargo xtask check docs-paths",
+    )
 }
 
 /// The lint shard for every step that is not a clippy lane: formatting, the
@@ -319,6 +378,7 @@ pub fn pre_push() -> Lane {
             // Postgres lanes in CI.
             sqlite_unification(),
             bin_names(),
+            docs_crate_imports(),
             // A note written into CHANGELOG.md instead of `changelog.d/` is
             // cheapest to fix before the push.
             Step::script(
@@ -333,6 +393,7 @@ pub fn pre_push() -> Lane {
                 "check-changelog-fragments.sh",
                 &[],
             ),
+            docs_paths(),
             Step::cmd("fmt", "Check formatting", FMT_CHECK),
             // Without CI's `-j 2`: a developer machine sets its own limit.
             Step::cmd(
@@ -624,6 +685,7 @@ mod tests {
             CLIPPY_GATED,
             CLIPPY_PLUGIN_SANDBOX,
             CLIPPY_REPL,
+            CLIPPY_CLI_IROH,
         ] {
             let argv = argv::split(constant).unwrap();
             assert!(

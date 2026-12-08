@@ -48,6 +48,19 @@ To log all registered routes, tasks, middleware, and config at startup:
 autumn dev --show-config
 ```
 
+To iterate on markup with no app build and no database, run the app's UI
+crate (`<app>-ui`, or `[dev] ui_package`) as a live preview, alone or beside
+the app. See `docs/guide/ui-preview.md`:
+```bash
+autumn dev --ui
+autumn dev --with-ui
+```
+
+`autumn new my-app --ui` writes that UI crate, `autumn generate ui <name>`
+adds a component to it, and `autumn_ui::check::catalogue` in its
+`tests/catalogue.rs` fails on an inline style or script, a class with no rule,
+a missing `/static/` file or an htmx URL with no mock route.
+
 `autumn dev` uses the `dev` profile automatically in debug builds
 (`AUTUMN_ENV=dev` is the default).
 
