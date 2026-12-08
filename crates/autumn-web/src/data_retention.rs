@@ -946,7 +946,7 @@ const fn stale_row_predicate(dataset: RetentionDataset) -> Option<(&'static str,
 ///
 /// Old rows sit at the front of the heap, and the rows that earlier batches
 /// deleted stay there as dead tuples until a vacuum. So after a full batch, the
-/// next heap-order batch starts at the last block that it selected (see
+/// next heap-order batch starts at the last block that the full batch selected (see
 /// `heap_cursor`), and a pass reads each page about once per lap (#3889). In
 /// index order, a batch steps over index entries, and a scan marks the dead
 /// entries so that the next batch skips them.
@@ -1190,7 +1190,7 @@ async fn sweep_postgres(
                     cutoff,
                     removed,
                     Some(eligible),
-                    format!("retention sweep of {table} failed in its {stage}: {e}"),
+                    format!("retention sweep of {table} failed at the {stage} statement: {e}"),
                 )
             })?;
         removed = removed.saturating_add(result.deleted);

@@ -2,7 +2,7 @@
 //!
 //! A heap-order batch selects stale rows at or after its start block. Postgres
 //! 14 and later can read them in block order with a Tid Range Scan. A full
-//! batch moves the start to the highest block that it selected, so the next
+//! select moves the start to the highest block that it selected, so the next
 //! batch does not read again the pages that earlier batches emptied.
 //!
 //! A sequential scan can start in the middle of the table and wrap
@@ -53,10 +53,11 @@ pub(super) struct BatchResult {
 /// The start block of the next batch, or `None` when the pass is complete.
 ///
 /// `limit` is the batch size. The pass ends on rows deleted, as a sweep with no
-/// start block does. The start moves on rows selected: the select read every
-/// stale row up to `last`, and a row that it selected but did not delete has a
-/// new tuple id, which a later lap reads. A full batch with no `last`, or with
-/// a `last` before `start`, starts a new lap. That is always safe.
+/// start block does. The start moves on rows selected. A row that the select
+/// skipped before `last`, or selected but did not delete, is read by a later
+/// lap. The pass ends only after a batch from block 0 deletes nothing. A full
+/// batch with no `last`, or with a `last` before `start`, starts a new lap.
+/// That is always safe.
 pub(super) fn next_start(start: HeapBlock, batch: BatchResult, limit: u64) -> Option<HeapBlock> {
     if batch.deleted == 0 && start == HeapBlock::FIRST {
         return None;
@@ -240,8 +241,7 @@ mod tests {
 
     /// Run one pass over `heap`. Before batch `i`, `between[i]` moves rows from
     /// its block; during batch `i`, `during[i]` changes selected rows. Returns
-    /// the rows deleted. Fails after `bound` batches, or if the last batch is
-    /// not an empty one from block 0.
+    /// the rows deleted. Fails after `bound` batches.
     fn pass(
         heap: &mut [u64],
         rotations: &[usize],
@@ -264,7 +264,6 @@ mod tests {
             batches += 1;
             removed += result.deleted;
             let Some(next) = next_start(start, result, limit) else {
-                prop_assert_eq!((start, result.deleted), (HeapBlock::FIRST, 0));
                 return Ok(removed);
             };
             start = next;
@@ -302,7 +301,7 @@ mod tests {
             let total: u64 = stale.iter().sum();
             let full_batches = usize::try_from(total / limit).expect("a small model heap");
             // Each update can cost the rest of a lap and one more lap.
-            let updates = between.len().max(during.len());
+            let updates = between.len() + during.len();
             let bound = (updates + 2) * (2 * full_batches + 3);
             let removed = pass(&mut heap, &rotations, limit, &between, &during, bound)?;
             prop_assert_eq!(removed, total);

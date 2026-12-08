@@ -401,8 +401,8 @@ each batch. The sub-select hides the count, so the planner uses a Tid Scan,
 as it did for the one-statement batch. `next_start` in
 `crates/autumn-web/src/data_retention/heap_cursor.rs` picks the next start:
 
-* After a full `SELECT`, the next batch starts at the last block that it
-  selected.
+* After a full `SELECT`, the next batch starts at the last block that the
+  full `SELECT` selected.
 * After a short or empty `SELECT`, the next batch starts a new lap at
   block 0. A synchronized scan can wrap. A concurrent update can move a row
   before the start. The next lap reads those rows.
@@ -413,8 +413,8 @@ as it did for the one-statement batch. `next_start` in
 Verus spec and proofs. Hooks and tracking records keep their one-statement
 batch in index order.
 
-A batch with an empty `SELECT` sends no `DELETE`. Each batch counts toward
-`SWEEP_MAX_BATCHES`, also a batch that only selects.
+A batch with an empty `SELECT` sends no `DELETE`. A batch that only selects
+also counts toward `SWEEP_MAX_BATCHES`.
 
 ### Rejected: one statement with `RETURNING`
 
@@ -439,12 +439,13 @@ last commit without this change, `f5f78cc`:
 
 The jobs pass at 2 GB now reads what it reads at 128 MB. The result no
 longer depends on `synchronize_seqscans`. The batch count is the same (882
-and 770). The WAL of the jobs pass is the same: 25,370,231 bytes before and
-after. Hooks and tracking records do not change. `temp_blks_written` is 0.
+and 770). The WAL of the jobs pass at 128 MB is the same: 25,370,231 bytes before
+and after. Hooks and tracking records do not change. `temp_blks_written` is 0.
 
 A checkpoint during a pass adds full-page images to the WAL. One 128 MB run
 wrote 3 times the WAL for that reason. The artifact is from a run that
-started after a `CHECKPOINT`.
+started after a `CHECKPOINT`. Run `CHECKPOINT` before `run.sh` to compare
+WAL.
 
 ### Steady tick
 
@@ -459,10 +460,12 @@ backlog is gone, with the cutoff one hour later. Buffers of the pass:
 In a steady tick there are few stale jobs, and the planner reads the jobs
 `SELECT` through `idx_autumn_jobs_status_finished`. Then `ctid >= $3` is
 only a filter, and the first batch does not take the first rows in block
-order. The second batch starts at the last block of the first. It finds only
-the rows after that block, and it is short. A new lap from block 0 deletes
-the rest. So the jobs tick sends four `SELECT`s and two `DELETE`s, not three
-`DELETE`s, and reads 1,293 more buffers. The backlog pass at 2 GB saves
+order. The second batch starts at the last block of the first. It finds no
+stale rows after that block. A new lap from block 0 deletes the rest, and an
+empty batch from block 0 ends the pass. So the jobs tick sends four
+`SELECT`s and two `DELETE`s, not three `DELETE`s, and reads 1,293 more
+buffers. The call counts are from `pg_stat_statements` per statement; the
+artifact shows the highest count per table. The backlog pass at 2 GB saves
 10,711,928 buffers. That is the extra cost of about 8,000 hourly ticks.
 Hooks and tracking records change by less than 1%, which is run noise.
 
