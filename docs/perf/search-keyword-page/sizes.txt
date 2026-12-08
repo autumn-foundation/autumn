@@ -1,0 +1,8 @@
+work_mem=4MB
+rank  term      matches  count_buf   page_buf  after_buf after_temp
+1     comezo     119913     494004     962833     962809       382
+3     dimi       117303      24787     488185     488161       373
+10    dapeta     100248      24705     434478     434454       319
+25    dinijo      75116      24121     340363     340339         0
+200   lonicere    18890      13699      96506      96482         0
+2000  nehodoni     2263       2491      12418      12418         0
