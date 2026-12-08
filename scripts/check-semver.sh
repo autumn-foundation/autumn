@@ -345,7 +345,7 @@ for crate in "${CRATES[@]}"; do
     # invocation outright ("does not have feature") and turns the gate into a
     # tool error instead of a check. Each joins the list when a baseline
     # carries it, as the 0.10.0 module features did for this release.
-    autumn_web_semver_features="maud,htmx,tailwind,db,postgres,cache-moka,ws,flash,multipart,http-client,oauth2,openapi,mcp,redis,i18n,storage,variants,mail,seed,system-info,markdown,csv,reporting,presence,webauthn,inbound-mail,inbound-mailgun,inbound-ses,telemetry-otlp,offline-sync,embed-assets,tls,acme,sim-testing,pdf,edge,collab,sla,constela,plugin-sandbox,ledger-profile,repl,webmcp,widgets-search,widgets-social,widgets-workflow,widgets-charts,alerts,custom-domains,data-retention,experiments,feature-flags,gdpr,graph,idempotency,job-tracking,ledger,money,nested-form,slo,upgrade,version-history,wizard,jwt,push,repository-api"
+    autumn_web_semver_features="maud,htmx,tailwind,db,postgres,cache-moka,ws,flash,multipart,http-client,oauth2,openapi,mcp,redis,i18n,storage,variants,mail,seed,system-info,markdown,csv,reporting,presence,webauthn,inbound-mail,inbound-mailgun,inbound-ses,telemetry-otlp,offline-sync,embed-assets,tls,acme,sim-testing,pdf,edge,collab,sla,constela,plugin-sandbox,ledger-profile,repl,webmcp,widgets-search,widgets-social,widgets-workflow,widgets-charts,alerts,custom-domains,data-retention,experiments,feature-flags,gdpr,graph,idempotency,job-tracking,ledger,money,nested-form,slo,upgrade,version-history,wizard,jwt,push"
     # The SQLite backend surface: the SAME list plus `sqlite`.
     #
     # It was `sqlite` alone at first, on the theory that a minimal set is the
