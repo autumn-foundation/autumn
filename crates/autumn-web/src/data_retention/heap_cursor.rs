@@ -263,13 +263,11 @@ mod tests {
             let result = batch(heap, start, rotation, limit, changed);
             batches += 1;
             removed += result.deleted;
-            match next_start(start, result, limit) {
-                Some(next) => start = next,
-                None => {
-                    prop_assert_eq!((start, result.deleted), (HeapBlock::FIRST, 0));
-                    return Ok(removed);
-                }
-            }
+            let Some(next) = next_start(start, result, limit) else {
+                prop_assert_eq!((start, result.deleted), (HeapBlock::FIRST, 0));
+                return Ok(removed);
+            };
+            start = next;
         }
     }
 
