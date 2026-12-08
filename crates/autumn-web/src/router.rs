@@ -72,6 +72,8 @@ use self::static_render::static_page_routes;
 
 #[cfg(test)]
 pub use self::build::build_router;
+#[cfg(feature = "system-tests")]
+pub use self::build::try_build_router_with_layers;
 pub use self::build::{RouterContext, try_build_probe_only_router, try_build_router_inner};
 #[cfg(feature = "openapi")]
 pub use self::collisions::reject_duplicate_user_routes;
