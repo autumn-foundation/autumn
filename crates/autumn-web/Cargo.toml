@@ -396,7 +396,7 @@ autumn-edge = { version = "0.11.0", path = "../autumn-edge", optional = true }
 # stack. `portable-dispatch` uses the loop dispatch instead. Default features
 # are off so `memory64` stays out: a 64-bit memory must not compile. `validate`
 # must stay on: the modules are untrusted.
-wasmi = { version = "2.0.3", optional = true, default-features = false, features = ["std", "validate", "portable-dispatch"] }
+wasmi = { version = "2.0.5", optional = true, default-features = false, features = ["std", "validate", "portable-dispatch"] }
 # `default-features = false` drops the database-layer macros from the core
 # macro crate; the `db` feature above pulls them back in through the
 # `autumn-macros-model` / `autumn-macros-repository` crates. A no-database app
