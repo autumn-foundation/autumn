@@ -1003,6 +1003,9 @@ enum PostgresBatch {
     /// The `SELECT` takes `$2`, the batch size, and `$3`, the first tuple id of
     /// the start block. Postgres 14 and later read it with a Tid Range Scan.
     /// The `DELETE` takes `$2`, the tuple ids, and finds them with a Tid Scan.
+    /// The sub-select hides the count of tuple ids from the planner. With a
+    /// plain `ANY($2)`, the planner counts them, and on a small table it reads
+    /// the full table instead.
     /// The client learns the last block from the `SELECT`. A `DELETE … RETURNING`
     /// would fetch each deleted row once more.
     ///
@@ -1031,7 +1034,10 @@ fn postgres_batch(dataset: RetentionDataset) -> Option<PostgresBatch> {
                 "SELECT ctid::TEXT AS tid FROM {table} WHERE {predicate} \
                  AND ctid >= $3::tid LIMIT $2"
             ),
-            delete: format!("DELETE FROM {table} WHERE {predicate} AND ctid = ANY($2::tid[])"),
+            delete: format!(
+                "DELETE FROM {table} WHERE {predicate} \
+                 AND ctid = ANY(ARRAY(SELECT unnest($2::tid[])))"
+            ),
         },
     })
 }
@@ -2680,7 +2686,8 @@ mod tests {
                      AND ctid >= $3::tid LIMIT $2"
                 ),
                 delete: format!(
-                    "DELETE FROM autumn_jobs WHERE {predicate} AND ctid = ANY($2::tid[])"
+                    "DELETE FROM autumn_jobs WHERE {predicate} \
+                     AND ctid = ANY(ARRAY(SELECT unnest($2::tid[])))"
                 ),
             })
         );
@@ -2715,7 +2722,10 @@ mod tests {
                     );
                     assert_eq!(
                         delete,
-                        format!("DELETE FROM {table} WHERE {predicate} AND ctid = ANY($2::tid[])"),
+                        format!(
+                            "DELETE FROM {table} WHERE {predicate} \
+                             AND ctid = ANY(ARRAY(SELECT unnest($2::tid[])))"
+                        ),
                         "{dataset}: the delete must check the predicate again"
                     );
                 }

@@ -390,11 +390,15 @@ block 0. Now a batch is two statements:
 
 ```sql
 SELECT ctid::TEXT AS tid FROM <table> WHERE <predicate> AND ctid >= $3::tid LIMIT $2
-DELETE FROM <table> WHERE <predicate> AND ctid = ANY($2::tid[])
+DELETE FROM <table> WHERE <predicate> AND ctid = ANY(ARRAY(SELECT unnest($2::tid[])))
 ```
 
 `$3` is the first tuple id of the start block. Postgres 14 and later read the
-`SELECT` with a Tid Range Scan, in block order. `next_start` in
+`SELECT` with a Tid Range Scan, in block order. The `DELETE` reads its tuple
+ids through a sub-select. With a plain `ANY($2::tid[])`, the planner counts
+500 tuple ids, and on a small table it plans a sequential scan for each
+batch. The sub-select hides the count, so the planner uses a Tid Scan, as it
+did for the one-statement batch. `next_start` in
 `crates/autumn-web/src/data_retention/heap_cursor.rs` picks the next start:
 
 * A full batch moves the start to the highest block that it selected.
@@ -474,6 +478,6 @@ shows that a pass that stops at the cap still reports `truncated`.
 
 The jobs and assignments batches have new profiles, from `catalog_record.py`
 and `scripts/perf/ledger_catalog.py update`: `SELECT` `44635ac109c57b39` and
-`64fff2acc01e5c23`, `DELETE` `6c0704cd4ea985e6` and `2493bc76d1659023`. They
+`64fff2acc01e5c23`, `DELETE` `1144050fbb49f382` and `a53fe4e8516656f1`. They
 replace `0d1389f5360a67ac` and `7f68f4b8cfe82d9d`. The hooks and tracking
 batches do not change.
