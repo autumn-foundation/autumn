@@ -66,8 +66,11 @@ fn stop_when_ready() {
 #[autumn_web::main]
 async fn main() {
     stop_when_ready();
-    autumn_web::app()
-        .routes(routes![index, hello, hello_name])
-        .run()
-        .await;
+    // Boxed: the boot future is ~26 KB, over clippy's `large_futures` limit.
+    Box::pin(
+        autumn_web::app()
+            .routes(routes![index, hello, hello_name])
+            .run(),
+    )
+    .await;
 }
