@@ -751,6 +751,13 @@ harness = false
 name = "inspector"
 harness = false
 
+# Boot-to-drain workload for profilers: the hello app's three routes run
+# through `AppBuilder::run` under the `prod` profile, then stop on SIGTERM as
+# soon as the readiness file appears. See the file header.
+[[bench]]
+name = "app_boot"
+harness = false
+
 # Background-job workload for profilers: enqueues jobs through the
 # macro-generated `enqueue` helper and runs them on the production local job
 # runtime, so the per-job enqueue -> dispatch -> settle cost is attributable.
