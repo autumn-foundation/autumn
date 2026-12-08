@@ -2,14 +2,14 @@
 # unit: whole process
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 1,225,582
-blocks allocated: 14,036
-peak live bytes (whole run): 433,321
+bytes allocated: 1,225,212
+blocks allocated: 14,037
+peak live bytes (whole run): 430,473
 
          bytes      blocks  site
 
        214,207       7,054  <autumn_web::config::value_de::Entries>::step_value
-       131,375         527  autumn_web::router::build_router_pre_state
+       131,383         528  autumn_web::router::build_router_pre_state
         87,745         241  autumn_web::router::apply_middleware
         82,537           4  <autumn_web::middleware::metrics::MetricsCollector>::new
         77,460       1,373  <autumn_web::config::value_de::ConfigDe>::struct_entries
