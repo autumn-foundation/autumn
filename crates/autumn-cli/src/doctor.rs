@@ -1498,30 +1498,33 @@ fn iroh_doctor_data_from(
     }
 }
 
-/// The `[iroh] relay` mode, as the runtime reads it. A string is a mode or
-/// comma-separated URLs. A list holds URLs, or one mode. An env value that is
-/// not valid is ignored, and the TOML value stays. A TOML value that is not
-/// valid gives `invalid`: boot refuses it.
+/// The `[iroh] relay` mode, as boot reads and checks it: the TOML relay
+/// keys, then their env overrides, then the relay rules of
+/// `IrohConfig::validate`. A relay that boot refuses gives `invalid`.
 fn iroh_relay_mode(env: &dyn autumn_web::config::Env, iroh: Option<&toml::Table>) -> String {
-    use autumn_web::config::{IrohRelayMode, parse_iroh_relay, read_iroh_relay};
-    let from_env = env
-        .var("AUTUMN_IROH__RELAY")
-        .ok()
-        .and_then(|value| read_iroh_relay(&value).ok());
-    let from_toml = || match iroh.and_then(|t| t.get("relay")) {
-        None => Some(Ok((IrohRelayMode::Disabled, Vec::new()))),
-        Some(toml::Value::String(value)) => Some(read_iroh_relay(value)),
-        Some(toml::Value::Array(entries)) => entries
-            .iter()
-            .map(toml::Value::as_str)
-            .collect::<Option<Vec<_>>>()
-            .map(|entries| parse_iroh_relay(&entries)),
-        Some(_) => None,
-    };
-    match from_env.map(Ok).or_else(from_toml) {
-        Some(Ok((mode, _))) => mode.as_str().to_owned(),
-        Some(Err(_)) | None => "invalid".to_owned(),
+    use autumn_web::config::{AutumnConfig, IrohConfig};
+    let mut keys = toml::Table::new();
+    for key in ["relay", "relay_urls", "allow_http_relay"] {
+        if let Some(value) = iroh.and_then(|t| t.get(key)) {
+            keys.insert(key.to_owned(), value.clone());
+        }
     }
+    let mut root = toml::Table::new();
+    root.insert("iroh".to_owned(), toml::Value::Table(keys));
+    let Ok(mut config) = toml::Value::Table(root).try_into::<AutumnConfig>() else {
+        return "invalid".to_owned();
+    };
+    config.apply_env_overrides_with_env(env);
+    let relay = IrohConfig {
+        relay: config.iroh.relay,
+        relay_urls: config.iroh.relay_urls,
+        allow_http_relay: config.iroh.allow_http_relay,
+        ..IrohConfig::default()
+    };
+    if relay.validate().is_err() {
+        return "invalid".to_owned();
+    }
+    relay.relay.as_str().to_owned()
 }
 
 /// Whether a list key has an entry. The env form is a CSV, and it wins over
@@ -15119,12 +15122,34 @@ pub struct Vault {
         let table: toml::Table = toml::from_str("[iroh]\nrelay = [\"n0\"]\n").unwrap();
         assert_eq!(iroh_doctor_data_from(&table, &env, dir.path()).relay, "n0");
         // Boot refuses these, so doctor does not show them as `disabled`.
-        for relay in ["\"bogus\"", "[\"n0\", \"https://a.example\"]", "5"] {
+        for relay in [
+            "\"bogus\"",
+            "[\"n0\", \"https://a.example\"]",
+            "5",
+            "[\"ftp://relay.example\"]",
+            "[\"https://\"]",
+            "[\"http://127.0.0.1:3340\"]",
+            "\"custom\"",
+            "[\"https://a.example\"]\nrelay_urls = [\"https://b.example\"]",
+        ] {
             let table: toml::Table = toml::from_str(&format!("[iroh]\nrelay = {relay}\n")).unwrap();
             assert_eq!(
                 iroh_doctor_data_from(&table, &env, dir.path()).relay,
                 "invalid",
                 "{relay}"
+            );
+        }
+
+        // The keys that make a relay valid count too.
+        for iroh in [
+            "relay = [\"http://127.0.0.1:3340\"]\nallow_http_relay = true",
+            "relay = \"custom\"\nrelay_urls = [\"https://a.example\"]",
+        ] {
+            let table: toml::Table = toml::from_str(&format!("[iroh]\n{iroh}\n")).unwrap();
+            assert_eq!(
+                iroh_doctor_data_from(&table, &env, dir.path()).relay,
+                "custom",
+                "{iroh}"
             );
         }
 
