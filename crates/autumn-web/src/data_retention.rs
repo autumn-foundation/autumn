@@ -2717,7 +2717,8 @@ mod tests {
                 }
                 (None, PostgresBatch::Heap { select, delete }) => {
                     assert!(
-                        select.ends_with(&format!("WHERE {predicate} AND ctid >= $3::tid LIMIT $2")),
+                        select
+                            .ends_with(&format!("WHERE {predicate} AND ctid >= $3::tid LIMIT $2")),
                         "{dataset}: no ORDER BY, so Postgres reads from the start block: {select}"
                     );
                     assert_eq!(

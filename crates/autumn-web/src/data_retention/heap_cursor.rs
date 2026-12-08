@@ -119,11 +119,17 @@ mod tests {
     fn a_tuple_id_names_its_block() {
         assert_eq!(HeapBlock::of_tid("(0,1)"), Some(block(0)));
         assert_eq!(HeapBlock::of_tid("(12,34)"), Some(block(12)));
-        assert_eq!(
-            HeapBlock::of_tid("(4294967295,1)"),
-            Some(block(u32::MAX))
-        );
-        for bad in ["", "(", "12,34", "(12)", "(x,1)", "(-1,1)", "(4294967296,1)", "(1,2"] {
+        assert_eq!(HeapBlock::of_tid("(4294967295,1)"), Some(block(u32::MAX)));
+        for bad in [
+            "",
+            "(",
+            "12,34",
+            "(12)",
+            "(x,1)",
+            "(-1,1)",
+            "(4294967296,1)",
+            "(1,2",
+        ] {
             assert_eq!(HeapBlock::of_tid(bad), None, "{bad:?}");
         }
     }
@@ -138,7 +144,12 @@ mod tests {
     /// scan starts at block `rotation` and wraps, as a synchronized sequential
     /// scan does; `rotation == 0` is block order, as a Tid Range Scan reads. It
     /// keeps blocks at or after `start` and selects at most `limit` rows.
-    fn batch(stale: &mut [u64], start: HeapBlock, rotation: usize, limit: u64) -> (u64, Option<HeapBlock>) {
+    fn batch(
+        stale: &mut [u64],
+        start: HeapBlock,
+        rotation: usize,
+        limit: u64,
+    ) -> (u64, Option<HeapBlock>) {
         let blocks = stale.len();
         let rotation = rotation % blocks;
         let mut deleted = 0;
@@ -171,14 +182,14 @@ mod tests {
             let mut start = HeapBlock::FIRST;
             let mut batches = 0;
             let mut removed = 0;
-            let mut last_batch = (HeapBlock::FIRST, 0);
+            let mut last_batch = None;
             loop {
                 prop_assert!(batches < bound, "{batches} batches for {total} rows");
                 let rotation = rotations[batches as usize % rotations.len()];
                 let (deleted, last) = batch(&mut heap, start, rotation, limit);
                 batches += 1;
                 removed += deleted;
-                last_batch = (start, deleted);
+                last_batch = Some((start, deleted));
                 match next_start(start, deleted, last, limit) {
                     Some(next) => start = next,
                     None => break,
@@ -186,7 +197,7 @@ mod tests {
             }
             prop_assert_eq!(removed, total);
             prop_assert!(heap.iter().all(|&rows| rows == 0));
-            prop_assert_eq!(last_batch, (HeapBlock::FIRST, 0));
+            prop_assert_eq!(last_batch, Some((HeapBlock::FIRST, 0)));
         }
     }
 }
