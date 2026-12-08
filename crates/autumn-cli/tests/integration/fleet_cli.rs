@@ -1330,6 +1330,59 @@ mod sqlite {
         assert_eq!(count_files(&replicas.join("app/dev/tenants/acme")), 0);
     }
 
+    /// Ships one row for `tenant:acme`. Then it deletes the fleet root and
+    /// makes it again, empty.
+    fn ship_acme_and_lose_the_volume(app: &App, replicas: &Path, template: Option<&str>) {
+        let (fleet, _) = replicated_fleet_keyed(app, replicas, template);
+        runtime().block_on(async {
+            let key = fleet.key_for("acme").unwrap();
+            let db = fleet.provision(&key).await.unwrap();
+            exec(db.path(), "INSERT INTO notes VALUES ('offsite')");
+            drop(db);
+            fleet.close_all().await;
+        });
+        drop(fleet);
+        std::fs::remove_dir_all(app.root()).unwrap();
+        std::fs::create_dir(app.root()).unwrap();
+    }
+
+    /// #3918: a deep tree that another writer put in the replica
+    /// directory does not stop `fleet restore`.
+    #[test]
+    fn fleet_restore_ignores_a_deep_sibling_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let replicas = tmp.path().join("replicas");
+        let app = lake_app(&replicas, "");
+        ship_acme_and_lose_the_volume(&app, &replicas, None);
+        let mut deep = replicas.join("other");
+        for i in 0..16 {
+            deep = deep.join(format!("d{i}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("f"), b"x").unwrap();
+
+        run_ok(&app.dir, &["fleet", "restore", "tenant:acme", "--force"]);
+        assert_eq!(count_notes(&app.path("acme")), 1);
+    }
+
+    /// #3918: a deep `replica_key` restores.
+    #[test]
+    fn fleet_restore_reads_a_deep_replica_key() {
+        const DEEP: &str = "{base}/a/b/c/d/e/f/g/h/i/j/k/l/{tenant}";
+        let tmp = tempfile::tempdir().unwrap();
+        let replicas = tmp.path().join("replicas");
+        let app = lake_app(&replicas, &format!("replica_key = \"{DEEP}\"\n\n"));
+        ship_acme_and_lose_the_volume(&app, &replicas, Some(DEEP));
+        assert!(count_files(&replicas.join("app/dev/a/b/c/d/e/f/g/h/i/j/k/l/acme")) > 0);
+
+        let (_, stderr) = run_ok(&app.dir, &["fleet", "restore", "tenant:acme", "--force"]);
+        assert!(
+            stderr.contains("prefix: app/dev/a/b/c/d/e/f/g/h/i/j/k/l/acme"),
+            "{stderr}"
+        );
+        assert_eq!(count_notes(&app.path("acme")), 1);
+    }
+
     fn lake_app(replicas: &Path, extra: &str) -> App {
         App::new(&format!(
             "{extra}[replication]\nenabled = true\npath = \"{}\"\nprefix = \"app\"\n",
