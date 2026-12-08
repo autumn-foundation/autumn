@@ -608,7 +608,7 @@ required; `description`/`order` default to `""`/`0`) and pairs with
 pages sort by `(order, slug)`.
 
 ```rust
-async fn doc_params(_router: axum::Router) -> Vec<StaticParams> {
+async fn doc_params(_router: autumn_web::reexports::axum::Router) -> Vec<StaticParams> {
     docs().static_params()            // one entry per page, keyed "slug"
 }
 
@@ -4995,7 +4995,7 @@ Chromium, and hands back a `Page` with htmx-aware auto-waiting assertions. Add
 let runner = SystemTest::new()
     .routes(routes![index, create_todo])
     .state(state)                                       // real pool/policies
-    .layer(axum::middleware::from_fn(scope_to_tenant))  // 0.7.0
+    .layer(autumn_web::reexports::axum::middleware::from_fn(scope_to_tenant))  // 0.7.0
     .build().await.unwrap();
 
 let page = runner.page().await.unwrap();

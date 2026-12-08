@@ -936,8 +936,8 @@ A handler that catches the conflict and signals a retry. `update` returns an
 ```rust
 use autumn_web::prelude::*;
 use autumn_web::RepositoryError;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use autumn_web::reexports::axum::http::StatusCode;
+use autumn_web::reexports::axum::response::{IntoResponse, Response};
 
 async fn update_article(
     repo: PgArticleRepository,
@@ -1159,7 +1159,7 @@ hook.
 autumn_web::app()
     .plugin(MyPlugin)          // plugin hook registered first → runs last
     .on_shutdown(|| async {    // app hook registered second → runs first
-        tracing::info!("app cleanup");
+        autumn_web::reexports::tracing::info!("app cleanup");
     })
     .run()
     .await;

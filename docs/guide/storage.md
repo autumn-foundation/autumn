@@ -387,7 +387,7 @@ async fn presign(
     }
     // Your app picks the key. Put the user id in it: the browser can change
     // the hidden field before the form is sent.
-    let key = format!("uploads/{}/{}", current_user_id, uuid::Uuid::new_v4());
+    let key = format!("uploads/{}/{}", current_user_id, autumn_web::reexports::uuid::Uuid::new_v4());
     let result: PresignPutResult = store
         .presign_put(&key, &req.content_type, Duration::from_secs(300))
         .await?;

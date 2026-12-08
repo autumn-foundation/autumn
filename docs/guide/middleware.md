@@ -202,7 +202,7 @@ impl JobInterceptor for TracingJobs {
         next: std::pin::Pin<Box<dyn std::future::Future<Output = AutumnResult<()>> + Send + 'a>>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AutumnResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            tracing::info!(job = name, "enqueuing");
+            autumn_web::reexports::tracing::info!(job = name, "enqueuing");
             next.await
         })
     }
@@ -324,7 +324,7 @@ raw `TimeoutLayer`, though for request deadlines prefer the built-in above):
 ```rust,no_run
 use std::time::Duration;
 use autumn_web::prelude::*;
-use axum::{error_handling::HandleErrorLayer, http::StatusCode};
+use autumn_web::reexports::axum::{error_handling::HandleErrorLayer, http::StatusCode};
 use tower::{ServiceBuilder, timeout::TimeoutLayer};
 
 #[get("/slow")]
@@ -462,11 +462,11 @@ sidesteps both issues.
 
 ```rust,ignore
 use autumn_web::middleware::RequestId;
-use axum::http::Request;
+use autumn_web::reexports::axum::http::Request;
 
 fn log_with_id<B>(req: &Request<B>) {
     if let Some(id) = req.extensions().get::<RequestId>() {
-        tracing::info!(request_id = %id, "custom layer fired");
+        autumn_web::reexports::tracing::info!(request_id = %id, "custom layer fired");
     }
 }
 ```
@@ -500,7 +500,7 @@ static_gate (auth check / redirect)
 
 ```rust,ignore
 use autumn_web::prelude::*;
-use axum::{
+use autumn_web::reexports::axum::{
     extract::Request,
     http::{header, Method, StatusCode},
     middleware::Next,
@@ -520,14 +520,14 @@ async fn require_auth(req: Request, next: Next) -> Response {
         Response::builder()
             .status(StatusCode::FOUND)
             .header(header::LOCATION, "/login")
-            .body(axum::body::Body::empty())
+            .body(autumn_web::reexports::axum::body::Body::empty())
             .unwrap()
     }
 }
 
 autumn_web::app()
     .routes(routes![dashboard])
-    .static_gate(axum::middleware::from_fn(require_auth))
+    .static_gate(autumn_web::reexports::axum::middleware::from_fn(require_auth))
     .run()
     .await;
 ```

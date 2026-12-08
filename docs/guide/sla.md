@@ -33,7 +33,7 @@ let sla = SlaPlugin::new()
     .calendar("support", support)
     .on_breach("first_response", |state, breach| async move {
         // `breach` is a typed `SlaBreach`.
-        tracing::warn!(key = %breach.key, due = %breach.due_at, "SLA breached");
+        autumn_web::reexports::tracing::warn!(key = %breach.key, due = %breach.due_at, "SLA breached");
         Ok(())
     });
 
