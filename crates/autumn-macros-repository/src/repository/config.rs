@@ -56,11 +56,16 @@ pub(crate) struct RepoConfig {
     pub(crate) api_path: Option<String>,
     /// Expose the generated CRUD routes as MCP tools (`mcp` / `mcp = "read"`).
     /// `None` = not opted in. Requires `api = "/path"`.
+    #[cfg_attr(not(feature = "api"), allow(dead_code))]
     pub(crate) mcp_expose: Option<McpExpose>,
     /// The `authority_grant!` that governs the generated MCP tools
     /// (`grant = Path`). Requires `mcp`.
+    #[cfg_attr(not(feature = "api"), allow(dead_code))]
     pub(crate) grant: Option<syn::Path>,
+    // `policy` and `scope` only guard the generated `api` routes.
+    #[cfg_attr(not(feature = "api"), allow(dead_code))]
     pub(crate) policy_type: Option<Ident>,
+    #[cfg_attr(not(feature = "api"), allow(dead_code))]
     pub(crate) scope_type: Option<Ident>,
     pub(crate) cursor_key: Option<String>,
     /// Rust type of the `cursor_key` field (e.g. `autumn_web::time::Timestamp`).

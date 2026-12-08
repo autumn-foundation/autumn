@@ -113,6 +113,7 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
             table_name = Some(value.value());
             Ok(())
         } else if meta.path.is_ident("api") {
+            api_feature_on(&meta)?;
             let value: LitStr = meta.value()?.parse()?;
             api_path = Some(value.value());
             Ok(())
@@ -777,3 +778,21 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
         declared_invalidation_edges: false,
     })
 }
+
+/// Accept the `api` key in a build that has the `api` feature.
+#[cfg(feature = "api")]
+#[allow(clippy::unnecessary_wraps)]
+const fn api_feature_on(_meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+    Ok(())
+}
+
+/// Refuse the `api` key in a build without the `api` feature.
+#[cfg(not(feature = "api"))]
+fn api_feature_on(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+    Err(meta.error(API_FEATURE_OFF))
+}
+
+/// The error for `api = "/path"` in a build without the `api` feature.
+#[cfg(not(feature = "api"))]
+pub(super) const API_FEATURE_OFF: &str = "the `api` key needs autumn-web's `repository-api` \
+     feature. It is on by default. A build with `default-features = false` must list it.";

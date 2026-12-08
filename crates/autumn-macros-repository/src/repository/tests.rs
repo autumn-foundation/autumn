@@ -9280,3 +9280,20 @@ fn sqlite_insert_fallback_loops_are_identical() {
         );
     }
 }
+
+#[cfg(not(feature = "api"))]
+#[test]
+fn api_key_without_the_api_feature_is_a_compile_error() {
+    let Err(error) = parse_repo_args(quote! { Post, api = "/api/posts" }) else {
+        panic!("the api key must be refused without the api feature");
+    };
+    assert_eq!(error.to_string(), super::parse::API_FEATURE_OFF);
+}
+
+#[cfg(not(feature = "api"))]
+#[test]
+fn a_repository_without_api_expands_without_the_api_feature() {
+    let out = repository_macro(quote! { Post }, quote! { pub trait PostRepository {} }).to_string();
+    assert!(!out.contains("compile_error"), "{out}");
+    assert!(!out.contains("_api_list"), "{out}");
+}

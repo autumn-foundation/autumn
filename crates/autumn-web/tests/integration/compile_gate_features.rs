@@ -71,6 +71,7 @@ const ALL_FEATURES: &[&str] = &[
     "plugin-conformance",
     "runtime-config",
     "axum-ws",
+    "repository-api",
 ];
 
 fn manifest() -> toml::Table {
@@ -148,6 +149,29 @@ fn module_has_cfg(lines: &[&str], module: &str, feature: &str) -> bool {
         .rev()
         .take_while(|l| l.trim_start().starts_with("#["))
         .any(|l| (l.contains("cfg(") || l.contains("cfg_attr(not(")) && l.contains(&gate))
+}
+
+/// `repository-api` gates the `api` key of `#[repository]` in the macro
+/// crate. The dependency keeps its default features off, so the gate is the
+/// only way the route emitter compiles, and `?` keeps a no-`db` build from
+/// pulling the macro crate in.
+#[test]
+fn repository_api_gates_the_macro_crate_api_feature() {
+    let m = manifest();
+    assert_eq!(
+        names(&features(&m)["repository-api"]),
+        BTreeSet::from(["autumn-macros-repository?/api".to_owned()])
+    );
+    let dep = &m["dependencies"]["autumn-macros-repository"];
+    assert_eq!(
+        dep.get("default-features").and_then(toml::Value::as_bool),
+        Some(false),
+        "autumn-macros-repository must keep its default features off"
+    );
+    assert!(
+        !names(&features(&m)["db"]).iter().any(|f| f.contains("/api")),
+        "`db` must not turn the api emitter on by itself"
+    );
 }
 
 /// `error-reporting` is the panic-catch layer. `reporting` adds failure

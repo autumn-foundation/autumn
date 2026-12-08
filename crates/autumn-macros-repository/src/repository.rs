@@ -38,10 +38,13 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{ItemTrait, TraitItem};
 
+#[cfg(feature = "api")]
+pub(crate) use self::config::McpExpose;
 pub(crate) use self::config::{
     DEFAULT_RETENTION_BATCH_SIZE, DEFAULT_RETENTION_SWEEP_INTERVAL, MAX_RETENTION_BATCHES_PER_RUN,
-    McpExpose, RepoConfig,
+    RepoConfig,
 };
+#[cfg(feature = "api")]
 pub(crate) use self::naming::to_snake_case;
 
 use self::coherence::{generate_coherence_items, parse_method_coherence_attrs, write_method_names};
@@ -1096,6 +1099,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         Err(compile_err) => return compile_err,
     };
 
+    #[cfg(feature = "api")]
     let route_hook_registration = if commit_hooks_enabled {
         quote! { #pg_name::__autumn_register_repository_commit_hooks(); }
     } else {
@@ -1255,6 +1259,9 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // The emitter lives in `crate::api`: it is the HTTP surface, not the
     // database one, and keeping it here made `repository_macro` carry ~1,100
     // lines that a repository with no `api` key never uses.
+    #[cfg(not(feature = "api"))]
+    let api_handlers = TokenStream::new();
+    #[cfg(feature = "api")]
     let api_handlers = crate::api::emit_api_handlers(
         &config,
         &crate::api::ApiInputs {
