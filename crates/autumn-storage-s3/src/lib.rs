@@ -69,6 +69,27 @@ pub enum S3BlobStoreError {
         /// Name of the missing environment variable.
         var: String,
     },
+    /// A credential env var listed in config is set but is not valid Unicode.
+    #[error("credential env var '{var}' is not valid Unicode")]
+    CredentialEnvVarNotUnicode {
+        /// Name of the environment variable.
+        var: String,
+    },
+}
+
+/// Map a failed credential variable read to its error.
+///
+/// `NotUnicode` holds the raw value, which is a secret, so only its kind is
+/// kept.
+fn credential_var_error(var: &str, error: &std::env::VarError) -> S3BlobStoreError {
+    match error {
+        std::env::VarError::NotPresent => S3BlobStoreError::MissingCredentialEnvVar {
+            var: var.to_owned(),
+        },
+        std::env::VarError::NotUnicode(_) => S3BlobStoreError::CredentialEnvVarNotUnicode {
+            var: var.to_owned(),
+        },
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -131,15 +152,9 @@ impl S3BlobStore {
         let (client, presign_client) = if let (Some(key_env), Some(secret_env)) =
             (&cfg.access_key_id_env, &cfg.secret_access_key_env)
         {
-            let key =
-                std::env::var(key_env).map_err(|_| S3BlobStoreError::MissingCredentialEnvVar {
-                    var: key_env.clone(),
-                })?;
-            let secret = std::env::var(secret_env).map_err(|_| {
-                S3BlobStoreError::MissingCredentialEnvVar {
-                    var: secret_env.clone(),
-                }
-            })?;
+            let key = std::env::var(key_env).map_err(|e| credential_var_error(key_env, &e))?;
+            let secret =
+                std::env::var(secret_env).map_err(|e| credential_var_error(secret_env, &e))?;
             let creds = Credentials::new(key, secret, None, None, "autumn-storage-s3");
             let mut builder = aws_sdk_s3::Config::builder()
                 .behavior_version(BehaviorVersion::latest())
@@ -818,6 +833,25 @@ mod tests {
         let err = S3BlobStore::from_config(&cfg).await.unwrap_err();
         assert!(matches!(
             err,
+            S3BlobStoreError::MissingCredentialEnvVar { .. }
+        ));
+    }
+
+    #[test]
+    fn a_non_unicode_credential_var_is_not_reported_as_unset() {
+        let err = credential_var_error(
+            "S3_SECRET",
+            &std::env::VarError::NotUnicode(std::ffi::OsString::from("hunter2")),
+        );
+        assert!(matches!(
+            &err,
+            S3BlobStoreError::CredentialEnvVarNotUnicode { var } if var == "S3_SECRET"
+        ));
+        let text = err.to_string();
+        assert!(text.contains("not valid Unicode"), "{text}");
+        assert!(!text.contains("hunter2"), "the raw value stays out: {text}");
+        assert!(matches!(
+            credential_var_error("S3_SECRET", &std::env::VarError::NotPresent),
             S3BlobStoreError::MissingCredentialEnvVar { .. }
         ));
     }

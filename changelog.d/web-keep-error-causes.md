@@ -13,3 +13,9 @@
   out of the error.
 - SES inbound mail logs why the SNS certificate fetch failed when the egress
   guard refuses it or its body cannot be read.
+- `autumn-storage-s3`: a credential variable set to a value that is not
+  Unicode gave "is not set". It is now
+  `S3BlobStoreError::CredentialEnvVarNotUnicode`. The value stays out of the
+  error.
+- Admin token forms: a `scopes` value that is not a JSON array of strings now
+  says where the parser stopped.
