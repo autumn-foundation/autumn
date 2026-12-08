@@ -559,66 +559,165 @@ impl ClusterConfig {
 /// enabled = true
 /// secret_key_path = "/var/lib/app/iroh.key"
 /// bind_addr = "0.0.0.0:7947"
-/// relay = "custom"
-/// relay_urls = ["https://relay.example.com"]
+/// relay = ["https://relay.example.com"]
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "IrohConfigToml")]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each bool is one independent TOML switch"
 )]
 pub struct IrohConfig {
     /// Master switch. When `false` (the default), nothing binds.
-    #[serde(default)]
     pub enabled: bool,
 
     /// The file that holds the endpoint's secret key: its identity. Created
     /// with mode `0600` on first boot. A file that others can read is refused.
-    #[serde(default = "default_iroh_secret_key_path")]
     pub secret_key_path: std::path::PathBuf,
 
     /// The UDP socket address to bind. Port `0` takes a free port.
-    #[serde(default = "default_iroh_bind_addr")]
     pub bind_addr: String,
 
     /// The relay servers: `"disabled"` (the default), `"n0"` (n0's public
-    /// relays), or `"custom"` with `relay_urls`.
-    #[serde(default)]
+    /// relays), or `"custom"` with `relay_urls`. In TOML, `relay` can also be
+    /// relay URLs: one URL, comma-separated URLs, or a list. They go to
+    /// `relay_urls`.
     pub relay: IrohRelayMode,
 
     /// The relay URLs when `relay = "custom"`. Each starts with `https://`.
-    #[serde(default)]
+    /// A URL list in `relay` fills it.
     pub relay_urls: Vec<String>,
 
     /// How peers find addresses: `"static"` (the default: from config) or
     /// `"n0-dns"` (publish to and resolve from the DNS of n0).
-    #[serde(default)]
     pub address_lookup: IrohAddressLookup,
 
     /// Endpoint ids that may connect. Empty means no list.
-    #[serde(default)]
     pub allowed_peers: Vec<String>,
 
     /// Boot with a secret key file that group or others can access, and log
     /// a warning. Off by default: such a file is refused. For a secret volume
     /// that cannot set mode `0600`.
-    #[serde(default)]
     pub allow_readable_secret_key: bool,
 
     /// Accept `http://` relay URLs, for a local or test relay. Off by
     /// default: a relay URL must be `https://`.
-    #[serde(default)]
     pub allow_http_relay: bool,
 
     /// Serve the app over the endpoint, as HTTP/3 on ALPN `h3`, to the peers
     /// in `allowed_peers`. Off by default.
-    #[serde(default)]
     pub serve_app: bool,
 
     /// With `serve_app`, serve any peer that can dial the endpoint, with no
     /// `allowed_peers` list. Off by default.
-    #[serde(default)]
     pub serve_app_to_any_peer: bool,
+}
+
+/// `[iroh]` as TOML writes it: `relay` can also hold the relay URLs.
+#[derive(Deserialize)]
+#[serde(expecting = "an [iroh] table")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent TOML switch"
+)]
+struct IrohConfigToml {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default = "default_iroh_secret_key_path")]
+    secret_key_path: std::path::PathBuf,
+    #[serde(default = "default_iroh_bind_addr")]
+    bind_addr: String,
+    #[serde(default)]
+    relay: Option<IrohRelaySetting>,
+    #[serde(default)]
+    relay_urls: Vec<String>,
+    #[serde(default)]
+    address_lookup: IrohAddressLookup,
+    #[serde(default)]
+    allowed_peers: Vec<String>,
+    #[serde(default)]
+    allow_readable_secret_key: bool,
+    #[serde(default)]
+    allow_http_relay: bool,
+    #[serde(default)]
+    serve_app: bool,
+    #[serde(default)]
+    serve_app_to_any_peer: bool,
+}
+
+/// The parsed TOML value of `relay`: the mode and the relay URLs.
+///
+/// A string is a mode or comma-separated URLs. A list holds URLs, or one
+/// mode. A value that is not valid fails at `iroh.relay`.
+struct IrohRelaySetting(IrohRelayMode, Vec<String>);
+
+impl<'de> Deserialize<'de> for IrohRelaySetting {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Setting;
+
+        impl<'de> serde::de::Visitor<'de> for Setting {
+            type Value = IrohRelaySetting;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a relay mode, a relay URL, or a list of relay URLs")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                read_iroh_relay(value)
+                    .map(|(mode, urls)| IrohRelaySetting(mode, urls))
+                    .map_err(E::custom)
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = seq.next_element::<String>()? {
+                    entries.push(entry);
+                }
+                parse_iroh_relay(&entries)
+                    .map(|(mode, urls)| IrohRelaySetting(mode, urls))
+                    .map_err(serde::de::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_any(Setting)
+    }
+}
+
+impl TryFrom<IrohConfigToml> for IrohConfig {
+    type Error = String;
+
+    fn try_from(toml: IrohConfigToml) -> Result<Self, Self::Error> {
+        let IrohRelaySetting(relay, urls) = toml
+            .relay
+            .unwrap_or(IrohRelaySetting(IrohRelayMode::Disabled, Vec::new()));
+        if !urls.is_empty() && !toml.relay_urls.is_empty() {
+            return Err(
+                "iroh.relay has relay URLs, and iroh.relay_urls is set too. \
+                 Put the URLs in one of the two keys"
+                    .to_owned(),
+            );
+        }
+        Ok(Self {
+            enabled: toml.enabled,
+            secret_key_path: toml.secret_key_path,
+            bind_addr: toml.bind_addr,
+            relay,
+            relay_urls: if urls.is_empty() {
+                toml.relay_urls
+            } else {
+                urls
+            },
+            address_lookup: toml.address_lookup,
+            allowed_peers: toml.allowed_peers,
+            allow_readable_secret_key: toml.allow_readable_secret_key,
+            allow_http_relay: toml.allow_http_relay,
+            serve_app: toml.serve_app,
+            serve_app_to_any_peer: toml.serve_app_to_any_peer,
+        })
+    }
 }
 
 pub(super) fn default_iroh_secret_key_path() -> std::path::PathBuf {
@@ -671,6 +770,70 @@ impl std::str::FromStr for IrohRelayMode {
             other => Err(format!("unknown iroh relay mode {other:?}")),
         }
     }
+}
+
+impl IrohRelayMode {
+    /// The name of the mode, as config writes it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::N0 => "n0",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+/// Read a relay list: `disabled`, `n0`, or one or more relay URLs.
+///
+/// This is the form of `--iroh-relay`, and of `[iroh] relay` as a list.
+/// Each entry is trimmed, and empty entries are skipped. An empty list gives
+/// `disabled`. An entry that has `://` is a URL. [`IrohConfig::validate`]
+/// checks each URL.
+///
+/// # Errors
+///
+/// Returns a message when the entries mix a mode and URLs, or when an entry
+/// is not a mode or a URL.
+pub fn parse_iroh_relay<S: AsRef<str>>(
+    entries: &[S],
+) -> Result<(IrohRelayMode, Vec<String>), String> {
+    let entries: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry.as_ref().trim())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    match entries.as_slice() {
+        [] | ["disabled"] => Ok((IrohRelayMode::Disabled, Vec::new())),
+        ["n0"] => Ok((IrohRelayMode::N0, Vec::new())),
+        urls => {
+            if let Some(entry) = urls.iter().find(|url| !url.contains("://")) {
+                return Err(format!(
+                    "{entry:?} is not a relay URL. Use `disabled`, `n0`, or relay URLs, \
+                     not a mix"
+                ));
+            }
+            Ok((
+                IrohRelayMode::Custom,
+                urls.iter().map(|url| (*url).to_owned()).collect(),
+            ))
+        }
+    }
+}
+
+/// Read one relay string: a mode (`custom` too), or comma-separated URLs.
+///
+/// # Errors
+///
+/// Returns a message when `value` is empty or not valid.
+pub fn read_iroh_relay(value: &str) -> Result<(IrohRelayMode, Vec<String>), String> {
+    if value.split(',').all(|entry| entry.trim().is_empty()) {
+        return Err("the relay is empty".to_owned());
+    }
+    value.trim().parse::<IrohRelayMode>().map_or_else(
+        |_| parse_iroh_relay(&value.split(',').collect::<Vec<_>>()),
+        |mode| Ok((mode, Vec::new())),
+    )
 }
 
 /// How the `[iroh]` endpoint finds the addresses of a peer.
@@ -793,7 +956,7 @@ impl IrohConfig {
         for (index, url) in self.relay_urls.iter().enumerate() {
             let parsed = url::Url::parse(url).map_err(|err| {
                 ConfigError::Validation(format!(
-                    "iroh.relay_urls[{index}] is not a URL, got {url:?}: {err}"
+                    "iroh.relay_urls[{index}] (or iroh.relay) is not a URL, got {url:?}: {err}"
                 ))
             })?;
             let scheme_ok = match parsed.scheme() {
@@ -803,7 +966,8 @@ impl IrohConfig {
             };
             if !scheme_ok || parsed.host_str().is_none() {
                 return Err(ConfigError::Validation(format!(
-                    "iroh.relay_urls[{index}] must start with https:// and name a host, got \
+                    "iroh.relay_urls[{index}] (or iroh.relay) must start with https:// and name a \
+                     host, got \
                      {url:?} (for a local relay over http://, set iroh.allow_http_relay = true)"
                 )));
             }
