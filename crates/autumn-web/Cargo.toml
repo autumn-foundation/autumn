@@ -493,7 +493,7 @@ libsqlite3-sys = { workspace = true, optional = true }
 # Cargo.lock (currently axum 0.8.9 → matchit 0.8.4); moving axum without moving
 # this in lockstep risks the oracle silently diverging from axum's real accept/
 # panic behavior. The `matchit_agrees_with_axum_route_conflicts` parity test in
-# `router.rs` is the guard — it fails loudly if the two ever disagree.
+# `router/tests.rs` is the guard — it fails loudly if the two ever disagree.
 matchit = "=0.8.4"
 maud = { workspace = true, optional = true }
 moka = { workspace = true, optional = true }
@@ -516,7 +516,7 @@ toml.workspace = true
 # `util` is needed for `tower::util::option_layer`, which turns an
 # `Option<Layer>` into a `Layer` (`Either<L, Identity>`) so a conditionally
 # applied middleware can still join the statically-composed ingress layer
-# tuples in `router.rs` instead of costing its own `Router::layer` call — and
+# tuples in `router/middleware.rs` instead of costing its own `Router::layer` call — and
 # therefore its own `BoxCloneSyncService` nesting level (issue #2193). It pulls
 # in no crates the build does not already have: axum enables the same tower
 # feature.

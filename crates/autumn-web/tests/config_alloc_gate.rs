@@ -319,7 +319,7 @@ fn per_request_allocations_stay_under_the_ceiling() {
 /// That makes this a *bulk* gate: it catches a wholesale reintroduction of the
 /// `from_fn` layers (which would put the number back near 38k), not a single
 /// one (worth ~1.9 KB). Single-layer regressions are the block ceiling's job
-/// above, and the `type_name` assertions in `src/router.rs`'s test module.
+/// above, and the `type_name` assertions in `src/router/trusted_host_tests.rs`.
 ///
 /// The same honesty rule as the block ceiling applies: a failure a hair over
 /// the line means re-measure under both feature sets and re-derive, not nudge.

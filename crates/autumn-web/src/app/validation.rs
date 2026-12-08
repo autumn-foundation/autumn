@@ -254,7 +254,7 @@ pub(super) fn validate_config_preconditions(
 }
 
 /// Every route/config precondition the serving path enforces BEFORE it hands
-/// off to [`crate::router::build_router_pre_state`].
+/// off to [`crate::router::build::build_router_pre_state`].
 ///
 /// That function's own six rules are already shared with the no-boot dump modes
 /// (issue #802). These are the ones `run()` performed itself, inline and in two
