@@ -740,6 +740,7 @@ features = [
   "job-tracking", "upgrade", "nested-form", "alerts", "data-retention",
   "version-history", "wizard", "money", "gdpr", "slo", "graph", "jwt",
   "push", "cluster", "plugin-conformance", "runtime-config", "axum-ws",
+  "repository-api",
   # The widget families (#3408). Default-on, named for the same reason.
   "widgets-search", "widgets-social", "widgets-workflow", "widgets-charts",
 ]
