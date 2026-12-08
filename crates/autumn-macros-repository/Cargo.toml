@@ -15,11 +15,17 @@ categories = ["web-programming", "web-programming::http-server"]
 proc-macro = true
 
 [features]
-default = ["api"]
-# The `api = "/path"` key: generated JSON CRUD routes and their MCP tools.
-# Without it, the key is a compile error. autumn-web turns it on with
-# `repository-api`.
+default = ["api", "retention", "position"]
+# Each feature compiles the code for one `#[repository(..)]` key. Without it,
+# the key is a compile error. autumn-web turns each on with its
+# `repository-<key>` feature.
+#
+# `api = "/path"`: generated JSON CRUD routes and their MCP tools.
 api = []
+# `retention(..)`: the scheduled sweep that deletes expired rows.
+retention = []
+# `position(..)`: the `move_*` methods of an ordered list.
+position = []
 
 [dependencies]
 autumn-macros-support = { version = "0.11.0", path = "../autumn-macros-support" }

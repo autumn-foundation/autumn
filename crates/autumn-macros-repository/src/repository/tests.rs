@@ -224,6 +224,7 @@ fn write_methods_exclude_purge_on_a_ledgered_repository() {
     assert!(!names.contains(&"purge".to_string()));
 }
 
+#[cfg(feature = "position")]
 #[test]
 fn write_methods_include_position_moves_when_declared() {
     let config = parse_repo_args(quote! { Post, position }).unwrap();
@@ -472,6 +473,7 @@ fn each_after_hook_runs_after_a_flush_of_its_commit() {
     }
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn the_retention_sweep_invalidates_when_it_deletes_rows() {
     let out = repository_macro(
@@ -3761,6 +3763,7 @@ fn repository_macro_dependent_destroy_soft_delete_skips_fast_path() {
     );
 }
 
+#[cfg(feature = "position")]
 #[test]
 fn repository_macro_position_accepts_a_repository_attribute_dependent() {
     // #2427: `position(...)` once rejected `dependent(...)` as "untested".
@@ -3777,6 +3780,7 @@ fn repository_macro_position_accepts_a_repository_attribute_dependent() {
     assert!(generated.contains("PgNoteRepository"));
 }
 
+#[cfg(feature = "position")]
 #[test]
 fn repository_macro_dependent_destroy_positioned_skips_fast_path() {
     // Codex review, PR #2647: a `position(...)` child must keep the
@@ -7252,6 +7256,7 @@ fn sharded_without_tenant_scoped_has_no_write_guard() {
 
 // ── #1342: declarative retention sweeps ─────────────────────────────
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_age_based_parses_after_and_basis() {
     let tokens: proc_macro2::TokenStream = "Post, retention(after = \"30d\", basis = created_at)"
@@ -7267,6 +7272,7 @@ fn retention_age_based_parses_after_and_basis() {
     assert!(retention.purge_deleted_after.is_none());
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_purge_deleted_after_requires_soft_delete() {
     let tokens: proc_macro2::TokenStream = "Post, retention(purge_deleted_after = \"90d\")"
@@ -7281,6 +7287,7 @@ fn retention_purge_deleted_after_requires_soft_delete() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_purge_deleted_after_with_soft_delete_parses() {
     let tokens: proc_macro2::TokenStream =
@@ -7292,6 +7299,7 @@ fn retention_purge_deleted_after_with_soft_delete_parses() {
     assert_eq!(retention.purge_deleted_after.as_deref(), Some("90d"));
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_after_requires_basis() {
     let tokens: proc_macro2::TokenStream = "Post, retention(after = \"30d\")".parse().unwrap();
@@ -7304,6 +7312,7 @@ fn retention_after_requires_basis() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_requires_after_or_purge_deleted_after() {
     // Empty `retention()` is a syn nested-meta-list parse error (there is
@@ -7327,6 +7336,7 @@ fn retention_requires_after_or_purge_deleted_after() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_duplicate_after() {
     // Regression (#1342 review round 21, P1): a repeated key used to
@@ -7348,6 +7358,7 @@ fn retention_rejects_duplicate_after() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_duplicate_basis() {
     let tokens: proc_macro2::TokenStream =
@@ -7363,6 +7374,7 @@ fn retention_rejects_duplicate_basis() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_duplicate_purge_deleted_after() {
     let tokens: proc_macro2::TokenStream = "Post, soft_delete, \
@@ -7379,6 +7391,7 @@ fn retention_rejects_duplicate_purge_deleted_after() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_duplicate_batch_size() {
     let tokens: proc_macro2::TokenStream = "Post, \
@@ -7394,6 +7407,7 @@ fn retention_rejects_duplicate_batch_size() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_duplicate_every() {
     let tokens: proc_macro2::TokenStream = "Post, \
@@ -7409,6 +7423,7 @@ fn retention_rejects_duplicate_every() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_repeated_retention_clause() {
     // Regression (#1342 review round 22, P1): round 21 caught a
@@ -7433,6 +7448,7 @@ fn retention_rejects_repeated_retention_clause() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_sharded() {
     let tokens: proc_macro2::TokenStream =
@@ -7448,6 +7464,7 @@ fn retention_rejects_sharded() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_versioned() {
     // Regression (#1342 review round 4): the sweep mutates rows
@@ -7467,6 +7484,7 @@ fn retention_rejects_versioned() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_hooks() {
     // Regression (#1342 review round 5): the sweep mutates rows
@@ -7488,6 +7506,7 @@ fn retention_rejects_hooks() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_broadcasts() {
     // Regression (#1342 review round 9): the scaffolded-live broadcast
@@ -7510,6 +7529,7 @@ fn retention_rejects_broadcasts() {
     );
 }
 
+#[cfg(all(feature = "retention", feature = "position"))]
 #[test]
 fn retention_rejects_position() {
     // #2240: the sweep batches many rows into one DELETE/UPDATE statement.
@@ -7531,6 +7551,7 @@ fn retention_rejects_position() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_dependent() {
     // Regression (#1342 review): the sweep mutates rows directly and
@@ -7551,6 +7572,7 @@ fn retention_rejects_dependent() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_accepts_batch_size_and_every() {
     let tokens: proc_macro2::TokenStream =
@@ -7563,6 +7585,7 @@ fn retention_accepts_batch_size_and_every() {
     assert_eq!(retention.every.as_deref(), Some("15m"));
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_zero_batch_size() {
     // batch_size = 0 would SELECT ... LIMIT 0 every run forever: the
@@ -7581,6 +7604,7 @@ fn retention_rejects_zero_batch_size() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_deleted_at_as_soft_delete_age_basis() {
     // Regression (#1342 review round 17): on a soft_delete repository,
@@ -7602,6 +7626,7 @@ fn retention_rejects_deleted_at_as_soft_delete_age_basis() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_accepts_deleted_at_basis_without_soft_delete() {
     // `basis = deleted_at` is only a trap on a soft_delete repository —
@@ -7618,6 +7643,7 @@ fn retention_accepts_deleted_at_basis_without_soft_delete() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_rejects_batch_size_too_large() {
     // Regression (#1342 review round 2): batch_size must fit in a
@@ -7639,6 +7665,7 @@ fn retention_rejects_batch_size_too_large() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn retention_accepts_batch_size_at_i64_max() {
     let tokens: proc_macro2::TokenStream = format!(
@@ -7657,6 +7684,7 @@ fn retention_accepts_batch_size_at_i64_max() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_task_name_is_table_qualified_not_model_qualified() {
     // Regression (#1342 review round 2): two models named the same in
@@ -7678,6 +7706,7 @@ fn repository_macro_retention_task_name_is_table_qualified_not_model_qualified()
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_task_name_preserves_table_case() {
     // Regression (#1342 review round 6): Postgres allows distinct
@@ -7701,6 +7730,7 @@ fn repository_macro_retention_task_name_preserves_table_case() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_uses_boxed_query_with_optional_cursor() {
     // Regression (#1342 review round 2): the sweep must page with an
@@ -7723,6 +7753,7 @@ fn repository_macro_retention_uses_boxed_query_with_optional_cursor() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_maintains_counter_cache_before_mutating() {
     // A counter-cached model swept by `retention(...)` must move its parent's
@@ -7757,6 +7788,7 @@ fn repository_macro_retention_maintains_counter_cache_before_mutating() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_counter_cache_uses_immediate_transaction() {
     // On SQLite, `maybe_for_update!` degrades to a plain read, so a deferred
@@ -7795,6 +7827,7 @@ fn repository_macro_retention_counter_cache_uses_immediate_transaction() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_counter_cache_locks_ordered_by_id() {
     // On Postgres a counter-cached sweep's `FOR UPDATE` lock query raced a
@@ -7830,6 +7863,7 @@ fn repository_macro_retention_counter_cache_locks_ordered_by_id() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_mutations_serialize_self_reference_before_any_row_lock() {
     // A counter-cache hook takes the per-table advisory lock that serializes
@@ -7911,6 +7945,7 @@ fn repository_without_retention_has_no_retention_spec() {
     assert!(config.retention.is_none());
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_report_carries_table_identity() {
     // Regression (#1342 review round 5): descriptor filtering was
@@ -7930,6 +7965,7 @@ fn repository_macro_retention_report_carries_table_identity() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_generates_sweep_and_task_info() {
     let generated = repository_macro(
@@ -7956,6 +7992,7 @@ fn repository_macro_retention_generates_sweep_and_task_info() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_validates_after_duration_inside_task_info_builder() {
     // Regression (#1342 review): `after`/`purge_deleted_after` must be
@@ -7995,6 +8032,7 @@ fn repository_macro_retention_validates_after_duration_inside_task_info_builder(
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_validates_signed_duration_range_at_boot() {
     // Regression (#1342 review round 15): `parse_duration` only
@@ -8031,6 +8069,7 @@ fn repository_macro_retention_validates_signed_duration_range_at_boot() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_validates_cutoff_arithmetic_at_boot() {
     // Regression (#1342 review round 16): fitting `SignedDuration`'s
@@ -8069,6 +8108,7 @@ fn repository_macro_retention_validates_cutoff_arithmetic_at_boot() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_runtime_cutoff_uses_checked_subtraction() {
     // Regression (#1342 review round 16): the sweep loop computed the
@@ -8100,6 +8140,7 @@ fn repository_macro_retention_runtime_cutoff_uses_checked_subtraction() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_logs_partial_sweep_before_propagating_error() {
     // Regression (#1342 review round 16): each batch commits
@@ -8133,6 +8174,7 @@ fn repository_macro_retention_logs_partial_sweep_before_propagating_error() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_rejects_model_declared_dependents_at_boot() {
     // `parse_repo_args`'s `dependents.is_empty()` check sees only
@@ -8161,6 +8203,7 @@ fn repository_macro_retention_rejects_model_declared_dependents_at_boot() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_rejects_oversized_batch_for_bind_limit_at_boot() {
     // Regression (#1342 review round 11): parse_repo_args only rejects
@@ -8190,6 +8233,7 @@ fn repository_macro_retention_rejects_oversized_batch_for_bind_limit_at_boot() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_purge_borrows_unused_age_batch_capacity() {
     // Regression (#1342 review round 11): a fixed 50/50 split between
@@ -8217,6 +8261,7 @@ fn repository_macro_retention_purge_borrows_unused_age_batch_capacity() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_retention_age_reclaims_unused_purge_batch_capacity() {
     // Round 11 let only the purge phase borrow the age phase's unused capacity.
@@ -8269,6 +8314,7 @@ fn repository_macro_retention_single_branch_has_no_batch_borrowing_scaffolding()
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_purge_delete_rechecks_deleted_at_at_delete_time() {
     // The purge branch's DELETE must re-check `deleted_at < cutoff`, not just
@@ -8327,6 +8373,7 @@ fn repository_macro_without_retention_generates_no_sweep() {
     );
 }
 
+#[cfg(feature = "retention")]
 #[test]
 fn repository_macro_soft_delete_retention_age_based_soft_deletes() {
     // Age-based retention on a soft-delete model must SET deleted_at, not
@@ -9147,6 +9194,7 @@ fn repository_expansion_stays_within_budget() {
     }
 }
 
+#[cfg(feature = "position")]
 #[test]
 fn repository_macro_positioned_upsert_many_forces_single_row_chunks() {
     // #2240: `upsert_many` sends one `INSERT ... ON CONFLICT DO UPDATE`
@@ -9322,7 +9370,10 @@ fn api_key_without_the_api_feature_is_a_compile_error() {
     let Err(error) = parse_repo_args(quote! { Post, api = "/api/posts" }) else {
         panic!("the api key must be refused without the api feature");
     };
-    assert_eq!(error.to_string(), super::parse::API_FEATURE_OFF);
+    assert_eq!(
+        error.to_string(),
+        super::parse::feature_off_message("api", "repository-api")
+    );
 }
 
 #[cfg(not(feature = "api"))]
@@ -9331,4 +9382,29 @@ fn a_repository_without_api_expands_without_the_api_feature() {
     let out = repository_macro(quote! { Post }, quote! { pub trait PostRepository {} }).to_string();
     assert!(!out.contains("compile_error"), "{out}");
     assert!(!out.contains("_api_list"), "{out}");
+}
+
+#[cfg(not(feature = "retention"))]
+#[test]
+fn retention_key_without_the_retention_feature_is_a_compile_error() {
+    let Err(error) = parse_repo_args(quote! { Post, retention(after = "30d", basis = created_at) })
+    else {
+        panic!("the retention key must be refused without the retention feature");
+    };
+    assert_eq!(
+        error.to_string(),
+        super::parse::feature_off_message("retention", "repository-retention")
+    );
+}
+
+#[cfg(not(feature = "position"))]
+#[test]
+fn position_key_without_the_position_feature_is_a_compile_error() {
+    let Err(error) = parse_repo_args(quote! { Post, position }) else {
+        panic!("the position key must be refused without the position feature");
+    };
+    assert_eq!(
+        error.to_string(),
+        super::parse::feature_off_message("position", "repository-position")
+    );
 }

@@ -927,6 +927,8 @@ const API_FEATURES: &[&str] = &[
     "reporting",
     "flash",
     "repository-api",
+    "repository-retention",
+    "repository-position",
 ];
 
 /// Anchor: first line of the DB-specific prerequisites/steps block in

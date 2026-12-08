@@ -10,6 +10,7 @@
 #[cfg(feature = "api")]
 mod api;
 mod repository;
+#[cfg(feature = "retention")]
 mod retention;
 
 use proc_macro::TokenStream;

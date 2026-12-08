@@ -4,13 +4,13 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 use super::config::RepoConfig;
+use super::crud::cc_transaction_wrap;
 use super::crud::{CrudBodies, CrudBodiesInputs};
 use super::history::vh_insert_ts;
 use super::plain_bulk::{
     PlainInsertMany, PlainInsertManyInputs, PlainMutateMany, PlainMutateManyInputs,
     emit_plain_insert_many, emit_plain_mutate_many,
 };
-use super::position::cc_transaction_wrap;
 
 pub(super) struct PlainSaveUpdate {
     pub(super) save_body: TokenStream,

@@ -27,6 +27,7 @@ mod naming;
 mod parse;
 mod plain;
 mod plain_bulk;
+#[cfg(feature = "position")]
 mod position;
 mod query_surface;
 mod read_surface;
@@ -40,10 +41,8 @@ use syn::{ItemTrait, TraitItem};
 
 #[cfg(feature = "api")]
 pub(crate) use self::config::McpExpose;
-pub(crate) use self::config::{
-    DEFAULT_RETENTION_BATCH_SIZE, DEFAULT_RETENTION_SWEEP_INTERVAL, MAX_RETENTION_BATCHES_PER_RUN,
-    RepoConfig,
-};
+#[cfg(any(feature = "api", feature = "retention"))]
+pub(crate) use self::config::RepoConfig;
 #[cfg(feature = "api")]
 pub(crate) use self::naming::to_snake_case;
 
@@ -57,6 +56,7 @@ use self::history::{
     history_flush_method_ts, maybe_validate_insert, parse_version_history_sensitive,
 };
 use self::parse::parse_repo_args;
+#[cfg(feature = "position")]
 use self::position::position_impl_methods;
 use self::query_surface::{QuerySurface, QuerySurfaceInputs, emit_query_surface};
 use self::read_surface::{ReadSurface, ReadSurfaceInputs, emit_read_surface};
@@ -110,6 +110,9 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let commit_hooks_enabled = config.hooks_type.is_some() && config.commit_hooks;
     // Issue #1358: `move_to`/`move_before`/`move_after`/`move_up`/`move_down`.
     // Empty when `position(...)` is not declared.
+    #[cfg(not(feature = "position"))]
+    let position_impl_methods_ts = TokenStream::new();
+    #[cfg(feature = "position")]
     let position_impl_methods_ts = position_impl_methods(&config, &table_ident);
     // The ordering column a `position(...)` repository assigns and reorders is
     // a framework-maintained column, so it is registered as a claim (#1769): a
@@ -1214,6 +1217,10 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     //
     // The emitter lives in `crate::retention`: a sweep is a scheduled
     // background job, not part of the repository's read/write surface.
+    #[cfg(not(feature = "retention"))]
+    let (retention_sweep_methods, retention_inventory_registration) =
+        (TokenStream::new(), TokenStream::new());
+    #[cfg(feature = "retention")]
     let (retention_sweep_methods, retention_inventory_registration) =
         crate::retention::emit_retention(
             &config,

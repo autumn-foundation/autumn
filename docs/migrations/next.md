@@ -154,16 +154,18 @@ TlsConfig {
 
 **Automation:** `manual` — one new field; a codemod cannot tell a literal from a `..` spread it should leave alone.
 
-### Database: the `api` key of `#[repository]` needs `repository-api`
+### Database: `#[repository]` keys need their `repository-*` features
 
-**Why:** the generated JSON CRUD routes are their own default-on feature,
-`repository-api`. An app that does not use them can turn it off, and
-`autumn-macros-repository` then compiles without its route emitter.
+**Why:** three keys of `#[repository]` are now default-on features of
+`autumn-web`: `api = "/path"` is `repository-api`, `retention(..)` is
+`repository-retention`, and `position(..)` is `repository-position`. An app
+that does not use a key can turn its feature off, and
+`autumn-macros-repository` then compiles without that key's code.
 
 **You are affected only if your `autumn-web` dependency sets
-`default-features = false` and a `#[repository]` has `api = "/path"`.** A
-default build is unchanged. In an affected build the `api` key is a compile
-error that names the feature.
+`default-features = false` and a `#[repository]` uses one of these keys.** A
+default build is unchanged. In an affected build the key is a compile error
+that names its feature. Add the feature of each key you use.
 
 **Before (`{X.Y}`):**
 
@@ -174,7 +176,7 @@ autumn-web = { version = "{X.Y.Z}", default-features = false, features = ["db", 
 **After (`{(X+1).0}`):**
 
 ```toml
-autumn-web = { version = "{X.Z.0}", default-features = false, features = ["db", "postgres", "repository-api"] }
+autumn-web = { version = "{X.Z.0}", default-features = false, features = ["db", "postgres", "repository-api", "repository-retention", "repository-position"] }
 ```
 
 **Automation:** `manual` — a `Cargo.toml` feature list, which `autumn upgrade` does not edit.

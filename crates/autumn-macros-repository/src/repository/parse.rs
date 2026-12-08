@@ -113,7 +113,7 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
             table_name = Some(value.value());
             Ok(())
         } else if meta.path.is_ident("api") {
-            api_feature_on(&meta)?;
+            feature_on(&meta, cfg!(feature = "api"), "api", "repository-api")?;
             let value: LitStr = meta.value()?.parse()?;
             api_path = Some(value.value());
             Ok(())
@@ -325,6 +325,7 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
             });
             Ok(())
         } else if meta.path.is_ident("retention") {
+            feature_on(&meta, cfg!(feature = "retention"), "retention", "repository-retention")?;
             // `retention(after = "30d", basis = created_at)` and/or
             // `retention(purge_deleted_after = "90d")`, plus optional
             // `batch_size = N` and `every = "..."` (#1342).
@@ -419,6 +420,7 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
             });
             Ok(())
         } else if meta.path.is_ident("position") {
+            feature_on(&meta, cfg!(feature = "position"), "position", "repository-position")?;
             // `position` (bare, column defaults to "position") or
             // `position(column = "...", scope = "...")` (issue #1358).
             if position.is_some() {
@@ -779,20 +781,27 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
     })
 }
 
-/// Accept the `api` key in a build that has the `api` feature.
-#[cfg(feature = "api")]
-#[allow(clippy::unnecessary_wraps)]
-const fn api_feature_on(_meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
-    Ok(())
+/// Refuse a key whose cargo feature this build left out.
+///
+/// `enabled` is `cfg!(feature = "<feature>")` of this crate. `gate` is the
+/// autumn-web feature that turns it on.
+fn feature_on(
+    meta: &syn::meta::ParseNestedMeta<'_>,
+    enabled: bool,
+    key: &str,
+    gate: &str,
+) -> syn::Result<()> {
+    if enabled {
+        Ok(())
+    } else {
+        Err(meta.error(feature_off_message(key, gate)))
+    }
 }
 
-/// Refuse the `api` key in a build without the `api` feature.
-#[cfg(not(feature = "api"))]
-fn api_feature_on(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
-    Err(meta.error(API_FEATURE_OFF))
+/// The error for a key whose cargo feature this build left out.
+pub(super) fn feature_off_message(key: &str, gate: &str) -> String {
+    format!(
+        "the `{key}` key needs autumn-web's `{gate}` feature. It is on by default. A build \
+         with `default-features = false` must list it."
+    )
 }
-
-/// The error for `api = "/path"` in a build without the `api` feature.
-#[cfg(not(feature = "api"))]
-pub(super) const API_FEATURE_OFF: &str = "the `api` key needs autumn-web's `repository-api` \
-     feature. It is on by default. A build with `default-features = false` must list it.";
