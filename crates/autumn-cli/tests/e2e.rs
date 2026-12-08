@@ -191,7 +191,7 @@ fn generated_project_compiles_runs_and_serves() {
 /// (correctly — the in-tree call site and the in-tree signature agree).
 /// Three days later, with no release cut since, `autumn doctor`'s
 /// `version_compat` check still reports the two versions as matching
-/// (`0.7.0` / `0.7.0` — see `doctor.rs`; the check compares version
+/// (`0.7.0` / `0.7.0` — see `doctor/local_checks.rs`; the check compares version
 /// *strings*, and `autumn new` wrote that string from the CLI's own
 /// `CARGO_PKG_VERSION` in the first place, so it is close to tautological
 /// right after scaffolding) — yet `autumn new my-app && cargo build`
