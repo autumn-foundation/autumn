@@ -93,6 +93,9 @@ revoke_on_credential_change = true  # default
 last_seen_update_secs = 60          # default
 ```
 
+A scheduled account deletion revokes all sessions and remember-me chains,
+the current one too. `revoke_on_credential_change` does not control this.
+
 ## Privacy posture for stored IP and User-Agent
 
 The session row stores the login IP and User-Agent so a person can
@@ -100,9 +103,10 @@ recognise their own devices. Treat both as personal data:
 
 - **Purpose limitation.** The data exists for device recognition and
   incident response only. Don't repurpose it for analytics.
-- **Retention.** Rows are deleted on logout, revocation, and account
-  deletion (`ON DELETE CASCADE`). Sessions that simply go stale keep their
-  rows until revoked — pick a retention window and scrub on a schedule:
+- **Retention.** Rows are deleted on logout, on revocation, when a
+  deletion is scheduled, and when the account row is deleted
+  (`ON DELETE CASCADE`). Sessions that simply go stale keep their rows until
+  revoked — pick a retention window and scrub on a schedule:
 
   ```sql
   DELETE FROM {sess_table} WHERE last_seen_at < {stale_cutoff};
@@ -637,7 +641,8 @@ auth starter and those that remain the application developer's responsibility.
 | 30-day grace period with `delete_scheduled_at` column | Migration + model |
 | Typed confirmation step (user must type "DELETE") | `src/routes/auth.rs` |
 | Audit log entry on request (`gdpr.erasure.requested`) | `src/routes/auth.rs` |
-| Cancellation route during grace period | `POST /account/delete/cancel` |
+| Signs out every device (sessions and remember-me chains) | `src/routes/auth.rs` |
+| Cancellation route during grace period (needs step-up) | `POST /account/delete/cancel` |
 | Audit log entry on cancellation (`gdpr.erasure.cancelled`) | `src/routes/auth.rs` |
 
 ## What the Application Developer Must Provide
