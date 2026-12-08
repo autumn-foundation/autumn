@@ -3,6 +3,7 @@
 use serde::Deserialize;
 
 use super::AutumnConfig;
+use super::FeatureBuild;
 use super::error::ConfigError;
 #[cfg(feature = "http-client")]
 use super::http_client::HttpClientConfig;
@@ -328,13 +329,16 @@ impl FailureCaptureConfig {
     /// `validate` does not, because the CLI reads the config of an app that
     /// it does not run.
     pub(crate) fn check_build(&self) -> Result<(), ConfigError> {
-        Self::check_feature(self.enabled, cfg!(feature = "reporting"))
+        Self::check_feature(
+            self.enabled,
+            FeatureBuild::present_if(cfg!(feature = "reporting")),
+        )
     }
 
-    /// [`check_build`](Self::check_build) for a build with (`built`) or
-    /// without the feature.
-    pub(crate) fn check_feature(enabled: bool, built: bool) -> Result<(), ConfigError> {
-        if enabled && !built {
+    /// [`check_build`](Self::check_build) for a build with or without the
+    /// feature.
+    pub(crate) fn check_feature(enabled: bool, build: FeatureBuild) -> Result<(), ConfigError> {
+        if enabled && build == FeatureBuild::Absent {
             return Err(ConfigError::Validation(
                 "failure_capture.enabled is true, but this build does not have the \
                  `reporting` feature. Turn on the feature, or set \

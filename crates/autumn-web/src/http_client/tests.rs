@@ -29,7 +29,8 @@ use super::request::{RequestBuilder, SSRF_SAFE_MAX_REDIRECTS, set_referer};
 use super::response::Response;
 use super::retry_policy::{IDEMPOTENCY_KEY, RetryPolicy, retry_hint};
 use super::send::{
-    MAX_PINNED_CLIENTS, PinnedClients, send_one, serve_sim_host, throttle_accepts, throttle_host,
+    MAX_PINNED_CLIENTS, PinnedClients, SendOptions, send_one, serve_sim_host, throttle_accepts,
+    throttle_host,
 };
 use super::ssrf::{is_blocked_ip, is_public_ip};
 use super::trace::{
@@ -3430,8 +3431,8 @@ mod deadline_and_budget {
     use super::super::*;
     use super::{
         Arc, AtomicBool, Bytes, DEADLINE_HEADER, Deadline, Duration, HeaderMap, Method, Mutex,
-        Ordering, RetryBudget, RetryBudgetConfig, RetryBudgets, RetryGate, RetryKind, send_one,
-        set_referer, throttle_host, url_host,
+        Ordering, RetryBudget, RetryBudgetConfig, RetryBudgets, RetryGate, RetryKind, SendOptions,
+        send_one, set_referer, throttle_host, url_host,
     };
     use std::sync::atomic::AtomicU32;
 
@@ -4232,18 +4233,19 @@ mod deadline_and_budget {
             &url,
             &HeaderMap::new(),
             None,
-            &policy,
-            // A fixed draw gives the backoffs 97, 199, 400 and 400 ms. The
+            &policy, // A fixed draw gives the backoffs 97, 199, 400 and 400 ms. The
             // fourth passes the 1 s deadline, and the last retry starts
             // with about 300 ms left. A random draw can start a last retry
             // with only `MIN_ATTEMPT` left, and a Windows timer can use
             // all of it.
             &FixedDraw(400),
-            false,
+            SendOptions {
+                discard_response_body: false,
+                suppress_retries: false,
+                skip_redirect_body: false,
+            },
             Some(crate::time::ambient_instant() + Duration::from_secs(1)),
-            false,
             &gate,
-            false,
             None,
             None,
         )
@@ -4281,11 +4283,9 @@ mod deadline_and_budget {
             None,
             &RetryPolicy::default(),
             &crate::entropy::SeededEntropy::new(1),
-            false,
+            SendOptions::default(),
             Some(crate::time::ambient_instant() + Duration::from_millis(200)),
-            false,
             &gate,
-            false,
             None,
             None,
         )
@@ -4313,11 +4313,13 @@ mod deadline_and_budget {
             None,
             &RetryPolicy::default(),
             &FixedDraw(100),
-            false,
+            SendOptions {
+                discard_response_body: false,
+                suppress_retries: false,
+                skip_redirect_body: false,
+            },
             Some(crate::time::ambient_instant() + Duration::from_millis(105)),
-            false,
             &gate,
-            false,
             None,
             None,
         )

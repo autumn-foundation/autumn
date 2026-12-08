@@ -859,9 +859,10 @@ pub(super) async fn settle_failed_redis_job(
                     // its tracked record now. The coalesced retry recorded no fresh enqueue mark, so
                     // it holds no per-queue waiting mark; removing one would steal the surviving
                     // duplicate's mark and hide its backlog.
-                    state
-                        .job_registry
-                        .record_deduplicated(&schedule.record.name, false, false);
+                    state.job_registry.record_deduplicated(
+                        &schedule.record.name,
+                        crate::actuator::WaitingMark::None,
+                    );
                     job_admin.record_deduplicated(&schedule.record.id);
                     crate::job_tracking::settle_tracked_payload_as_failed(
                         state,

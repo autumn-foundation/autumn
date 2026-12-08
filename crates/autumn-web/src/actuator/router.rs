@@ -57,11 +57,30 @@ pub fn actuator_route_path(prefix: &str, suffix: &str) -> String {
 pub(super) const CAPSULE_ROUTES: [&str; 3] =
     ["/capsules/export", "/capsules/import", "/capsules/verify"];
 
-pub fn actuator_endpoint_paths(
-    prefix: &str,
-    sensitive: bool,
-    prometheus_enabled: bool,
-) -> Vec<String> {
+/// Which optional actuator endpoint groups are mounted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActuatorExposure {
+    /// Mount the sensitive endpoints (env, loggers, tasks, jobs, ...).
+    pub sensitive: bool,
+    /// Mount the Prometheus scrape endpoint.
+    pub prometheus: bool,
+}
+
+impl ActuatorExposure {
+    /// Exposure from the `actuator` config section.
+    pub const fn of(config: &crate::config::ActuatorConfig) -> Self {
+        Self {
+            sensitive: config.sensitive,
+            prometheus: config.prometheus,
+        }
+    }
+}
+
+pub fn actuator_endpoint_paths(prefix: &str, exposure: ActuatorExposure) -> Vec<String> {
+    let ActuatorExposure {
+        sensitive,
+        prometheus: prometheus_enabled,
+    } = exposure;
     let mut paths = vec![
         actuator_route_path(prefix, "/health"),
         actuator_route_path(prefix, "/info"),
@@ -158,22 +177,31 @@ pub fn actuator_mutating_routes(prefix: &str, sensitive: bool) -> Vec<(&'static 
 pub fn actuator_router<S: ProvideActuatorState + Send + Sync + Clone + 'static>(
     sensitive: bool,
 ) -> axum::Router<S> {
-    actuator_router_with_prefix("/actuator", sensitive, true)
+    actuator_router_with_prefix(
+        "/actuator",
+        ActuatorExposure {
+            sensitive,
+            prometheus: true,
+        },
+    )
 }
 
 /// Build the actuator router at a configured prefix.
 ///
 /// This is the prefix-aware variant used by the framework router.
 ///
-/// `prometheus_enabled` controls the `/actuator/prometheus` scrape endpoint
+/// `exposure.prometheus` controls the `/actuator/prometheus` scrape endpoint
 /// independently of `sensitive`, so platform metrics scraping can be exposed
 /// without also exposing sensitive actuator surfaces.
 #[allow(clippy::too_many_lines)]
 pub fn actuator_router_with_prefix<S: ProvideActuatorState + Send + Sync + Clone + 'static>(
     prefix: &str,
-    sensitive: bool,
-    prometheus_enabled: bool,
+    exposure: ActuatorExposure,
 ) -> axum::Router<S> {
+    let ActuatorExposure {
+        sensitive,
+        prometheus: prometheus_enabled,
+    } = exposure;
     let mut router = axum::Router::new()
         .route(
             &actuator_route_path(prefix, "/health"),

@@ -2477,13 +2477,6 @@ fn push_errors(out: &mut String, field_html: &str, errors: &[String]) {
     out.push_str("</div>");
 }
 
-/// The value of `aria-describedby`: the hint id, then the error id.
-/// `None` when the field has neither, so the attribute is not emitted.
-#[cfg(feature = "maud")]
-fn described_by(field_html: &str, has_hint: bool, has_errors: bool) -> Option<String> {
-    described_by_parts(field_html, &[(has_hint, "-hint"), (has_errors, "-error")])
-}
-
 /// The `aria-describedby` value: `{field}{suffix}` for each part that is on,
 /// in order, with a space between. `None` when no part is on.
 #[cfg(feature = "maud")]
@@ -6345,7 +6338,13 @@ impl<'a> FieldContext<'a> {
     /// The value is not HTML-escaped.
     #[must_use]
     pub fn described_by(&self) -> Option<String> {
-        described_by(self.field, self.options.hint.is_some(), self.is_invalid())
+        described_by_parts(
+            self.field,
+            &[
+                (self.options.hint.is_some(), "-hint"),
+                (self.is_invalid(), "-error"),
+            ],
+        )
     }
 
     /// Write the control element: `<{tag} …>{body}</{tag}>`.

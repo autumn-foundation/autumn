@@ -140,14 +140,15 @@ pub fn settings_from_config(config: &crate::config::AutumnConfig) -> CaptureSett
 ///
 /// No roles are recorded where replay could not rebuild them: wire capture and
 /// wire replay are both `PostgreSQL`-only, so a `sqlite` build (and a build
-/// without `db` at all) records none — the caller decides by not calling this.
+/// without `db` at all) records none.
+#[cfg(all(feature = "db", not(feature = "sqlite")))]
 #[must_use]
-pub fn observed_db_roles(has_primary: bool, has_replica: bool) -> Vec<String> {
+pub fn observed_db_roles(state: &crate::AppState) -> Vec<String> {
     let mut roles = Vec::new();
-    if has_primary {
+    if state.pool().is_some() {
         roles.push(crate::capsule::schema::TAPE_ROLE_PRIMARY.to_owned());
     }
-    if has_replica {
+    if state.replica_pool().is_some() {
         roles.push(crate::capsule::schema::TAPE_ROLE_REPLICA.to_owned());
     }
     roles

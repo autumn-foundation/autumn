@@ -685,15 +685,24 @@ fn resolve_local_ref<'a>(root: &'a Value, node: &'a Value) -> &'a Value {
     node
 }
 
+/// Which request parts a tool's `inputSchema` carries.
+#[derive(Debug, Clone, Copy)]
+struct ToolParts {
+    /// A `Query<T>` extractor.
+    query: bool,
+    /// A `Json<T>` body.
+    body: bool,
+}
+
 /// Inspect a built `inputSchema` for the degradations in [`SchemaDegradation`].
 ///
 /// Pure and self-contained (no logging) so it is unit-testable; [`derive_tools`]
 /// turns the results into `tracing::warn` lines with route context.
-fn detect_schema_degradations(
-    input_schema: &Value,
-    has_query: bool,
-    has_body: bool,
-) -> Vec<SchemaDegradation> {
+fn detect_schema_degradations(input_schema: &Value, parts: ToolParts) -> Vec<SchemaDegradation> {
+    let ToolParts {
+        query: has_query,
+        body: has_body,
+    } = parts;
     let mut out = Vec::new();
     let props = input_schema.get("properties");
 
@@ -720,11 +729,11 @@ fn detect_schema_degradations(
 /// Emit a `tracing::warn` for each degradation in a tool's derived
 /// `inputSchema`, naming the tool and the recommended fix (issue #1972).
 fn warn_on_degraded_input_schema(doc: &ApiDoc, input_schema: &Value) {
-    for degradation in detect_schema_degradations(
-        input_schema,
-        doc.query_schema.is_some(),
-        doc.request_body.is_some(),
-    ) {
+    let parts = ToolParts {
+        query: doc.query_schema.is_some(),
+        body: doc.request_body.is_some(),
+    };
+    for degradation in detect_schema_degradations(input_schema, parts) {
         match degradation {
             SchemaDegradation::OpaqueBody => tracing::warn!(
                 operation_id = doc.operation_id,
@@ -2769,7 +2778,7 @@ async fn serve_tools_call(
                 Disposition::Settled,
             )
             .await;
-        let result = if ctx.modern && asked.answerable(url, form) {
+        let result = if ctx.modern && asked.answerable(input::ElicitationModes { url, form }) {
             asked
                 .result(&server.signing_keys, &binding, now_secs)
                 .unwrap_or_else(|| {
@@ -2880,7 +2889,14 @@ impl RetryInput {
             .map(|token| input::open(keys, binding, now_secs, token))
             .transpose()?
             .flatten();
-        Ok(McpInput::new(self.responses, state, self.url, self.form))
+        Ok(McpInput::new(
+            self.responses,
+            state,
+            input::ElicitationModes {
+                url: self.url,
+                form: self.form,
+            },
+        ))
     }
 }
 
@@ -4614,7 +4630,13 @@ mod tests {
                 "body": { "type": "object", "title": "B" },
             },
         });
-        let degradations = detect_schema_degradations(&schema, true, true);
+        let degradations = detect_schema_degradations(
+            &schema,
+            ToolParts {
+                query: true,
+                body: true,
+            },
+        );
         assert!(degradations.contains(&SchemaDegradation::OpaqueQuery));
         assert!(degradations.contains(&SchemaDegradation::OpaqueBody));
     }
@@ -4633,7 +4655,16 @@ mod tests {
             },
             "$defs": { "Real": { "type": "object", "properties": { "a": { "type": "string" } } } },
         });
-        assert!(detect_schema_degradations(&schema, true, true).is_empty());
+        assert!(
+            detect_schema_degradations(
+                &schema,
+                ToolParts {
+                    query: true,
+                    body: true
+                }
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -4660,7 +4691,14 @@ mod tests {
             "$defs": { "Filter": { "type": "object", "properties": { "min": { "type": "integer" } } } },
         });
         assert!(
-            detect_schema_degradations(&schema, true, false).is_empty(),
+            detect_schema_degradations(
+                &schema,
+                ToolParts {
+                    query: true,
+                    body: false
+                }
+            )
+            .is_empty(),
             "structured query fields are honored, not degraded"
         );
     }

@@ -81,17 +81,12 @@ thread_local! {
 /// second `<br>`, or any other content alongside it, still counts —
 /// `trim_trailing_break` only ever removes the one trailing break, so
 /// anything beyond that first one survives and must still warn.
-fn subtree_has_visible_content(
-    nodes: &[Node],
-    glue_risk: bool,
-    // The buffer is trimmed and nothing is appended after this subtree. Whitespace after a lone
-    // break becomes the buffer's last span and keeps the break alive.
-    trailing_break_is_trimmed: bool,
-    // This is `inline_list_items`'s call at `content_start`, whose leading `Span::Break` it strips
-    // unconditionally, so whitespace after the break does not revive it. Whitespace-only text is
-    // invisible here because the marker ends in a space. Wins over `trailing_break_is_trimmed`.
-    leading_break_is_stripped: bool,
-) -> bool {
+fn subtree_has_visible_content(nodes: &[Node], buffer: Visibility) -> bool {
+    let Visibility {
+        glue_risk,
+        trailing_break_is_trimmed,
+        leading_break_is_stripped,
+    } = buffer;
     // Walk in document order (hence the reversed pushes) to tell a trailing `<br>` apart from one
     // followed by whitespace.
     let mut stack: Vec<&Node> = nodes.iter().rev().collect();
@@ -140,6 +135,64 @@ fn subtree_has_visible_content(
         }
     }
     glue_risk && has_whitespace_only_text
+}
+
+/// What a capped subtree's caller knows about the buffer it would append to.
+/// See [`subtree_has_visible_content`].
+#[derive(Clone, Copy)]
+struct Visibility {
+    /// The buffer ends in a word that later content could glue to.
+    glue_risk: bool,
+    /// The buffer is trimmed and nothing is appended after this subtree. Whitespace after a lone
+    /// break becomes the buffer's last span and keeps the break alive.
+    trailing_break_is_trimmed: bool,
+    /// This is `inline_list_items`'s call at `content_start`, whose leading `Span::Break` it
+    /// strips unconditionally, so whitespace after the break does not revive it. Whitespace-only
+    /// text is invisible here because the marker ends in a space. Wins over
+    /// `trailing_break_is_trimmed`.
+    leading_break_is_stripped: bool,
+}
+
+/// Bold and italic state of a run of text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FontStyle {
+    bold: bool,
+    italic: bool,
+}
+
+impl FontStyle {
+    const PLAIN: Self = Self {
+        bold: false,
+        italic: false,
+    };
+    const BOLD: Self = Self {
+        bold: true,
+        italic: false,
+    };
+    const ITALIC: Self = Self {
+        bold: false,
+        italic: true,
+    };
+
+    const fn bolded(self) -> Self {
+        Self { bold: true, ..self }
+    }
+
+    const fn italicized(self) -> Self {
+        Self {
+            italic: true,
+            ..self
+        }
+    }
+}
+
+/// Marker style of a `<ul>` or `<ol>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListKind {
+    /// `<ul>`: a bullet marker.
+    Unordered,
+    /// `<ol>`: a number marker.
+    Ordered,
 }
 
 /// True if `nodes` has a direct `<li>` child.
@@ -483,11 +536,11 @@ fn trim_trailing_break(spans: &mut Vec<Span>) {
 /// `ends_with_glueable_word` never does. Pass `&GlueContext::Resolved(false)`
 /// for a call that starts a fresh buffer (a heading, table cell, or list
 /// item's own `spans`) — nothing outside it can ever glue to its content.
-#[allow(clippy::too_many_arguments)]
+// One arm per inline tag, so its length tracks the tag list.
+#[allow(clippy::too_many_lines)]
 fn inline_spans(
     nodes: &[Node],
-    bold: bool,
-    italic: bool,
+    style: FontStyle,
     depth: u32,
     has_more_after: &GlueContext,
     // `out` is a fresh buffer (a heading, cell or list item) that is `trim_trailing_break`d once
@@ -502,11 +555,13 @@ fn inline_spans(
     if depth > MAX_DEPTH {
         if subtree_has_visible_content(
             nodes,
-            ends_with_glueable_word(out) && has_more_after.resolve(),
-            // If `out` already ends in a break, uncapped output keeps it after trimming ours,
+            Visibility {
+glue_risk: ends_with_glueable_word(out) && has_more_after.resolve(),
+trailing_break_is_trimmed: // If `out` already ends in a break, uncapped output keeps it after trimming ours,
             // while capped output trims it, so the lone-break exemption does not apply.
             trimmed && has_more_after.nothing_follows() && !matches!(out.last(), Some(Span::Break)),
-            leading_break_strip_point == Some(out.len()),
+leading_break_is_stripped: leading_break_strip_point == Some(out.len()),
+},
         ) {
             DEPTH_CAP_HIT.with(|hit| hit.set(true));
         }
@@ -530,8 +585,8 @@ fn inline_spans(
                 if !text.is_empty() {
                     out.push(Span::Run {
                         text: text.clone(),
-                        bold,
-                        italic,
+                        bold: style.bold,
+                        italic: style.italic,
                     });
                 }
             }
@@ -540,8 +595,7 @@ fn inline_spans(
                 "strong" | "b" => {
                     inline_spans(
                         children,
-                        true,
-                        italic,
+                        style.bolded(),
                         depth + 1,
                         &more_after,
                         trimmed,
@@ -552,8 +606,7 @@ fn inline_spans(
                 "em" | "i" => {
                     inline_spans(
                         children,
-                        bold,
-                        true,
+                        style.italicized(),
                         depth + 1,
                         &more_after,
                         trimmed,
@@ -564,12 +617,19 @@ fn inline_spans(
                 _ if is_non_rendered(tag) => {}
                 "ul" => {
                     push_block_break(out);
-                    inline_list_items(children, false, bold, italic, depth + 1, trimmed, out);
+                    inline_list_items(
+                        children,
+                        ListKind::Unordered,
+                        style,
+                        depth + 1,
+                        trimmed,
+                        out,
+                    );
                     push_block_break(out);
                 }
                 "ol" => {
                     push_block_break(out);
-                    inline_list_items(children, true, bold, italic, depth + 1, trimmed, out);
+                    inline_list_items(children, ListKind::Ordered, style, depth + 1, trimmed, out);
                     push_block_break(out);
                 }
                 _ if is_block_boundary_in_inline_context(tag) => {
@@ -579,8 +639,7 @@ fn inline_spans(
                     push_block_break(out);
                     inline_spans(
                         children,
-                        bold,
-                        italic,
+                        style,
                         depth + 1,
                         &GlueContext::BlockBoundary { outer: &more_after },
                         trimmed,
@@ -591,8 +650,7 @@ fn inline_spans(
                 }
                 _ => inline_spans(
                     children,
-                    bold,
-                    italic,
+                    style,
                     depth + 1,
                     &more_after,
                     trimmed,
@@ -623,13 +681,10 @@ fn inline_spans(
 /// to both the marker and, via a plain pass-through to the recursive
 /// `inline_spans` call below, each item's own content, exactly like
 /// `inline_spans` already threads it through every other nested tag.
-// Four independent caller flags, not states an enum would model.
-#[allow(clippy::fn_params_excessive_bools)]
 fn inline_list_items(
     nodes: &[Node],
-    ordered: bool,
-    bold: bool,
-    italic: bool,
+    kind: ListKind,
+    style: FontStyle,
     depth: u32,
     // As `inline_spans`'s `trimmed`: every item's content lands in the same `out`.
     trimmed: bool,
@@ -653,15 +708,14 @@ fn inline_list_items(
         if index > 1 {
             push_block_break(out);
         }
-        let marker = if ordered {
-            format!("{index}. ")
-        } else {
-            "\u{2022} ".to_owned()
+        let marker = match kind {
+            ListKind::Ordered => format!("{index}. "),
+            ListKind::Unordered => "\u{2022} ".to_owned(),
         };
         out.push(Span::Run {
             text: marker,
-            bold,
-            italic,
+            bold: style.bold,
+            italic: style.italic,
         });
         // Content that opens with a block (`<li><p>Child</p></li>`) gets a leading break that
         // would split the marker from its first line. Strip only that one; later breaks are
@@ -669,8 +723,7 @@ fn inline_list_items(
         let content_start = out.len();
         inline_spans(
             children,
-            bold,
-            italic,
+            style,
             depth + 1,
             &GlueContext::Resolved(false),
             trimmed,
@@ -722,8 +775,10 @@ fn extract_table_rows(nodes: &[Node], depth: u32, has_more_after: bool, out: &mu
                         // `depth + 2`: tr -> td/th -> cell_children.
                         inline_spans(
                             cell_children,
-                            is_header,
-                            false,
+                            FontStyle {
+                                bold: is_header,
+                                italic: false,
+                            },
                             depth + 2,
                             &GlueContext::Resolved(false),
                             true,
@@ -745,8 +800,7 @@ fn extract_table_rows(nodes: &[Node], depth: u32, has_more_after: bool, out: &mu
                 let mut spans = Vec::new();
                 inline_spans(
                     children,
-                    false,
-                    false,
+                    FontStyle::PLAIN,
                     depth + 1,
                     &GlueContext::Resolved(false),
                     true,
@@ -764,7 +818,7 @@ fn extract_table_rows(nodes: &[Node], depth: u32, has_more_after: bool, out: &mu
     }
 }
 
-fn extract_list_items(nodes: &[Node], ordered: bool, depth: u32, out: &mut Vec<Block>) {
+fn extract_list_items(nodes: &[Node], kind: ListKind, depth: u32, out: &mut Vec<Block>) {
     if depth > MAX_DEPTH {
         if nodes_contain_an_li(nodes) {
             DEPTH_CAP_HIT.with(|hit| hit.set(true));
@@ -780,16 +834,14 @@ fn extract_list_items(nodes: &[Node], ordered: bool, depth: u32, out: &mut Vec<B
             continue;
         }
         index += 1;
-        let marker = if ordered {
-            format!("{index}.")
-        } else {
-            "\u{2022}".to_owned()
+        let marker = match kind {
+            ListKind::Ordered => format!("{index}."),
+            ListKind::Unordered => "\u{2022}".to_owned(),
         };
         let mut spans = Vec::new();
         inline_spans(
             children,
-            false,
-            false,
+            FontStyle::PLAIN,
             depth + 1,
             &GlueContext::Resolved(false),
             true,
@@ -811,7 +863,14 @@ fn flatten_blocks(nodes: &[Node], depth: u32, out: &mut Vec<Block>) {
     if depth > MAX_DEPTH {
         // No glue risk: `pending` does not exist yet. Not trimmed: this paragraph buffer is never
         // `trim_trailing_break`d.
-        if subtree_has_visible_content(nodes, false, false, false) {
+        if subtree_has_visible_content(
+            nodes,
+            Visibility {
+                glue_risk: false,
+                trailing_break_is_trimmed: false,
+                leading_break_is_stripped: false,
+            },
+        ) {
             DEPTH_CAP_HIT.with(|hit| hit.set(true));
         }
         return;
@@ -855,8 +914,7 @@ fn flatten_blocks(nodes: &[Node], depth: u32, out: &mut Vec<Block>) {
                     let mut spans = Vec::new();
                     inline_spans(
                         children,
-                        true,
-                        false,
+                        FontStyle::BOLD,
                         depth + 1,
                         &GlueContext::Resolved(false),
                         true,
@@ -876,8 +934,7 @@ fn flatten_blocks(nodes: &[Node], depth: u32, out: &mut Vec<Block>) {
                         let mut spans = Vec::new();
                         inline_spans(
                             children,
-                            false,
-                            false,
+                            FontStyle::PLAIN,
                             depth + 1,
                             &GlueContext::Resolved(false),
                             true,
@@ -908,19 +965,18 @@ fn flatten_blocks(nodes: &[Node], depth: u32, out: &mut Vec<Block>) {
                     }
                     "ul" => {
                         flush(&mut pending, out);
-                        extract_list_items(children, false, depth + 1, out);
+                        extract_list_items(children, ListKind::Unordered, depth + 1, out);
                     }
                     "ol" => {
                         flush(&mut pending, out);
-                        extract_list_items(children, true, depth + 1, out);
+                        extract_list_items(children, ListKind::Ordered, depth + 1, out);
                     }
                     "br" => pending.push(Span::Break),
                     // `pending` is never `trim_trailing_break`d, so `trimmed` is false.
                     "strong" | "b" => {
                         inline_spans(
                             children,
-                            true,
-                            false,
+                            FontStyle::BOLD,
                             depth + 1,
                             &more_after,
                             false,
@@ -931,8 +987,7 @@ fn flatten_blocks(nodes: &[Node], depth: u32, out: &mut Vec<Block>) {
                     "em" | "i" => {
                         inline_spans(
                             children,
-                            false,
-                            true,
+                            FontStyle::ITALIC,
                             depth + 1,
                             &more_after,
                             false,
@@ -967,9 +1022,11 @@ fn flatten_into_pending(
         // Not trimmed: `pending` is `flatten_blocks`'s paragraph buffer.
         if subtree_has_visible_content(
             nodes,
-            ends_with_glueable_word(pending) && has_more_after.resolve(),
-            false,
-            false,
+            Visibility {
+                glue_risk: ends_with_glueable_word(pending) && has_more_after.resolve(),
+                trailing_break_is_trimmed: false,
+                leading_break_is_stripped: false,
+            },
         ) {
             DEPTH_CAP_HIT.with(|hit| hit.set(true));
         }
@@ -1033,8 +1090,7 @@ fn flatten_into_pending(
                         "strong" | "b" => {
                             inline_spans(
                                 children,
-                                true,
-                                false,
+                                FontStyle::BOLD,
                                 depth + 1,
                                 &more_after,
                                 false,
@@ -1045,8 +1101,7 @@ fn flatten_into_pending(
                         "em" | "i" => {
                             inline_spans(
                                 children,
-                                false,
-                                true,
+                                FontStyle::ITALIC,
                                 depth + 1,
                                 &more_after,
                                 false,
@@ -1554,8 +1609,7 @@ fn split_into_fitting_chunks(
 #[allow(clippy::too_many_arguments)]
 fn split_oversized_glued_word(
     text: &str,
-    bold: bool,
-    italic: bool,
+    style: FontStyle,
     w: f32,
     font_size_pt: f32,
     max_width_pt: f32,
@@ -1563,6 +1617,7 @@ fn split_oversized_glued_word(
     current_width: &mut f32,
     lines: &mut Vec<Vec<StyledWord>>,
 ) -> bool {
+    let FontStyle { bold, italic } = style;
     let existing_width = (*current_width - w).max(0.0);
     let mut chunks = split_into_fitting_chunks(
         text,
@@ -1625,8 +1680,7 @@ fn split_oversized_glued_word(
 #[allow(clippy::too_many_arguments)]
 fn handle_unbreakable_word(
     text: &str,
-    bold: bool,
-    italic: bool,
+    style: FontStyle,
     w: f32,
     font_size_pt: f32,
     max_width_pt: f32,
@@ -1651,8 +1705,7 @@ fn handle_unbreakable_word(
         && !text.is_empty()
         && split_oversized_glued_word(
             text,
-            bold,
-            italic,
+            style,
             w,
             font_size_pt,
             max_width_pt,
@@ -1665,7 +1718,7 @@ fn handle_unbreakable_word(
         *run_width = *current_width;
         return;
     }
-    current.push((text.to_owned(), bold, italic, true));
+    current.push((text.to_owned(), style.bold, style.italic, true));
     *run_width = new_run_width;
 }
 
@@ -1700,8 +1753,10 @@ fn wrap(words: &[Word], max_width_pt: f32, font_size_pt: f32) -> Vec<Vec<StyledW
                 if *unbreakable && !current.is_empty() {
                     handle_unbreakable_word(
                         text,
-                        *bold,
-                        *italic,
+                        FontStyle {
+                            bold: *bold,
+                            italic: *italic,
+                        },
                         w,
                         font_size_pt,
                         max_width_pt,
@@ -1769,8 +1824,8 @@ fn wrap(words: &[Word], max_width_pt: f32, font_size_pt: f32) -> Vec<Vec<StyledW
     lines
 }
 
-const fn builtin_font(bold: bool, italic: bool) -> BuiltinFont {
-    match (bold, italic) {
+const fn builtin_font(style: FontStyle) -> BuiltinFont {
+    match (style.bold, style.italic) {
         (false, false) => BuiltinFont::Helvetica,
         (true, false) => BuiltinFont::HelveticaBold,
         (false, true) => BuiltinFont::HelveticaOblique,
@@ -1831,9 +1886,9 @@ impl Writer {
 
     /// Draw one word at an explicit x offset (from the left margin) on the
     /// current line.
-    fn draw_word(&mut self, x_from_left: f32, text: &str, bold: bool, italic: bool, size: f32) {
+    fn draw_word(&mut self, x_from_left: f32, text: &str, style: FontStyle, size: f32) {
         self.ops.push(Op::StartTextSection);
-        let font = (builtin_font(bold, italic), size);
+        let font = (builtin_font(style), size);
         if self.page_font != Some(font) {
             self.ops.push(Op::SetFont {
                 font: PdfFontHandle::Builtin(font.0),
@@ -1892,7 +1947,15 @@ impl Writer {
                 if !first && !glue {
                     x += space_w;
                 }
-                self.draw_word(x, text, *bold, *italic, font_size);
+                self.draw_word(
+                    x,
+                    text,
+                    FontStyle {
+                        bold: *bold,
+                        italic: *italic,
+                    },
+                    font_size,
+                );
                 x += text_width_pt(text, font_size, *bold);
                 first = false;
             }
@@ -2012,7 +2075,7 @@ impl Writer {
                 const MARKER_GAP: f32 = 4.0;
                 const LINE_HEIGHT: f32 = 14.5;
                 self.ensure_space(LINE_HEIGHT);
-                self.draw_word(0.0, marker, false, false, 11.0);
+                self.draw_word(0.0, marker, FontStyle::PLAIN, 11.0);
                 let indent = (text_width_pt(marker, 11.0, false) + MARKER_GAP).max(MIN_INDENT);
                 let words = words_of(spans);
                 let lines = wrap(&words, self.content_width - indent, 11.0);

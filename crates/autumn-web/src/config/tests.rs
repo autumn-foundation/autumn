@@ -1,3 +1,4 @@
+use super::FeatureBuild;
 use super::backup::{ReplicationConfig, ReplicationS3Config};
 use super::cache::{CacheBackend, SchedulerBackend};
 use super::database::{
@@ -2315,11 +2316,11 @@ fn failure_capture_child_keys_are_strictly_validated() {
 
 #[test]
 fn failure_capture_enabled_without_the_feature_fails() {
-    let err = FailureCaptureConfig::check_feature(true, false).unwrap_err();
+    let err = FailureCaptureConfig::check_feature(true, FeatureBuild::Absent).unwrap_err();
     let text = err.to_string();
     assert!(text.contains("`reporting` feature"), "{text}");
-    assert!(FailureCaptureConfig::check_feature(true, true).is_ok());
-    assert!(FailureCaptureConfig::check_feature(false, false).is_ok());
+    assert!(FailureCaptureConfig::check_feature(true, FeatureBuild::Present).is_ok());
+    assert!(FailureCaptureConfig::check_feature(false, FeatureBuild::Absent).is_ok());
 }
 
 #[test]
@@ -2346,11 +2347,11 @@ fn boot_refuses_failure_capture_in_a_build_without_reporting() {
 
 #[test]
 fn cluster_enabled_without_the_feature_fails() {
-    let err = ClusterConfig::check_feature(true, false).unwrap_err();
+    let err = ClusterConfig::check_feature(true, FeatureBuild::Absent).unwrap_err();
     let text = err.to_string();
     assert!(text.contains("`cluster` feature"), "{text}");
-    assert!(ClusterConfig::check_feature(true, true).is_ok());
-    assert!(ClusterConfig::check_feature(false, false).is_ok());
+    assert!(ClusterConfig::check_feature(true, FeatureBuild::Present).is_ok());
+    assert!(ClusterConfig::check_feature(false, FeatureBuild::Absent).is_ok());
 }
 
 /// A cluster with no shared secret is an unauthenticated cluster: anyone
@@ -5438,10 +5439,10 @@ fn env_override_sets_iroh_and_the_cluster_transport() {
 
 #[test]
 fn iroh_enabled_without_the_feature_fails_boot() {
-    let err = IrohConfig::check_feature(true, false).expect_err("no iroh runtime");
+    let err = IrohConfig::check_feature(true, FeatureBuild::Absent).expect_err("no iroh runtime");
     assert!(err.to_string().contains("`iroh` feature"), "{err}");
-    assert!(IrohConfig::check_feature(false, false).is_ok());
-    assert!(IrohConfig::check_feature(true, true).is_ok());
+    assert!(IrohConfig::check_feature(false, FeatureBuild::Absent).is_ok());
+    assert!(IrohConfig::check_feature(true, FeatureBuild::Present).is_ok());
 }
 
 #[test]
