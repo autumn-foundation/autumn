@@ -34,43 +34,30 @@ mod read_surface;
 mod tests;
 mod write_bodies;
 
-use self::coherence::generate_coherence_items;
-use self::coherence::parse_method_coherence_attrs;
-use self::coherence::write_method_names;
-use self::commit_points::invalidate_after_each_write;
-pub(crate) use self::config::DEFAULT_RETENTION_BATCH_SIZE;
-pub(crate) use self::config::DEFAULT_RETENTION_SWEEP_INTERVAL;
-pub(crate) use self::config::MAX_RETENTION_BATCHES_PER_RUN;
-pub(crate) use self::config::McpExpose;
-pub(crate) use self::config::RepoConfig;
-use self::crud::CrudBodies;
-use self::crud::CrudBodiesInputs;
-use self::crud::emit_crud_bodies;
-use self::dependent::DependentCascade;
-use self::dependent::DependentCascadeInputs;
-use self::dependent::emit_dependent_cascade;
-use self::derived::ledgered_derived_delete_error;
-use self::derived_queries::DerivedQueries;
-use self::derived_queries::DerivedQueriesInputs;
-use self::derived_queries::emit_derived_queries;
-use self::history::history_flush_method_ts;
-use self::history::maybe_validate_insert;
-use self::history::parse_version_history_sensitive;
-pub(crate) use self::naming::to_snake_case;
-use self::parse::parse_repo_args;
-use self::position::position_impl_methods;
-use self::query_surface::QuerySurface;
-use self::query_surface::QuerySurfaceInputs;
-use self::query_surface::emit_query_surface;
-use self::read_surface::ReadSurface;
-use self::read_surface::ReadSurfaceInputs;
-use self::read_surface::emit_read_surface;
-use self::write_bodies::WriteBodies;
-use self::write_bodies::WriteBodyInputs;
-use self::write_bodies::emit_write_bodies;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{ItemTrait, TraitItem};
+
+pub(crate) use self::config::{
+    DEFAULT_RETENTION_BATCH_SIZE, DEFAULT_RETENTION_SWEEP_INTERVAL, MAX_RETENTION_BATCHES_PER_RUN,
+    McpExpose, RepoConfig,
+};
+pub(crate) use self::naming::to_snake_case;
+
+use self::coherence::{generate_coherence_items, parse_method_coherence_attrs, write_method_names};
+use self::commit_points::invalidate_after_each_write;
+use self::crud::{CrudBodies, CrudBodiesInputs, emit_crud_bodies};
+use self::dependent::{DependentCascade, DependentCascadeInputs, emit_dependent_cascade};
+use self::derived::ledgered_derived_delete_error;
+use self::derived_queries::{DerivedQueries, DerivedQueriesInputs, emit_derived_queries};
+use self::history::{
+    history_flush_method_ts, maybe_validate_insert, parse_version_history_sensitive,
+};
+use self::parse::parse_repo_args;
+use self::position::position_impl_methods;
+use self::query_surface::{QuerySurface, QuerySurfaceInputs, emit_query_surface};
+use self::read_surface::{ReadSurface, ReadSurfaceInputs, emit_read_surface};
+use self::write_bodies::{WriteBodies, WriteBodyInputs, emit_write_bodies};
 
 #[allow(
     clippy::too_many_lines,
