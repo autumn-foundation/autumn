@@ -13,8 +13,8 @@
 ### Task 1: RED Contract Tests
 
 **Files:**
-- Create: `autumn/tests/problem_details.rs`
-- Modify: `autumn/tests/openapi.rs`
+- Create: `crates/autumn-web/tests/problem_details.rs`
+- Modify: `crates/autumn-web/tests/openapi.rs`
 - Create: `docs/schemas/problem-details.schema.json`
 
 **Steps:**
@@ -25,9 +25,9 @@
 ### Task 2: GREEN Core Error Contract
 
 **Files:**
-- Modify: `autumn/src/error.rs`
-- Modify: `autumn/src/middleware/exception_filter.rs`
-- Modify: `autumn/src/middleware/error_page_filter.rs`
+- Modify: `crates/autumn-web/src/error.rs`
+- Modify: `crates/autumn-web/src/middleware/exception_filter.rs`
+- Modify: `crates/autumn-web/src/middleware/error_page_filter.rs`
 
 **Steps:**
 1. Replace the legacy `{"error": ...}` body with a typed Problem Details body.
@@ -38,9 +38,9 @@
 ### Task 3: GREEN Extractors and CSRF
 
 **Files:**
-- Modify: `autumn/src/extract.rs`
-- Modify: `autumn/src/validation.rs`
-- Modify: `autumn/src/security/csrf.rs`
+- Modify: `crates/autumn-web/src/extract.rs`
+- Modify: `crates/autumn-web/src/validation.rs`
+- Modify: `crates/autumn-web/src/security/csrf.rs`
 
 **Steps:**
 1. Introduce Autumn wrapper extractors for `Json`, `Form`, `Path`, and `Query`.
@@ -51,7 +51,7 @@
 ### Task 4: Docs and OpenAPI
 
 **Files:**
-- Modify: `autumn/src/openapi.rs`
+- Modify: `crates/autumn-web/src/openapi.rs`
 - Modify: `docs/guide/tutorial/09-errors.md`
 - Modify: `docs/guide/what-happens-when.md`
 

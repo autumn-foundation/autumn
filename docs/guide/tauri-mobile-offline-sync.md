@@ -484,9 +484,9 @@ been verified. Extending `require_sync_auth` from above:
 use autumn_web::sync::SyncScope;
 
 async fn require_sync_auth(
-    mut request: axum::extract::Request,
+    mut request: autumn_web::reexports::axum::extract::Request,
     next: Next,
-) -> Result<axum::response::Response, StatusCode> {
+) -> Result<autumn_web::reexports::axum::response::Response, StatusCode> {
     // ... the fail-closed token validation from the previous section,
     //     yielding the authenticated user ...
     let user_id = authenticated_user_id.ok_or(StatusCode::UNAUTHORIZED)?;
@@ -677,7 +677,7 @@ async fn notes_index() -> maud::Markup {
 async fn notes_create(form: Form<Note>) -> Redirect {
     // Client-generated pk — NEVER a serial id: offline devices must be able
     // to create rows concurrently without colliding.
-    let pk = uuid::Uuid::new_v4().to_string();
+    let pk = autumn_web::reexports::uuid::Uuid::new_v4().to_string();
     notes_store().put("notes", &pk, &*form).expect("local write failed");
     Redirect::to("/notes")
 }

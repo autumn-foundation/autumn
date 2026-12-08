@@ -19,7 +19,7 @@ Looking for the API reference instead? That is
 - [Todo Tutorial](tutorial/index.md) — twelve chapters from empty directory to a deployed CRUD app
 - [Application Starters](starters.md) — the prebuilt app shapes `autumn new` can generate from
 - [Code Generators](generators.md) — `autumn generate model | migration | scaffold`, and what each one writes
-- [Coming From Other Frameworks](coming-from-other-frameworks.md) — the Rails, Django, Spring and Laravel word for each Autumn concept
+- [Coming From Other Frameworks](coming-from-other-frameworks.md) — the Rails, Django, Spring, Laravel and Go word for each Autumn concept
 - [What Happens When...](what-happens-when.md) — the request path end to end, in order, with the code that runs at each step
 - [Platform Support](platform-support.md) — what runs natively on Windows, what needs WSL2, and what is Linux-only
 
@@ -60,6 +60,7 @@ Looking for the API reference instead? That is
 - [Popover and Dropdown Menu](popover-and-menu.md) — native popover and APG menu button: anchor positioning, items, keys
 - [Widget Styling](widget-styling.md) — restyling the shipped widgets to match your design
 - [Widget Stories](stories.md) — the `/_stories` gallery for previewing widgets in isolation
+- [UI Preview](ui-preview.md) — fixtures and mock htmx routes served with no database or app build
 - [Rich Text](rich-text.md) — accepting and safely rendering user-authored markup
 - [Accessibility](accessibility.md) — the accessibility guarantees of the shipped widgets, and `autumn a11y verify`
 - [Generated UI (Constela)](constela.md) — server-rendering an interface a language model produced
@@ -178,6 +179,7 @@ Looking for the API reference instead? That is
 ## Content, SEO and localization
 
 - [SEO](seo.md) — canonical URLs, `robots` directives, and the auto-mounted `sitemap.xml` and `robots.txt`
+- [Schema.org structured data](schema-org.md) — JSON-LD nodes with safe escaping, schema.org scaffolds, and `autumn schema-org audit`
 - [AEO](aeo.md) — agent readiness by default: Markdown for agents, `llms.txt`, AI crawler rules, MCP server card, agent skills, WebMCP, Web Bot Auth, x402
 - [Atom and RSS Feeds](feeds.md) — publishing a feed from your own models
 - [Internationalization (i18n)](i18n.md) — translating an app and serving it per locale
@@ -205,6 +207,7 @@ Looking for the API reference instead? That is
 
 - [The Data Playground](console.md) — `autumn console`, the pre-wired edit-and-run playground, and `--repl`, an interactive Rhai prompt
 - [Dev Request Inspector](dev-inspector.md) — the in-browser view of recent requests
+- [Devtools Protocol](devtools.md) — the dev-only feed behind the Autumn panel in Chrome devtools: each request's handler, SQL, htmx swap and error, joined by `X-Request-Id`
 - [Dev Error Overlay](dev-error-overlay.md) — the error page that shows the failing source line
 - [The Architecture Graph](architecture-graph.md) — `autumn graph impact Post`: what a change touches, as a query
 - [Table Ownership Boundaries](table-ownership.md) — `autumn graph check-boundaries`: fail when one module queries another module's tables
@@ -226,6 +229,7 @@ Looking for the API reference instead? That is
 - [Server Connection Limits](connection-limits.md) — header-read and idle timeouts, header size and connection caps
 - [Running behind PgBouncer / RDS Proxy](connection-poolers.md) — which features work behind a connection pooler
 - [Embedded Clustering](clustering.md) — two-node clustering with no external dependency
+- [iroh](iroh.md) — dial nodes by public key, through NAT
 - [Per-Tenant Memory Cells](tenant-cells.md) — bounding per-tenant memory, with deterministic eviction
 - [Cell and Shuffle-Shard Isolation](cell-isolation.md) — per-tenant bulkheads, tenant job lanes, shard-local jobs, the cell router, and the multi-region stance
 - [Runtime Configuration](runtime-config.md) — `autumn.toml`, profiles, and environment overrides

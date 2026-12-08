@@ -5,10 +5,9 @@ version.workspace = true
 publish = false
 
 [dependencies]
-autumn-web = { path = "../../autumn" }
-autumn-cache-redis = { path = "../../autumn-cache-redis" }
-chrono = { version = "0.4", features = ["serde"] }
-diesel = { version = "2", features = ["postgres", "chrono"] }
+autumn-web = { path = "../../crates/autumn-web" }
+autumn-cache-redis = { path = "../../crates/autumn-cache-redis" }
+diesel = { version = "2", features = ["postgres"] }
 diesel-async = { version = "0.10", features = ["postgres"] }
 futures = { workspace = true }
 pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
@@ -23,8 +22,8 @@ tracing = "0.1"
 validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
-autumn-web = { path = "../../autumn", features = ["test-support"] }
-autumn-cache-redis = { path = "../../autumn-cache-redis" }
+autumn-web = { path = "../../crates/autumn-web", features = ["test-support"] }
+autumn-cache-redis = { path = "../../crates/autumn-cache-redis" }
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
 diesel_migrations = "2"

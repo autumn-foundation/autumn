@@ -49,7 +49,7 @@ Enable the runtime by building the application with the `sqlite` cargo feature (
   `postgres`:
 
   ```toml
-  autumn-web = { version = "0.10", default-features = false, features = [
+  autumn-web = { version = "0.11", default-features = false, features = [
       "sqlite", "maud", "htmx", "tailwind", "cache-moka", "http-client", "reporting", "flash",
       # The widget families. Keep the ones the app renders.
       "widgets-search", "widgets-social", "widgets-workflow", "widgets-charts",
@@ -672,7 +672,9 @@ A fleet app can ask if one write is offsite.
 database at or before it is in the replica. `fleet.wait_replicated` waits
 for it. Wait for it before you write the second half of a write that spans
 two databases. Then a takeover cannot lose one half. See
-[Know when a write is in the replica](sqlite-fleet.md#know-when-a-write-is-in-the-replica).
+[Know when a write is in the replica](sqlite-fleet.md#know-when-a-write-is-in-the-replica),
+and for a row that moves,
+[Move rows between fleet databases](sqlite-fleet.md#move-rows-between-fleet-databases).
 
 **What you actually pay for.** Steady-state upload is the size of your WAL
 writes, not the size of your database. The `-wal` file cannot grow forever, so
@@ -801,8 +803,9 @@ as output that compiles on Postgres but breaks on SQLite.
 | `f32` | ✅ | `REAL` | |
 | `f64` | ✅ | `REAL` | |
 | `Bytea` | ✅ | `BLOB` | |
-| `NaiveDateTime` | ✅ | `Timestamp` (TEXT) | Core, ungated `diesel::sql_types::Timestamp`. |
-| `DateTime<Utc>` | ✅ | `TimestamptzSqlite` (TEXT) | RFC 3339 UTC text, so the column sorts chronologically. |
+| `CivilDateTime` (`NaiveDateTime`) | ✅ | `Timestamp` (TEXT) | Core, ungated `diesel::sql_types::Timestamp`, through `autumn_web::db::SqlDateTime`. |
+| `Timestamp` (`DateTime`) | ✅ | `TimestamptzSqlite` (TEXT) | UTC text with a `+00:00` offset (`2024-01-02 03:04:05.100+00:00`), so the column sorts chronologically. Through `autumn_web::db::SqlTimestamp`. |
+| `Date` / `time` | ✅ | `Date` / `Time` (TEXT) | `2024-01-02` / `03:04:05.100`, through `SqlDate` / `SqlTime`. |
 | `json` / `jsonb` | ✅ | `Json` (TEXT) | diesel's own `serde_json::Value` conversion. |
 | `Attachment` / `Blob` | ✅ | `TEXT` | The blob metadata JSON. `Blob` is an `autumn-web` type, so it carries its own `Text`/`Sqlite` conversion. |
 | `Enum` | ✅ | `TEXT` | The generated enum is local to your app, so `autumn generate` emits its `ToSql`/`FromSql<Text, Sqlite>` impls directly. |
@@ -835,7 +838,7 @@ use autumn_web::db::sqlite_types::SqliteUuid;
 
 let id: SqliteUuid = some_uuid.into();
 assert_eq!(id.to_string(), some_uuid.to_string());
-let back: uuid::Uuid = *id;
+let back: autumn_web::reexports::uuid::Uuid = *id;
 ```
 
 Both store `TEXT`, and both write a **canonical** form, because SQLite compares

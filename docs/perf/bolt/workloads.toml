@@ -31,6 +31,20 @@ args = ["--bench", "--profile-time", "1"]
 
 [[workload]]
 package = "autumn-web"
+bench = "app_boot"
+mode = "whole"
+env = [
+    "AUTUMN_PROFILE=prod",
+    "AUTUMN_SERVER__HOST=127.0.0.1",
+    "AUTUMN_SERVER__PORT=0",
+    "AUTUMN_SERVER__PRESTOP_GRACE_SECS=0",
+    "AUTUMN_SECURITY__SIGNING_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS=localhost",
+    "AUTUMN_SERVE_READY_FILE=/tmp/autumn-bolt-app-boot.ready",
+]
+
+[[workload]]
+package = "autumn-web"
 bench = "attribute_encryption"
 mode = "whole"
 
@@ -79,6 +93,22 @@ dhat_n = 2000
 package = "autumn-web"
 bench = "inspector"
 mode = "whole"
+
+[[workload]]
+package = "autumn-web"
+bench = "job_dispatch"
+mode = "marginal"
+args = ["--iterations", "{n}"]
+callgrind_n = 2000
+dhat_n = 500
+
+[[workload]]
+package = "autumn-web"
+bench = "webhook_send"
+mode = "marginal"
+args = ["--iterations", "{n}"]
+callgrind_n = 500
+dhat_n = 200
 
 [[workload]]
 package = "autumn-web"

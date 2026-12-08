@@ -6,13 +6,12 @@ publish = false
 default-run = "reddit-clone"
 
 [dependencies]
-autumn-web = { path = "../../autumn", features = ["mail", "ws", "presence", "storage", "multipart", "redis", "variants", "htmx", "maud", "markdown"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["mail", "ws", "presence", "storage", "multipart", "redis", "variants", "htmx", "maud", "markdown"] }
 async-stream = "0.3"
 axum = { workspace = true }
 bytes = "1"
 tokio-stream = { workspace = true }
-chrono = { version = "0.4", features = ["serde"] }
-diesel = { version = "2", features = ["postgres", "chrono", "serde_json"] }
+diesel = { version = "2", features = ["postgres", "serde_json"] }
 diesel-async = { version = "0.10", features = ["postgres"] }
 pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
 redis = { version = "1.2", features = ["aio", "tokio-comp"] }
@@ -32,13 +31,13 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-autumn-web = { path = "../../autumn", features = ["test-support", "sim-testing"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["test-support", "sim-testing"] }
 proptest = "1.4"
 tower = { workspace = true, features = ["util"] }
-autumn-storage-s3 = { path = "../../autumn-storage-s3" }
+autumn-storage-s3 = { path = "../../crates/autumn-storage-s3" }
 # default-features = false to avoid re-enabling aws-sdk-s3's legacy hyper 0.14 /
 # rustls 0.21 connector stack workspace-wide (features are additive); see the
-# aws-sdk-s3 entry in autumn-storage-s3/Cargo.toml for details.
+# aws-sdk-s3 entry in crates/autumn-storage-s3/Cargo.toml for details.
 aws-sdk-s3 = { version = "1", default-features = false, features = ["sigv4a", "default-https-client", "rt-tokio"] }
 temp-env = { version = "0.3.6", features = ["async_closure"] }
 tempfile = "3"

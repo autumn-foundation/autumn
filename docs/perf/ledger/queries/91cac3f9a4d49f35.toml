@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/data_retention.rs"
+file = "crates/autumn-web/src/data_retention.rs"
 function = "autumn_web::data_retention::resolve_cutoff"
 
 [plan]

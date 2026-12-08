@@ -317,7 +317,7 @@ Run the same gate yourself against any checkout:
 
 ```bash
 ./scripts/check-sbom.sh                     # against the working tree
-RELEASE_TAG=v0.10.0 ./scripts/check-sbom.sh  # also enforce tag agreement
+RELEASE_TAG=v0.11.0 ./scripts/check-sbom.sh  # also enforce tag agreement
 ```
 
 **Downloads during an image build are checksum-verified.** Every artifact the
@@ -400,7 +400,7 @@ error[vulnerability]: Marvin Attack: potential key recovery through timing sidec
     ├ Solution: No safe upgrade is available!
     ├ rsa v0.9.10
       └── jsonwebtoken v10.1.0
-          └── autumn-web v0.10.0
+          └── autumn-web v0.11.0
               └── my-app v0.1.0
 
 advisories FAILED
@@ -423,8 +423,9 @@ Autumn app that dependency is usually `autumn-web` itself — most of the tree
 arrives through it — so check whether a newer autumn-web release resolves a
 fixed version, and if none does yet, [open an
 issue](https://github.com/autumn-foundation/autumn/issues) and waive it locally
-with a review-by date in the meantime. (The example above is the one advisory
-you will not see fail: it ships pre-waived. Every other finding reads the same
+with a review-by date in the meantime. (The example above is from an app on
+autumn-web 0.11 or older. Newer autumn-web uses `jsonwebtoken` 12, which is on
+`rsa` 0.10 and does not carry this advisory. Every other finding reads the same
 way.)
 
 ### Waiving an advisory
@@ -445,24 +446,20 @@ one in the same crate — still fails, and the gate itself stays on. The id and
 the rationale are committed to your repository, so the decision is reviewable
 in a pull request rather than living in someone's memory.
 
-Your generated `deny.toml` has three waivers. Two are `RUSTSEC-2023-0071`
-(`rsa`) and `RUSTSEC-2026-0387` (`crypto-bigint` 0.5). Both reach an Autumn app through
-`jsonwebtoken`, which `autumn-web` compiles behind its default-on `jwt`
-feature. A fix exists upstream for `rsa` (0.10.0 final, 2026-11) but nothing
-in either dependency chain can consume it yet, and no fix an app can take
-exists for `crypto-bigint`. An app that needs neither
-JWT tenancy nor OIDC can set `default-features = false`, leave out `jwt` (and
-`oauth2`, which turns it on), and delete both waivers. A passkey app still
-reaches `rsa` through `webauthn-rs`. cargo-deny's "this waiver is unused"
-warning tells you when one of *your* waivers has gone stale.
+Your generated `deny.toml` has one waiver. Apps generated before autumn-web
+moved to `jsonwebtoken` 12 also carry `RUSTSEC-2023-0071` (`rsa` 0.9) and
+`RUSTSEC-2026-0387` (`crypto-bigint` 0.5). Upgrade `autumn-web`, re-run the
+audit, and delete the two waivers once cargo-deny reports them unused.
+cargo-deny's "this waiver is unused" warning tells you when one of *your*
+waivers has gone stale.
 
-A third waiver, `RUSTSEC-2026-0441`, is for `pin-utils`, which is
+The waiver, `RUSTSEC-2026-0441`, is for `pin-utils`, which is
 unmaintained: no one fixes a new bug in it. It reaches the graph through
 `loom`, which `autumn-web` names only for its own `cfg(loom_models)` model
 checks. A normal build never compiles it, but cargo-deny audits every target.
 No `loom` release drops it yet.
 
-Those waivers are why a freshly scaffolded app's CI is green on day one instead
+That waiver is why a freshly scaffolded app's CI is green on day one instead
 of red on the first push. Autumn's CI generates each app flavor and audits it with
 that policy on every run. The shipped waiver set cannot stop covering the
 scaffold without a red build.

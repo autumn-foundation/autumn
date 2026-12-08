@@ -235,7 +235,7 @@ async fn comment(
         )
         .await
     {
-        tracing::warn!(error = %e, "web push failed; the in-app notification still stands");
+        autumn_web::reexports::tracing::warn!(error = %e, "web push failed; the in-app notification still stands");
     }
 
     Ok("ok")

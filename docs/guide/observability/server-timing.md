@@ -119,3 +119,10 @@ This is a documented limitation, not a bug: `server_timing` is a
 development-oriented, off-by-default feature. If you rely on your own Diesel
 instrumentation in a given environment, keep `server_timing` disabled there
 (it already defaults off outside the `dev`/`development` profiles).
+
+## Beyond the totals
+
+`Server-Timing` carries totals only: the time and the count, not the
+statements. In the `dev` profile, `[dev] devtools = true` serves each
+request's statements, N+1 template and error at `/_autumn/devtools`, matched
+to the request by `X-Request-Id`. See [Devtools Protocol](../devtools.md).

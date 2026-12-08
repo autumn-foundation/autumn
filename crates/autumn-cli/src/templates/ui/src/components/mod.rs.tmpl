@@ -1,0 +1,15 @@
+//! One module for each component. `autumn generate ui <name>` adds a module
+//! and registers it at the two marked lines.
+
+use autumn_ui::fixture::Catalogue;
+
+pub mod greeting;
+// autumn:ui-modules
+
+/// Add the fixtures and mock routes of each component.
+#[must_use]
+pub fn register(catalogue: Catalogue) -> Catalogue {
+    let catalogue = greeting::register(catalogue);
+    // autumn:ui-register
+    catalogue
+}

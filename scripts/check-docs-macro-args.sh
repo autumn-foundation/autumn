@@ -25,7 +25,7 @@
 # The baseline run found five occurrences of one spelling:
 # `#[secured(policy = "…")]`, across `docs/guide/downloads.md` (twice),
 # `skills/autumn-web/references/examples.md`, and — the sharp half — the
-# rustdoc module headers of `autumn/src/download.rs` and `autumn/src/range.rs`,
+# rustdoc module headers of `crates/autumn-web/src/download.rs` and `crates/autumn-web/src/range.rs`,
 # which ship to docs.rs as the landing pages for `Download` and ranged
 # responses. `#[secured]` has never had a `policy` key: its grammar is bare
 # role literals and/or `scopes = ["…"]`, and a `policy` key lands on the
@@ -44,7 +44,7 @@
 # ── Truth set ────────────────────────────────────────────────────────────────
 #
 # The accepted keys are read out of each macro's own source in
-# `autumn-macros/src/`, never from a snapshot: a renamed key lands in the same
+# `crates/autumn-macros/src/`, never from a snapshot: a renamed key lands in the same
 # commit as the rename, so this gate cannot go stale behind the crate it
 # checks. A macro's argument grammar is expressed in exactly one of a handful
 # of shapes, and the extractor reads all of them:
@@ -220,7 +220,7 @@
 # guide's `# 0.3.x` block is *supposed* to show the spelling that no longer
 # works; gating it would force the record to lie.
 #
-# Test trees are excluded from the rustdoc half: `autumn/tests/compile-fail/`
+# Test trees are excluded from the rustdoc half: `crates/autumn-web/tests/compile-fail/`
 # exists to hold code that must not compile.
 #
 # ── Waivers ──────────────────────────────────────────────────────────────────
@@ -280,11 +280,11 @@ ROOT = pathlib.Path(sys.argv[2])
 # `wire/` files, so its root stays last. Listed earlier, it would hand the
 # route verbs its `parse.rs` in place of the route argument parser.
 MACRO_SRCS = (
-    ROOT / "autumn-macros" / "src",
-    ROOT / "autumn-macros-model" / "src",
-    ROOT / "autumn-macros-repository" / "src",
+    ROOT / "crates" / "autumn-macros" / "src",
+    ROOT / "crates" / "autumn-macros-model" / "src",
+    ROOT / "crates" / "autumn-macros-repository" / "src",
     # `query_budget.rs` and `agent_authority.rs` live in the support library.
-    ROOT / "autumn-macros-support" / "src",
+    ROOT / "crates" / "autumn-macros-support" / "src",
 )
 
 
@@ -841,16 +841,17 @@ ARCHIVE_FILES = (
 
 # Publishable crates whose rustdoc ships to docs.rs.
 RUSTDOC_CRATES = (
-    "autumn",
-    "autumn-cli",
-    "autumn-macros",
-    "autumn-edge",
-    "autumn-search",
-    "autumn-storage-s3",
-    "autumn-cache-redis",
-    "autumn-schema-core",
-    "autumn-admin-plugin",
-    "autumn-media-plugin",
+    "crates/autumn-web",
+    "crates/autumn-cli",
+    "crates/autumn-macros",
+    "crates/autumn-edge",
+    "crates/autumn-search",
+    "crates/autumn-storage-s3",
+    "crates/autumn-cache-redis",
+    "crates/autumn-schema-core",
+    "crates/autumn-devtools-core",
+    "crates/autumn-admin-plugin",
+    "crates/autumn-media-plugin",
 )
 
 BLOCKQUOTE = re.compile(r"^[ \t]*(?:>[ \t]?)+")
@@ -1046,7 +1047,7 @@ def top_level_keys(args, macro=None):
 
 # A call site may qualify the macro: `#[autumn_web::repository(...)]` and
 # `#[autumn_macros::model(...)]` are documented, idiomatic forms and appear in
-# shipped rustdoc (`autumn/src/aggregate.rs`, `autumn/src/classify/mod.rs`).
+# shipped rustdoc (`crates/autumn-web/src/aggregate.rs`, `crates/autumn-web/src/classify/mod.rs`).
 # Requiring the bare name would leave every qualified invocation ungated.
 # Rust permits whitespace between an attribute path and its delimiter, so
 # `#[secured (policy = "x")]` is a valid invocation the macro still rejects.
@@ -1478,8 +1479,10 @@ def rustdoc_files():
     out = []
     for crate in RUSTDOC_CRATES:
         src = ROOT / crate / "src"
-        if src.exists():
-            out.extend(sorted(src.rglob("*.rs")))
+        # A listed crate that is gone is a stale list, not an empty corpus.
+        if not src.is_dir():
+            sys.exit(f"error: RUSTDOC_CRATES names {crate}, which has no src/")
+        out.extend(sorted(src.rglob("*.rs")))
     return out
 
 
@@ -4553,7 +4556,7 @@ Fix each one where it lives:
   - wrong key       -> use the key the macro parses (the `accepts:` line lists
                        them, read out of the macro's own source)
   - key not shipped -> land the macro change first; this gate reads
-                       `autumn-macros/src/`, so a new key needs no snapshot
+                       `crates/autumn-macros/src/`, so a new key needs no snapshot
                        update
   - another framework's name, shown for comparison -> waive it beside the
                        passage, with the Autumn spelling in the reason:

@@ -4,7 +4,7 @@ Enable the optional mail subsystem when your app needs password resets, signup
 confirmations, or transactional notifications:
 
 ```toml
-autumn-web = { version = "0.10", features = ["mail"] }
+autumn-web = { version = "0.11", features = ["mail"] }
 ```
 
 ## Configuration
@@ -138,7 +138,7 @@ queue/worker when the mail itself must survive restarts.
 
 ```rust,no_run
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 // Inside a db.tx block:
 async fn register(mut db: Db, mailer: Mailer) -> AutumnResult<()> {
@@ -410,7 +410,7 @@ from your mail provider, which Autumn verifies, parses into an
 Receiving is its own Cargo feature, and it does not come with `mail`:
 
 ```toml
-autumn-web = { version = "0.10", features = ["mail", "inbound-mailgun"] }
+autumn-web = { version = "0.11", features = ["mail", "inbound-mailgun"] }
 ```
 
 `inbound-mail` is the base feature — it carries the router, the RFC 5322 parser,
@@ -437,12 +437,25 @@ endpoint whose signing key is empty answers `500` to every request rather than
 accept unsigned mail, a bad signature or a timestamp outside the window is
 `401`, and the SES cases are below.
 
-**Nothing here de-duplicates.** Mailgun's timestamp check is a freshness bound,
-not replay protection: it caps how long a captured request stays usable at five
-minutes, and within that window the same `timestamp`/`token`/`signature` triple
-is accepted every time it arrives, because no delivery identifier is retained.
-Providers redeliver on their own schedule too, so a handler sees the same
-message more than once for reasons that have nothing to do with an attacker.
+**The Mailgun signature does not cover the message.** Mailgun signs
+`timestamp || token` only. `from`, `to`, `subject` and the body are outside
+the signature, so a captured `timestamp`/`token`/`signature` triple could carry
+any message. A Mailgun endpoint therefore accepts each signed token once:
+
+- The first request with a token is dispatched. A later request with the same
+  token, inside the 5-minute window, gets `200` and dispatches nothing. Mailgun
+  stops retrying, and a second body on a captured signature goes nowhere.
+- A request with a token whose first request is still dispatching gets `409`.
+  Mailgun retries it, so it is not lost if the first dispatch fails.
+- When dispatch does not finish (a handler error, a panic, or the request
+  timeout), the token is released, so Mailgun's retry is dispatched.
+- The tokens are kept in memory, one set per endpoint per process. Each replica
+  of a multi-replica app keeps its own set, so the guarantee is per replica.
+- An endpoint keeps at most 100,000 live tokens. Past that it answers `503`
+  until tokens leave the window.
+
+The generic and SES endpoints keep no such record, and providers redeliver on
+their own schedule, so a handler can still see the same message more than once.
 
 So make any handler with side effects idempotent, keyed on something that
 identifies the **message** rather than the conversation.
@@ -454,9 +467,10 @@ carries the same value and you would drop all but the first. `Message-Id` comes
 from the sender, so scope the key to its endpoint and expire it rather than
 trusting it as a globally unique id.
 
-This is the one place inbound mail differs from
-[`autumn generate webhook`](generators.md#autumn-generate-webhook), whose
-`SignedWebhook` extractor does keep replay markers.
+The token set covers one process, so do not count on it across replicas. The
+[`autumn generate webhook`](generators.md#autumn-generate-webhook)
+`SignedWebhook` extractor differs here: its replay markers can live in Redis,
+which all replicas share.
 
 > **The generic endpoint is unauthenticated by default.** `generic(path)`
 > leaves both `signing_key` and `signing_key_env` unset, and with no key the
@@ -518,6 +532,16 @@ partitions are supported. Other partitions get `401`.
 - `SubscribeURL` must be `/?Action=ConfirmSubscription` with your `TopicArn`.
   Any other URL gets `400` and Autumn does not fetch it.
 
+To post unsigned SNS fixtures in a test, call
+`InboundMailRouter::dangerously_skip_sns_verification()` on that test's router.
+It turns off the signature and `TopicArn` checks on that router's SES endpoints
+only, and logs a warning for each one. The process-wide
+`inbound_mail::SKIP_SNS_VERIFICATION` flag still works but is deprecated: it
+turns verification off for every other test in the same binary too.
+`AUTUMN_SES_SKIP_SNS_VERIFICATION=1` also still turns verification off for
+the whole process. The first request it lets through logs an error in a `prod`
+profile and a warning in all others.
+
 The SES adapter also needs the `inbound-ses` feature specifically: with only
 `inbound-mail` enabled the SNS signature verifier is not compiled in, and rather
 than accept unauthenticated notifications the endpoint answers `503` to all of
@@ -536,7 +560,7 @@ use autumn_web::inbound_mail::{InboundEmail, InboundMailEndpointConfig, InboundM
 
 #[inbound_mail(to = "support@company.com")]
 async fn support(email: InboundEmail) -> AutumnResult<()> {
-    tracing::info!(from = %email.from, subject = %email.subject, "support mail");
+    autumn_web::reexports::tracing::info!(from = %email.from, subject = %email.subject, "support mail");
     Ok(())
 }
 ```
@@ -587,7 +611,7 @@ use autumn_web::inbound_mail::InboundEmail;
 #[inbound_mail(to = "replies+{token}@app.example")]
 async fn reply(email: InboundEmail) -> AutumnResult<()> {
     let thread_id = email.plus_token().unwrap_or_default();
-    tracing::info!(thread_id, "reply received");
+    autumn_web::reexports::tracing::info!(thread_id, "reply received");
     Ok(())
 }
 ```

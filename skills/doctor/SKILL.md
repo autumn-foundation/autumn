@@ -52,7 +52,7 @@ Doctor results (exit <N>):
 
 If the command is not found, tell the user to install:
 ```bash
-cargo install autumn-cli --version 0.5.0
+cargo install autumn-cli --version 0.11.0
 ```
 
 ## Common FAIL remedies
@@ -66,7 +66,7 @@ These names match what `autumn doctor --json` actually emits in the `name` field
 | `db_connectivity` | Verify `AUTUMN_DATABASE__PRIMARY_URL` and that Postgres is reachable |
 | `trusted_hosts` | Set explicit `[security] trusted_hosts` in `autumn.toml` for production |
 | `rate_limit_key_strategy` | Set `rate_limit.key_strategy` to `"ip"`, `"api_token"`, or `"authenticated_principal"` |
-| `version_compat` | Upgrade `autumn-cli` to match the framework version: `cargo install autumn-cli --version 0.5.0` |
+| `version_compat` | Upgrade `autumn-cli` to the same minor version as the project's `autumn-web` (for 0.11: `cargo install autumn-cli --version 0.11.0`) |
 | `dotenv` | Copy `.env.example` to `.env` and fill in local values, or add every present secret dotenv file (`.env`, `.env.local`, and any `.env.<profile>.local`) to `.gitignore` if it is not already ignored — committable `.env.<profile>` files are left alone (warns only; never fails) |
 | `jobs_queue_coverage` **(trunk-dev)** | Add the uncovered queue(s) to a tier's `jobs.pin` in `[jobs.fleet].tiers`, or run an unpinned tier that drains everything (fails once `[jobs.fleet]` is declared and a needed queue is uncovered; informational when `[jobs.fleet]` is absent) |
 | `offsite_backup` **(trunk-dev)** | Set `backup.offsite.s3.bucket`, or set `backup.offsite.allow_shared_bucket = true` if intentionally reusing the app `[storage.s3]` bucket |
@@ -201,6 +201,36 @@ configuration:
   expired/not-yet-valid leaf or intermediate certificate.
 
 See issue #1852.
+
+## HTTP/3 check
+
+`autumn doctor` has an `http3` check for `[server.http3]`:
+
+- **Pass** — HTTP/3 is off, or it is on with `[server.tls]`. The detail names
+  the UDP port. Make sure that this port is open end to end.
+- **Warn** — HTTP/3 is on and Linux `net.core.rmem_max` is below 7500000 bytes.
+- **Fail** — HTTP/3 is on without `[server.tls]`. The app does not start.
+
+The check reads the config only. It cannot see whether the app was built with
+the `http3` feature. Without the feature, the app does not start.
+
+## iroh check
+
+`autumn doctor` has an `iroh` check for `[iroh]`:
+
+- **Pass** — iroh is off, or it is on with an owner-only key file (or none
+  yet: the app creates it). The detail names the relay and lookup modes, and
+  says when peers need a direct address.
+- **Warn** — doctor cannot read the key file, or group or others can access
+  it and `allow_readable_secret_key = true` lets it through. Also when
+  `serve_app_to_any_peer` or `[cluster] accept_any_iroh_peer` lets any peer
+  in, with no `allowed_peers`, and when a cluster on iroh has no
+  `seed_peers`. The detail names every warning.
+- **Fail** — group or others can access the key file, the file holds no key,
+  `[cluster] enabled = true` with `transport = "iroh"` and `[iroh]` off, or
+  `serve_app = true` with no `allowed_peers` and no `serve_app_to_any_peer`.
+
+See `docs/guide/iroh.md`.
 
 ## mTLS client-auth check (0.8.0, issue #1640)
 

@@ -45,7 +45,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 RETRIES="${ADVISORY_DB_FETCH_RETRIES:-3}"
-SCAFFOLD_POLICY="autumn-cli/src/templates/deny.toml.tmpl"
+SCAFFOLD_POLICY="crates/autumn-cli/src/templates/deny.toml.tmpl"
 # The known-vulnerable dependency the self-test injects. `time` 0.1.x is
 # permanently affected by RUSTSEC-2020-0071 (the fix landed in 0.2.23), so this
 # fixture cannot silently stop being vulnerable the way a pinned modern crate
@@ -171,7 +171,7 @@ audit_generated_apps() {
     cat >> "${work}/${name}/Cargo.toml" <<TOML
 
 [patch.crates-io]
-autumn-web = { path = "${root}/autumn" }
+autumn-web = { path = "${root}/crates/autumn-web" }
 TOML
     (
       cd "${work}/${name}"

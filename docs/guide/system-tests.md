@@ -45,7 +45,7 @@ In your app's `Cargo.toml`:
 
 ```toml
 [dev-dependencies]
-autumn-web = { version = "0.10", features = ["system-tests"] }
+autumn-web = { version = "0.11", features = ["system-tests"] }
 
 [features]
 system-tests = ["autumn-web/system-tests"]
@@ -143,16 +143,16 @@ serves. It accepts the same Tower layers as
 
 ```rust
 async fn scope_to_tenant(
-    mut req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
+    mut req: autumn_web::reexports::axum::extract::Request,
+    next: autumn_web::reexports::axum::middleware::Next,
+) -> autumn_web::reexports::axum::response::Response {
     req.extensions_mut().insert(TenantId("acme-corp"));
     next.run(req).await
 }
 
 let runner = SystemTest::new()
     .routes(routes![index, create_todo])
-    .layer(axum::middleware::from_fn(scope_to_tenant))
+    .layer(autumn_web::reexports::axum::middleware::from_fn(scope_to_tenant))
     .build()
     .await
     .unwrap();

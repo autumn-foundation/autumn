@@ -62,9 +62,9 @@ the cargo-metadata helpers in `autumn-cli`.
 
 **Mechanism: unconfirmed — the missing capture *is* the finding.** `autumn
 setup` resolves the scaffolded `tier1_app`'s manifest via `cargo metadata
---format-version=1 --no-deps` (`autumn-cli/src/build.rs:875`'s
+--format-version=1 --no-deps` (`crates/autumn-cli/src/build.rs:875`'s
 `read_cargo_metadata`, duplicated near-identically in
-`autumn-cli/src/routes.rs:280` and `autumn-cli/src/dev.rs:1916`). All three
+`crates/autumn-cli/src/routes.rs:280` and `crates/autumn-cli/src/dev.rs:1916`). All three
 call sites, on a non-zero `cargo` exit, printed only a generic `"✗ Failed to
 read cargo metadata"` and exited — `cargo`'s own stderr was captured by
 `Command::output()` but never written anywhere, so neither occurrence's CI log
@@ -168,7 +168,7 @@ get_job_logs(job_id=108534929493, return_content=true, tail_lines=100)
 Confirm the fix's reach (three call sites, one deliberately excluded):
 
 ```
-grep -n "Failed to read cargo metadata" autumn-cli/src/*.rs
+grep -n "Failed to read cargo metadata" crates/autumn-cli/src/*.rs
 # -> build.rs:882, routes.rs:287, dev.rs:1923 (now each followed by an
 #    eprintln! of output.stderr); dev.rs's try_cargo_metadata (~1938) has no
 #    such message by design and is unchanged

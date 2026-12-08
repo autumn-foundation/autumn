@@ -11,7 +11,7 @@ endpoints, profile-aware configuration, and a project CLI behind a Spring
 Boot-style developer experience.
 
 > **Version note:** This guide tracks the published `autumn-web` and
-> `autumn-cli` **0.10.x** release line. If you are working from a source
+> `autumn-cli` **0.11.x** release line. If you are working from a source
 > checkout of the Autumn repository, the workspace may be ahead of the
 > published crates — see [local development](#local-development) below.
 
@@ -26,17 +26,22 @@ around Rust web frameworks and just want CRUD on screen, jump straight to
 ## Prerequisites
 
 - **Rust 1.97.0+** (edition 2024) — install via [rustup](https://rustup.rs/)
-- **The PostgreSQL client library (`libpq`)** — required to *build*, not just
-  to run. The `postgres` feature is on by default, so a fresh project links `libpq`
-  even before you configure a database. Install `libpq-dev` (Debian/Ubuntu),
-  `libpq` (Homebrew), or `postgresql-devel` (Fedora/RHEL).
 - **A reachable PostgreSQL server** — needed from
   [Add a database](#add-a-database) onward. The first run works without one;
   there is a Docker one-liner below when you get there.
-- **The Diesel CLI** — `autumn migrate` shells out to it. Install it once:
+- **The Diesel CLI** — `autumn migrate` shells out to it. Its `postgres`
+  feature links the PostgreSQL client library (`libpq`), so install that
+  first, then the CLI, once:
   ```bash
+  sudo apt-get install -y libpq-dev                 # Debian/Ubuntu
+  sudo dnf install -y libpq-devel                   # Fedora
+  brew install libpq && brew link --force libpq     # macOS (Homebrew)
   cargo install diesel_cli --no-default-features --features postgres
   ```
+  Without `libpq` the install fails after a minute or two of compiling with
+  `unable to find library -lpq`. Your app does not need it: `autumn-web`
+  builds its own copy of libpq, so `autumn new` and `cargo build` work on a
+  machine without it.
 
 Verify your toolchain:
 
@@ -57,9 +62,9 @@ directions — pick by what you want to *drop*, not by what you want to build:
 >
 > **Building a JSON API?** `autumn new my-app --api` drops the view stack —
 > Maud, Tailwind, htmx, the whole `static/` tree — but **keeps** the database
-> and migrations. The `libpq` prerequisite above still applies to it; the HTML,
-> Tailwind, and htmx sections of this guide do not. The two flags are not
-> combinable.
+> and migrations. The Diesel CLI prerequisite above (with its `libpq`) still
+> applies to it; the HTML, Tailwind, and htmx sections of this guide do not.
+> The two flags are not combinable.
 
 ---
 
@@ -85,7 +90,7 @@ directory.
 To build it from crates.io instead:
 
 ```bash
-cargo install autumn-cli --version 0.10.0
+cargo install autumn-cli --version 0.11.0
 ```
 
 ### Local development
@@ -94,7 +99,7 @@ For local development only, from an Autumn source checkout, install the CLI you
 just built:
 
 ```bash
-cargo install --path autumn-cli
+cargo install --path crates/autumn-cli
 ```
 
 Between releases the workspace can be ahead of the published crates while the
@@ -103,8 +108,8 @@ work, only for a release. So `autumn new` pins whatever `autumn-web` version
 your source-built CLI was compiled with, and that number is normally already
 on crates.io; it is the *code* behind it that has moved on. That means
 `autumn doctor`'s `version_compat` check, which compares version strings, will
-print a reassuring `✅ version_compat — autumn-cli 0.10.0 matches autumn-web
-0.10.0` even when your checkout and the published crate have diverged — it has
+print a reassuring `✅ version_compat — autumn-cli 0.11.0 matches autumn-web
+0.11.0` even when your checkout and the published crate have diverged — it has
 no way to see API drift that the version number doesn't carry.
 
 The real symptom is a `cargo build` failure right after `autumn new`, usually
@@ -220,7 +225,7 @@ On a fresh project, before `autumn setup`, you will see something like:
 🍂 autumn doctor
 
 ✅ rust_toolchain — rustc 1.97.0 ≥ MSRV 1.97.0
-✅ version_compat — autumn-cli 0.10.0 matches autumn-web 0.10.0
+✅ version_compat — autumn-cli 0.11.0 matches autumn-web 0.11.0
 ✅ autumn_toml — autumn.toml and profile configurations are valid
 ✅ database_topology — database not configured
 ✅ port_bindable — port 3000 is available
@@ -302,7 +307,7 @@ routes are live immediately:
 `/health` responds with:
 
 ```json
-{ "status": "ok", "version": "0.10.0" }
+{ "status": "ok", "version": "0.11.0" }
 ```
 
 Press **Ctrl+C** to stop the server. Shutdown is graceful, draining in-flight
@@ -717,7 +722,9 @@ pub struct Todo {
     pub id: i64,
     pub title: String,
     pub completed: bool,
-    pub created_at: chrono::NaiveDateTime,
+    // Diesel cannot load a `jiff` value directly; Autumn's wrapper converts it.
+    #[diesel(deserialize_as = autumn_web::db::SqlDateTime)]
+    pub created_at: autumn_web::time::civil::DateTime,
 }
 
 #[derive(Insertable, Deserialize)]
@@ -740,7 +747,7 @@ pub struct Todo {
     pub id: i64,
     pub title: String,
     pub completed: bool,
-    pub created_at: chrono::NaiveDateTime,
+    pub created_at: autumn_web::time::civil::DateTime,
 }
 ```
 
@@ -758,12 +765,14 @@ your code referred to Diesel's traits:
 
 ```toml
 [dependencies]
-autumn-web = "0.10"
-chrono = { version = "0.4", features = ["serde"] }
-diesel = { version = "2", features = ["postgres", "chrono"] }
-diesel-async = { version = "0.9", features = ["postgres"] }
+autumn-web = "0.11"
+diesel = { version = "2", features = ["postgres"] }
+diesel-async = { version = "0.10", features = ["postgres"] }
 serde = { version = "1", features = ["derive"] }
 ```
+
+Dates and times come from `autumn_web::time`, which re-exports `jiff`, so
+there is no date crate to add.
 
 (`autumn generate scaffold` adds these for you — another reason to let the
 generator lay down the first resource.)
@@ -1506,7 +1515,10 @@ cargo test
 
 For database-backed tests, `autumn test` resolves a `*_test` database URL,
 creates it, migrates it, and then shells out to `cargo test` with
-`AUTUMN_ENV=test` exported — refusing to run against a non-test database name:
+`AUTUMN_ENV=test` exported — refusing to run against a non-test database name.
+In a root package with workspace members and no `default-members`, such as an
+app made by `autumn new --ui`, it runs `cargo test --workspace`, so the
+members' tests run too:
 
 ```bash
 autumn test

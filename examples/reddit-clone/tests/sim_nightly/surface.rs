@@ -156,7 +156,7 @@ fn ident(text: &str) -> &str {
 fn surface() -> Vec<(String, String)> {
     let mut items = BTreeSet::new();
     for file in SURFACE_FILES {
-        let path = workspace_root().join("autumn/src").join(file);
+        let path = workspace_root().join("crates/autumn-web/src").join(file);
         let source = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
         items.extend(public_fns(file, &source));

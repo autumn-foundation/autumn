@@ -1,36 +1,37 @@
-# autumn-web API Reference (0.10.0)
+# autumn-web API Reference (0.11.0)
 
 Use this file as a quick map for public names, features, dependency versions,
 and config keys. Verify against current source when exact code matters.
 
-Version identity: this reference tracks **0.10.0**, the current release line,
+Version identity: this reference tracks **0.11.0**, the current release line,
 which is also the version `trunk-dev` carries. Entries carry the release they
 arrived in: **(0.6.0)** is absent from 0.5.x, **(0.7.0)** is absent from 0.6.x and
 earlier, **(0.8.0)** is absent from 0.7.x and earlier, **(0.9.0)** is absent
-from 0.8.x and earlier, and **(0.10.0)** is absent from 0.9.x and earlier.
+from 0.8.x and earlier, **(0.10.0)** is absent from 0.9.x and earlier, and
+**(0.11.0)** is absent from 0.10.x and earlier.
 Unmarked entries predate 0.6.0.
 
 ## Published crates
 
 | Crate | Directory | Notes |
 |---|---|---|
-| `autumn-macros-support` | `autumn-macros-support/` | Shared codegen helpers; no Autumn runtime deps, every macro crate pins it, so publish first |
-| `autumn-macros` | `autumn-macros/` | Core proc macros (routes, handlers, edge); depends on `autumn-macros-support` |
-| `autumn-macros-model` | `autumn-macros-model/` | `#[model]` / `#[commentable]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-macros-repository` | `autumn-macros-repository/` | `#[repository]` / `#[service]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-schema-core` | `autumn-schema-core/` | Schema primitives shared by the CLI; no Autumn runtime deps |
-| `autumn-edge` | `autumn-edge/` | Edge/WASM capsule runtime; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
-| `autumn-web` | `autumn/` | Main framework crate; import path `autumn_web` |
-| `autumn-cli` | `autumn-cli/` | Binary crate; binary name `autumn` |
-| `autumn-admin-plugin` | `autumn-admin-plugin/` | First-party admin UI plugin |
-| `autumn-media-plugin` | `autumn-media-plugin/` | Live-streaming media plugin (broadcast + rooms) |
-| `autumn-storage-s3` | `autumn-storage-s3/` | S3-compatible `BlobStore` plugin |
-| `autumn-cache-redis` | `autumn-cache-redis/` | Redis cache plugin |
-| `autumn-search` | `autumn-search/` | Keyword + vector search plugin |
-| `autumn-billing` | `autumn-billing/` | Stripe subscription billing plugin |
+| `autumn-macros-support` | `crates/autumn-macros-support/` | Shared codegen helpers; no Autumn runtime deps, every macro crate pins it, so publish first |
+| `autumn-macros` | `crates/autumn-macros/` | Core proc macros (routes, handlers, edge); depends on `autumn-macros-support` |
+| `autumn-macros-model` | `crates/autumn-macros-model/` | `#[model]` / `#[commentable]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-macros-repository` | `crates/autumn-macros-repository/` | `#[repository]` / `#[service]` codegen; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-schema-core` | `crates/autumn-schema-core/` | Schema primitives shared by the CLI; no Autumn runtime deps |
+| `autumn-edge` | `crates/autumn-edge/` | Edge/WASM capsule runtime; `autumn-web` pins it (optionally) so it publishes before `autumn-web` |
+| `autumn-web` | `crates/autumn-web/` | Main framework crate; import path `autumn_web` |
+| `autumn-cli` | `crates/autumn-cli/` | Binary crate; binary name `autumn` |
+| `autumn-admin-plugin` | `crates/autumn-admin-plugin/` | First-party admin UI plugin |
+| `autumn-media-plugin` | `crates/autumn-media-plugin/` | Live-streaming media plugin (broadcast + rooms) |
+| `autumn-storage-s3` | `crates/autumn-storage-s3/` | S3-compatible `BlobStore` plugin |
+| `autumn-cache-redis` | `crates/autumn-cache-redis/` | Redis cache plugin |
+| `autumn-search` | `crates/autumn-search/` | Keyword + vector search plugin |
+| `autumn-billing` | `crates/autumn-billing/` | Stripe subscription billing plugin |
 
 All publishable crates share the `[workspace.package]` version and release
-together at `0.10.0`. This table lists the same crates, in the same order, as
+together at `0.11.0`. This table lists the same crates, in the same order, as
 `CRATES` in `scripts/check-publish-dry-run.sh` — that script is the executable
 copy of the publish order.
 
@@ -134,7 +135,7 @@ copy of the publish order.
 | `#[public]` | Marks a route handler as deliberately unauthenticated for the `autumn routes audit` coverage manifest — mirrors `#[secured]`, classifying the route `public` vs `gated`/`framework`/`unclassified` (0.6.0, #1604) |
 | `#[authorize]` | Record-level policy guard |
 | `#[api_doc]` | Route OpenAPI metadata |
-| `#[derive(OpenApiSchema)]` | Field-accurate component schema for a plain `Query<T>` / `Json<T>` type, registered in the back-fill inventory so no `register_schema` call is needed. Named-field structs, and enums whose variants are all unit variants (a JSON string enum honoring `rename` / `rename_all` / `skip`). Generic types, tuple structs, data-carrying variants and non-default enum representations (`#[serde(tag/content/untagged)]`) are compile errors — write the impl by hand for those. `#[model]` types register themselves and need no derive (#802). Scalar fields (`Uuid`, `DateTime`, `NaiveDate`, `NaiveDateTime`, `Decimal`, `SqliteUuid`, `SqliteDecimal`) document as inline scalars, never `$ref`. `Decimal` is `string`/`decimal`, or `number` if serde writes a number (#2582) |
+| `#[derive(OpenApiSchema)]` | Field-accurate component schema for a plain `Query<T>` / `Json<T>` type, registered in the back-fill inventory so no `register_schema` call is needed. Named-field structs, and enums whose variants are all unit variants (a JSON string enum honoring `rename` / `rename_all` / `skip`). Generic types, tuple structs, data-carrying variants and non-default enum representations (`#[serde(tag/content/untagged)]`) are compile errors — write the impl by hand for those. `#[model]` types register themselves and need no derive (#802). Scalar fields (`Uuid`, `Timestamp`, `civil::Date`, `civil::DateTime`, `civil::Time`, `Decimal`, `SqliteUuid`, `SqliteDecimal`) document as inline scalars, never `$ref`. `Decimal` is `string`/`decimal`, or `number` if serde writes a number (#2582) |
 | `#[oauth2_callback]` | OAuth2/OIDC callback route |
 | `#[cached]` | Memoize function results; `key(a, b)` narrows the cache key, `reads(Model, …)` declares the cache-coherence dependency set, `acknowledge_stale = "…"` opts out of the gate (#1716) |
 | `#[scheduled]`, `tasks![...]` | Recurring scheduled tasks |
@@ -206,7 +207,7 @@ consumed by `#[model]` itself, not separately-registered proc macros.
 `#[has_many(Target, through = join_table)]` declares a
 many-to-many association through a join table, adding `add_{singular}` /
 `remove_{singular}` / `set_{plural}` mutation helpers to the generated
-`#[repository]`. See the `#[model]` doc comment in `autumn-macros/src/lib.rs`
+`#[repository]`. See the `#[model]` doc comment in `crates/autumn-macros/src/lib.rs`
 and `docs/adr/0008-associations-and-eager-loading.md`.
 
 `#[model]` also consumes the `#[state_machine(transitions(from -> to,
@@ -492,7 +493,7 @@ use autumn_web::commentable::{Comment, CommentNode, ThreadPage};
 async fn add_comment(&self, parent_id: i64, author_id: i64, body: &str,
                      reply_to: Option<i64>) -> AutumnResult<Comment>;
 async fn comment_thread(&self, parent_id: i64) -> AutumnResult<Vec<CommentNode>>;
-// One page of top-level comments and all their replies (#3325).
+// One page of top-level comments and all their replies (0.11.0, #3325).
 async fn comment_thread_page(&self, parent_id: i64, after: Option<i64>,
                              page_size: usize) -> AutumnResult<ThreadPage>;
 // The page that shows `comment_id`.
@@ -502,7 +503,7 @@ async fn delete_comment(&self, parent_id: i64, comment_id: i64) -> AutumnResult<
 async fn recompute_comment_count(&self, parent_id: i64) -> AutumnResult<i64>;
 
 pub struct Comment { pub id: i64, pub parent_id: Option<i64>, pub author_id: i64,
-                     pub body: String, pub created_at: chrono::NaiveDateTime,
+                     pub body: String, pub created_at: autumn_web::time::civil::DateTime,
                      pub author_name: Option<String> }
 pub struct CommentNode { pub comment: Comment, pub depth: usize,
                          pub replies: Vec<CommentNode> }
@@ -700,7 +701,7 @@ delete actions remain last-write-wins.
   (up to `n`, default 1). It returns the first output and drops the rest.
   `allow` is asked before each extra copy; return `false` (for example from a
   retry budget) to stop hedging. Only hedge calls that are safe to run twice.
-- `hedge::adaptive::AdaptiveHedge::new(initial)` learns the delay instead:
+- (0.11.0) `hedge::adaptive::AdaptiveHedge::new(initial)` learns the delay instead:
   `hedge.run(allow, |attempt| fut)` hedges at the p95 of the last 256 calls
   (`with_quantile`, `with_window`, `with_warm_up`, `with_bounds(floor,
   ceiling)`, `with_max_hedges`), using `initial` until 20 samples are in.
@@ -758,7 +759,7 @@ Needs the `sla` feature. Deadlines in business time. The clock runs only in work
 only the injected `Clock`.
 
 - `BusinessCalendar::new()` / `::weekdays(hours)` + `.hours(Weekday, hours)` /
-  `.holiday(NaiveDate)` / `.annual_holiday(month, day)` / `.zone(Tz)` /
+  `.holiday(civil::Date)` / `.annual_holiday(month, day)` / `.zone(jiff::tz::TimeZone)` /
   `.business_day(Duration)`; reads: `working_time(from, to, tz)`,
   `deadline(from, budget, tz)`, `is_working`, `next_working_instant`,
   `day_length`, `is_holiday`, `home_zone`.
@@ -843,7 +844,7 @@ Free functions rendering changeset-aware, accessible inputs:
   `File` field ⇒ `enctype="multipart/form-data"`), and **(0.10.0, #3405)**
   `Switch`, `Range { step }`, `Radio { options }`, `CheckboxGroup { options }`,
   `Segmented { options }`, `Email`, `Tel`, `Url`, `Time` (derived for a
-  `NaiveTime` column), `Month`, `Color`, `Hidden`, and **(0.10.0, #3412)**
+  `civil::Time` column), `Month`, `Color`, `Hidden`, and **(0.10.0, #3412)**
   `Otp(OtpFormat)`.
 - **(0.10.0, #3412)** `otp_input`, `required_otp_input`,
   `otp_input_with(.., OtpFormat, &FieldOptions)`: one
@@ -866,7 +867,7 @@ Free functions rendering changeset-aware, accessible inputs:
   `range_input(.., step)`, `radio_group(.., &[(value, label)])`,
   `checkbox_group(..)` (bind `#[serde(default)] Vec<String>`; prefilled from
   `Changeset::field_values`), `segmented_control(..)`, `email_input`,
-  `tel_input`, `url_input`, `time_input` (`HH:MM`, reads into `NaiveTime`),
+  `tel_input`, `url_input`, `time_input` (`HH:MM`, reads into `civil::Time`),
   `month_input` (`YYYY-MM` `String`), `color_input` (lowercase `#rrggbb`),
   `hidden_input(&cs, field)` (no label, no wrapper). `required_*` exists for
   switch, radio group, segmented, email, tel, url, time, month. Range, color
@@ -891,8 +892,9 @@ Free functions rendering changeset-aware, accessible inputs:
   `false`); datetime columns attach `deserialize_datetime_local_utc[_option]`
   / `deserialize_datetime_local_local[_option]` /
   `deserialize_naive_datetime_local[_option]` (offsetless `datetime-local`
-  values decode; RFC 3339 still accepted). `DateTime` columns with a zone
-  other than `Utc`/`Local` render as `Text` (RFC 3339 string), not a picker.
+  values decode; RFC 3339 still accepted). `Timestamp` and
+  `civil::DateTime` columns, and `ZonedDateTime` form fields, render a
+  date-time picker; `civil::Date` a date picker; `civil::Time` a time picker.
 - `rich_text_area(&changeset, field, label)` (#1255) renders a Markdown
   `<textarea>` with a syntax toolbar, a hint line, and (via
   `rich_text_area_htmx`/`rich_text_area_htmx_with_token_field`) an htmx live
@@ -1525,7 +1527,7 @@ double-submits and replays.
 
 | Method | Notes |
 |---|---|
-| `routes(Vec<Route>)` | Main route registration |
+| `routes(Vec<Route>)` | Main route registration. Optional: an app with no routes starts and serves `/health` and actuator. A worker, or a plugin that mounts its services with `merge`/`nest` (gRPC), needs no placeholder route (trunk-dev) |
 | `static_routes(Vec<StaticRouteMeta>)` | Static pre-render metadata |
 | `tasks(Vec<TaskInfo>)` | Scheduled tasks |
 | `jobs(Vec<JobInfo>)` | Background jobs |
@@ -1533,6 +1535,7 @@ double-submits and replays.
 | `migrations(EmbeddedMigrations)` | Diesel embedded migrations |
 | `openapi(OpenApiConfig)` | OpenAPI generation; `register_schema(key, json)` seeds a hand-written component schema (seeded first, so it wins over anything derived, in both request and response positions). Get the document out with `autumn openapi export` — no boot, no database (#802). A type with different request and response shapes gets two components, `Widget` and `WidgetRequest` (#2607). To render a ref yourself, use `openapi::schema_entry_to_value_in(entry, &openapi::schema_component_index_for(&config, &routes), SchemaDirection::Request)` for a request; `schema_entry_to_value` renders a response |
 | `mount_mcp(path)`, `expose_all_as_mcp()`, `secure_mcp(layer)`, `mcp_tasks(config)`, `mcp_instructions(text)`, `mcp_catalog(catalog)` | MCP endpoint projection (`mcp`); `Route::mcp()/mcp_exclude()/mcp_stream()/mcp_task()/mcp_core()` toggle exposure per route (plugin fluent opt-in); `mcp_tasks` sets task-tool limits; `mcp_instructions` sets the server instructions; `mcp_catalog(McpCatalog::Progressive)` lists core tools plus `search_tools` and `call_tool` |
+| `autumn_web::mcp::{InputRequired, McpInput}` | Multi round-trip input for `tools/call` on MCP `2026-07-28` (`mcp`). Return `Err(InputRequired::new().elicit_url(key, message, url))` (or `elicit_form(key, message, schema)`, plus `.state(json)`) to ask the user, for example to connect a third-party account; read the retry with the `McpInput` extractor (`accepted(key)`, `response(key)`, `state()`). The server seals `requestState` to the caller, tool, arguments and a 15-minute expiry. Legacy clients get a tool error with the URLs; direct HTTP calls get `428`. Guide: `docs/guide/mcp.md` |
 | `exception_filter(...)`, `error_pages(...)` | Error rendering |
 | `scoped(prefix, layer, routes)` | Scoped route group |
 | `scoped_guarded(prefix, layer, routes)` | Scoped group whose `layer` is the auth guard, such as `RequireApiToken` (trunk-dev, #2468). `routes audit` lists its unclassified routes as `gated` with `provenance: "declared"`. The audit cannot check the claim. Do not use it with a layer that does not authenticate. A plugin cannot use it for its own routes |
@@ -1541,7 +1544,7 @@ double-submits and replays.
 | `declare_plugin_routes(...)` | Plugin route declarations |
 | `plugin_assets(&'static PluginAssets)` | Serve a plugin's compiled-in assets under `/static/_plugins/<ns>/`: hashed URL `immutable`, plain URL `must-revalidate`, ETag/304/Range, routes declared public. Build the bundle with `plugin_assets!("ns")` (embeds `assets/`, `embed-assets`) or `PluginAssets::from_files(ns, &[(path, bytes)])`; emit tags with `ASSETS.script_tag(path)` / `deferred_script_tag` / `stylesheet_tag` (hashed URL + `integrity`). A second, different bundle with the same namespace panics. Guide: `docs/guide/plugin-assets.md` |
 | `on_startup(...)`, `on_shutdown(...)` | Lifecycle hooks. Every role runs them: use `background_task` for a loop |
-| `background_task(name, capability, run)`, `background(BackgroundTask)` | A loop that runs until shutdown, only on the roles that run `capability` (a `Capability` or a `PluginCapability`). `BackgroundTask::queues` and `::explicit` add queues and the plugin switch. Listed in `/actuator/tasks` and `autumn graph` (#3545) |
+| `background_task(name, capability, run)`, `background(BackgroundTask)` | (0.11.0, #3545) A loop that runs until shutdown, only on the roles that run `capability` (a `Capability` or a `PluginCapability`). `BackgroundTask::queues` and `::explicit` add queues and the plugin switch. Listed in `/actuator/tasks` and `autumn graph` (#3545) |
 | `plugin_capability(PluginCapability)` | Declare a plugin capability that no task uses, so `[roles.<name>] capabilities` can name it |
 | `with_extension(value)`, `update_extension(...)`, `extension<T>()` | Typed state extensions |
 | `i18n(bundle)`, `i18n_auto()` | I18n bundle setup |
@@ -1564,7 +1567,7 @@ double-submits and replays.
 
 ## Deterministic time and entropy (`autumn_web::time`, `autumn_web::entropy`)
 
-Read time and mint ids through the injected seams, never `Utc::now()` /
+Read time and mint ids through the injected seams, never `Timestamp::now()` /
 `Instant::now()` / `Uuid::new_v4()` directly — that is what lets a `#[sim_test]`
 replay a run byte-for-byte from its seed, and what makes elapsed-time math immune
 to a wall-clock jump in production.
@@ -1619,7 +1622,7 @@ jobs, the scheduler and locks across nodes.
 |---|---|
 | `Sim::mount_replica(name_or_Replica, app)` / `replica(name)` / `try_replica(name)` | Mount named apps next to each other. Each has its own state, job runtime and scheduled tasks |
 | `Sim::kill_replica(name)` / `restart_replica(name, app)` | Stop a replica's tasks as a crash does; mount it again |
-| `Replica::named("b").clock_ahead(d)` / `clock_behind(d)` / `clock_drift_ppm(p)` / `seeded_clock(max, ppm)` | A clock per replica. `Sim::step_replica_clock(name, TimeDelta)` is an NTP step. Keep the skew below `scheduler.lease_ttl_secs` |
+| `Replica::named("b").clock_ahead(d)` / `clock_behind(d)` / `clock_drift_ppm(p)` / `seeded_clock(max, ppm)` | A clock per replica. `Sim::step_replica_clock(name, SignedDuration)` is an NTP step. Keep the skew below `scheduler.lease_ttl_secs` |
 | `Sim::db_link(name)` + `SqliteSubstrate::replica_pool(&link)` | One replica's own pool on the shared database. `link.lose_session()` / `restore_session()`, `mid_query_errors(table, p)`, `commit_ambiguity(table, p)`, `clear_faults()`, `events()` |
 | `Sim::run_for(d)` | Move time one event at a time; time does not move while a query runs. Use it, not `advance`, with replicas |
 | `sim::runtime()` | The runtime `#[sim_test]` uses (one blocking thread, gated DB work), for a sim outside the macro |
@@ -1717,7 +1720,6 @@ db = [
     "dep:scoped-futures",
     "dep:tokio-postgres",
     "diesel/postgres",
-    "diesel/chrono",
 ]
 test-support = ["dep:testcontainers", "dep:testcontainers-modules"]
 telemetry-otlp = [
@@ -1732,14 +1734,14 @@ storage = ["diesel?/serde_json"]
 mail = ["dep:lettre", "maud"]
 seed = ["db"]
 system-info = []
-error-reporting = []            # panic catch + ErrorReporter (in `default`)
+error-reporting = []            # panic catch + ErrorReporter (in `default`; 0.11.0)
 reporting = ["error-reporting"]  # adds failure capture and `autumn replay` (in `default`)
 webauthn = ["dep:webauthn-rs"]
 csv = ["dep:csv"]
 system-tests = ["dep:chromiumoxide"]
 ```
 
-`storage-s3` is not an `autumn-web` feature. Use `autumn-storage-s3 = "0.10"`.
+`storage-s3` is not an `autumn-web` feature. Use `autumn-storage-s3 = "0.11"`.
 
 ## Generated UI (`autumn_web::constela`, feature `constela`)
 
@@ -1800,10 +1802,10 @@ axum = { version = "0.8", features = ["macros", "http2"] }
 tokio-util = "0.7"
 diesel = { version = "2", features = ["sqlite", "postgres"] }
 pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
-diesel-async = { version = "0.8", features = ["deadpool", "postgres"] }
+diesel-async = { version = "0.10", features = ["deadpool", "async-connection-wrapper"] }
 diesel_migrations = "2"
 http = "1"
-libsqlite3-sys = { version = "0.36", features = ["bundled"] }
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 serde = { version = "1", features = ["derive"] }
@@ -1820,13 +1822,12 @@ opentelemetry = { version = "0.31.0", default-features = false, features = ["tra
 opentelemetry_sdk = { version = "0.31.0", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.31.0", default-features = false, features = ["trace", "grpc-tonic", "http-proto", "reqwest-client"] }
 redis = { version = "1.2.0", default-features = false, features = ["aio", "tokio-comp", "connection-manager", "script", "tokio-rustls-comp"] }
-chrono-tz = "0.10"
 validator = { version = "0.21", features = ["derive"] }
 bcrypt = "0.19"
 futures = "0.3"
 indexmap = "2"
 moka = { version = "0.12", features = ["sync"] }
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "1.0.0", default-features = false, features = ["std", "serde", "tz-system", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
 testcontainers = "0.27"
 testcontainers-modules = { version = "0.15", features = ["postgres", "redis", "minio"] }
 time = { version = ">=0.3, <0.4" }
@@ -1906,11 +1907,11 @@ Endpoint builders:
 
 - `feed::Feed` — channel builder. `Feed::atom(title, site_link, self_link)` and
   `Feed::rss(title, site_link, self_link)` (same signature) pick the format;
-  chain `.author(..)`, `.description(..)`, `.updated(DateTime<Utc>)`,
+  chain `.author(..)`, `.description(..)`, `.updated(Timestamp)`,
   `.entry(FeedEntry)`, `.entries(iter)`.
 - `feed::FeedEntry` — per-item builder. `FeedEntry::new(id, title, link)` plus
-  `.summary(..)`, `.content(..)`, `.published(DateTime<Utc>)`,
-  `.updated(DateTime<Utc>)`.
+  `.summary(..)`, `.content(..)`, `.published(Timestamp)`,
+  `.updated(Timestamp)`.
 - `Feed` implements `IntoResponse`, setting `Content-Type: application/atom+xml`
   (Atom) or `application/rss+xml` (RSS), UTF-8, and XML-escaping every text
   field. `Feed::render() -> String` returns the raw XML.
@@ -2114,6 +2115,60 @@ suspicion_timeout_ms = 2500       # ≥ 3× push_interval_ms enforced
 Env form `AUTUMN_CLUSTER__<KEY>`; addresses are IP literals (no hostname
 resolution).
 
+`transport = "iroh"` (feature `iroh`, #3818) runs the cluster on the `[iroh]`
+endpoint instead of TCP: seeds are `<endpoint-id>` or
+`<endpoint-id>@<ip:port>`, `bind_addr` is not used, `advertise_addr` is the
+direct `ip:port` peers dial. One QUIC connection carries frames both ways, so
+a node behind NAT still converges. A frame whose sender's own record names
+another endpoint id is dropped (`reason="sender"`). A node accepts only known
+peers (its seeds and the members that it has learned), so a joining node must
+be in the `seed_peers` of a node that it dials; `accept_any_iroh_peer = true`
+is the opt-in for any peer. Needs `[iroh] enabled = true`.
+
+### `[iroh]` (feature `iroh`, #3818)
+
+One iroh QUIC endpoint per process, dialed by its ed25519 public key (the
+endpoint id). Off by default.
+
+```toml
+[iroh]
+enabled = true
+secret_key_path = ".autumn/iroh/secret.key"  # created 0600; the node's identity
+bind_addr = "0.0.0.0:7947"                   # UDP; port 0 = any free port
+relay = "disabled"                           # "disabled" | "n0" | ["https://relay.example"] | "custom" (+ relay_urls)
+address_lookup = "static"                    # "static" | "n0-dns"
+allowed_peers = []                           # endpoint ids that may connect
+```
+
+- Defaults talk to no third party. NAT traversal needs a relay.
+- A key file that group or others can access is refused, unless
+  `allow_readable_secret_key = true`. `http://` relay URLs need
+  `allow_http_relay = true`.
+- `serve_app = true` serves the app to iroh peers as HTTP/3 on ALPN `h3`
+  (needs `allowed_peers`, or `serve_app_to_any_peer = true`). Handlers take
+  `autumn_web::iroh::IrohPeer { endpoint_id, .. }` (403 off iroh) or
+  `OptionalIrohPeer`. `ConnectInfo` is a per-peer `fd00::/8` address;
+  forwarded headers are removed.
+- `http::Client` sends `iroh://<endpoint-id>[@<ip:port>]/path` as HTTP/3
+  through the app's endpoint (`Client::from_state`, or `with_iroh(node)`),
+  so `[http.client.base_urls]` and `wire_client!` work over iroh. Only to a
+  peer the app named (`allowed_peers`, `base_urls`, the client's base URL)
+  unless `allow_any_iroh_peer()`. The handshake proves the callee's key. No
+  redirect following, `pin_to` or `get_ssrf_safe` (`ClientError::Iroh`).
+- `autumn_web::iroh::IrohNode` is on `AppState` when enabled:
+  `register(alpn)` (applies `allowed_peers`), `register_with_filter(alpn, f)` (ignores `allowed_peers`),
+  `connect(peer, alpn)`, `id()`,
+  `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.
+- `autumn_web::iroh::Gateway::new(node, peer)?.serve(listener, shutdown)`
+  (with `http-client`) is a local HTTP/1.1 port to one iroh peer
+  (`max_body_bytes`, `max_response_bytes`, `max_in_flight`, `timeout`). It
+  refuses cross-site browser requests unless `allow_any_host()`.
+  The CLI (`--features iroh`): `autumn iroh id` prints its endpoint id for
+  `allowed_peers`; `autumn iroh forward <peer>` opens `127.0.0.1:7070` to
+  the node (`/actuator/health`, `/mcp`, `curl`); `autumn monitor` and
+  `autumn export` take `iroh://` URLs. Flags: `--iroh-relay`,
+  `--iroh-n0-dns`, `--iroh-key`.
+
 ### `[failure_capture]` — failure capsules (0.7.0, #1598)
 
 Opt-in deterministic replay capsules: every caught handler panic or 5xx writes
@@ -2192,6 +2247,36 @@ In-process HTTPS termination on the same host:port (off by default).
   `AUTUMN_HEALTHCHECK_INSECURE=1` so the generated Dockerfile's HEALTHCHECK
   probes its own loopback listener over TLS instead of failing forever. See
   `docs/guide/tls.md`.
+- **Post-quantum key exchange (#3881):** every framework TLS config (this
+  listener, HTTP/3, iroh, the HTTP client, webhooks, Postgres, Redis, SMTP,
+  ACME)
+  uses `autumn_web::tls_provider::provider()`: `aws-lc-rs` with
+  `X25519MLKEM768`, then `MLKEM1024`, first, and classical groups as fallback.
+  Build your own rustls configs from that provider, not
+  `rustls::crypto::ring::default_provider()` (no ML-KEM). For a dependency
+  that reads the process default, call
+  `autumn_web::tls_provider::install_process_default()`. The build needs a C
+  compiler for `aws-lc-sys`. See ADR 0056.
+- `key_exchange` (default `"hybrid"`): `"post_quantum_only"` makes the HTTPS
+  and HTTP/3 listeners refuse a client with no ML-KEM group (CNSA 2.0).
+  `AUTUMN_SERVER__TLS__KEY_EXCHANGE`. `TlsConfig` gained the field, so a
+  struct literal needs `key_exchange: KeyExchange::Hybrid` or `..`.
+
+### `[server.http3]` (feature `http3`)
+
+HTTP/3 over QUIC (UDP) beside the `[server.tls]` listener (off by default).
+
+- `enabled` (default `false`). Needs `[server.tls]`; `validate()` rejects it
+  without.
+- `port` (default: the TCP port), `max_idle_timeout_secs` (default `30`),
+  `max_concurrent_bidi_streams` (default `100`), `alt_svc_max_age` (default
+  `86400`). Env: `AUTUMN_SERVER__HTTP3__*`.
+- QUIC shares the TLS certificate resolver and the mTLS verifier. TLS 1.3
+  only, no 0-RTT, no extended CONNECT (WebSockets stay on h1/h2).
+- TCP responses get `Alt-Svc: h3=":<port>"; ma=<alt_svc_max_age>`, unless the
+  app sets `Alt-Svc`.
+- `autumn_web::http3::{Http3Listener, Http3Settings, AltSvcLayer}` are the
+  public parts. See `docs/guide/tls.md`.
 
 ### `[server.tls.client_auth]` (feature `tls`, 0.8.0, #1640)
 
@@ -2382,9 +2467,9 @@ See `docs/guide/tls.md`.
 downstream macro compatibility:
 
 - `axum`
-- `chrono`
 - `diesel` and `diesel_async` with `db`
 - `http`
+- `jiff` (dates and times; `autumn_web::time` re-exports its types)
 - `tokio`
 - `tokio_util`
 - `tracing`

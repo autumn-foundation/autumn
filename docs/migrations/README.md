@@ -19,6 +19,7 @@ request and in the publish gate. See
 - [`0.8.0.md`](0.8.0.md) — `autumn-web 0.7.x → 0.8.0`
 - [`0.9.0.md`](0.9.0.md) — `autumn-web 0.8.x → 0.9.0`
 - [`0.10.0.md`](0.10.0.md) — `autumn-web 0.9.x → 0.10.0`
+- [`0.11.0.md`](0.11.0.md) — `autumn-web 0.10.x → 0.11.0`
 - [`next.md`](next.md) — rolling draft for everything not released yet,
   renamed to `<version>.md` at release time
 
@@ -96,7 +97,7 @@ command or an afternoon (issue #1629):
 | `manual` | No mechanical rewrite. This guide section is the fix path. | Follow the section. |
 
 An `auto`/`review` entry names the shipped codemod id from the registry in
-[`autumn-cli/src/upgrade/migrations.rs`](../../autumn-cli/src/upgrade/migrations.rs);
+[`crates/autumn-cli/src/upgrade/migrations.rs`](../../crates/autumn-cli/src/upgrade/migrations.rs);
 that registry is what `autumn upgrade` actually runs, so the guide cannot
 promise a codemod nobody wrote. A `manual` label on a *rename-level* change —
 the class the tool can apply safely — has to say why it stays manual. Semantic
@@ -173,7 +174,7 @@ It fails when:
   `**Automation:**` label; any label whose value is not `auto`/`review`/`manual`
   (a bare `auto` outside a code span is not a label); an `auto`/`review` label
   that names no codemod id shipped in
-  `autumn-cli/src/upgrade/migrations.rs` **for that release** (an id from an
+  `crates/autumn-cli/src/upgrade/migrations.rs` **for that release** (an id from an
   earlier release does not cover a later one, and an id shown only inside a
   fenced sample is a sample); or a rename-level change labelled `manual` with no
   reason given (issue #1629). Entries are read under every `## ` section, not

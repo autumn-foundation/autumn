@@ -8,6 +8,7 @@ mutants.out.old/
 pr_description.md
 *.sh
 *.py
+__pycache__/
 # ...but the repo's own gate/helper scripts ARE tracked. The blanket `*.sh`
 # above exists to keep ad-hoc scratch scripts out of commits; without these
 # negations a NEW `scripts/*.sh` is silently skipped by `git add -A` and a CI

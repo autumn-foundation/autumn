@@ -8,9 +8,8 @@ publish = false
 # `seed` enables `autumn_web::seed` (SeedContext + the fake-seeder registry) so
 # `src/bin/seed.rs` can do a one-line faked seed and answer
 # `autumn seed --count N --model Bookmark`.
-autumn-web = { path = "../../autumn", features = ["openapi", "seed", "csv"] }
-chrono = { version = "0.4", features = ["serde"] }
-diesel = { version = "2", features = ["postgres", "chrono"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["openapi", "seed", "csv"] }
+diesel = { version = "2", features = ["postgres"] }
 diesel-async = { version = "0.10", features = ["postgres"] }
 pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }
 diesel_migrations = "2"
@@ -24,10 +23,9 @@ validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
 # Enables TestDb (shared Postgres testcontainer) for factory integration tests.
-autumn-web = { path = "../../autumn", features = ["test-support"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["test-support"] }
 serde_json = "1"
-chrono = { version = "0.4", features = ["serde"] }
-diesel = { version = "2", features = ["postgres", "chrono"] }
+diesel = { version = "2", features = ["postgres"] }
 example-e2e = { path = "../../example-e2e" }
 
 [features]

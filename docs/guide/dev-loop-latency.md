@@ -30,6 +30,7 @@ budget covers what the user can actually see.
 | Static asset edit to browser reload | 300 | **1 000** | 2 000 | File-copy + SSE push, no compile |
 | Config edit (`autumn.toml`) to restarted server | 3 000 | 8 000 | 15 000 | Process restart; no Rust recompile |
 | Custom `dev.watch_dirs` edit to restarted server | 3 000 | 8 000 | 15 000 | Same as config edit |
+| Markup edit in a UI crate to reloaded preview | 1 500 | **3 000** | 6 000 | `autumn dev --ui`: builds the UI crate only (autumn-ui and maud). See [UI Preview](ui-preview.md) |
 
 **Bolded p95 values are the enforced gates** referenced in the success metric
 and checked by `autumn dev-loop-bench --fail-on-regression`.
@@ -173,7 +174,7 @@ features (ADR 0027). The daemon starter turns them off, and `psl` leaves its
 build. A default build does not change. On one 4 vCPU box a cold `hello`
 build fell from 118 s to 101 s.
 
-Issue #2309 had raised the budget to p95 130 s / max 160 s. The scheduled
+An earlier change had raised the budget to p95 130 s / max 160 s. The scheduled
 CI runs after ADR 0027 measured 89-104 s. The budget then became p95 125 s /
 max 150 s. The gate checks p95 and max only, and with 3 runs p95 is the slowest
 sample. p95 is about 20% above the slowest sample seen.
@@ -302,6 +303,7 @@ For each change class the tool:
 | CSS/Tailwind edit | `Content-Length` or `ETag` of the stylesheet URL changes |
 | Static asset edit | `ETag` of the asset URL changes |
 | Config/watch_dirs edit | HTTP 200 response after restart (liveness probe) |
+| UI crate markup edit | The preview's fixture page contains the changed text |
 | Initial boot | First HTTP 200 on root route |
 
 ---
@@ -610,8 +612,8 @@ On a CPU-constrained or heavily virtualized runner, firing `ceiling ×
 load_multiplier` concurrent OS threads can itself become the bottleneck,
 inflating *all* measured latencies (including shed responses, which the
 framework rejects in well under a millisecond server-side — verified
-directly, with no network stack involved, by the `autumn/tests/integration/
-load_shed.rs` and `autumn/src/middleware/load_shed.rs` test suites). If
+directly, with no network stack involved, by the `crates/autumn-web/tests/integration/
+load_shed.rs` and `crates/autumn-web/src/middleware/load_shed.rs` test suites). If
 `--overload` reports shed latency far above the 5ms budget on a busy or
 small runner, prefer those in-process tests as the authoritative check of
 the framework's admission-control contract, and treat the live benchmark's

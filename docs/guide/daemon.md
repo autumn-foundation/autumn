@@ -194,7 +194,7 @@ Postgres) into the generated `Cargo.toml` for you. Wiring the provider into an
 existing app means adding it yourself:
 
 ```toml
-autumn-web = { version = "0.10", features = ["managed-pg"] }
+autumn-web = { version = "0.11", features = ["managed-pg"] }
 ```
 
 It wires a `ManagedPostgresPoolProvider` through the existing
@@ -447,7 +447,7 @@ encryption** (enable SSE / bucket default encryption on your bucket). Uploads
 send `x-amz-checksum-sha256` so the endpoint validates payload integrity
 server-side. **Client-side backup encryption** (encrypting the artifact with a
 framework-managed key before it leaves the host) is a named follow-up — see the
-`autumn/src/encryption.rs` AES-256-GCM envelope — and is **not** applied by this
+`crates/autumn-web/src/encryption.rs` AES-256-GCM envelope — and is **not** applied by this
 slice.
 
 ## Out of scope

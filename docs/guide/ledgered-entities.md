@@ -124,7 +124,7 @@ for change in &delta.changes {
 // Prove the stored history was never rewritten.
 let report = repo.ledger_verify(id).await?;
 if let Some(broken) = &report.broken {
-    tracing::error!(seq = broken.seq, kind = %broken.kind, "{}", broken.detail);
+    autumn_web::reexports::tracing::error!(seq = broken.seq, kind = %broken.kind, "{}", broken.detail);
 }
 
 // The raw chain, oldest first.
@@ -303,7 +303,8 @@ Read valid time from your own column when the domain has one:
 pub trait InvoiceRepository {}
 ```
 
-The column may be `DateTime<Utc>`, `NaiveDateTime`, or an `Option` of either.
+The column may be a `Timestamp`, a `civil::DateTime` (read as UTC), or an
+`Option` of either.
 
 A delete or restore is valid from the instant you make it. It does not read your
 column, which holds the row's old value. Otherwise a valid-time query about an

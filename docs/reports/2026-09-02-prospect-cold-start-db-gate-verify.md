@@ -54,9 +54,9 @@ scheduled CI check with no other owner).
 - Issue #2309 (2026-08-25): full root-cause writeup, explicitly declines to
   include a fix, proposes feature-gating as the follow-up direction.
 - PR #2360 / commit `651929b` (2026-08-28): implements exactly that —
-  `autumn-macros/Cargo.toml` `db = []` feature gating `repository.rs`/
-  `model.rs`, `autumn/Cargo.toml` `db = ["autumn-macros/db", …]` forwarding,
-  and the no-DB `--daemon` scaffold (`autumn-cli/src/new.rs`,
+  `crates/autumn-macros/Cargo.toml` `db = []` feature gating `repository.rs`/
+  `model.rs`, `crates/autumn-web/Cargo.toml` `db = ["autumn-macros/db", …]` forwarding,
+  and the no-DB `--daemon` scaffold (`crates/autumn-cli/src/new.rs`,
   `DAEMON_NO_DB_FEATURES`) already omits `db`.
 - **`651929b`'s own commit message and `CHANGELOG.md` already report a
   controlled end-to-end measurement** (missed on first pass, added here):
@@ -116,7 +116,7 @@ into a number.
 The post-fix run's diagnosis line ("the first clean compile got heavier. A
 new default dependency or feature likely bloated the from-scratch build") is
 **not evidence of a specific cause** — it is static boilerplate that
-`build_diagnostics` (`autumn-cli/src/dev_loop_bench.rs:329-334`) prints for
+`build_diagnostics` (`crates/autumn-cli/src/dev_loop_bench.rs:329-334`) prints for
 every `ColdStartHello`/`ColdStartDb` result that exceeds its budget,
 regardless of cause. No historical or per-dependency comparison backs it.
 
@@ -135,7 +135,7 @@ measurements, so neither run can reuse the other's rustc work products):
 The crate-level fix is real and large — a **~94% reduction (54.8s → 3.34s)**
 in `autumn-macros`' own compile time, consistent with issue #2309's claim
 that `repository.rs`/`model.rs` dominate the crate. Feature wiring was
-verified correct by inspection: `autumn/Cargo.toml`'s `db` feature forwards
+verified correct by inspection: `crates/autumn-web/Cargo.toml`'s `db` feature forwards
 to `autumn-macros/db`, and `DAEMON_NO_DB_FEATURES` (the no-DB scaffold's
 feature list) omits `db`, so the scaffolded app being benchmarked does build
 `autumn-macros` with the codegen off.

@@ -196,7 +196,7 @@ Autumn adopts the following ten-phase shutdown contract:
 - `MetricsCollector::record_shutdown_aborted` populates
   `autumn_shutdown_aborted_requests_total`
 - `run_shutdown_hooks_with_timeout` enforces per-hook and total budgets
-- Integration tests in `autumn/tests/graceful_shutdown_contract.rs` assert
+- Integration tests in `crates/autumn-web/tests/graceful_shutdown_contract.rs` assert
   the contract (AC 9: SIGTERM during long HTTP request; probe state during
   drain)
 

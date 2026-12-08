@@ -1,0 +1,289 @@
+//! `AUTUMN_*` environment overrides and their parsers.
+
+use super::database::DatabaseFleetConfig;
+use super::deploy::DeployConfig;
+use super::env::Env;
+use super::loader::parse_duration_str;
+
+/// Apply `AUTUMN_DEPLOY__*` environment overrides to an optional deploy config.
+///
+/// `[deploy]` is a top-level optional section. This materializes it from the
+/// environment when any of its keys are set (seeding the documented defaults if
+/// the section was absent/`None`), so a CI/VPS deploy can keep the target host
+/// out of `autumn.toml` and drive it entirely through `AUTUMN_DEPLOY__*`. Env
+/// overrides win over any TOML-provided values.
+///
+/// Shared by [`AutumnConfig::load`] and `autumn doctor`'s deploy preflight so
+/// both surfaces resolve the identical deploy target (host, `ssh_port`, …) for the
+/// same environment + profile + TOML.
+// Public for autumn-cli's deploy preflight; not a stable API.
+#[doc(hidden)]
+pub fn apply_deploy_env_overrides(deploy: &mut Option<DeployConfig>, env: &dyn Env) {
+    // Presence probe: unless one of these is set, no `[deploy]` table is materialized and an
+    // env-only config is silently skipped. Every key parsed below must be listed.
+    const KEYS: [&str; 18] = [
+        "AUTUMN_DEPLOY__HOST",
+        "AUTUMN_DEPLOY__HOSTS",
+        "AUTUMN_DEPLOY__USER",
+        "AUTUMN_DEPLOY__SSH_PORT",
+        "AUTUMN_DEPLOY__APP_NAME",
+        "AUTUMN_DEPLOY__APP_DIR",
+        "AUTUMN_DEPLOY__SERVICE_NAME",
+        "AUTUMN_DEPLOY__READINESS_TIMEOUT_SECS",
+        "AUTUMN_DEPLOY__KEEP_RELEASES",
+        "AUTUMN_DEPLOY__PROFILE",
+        "AUTUMN_DEPLOY__TLS__ENABLED",
+        "AUTUMN_DEPLOY__TLS__HOST",
+        "AUTUMN_DEPLOY__INSTALL_PROXY",
+        "AUTUMN_DEPLOY__BAKE__DURATION_SECS",
+        "AUTUMN_DEPLOY__BAKE__INTERVAL_SECS",
+        "AUTUMN_DEPLOY__BAKE__MIN_REQUESTS",
+        "AUTUMN_DEPLOY__BAKE__MAX_ERROR_RATE",
+        "AUTUMN_DEPLOY__BAKE__MAX_P99_MS",
+    ];
+    if !KEYS.iter().any(|key| env.var(key).is_ok()) {
+        return;
+    }
+    let deploy = deploy.get_or_insert_with(DeployConfig::default);
+    // `host` and `hosts` are mutually exclusive (#1621), so a non-empty env spelling clears the
+    // TOML alternate below; env wins over TOML. A value blank after trimming (an unfilled
+    // template slot such as `AUTUMN_DEPLOY__HOSTS=,`) never clears the other spelling.
+    let env_set_host = env
+        .var("AUTUMN_DEPLOY__HOST")
+        .is_ok_and(|value| !value.trim().is_empty());
+    let env_set_hosts = env
+        .var("AUTUMN_DEPLOY__HOSTS")
+        .is_ok_and(|value| value.split(',').any(|entry| !entry.trim().is_empty()));
+    parse_env_option_string(env, "AUTUMN_DEPLOY__HOST", &mut deploy.host);
+    // Replaces the whole TOML list. Blank segments are dropped, so `AUTUMN_DEPLOY__HOSTS=` means
+    // unset and a stray comma is tolerated; duplicates are rejected by the CLI.
+    parse_env_csv_non_empty(env, "AUTUMN_DEPLOY__HOSTS", &mut deploy.hosts);
+    // Env retargeting a single host as a fleet (or back) is an override, not a conflict. With
+    // both env spellings set the order is ambiguous, so both survive and
+    // `DeployConfig::validate` rejects them.
+    if env_set_hosts && !env_set_host {
+        deploy.host = None;
+    } else if env_set_host && !env_set_hosts {
+        deploy.hosts.clear();
+    }
+    // An env target also wins over `[[deploy.groups]]`. Groups have no env
+    // override.
+    if env_set_host || env_set_hosts {
+        deploy.groups.clear();
+    }
+    parse_env_string(env, "AUTUMN_DEPLOY__USER", &mut deploy.user);
+    parse_env(env, "AUTUMN_DEPLOY__SSH_PORT", &mut deploy.ssh_port);
+    parse_env_option_string(env, "AUTUMN_DEPLOY__APP_NAME", &mut deploy.app_name);
+    parse_env_option_string(env, "AUTUMN_DEPLOY__APP_DIR", &mut deploy.app_dir);
+    parse_env_option_string(env, "AUTUMN_DEPLOY__SERVICE_NAME", &mut deploy.service_name);
+    parse_env(
+        env,
+        "AUTUMN_DEPLOY__READINESS_TIMEOUT_SECS",
+        &mut deploy.readiness_timeout_secs,
+    );
+    parse_env(
+        env,
+        "AUTUMN_DEPLOY__KEEP_RELEASES",
+        &mut deploy.keep_releases,
+    );
+    parse_env_string(env, "AUTUMN_DEPLOY__PROFILE", &mut deploy.profile);
+    // Opt-in TLS for the deploy-managed proxy (#1969).
+    parse_env_bool(env, "AUTUMN_DEPLOY__TLS__ENABLED", &mut deploy.tls.enabled);
+    parse_env_option_string(env, "AUTUMN_DEPLOY__TLS__HOST", &mut deploy.tls.host);
+    // Lets CI deploying to pre-provisioned hosts skip host preparation (#1607).
+    parse_env_bool(
+        env,
+        "AUTUMN_DEPLOY__INSTALL_PROXY",
+        &mut deploy.install_proxy,
+    );
+    // Post-cutover bake (#3069).
+    let bake = &mut deploy.bake;
+    parse_env(
+        env,
+        "AUTUMN_DEPLOY__BAKE__DURATION_SECS",
+        &mut bake.duration_secs,
+    );
+    parse_env(
+        env,
+        "AUTUMN_DEPLOY__BAKE__INTERVAL_SECS",
+        &mut bake.interval_secs,
+    );
+    parse_env(
+        env,
+        "AUTUMN_DEPLOY__BAKE__MIN_REQUESTS",
+        &mut bake.min_requests,
+    );
+    parse_env_option(
+        env,
+        "AUTUMN_DEPLOY__BAKE__MAX_ERROR_RATE",
+        &mut bake.max_error_rate,
+    );
+    parse_env_option(env, "AUTUMN_DEPLOY__BAKE__MAX_P99_MS", &mut bake.max_p99_ms);
+}
+
+/// The replica lifecycle keys of `[database.fleet]` (issue #3235).
+pub(super) fn apply_fleet_replica_env_overrides(fleet: &mut DatabaseFleetConfig, env: &dyn Env) {
+    let mut retention = Some(fleet.replica_retention_after_delete);
+    parse_env_option_duration(
+        env,
+        "AUTUMN_DATABASE__FLEET__REPLICA_RETENTION_AFTER_DELETE",
+        &mut retention,
+    );
+    fleet.replica_retention_after_delete = retention.unwrap_or_default();
+    parse_env(
+        env,
+        "AUTUMN_DATABASE__FLEET__RESTORE_CHECK_SAMPLE",
+        &mut fleet.restore_check_sample,
+    );
+    parse_env(
+        env,
+        "AUTUMN_DATABASE__FLEET__REPLICATION_WORKERS",
+        &mut fleet.replication_workers,
+    );
+    parse_env_option_string(
+        env,
+        "AUTUMN_DATABASE__FLEET__REPLICA_KEY",
+        &mut fleet.replica_key,
+    );
+    parse_env(
+        env,
+        "AUTUMN_DATABASE__FLEET__MMAP_SIZE",
+        &mut fleet.mmap_size,
+    );
+    parse_env(
+        env,
+        "AUTUMN_DATABASE__FLEET__CACHE_SIZE_KIB",
+        &mut fleet.cache_size_kib,
+    );
+}
+
+/// Parse an environment variable into a typed target, logging a warning on failure.
+pub(super) fn parse_env<T: std::str::FromStr>(env: &dyn Env, key: &str, target: &mut T) {
+    if let Ok(val) = env.var(key) {
+        match val.parse::<T>() {
+            Ok(v) => *target = v,
+            Err(_) => eprintln!("Warning: {key}={val:?} is not valid, ignoring"),
+        }
+    }
+}
+
+pub(super) fn parse_env_option_string(env: &dyn Env, key: &str, target: &mut Option<String>) {
+    if let Ok(val) = env.var(key) {
+        *target = if val.is_empty() { None } else { Some(val) };
+    }
+}
+
+/// Secret-aware variant of [`parse_env_option_string`]: an empty (after
+/// trimming) value clears the target, otherwise the trimmed value is wrapped in
+/// a [`secrecy::SecretString`] so it is redacted from `Debug` and zeroized on
+/// drop.
+pub(super) fn parse_env_option_secret(
+    env: &dyn Env,
+    key: &str,
+    target: &mut Option<secrecy::SecretString>,
+) {
+    if let Ok(val) = env.var(key) {
+        let trimmed = val.trim();
+        *target = if trimmed.is_empty() {
+            None
+        } else {
+            Some(secrecy::SecretString::from(trimmed.to_owned()))
+        };
+    }
+}
+
+pub(super) fn parse_env_option<T: std::str::FromStr>(
+    env: &dyn Env,
+    key: &str,
+    target: &mut Option<T>,
+) {
+    if let Ok(val) = env.var(key) {
+        if val.is_empty() {
+            *target = None;
+        } else {
+            match val.parse::<T>() {
+                Ok(v) => *target = Some(v),
+                Err(_) => eprintln!("Warning: {key}={val:?} is not valid, ignoring"),
+            }
+        }
+    }
+}
+
+/// Parse a duration env var (`"30s"`, `"500ms"`, or bare milliseconds).
+/// An empty value clears the target.
+pub(super) fn parse_env_option_duration(
+    env: &dyn Env,
+    key: &str,
+    target: &mut Option<std::time::Duration>,
+) {
+    if let Ok(val) = env.var(key) {
+        let val = val.trim();
+        if val.is_empty() {
+            *target = None;
+        } else {
+            match parse_duration_str(val) {
+                Ok(d) => *target = Some(d),
+                Err(e) => eprintln!("Warning: {key}={val:?} is not valid ({e}), ignoring"),
+            }
+        }
+    }
+}
+
+pub(super) fn parse_env_string(env: &dyn Env, key: &str, target: &mut String) {
+    if let Ok(val) = env.var(key) {
+        *target = val;
+    }
+}
+
+pub(super) fn parse_env_bool(env: &dyn Env, key: &str, target: &mut bool) {
+    if let Ok(val) = env.var(key) {
+        match val.as_str() {
+            "true" | "1" => *target = true,
+            "false" | "0" => *target = false,
+            _ => eprintln!("Warning: {key}={val:?} is not valid (expected true/false), ignoring"),
+        }
+    }
+}
+
+pub(super) fn parse_env_option_bool(env: &dyn Env, key: &str, target: &mut Option<bool>) {
+    if let Ok(val) = env.var(key) {
+        match val.as_str() {
+            "true" | "1" => *target = Some(true),
+            "false" | "0" => *target = Some(false),
+            _ => eprintln!("Warning: {key}={val:?} is not valid (expected true/false), ignoring"),
+        }
+    }
+}
+
+pub(super) fn parse_env_csv(env: &dyn Env, key: &str, target: &mut Vec<String>) {
+    if let Ok(val) = env.var(key) {
+        *target = val.split(',').map(|s| s.trim().to_owned()).collect();
+    }
+}
+
+/// CSV env override that drops blank segments (issue #1621).
+///
+/// Same shape as [`parse_env_csv`], but an empty/whitespace-only segment is not a
+/// list entry. Two consequences, both deliberate:
+///
+/// * `KEY=` (or `KEY="   "`) means **unset**, i.e. the list is cleared rather than
+///   set to a one-element vector holding a blank string. That is the shape a CI or
+///   compose env template produces for a not-yet-filled-in value, and it matches
+///   [`parse_env_option_string`]'s empty-is-unset rule for the sibling scalar keys
+///   (and `crate::maintenance::flag_file_path_from`'s blank-is-unset rule).
+/// * A trailing or doubled comma — routine in generated env lists — is tolerated
+///   instead of surfacing downstream as a blank entry.
+///
+/// Used only for `AUTUMN_DEPLOY__HOSTS`, whose downstream consumer turns a blank
+/// entry into a hard refusal of every `autumn deploy` subcommand; the other CSV
+/// overrides keep [`parse_env_csv`]'s long-standing behaviour.
+pub(super) fn parse_env_csv_non_empty(env: &dyn Env, key: &str, target: &mut Vec<String>) {
+    if let Ok(val) = env.var(key) {
+        *target = val
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+    }
+}

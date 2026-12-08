@@ -77,7 +77,7 @@ Expected: PASS.
 **Step 5: Commit**
 
 ```powershell
-git add autumn/src/config.rs autumn/src/db.rs autumn/src/actuator.rs autumn/src/router.rs autumn/tests/config_runtime_drift.rs
+git add crates/autumn-web/src/config.rs crates/autumn-web/src/db.rs crates/autumn-web/src/actuator.rs crates/autumn-web/src/router.rs crates/autumn-web/tests/config_runtime_drift.rs
 git commit -m "fix: align cloud runtime config with actual behavior"
 ```
 
@@ -131,7 +131,7 @@ Expected: PASS.
 **Step 5: Commit**
 
 ```powershell
-git add autumn/src/probe.rs autumn/src/config.rs autumn/src/state.rs autumn/src/health.rs autumn/src/router.rs autumn/src/app.rs autumn/tests/probe_contracts.rs
+git add crates/autumn-web/src/probe.rs crates/autumn-web/src/config.rs crates/autumn-web/src/state.rs crates/autumn-web/src/health.rs crates/autumn-web/src/router.rs crates/autumn-web/src/app.rs crates/autumn-web/tests/probe_contracts.rs
 git commit -m "feat: add explicit liveness readiness and startup probes"
 ```
 
@@ -179,7 +179,7 @@ Expected: PASS.
 **Step 5: Commit**
 
 ```powershell
-git add autumn/src/app.rs autumn/src/probe.rs autumn/src/state.rs autumn/tests/probe_custom_checks.rs
+git add crates/autumn-web/src/app.rs crates/autumn-web/src/probe.rs crates/autumn-web/src/state.rs crates/autumn-web/tests/probe_custom_checks.rs
 git commit -m "feat: add extensible readiness checks"
 ```
 
@@ -229,7 +229,7 @@ Expected: PASS.
 **Step 5: Commit**
 
 ```powershell
-git add Cargo.toml autumn/Cargo.toml autumn/src/config.rs autumn/src/logging.rs autumn/src/telemetry.rs autumn/tests/telemetry_config.rs
+git add Cargo.toml crates/autumn-web/Cargo.toml crates/autumn-web/src/config.rs crates/autumn-web/src/logging.rs crates/autumn-web/src/telemetry.rs crates/autumn-web/tests/telemetry_config.rs
 git commit -m "feat: add telemetry configuration and otlp initialization"
 ```
 
@@ -279,7 +279,7 @@ Expected: PASS.
 **Step 5: Commit**
 
 ```powershell
-git add autumn/src/app.rs autumn/src/task.rs autumn/src/db.rs autumn/src/telemetry.rs autumn/tests/telemetry_propagation.rs autumn-harvest/autumn-web-harvest/src/ext.rs autumn-harvest/autumn-web-harvest/tests/api_scheduler_integration.rs
+git add crates/autumn-web/src/app.rs crates/autumn-web/src/task.rs crates/autumn-web/src/db.rs crates/autumn-web/src/telemetry.rs crates/autumn-web/tests/telemetry_propagation.rs autumn-harvest/autumn-web-harvest/src/ext.rs autumn-harvest/autumn-web-harvest/tests/api_scheduler_integration.rs
 git commit -m "feat: propagate telemetry across runtime boundaries"
 ```
 
@@ -331,7 +331,7 @@ Expected: PASS.
 **Step 5: Commit**
 
 ```powershell
-git add Cargo.toml autumn/Cargo.toml autumn/src/config.rs autumn/src/session.rs autumn/src/session_redis.rs autumn/src/router.rs autumn/tests/session_backends.rs
+git add Cargo.toml crates/autumn-web/Cargo.toml crates/autumn-web/src/config.rs crates/autumn-web/src/session.rs crates/autumn-web/src/session_redis.rs crates/autumn-web/src/router.rs crates/autumn-web/tests/session_backends.rs
 git commit -m "feat: add pluggable production session backends"
 ```
 
@@ -382,7 +382,7 @@ Expected: PASS.
 **Step 5: Commit**
 
 ```powershell
-git add autumn-cli/src/new.rs autumn-cli/src/templates/Cargo.toml.tmpl autumn-cli/src/templates/autumn.toml.tmpl autumn-cli/src/templates/Dockerfile.tmpl autumn-cli/src/templates/.dockerignore.tmpl autumn-cli/tests/cloud_native_scaffold.rs
+git add crates/autumn-cli/src/new.rs crates/autumn-cli/src/templates/Cargo.toml.tmpl crates/autumn-cli/src/templates/autumn.toml.tmpl crates/autumn-cli/src/templates/Dockerfile.tmpl crates/autumn-cli/src/templates/.dockerignore.tmpl crates/autumn-cli/tests/cloud_native_scaffold.rs
 git commit -m "feat: generate cloud-native container scaffolding"
 ```
 

@@ -4,7 +4,7 @@ description: >
   Use when building, debugging, documenting, or upgrading Rust web applications
   with autumn-web, autumn-cli, or first-party Autumn crates; also use for
   Autumn route/model/repository/job/webhook/admin macros, AppBuilder setup,
-  Maud + htmx server-rendered UI, Diesel async Postgres, and Autumn 0.10.x
+  Maud + htmx server-rendered UI, Diesel async Postgres, and Autumn 0.11.x
   migration or release work.
 ---
 
@@ -12,20 +12,21 @@ description: >
 
 **Repository**: https://github.com/autumn-foundation/autumn
 **Branch**: `trunk-dev`
-**Latest release**: 0.10.0 | **Edition**: 2024 | **MSRV**: 1.97.0
+**Latest release**: 0.11.0 | **Edition**: 2024 | **MSRV**: 1.97.0
 
 **Version identity trip wire**: the workspace on `trunk-dev` is versioned
-0.10.0, and `v0.10.0` is the current release line — `autumn-web = "0.10"`,
-`cargo install autumn-cli --version 0.10.0`. Features below carry the release
-they arrived in — **(0.10.0)** is **absent from 0.9.x and earlier**,
+0.11.0, and `v0.11.0` is the current release line — `autumn-web = "0.11"`,
+`cargo install autumn-cli --version 0.11.0`. Features below carry the release
+they arrived in — **(0.11.0)** is **absent from 0.10.x and earlier**,
+**(0.10.0)** is absent from 0.9.x and earlier,
 **(0.9.0)** is absent from 0.8.x and earlier, **(0.8.0)** is absent from 0.7.x
 and earlier, **(0.7.0)** is absent from 0.6.x and earlier, and **(0.6.0)** is
 absent from 0.5.x: if an app pins an older line, check
 [`CHANGELOG.md`](../../CHANGELOG.md) before using them. Unmarked features
-predate 0.6.0. An app moving up from 0.9.x follows
-[`docs/migrations/0.10.0.md`](../../docs/migrations/0.10.0.md); one moving up
-from 0.8.x follows [`docs/migrations/0.9.0.md`](../../docs/migrations/0.9.0.md)
-and then the 0.10.0 guide. 0.10.0 needs Rust 1.97.0. Run `autumn upgrade`
+predate 0.6.0. An app moving up from 0.10.x follows
+[`docs/migrations/0.11.0.md`](../../docs/migrations/0.11.0.md); one moving up
+from 0.9.x follows [`docs/migrations/0.10.0.md`](../../docs/migrations/0.10.0.md)
+and then the 0.11.0 guide. 0.11.0 needs Rust 1.97.0. Run `autumn upgrade`
 first.
 
 autumn-web is a Spring Boot-style web framework for Rust, built on Axum. It
@@ -45,7 +46,7 @@ when their details matter:
   exists and nothing that does not.
 - `references/api-reference.md` - release-line API map, proc macros,
   feature flags, AppBuilder methods, config env names, and dependency versions.
-- `references/examples.md` - official 0.10.0 example patterns for minimal apps,
+- `references/examples.md` - official 0.11.0 example patterns for minimal apps,
   CRUD, production-ish jobs, Redis channels, S3 storage plugins, and signed
   webhooks. Use this before generating full app code.
 - `docs/guide/accessibility.md` - accessible-by-construction UI. Prefer the
@@ -111,17 +112,18 @@ the framework almost certainly already generates or ships it:
 | A punishingly low global rate limit to protect one abuse-prone endpoint (login, search, export) | `#[throttle(limit = 5, per = "1m", key = "ip")]` sits alongside `#[get]`/`#[post]`; `#[throttle("login")]` reads `[security.rate_limit.named.login]` from config (0.6.0, issue #1350, see `docs/guide/rate-limiting.md`) |
 | Hand-assembled `<form>` markup with manual value re-fill and error display | `autumn_web::form::form_for(&changeset, action, method)` + the `#[model]`-derived `FormModel` (0.6.0) renders the whole form — CSRF, `_method` override, one pre-filled control per column, inline errors, submit — in one call; see "Whole-form rendering" below. Compose the per-field helpers only when its escape hatches don't fit: `form_tag`, `method_input`, `text_input` (published); `number_input`, `datetime_input`, `date_input`, `checkbox_input`, `select_input` + `Changeset` 422 re-render (0.6.0). For a hint, `required`, `placeholder`/`autocomplete`/`data-*`/`hx-*`, use the `*_with` helper + `FieldOptions` (or `FormFor::field_options`) — never hand-write the input to add one attribute |
 | `find_all()` + a loop (or raw Diesel `LIMIT`/`OFFSET` paging) to sweep a whole table in a task/job/backfill | `repo.find_in_batches(n)` / `repo.find_each(n)` (0.6.0) — bounded-memory primary-key keyset iteration. See "Generated repository surface" below and `docs/guide/pagination.md` |
-| Ad-hoc `tokio::spawn` / background threads for deferred work | `#[job]` (+ retries, backends, uniqueness/concurrency caps), `#[scheduled]` for recurring, `#[task]` for operator CLI work, `app.background_task(name, capability, ..)` for a long-running loop placed by role (#3545) |
+| Ad-hoc `tokio::spawn` / background threads for deferred work | `#[job]` (+ retries, backends, uniqueness/concurrency caps), `#[scheduled]` for recurring, `#[task]` for operator CLI work, `app.background_task(name, capability, ..)` (0.11.0, #3545) for a long-running loop placed by role (#3545) |
 | A hand-written `#[scheduled]` fn + batched `DELETE`/`UPDATE` to expire old sessions, drafts, or one-time codes | `#[repository(Model, retention(after = "30d", basis = created_at))]` (0.7.0, issue #1342) — batched, soft-delete-aware, fleet-coordinated sweep with zero SQL; `autumn retention --dry-run` to validate first. See `docs/guide/retention-sweeps.md` |
 | A cron job (or nothing at all) trimming `autumn_jobs`, `autumn_job_tracking`, `autumn_experiment_assignments`, or a JSONL audit archive | `[retention]` in `autumn.toml` (0.8.0, issue #1605) — one window per framework-owned dataset, enforced by a fleet-coordinated in-process sweep; `autumn db retention --dry-run` reports the effective policy and eligible rows. Sweeps run on Postgres and SQLite. See `docs/guide/data-retention.md` |
+| A hand-written SQL count of `autumn_experiment_assignments` per variant, eyeballed against the weights, to decide whether an A/B test's results can be trusted | `autumn experiments srm <name>` — chi-square sample ratio mismatch check against the split the weights predict, overrides excluded, counting only assignments since the weights were last set. Exits 3 on a mismatch; `--json`, `--alpha`. See `docs/guide/experiments.md` |
 | A hand-written script that copies production data and masks PII for staging, on Postgres or SQLite | `autumn db scrub` (`--check`, `--dry-run`, `--artifact`, `--output`). A `sqlite://` target or `.sqlite` backup scrubs in one transaction, then `VACUUM`s. An unclassified column aborts the run; declare columns in `scrub.toml`. `--sample` is Postgres-only. See `docs/guide/data-scrubbing.md` |
-| A `custom_setup` hook or raw `PRAGMA mmap_size` / `PRAGMA cache_size` to speed up reads on a large SQLite file | `[database] mmap_size` (bytes) and `cache_size_kib` (KiB), both `0` = off; `[database.fleet]` has its own pair. Env `AUTUMN_DATABASE__MMAP_SIZE`, `..._CACHE_SIZE_KIB`. mmap halves random and range reads on a large, read-heavy file, does nothing for small fleet files, and turns an I/O error into `SIGBUS`. See `docs/guide/sqlite-in-production.md` ("Memory-mapped reads and the page cache") |
+| A `custom_setup` hook or raw `PRAGMA mmap_size` / `PRAGMA cache_size` to speed up reads on a large SQLite file | `[database] mmap_size` (bytes) and `cache_size_kib` (KiB) (0.11.0, #3571), both `0` = off; `[database.fleet]` has its own pair. Env `AUTUMN_DATABASE__MMAP_SIZE`, `..._CACHE_SIZE_KIB`. mmap halves random and range reads on a large, read-heavy file, does nothing for small fleet files, and turns an I/O error into `SIGBUS`. See `docs/guide/sqlite-in-production.md` ("Memory-mapped reads and the page cache") |
 | A hand-written GDPR export job that zips CSV/JSON a user cannot open, verify, or import again | `GdprRegistry::capsule(CapsuleModel::new(table, subject_column).belongs_to(..))` + `autumn data capsule export --subject <id> --out <dir>` (issue #1811) — one signed directory with records, a `manifest.json`, blobs, and an offline HTML viewer; `autumn data capsule import` verifies every file, then imports with no loss of data. Use `.exclude(column)` for secrets. See `docs/guide/data-capsules.md` |
 | Hand-written memoization or cache-aside code | `#[cached]` on functions; `cache::get_or_compute` / `get_or_compute_with` for stampede-safe read-through fills (0.6.0); `.stale_if_error(window)` serves the last value when a fill fails |
 | Calling `cache.invalidate(key)` by hand after a repository write | `#[repository(Model, invalidates(cached_fn))]`: each generated write drops the read after it commits (#3056). Async code uses `Cache::invalidate_async`, which returns the error |
 | Hand-written transaction retry loops for serialization failures | `Db::tx(...)`; `Db::tx_with(TxOptions::serializable(), ...)` auto-retries 40001 (0.6.0) |
 | `Db` taken before a body extractor (`Form`/`Json`/`Multipart`) in the same handler — pins a pooled connection for as long as the client takes to send the body | `LazyDb` in the same argument spot; call `.checkout().await?` after the body extractor runs — for `Form`/`Json` that means right at handler entry, but `Multipart` doesn't buffer anything during extraction, so checkout must wait until every field this handler needs has been read from the `next_field()` loop, not before it (issue #2264) |
-| Reading `/actuator/metrics` `db_queries["<route> SELECT"]` as a slow `SELECT` — the `Db` extractor writes its connection hold time there (checkout to release, all work in the hold), also on routes that only write | `db_connection_holds["<route>"]` for the hold; `db_queries` for statements timed with `run_instrumented`. The `Db` write to `"<route> SELECT"` is deprecated and stops next release (issue #3579). A long hold with fast statements is work outside the database: take `LazyDb` and check out late. See `docs/guide/metrics.md` |
+| Reading `/actuator/metrics` `db_queries["<route> SELECT"]` as a slow `SELECT` — the `Db` extractor writes its connection hold time there (checkout to release, all work in the hold), also on routes that only write | `db_connection_holds["<route>"]` (0.11.0, #3579) for the hold; `db_queries` for statements timed with `run_instrumented`. The `Db` write to `"<route> SELECT"` is deprecated and stops next release (issue #3579). A long hold with fast statements is work outside the database: take `LazyDb` and check out late. See `docs/guide/metrics.md` |
 | Hand-rolled HMAC verification for Stripe/GitHub/Slack callbacks | `SignedWebhook` extractor + `[webhooks.<name>]` config |
 | Hand-rolled pager markup (page-number windows, prev/next links) | `pagination_nav(&page, &PagerOptions::new("/posts"))` / `cursor_pagination_nav` (0.6.0) |
 | Hand-rolled cross-module notifications (calling every reaction inline) | `#[event]` + `#[listener]` typed event bus, `.listeners(listeners![...])` (0.6.0) |
@@ -135,7 +137,7 @@ the framework almost certainly already generates or ships it:
 | Reproducing a production 500 by copying the request into a test and guessing at the database state it saw | `[failure_capture] enabled = true` writes a redacted **failure capsule** (request + `PostgreSQL` wire traffic + clock readings + outcome, one JSON file) for every caught panic/5xx; `autumn replay <capsule>` re-runs it offline against an in-process stub DB — exit 0 reproduced / 1 mismatch / 2 refused. A capsule also carries every framework effect the run produced — outbound HTTP (webhooks included), job enqueues, cache reads/writes, mail, the resolved tenant and every random draw — and replay serves each from the capsule: no socket is opened, no job is queued, no mail is delivered, and a minted UUID/session id/CSRF token reappears byte-for-byte. A failure *inside a job* records a job-scoped capsule that `autumn replay` dispatches. Capsules are production data: read the security section of `docs/guide/failure-capsules.md` before enabling (0.7.0, #1598; 0.8.0, #1634) |
 | Triaging the same production bug twice because the first fix had no test pinning it | `autumn capsule test <capsule>` converts a capsule into a committed regression test: it copies the capsule's bytes **verbatim** into `tests/capsules/` (so whatever redaction removed stays removed), generates a `#[tokio::test]` beside it, registers both in `tests/integration/mod.rs`, and scaffolds a `capsule_support::router` hook once. The test drives the same replay engine `autumn replay` does and runs under plain `cargo test` with **zero live dependencies** — no network, DB, queue or Docker. `autumn capsule verify` replays the whole committed corpus, which doubles as an upgrade gate: run it against a new Autumn before deploying that version. Job capsules are refused here (no request to drive) — replay those with `autumn replay`. See `docs/guide/failure-capsules.md` (0.8.0, #1634) |
 | Proving a retry path survives "the 3rd DB checkout fails" or "the 2nd `send_invoice` execution fails" with a real-clock test that can only hope for the timing, or with `Chaos` rates that never reproduce the exact failure | `autumn_web::sim::FaultPlan` — an **authored**, seed-deterministic fault scenario attached with `TestApp::with_fault_plan(plan)`: `FaultPlan::from_seed(seed).fail_db_checkout(3).fail_job("send_invoice", 2)` fails exactly those effects through the existing interceptor seams (no app code changes), `only_between(from, to)` gates faults on the injected clock, `random_*_faults(n, 1..=k)` picks ordinals from the seed. `client.fault_outcome().await` returns a serializable `FaultOutcome` (`fired` / `suppressed` / `unfired` / `server_errors` via reporting / `final_state`); `to_json_string()` is byte-identical on every replay of a seed under `#[sim_test]`. Drain jobs with `Sim::run_to_idle` (not `perform_enqueued_jobs`, which bypasses `intercept_execute`). See `docs/guide/simulation-testing.md` → "Authored fault scenarios" (#1680) |
-| A `#[sim_test]` that calls a real downstream service, hopes for a timing race, or reads `Utc::now()` / `Instant::now()` in code with no clock in scope | `Sim::net(SimNet::new().host("payments", router).latency(..).drop_rate(..))` serves outbound `http_client` calls in-process with seeded latency, drops and `partition`/`heal`; `Sim::interleave` / `Sim::spawn` reorder ready work from the seed; `sim::crash_at(i, op)` drops an op at any await; `time::ambient_now()` / `ambient_instant()` follow the running `Sim`. See `docs/guide/simulation-testing.md` (#2967) |
+| A `#[sim_test]` that calls a real downstream service, hopes for a timing race, or reads `Timestamp::now()` / `Instant::now()` in code with no clock in scope | `Sim::net(SimNet::new().host("payments", router).latency(..).drop_rate(..))` serves outbound `http_client` calls in-process with seeded latency, drops and `partition`/`heal`; `Sim::interleave` / `Sim::spawn` reorder ready work from the seed; `sim::crash_at(i, op)` drops an op at any await; `time::ambient_now()` / `ambient_instant()` follow the running `Sim`. See `docs/guide/simulation-testing.md` (#2967) |
 | Testing job, scheduler or lock coordination with one app, or with two real processes and sleeps | `Sim::mount_replica("a", app)` / `mount_replica("b", app)` on one sim clock and one `SqliteSubstrate`; per-replica clocks (`Replica::named("b").clock_ahead(d)`, `Sim::step_replica_clock`), per-replica DB faults (`Sim::db_link(name)`: `lose_session`, `mid_query_errors`, `commit_ambiguity`), `kill_replica` / `restart_replica`, and `Sim::run_for(d)` to move time. See `docs/guide/simulation-testing.md` → "Multiple replicas" (#3067) |
 | Hand-assembled `Cache-Control` header strings on a handler | `etag::cache_for(Duration)` → `CacheControl`; attach as a tuple `(cache_for(dur).public(), html!{…})` or `.wrap(resp)`. Chain `public`/`private`, `max_age`, `s_maxage`, `stale_while_revalidate`, `no_store`, `no_cache`, `must_revalidate`, `immutable`; `header_value()` renders a deterministic value. Defaults to `private` (a secured page can't be silently made public); composes with `fresh_when` — the directives ride the `200` and the preserved `304` (0.6.0, issue #1344). See `docs/guide/conditional-get.md` |
 
@@ -149,7 +151,7 @@ after checking this table and `docs/guide/`.
 |---|---|
 | Main library crate on crates.io | `autumn-web` |
 | Rust import path | `autumn_web::` |
-| Workspace member directory | `autumn/` |
+| Workspace member directory | `crates/autumn-web/` |
 | CLI crate | `autumn-cli` |
 | CLI binary | `autumn` |
 | Proc macro crate | `autumn-macros` |
@@ -239,10 +241,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-autumn-web = { version = "0.10", features = ["db", "htmx", "maud"] }
-chrono = { version = "0.4", features = ["serde"] }
-diesel = { version = "2", features = ["postgres", "chrono"] }
-diesel-async = { version = "0.8", features = ["postgres"] }
+autumn-web = { version = "0.11", features = ["db", "htmx", "maud"] }
+diesel = { version = "2", features = ["postgres"] }
+diesel-async = { version = "0.10", features = ["postgres"] }
 diesel_migrations = "2"
 maud = { version = "0.27", features = ["axum"] }
 serde = { version = "1", features = ["derive"] }
@@ -254,9 +255,21 @@ validator = { version = "0.21", features = ["derive"] }
 Use `pq-sys = { version = "0.7", features = ["bundled_without_openssl"] }`
 when avoiding a system libpq install.
 
+Dates and times are `jiff` values that `autumn_web::time` re-exports: add no
+date crate and leave diesel's `chrono` feature off. A `#[model]` field is
+`Timestamp` (`TIMESTAMPTZ`), `civil::DateTime` (`TIMESTAMP`), `civil::Date`
+(`DATE`) or `civil::Time` (`TIME`), or an `Option` of one; a `chrono` type
+there is a compile error whose hint names the `jiff` type. Read "now" from the
+`Clock` extractor (`clock.now()`) or `autumn_web::time::ambient_now()`, never
+`Timestamp::now()`. A hand-written Diesel query binds a `jiff` value through
+`autumn_web::db::AsSqlTime` (`posts::created_at.lt(cutoff.as_sql_time())`) or
+the `SqlTimestamp` / `SqlDateTime` / `SqlDate` / `SqlTime` wrappers; a
+hand-derived `Queryable` field takes
+`#[diesel(deserialize_as = autumn_web::db::SqlDateTime)]` (and so on).
+
 For a reddit-clone-style app with live feeds, file uploads, and blob variants:
 ```toml
-autumn-web = { version = "0.10", features = [
+autumn-web = { version = "0.11", features = [
     "mail",       # transactional email + mailer previews
     "ws",         # WebSocket routes, SSE, broadcast channels
     "presence",   # Presence extractor for online-user tracking
@@ -296,8 +309,8 @@ Defaults: `maud`, `htmx`, `tailwind`, `db`, `cache-moka`.
 | `offline-sync` | Offline-first local `SQLite` store plus a background sync engine |
 | `collab` | `#[collaborative]` text fields merged by an in-tree CRDT, with live sessions over the channel/presence seams — see [collaboration](../../docs/guide/collaboration.md) |
 
-For S3 storage add `autumn-storage-s3 = "0.10"`; `storage-s3` is no longer an
-`autumn-web` feature. For a shared Redis cache add `autumn-cache-redis = "0.10"`.
+For S3 storage add `autumn-storage-s3 = "0.11"`; `storage-s3` is no longer an
+`autumn-web` feature. For a shared Redis cache add `autumn-cache-redis = "0.11"`.
 For keyword + vector search with lifecycle-synced indexes add `autumn-search`.
 
 ## main.rs pattern
@@ -525,6 +538,24 @@ omit the URL from the source instead. `sitemap_xml` truncates past 50,000 URLs.
 `autumn build` writes both files into `dist/`. Guide: `docs/guide/seo.md`; runnable
 example: `examples/reddit-clone` (`src/seo.rs`, `autumn.toml`).
 
+**Schema.org JSON-LD (unreleased):** build structured data with
+`autumn_web::json_ld::JsonLd` instead of writing a `<script>` by hand.
+`JsonLd::new("Recipe")` is a top-level node (with `@context`),
+`JsonLd::node("Person")` a nested one; `.set(name, value)` takes any
+`Serialize` (jiff dates write ISO 8601, `null` removes the property),
+`.set_opt` skips `None`, `JsonLd::graph([...])` shares one `@context`.
+`(node)` in `html!` (or `.render()`) writes the `<script
+type="application/ld+json">` element with `<`, `>`, `&` escaped, so a user
+value cannot close the script; `to_json_unescaped()` is the opt-out for non-HTML
+output. `SeoMeta::new().json_ld(node)` renders it after the meta tags. For a
+resource, `autumn generate scaffold Recipe --schema-org Recipe` (no fields →
+the type's Google-required and recommended properties become the fields) writes
+a `json_ld(row)` fn the show view renders; columns bind by name
+(`date_published` → `datePublished`, `offers_price` → `offers.price`),
+`--schema-org-map cost=offers.price` binds the rest. `autumn schema-org show
+<Type>` lists properties; `autumn schema-org audit <URL|FILE|DIR> [--strict]`
+checks pages (exit 1 on errors). Guide: `docs/guide/schema-org.md`.
+
 **Agent readiness (AEO, on by default):** `[aeo]` in `autumn.toml`. No code:
 `Accept: text/markdown` on an HTML page returns Markdown (`Vary: Accept`); the
 homepage sends agent `Link` headers; the router fallback serves `/robots.txt`
@@ -577,7 +608,7 @@ required; `description`/`order` default to `""`/`0`) and pairs with
 pages sort by `(order, slug)`.
 
 ```rust
-async fn doc_params(_router: axum::Router) -> Vec<StaticParams> {
+async fn doc_params(_router: autumn_web::reexports::axum::Router) -> Vec<StaticParams> {
     docs().static_params()            // one entry per page, keyed "slug"
 }
 
@@ -1139,7 +1170,7 @@ What to know when writing app code against it:
   add a column. A head at the current version is compared strictly.
 - **Two time axes.** `recorded_at` is transaction time; `valid_from` defaults to
   it, or comes from your own column via `ledgered(valid_time = "effective_at")`
-  (`DateTime<Utc>` / `NaiveDateTime` / `Option` of either). Query both with
+  (`Timestamp` / `civil::DateTime` / `Option` of either). Query both with
   `LedgerAsOf::{transaction, valid, bitemporal}` via `ledger_as_of_at`. Both
   bounds *filter*; the newest surviving revision wins.
 - **`ledger_verify` is the audit answer.** Beyond the hash chain it
@@ -1588,7 +1619,7 @@ derived from that block by the framework, so none are written), and tests
 asserting 200/400/401/409 for valid/missing/wrong-signature/replayed
 deliveries. Presets: `stripe`, `github`, `slack`, `generic`.
 
-Read `docs/guide/signed-webhooks.md` and `examples/signed-webhooks/`.
+Read `docs/guide/signed-webhooks.md` and `examples/reddit-clone/src/routes/webhooks.rs`.
 
 Everything above is webhooks arriving **in**. For the other direction — letting
 your own users/customers register an endpoint and dispatching signed events to
@@ -1631,7 +1662,7 @@ Two things to get right when generating this code:
     - No stable event or delivery ID is transmitted: nothing Autumn sends
       distinguishes a first attempt from a retry of the same event, and the
       `Autumn-Signature` header's `t=` is recomputed per attempt but is
-      neither unique nor stable — it is a whole-second `Utc::now().timestamp()`
+      neither unique nor stable — it is a whole-second `ambient_now().as_second()`
       and nothing guarantees two attempts differ. Every backend uses full
       jitter (issue #3054), so the first retry can come 0-1000 ms later and the
       same second yields a byte-identical signature. (Do not enumerate
@@ -1732,7 +1763,7 @@ this is *provider-reported* failure.
   the store and `with_mail_suppression_store` above are not:
 
   ```toml
-  autumn-web = { version = "0.10", features = ["mail", "inbound-mail"] }
+  autumn-web = { version = "0.11", features = ["mail", "inbound-mail"] }
   ```
 
   ```rust
@@ -1773,6 +1804,14 @@ this is *provider-reported* failure.
   > that populates `InboundEmail::complained_address` suppresses that
   > complainant (`SuppressionReason::Complaint`). Wire a real feedback-loop
   > source to that field before routing complaints here.
+
+  > **Webhook authentication.** A Mailgun endpoint accepts each signed token
+  > once (Mailgun signs `timestamp || token`, not the message). A repeat gets
+  > `200` and is not dispatched; a failed dispatch releases the token for the
+  > retry. The set is in memory, per process. To post unsigned SNS fixtures in
+  > a test, call `InboundMailRouter::dangerously_skip_sns_verification()` on
+  > that router. Do not set the deprecated, process-wide
+  > `inbound_mail::SKIP_SNS_VERIFICATION`.
 
 - **Observability:** every skip logs `outcome = "skipped_suppressed"` and bumps
   `suppression::suppressed_skips()` — a suppressed drop is never silent.
@@ -1945,15 +1984,15 @@ can fan out without inline coupling: `#[event]` on a struct, publish via the
 register with `.listeners(listeners![...])`. Do not also list durable
 listeners in `jobs![...]`. See `docs/guide/events.md`.
 
-Event wire contracts: `#[event(name = "contact.updated", version = 2)]` sets
+Event wire contracts (0.11.0): `#[event(name = "contact.updated", version = 2)]` sets
 the topic (`contact.updated.v2`) and derives `WireShape` (do not derive it
 again). A `#[listener]` that reads a field the event does not send fails the
 build. Put `#[event_consumer(E)]` on an outbox topic handler for the same
 check. `#[event(opaque)]` turns the check off for a payload `WireShape`
 refuses. `autumn contracts check` covers events across releases.
 
-Send an event to another Autumn service with an outbox destination, not a
-hand-written HTTP call. The producer sets `[outbox.destinations.<name>]`
+Send an event to another Autumn service with an outbox destination
+(0.11.0), not a hand-written HTTP call. The producer sets `[outbox.destinations.<name>]`
 (`url`, `signing_secret = "${VAR}"`, `topics`) and writes the event with
 `outbox.write(conn, aggregate, Event::NAME, &event)` in its transaction. Each
 topic must be an `#[event(name = "...")]`, or the boot fails. The receiver
@@ -2061,7 +2100,7 @@ fn contract(&self) -> Option<PluginContract> {
     Some(
         PluginContract::new(env!("CARGO_PKG_NAME"))
             .plugin_version(env!("CARGO_PKG_VERSION"))
-            .autumn_web("0.10")           // Cargo requirement: "0.10", ">=0.9, <0.11", "=0.10.1"
+            .autumn_web("0.11")           // Cargo requirement: "0.11", ">=0.10, <0.12", "=0.11.1"
             .uses_experimental("AppBuilder::with_edge_kv"),  // only if you actually do
     )
 }
@@ -2126,7 +2165,7 @@ pinned with `=`, so `--offline` works. It refuses a listing flagged by
 re-verification. For a sandboxed listing it changes no file and exits 2 with
 manual steps. Advise users to prefer a listed plugin. An unlisted one has no
 verified range and no conformance result.
-Authors submit a listing by pull request: `autumn-cli/plugin-index/README.md`.
+Authors submit a listing by pull request: `crates/autumn-cli/plugin-index/README.md`.
 
 Four behaviours worth knowing before advising on it:
 
@@ -2191,8 +2230,8 @@ reports leftovers as `plugin_residue` — see the doctor skill.
 For local or pluggable file storage:
 
 ```toml
-autumn-web = { version = "0.10", features = ["storage", "multipart"] }
-autumn-storage-s3 = "0.10" # when storage.backend = "s3"
+autumn-web = { version = "0.11", features = ["storage", "multipart"] }
+autumn-storage-s3 = "0.11" # when storage.backend = "s3"
 ```
 
 ```rust
@@ -2205,7 +2244,7 @@ autumn_web::app().with_blob_store(store).run().await;
 For keyword **and** vector search with an index that stays in sync:
 
 ```toml
-autumn-search = "0.10"
+autumn-search = "0.11"
 ```
 
 ```rust
@@ -2246,8 +2285,8 @@ let hits = search.similar::<Article>("how do I add auth?", 5).await?; // k-NN
 For shared Redis cache:
 
 ```toml
-autumn-web = { version = "0.10", features = ["redis"] }
-autumn-cache-redis = "0.10"
+autumn-web = { version = "0.11", features = ["redis"] }
+autumn-cache-redis = "0.11"
 ```
 
 ```rust
@@ -2321,11 +2360,16 @@ for the common cases:
 | `autocomplete_input(id, label, &AutocompleteConfig)` / `autocomplete_option(value, label)` / `autocomplete_empty_state(msg)` | Typeahead/autocomplete picker for choosing a related record and storing its ID — the companion to `active_search` when the user must pick one row rather than browse matches. Selection and input sync need the shipped `autumn-widgets.js` runtime (`<script src="/static/js/autumn-widgets.js" defer>`, no inline JS, CSP-compatible) on top of htmx; include it once in the layout or the picker will not select. Its `<noscript>` fallback is a bare `<select>`, NOT a form like `active_search`'s — it has to sit inside the surrounding application form to submit (`docs/guide/active-search-and-autocomplete.md`) |
 | `AutocompleteConfig::multiple()` (+ `.free_text()`, `.selected(..)`) / `autocomplete_input_for(&changeset, id, label, &config)` / `autocomplete_create_option(value, label)` | Tags / multi-select (0.10.0, issue #3410): each pick is a removable chip with one hidden `name=value` input, so bind a `#[serde(default)] Vec<T>` field — repeated keys decode into it. Use `autocomplete_input_for` on a 422 re-render: the changeset is the source of the chips and its field errors show. Return `autocomplete_create_option` after the matches for a "create new" entry; with `free_text()`, Enter adds the typed text. Validate and de-duplicate new values on the server. Needs `autumn-widgets.js`; the no-JS fallback is a `<select multiple>` that shows only `fallback_options` (`docs/guide/active-search-and-autocomplete.md`) |
 | `storage::form_helper::direct_upload_field(name, presign_url, &DirectUploadConfig::new().label(..).accept(..).multiple(..))` / `direct_upload_input(name, presign_url, accept)` | Direct-to-storage file field (feature `storage`, 0.10.0, #3411). With `autumn-widgets.js` it `POST`s `{filename, content_type, size}` to your presign route (CSRF token from `<meta name="csrf-token">`), reads `{url, method, headers, key}`, sends the file with a progress bar (drag and drop works) and adds a hidden `name=key` field. The form carries only keys: check each key's prefix, then call `complete_direct_upload`. Without JS it is a plain file input in a `multipart/form-data` form. Has a visible `<label>` and live status and error regions (`docs/guide/storage.md`) |
-| `local_datetime(dt, tz)` (`autumn_web::time_zone`) | Render a `DateTime<Utc>` in a user's IANA zone. Pair with the `TimeZone` extractor (resolves the requesting user's zone) and `set_time_zone_in_session` / `parse_iana`; take "now" from the `Clock` extractor rather than `Utc::now()` so rendering stays test-injectable (`docs/guide/time-zones.md`) |
+| `local_datetime(dt, &tz)` (`autumn_web::time_zone`) | Render a `Timestamp` in a user's IANA zone. Pair with the `TimeZone` extractor (resolves the requesting user's zone; it derefs to a `jiff::tz::TimeZone`, which is `Clone`, not `Copy`, so pass `&tz`) and `set_time_zone_in_session` / `parse_iana`; take "now" from the `Clock` extractor rather than `Timestamp::now()` so rendering stays test-injectable (`docs/guide/time-zones.md`) |
 | `wizard_progress(&ctx, step).await` / `wizard_progress_from_steps(&[WizardProgressStep])` (`autumn_web::wizard`) | Accessible step-progress `<nav>` (`aria-current="step"`, "Step N of M"). `wizard_progress` reads step states from the session; `wizard_progress_from_steps` is the sync form for steps you already have (0.10.0, #3398). The `/_stories` gallery shows it with pagination, flash and the `a11y` primitives |
 | `WidgetPack::new("pack").extend(stories).assets(&ASSETS)` + `app.widget_pack(pack)` (`autumn_web::widget_pack`) | Ship widgets as a plugin crate (0.10.0, #3400). Contract: `Render`, `&FieldOptions` passthrough, public tokens only (no raw colors, no setting `--primary`), `autumn-<pack>-*` classes, keyboard core `data-*` + `autumn:init` (no own arrow-key JS), CSP-safe, one story per widget with slug `<pack>-…`. `with_story_gallery` now ADDS (plugin galleries start from `StoryGallery::new()`). Non-input widgets write their root with `widget_pack::element(tag, attrs, &FieldOptions, body)`. Form inputs: `impl FieldRenderer` + `FieldContext::control` (radios: `grouped()` + `group_item`), then `custom_input_with(&cs, …)` or `form_for(..).override_field(f, FieldControl::custom(R))`. Check with `plugin_conformance::widgets::run_widget_conformance` and (feature `system-tests`) `browser::run_widget_browser_conformance(&pack, &axe_src)` (`docs/guide/widget-packs.md`) |
 | `autumn_web::ui::WIDGETS_CSS` / `WIDGETS_CSS_PATH` | One shipped stylesheet backing every `autumn-*` widget class — link `href=(WIDGETS_CSS_PATH)` instead of copying widget CSS into `input.css`. Accent now follows `var(--primary)` (violet), not the old hardcoded indigo (`docs/guide/widget-styling.md`) |
 | `theme_toggle(&ThemeToggleConfig::new(theme).csrf(token, "_csrf"))` + `ui::theme::{Theme, Density, router}` | Dark mode (0.10.0, #3396). Tokens are `light-dark()`: the OS selects the scheme, `data-theme="light\|dark"` overrides it, `data-density="compact\|comfortable\|spacious"` scales `--space-*`. `Theme` is an extractor for the `autumn.theme` cookie — render `html data-theme=[theme.data_theme()]` in the layout. `.merge(ui::theme::router())` mounts the no-JS `POST /_autumn/theme`; `autumn-widgets.js` applies it in place. Classes are `autumn-alert--<v>`, `autumn-badge--<v>`, `autumn-wizard-*` (no unprefixed `alert`/`badge`/`wizard-*`). Text on a `--primary`/`--danger` fill uses `--on-primary`/`--on-danger`, never white (`docs/guide/widget-styling.md`) |
+| `autumn_ui::{Document, fixture::{Catalogue, Fixture, Method, MockRequest}, tokens, theme}` | The design layer as its own crate (`crates/autumn-ui`, ADR 0054). It depends on `maud` only, so put an app's layouts and components in a sibling `<app>-ui` crate that depends on `autumn-ui`, not `autumn-web`: it rebuilds in seconds. Markup is a pure function of a view model: the handler loads, checks permissions and builds the model, then calls in. Name assets by served path and resolve them through `AssetUrls`. `Catalogue` lists `Fixture::page`/`Fixture::fragment` mocks (one per state: empty, redacted, read-only) and `Mock` routes (`{id}` segments, `req.param("q")`) that answer `hx-*` requests with no backend. `autumn_web::ui::{tokens, theme}` re-export it; `tokens::inspect::contrast` checks WCAG on a re-theme. `autumn_ui::concat_const!` joins `const` CSS at compile time |
+| `StoryGallery::builtin().catalogue(app_ui::catalogue())` | Show a UI crate's autumn-ui fixtures in `/_stories`: slug `ui-<id>`, fixture group and title, the shell's stylesheets linked on each gallery page, `/_stories/{slug}/page` renders the fixture in the catalogue's shell (a page fixture is only linked, not inlined). Mock routes are not mounted. Render UI crate markup in a handler with `autumn_web::assets::Fingerprinted` as the `AssetUrls` (content-hashed URLs). See `docs/guide/stories.md` |
+| `autumn_ui::widgets`, `autumn_ui::links` | Widgets as pure maud functions a UI crate can call with no autumn-web dependency: layout (`card`, `modal`, `drawer`, `tabs`, `button`, ...), feedback (`alert`, `toast`, `progress`, `meter`, `confirm_action`, `error_summary` over `(field, &[String])` pairs), `property_list`, `data_table` (+ `SortDir`), `badge`, `avatar`, `avatar_group`, `kbd`, and with `widgets-charts` `sparkline`/`bar_chart`/`line_chart`. navigation (`nav_bar`, `breadcrumb`, `theme_toggle`, `dropdown_menu`, ...), with `widgets-search` `active_search`/`autocomplete_input` (`autocomplete_input_with_values` takes submitted values), with `widgets-social` `reaction_controls`/`comment_thread`/`infinite_feed`, with `widgets-workflow` `transition_controls`/`bulk_actions_form`. `autumn_ui::links` has `link_to`, `button_to` and `method_input`; a method is `impl AsRef<str>` (a string or `http::Method`). `autumn_ui::csrf` has `CsrfToken`/`CsrfFormField` (extractors with the `axum` feature). autumn-web re-exports them at `autumn_web::widgets`, `autumn_web::links` and `autumn_web::security` (`SortDir` also at `autumn_web::pagination`; there `error_summary` and `autocomplete_input_for` take a `&Changeset`). `CommentView::from_thread` and `CommentThread::from_spec` are methods of the prelude traits `CommentViewFromThread`/`CommentThreadFromSpec` (ADR 0054 amendments 5 to 8) |
+| `autumn_ui::widgets_css` | The widget CSS: `WIDGETS_CSS` (tokens + core + enabled families), `WIDGETS_COMPONENT_CSS`, `WIDGETS_CSS_PATH`. autumn-web re-exports them as `autumn_web::ui::*`; its `widgets-*` features turn on autumn-ui's features of the same name. Edit widget rules in `crates/autumn-ui/src/widgets.css` and `widgets/<family>.css` |
+| `autumn_ui::preview::Preview` (feature `preview`), `autumn_ui::scripts` | Preview a UI crate's `Catalogue` with no database or app build: `Preview::new(catalogue).static_dir("../static").plugin_assets("motion", dir).csp(policy).bind("127.0.0.1:7878")?.run()`. It serves `/` (fixture index), `/_autumn/ui/fixtures/{id}`, real htmx and the CSRF helper at their `/static/js/` paths, the tokens and every widget family's CSS (`autumn_ui::widgets_css::WIDGETS_CSS_ALL`) at `/static/css/autumn-widgets.css`, the app's `static/` tree (custom JS wins over a framework file), plugin assets at `/static/_plugins/{ns}/`, mock routes for every other request, the app's CSP on every response, and live reload. `scripts` holds the htmx, SSE, idiomorph, CSRF and live-reload JS autumn-web serves, and `DEFAULT_CSP`. A UI crate's binary calls `autumn_ui::preview::run(catalogue())`, which reads the `AUTUMN_UI_*` settings `autumn dev --ui` sets. See `docs/guide/ui-preview.md` |
 
 ### Whole-form rendering — `form_for` (0.6.0)
 
@@ -2355,9 +2399,11 @@ let markup = form_for(&changeset, "/posts", "post") // non-GET/POST method emits
 Derived control mapping: strings/`Uuid`/unknown types → `Text` (promote enums
 via `.override_field`), integers → `Number` (step 1), floats/`Decimal` →
 `Number` (step any), `bool` → `Checkbox` (nullable `bool` → tri-state
-`Select`), `NaiveDate` → `Date`, `NaiveDateTime`/`DateTime<Utc>`/
-`DateTime<Local>` → `DateTime`, any other `DateTime` zone → `Text` (an
-offsetless `datetime-local` value is ambiguous there). Any
+`Select`), `civil::Date` → `Date`, `civil::Time` → `Time`,
+`civil::DateTime`/`Timestamp`/`ZonedDateTime` → `DateTime` (a `Timestamp`
+reads the offsetless `datetime-local` value as UTC, a `ZonedDateTime` in the
+server's zone). The `jiff` types come from `autumn_web::time`; a bare `Date`,
+`Time` or `DateTime` must be `jiff`'s civil type. Any
 `FieldControl::File` field (or `.multipart()`) makes `render()` emit
 `enctype="multipart/form-data"`.
 
@@ -2449,7 +2495,7 @@ async fn show(id: Path<String>, http: Client) -> AutumnResult<Markup> {
 - `#[derive(WireShape)]` refuses generics, enums, tuple structs,
   `#[serde(flatten)]` and split renames rather than describing them wrongly.
 
-- Across releases: `autumn contracts export --out contracts.json` writes a
+- Across releases (0.11.0): `autumn contracts export --out contracts.json` writes a
   sorted, byte-stable bundle; store it with each release.
   `autumn contracts check --against <bundle|url|git-ref>` checks both deploy
   windows (new callees with deployed callers, new callers with deployed
@@ -2475,7 +2521,7 @@ async fn show(id: Path<String>, http: Client) -> AutumnResult<Markup> {
   is a removed route. For a handler of another crate, write its crate path
   (`routes![mesh_catalog::get_item]`), so the check judges that crate. `autumn contracts export --from <dir>` joins an existing
   descriptor directory with no build. `--from <file>` reads a bundle file.
-- Outside the workspace: `autumn contracts export --proto --out contracts/proto/`
+- Outside the workspace (0.11.0): `autumn contracts export --proto --out contracts/proto/`
   writes `.proto` schemas (one file per service, one per crate for events, a
   `buf.yaml`). `json_name` is the serde wire name. `proto.lock` (beside
   `--out`) keeps field numbers; commit it, and run `--check` in CI (exit 1
@@ -2484,7 +2530,7 @@ async fn show(id: Path<String>, http: Client) -> AutumnResult<Markup> {
   Autumn's, so a consumer unwraps by hand. `--http-annotations` adds
   `google.api.http` options. `--well-known-types` maps `date-time` to
   `Timestamp`.
-- Events for data pipelines: `autumn contracts export --avro --out contracts/avro/`
+- Events for data pipelines (0.11.0): `autumn contracts export --avro --out contracts/avro/`
   writes one `.avsc` per topic (a new version is a new subject). Field names
   are wire names; `#[serde(alias)]` is an Avro alias; nested types are named
   records; an opaque event is `bytes`. It refuses `u64`/`usize`/128-bit
@@ -2676,7 +2722,7 @@ subset of queues — all config-only, no app-code change:
   `serves_http`).
   Gate on the field that matches the work. `/actuator/info` shows the set
   (0.10.0, issue #3542). See `docs/guide/jobs.md#role-capabilities`.
-- **Background tasks (issue #3545)** — do not `tokio::spawn` a loop in
+- **Background tasks (0.11.0, issue #3545)** — do not `tokio::spawn` a loop in
   `on_startup`: every role runs it. Use
   `app.background_task("media.reaper", Capability::Maintenance, |state, shutdown| async move { .. })`.
   The framework starts it only where the role runs the capability and waits
@@ -2688,7 +2734,7 @@ subset of queues — all config-only, no app-code change:
   switch (wins, with a warning). `/actuator/tasks` (`background_tasks`) and
   `autumn graph` (`background_task` nodes) list the roles that run each task.
   See `docs/guide/jobs.md#background-tasks-for-plugins-and-apps`.
-- **In-repo plugin tasks (issue #3546)** — `autumn-media-plugin` registers
+- **In-repo plugin tasks (0.11.0, issue #3546)** — `autumn-media-plugin` registers
   `media.room_reaper` (`db` store: `media.maintenance`, on `combined`/`worker`;
   `memory` store: `serves_http`, on `combined`/`web`) and
   `media.recording_retention` (`media.retention` + the media queue). For a
@@ -2841,13 +2887,13 @@ the build.
   `{ id = "RUSTSEC-…", reason = "why this is acceptable here; review-by <date>" }`.
   A waiver lets exactly one id through; the gate stays on and every other
   advisory still fails.
-- A fresh scaffold ships three waivers already — RUSTSEC-2023-0071 (`rsa`) and
-  RUSTSEC-2026-0387 (`crypto-bigint` 0.5), both reached through the
-  unconditional `jsonwebtoken` dependency, no patched release exists — and a
-  third, RUSTSEC-2026-0441 (`pin-utils`, unmaintained, via autumn-web's
-  `cfg(loom_models)` `loom` dependency). That is why day-one CI is green. Do
-  not remove one without checking
-  whether a fixed release has shipped. An unused-waiver warning means one of the
+- A fresh scaffold ships one waiver already — RUSTSEC-2026-0441 (`pin-utils`,
+  unmaintained, via autumn-web's `cfg(loom_models)` `loom` dependency). That
+  is why day-one CI is green. Apps scaffolded before autumn-web moved to
+  `jsonwebtoken` 12 also carry RUSTSEC-2023-0071 (`rsa` 0.9) and
+  RUSTSEC-2026-0387 (`crypto-bigint` 0.5); delete those after upgrading
+  autumn-web, once cargo-deny reports them unused. Do not remove a waiver
+  without checking whether a fixed release has shipped. An unused-waiver warning means one of the
   app author's own waivers went stale.
 - An app upgraded from a release before this gate existed receives the workflow
   but not `deny.toml` (the policy is the app's, so `autumn upgrade` never
@@ -2886,6 +2932,157 @@ Published 0.5.0 behavior:
   startup — see "Runtime log levels" below for changing one on a running
   process. Every `[log]` knob, the access log and the PII scrubber included,
   is documented on one page: `docs/guide/logging-pii.md`.
+
+### Stream sketches — the `autumn-sketch` crate (unreleased)
+
+The fixed-memory sketches below live in their own crate, not in
+`autumn-web`. Add `autumn-sketch = "0.11"` to the app's `[dependencies]`; it is
+std only, with no dependencies of its own. Each sketch has a shared form
+behind a mutex (put it in an `Arc` and record from every handler), and
+sketches of one shape merge, so per-replica sketches add up to the fleet's
+answer.
+
+### Top keys of a stream — `heavy_hitters` (unreleased)
+
+To find the hottest tenant, route or client IP without a counter per key,
+use `autumn_sketch::heavy_hitters::HeavyHitters` (the `autumn-sketch` crate). It
+holds `capacity` counters (Space-Saving): every key over `total / capacity`
+stays in the table, and each `Hitter` carries `count` (never below the truth)
+and `guaranteed()` (never above it). `frequent(share_ppm)` has no false
+positives; `take()` hands back the window and starts a fresh one:
+
+```rust
+let hot = Arc::new(HeavyHitters::new(100));
+hot.observe(tenant_id.clone());          // or observe_n(route, bytes)
+for hit in hot.frequent(50_000) { /* each is surely >= 5 % of traffic */ }
+```
+
+### Distinct counts of a stream — `distinct` (unreleased)
+
+To count unique visitors, client IPs or tenants without keeping every key,
+use `autumn_sketch::distinct::DistinctCounter` (the `autumn-sketch` crate). It is a
+HyperLogLog of `2^precision` one-byte registers, accurate to
+`1.04 / sqrt(2^precision)`; duplicates change nothing. Sketches of the same
+precision `merge` into the union, so each replica counts its own and the
+merged sketch counts the fleet's. `to_bytes`/`from_bytes` ship a sketch:
+
+```rust
+let visitors = Arc::new(DistinctCounter::new(14)); // 16 KiB, ~0.8 % error
+visitors.insert(&session_id);
+let today = visitors.take();                        // fresh window, old sketch back
+fleet_total.merge(&HyperLogLog::from_bytes(&peer_bytes).unwrap())?;
+```
+
+### Percentiles of a stream — `quantiles` (unreleased)
+
+To report p50/p99/p99.9 latency or payload size without keeping every sample,
+use `autumn_sketch::quantiles::Quantiles` (the `autumn-sketch` crate). It is a
+DDSketch: every quantile is within the relative accuracy you pass (`0.01` =
+1 %) of the true sample at its rank, and min/max are exact. Sketches of the
+same accuracy `merge` exactly, so each replica sketches its own traffic and
+the merged sketch gives the fleet's percentiles — averaging per-pod p99s
+cannot:
+
+```rust
+let latency = Arc::new(Quantiles::new(0.01));
+latency.observe_duration(started.elapsed());
+let p99 = latency.quantile_duration(0.99);    // Option<Duration>
+let window = latency.take();                  // fresh window, old sketch back
+fleet.merge(&window)?;                        // IncompatibleSketch if accuracies differ
+```
+
+### Did this distribution move? — `drift` (unreleased)
+
+To judge a canary or a deploy by its whole latency shape rather than one
+percentile, use `autumn_sketch::drift::compare(&baseline, &candidate)` on two
+`DdSketch`es of the same accuracy (take them with `Quantiles::snapshot` or
+`take`). It runs the two-sample Kolmogorov-Smirnov test: `distance()` is the
+largest gap between the two cumulative distributions, and
+`is_significant(0.01)` says whether it beats chance for those sample counts.
+It catches a slower median under an unchanged p99. Bucketing never makes the
+distance larger than the exact one, so it raises no false alarm of its own:
+
+```rust
+if let Some(drift) = drift::compare(&baseline, &canary.snapshot())? {
+    if drift.is_significant(0.01) { /* roll back */ }
+}
+```
+
+A canary gate asks one direction only: `drift.is_significant_slowdown(0.01)`
+is the one-sided test on `slowdown()`, which a faster candidate never fails
+(`speedup()` is the other side). From two request logs, the CLI runs it:
+`autumn canary verdict --baseline stable.log --candidate canary.log` exits 2
+when the canary is slower.
+
+### A fair sample of a stream — `reservoir` (unreleased)
+
+To keep a few examples of a stream (requests to an endpoint, payloads that
+failed validation, slow traces) without keeping all of it, use
+`autumn_sketch::reservoir::Sampler` (the `autumn-sketch` crate). It holds `k` items,
+and every item offered had the same `k / n` chance of being one of them.
+`offer` returns whether the item was kept. Reservoirs of the same capacity
+`merge` into a uniform sample of both streams, weighted by how many items each
+side saw, so a quiet replica is not over-represented:
+
+```rust
+let slow = Arc::new(Sampler::new(20));
+if slow.offer(request_id) { capture_trace(request_id); } // kept: worth the cost
+let window = slow.take();                 // fresh window, old Reservoir back
+fleet.merge(&window)?;                    // CapacityMismatch if capacities differ
+```
+
+### Have we seen this before? — `bloom` (unreleased)
+
+To skip webhook redeliveries, replayed events or digests already sent without
+keeping every key, use `autumn_sketch::bloom::SeenFilter` (the `autumn-sketch` crate).
+It is a Bloom filter sized from the keys you expect and the false-positive rate
+you accept (a million keys at 1 % is about 1.2 MB). There are no false
+negatives; `insert` returns `true` the first time and `false` on a probable
+repeat. `false_positive_rate` reads the rate at the current fill, so rotate with
+`take` before it drifts. Filters of the same shape `merge` into the union:
+
+```rust
+let seen = Arc::new(SeenFilter::new(1_000_000, 0.001));
+if seen.insert(&delivery_id) { handle(event).await?; } // first sighting
+if seen.false_positive_rate() > 0.002 { archive(seen.take()); } // rotate
+fleet.merge(&BloomFilter::from_bytes(&peer_bytes).unwrap())?; // ShapeMismatch if sized differently
+```
+
+### How alike are these two sets? — `minhash` (unreleased)
+
+To catch reworded spam, near-duplicate posts or overlapping traffic without
+keeping either set, use `autumn_sketch::minhash::MinHash` (the `autumn-sketch` crate).
+It estimates the Jaccard similarity `|A ∩ B| / |A ∪ B|` from a fixed number of
+slots (128 slots is 1 KiB, about ±0.09; `standard_error` is `1/sqrt(slots)`).
+`of_text(text, width, slots)` sketches word shingles, ignoring case and
+punctuation. Sketches with the same slot count `merge` into the exact sketch of
+the union, and `to_bytes`/`from_bytes` store one per row:
+
+```rust
+let incoming = MinHash::of_text(&post.body, 3, 128);
+for removed in removed_sketches.iter().filter_map(|b| MinHash::from_bytes(b)) {
+    if incoming.jaccard(&removed)? > 0.8 { return Err(flag_as_duplicate()); } // SlotMismatch if sized differently
+}
+```
+
+### How often has this key been seen? — `frequency` (unreleased)
+
+To count failed logins per IP, hits per query or timeouts per endpoint for
+*every* key, not only the top ones (`heavy_hitters`), use
+`autumn_sketch::frequency::FrequencyCounter` (the `autumn-sketch` crate). It is a
+Count-Min sketch: `new(epsilon, delta)` sizes a fixed grid so an estimate is
+never below the truth and above it by at most `epsilon × total` with
+probability `1 - delta` (0.001 / 0.01 is about 106 KiB). `error_bound()` reads
+that overcount now. `take()` swaps in an empty sketch for fixed windows;
+sketches of the same shape `merge` exactly, and `to_bytes`/`from_bytes` ship
+them between replicas:
+
+```rust
+let failures = FrequencyCounter::new(0.001, 0.01);
+if failures.increment(&client_ip) > 20 { return Err(too_many_attempts()); }
+let last_hour = failures.take(); // on a timer: start a fresh window
+fleet.merge(&CountMinSketch::from_bytes(&peer_bytes).unwrap())?; // ShapeMismatch if sized differently
+```
 
 ### Runtime log levels (0.6.0)
 
@@ -2928,7 +3125,7 @@ in a `--release` binary with the cargo env unset at runtime. Sample payload:
 ```json
 {
   "app":     { "name": "my_app", "version": "1.4.2" },
-  "autumn":  { "version": "0.10.0", "profile": "prod" },
+  "autumn":  { "version": "0.11.0", "profile": "prod" },
   "runtime": { "uptime": "3h 12m" },
   "build": {
     "version": "1.4.2",
@@ -2971,6 +3168,23 @@ null git provenance because the Docker build context excludes `.git` (tracked in
   rely on your own instrumentation.
 - Doc + browser DevTools walk-through:
   `docs/guide/observability/server-timing.md`.
+
+Unreleased — devtools protocol (`[dev] devtools = true`):
+
+- When a user asks "which queries/handler/error is behind this htmx request",
+  turn on `[dev] devtools = true` (or `AUTUMN_DEV__DEVTOOLS=true`) and read
+  the feed at `/_autumn/devtools` instead of hand-adding logging or
+  `RequestInspector::record_query` calls. It captures every `Db` statement,
+  the N+1 template, htmx headers and the framework error per request, keyed
+  by `X-Request-Id`. Dev profile of a debug build only; never mounted in prod.
+- Every read needs `X-Autumn-Devtools: 1` and a local `Host`:
+  `curl -H 'X-Autumn-Devtools: 1' localhost:3000/_autumn/devtools/requests`,
+  then `/_autumn/devtools/requests/{x-request-id}` for SQL and stack frames,
+  or stream `/_autumn/devtools/events` (SSE, resumable with `Last-Event-ID`).
+- SQL bind values are hidden by default; `devtools_sql_params = "show"` is
+  the explicit opt-in. Query strings go through `[log] filter_parameters`.
+- Doc: `docs/guide/devtools.md`; types in the `autumn-devtools-core` crate
+  (re-exported as `autumn_web::devtools::protocol`).
 
 ## Resilience: load shedding (0.6.0)
 
@@ -3162,7 +3376,7 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   `delete` (`410` meanwhile), `backup` (`VACUUM INTO`), `import` (copy a
   file into the fleet: check, migrate, publish; `409` when the key has a
   file, `422` for a bad file), `restore_from_file(&key, &src,
-  LocalRestore::new())` (replace a live database with a local backup; no
+  LocalRestore::new())` (0.11.0, #3537; replace a live database with a local backup; no
   replication needed; openers wait for the swap; another key's backup or a
   deleted key is refused unless `allow_rekey` / `clear_tombstone`),
   `restore`, `list`, `each`, `migrate_all`, `stats`. Health: `db:fleet`.
@@ -3174,12 +3388,12 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   A burst can open far more files than `max_open`. Size `ulimit -n` for the
   peak (about `2 × pool_size + 1` fds per open database). `db:fleet` reports
   `peak_open`, `over_cap_opens_total` and `refused_total`.
-- `[database.fleet] max_open_policy = "wait"` or `"refuse"` makes `max_open`
+- `[database.fleet] max_open_policy = "wait"` or `"refuse"` (0.11.0, #3538) makes `max_open`
   hard: open and closing databases never pass it. `wait` parks an open for
   at most `database.connect_timeout_secs`, then answers `503`. `refuse`
   answers `503` with `Retry-After` when no idle database can close. Check the
   tenant id before `open`: the cap counts any key.
-- `max_resident_bytes` (default `0`, off) is a soft memory budget with the
+- `max_resident_bytes` (0.11.0, #3642; default `0`, off) is a soft memory budget with the
   same rules as `max_open`. The SQLite engine counts about 2 MB per open
   connection. The fleet keeps one database open. `db:fleet` reports
   `resident_bytes`.
@@ -3193,7 +3407,9 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   repositories. `CrossShard` / `each_shard` open every database on disk —
   admin paths only.
 - With `[replication]` on, each open database ships its WAL under
-  `fleet/tenant/<id>` / `fleet/slot/<n>` (health `replication:fleet`);
+  `fleet/tenant/<id>` / `fleet/slot/<n>` (health `replication:fleet`;
+  `[database.fleet] replica_key = "{base}/tenants/{tenant}"` sets another
+  key);
   `restore_missing = true` serves a missing database from its replica on a
   fresh volume. It holds what the old owner shipped: after a crash, up to
   `rpo_secs` of committed writes that already returned success are missing.
@@ -3201,12 +3417,25 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   database).
 - A write that spans two databases (move a row: upsert into `dst`, delete
   from `src`): do the second half only after the first is in the replica.
-  `fleet.wait_replicated(&dst, committed_at, timeout)` with `committed_at`
+  `fleet.wait_replicated(&dst, committed_at, timeout)` (0.11.0, #3658) with `committed_at`
   read from the app clock after the commit; `fleet.replicated_through(&key)`
   gives the instant itself. Errors: `NotReplicating`, `Fenced`, `TimedOut`
   (not a loss: keep the source row, retry). Do not use `worst_lag_seconds`
   or `last_success_at` for this. Guide: "Know when a write is in the
   replica" in `docs/guide/sqlite-fleet.md`.
+- Move a row between fleet databases (unreleased): never delete the source
+  copy on the destination's acknowledgement. A takeover can rewind the
+  destination. Write the row with a version one higher (never replace a
+  newer one or its tombstone), mark the source copy moved (with `dst`) and
+  keep it, and record the arrival's time (full precision: nanoseconds, never
+  rounded) and `db.epoch()` from the destination. Delete the source copy (keep a tombstone) only when
+  `fleet.replica_bound(&dst).map(|b| b.coverage(arrived_at, arrived_epoch))`
+  is `Some(Covered)`, asked on the process that replicates `dst`. `Pending`: ask
+  later. `Stale` (another epoch, or not newer than the file, `bound.since()`):
+  deliver again. A time-only or epoch-only check is not safe: a restore, a
+  new volume or a restart can keep the epoch. Mark moved again each copy
+  that came back. Versioned upserts, deletes bounded by version. Guide:
+  "Move rows between fleet databases" in `docs/guide/sqlite-fleet.md`.
 - Delete with replication (issue #3235): `delete` also purges the replica.
   It writes a tombstone row (`_autumn_fleet_tombstones`) on the control
   database first; no row, no delete (`503`). A failed purge keeps the row,
@@ -3244,6 +3473,27 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   hook ships through `db.sidecar_replica("duckdb")`, a `ScopedDestination`
   that refuses keys outside `<key prefix>/duckdb/` and writes after a close or
   a fence. Guide: "Writing a fleet extractor" in `docs/guide/sqlite-fleet.md`.
+- Replicate an engine plugin's fleet with
+  `autumn_web::fleet::install_replication(&state, &fleet, &config)` (needs
+  `sqlite`), not a hand-built `FleetReplication`. Call it in the plugin's
+  `on_startup`, after `DatabaseFleet::with_engine`, before the first open.
+  It gives the same parts as `[database.fleet]`: replica, tombstones,
+  `replication:fleet`, loop. `[replication]` off: `NoReplication`. A second
+  fleet with the same name on one replica root: `RootInUse`. Without it, a
+  standby that becomes the owner opens empty databases; a fleet with ownership
+  and no replica logs one warning. Guide: "Shipping a plugin engine".
+- Several fleets in one app (issue #3826), e.g. `[database.fleet]` plus a
+  DuckDB fleet: name every fleet but one,
+  `DatabaseFleet::with_engine(&config, engine)?.named(FleetName::parse("duckdb")?)?`
+  (`autumn_web::fleet_layout::FleetName`; `DatabaseFleet::builder(..).name(..)`
+  for `SQLite`). A named fleet ships under `<root>/fleets/<name>/fleet/`, keeps
+  tombstones `<name>/<key>` and reports `replication:fleet:<name>`. Two fleets
+  on one `root`: `FleetRootShared`. Serve every fleet under one ownership with
+  `autumn_web::fleet::join_ownership(&state, &fleet, ownership_config)` (same
+  owner and slots, or refused); at shutdown stop each loop, then each fleet's
+  `release_ownership` votes and the last ready vote releases. Find fleets with
+  `insert_fleet`, `fleet_named::<E>`, `resolve_named`, `resolve_key_named`.
+  Guide: "More than one fleet".
 - Cross-tenant analytics (0.10.0, issue #3236): query the lake, not the volume.
   `fleet.lake()?.materialize().await?.query(sql)`
   (`autumn_web::db::fleet_lake`) restores each live tenant from its replica
@@ -3256,12 +3506,16 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   pass request input as the SQL. Guide: "Query the lake".
 - Another lake format (ADR 0040 §6): implement `LakeSink` and call
   `fleet.lake()?.load(sink)`. Core runs the inclusion rule, restores, and
-  checks the identity row. The sink gets `add(LakeMember { key, generation,
-  file })` and gives its lake from `finish()`. To keep a lake between
-  loads, return `true` from `has(key, generation)`: core calls `keep` and
-  restores nothing. At `finish`, drop each member that got neither `add`
-  nor `keep`. `LakeGeneration` holds the WAL position, so compare all of
-  it. `TAKES_SLOTS = true` gets slot databases. Keep the catalog in files
+  checks the identity row of a WAL member. For a `Generations` fleet
+  (`member.format == LakeFormat::Generations`), implement
+  `check_identity(member)`: the default refuses the member. The sink gets
+  `add(LakeMember { key, generation, format, file })` and gives its lake
+  from `finish()`. To keep a lake between loads, return `true` from
+  `has(key, generation)`: core calls `keep` and restores nothing. At
+  `finish`, drop each member that got neither `add` nor `keep`.
+  `LakeGeneration` holds the WAL position, so compare all of it. For a
+  generations member the position is `None`, and the id names the
+  generation. `TAKES_SLOTS = true` gets slot databases. Keep the catalog in files
   under the sink's own prefix, never under `<base>/fleet/`. Guide: "Lake
   sinks".
 - The control database lives outside `root` (validation refuses it inside).
@@ -3269,7 +3523,7 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   own; `[database] mmap_size` does not reach the fleet. Keep them `0` for
   small tenant files. Guide: "Memory-mapped reads" in
   `docs/guide/sqlite-fleet.md`.
-- Another engine (ADR 0040): the fleet core is `DatabaseFleet<E: FleetEngine>`
+- Another engine (0.11.0, #3642, ADR 0040): the fleet core is `DatabaseFleet<E: FleetEngine>`
   (`autumn_web::db::fleet_engine`, experimental surface). With `sqlite`,
   `DatabaseFleet` means `DatabaseFleet<SqliteEngine>`, so SQLite code does
   not change. An engine plugin implements `FleetEngine` (async `open` that
@@ -3280,11 +3534,16 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   `FleetFixture` in its CI. Engines go in their plugin, never in core.
 - Shipping another engine: return `ShipMode::Generations { every }` from
   `ship_mode` and call `fleet.install_replication(replication)` (needs
-  `sqlite`). Core snapshots every `every` and at close, puts only files with
+  `sqlite`). Core snapshots every `every` (the first at a random time in
+  the first `every`) and at close, puts only files with
   a new SHA-256, and restores the newest generation on a new volume. The
   engine never writes the replica: core checks the fence before each put
   (`FleetError::Fenced`, `421`). Make a snapshot of unchanged data the same
-  bytes, and return the stamp from `epoch_stamp`. `ShipMode::Rebuild` ships
+  bytes, and return the stamp from `epoch_stamp`. Core ships each changed
+  file whole. Bytes written to the replica a day ≈
+  `changed files × file size × 86,400 / every`, with `every` in seconds.
+  Calculate `every` from that write volume, not from the default.
+  `ShipMode::Rebuild` ships
   nothing: `restore_latest` calls `FleetEngine::rebuild`. Operators:
   `fleet.ship_now(&key)`, `fleet.restore_latest(&key)`. `FleetStats` has
   `ship_mode` and `rpo_secs`. A close-time generation that did not ship
@@ -3293,6 +3552,19 @@ root = "/var/lib/app/fleet"  # path defaults to "{bucket}/{tenant}.db"
   lapse until then. Watch `replication:fleet` `unshipped` and
   `FleetReplication::unshipped_generations()`. Do not write your own retry.
   Guide: "Shipping a plugin engine" in `docs/guide/sqlite-fleet.md`.
+- Continuous replication of a plugin engine: when the engine keeps a log
+  of its changes, return `ShipMode::Log { every, base_every }` and
+  implement `log_base` (a copy and the `LogPosition` it holds),
+  `read_log(from, out)` (the committed changes after `from`, as
+  `LogRead::Written { through }`, `Empty` or `Gap`), `log_shipped` (the
+  engine may drop its log through it) and `replay_log` (apply the records
+  to a base copy). Core ships a base at each open and every `base_every`,
+  then one record of only the new changes every `every` (the RPO) and at
+  close; a `Gap` ships a new base. Restores replay the records after the
+  newest base. Do not ship whole files every second with `Generations`
+  for an engine that has a log. Refuse a second process's open of a path.
+  A lake sink replays `LakeMember::log` on the base. Kit check:
+  `fleet-log-replay`. Guide: "Log mode" in `docs/guide/sqlite-fleet.md`.
 - Outbox rows, commit hooks and `#[derivation]` backfills work on fleet
   databases, also closed ones (issue #3234). Write outbox rows in a
   transaction on the tenant connection: the write records the database in
@@ -3374,7 +3646,7 @@ async fn build_report() -> AutumnResult<String> {
   (idle eviction) — both `0` by default, both enforced lazily on cell insert.
   The quota is stored atomically and refreshed on every access (retune-ready;
   no config-reload path exists yet).
-- `[tenancy] source` defaults to `"session"`. `source = "header"` needs
+- `[tenancy] source` defaults to `"session"` (0.11.0). `source = "header"` needs
   `header_trust = "trusted_proxy"` (a gateway sets the header) or
   `"any_client"` (unsafe), or the app does not start. A session that holds
   `session_key` binds the tenant: a header, host or token for another tenant
@@ -3469,6 +3741,18 @@ autumn canary status    # check flag state
 autumn canary promote   # clear the rollback flag after traffic is moved
 ```
 
+**Verdict** — decide from the whole latency distribution of two logs (bare ms
+per line, or access-log lines with `duration_ms`); exits 2 when the canary is
+slower, 0 when not; `--rollback` writes the flag on a slowdown:
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --rollback
+```
+
+`--by-route` judges each `METHOD route` of the access log on its own (the
+significance is split over the routes tested), so one slow low-traffic route
+is named instead of averaged away; `--min-requests` (default 30) and
+`--max-routes` (default 256) bound what is tested and kept.
+
 The rollback flag file lives at `tmp/autumn-canary-rollback.json`. A controller
 that cannot exec into the replica can write it directly. The flag is sticky
 across restarts — clear it with `autumn canary promote` once traffic has moved.
@@ -3488,7 +3772,12 @@ sli = "availability"      # or "latency" (needs threshold_ms, a bucket bound)
 ```bash
 autumn slo generate --selector 'job="shop"'   # writes deploy/slo/ (6 files)
 autumn slo generate --check                   # CI: fail on drift
+autumn slo check --log access.log             # grade each SLO on a log; exit 2 on a miss
 ```
+
+`autumn slo check` counts the events the generated rules count, from the
+access log, and prints the budget spent and, for latency SLOs, the tightest
+`threshold_ms` the traffic meets.
 
 The files are Prometheus burn-rate rules and alerts (14.4x over 1h/5m, 6x over
 6h/30m, 1x over 3d/6h), a `PrometheusRule`, a Grafana dashboard, an Argo
@@ -3496,7 +3785,7 @@ Rollouts `AnalysisTemplate`, Flagger `MetricTemplate`s and Helm values. Route
 and latency SLOs read the request-duration histogram (issue #3064).
 
 To act on a burning budget inside the app, use
-`autumn_web::slo_meter::BurnMeter` (`slo` feature). Build it from a validated
+`autumn_web::slo_meter::BurnMeter` (`slo` feature, 0.11.0). Build it from a validated
 `Slo`, call `record(good)` per event, and check `firing(&BURN_WINDOWS[0])`
 (both windows over the factor, as in the generated alert) or
 `burn_tenths_at(now, window)`. Memory is `retention / bucket` slots:
@@ -3521,7 +3810,7 @@ Kubernetes: `autumn release init --target kubernetes` writes a Helm chart
 canaries. Each role gets its own workload (`roles:` in `values.yaml`, one
 Kustomize component per role); only HTTP roles get a Service and an Ingress.
 `--roles` picks the roles. `--target fly` writes one `[processes]` entry per
-role. A fleet sets a role per host group with a `[[deploy.groups]]` table
+role (0.11.0, #3547). A fleet sets a role per host group with a `[[deploy.groups]]` table
 (`role = "worker"` and `hosts = ["10.0.0.3"]`). `autumn doctor` warns when a
 manifest names an undeclared role. See `docs/guide/slo.md`, `docs/guide/kubernetes.md` and
 `docs/guide/fleet-deploys.md`.
@@ -3771,7 +4060,7 @@ Guide: `docs/guide/sandboxed-plugins.md`. Trust model: `docs/plugins.md`.
 ## CLI
 
 ```bash
-cargo install autumn-cli --version 0.10.0
+cargo install autumn-cli --version 0.11.0
 
 autumn new my-app
 autumn setup
@@ -3854,7 +4143,7 @@ autumn migrate new add_widget_archived_at   # collision-free migration dir: pref
 autumn migrate check-collisions             # CI gate: fails if this branch's migration version collides with the default branch, another pushed branch, or the framework's own migrations
 autumn sbom                      # CycloneDX 1.5 SBOM for this source tree, to stdout (deterministic: no timestamp, content-derived serialNumber) (0.8.0, issue #1615)
 autumn sbom --output sbom.cdx.json --locked        # write it; --locked fails when Cargo.lock disagrees with the manifests
-autumn sbom --verify sbom.cdx.json --expect-version 0.10.0   # regenerate + compare component-by-component, and pin the root version; exit 1 with a named diff on drift
+autumn sbom --verify sbom.cdx.json --expect-version 0.11.0   # regenerate + compare component-by-component, and pin the root version; exit 1 with a named diff on drift
 autumn sbom --binary /usr/local/bin/my-app         # crate versions compiled INTO a binary (cargo-auditable `.dep-v0`; ELF/Mach-O/PE) — no source tree, no lockfile
 autumn build --auditable         # compile through `cargo auditable` so the binary carries its own dependency list (the generated release Dockerfile passes this) (0.8.0, issue #1615)
 autumn upgrade                   # preview BOTH halves as per-file diffs, writing nothing: each release's mechanical app-code migrations (renames), and drift between the project's framework-owned files and this release's scaffold (#1629, #1593)
@@ -3884,7 +4173,7 @@ autumn graph show --manifest architecture-graph.json --check architecture-graph.
 # `--check` also names a changed secondary mount and a changed declared plugin mount (`completeness.declared_mounts`); after upgrading, run `autumn graph show --manifest <file>` once to refresh a committed graph (#2520)
 autumn graph impact Post --json  # every verb honours --json; `show --json` emits the whole document
 autumn graph check-boundaries    # fail when one boundary queries a table another boundary owns (0.10.0, #3549)
-autumn db grants --apply         # GRANT/REVOKE so each boundary `role` reads only its own tables and exceptions; `autumn doctor --strict` checks it as each role
+autumn db grants --apply         # GRANT/REVOKE so each boundary `role` reads only its own tables and exceptions; `autumn doctor --strict` checks it as each role (0.11.0, #3550)
 autumn openapi export            # the app's OpenAPI 3.1 document, without booting it: no port bound, no database opened. Same document `/openapi.json` serves, built through the same pair, so an export cannot drift from what the server answers (#802)
 autumn openapi export --out openapi.json   # write it to a file; pipe it to `openapi-typescript` or `progenitor` for a typed client — autumn ships no client emitters of its own
 autumn openapi export --check openapi.json --strict   # CI gate: fail on contract drift (compares parsed JSON, naming the operations added/removed/changed), and on any component schema that exports as an opaque `{"type":"object"}`
@@ -3920,7 +4209,7 @@ To keep one module out of another module's tables, declare boundaries in
 `boundaries.toml` and run `autumn graph check-boundaries`. A baseline holds
 today's violations, so an existing app can adopt it. See
 `docs/guide/table-ownership.md`. To make the database refuse
-the same queries, give a boundary `schema` and `role`, connect it with
+the same queries (0.11.0, #3550), give a boundary `schema` and `role`, connect it with
 `[database.roles.<boundary>]`, and use `state.pool_for::<B>()` or
 `BoundaryDb<B>`. Put a model in the schema with
 `#[model(managed, schema = "marketing")]`. Run a repository as the role with
@@ -4711,7 +5000,7 @@ Chromium, and hands back a `Page` with htmx-aware auto-waiting assertions. Add
 let runner = SystemTest::new()
     .routes(routes![index, create_todo])
     .state(state)                                       // real pool/policies
-    .layer(axum::middleware::from_fn(scope_to_tenant))  // 0.7.0
+    .layer(autumn_web::reexports::axum::middleware::from_fn(scope_to_tenant))  // 0.7.0
     .build().await.unwrap();
 
 let page = runner.page().await.unwrap();
@@ -4740,7 +5029,7 @@ Full API: `skills/autumn-web/references/api-reference.md`; guide:
 ## 0.7.0 release traps
 
 - `AUTUMN_SECURITY__SIGNING_SECRET` is required in `prod` / `production`.
-- Use `autumn-storage-s3 = "0.10"` and `autumn-cache-redis = "0.10"`; these
+- Use `autumn-storage-s3 = "0.11"` and `autumn-cache-redis = "0.11"`; these
   are companion crates, not `autumn-web` feature names.
 - Repository-generated APIs require a policy in production unless
   `security.allow_unauthorized_repository_api = true` is explicit.
@@ -4748,7 +5037,7 @@ Full API: `skills/autumn-web/references/api-reference.md`; guide:
   `mail.allow_in_process_deliver_later_in_production = true` is explicit.
 - Signed webhook replay protection should use Redis in multi-replica prod.
 - OAuth2/OIDC social-login scaffolding is present. If release notes disagree,
-  verify `autumn-cli/src/generate/auth.rs`, `docs/guide/oauth.md`, and current
+  verify `crates/autumn-cli/src/generate/auth.rs`, `docs/guide/oauth.md`, and current
   branch history before summarizing the release.
 
 ## Design invariants
@@ -4764,7 +5053,7 @@ Full API: `skills/autumn-web/references/api-reference.md`; guide:
 ## Release and PR workflow
 
 - Base branch is `trunk-dev`, not `trunk`.
-- Release tag for this line is `v0.10.0`.
+- Release tag for this line is `v0.11.0`.
 - Published crates are released together at the same workspace version:
   `autumn-macros`, `autumn-web`, `autumn-cli`, `autumn-admin-plugin`,
   `autumn-storage-s3`, `autumn-cache-redis`, and `autumn-search`.
@@ -4786,7 +5075,7 @@ cargo test -p autumn-cli --test cli_tests
 ```
 
 There is no separate `repo_hygiene` test target anymore — it is consolidated
-into `cli_tests` (`autumn-cli/tests/integration/repo_hygiene.rs`). Integration
+into `cli_tests` (`crates/autumn-cli/tests/integration/repo_hygiene.rs`). Integration
 tests live in consolidated binaries (`autumn` → `integration_tests`,
 `autumn-cli` → `cli_tests`); new tests go in `tests/integration/<name>.rs` +
 a `mod` line in `tests/integration/mod.rs`, not new `[[test]]` targets.

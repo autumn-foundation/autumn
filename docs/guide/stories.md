@@ -138,6 +138,31 @@ autumn_web::app().with_story_gallery(StoryGallery::builtin().extend(app_stories(
 autumn_web::app().with_story_gallery(StoryGallery::new().extend(app_stories()));
 ```
 
+## Stories from a UI crate
+
+A UI crate (see [UI preview](ui-preview.md)) has a `Catalogue` of fixtures.
+Add it to the gallery, and each fixture is a story:
+
+```rust
+autumn_web::app().with_story_gallery(
+    StoryGallery::builtin().catalogue(shop_ui::catalogue()),
+);
+```
+
+- A fixture story takes the fixture's group and title. Its slug is the
+  fixture id with a `ui-` prefix (`/_stories/ui-greeting`), so it does not
+  collide with a built-in story.
+- A fragment renders in the gallery page. Each gallery page links the
+  stylesheets of the catalogue's shell, so the fragment has the app's styles.
+- `/_stories/{slug}/page` shows the fixture as a whole page in the
+  catalogue's shell. A page fixture is a whole document, so the gallery
+  links to it there and does not render it inline.
+- Asset URLs go through `autumn_web::assets::Fingerprinted`, the
+  `autumn_ui::AssetUrls` that gives `asset_url`'s content-hashed URLs.
+- The catalogue's mock routes are not mounted. An htmx request from a
+  fixture goes to the app's own route. Use `autumn dev --ui` to preview with
+  the mocks.
+
 ## Stories from plugins
 
 `with_story_gallery` adds to the gallery (#3400). Each call adds its
@@ -164,7 +189,7 @@ extension, so `with_story_gallery` (which installs it) is the normal path.
 
 ## What CI checks
 
-For framework contributors, `autumn/tests/integration/stories.rs` is the
+For framework contributors, `crates/autumn-web/tests/integration/stories.rs` is the
 anti-rot harness. On every `cargo test` it renders each built-in story and
 asserts no panic, non-empty output, balanced/well-formed HTML, unique
 well-formed slugs, and non-empty groups and names. A two-layer coverage gate
@@ -177,7 +202,7 @@ then enforces that widgets cannot ship without examples:
    appear in at least one builtin story's source.
 
 Adding a widget without a story fails CI with instructions: add a `story!`
-block in `autumn/src/stories/builtin.rs` and, for a new top-level widget, add
+block in `crates/autumn-web/src/stories/builtin.rs` and, for a new top-level widget, add
 its slug to the inventory.
 
 The `widgets-browser.yml` job also loads each story page in Chromium
@@ -194,6 +219,7 @@ Routes (mounted iff `stories.enabled` resolves true; listed by
 |--------|------|---------|
 | GET | `/_stories` | Grouped story index |
 | GET | `/_stories/{slug}` | Live render + Source + Rendered HTML tabs |
+| GET | `/_stories/{slug}/page` | A fixture story as a whole page, in its catalogue's shell |
 
 Configuration:
 
