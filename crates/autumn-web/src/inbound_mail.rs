@@ -237,8 +237,10 @@ mod sns_verify {
     #[cfg_attr(not(feature = "reporting"), allow(clippy::unnecessary_wraps))]
     fn guard_egress(url: &url::Url) -> Result<(), StatusCode> {
         #[cfg(feature = "reporting")]
-        crate::capsule::guard_egress("inbound mail", "GET", url.as_str())
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        crate::capsule::guard_egress("inbound mail", "GET", url.as_str()).map_err(|e| {
+            tracing::warn!(error = %e, "inbound_mail.ses: egress guard refused the SNS cert fetch");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
         #[cfg(not(feature = "reporting"))]
         let _ = url;
         Ok(())
@@ -281,11 +283,10 @@ mod sns_verify {
             return Err(StatusCode::BAD_GATEWAY);
         }
         let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| StatusCode::BAD_GATEWAY)?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|e| {
+            tracing::error!(error = %e, "inbound_mail.ses: failed to read SNS cert body");
+            StatusCode::BAD_GATEWAY
+        })? {
             let len = body.len().saturating_add(chunk.len());
             if u64::try_from(len).map_or(true, |len| len > MAX_CERT_BYTES) {
                 return Err(StatusCode::BAD_GATEWAY);

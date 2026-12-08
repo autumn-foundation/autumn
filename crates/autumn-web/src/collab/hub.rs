@@ -1728,7 +1728,9 @@ async fn send_json(
     socket: &mut crate::ws::WebSocket,
     message: &CollabServerMessage,
 ) -> Result<(), ()> {
-    let json = serde_json::to_string(message).map_err(|_| ())?;
+    let json = serde_json::to_string(message).map_err(|e| {
+        tracing::error!(error = %e, "collab: could not encode a server message");
+    })?;
     socket
         .send(crate::ws::Message::Text(json.into()))
         .await

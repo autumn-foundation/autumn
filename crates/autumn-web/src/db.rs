@@ -2473,7 +2473,7 @@ fn apply_sqlite_pragmas(
 /// `SQLITE_BUSY` and `SQLITE_LOCKED` both reach diesel as a message; there is no
 /// typed code to match on.
 #[cfg(feature = "sqlite")]
-fn sqlite_error_is_locked(error: &diesel::result::Error) -> bool {
+pub(crate) fn sqlite_error_is_locked(error: &diesel::result::Error) -> bool {
     let message = error.to_string();
     message.contains("database is locked") || message.contains("database table is locked")
 }

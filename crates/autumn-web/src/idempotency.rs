@@ -1308,6 +1308,28 @@ fn request_body_too_large_response() -> Response<Body> {
     clippy::unwrap_used,
     reason = "infallible: response built from static status/body"
 )]
+fn request_body_unreadable_response() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::BAD_REQUEST)
+        .body(Body::from(
+            "request body could not be read by idempotency middleware",
+        ))
+        .unwrap()
+}
+
+/// `413` when the body passed its cap, `400` when the body stream failed.
+fn body_read_failure_response(error: &axum::Error) -> Response<Body> {
+    if crate::extract::is_body_limit_error(error) {
+        return request_body_too_large_response();
+    }
+    tracing::debug!(error = %error, "idempotency: request body read failed");
+    request_body_unreadable_response()
+}
+
+#[allow(
+    clippy::unwrap_used,
+    reason = "infallible: response built from static status/body"
+)]
 fn in_flight_conflict_response() -> Response<Body> {
     Response::builder()
         .status(StatusCode::CONFLICT)
@@ -1757,7 +1779,7 @@ async fn prepare_idempotency_request(
         .map_or(DEFAULT_REQUEST_BODY_LIMIT, |c| c.max_request_size_bytes);
     let body_bytes = axum::body::to_bytes(body, body_limit)
         .await
-        .map_err(|_| request_body_too_large_response())?;
+        .map_err(|error| body_read_failure_response(&error))?;
     let body_hash = compute_body_hash(&body_bytes, content_type);
 
     Ok(PreparedIdempotencyRequest {
@@ -2613,6 +2635,27 @@ mod tests {
     use std::convert::Infallible;
     use std::sync::Mutex;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn a_body_over_its_cap_is_413_and_a_failed_stream_is_400() {
+        let over = axum::body::to_bytes(Body::from(vec![0_u8; 32]), 8)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            body_read_failure_response(&over).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let stream = futures::stream::iter([Err::<bytes::Bytes, _>(std::io::Error::other(
+            "connection reset",
+        ))]);
+        let broken = axum::body::to_bytes(Body::from_stream(stream), 8)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            body_read_failure_response(&broken).status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 
     /// A late `set` from an owner whose lock another owner took writes
     /// nothing; the holder's own `set` is written.

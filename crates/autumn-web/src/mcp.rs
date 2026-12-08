@@ -2245,14 +2245,11 @@ impl BufferedFailure {
     /// anywhere in the source chain means the cap was hit; anything else is a
     /// transport failure on the body itself.
     fn classify(error: &axum::Error) -> Self {
-        let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
-        while let Some(err) = source {
-            if err.is::<http_body_util::LengthLimitError>() {
-                return Self::Overflow;
-            }
-            source = err.source();
+        if crate::extract::is_body_limit_error(error) {
+            Self::Overflow
+        } else {
+            Self::BodyError
         }
-        Self::BodyError
     }
 
     const fn as_str(self) -> &'static str {

@@ -4584,6 +4584,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_not_a_database_keeps_its_cause() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("garbage.db");
+        std::fs::write(&path, vec![0x5a_u8; 4096]).unwrap();
+        match exclusive_guard(&path, "garbage") {
+            Err(FleetError::Unavailable { name, detail }) => {
+                assert_eq!(name, "garbage");
+                assert!(detail.contains("not a database"), "{detail}");
+            }
+            Err(other) => panic!("expected Unavailable with the cause, got {other:?}"),
+            Ok(_) => panic!("a file that is not a database opened"),
+        }
+    }
+
+    #[test]
     fn held_access_keeps_other_openers_out() {
         let tmp = tempfile::tempdir().unwrap();
         let path = plain_database(tmp.path());
