@@ -4,7 +4,7 @@
 run.sh sources the output, so the harness measures the statements the source
 at the checked-out commit issues: the table, the COUNT and the batched DELETE
 of each dataset, with every `{placeholder}` of the format! strings filled in.
-`$1` is the cutoff. In a DELETE with a sub-select, `$2` is the batch size. A
+`$1` is the cutoff. In an index-order DELETE, `$2` is the batch size. A
 heap-order dataset also gets `<VAR>_SELECT` ($2 batch size, $3 start tuple
 id), and its DELETE takes the selected tuple ids as `$2`.
 

@@ -945,11 +945,11 @@ const fn stale_row_predicate(dataset: RetentionDataset) -> Option<(&'static str,
 /// serves the dataset's predicate. `None` reads them in heap order.
 ///
 /// Old rows sit at the front of the heap, and the rows that earlier batches
-/// deleted stay there as dead tuples until a vacuum. A heap-order batch thus
-/// starts at the block where the last batch stopped (see `heap_cursor`), and a
-/// pass reads each page about once per lap (#3889). In index order, a batch
-/// steps over index entries, and a scan marks the dead entries so that the
-/// next batch skips them.
+/// deleted stay there as dead tuples until a vacuum. So after a full batch, the
+/// next heap-order batch starts at the last block that it selected (see
+/// `heap_cursor`), and a pass reads each page about once per lap (#3889). In
+/// index order, a batch steps over index entries, and a scan marks the dead
+/// entries so that the next batch skips them.
 ///
 /// Index order pays only when the index returns rows that the predicate keeps.
 /// A filter can reject a row that the index returns. That row stays, and each
@@ -1006,12 +1006,14 @@ enum PostgresBatch {
     /// The sub-select hides the count of tuple ids from the planner. With a
     /// plain `ANY($2)`, the planner counts them, and on a small table it reads
     /// the full table instead.
+    ///
     /// The client learns the last block from the `SELECT`. A `DELETE … RETURNING`
     /// would fetch each deleted row once more.
     ///
     /// Between the two statements, a tuple id can come to name a different
     /// row. The `DELETE` checks the predicate again, so that row goes only if
-    /// it is stale too.
+    /// it is stale too. A tuple id names one row only in a table without
+    /// partitions. The swept tables have none.
     Heap { select: String, delete: String },
 }
 
@@ -1024,22 +1026,23 @@ enum PostgresBatch {
 #[cfg(any(test, all(feature = "db", not(feature = "sqlite"))))]
 fn postgres_batch(dataset: RetentionDataset) -> Option<PostgresBatch> {
     let (table, predicate) = stale_row_predicate(dataset)?;
-    Some(match sweep_order(dataset) {
-        Some(order) => PostgresBatch::Index(format!(
+    let heap = || PostgresBatch::Heap {
+        select: format!(
+            "SELECT ctid::TEXT AS tid FROM {table} WHERE {predicate} \
+             AND ctid >= $3::tid LIMIT $2"
+        ),
+        delete: format!(
+            "DELETE FROM {table} WHERE {predicate} \
+             AND ctid = ANY(ARRAY(SELECT unnest($2::tid[])))"
+        ),
+    };
+    let index = |order| {
+        PostgresBatch::Index(format!(
             "DELETE FROM {table} WHERE {predicate} AND ctid = ANY(ARRAY(\
              SELECT ctid FROM {table} WHERE {predicate} ORDER BY {order} LIMIT $2))"
-        )),
-        None => PostgresBatch::Heap {
-            select: format!(
-                "SELECT ctid::TEXT AS tid FROM {table} WHERE {predicate} \
-                 AND ctid >= $3::tid LIMIT $2"
-            ),
-            delete: format!(
-                "DELETE FROM {table} WHERE {predicate} \
-                 AND ctid = ANY(ARRAY(SELECT unnest($2::tid[])))"
-            ),
-        },
-    })
+        ))
+    };
+    Some(sweep_order(dataset).map_or_else(heap, index))
 }
 
 #[cfg(feature = "db")]
@@ -1172,26 +1175,26 @@ async fn sweep_postgres(
     // The predicate is repeated on the outer delete so READ COMMITTED re-checks it: a row that
     // stops qualifying after the sub-select (a dead letter replayed to `enqueued`) survives.
     //
-    // An index-order batch always starts at block 0, so the pass stops on a batch that
-    // deleted nothing, not a short one: rows that stopped qualifying after the sub-select
-    // make a batch short while stale rows remain. `heap_cursor::next_start` keeps that rule
-    // for a heap-order batch.
+    // An index-order batch reads from the start of its index, so the pass stops on a batch
+    // that deleted nothing, not on a short one: rows that stopped qualifying after the
+    // sub-select make a batch short while stale rows remain. `heap_cursor::next_start` keeps
+    // that stop rule for a heap-order batch.
     let mut removed: u64 = 0;
     let mut start = heap_cursor::HeapBlock::FIRST;
     for _ in 0..SWEEP_MAX_BATCHES {
-        let (deleted, last) = run_postgres_batch(&mut conn, &batch, cutoff, start)
+        let result = run_postgres_batch(&mut conn, &batch, cutoff, start)
             .await
             // `removed`, not 0: earlier batches autocommitted.
-            .map_err(|e| {
+            .map_err(|(stage, e)| {
                 sweep_failed_at(
                     cutoff,
                     removed,
                     Some(eligible),
-                    format!("retention sweep of {table} failed: {e}"),
+                    format!("retention sweep of {table} failed in its {stage}: {e}"),
                 )
             })?;
-        removed = removed.saturating_add(deleted);
-        match heap_cursor::next_start(start, deleted, last, SWEEP_BATCH_ROWS.unsigned_abs()) {
+        removed = removed.saturating_add(result.deleted);
+        match heap_cursor::next_start(start, result, SWEEP_BATCH_ROWS.unsigned_abs()) {
             Some(next) => start = next,
             None => break,
         }
@@ -1219,27 +1222,35 @@ struct TidRow {
     tid: String,
 }
 
-/// Run one batch from `start`. Returns the rows it deleted and the highest
-/// block it selected. An index-order batch has no block and ignores `start`.
+/// Run one batch from `start`. An index-order batch ignores `start`.
+///
+/// An error names the statement that failed: `delete`, or `select` for the
+/// first statement of a heap-order batch.
 #[cfg(all(feature = "db", not(feature = "sqlite")))]
 async fn run_postgres_batch(
     conn: &mut diesel_async::AsyncPgConnection,
     batch: &PostgresBatch,
     cutoff: Timestamp,
     start: heap_cursor::HeapBlock,
-) -> diesel::QueryResult<(u64, Option<heap_cursor::HeapBlock>)> {
+) -> Result<heap_cursor::BatchResult, (&'static str, diesel::result::Error)> {
     use diesel::sql_types::{Array, BigInt, Text, Timestamptz};
     use diesel_async::RunQueryDsl as _;
 
     let rows_of = |affected: usize| u64::try_from(affected).unwrap_or(u64::MAX);
     match batch {
         PostgresBatch::Index(sql) => {
-            let affected = diesel::sql_query(sql)
+            let deleted = diesel::sql_query(sql)
                 .bind::<Timestamptz, _>(crate::db::SqlTimestamp(cutoff))
                 .bind::<BigInt, _>(SWEEP_BATCH_ROWS)
                 .execute(conn)
-                .await?;
-            Ok((rows_of(affected), None))
+                .await
+                .map(rows_of)
+                .map_err(|e| ("delete", e))?;
+            Ok(heap_cursor::BatchResult {
+                selected: deleted,
+                deleted,
+                last: None,
+            })
         }
         PostgresBatch::Heap { select, delete } => {
             let tids: Vec<String> = diesel::sql_query(select)
@@ -1247,12 +1258,18 @@ async fn run_postgres_batch(
                 .bind::<BigInt, _>(SWEEP_BATCH_ROWS)
                 .bind::<Text, _>(start.first_tid())
                 .load::<TidRow>(conn)
-                .await?
+                .await
+                .map_err(|e| ("select", e))?
                 .into_iter()
                 .map(|row| row.tid)
                 .collect();
+            let selected = rows_of(tids.len());
             if tids.is_empty() {
-                return Ok((0, None));
+                return Ok(heap_cursor::BatchResult {
+                    selected,
+                    deleted: 0,
+                    last: None,
+                });
             }
             // A tid that does not parse gives no block, and the next batch starts a new lap.
             let last = tids
@@ -1260,12 +1277,18 @@ async fn run_postgres_batch(
                 .map(|tid| heap_cursor::HeapBlock::of_tid(tid))
                 .collect::<Option<Vec<_>>>()
                 .and_then(|blocks| blocks.into_iter().max());
-            let affected = diesel::sql_query(delete)
+            let deleted = diesel::sql_query(delete)
                 .bind::<Timestamptz, _>(crate::db::SqlTimestamp(cutoff))
                 .bind::<Array<Text>, _>(tids)
                 .execute(conn)
-                .await?;
-            Ok((rows_of(affected), last))
+                .await
+                .map(rows_of)
+                .map_err(|e| ("delete", e))?;
+            Ok(heap_cursor::BatchResult {
+                selected,
+                deleted,
+                last,
+            })
         }
     }
 }

@@ -4,7 +4,8 @@
 # batches of 500 (each its own autocommit statement) until one deletes nothing
 # or 1,000 batches ran, then COUNT again. extract_sql.py reads the statements
 # from the source at the checked-out commit. A heap-order table runs the
-# SELECT-then-DELETE loop of batch-loop.sh. pg_stat_statements and the table
+# SELECT-then-DELETE loop of batch-loop.sh, which stops when a batch from
+# block 0 deletes nothing. pg_stat_statements and the table
 # counters are reset before each table's pass and printed after it.
 #
 #   run.sh <rows> [window_days] [data_retention.rs]     (PG* env set; PGDATABASE default `ledger`)

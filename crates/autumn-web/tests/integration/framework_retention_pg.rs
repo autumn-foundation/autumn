@@ -1479,8 +1479,9 @@ async fn every_table_drains_past_one_batch_and_keeps_its_fresh_rows() {
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_row_rewritten_while_its_batch_waits_is_swept_by_the_next_lap() {
     // A batch finds its rows by tuple address. A concurrent UPDATE gives a row a new address.
-    // On Postgres 16 the TID scan skips that row, and the batch is short. A short batch
-    // starts a new lap at block 0, and that lap deletes the row.
+    // On Postgres 16 the TID scan skips that row, so batch 2 deletes nothing. It selected
+    // fewer rows than the batch size, so the next batch starts a new lap at block 0, and
+    // that lap deletes the row.
     let (pool, _url, _container) = start_pg_from(Postgres::default().with_tag("16-alpine")).await;
     {
         // 500 old stale rows fill batch 1. The scrubbed row is the youngest stale row, so it is

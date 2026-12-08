@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Write a Ledger capture record for each retention sweep statement.
 
-The Docker sweep has no Postgres retention test with stale rows to batch, so
-its capture may miss these statements. This writes the records the capture
-would: the normalized text and fingerprint (a port of `normalize` and
+The Docker sweep of CI captures these statements in the `ledger-capture`
+artifact. This script writes the same records locally, with no CI run: the
+normalized text and fingerprint (a port of `normalize` and
 `fingerprint` in crates/autumn-web/src/ledger_capture.rs, checked against the catalog
 below), the site, and EXPLAIN (GENERIC_PLAN, COSTS OFF) with and without
 enable_seqscan, run with psql on the PG* database. Render the profiles with
