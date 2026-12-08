@@ -234,6 +234,8 @@ where
 /// empty) wins and is terminal; otherwise the merged top-level `[alerts]` value
 /// is used (empty when unset). Returned as raw strings so
 /// [`check_alert_transports_impl`] can both validate and name a bad value.
+///
+/// [`check_alert_transports_impl`]: super::alerts_mail::check_alert_transports_impl
 pub(super) fn resolve_alert_transports() -> (String, String, String, String) {
     let selected_input = std::env::var("AUTUMN_ENV")
         .ok()
@@ -374,6 +376,8 @@ where
 /// The raw string (not a parsed number) is surfaced so
 /// [`check_alert_error_rate_threshold_impl`] can both validate its range and name
 /// a bad value in its warning. Env vars still take highest precedence.
+///
+/// [`check_alert_error_rate_threshold_impl`]: super::alerts_mail::check_alert_error_rate_threshold_impl
 pub(super) fn resolve_alert_error_rate_threshold() -> String {
     let selected_input = std::env::var("AUTUMN_ENV")
         .ok()

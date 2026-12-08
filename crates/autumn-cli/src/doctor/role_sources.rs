@@ -64,6 +64,8 @@ where
 /// table. Defaults to [`ProcessRole::Combined`] and the `"local"` backend.
 ///
 /// The role is an `Err` with the boot error text when it names no role.
+///
+/// [`ProcessRole::Combined`]: autumn_web::config::ProcessRole::Combined
 pub(super) fn resolve_process_role_and_backend(
     table: Option<&toml::Table>,
     env: &dyn autumn_web::config::Env,

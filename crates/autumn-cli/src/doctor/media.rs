@@ -230,6 +230,8 @@ pub(super) fn resolve_deploy_doctor_config(
 /// Additive: on a well-formed, deployable config the load succeeds — that is
 /// exactly what lets `autumn deploy check` pass — so this never newly fails a
 /// valid override.
+///
+/// [`get_merged_toml_table_runtime`]: super::toml_sources::get_merged_toml_table_runtime
 pub(super) fn deploy_profile_config_load_check(
     deploy_profile_raw: &str,
     env: &dyn autumn_web::config::Env,

@@ -128,6 +128,8 @@ pub(super) fn conventional_edge_capsule_bin(root: &std::path::Path) -> std::path
 /// Pure and injectable: `scan` is the pre-resolved source scan and
 /// `target_installed` the pre-resolved toolchain probe (both resolved inside the
 /// task closure in [`run`]).
+///
+/// [`run`]: super::runner::run
 pub fn check_edge_target_impl(
     scan: &crate::edge_scan::EdgeScan,
     target_installed: bool,

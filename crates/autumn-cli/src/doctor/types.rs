@@ -54,6 +54,8 @@ pub trait Check {
 
 /// A deprecated config key detected in the project's resolved configuration.
 /// Used as input to [`check_deprecated_keys_impl`].
+///
+/// [`check_deprecated_keys_impl`]: super::config_checks::check_deprecated_keys_impl
 #[derive(Debug, Clone)]
 pub struct DoctorDeprecation {
     pub path: String,
@@ -65,6 +67,8 @@ pub struct DoctorDeprecation {
 /// One plugin's wiring state, as `autumn doctor` can see it from the project's
 /// `Cargo.toml`, `src/main.rs`, and (best effort) its migration history.
 /// Input to [`check_plugin_residue_impl`] (issue #1631).
+///
+/// [`check_plugin_residue_impl`]: super::plugins_deps::check_plugin_residue_impl
 // Four independent facts, each read from a different place; an enum would have to enumerate
 // their combinations.
 #[allow(clippy::struct_excessive_bools)]

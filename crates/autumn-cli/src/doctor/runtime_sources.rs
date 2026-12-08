@@ -584,6 +584,8 @@ pub(super) fn static_tls_presence_from(
 /// boots a server or touches the network. When the CLI is built without the
 /// `tls` feature the certificate cannot be inspected, so a configured section
 /// reports [`TlsDoctorData::FeatureDisabled`] rather than being silently dropped.
+///
+/// [`check_tls_impl`]: super::config_checks::check_tls_impl
 pub(super) fn resolve_tls_doctor_data() -> TlsDoctorData {
     let Some((cert, key)) = resolve_tls_paths() else {
         return TlsDoctorData::NotConfigured;

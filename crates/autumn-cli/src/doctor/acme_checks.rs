@@ -1194,6 +1194,8 @@ pub(super) fn resolve_acme_ca_root_data(
 /// Mirrors [`check_tls_impl`] but names the check `acme_stored_cert` and reads
 /// "no stored certificate yet" (`NotConfigured`) as a benign Pass — the renewal
 /// task will issue one on first boot.
+///
+/// [`check_tls_impl`]: super::config_checks::check_tls_impl
 #[must_use]
 pub fn check_acme_stored_cert_impl(data: &TlsDoctorData) -> CheckResult {
     match data {

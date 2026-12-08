@@ -550,6 +550,8 @@ pub(super) fn check_pg_client_tools_impl(missing: &[&str]) -> CheckResult {
 /// `autumn db restore` aren't on PATH. Mirrors the diesel-CLI nudge in
 /// [`check_pending_migrations`]: a soft warning (managed-Postgres apps bundle
 /// these and not every project runs backups), never a hard failure.
+///
+/// [`check_pending_migrations`]: super::topology::check_pending_migrations
 pub(super) fn check_pg_client_tools() -> CheckResult {
     // `db backup`/`restore`'s own locator, so the precedence (`AUTUMN_PG_BIN_DIR`, the
     // managed-Postgres bundle, then PATH) cannot drift.

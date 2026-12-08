@@ -301,6 +301,8 @@ pub(super) struct FleetTopology {
     /// `[jobs.fleet] tiers` was present but not a list of lists, so no topology
     /// could be read from it. Reported as a failure rather than treated as
     /// "nothing declared" — see [`resolve_fleet_topology_with_pin`].
+    ///
+    /// [`resolve_fleet_topology_with_pin`]: super::role_sources::resolve_fleet_topology_with_pin
     pub(super) malformed: bool,
     /// The tiers come from `[roles.*]`, not from `[jobs.fleet] tiers` (#3543).
     pub(super) derived: bool,

@@ -289,6 +289,8 @@ pub(super) fn format_dependency_finding(finding: &crate::deps::Finding) -> Strin
 /// The sibling of [`parse_latest_applied_migration_version`], which only needs
 /// the newest: an orphaned plugin migration can sit anywhere in the history,
 /// so the residue check needs the whole set.
+///
+/// [`parse_latest_applied_migration_version`]: super::topology::parse_latest_applied_migration_version
 pub(super) fn parse_applied_migration_versions(output: &str) -> Vec<String> {
     parse_applied_migration_tokens(output)
         .map(|token| {
@@ -307,6 +309,8 @@ pub(super) fn parse_applied_migration_versions(output: &str) -> Vec<String> {
 /// Shared by [`parse_applied_migration_versions`] and
 /// [`parse_latest_applied_migration_version`] so the two cannot disagree about
 /// what "applied" looks like in that output.
+///
+/// [`parse_latest_applied_migration_version`]: super::topology::parse_latest_applied_migration_version
 pub(super) fn parse_applied_migration_tokens(output: &str) -> impl Iterator<Item = &str> {
     output.lines().filter_map(|line| {
         let trimmed = line.trim();
@@ -323,6 +327,8 @@ pub(super) fn parse_applied_migration_tokens(output: &str) -> impl Iterator<Item
 /// Best effort, exactly like [`latest_applied_migration_version`]: no `diesel`
 /// binary, no database, or a failed invocation all read as "nothing known",
 /// which makes the orphaned-migration finding impossible rather than wrong.
+///
+/// [`latest_applied_migration_version`]: super::topology::latest_applied_migration_version
 pub(super) fn applied_migration_versions(database_url: &str) -> Vec<String> {
     diesel_migration_list(database_url)
         .as_deref()
