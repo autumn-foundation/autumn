@@ -3772,7 +3772,12 @@ sli = "availability"      # or "latency" (needs threshold_ms, a bucket bound)
 ```bash
 autumn slo generate --selector 'job="shop"'   # writes deploy/slo/ (6 files)
 autumn slo generate --check                   # CI: fail on drift
+autumn slo check --log access.log             # grade each SLO on a log; exit 2 on a miss
 ```
+
+`autumn slo check` counts the events the generated rules count, from the
+access log, and prints the budget spent and, for latency SLOs, the tightest
+`threshold_ms` the traffic meets.
 
 The files are Prometheus burn-rate rules and alerts (14.4x over 1h/5m, 6x over
 6h/30m, 1x over 3d/6h), a `PrometheusRule`, a Grafana dashboard, an Argo
