@@ -31,8 +31,20 @@
 //! # Where the fleet comes from
 //!
 //! `resolve::<E>` uses the [`DatabaseFleet<E>`] in the app state. A plugin
-//! puts its fleet there with [`AppState::insert_extension`]. With `sqlite`,
+//! puts its fleet there with [`insert_fleet`] (or
+//! [`AppState::insert_extension`]). With `sqlite`,
 //! `resolve::<SqliteEngine>` also finds the fleet of `[database.fleet]`.
+//!
+//! # More than one fleet
+//!
+//! An app can run several fleets at once (issue #3826), for example the
+//! `SQLite` fleet of `[database.fleet]` and a `DuckDB` fleet of a plugin. Give
+//! every fleet but one a [`FleetName`](crate::fleet_layout::FleetName) with
+//! [`DatabaseFleet::named`]. A named fleet ships under its own replica
+//! keys, keeps its own tombstones and reports its own health. All of them
+//! share one slot ownership ([`join_ownership`]). Two fleets of one engine
+//! need names to be told apart: [`fleet_named`], [`resolve_named`] and
+//! [`resolve_key_named`] find a fleet by its name.
 //!
 //! [`DatabaseFleet<E>`]: crate::db::fleet::DatabaseFleet
 //! [`AppState::insert_extension`]: crate::AppState::insert_extension
@@ -43,7 +55,7 @@ use crate::AppState;
 use crate::db::fleet::{DatabaseFleet, FleetDatabase, FleetError};
 use crate::db::fleet_engine::FleetEngine;
 use crate::db::fleet_ownership::SlotOwnershipStore;
-use crate::fleet_layout::FleetDbKey;
+use crate::fleet_layout::{FleetDbKey, FleetName};
 use crate::lock::FencingToken;
 use crate::sharding::{ShardKey, ShardLease};
 
@@ -142,20 +154,25 @@ pub async fn resolve<E: FleetEngine>(
     let fleet = installed::<E>(state)?;
     let routing = crate::sharding::request_routing_key(parts, state)
         .await
-        .map_err(|error| match error {
-            // A fault of the app, not of the request.
-            crate::sharding::RoutingKeyError::NoConfig => FleetError::Unavailable {
-                name: "unknown".to_owned(),
-                detail: "the app state has no config".to_owned(),
-            },
-            crate::sharding::RoutingKeyError::Tenant(error) => FleetError::NoRoutingKey {
-                detail: format!(
-                    "{error}. Enable [tenancy], or insert a ShardKeyOverride request \
-                     extension from middleware"
-                ),
-            },
-        })?;
+        .map_err(routing_error)?;
     open_leased(&fleet, ShardKey::Str(&routing)).await
+}
+
+/// The error of a request with no routing key.
+fn routing_error(error: crate::sharding::RoutingKeyError) -> FleetError {
+    match error {
+        // A fault of the app, not of the request.
+        crate::sharding::RoutingKeyError::NoConfig => FleetError::Unavailable {
+            name: "unknown".to_owned(),
+            detail: "the app state has no config".to_owned(),
+        },
+        crate::sharding::RoutingKeyError::Tenant(error) => FleetError::NoRoutingKey {
+            detail: format!(
+                "{error}. Enable [tenancy], or insert a ShardKeyOverride request extension from \
+                 middleware"
+            ),
+        },
+    }
 }
 
 /// Opens the fleet database of `key` and leases it, with no request. Use it
@@ -191,11 +208,155 @@ fn installed<E: FleetEngine>(state: &AppState) -> Result<DatabaseFleet<E>, Fleet
     })
 }
 
-/// The fleet of engine `E` in `state`: the [`DatabaseFleet<E>`] extension.
-/// With `sqlite`, for `E = SqliteEngine`, also the fleet of
-/// `[database.fleet]`.
+/// As [`resolve`], for the fleet of engine `E` named `name`.
+///
+/// # Errors
+///
+/// As [`resolve`]. [`FleetError::NoFleet`] when no fleet of `E` has the name.
+pub async fn resolve_named<E: FleetEngine>(
+    parts: &mut http::request::Parts,
+    state: &AppState,
+    name: &FleetName,
+) -> Result<FleetLease<E>, FleetError> {
+    let fleet = named::<E>(state, name)?;
+    let routing = crate::sharding::request_routing_key(parts, state)
+        .await
+        .map_err(routing_error)?;
+    open_leased(&fleet, ShardKey::Str(&routing)).await
+}
+
+/// As [`resolve_key`], for the fleet of engine `E` named `name`.
+///
+/// # Errors
+///
+/// As [`resolve_key`]. [`FleetError::NoFleet`] when no fleet of `E` has the
+/// name.
+pub async fn resolve_key_named<'k, E: FleetEngine>(
+    state: &AppState,
+    name: &FleetName,
+    key: impl Into<ShardKey<'k>>,
+) -> Result<FleetLease<E>, FleetError> {
+    let fleet = named::<E>(state, name)?;
+    open_leased(&fleet, key.into()).await
+}
+
+fn named<E: FleetEngine>(
+    state: &AppState,
+    name: &FleetName,
+) -> Result<DatabaseFleet<E>, FleetError> {
+    fleet_named::<E>(state, name).ok_or_else(|| FleetError::NoFleet {
+        engine: std::any::type_name::<E>(),
+    })
+}
+
+/// The named fleets of one engine.
+struct NamedFleets<E: FleetEngine>(
+    std::sync::RwLock<std::collections::BTreeMap<FleetName, DatabaseFleet<E>>>,
+);
+
+impl<E: FleetEngine> Default for NamedFleets<E> {
+    fn default() -> Self {
+        Self(std::sync::RwLock::default())
+    }
+}
+
+/// Puts `fleet` in `state`, where [`resolve`], [`fleet_of`] and
+/// [`fleet_named`] find it.
+///
+/// A fleet with no name is the [`DatabaseFleet<E>`] extension. A named
+/// fleet goes in a table of the fleets of `E` by name.
+///
+/// # Errors
+///
+/// [`FleetError::Io`] when `state` holds a fleet of `E` with the same name
+/// already, or the default fleet of `E` already.
+pub fn insert_fleet<E: FleetEngine>(
+    state: &AppState,
+    fleet: DatabaseFleet<E>,
+) -> Result<(), FleetError> {
+    let taken = |name: &str| FleetError::Io {
+        op: "insert the fleet",
+        detail: format!(
+            "the app already has a fleet of {} named {name:?}",
+            std::any::type_name::<E>()
+        ),
+    };
+    let Some(name) = fleet.name().cloned() else {
+        if fleet_default::<E>(state).is_some() {
+            return Err(taken("default"));
+        }
+        state.insert_extension(fleet);
+        return Ok(());
+    };
+    let table = state.extension_or_insert_with(NamedFleets::<E>::default);
+    let mut fleets = table
+        .0
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if fleets.contains_key(&name) {
+        drop(fleets);
+        return Err(taken(name.as_str()));
+    }
+    fleets.insert(name, fleet);
+    drop(fleets);
+    Ok(())
+}
+
+/// The fleet of engine `E` named `name` in `state`.
+#[must_use]
+pub fn fleet_named<E: FleetEngine>(state: &AppState, name: &FleetName) -> Option<DatabaseFleet<E>> {
+    if let Some(fleet) = fleet_default::<E>(state).filter(|fleet| fleet.name() == Some(name)) {
+        return Some(fleet);
+    }
+    state
+        .extension::<NamedFleets<E>>()?
+        .0
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(name)
+        .cloned()
+}
+
+/// The names of the named fleets of engine `E` in `state`, in order.
+#[must_use]
+pub fn fleet_names<E: FleetEngine>(state: &AppState) -> Vec<FleetName> {
+    state
+        .extension::<NamedFleets<E>>()
+        .map(|table| {
+            table
+                .0
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .keys()
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The fleet of engine `E` in `state`.
+///
+/// It is the [`DatabaseFleet<E>`] extension. With `sqlite`, for
+/// `E = SqliteEngine`, it is also the fleet of `[database.fleet]`. When there
+/// is neither, and [`insert_fleet`] put exactly one named fleet of `E` in
+/// `state`, it is that fleet.
 #[must_use]
 pub fn fleet_of<E: FleetEngine>(state: &AppState) -> Option<DatabaseFleet<E>> {
+    if let Some(fleet) = fleet_default::<E>(state) {
+        return Some(fleet);
+    }
+    let table = state.extension::<NamedFleets<E>>()?;
+    let fleets = table
+        .0
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    (fleets.len() == 1)
+        .then(|| fleets.values().next().cloned())
+        .flatten()
+}
+
+/// The [`DatabaseFleet<E>`] extension, or the fleet of `[database.fleet]`.
+fn fleet_default<E: FleetEngine>(state: &AppState) -> Option<DatabaseFleet<E>> {
     if let Some(fleet) = state.extension::<DatabaseFleet<E>>() {
         return Some((*fleet).clone());
     }
@@ -221,9 +382,11 @@ pub(crate) fn install_ownership_store(state: &AppState, store: Arc<dyn SlotOwner
 /// store of the control database (`SqlSlotOwnership` with `sqlite`,
 /// `PgSlotOwnership` with Postgres). `None` with neither.
 ///
-/// Every host of a fleet must use the same store. One store holds the
-/// ownership of one fleet: two fleets on one store share their rows, so the
-/// release of one fleet ends the lease of the other.
+/// Every host of a fleet must use the same store. One store holds one
+/// ownership: the fleets of one app share it through [`join_ownership`],
+/// so a slot has one owner for every engine (issue #3826). Do not build a
+/// second `FleetOwnership` on the same store: two of them share their rows,
+/// so the release of one ends the lease of the other.
 ///
 /// [`AppBuilder::fleet_ownership_store`]: crate::app::AppBuilder::fleet_ownership_store
 #[must_use]
@@ -260,8 +423,11 @@ const fn control_store(_: &AppState) -> Option<Arc<dyn SlotOwnershipStore>> {
     None
 }
 
+mod ownership;
 #[cfg(feature = "sqlite")]
 mod replication;
+
+pub use ownership::{JoinedOwnership, join_ownership, shared_ownership};
 
 #[cfg(feature = "sqlite")]
 pub(crate) use replication::ReplicaSource;

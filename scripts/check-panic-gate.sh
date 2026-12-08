@@ -129,6 +129,7 @@ REQUEST_PATH_MODULES=(
   crates/autumn-sketch/src/heavy_hitters.rs:default
   crates/autumn-sketch/src/bloom.rs:default
   crates/autumn-sketch/src/distinct.rs:default
+  crates/autumn-sketch/src/drift.rs:default
   crates/autumn-sketch/src/frequency.rs:default
   crates/autumn-sketch/src/minhash.rs:default
   crates/autumn-sketch/src/quantiles.rs:default
@@ -235,7 +236,7 @@ GATE_FEATURE_EXEMPT=(${FEATURE_LINT_EXEMPT[@]+"${FEATURE_LINT_EXEMPT[@]}"})
 # path is a hole, so the sibling framework crates are swept too. `autumn-cli`
 # (an operator tool) and `autumn-macros` (compile-time proc-macro internals) are
 # deliberately EXEMPT and absent here.
-SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src"
+SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-ui/src,crates/autumn-devtools-core/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src"
 
 # Read-only inputs for the feature-reachability check.
 CI_WORKFLOW=".github/workflows/ci.yml"

@@ -267,6 +267,10 @@ pub use crate::widgets::{
     CommentThread, CommentView, FeedConfig, FeedMode, ReactionControls, comment_thread, feed_page,
     infinite_feed, reaction_controls,
 };
+/// The `#[commentable]` constructors of the social widgets:
+/// `CommentView::from_thread` and `CommentThread::from_spec`.
+#[cfg(all(feature = "db", feature = "widgets-social"))]
+pub use crate::widgets::{CommentThreadFromSpec, CommentViewFromThread};
 
 // ── Widget stories ───────────────────────────────────────────────
 /// Widget story macro for the `/_stories` gallery: `story!{ "Group", "Name", { ... } }`.

@@ -165,7 +165,7 @@ use autumn_web::prelude::*;
 use autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
 
 #[post("/payments")]
-async fn pay(idem: IdempotencyTx, mut db: Db) -> AutumnResult<axum::response::Response> {
+async fn pay(idem: IdempotencyTx, mut db: Db) -> AutumnResult<autumn_web::reexports::axum::response::Response> {
     db.tx(|conn| {
         async move {
             let payment = insert_payment(conn).await?;
@@ -452,8 +452,8 @@ use autumn_web::idempotency::{IdempotencyLayer, MemoryIdempotencyStore};
 let store = Arc::new(MemoryIdempotencyStore::new(Duration::from_secs(3600)));
 let layer = IdempotencyLayer::new(store.clone() as Arc<_>);
 
-let app = axum::Router::new()
-    .route("/echo", axum::routing::post(handler))
+let app = autumn_web::reexports::axum::Router::new()
+    .route("/echo", autumn_web::reexports::axum::routing::post(handler))
     .layer(layer);
 ```
 

@@ -20,7 +20,7 @@
 //! finish re-arming after a restart, right when a payment-provider outage
 //! makes that backlog largest.
 //!
-//! The fix: `JobClient::enqueue_many_due` (`crates/autumn-web/src/job.rs`) batches
+//! The fix: `JobClient::enqueue_many_due` (`crates/autumn-web/src/job/client.rs`) batches
 //! every row's insert into one round trip, one multi-row
 //! `INSERT ... SELECT ... FROM UNNEST(...)` statement, when the active
 //! backend and job settings allow it — Postgres, no `JobInterceptor`
@@ -232,7 +232,7 @@ struct StatementRow {
 
 /// Every `pg_stat_statements` query below excludes this fragment too, unique
 /// to `pg_update_queue_depth_gauges`'s `SELECT ... FROM autumn_jobs ...
-/// GROUP BY queue, name` (`crates/autumn-web/src/job.rs`). `job::start_runtime` spawns
+/// GROUP BY queue, name` (`crates/autumn-web/src/job/pg_worker.rs`). `job::start_runtime` spawns
 /// that survey on a fixed 5-second interval on **every** role, including the
 /// enqueue-only (`run_workers = false`) one this harness starts, specifically
 /// so a web replica's `/actuator/jobs` gauges reflect the shared backlog —
@@ -490,7 +490,7 @@ async fn dunning_rearm_pending_profile() {
     }
 
     // Illustrative EXPLAIN of the real batched shape `pg_insert_jobs_many`
-    // (`crates/autumn-web/src/job.rs`) now issues for the whole restart backlog, one
+    // (`crates/autumn-web/src/job/postgres.rs`) now issues for the whole restart backlog, one
     // multi-row `INSERT ... SELECT ... FROM UNNEST(...)`. Diagnostic only,
     // not the scale claim -- the scale claim is the pg_stat_statements
     // table above.

@@ -93,6 +93,18 @@ async fn long_report() -> AutumnResult<Json<Report>> {
     Ok(Json(Report { rows: 7 }))
 }
 
+#[get("/api/connect-first")]
+#[api_doc(mcp, task, summary = "Needs a connected account")]
+async fn connect_first_report() -> Result<Json<Report>, autumn_web::mcp::InputRequired> {
+    Err(autumn_web::mcp::InputRequired::new()
+        .elicit_url(
+            "connect",
+            "Connect your CRM account.",
+            "https://app.example.com/connect/crm",
+        )
+        .state(serde_json::json!({ "secret": "never-shown" })))
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────
 
 fn task_meta() -> Value {
@@ -294,6 +306,24 @@ async fn tool_error_completes_with_is_error() {
     assert_eq!(done["result"]["status"], "completed", "{done}");
     assert_eq!(done["result"]["result"]["isError"], true, "{done}");
     assert!(done["result"].get("error").is_none());
+}
+
+/// A task result cannot carry an `InputRequiredResult`. The task completes
+/// with a tool error that holds the URL and never the handler state.
+#[tokio::test]
+async fn input_required_in_a_task_completes_with_the_link() {
+    let client = app(routes![connect_first_report]);
+    let id = task_id(&call(&client, "connect_first_report", true).await);
+    let done = wait_terminal(&client, &id).await;
+    assert_eq!(done["result"]["status"], "completed", "{done}");
+    assert_eq!(done["result"]["result"]["isError"], true, "{done}");
+    let text = done["result"]["result"].to_string();
+    assert!(
+        text.contains("https://app.example.com/connect/crm"),
+        "{text}"
+    );
+    assert!(!text.contains("never-shown"), "{text}");
+    assert!(!text.contains("requestState"), "{text}");
 }
 
 /// The pipeline turns a handler panic into HTTP 500, as for a blocking call.

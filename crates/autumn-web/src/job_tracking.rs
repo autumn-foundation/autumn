@@ -589,7 +589,7 @@ const DEFAULT_TRACKING_TTL_SECS: u64 = 86_400;
 /// already in hand — e.g. inside the job-execution choke point) and the
 /// process-global fallback used by the free `enqueue_tracked` functions,
 /// which have no `AppState` to resolve an extension from — mirroring
-/// [`crate::job::install_job_client`].
+/// [`install_job_client`](crate::job::enqueue::install_job_client).
 pub(crate) fn install_tracking_store(state: &AppState, store: Arc<dyn JobTrackingStore>) {
     state.insert_extension(JobTrackingStoreEntry(store.clone()));
     let lock = GLOBAL_TRACKING_STORE.get_or_init(|| RwLock::new(None));

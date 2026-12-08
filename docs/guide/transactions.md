@@ -9,7 +9,7 @@ returns `Err`, the transaction rolls back.
 use autumn_web::prelude::*;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn create_two_rows(mut db: Db) -> AutumnResult<i64> {
     let id = db
@@ -69,7 +69,7 @@ use autumn_web::prelude::*;
 use autumn_web::db::TxOptions;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn transfer(mut db: Db, from: i64, to: i64, cents: i64) -> AutumnResult<()> {
     // SERIALIZABLE + automatic retry: one argument, no hand-rolled retry loop.
@@ -190,6 +190,32 @@ same value `Db` and repositories set for the session when none is configured.
 An unset idle timeout is sent as `DEFAULT`, so a role or database default
 stays in effect. When neither value is set, no extra statement is sent.
 
+## A cancelled transaction
+
+A request deadline, a client disconnect, or a `tokio::time::timeout` can drop
+a transaction future before the transaction ends. If the `Db` then drops while
+the transaction is open, `Db` closes the connection. `Db` does not return the
+connection to the pool. The database rolls back the transaction and releases
+its locks (#3844). Each close logs a warning and increments
+`autumn_db_connections_discarded_total`.
+
+- The check applies to `db.tx`, `db.tx_with`, `db.tx_immediate`, and a diesel
+  `transaction` on `&mut *db`.
+- A transactional `TestApp` keeps its connection, because all its data is in
+  one test transaction.
+- A connection from `pool.get()` does not get this check. This includes the
+  `pool.get()` + `scoped_transaction` pattern in the outbox docs. A `BEGIN`
+  sent as raw SQL also does not get this check. To get the check, open the
+  transaction through `Db`.
+- If a statement is still running when the connection closes, Postgres
+  continues it to its end. The transaction keeps its locks until then. A
+  `statement_timeout` limits this time.
+- A rollback releases row locks and transaction-level advisory locks
+  (`pg_advisory_xact_lock`). It does not release a session-level advisory lock
+  (`pg_advisory_lock`).
+- An in-memory SQLite pool has one connection. If `Db` closes it, the database
+  is deleted. Use a file database if a transaction can be cancelled.
+
 ## Nesting policy
 
 Nested `Db::tx` / `Db::tx_with` calls are **rejected at runtime**:
@@ -212,7 +238,7 @@ transaction intact:
 ```rust,no_run
 use autumn_web::prelude::*;
 use autumn_web::db::savepoint;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn with_optional_step(mut db: Db) -> AutumnResult<()> {
     db.tx(|conn| {
@@ -275,7 +301,7 @@ hint, but the durable row must be the source of truth.
 ```rust,no_run
 use autumn_web::db::register_after_commit;
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn create_user(mut db: Db) -> AutumnResult<()> {
     db.tx(|conn| async move {
@@ -310,7 +336,7 @@ job handoff itself must survive process loss.
 
 ```rust,no_run
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn publish_post(mut db: Db) -> AutumnResult<()> {
     db.tx(|conn| async move {
@@ -348,7 +374,7 @@ or equivalent durable intent.
 
 ```rust,no_run
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn register_user(mut db: Db, mailer: Mailer) -> AutumnResult<()> {
     db.tx(|conn| async move {

@@ -1063,6 +1063,41 @@ pub struct FleetOwnership {
     /// A store call outlived the shutdown wait. It may still land and
     /// extend a lease, so the ranges lapse instead of being released.
     unsettled: std::sync::atomic::AtomicBool,
+    /// The fleets that share this ownership, and their release votes.
+    votes: Mutex<ReleaseVotes>,
+    /// One refresh at a time. Each fleet's loop refreshes; a refresh that
+    /// began while a caller waited answers that caller too.
+    refresh_turn: tokio::sync::Mutex<()>,
+    /// Refreshes begun so far.
+    refreshes_begun: std::sync::atomic::AtomicU64,
+}
+
+/// The fleets that share one [`FleetOwnership`] and their release votes
+/// (issue #3826). `verification/fleet_shared_ownership.rs` models it.
+///
+/// Each fleet that installs the ownership joins. At shutdown each one votes
+/// once: ready, or not. The last vote releases the ranges, and only when
+/// every vote was ready. A ready vote keeps the fleet's exclusive volume
+/// lock until the release ends, so no new process on that volume claims in
+/// between. No fleet joins after the first vote.
+#[derive(Default)]
+struct ReleaseVotes {
+    members: usize,
+    voted: usize,
+    veto: bool,
+    /// The volume locks of the ready votes.
+    locks: Vec<Box<dyn Send>>,
+}
+
+/// What one release vote decided.
+pub(crate) enum Vote {
+    /// This was the last vote, and every vote was ready. Release now, and
+    /// hold the locks until the release ends.
+    Release(Vec<Box<dyn Send>>),
+    /// Another fleet has not voted yet.
+    Waiting,
+    /// A vote was not ready: the ranges lapse.
+    Lapse,
 }
 
 impl fmt::Debug for FleetOwnership {
@@ -1119,7 +1154,52 @@ impl FleetOwnership {
             fence_floors,
             pending,
             unsettled: std::sync::atomic::AtomicBool::new(false),
+            votes: Mutex::new(ReleaseVotes::default()),
+            refresh_turn: tokio::sync::Mutex::new(()),
+            refreshes_begun: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// A fleet joins this ownership. `false` after the first release vote:
+    /// a fleet that joins then would not be counted.
+    pub(crate) fn join(&self) -> bool {
+        let mut votes = self.votes.lock().unwrap_or_else(PoisonError::into_inner);
+        if votes.voted > 0 {
+            return false;
+        }
+        votes.members += 1;
+        true
+    }
+
+    /// The fleets that joined.
+    #[must_use]
+    pub fn members(&self) -> usize {
+        self.votes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .members
+    }
+
+    /// The release vote of one fleet. `lock` is its exclusive volume lock
+    /// when it is ready, `None` when it is not. Each fleet votes once.
+    pub(crate) fn vote(&self, lock: Option<Box<dyn Send>>) -> Vote {
+        let mut votes = self.votes.lock().unwrap_or_else(PoisonError::into_inner);
+        votes.voted += 1;
+        match lock {
+            None => {
+                votes.veto = true;
+                votes.locks.clear();
+            }
+            Some(lock) if !votes.veto => votes.locks.push(lock),
+            Some(_) => {}
+        }
+        if votes.veto {
+            return Vote::Lapse;
+        }
+        if votes.voted < votes.members {
+            return Vote::Waiting;
+        }
+        Vote::Release(std::mem::take(&mut votes.locks))
     }
 
     /// This host's id.
@@ -1158,6 +1238,14 @@ impl FleetOwnership {
     /// A claim that ends late is kept. The next refresh renews it, so the
     /// report lists it as `renewed`, not `claimed`.
     pub async fn refresh(&self) -> RefreshReport {
+        use std::sync::atomic::Ordering;
+        let seen = self.refreshes_begun.load(Ordering::Acquire);
+        let _turn = self.refresh_turn.lock().await;
+        if self.refreshes_begun.load(Ordering::Acquire) != seen {
+            // A refresh began after this call and has ended.
+            return self.last_report();
+        }
+        self.refreshes_begun.fetch_add(1, Ordering::AcqRel);
         let calls = self
             .ranges
             .iter()
@@ -2741,6 +2829,7 @@ mod tests {
                 replica_retention_after_delete: std::time::Duration::ZERO,
                 restore_check_sample: 0,
                 replication_workers: 4,
+                replica_key: None,
                 min_residency: std::time::Duration::from_secs(2),
                 max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
                 mmap_size: 0,

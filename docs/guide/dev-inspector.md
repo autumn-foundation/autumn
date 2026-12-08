@@ -138,13 +138,13 @@ async fn posts_index_issues_one_query() {
 
     let buf = InspectorBuffer::new(10);
     let layer = InspectorLayer::new(buf.clone(), 5, "/_autumn/inspect".to_owned());
-    let app = /* build your test router */axum::Router::new()
-        .route("/posts", axum::routing::get(index))
+    let app = /* build your test router */autumn_web::reexports::axum::Router::new()
+        .route("/posts", autumn_web::reexports::axum::routing::get(index))
         .layer(layer);
 
-    let req = axum::http::Request::builder()
+    let req = autumn_web::reexports::axum::http::Request::builder()
         .uri("/posts")
-        .body(axum::body::Body::empty())
+        .body(autumn_web::reexports::axum::body::Body::empty())
         .unwrap();
     let _ = tower::ServiceExt::oneshot(app, req).await.unwrap();
 
@@ -195,3 +195,12 @@ The inspector flags an N+1 only on a path you actually browse.
 of waiting to be clicked. Use both: the gate proves the upper bound, the
 inspector shows you the SQL.
 
+---
+
+## The same records in Chrome devtools
+
+With `[dev] devtools = true`, the records this page lists are also served as
+JSON and Server-Sent Events at `/_autumn/devtools`, for the Autumn panel in
+Chrome devtools. That feed captures every SQL statement a request runs through
+`Db`, not only the ones recorded with `RequestInspector`. See
+[Devtools Protocol](devtools.md).

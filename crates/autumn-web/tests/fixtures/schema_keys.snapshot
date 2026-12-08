@@ -147,6 +147,7 @@ channels.redis.key_prefix
 channels.redis.url
 channels.replay_buffer
 cluster
+cluster.accept_any_iroh_peer
 cluster.advertise_addr
 cluster.bind_addr
 cluster.cluster_name
@@ -193,6 +194,7 @@ database.fleet.ownership.owner
 database.fleet.ownership.slots
 database.fleet.path
 database.fleet.pool_size
+database.fleet.replica_key
 database.fleet.replica_retention_after_delete
 database.fleet.replication_workers
 database.fleet.restore_check_sample
@@ -251,6 +253,10 @@ deploy.tls.enabled
 deploy.tls.host
 deploy.user
 dev
+dev.devtools
+dev.devtools_allowed_hosts
+dev.devtools_extension_ids
+dev.devtools_sql_params
 dev.inspector_capacity
 dev.inspector_n_plus_one_threshold
 dev.inspector_path
@@ -330,6 +336,8 @@ iroh.enabled
 iroh.relay
 iroh.relay_urls
 iroh.secret_key_path
+iroh.serve_app
+iroh.serve_app_to_any_peer
 jobs
 jobs.backend
 jobs.default_timeout_ms
@@ -641,6 +649,7 @@ server.tls.client_auth.mode
 server.tls.client_auth.reload_interval_secs
 server.tls.client_auth.required_paths
 server.tls.handshake_timeout_secs
+server.tls.key_exchange
 server.tls.key_path
 server.tls.reload_interval_secs
 server.unix_socket

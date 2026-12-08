@@ -102,6 +102,79 @@ static STATE: OnceLock<Option<Mutex<State>>> = OnceLock::new();
 thread_local! {
     /// Set while the capture runs its own statements, so it does not record them.
     static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The stack of the async caller whose blocking task runs on this thread.
+    #[cfg(feature = "sqlite")]
+    static CALLER: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The instruction pointers of the current stack.
+fn stack() -> Vec<usize> {
+    let mut ips = Vec::with_capacity(64);
+    backtrace::trace(|frame| {
+        ips.push(frame.ip() as usize);
+        true
+    });
+    ips
+}
+
+/// The default `spawn_blocking` runtime of a `SyncConnectionWrapper`. Its
+/// type is not exported, so it is read from the wrapper's default parameter.
+#[cfg(feature = "sqlite")]
+type DefaultSpawn = <diesel_async::sync_connection_wrapper::SyncConnectionWrapper<
+    diesel::SqliteConnection,
+> as SpawnOf>::Spawn;
+
+#[cfg(feature = "sqlite")]
+trait SpawnOf {
+    type Spawn;
+}
+
+#[cfg(feature = "sqlite")]
+impl<C, S> SpawnOf for diesel_async::sync_connection_wrapper::SyncConnectionWrapper<C, S> {
+    type Spawn = S;
+}
+
+/// The `spawn_blocking` runtime of a `SQLite` [`crate::db::RuntimeConnection`]
+/// under the capture.
+///
+/// A `SQLite` statement runs on a blocking thread, whose stack does not hold
+/// the async code that issued it. This runtime records the caller's stack
+/// when the task is spawned, and the capture reads it on the blocking thread.
+/// It delegates the spawn to diesel-async's own runtime.
+#[cfg(feature = "sqlite")]
+pub struct CaptureSpawn(DefaultSpawn);
+
+#[cfg(feature = "sqlite")]
+impl diesel_async::sync_connection_wrapper::SpawnBlocking for CaptureSpawn {
+    fn spawn_blocking<'a, R>(
+        &mut self,
+        task: impl FnOnce() -> R + Send + 'static,
+    ) -> futures::future::BoxFuture<'a, Result<R, Box<dyn std::error::Error + Send + Sync + 'static>>>
+    where
+        R: Send + 'static,
+    {
+        let caller = if enabled() { stack() } else { Vec::new() };
+        self.0.spawn_blocking(move || {
+            CALLER.with(|c| *c.borrow_mut() = caller);
+            let _clear = CallerReset;
+            task()
+        })
+    }
+
+    fn get_runtime() -> Self {
+        Self(DefaultSpawn::get_runtime())
+    }
+}
+
+/// Clears the caller's stack when its task ends, also on a panic.
+#[cfg(feature = "sqlite")]
+struct CallerReset;
+
+#[cfg(feature = "sqlite")]
+impl Drop for CallerReset {
+    fn drop(&mut self) {
+        let _ = CALLER.try_with(|c| c.borrow_mut().clear());
+    }
 }
 
 fn state() -> Option<&'static Mutex<State>> {
@@ -138,10 +211,37 @@ pub fn enabled() -> bool {
 ///
 /// Does nothing unless [`CAPTURE_DIR_ENV`] is set. Connections established
 /// before this call are not covered.
+///
+/// The first call also loads the debug info that finds a call site. That
+/// takes seconds in a debug build. A pool builder calls this before it builds
+/// the pool, so the load does not count against the create timeout of the
+/// first connection.
 pub fn install() {
     if enabled() {
+        load_symbols();
         let _ = diesel::connection::set_default_instrumentation(default_instrumentation);
     }
+}
+
+/// Set when [`install`] has loaded the debug info.
+static SYMBOLS: OnceLock<()> = OnceLock::new();
+
+/// Whether [`install`] has loaded the debug info in this process. A pool
+/// builder calls [`install`], so this is true before the first connection of
+/// a pool under the capture.
+#[must_use]
+pub fn symbols_loaded() -> bool {
+    SYMBOLS.get().is_some()
+}
+
+/// Resolve the current stack once per process, so that the debug info is
+/// loaded and cached.
+fn load_symbols() {
+    SYMBOLS.get_or_init(|| {
+        for ip in stack() {
+            backtrace::resolve(ip as *mut std::ffi::c_void, |_| {});
+        }
+    });
 }
 
 #[allow(clippy::unnecessary_wraps)] // diesel fixes this signature.
@@ -192,6 +292,9 @@ thread_local! {
 #[derive(Default)]
 struct CaptureInstrumentation {
     url: Option<String>,
+    /// The schema statements of a private in-memory `SQLite` database. No
+    /// other connection can open that database, so a plan replays these.
+    schema: Vec<String>,
 }
 
 impl Instrumentation for CaptureInstrumentation {
@@ -201,7 +304,14 @@ impl Instrumentation for CaptureInstrumentation {
                 self.url = Some(url.to_owned());
             }
             InstrumentationEvent::StartQuery { query, .. } => {
-                observe(&query.to_string(), self.url.as_deref());
+                let sql = query.to_string();
+                record(&sql, self.url.as_deref(), &self.schema);
+                if self.url.as_deref().is_some_and(sqlite_private_memory)
+                    && !BUSY.with(std::cell::Cell::get)
+                    && schema_statement(&sql)
+                {
+                    self.schema.push(sql);
+                }
             }
             _ => {}
         }
@@ -211,6 +321,12 @@ impl Instrumentation for CaptureInstrumentation {
 /// Record one statement. Instrumentation that replaces the capture on a
 /// connection forwards to this, with no URL.
 pub(crate) fn observe(sql: &str, url: Option<&str>) {
+    record(sql, url, &[]);
+}
+
+/// Record one statement. `schema` is the replay log of a private in-memory
+/// `SQLite` database, and empty for every other connection.
+fn record(sql: &str, url: Option<&str>, schema: &[String]) {
     if BUSY.with(std::cell::Cell::get) {
         return;
     }
@@ -220,11 +336,11 @@ pub(crate) fn observe(sql: &str, url: Option<&str>) {
     };
     BUSY.with(|b| b.set(true));
     let _reset = BusyReset;
-    let mut ips = Vec::with_capacity(64);
-    backtrace::trace(|frame| {
-        ips.push(frame.ip() as usize);
-        true
-    });
+    #[cfg_attr(not(feature = "sqlite"), allow(unused_mut))]
+    let mut ips = stack();
+    // On a blocking thread, the async caller's frames come after its own.
+    #[cfg(feature = "sqlite")]
+    CALLER.with(|c| ips.extend_from_slice(&c.borrow()));
     let Ok(mut s) = state.lock() else { return };
     let site = s
         .stacks
@@ -252,12 +368,18 @@ pub(crate) fn observe(sql: &str, url: Option<&str>) {
         });
         let _ = writeln!(s.out, "{line}");
     }
-    if let Some(url) = url
-        && backend(Some(url)) == "postgres"
-        && plannable(&normalized)
-    {
-        plan(&mut s, &fp, sql, url);
+    let Some(url) = url else { return };
+    if !plannable(&normalized) {
+        return;
     }
+    match backend(Some(url)) {
+        "postgres" => plan(&mut s, &fp, sql, url),
+        #[cfg(feature = "sqlite")]
+        "sqlite" => plan_sqlite(&mut s, &fp, sql, url, schema),
+        _ => {}
+    }
+    #[cfg(not(feature = "sqlite"))]
+    let _ = schema;
 }
 
 struct BusyReset;
@@ -679,6 +801,7 @@ pub fn kind(normalized: &str) -> &'static str {
     single
 }
 
+/// Whether a statement gets a plan: a single read or write.
 fn plannable(normalized: &str) -> bool {
     matches!(kind(normalized), "read" | "write")
         && !normalized.starts_with("COPY")
@@ -723,6 +846,8 @@ fn plan(s: &mut State, fp: &str, sql: &str, url: &str) {
     let line = serde_json::json!({
         "type": "plan",
         "fingerprint": fp,
+        "backend": "postgres",
+        "method": "EXPLAIN (GENERIC_PLAN, COSTS OFF)",
         "planned_on": target.ok().map(|t| t.label),
         "plan": plan,
         "plan_error": plan_error,
@@ -956,6 +1081,232 @@ fn explain(
     Ok(rows?.into_iter().map(|l| l.0).collect())
 }
 
+/// Whether a `SQLite` target is a private in-memory database. Only the
+/// connection that opened it can see it. A shared-cache one is visible to
+/// every connection in the process.
+fn sqlite_private_memory(url: &str) -> bool {
+    let target = sqlite_target(url);
+    if target.contains("cache=shared") {
+        return false;
+    }
+    target.is_empty()
+        || target == ":memory:"
+        || target == "file::memory:"
+        || target.starts_with("file::memory:?")
+        || target.contains("mode=memory")
+}
+
+/// The file name or `file:` URI of a `SQLite` URL.
+fn sqlite_target(url: &str) -> &str {
+    if url.starts_with("file:") {
+        return url;
+    }
+    url.strip_prefix("sqlite://")
+        .or_else(|| url.strip_prefix("sqlite:"))
+        .unwrap_or(url)
+}
+
+/// Whether a statement changes the schema, alone or in a batch. Such a
+/// statement is replayed to rebuild a private in-memory database for a plan.
+fn schema_statement(sql: &str) -> bool {
+    let text = strip_comments(sql);
+    text.split(';').any(|stmt| {
+        let first = stmt
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        matches!(first.as_str(), "CREATE" | "ALTER" | "DROP")
+    })
+}
+
+/// Explain a `SQLite` statement, once per fingerprint.
+///
+/// `SQLite` has no switch like `enable_seqscan`, so there is one plan.
+#[cfg(feature = "sqlite")]
+fn plan_sqlite(s: &mut State, fp: &str, sql: &str, url: &str, schema: &[String]) {
+    let entry = s.plans.entry(fp.to_owned()).or_insert((0, false));
+    if entry.1 || entry.0 >= PLAN_ATTEMPTS {
+        return;
+    }
+    entry.0 += 1;
+    let attempts = entry.0;
+    let (planned_on, planned) = sqlite_plan(url, schema, sql);
+    let ok = planned.is_ok();
+    if let Some(e) = s.plans.get_mut(fp) {
+        e.1 = ok;
+    }
+    // A table that an open transaction created, or a lock, can fail one
+    // attempt. A later run of the same statement can succeed.
+    if !ok && attempts < PLAN_ATTEMPTS {
+        return;
+    }
+    let (plan, plan_error) = split(planned);
+    let line = serde_json::json!({
+        "type": "plan",
+        "fingerprint": fp,
+        "backend": "sqlite",
+        "method": "EXPLAIN QUERY PLAN",
+        "planned_on": planned_on,
+        "plan": plan,
+        "plan_error": plan_error,
+    });
+    let _ = writeln!(s.out, "{line}");
+}
+
+/// Plan a `SQLite` statement. Returns where it was planned, and the plan.
+///
+/// A private in-memory database is rebuilt from its schema statements in a
+/// new in-memory database. Any other target is opened on a read-only side
+/// connection.
+#[cfg(feature = "sqlite")]
+fn sqlite_plan(
+    url: &str,
+    schema: &[String],
+    sql: &str,
+) -> (&'static str, Result<Vec<String>, String>) {
+    use diesel::Connection as _;
+    use diesel::connection::SimpleConnection as _;
+    if sqlite_private_memory(url) {
+        let on = "schema replay of a private in-memory database";
+        let mut conn = match diesel::SqliteConnection::establish(":memory:") {
+            Ok(c) => c,
+            Err(e) => return (on, Err(e.to_string())),
+        };
+        // A statement that fails here failed in the test too, or was rolled
+        // back there. The plan uses what remains.
+        for stmt in schema {
+            let _ = conn.batch_execute(stmt);
+        }
+        return (on, explain_sqlite(&mut conn, sql));
+    }
+    let on = "side connection to the test database";
+    let conn = diesel::SqliteConnection::establish(sqlite_target(url))
+        .map_err(|e| e.to_string())
+        .and_then(|mut c| {
+            // A plan never waits on the transaction it is measuring, and
+            // never writes.
+            c.batch_execute(
+                "PRAGMA busy_timeout = 100; PRAGMA query_only = 1; \
+                 PRAGMA read_uncommitted = 1",
+            )
+            .map(|()| c)
+            .map_err(|e| e.to_string())
+        });
+    match conn {
+        Ok(mut c) => (on, explain_sqlite(&mut c, sql)),
+        Err(e) => (on, Err(e)),
+    }
+}
+
+/// One `EXPLAIN QUERY PLAN` row.
+#[cfg(feature = "sqlite")]
+struct QueryPlanRow {
+    id: i32,
+    parent: i32,
+    detail: String,
+}
+
+#[cfg(feature = "sqlite")]
+impl diesel::QueryableByName<diesel::sqlite::Sqlite> for QueryPlanRow {
+    fn build<'a>(
+        row: &impl diesel::row::NamedRow<'a, diesel::sqlite::Sqlite>,
+    ) -> diesel::deserialize::Result<Self> {
+        use diesel::row::NamedRow;
+        use diesel::sql_types::{Integer, Text};
+        Ok(Self {
+            id: NamedRow::get::<Integer, i32>(row, "id")?,
+            parent: NamedRow::get::<Integer, i32>(row, "parent")?,
+            detail: NamedRow::get::<Text, String>(row, "detail")?,
+        })
+    }
+}
+
+/// `EXPLAIN QUERY PLAN` of a statement. Each `?` is bound to `NULL`: the plan
+/// does not depend on the values.
+#[cfg(feature = "sqlite")]
+fn explain_sqlite(conn: &mut diesel::SqliteConnection, sql: &str) -> Result<Vec<String>, String> {
+    use diesel::RunQueryDsl as _;
+    let mut query = diesel::sql_query(format!("EXPLAIN QUERY PLAN {sql}")).into_boxed();
+    for _ in 0..sqlite_params(sql) {
+        query =
+            query.bind::<diesel::sql_types::Nullable<diesel::sql_types::Integer>, _>(None::<i32>);
+    }
+    let rows = query
+        .load::<QueryPlanRow>(conn)
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|r| (r.id, r.parent, r.detail))
+        .collect();
+    Ok(plan_tree(&rows))
+}
+
+/// How many parameters a `SQLite` statement has. Strings, quoted names and
+/// comments are skipped. `?NNN` counts as its number, and each distinct
+/// `$name`, `:name` or `@name` once.
+#[cfg(feature = "sqlite")]
+fn sqlite_params(sql: &str) -> usize {
+    let b = strip_comments(sql).into_bytes();
+    let (mut i, mut plain, mut highest) = (0, 0usize, 0usize);
+    let mut named = HashSet::new();
+    while i < b.len() {
+        match b[i] {
+            b'\'' => i = skip_string(&b, i),
+            q @ (b'"' | b'`' | b'[') => {
+                let close = if q == b'[' { b']' } else { q };
+                i += 1;
+                while i < b.len() && b[i] != close {
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'$' | b':' | b'@'
+                if b.get(i + 1)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') =>
+            {
+                let start = i;
+                i += 1;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                named.insert(b[start..i].to_vec());
+            }
+            b'?' => {
+                i += 1;
+                let start = i;
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i == start {
+                    plain += 1;
+                } else {
+                    let n = std::str::from_utf8(&b[start..i])
+                        .ok()
+                        .and_then(|d| d.parse().ok())
+                        .unwrap_or(0);
+                    highest = highest.max(n);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    (plain + named.len()).max(highest)
+}
+
+/// Indent each plan row two spaces per level below the top.
+#[cfg(feature = "sqlite")]
+fn plan_tree(rows: &[(i32, i32, String)]) -> Vec<String> {
+    let mut depth: HashMap<i32, usize> = HashMap::new();
+    rows.iter()
+        .map(|(id, parent, detail)| {
+            let d = depth.get(parent).map_or(0, |p| p + 1);
+            depth.insert(*id, d);
+            format!("{}{detail}", "  ".repeat(d))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1162,6 +1513,157 @@ mod tests {
             a.starts_with("postgres://u@plan:5432/ledger_mirror_"),
             "{a}"
         );
+    }
+
+    #[cfg(feature = "sqlite")]
+    mod sqlite {
+        use super::super::*;
+
+        const SCHEMA: &str = "CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER, b TEXT); \
+                              CREATE INDEX t_a ON t (a)";
+
+        fn memory_with_schema() -> diesel::SqliteConnection {
+            use diesel::Connection as _;
+            use diesel::connection::SimpleConnection as _;
+            let mut conn = diesel::SqliteConnection::establish(":memory:").expect("memory");
+            conn.batch_execute(SCHEMA).expect("schema");
+            conn
+        }
+
+        #[test]
+        fn private_memory_targets_are_recognized() {
+            for url in [":memory:", "", "file::memory:", "file:x?mode=memory"] {
+                assert!(sqlite_private_memory(url), "{url}");
+            }
+            for url in [
+                "/tmp/app.db",
+                "file:x?mode=memory&cache=shared",
+                "file::memory:?cache=shared",
+                "sqlite:///var/lib/app.db",
+            ] {
+                assert!(!sqlite_private_memory(url), "{url}");
+            }
+        }
+
+        #[test]
+        fn parameters_are_counted_outside_strings_names_and_comments() {
+            assert_eq!(
+                sqlite_params("SELECT * FROM t WHERE a = ? AND b IN (?, ?)"),
+                3
+            );
+            assert_eq!(
+                sqlite_params("SELECT '?', \"a?\", [b?], `c?` FROM t WHERE a = ? -- binds: [?]"),
+                1
+            );
+            assert_eq!(sqlite_params("SELECT ?2, ?1"), 2);
+            assert_eq!(sqlite_params("SELECT 1"), 0);
+            assert_eq!(
+                sqlite_params("SELECT * FROM t WHERE a = $1 AND ($2 IS NULL OR b = $2)"),
+                2
+            );
+            assert_eq!(sqlite_params("SELECT :a, @b, ?"), 3);
+        }
+
+        #[test]
+        fn plan_rows_become_an_indented_tree() {
+            let rows = vec![
+                (3, 0, "SEARCH t USING INDEX t_a (a=?)".to_owned()),
+                (7, 0, "LIST SUBQUERY 1".to_owned()),
+                (9, 7, "SCAN u".to_owned()),
+                (11, 0, "USE TEMP B-TREE FOR ORDER BY".to_owned()),
+            ];
+            assert_eq!(
+                plan_tree(&rows),
+                [
+                    "SEARCH t USING INDEX t_a (a=?)",
+                    "LIST SUBQUERY 1",
+                    "  SCAN u",
+                    "USE TEMP B-TREE FOR ORDER BY",
+                ]
+            );
+        }
+
+        #[test]
+        fn explain_query_plan_shows_scans_searches_and_sorts() {
+            let mut conn = memory_with_schema();
+            let by_a =
+                explain_sqlite(&mut conn, "SELECT b FROM t WHERE a = ? ORDER BY b").expect("plan");
+            assert!(
+                by_a.iter()
+                    .any(|l| l.starts_with("SEARCH t USING INDEX t_a")),
+                "{by_a:?}"
+            );
+            assert!(
+                by_a.iter()
+                    .any(|l| l.contains("USE TEMP B-TREE FOR ORDER BY"))
+            );
+            let by_b = explain_sqlite(&mut conn, "SELECT id FROM t WHERE b = ? -- binds: [\"x\"]")
+                .expect("plan");
+            assert_eq!(by_b, ["SCAN t"]);
+            let insert =
+                explain_sqlite(&mut conn, "INSERT INTO t (a, b) VALUES (?, ?)").expect("plan");
+            assert!(insert.is_empty(), "{insert:?}");
+            assert!(explain_sqlite(&mut conn, "SELECT * FROM nope").is_err());
+        }
+
+        #[test]
+        fn a_private_memory_database_is_planned_from_its_replayed_schema() {
+            let schema = vec![SCHEMA.to_owned(), "INSERT INTO t (a) VALUES (1)".to_owned()];
+            let (on, plan) = sqlite_plan(":memory:", &schema, "SELECT * FROM t WHERE a = ?");
+            assert_eq!(on, "schema replay of a private in-memory database");
+            assert!(
+                plan.expect("plan")
+                    .iter()
+                    .any(|l| l.starts_with("SEARCH t USING INDEX t_a")),
+            );
+            let (_, missing) = sqlite_plan(":memory:", &[], "SELECT * FROM t");
+            assert!(missing.is_err());
+        }
+
+        #[test]
+        fn a_file_database_is_planned_on_a_side_connection() {
+            use diesel::Connection as _;
+            use diesel::connection::SimpleConnection as _;
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("app.db").display().to_string();
+            let mut app = diesel::SqliteConnection::establish(&path).expect("open");
+            app.batch_execute(SCHEMA).expect("schema");
+            for url in [path.clone(), format!("sqlite://{path}")] {
+                let (on, plan) = sqlite_plan(&url, &[], "SELECT * FROM t WHERE id = ?");
+                assert_eq!(on, "side connection to the test database");
+                assert_eq!(
+                    plan.expect("plan"),
+                    ["SEARCH t USING INTEGER PRIMARY KEY (rowid=?)"]
+                );
+            }
+            let (_, write) = sqlite_plan(&path, &[], "DELETE FROM t WHERE b = ?");
+            assert_eq!(write.expect("plan"), ["SCAN t"]);
+            drop(app);
+        }
+
+        #[test]
+        fn schema_statements_are_kept_for_replay() {
+            assert!(schema_statement("CREATE TABLE t (id INTEGER)"));
+            assert!(schema_statement("  -- m\nALTER TABLE t ADD COLUMN b TEXT"));
+            assert!(schema_statement("DROP INDEX t_a"));
+            assert!(schema_statement(
+                "CREATE TABLE a (id INTEGER); INSERT INTO a VALUES (1)"
+            ));
+            assert!(schema_statement(
+                "PRAGMA foreign_keys = ON; CREATE TABLE a (id INTEGER)"
+            ));
+            assert!(!schema_statement("SELECT * FROM t"));
+            assert!(!schema_statement("INSERT INTO t VALUES (?)"));
+            assert!(!schema_statement("BEGIN"));
+        }
+
+        #[test]
+        fn sqlite_reads_and_writes_are_plannable() {
+            assert!(plannable("SELECT * FROM t WHERE id = ?"));
+            assert!(plannable("UPDATE t SET b = ? WHERE id = ?"));
+            assert!(!plannable("PRAGMA foreign_keys = ON"));
+            assert!(!plannable("CREATE TABLE t (id INTEGER)"));
+        }
     }
 
     #[test]

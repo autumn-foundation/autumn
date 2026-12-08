@@ -163,7 +163,10 @@ mixed during a rollout: migrations must be expand-then-contract.
 A host attaches one volume, so a volume cannot be the unit of durability or of
 movement. Each fleet database ships its WAL to object storage under
 `fleet/<name>/`, through the same engine and the same `[replication]`
-destination as the control database:
+destination as the control database. `[database.fleet] replica_key` sets
+the replica key of each database. Each key of the database is under that
+root. `ReplicaKeyTemplate` in `fleet_layout` is the only place that maps a key
+to its root (`verification/fleet_replica_key.rs`):
 
 - the fleet replicator ticks one `Replicator` per **open** database. One
   thread starts a pass every sync interval. `replication_workers` threads

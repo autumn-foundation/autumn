@@ -476,7 +476,7 @@ fn is_same_origin_form_request(req: &Request<axum::body::Body>) -> bool {
 /// policy), otherwise falls back to direct `X-Forwarded-*` header reads for
 /// backwards compatibility (e.g. standalone tests without the framework
 /// proxy middleware).
-fn origin_matches_request_with_identity(
+pub fn origin_matches_request_with_identity(
     origin: &str,
     headers: &http::HeaderMap,
     identity: Option<&ResolvedClientIdentity>,
@@ -514,7 +514,9 @@ fn origin_matches_request_with_identity(
     let Some(expected_host) = expected_host else {
         return false;
     };
-    if !origin_authority.eq_ignore_ascii_case(expected_host.as_ref()) {
+    if !authority_without_default_port(origin_authority, origin_scheme).eq_ignore_ascii_case(
+        authority_without_default_port(expected_host.as_ref(), origin_scheme),
+    ) {
         return false;
     }
 
@@ -537,6 +539,17 @@ fn origin_matches_request_with_identity(
 
     // No scheme signal: host:port match is the best we can do.
     true
+}
+
+/// `authority` without the default port of `scheme`, so `app.example:443`
+/// and `app.example` compare equal for `https` (`:80` for `http`).
+fn authority_without_default_port<'a>(authority: &'a str, scheme: &str) -> &'a str {
+    let default_port = if scheme.eq_ignore_ascii_case("https") {
+        ":443"
+    } else {
+        ":80"
+    };
+    authority.strip_suffix(default_port).unwrap_or(authority)
 }
 
 /// Split a serialized `Origin` value into `(scheme, authority)`.

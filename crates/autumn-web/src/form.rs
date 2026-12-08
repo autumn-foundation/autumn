@@ -169,6 +169,13 @@
     )
 )]
 
+// The HTML writing helpers are shared with the widgets in autumn-ui.
+#[cfg(feature = "maud")]
+pub(crate) use autumn_ui::widgets::support::push_attr;
+#[cfg(feature = "maud")]
+use autumn_ui::widgets::support::{
+    clean_attrs, close_element, is_valid_control_tag, write_escaped,
+};
 #[cfg(feature = "maud")]
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -1647,90 +1654,9 @@ fn browser_method_and_override(method: &str) -> (&'static str, Option<&'static s
 }
 
 /// Render a hidden `<input name="_method" value="...">` field for the
-/// declared HTTP method.
-///
-/// Use this directly when constructing a form by hand (without
-/// [`ChangesetForm`] or [`form_tag`]) targeting a `#[put]`, `#[patch]`,
-/// or `#[delete]` route from a plain HTML browser submission.
-///
-/// ```rust,ignore
-/// use autumn_web::form::method_input;
-///
-/// maud::html! {
-///     form method="post" action="/posts/42" {
-///         (method_input("DELETE"))
-///         button { "Delete post" }
-///     }
-/// }
-/// ```
+/// declared HTTP method. See [`autumn_ui::links::method_input`].
 #[cfg(feature = "maud")]
-#[must_use]
-pub fn method_input(method: &str) -> maud::Markup {
-    let normalized = method.trim();
-    let value = if normalized.eq_ignore_ascii_case("PUT") {
-        "PUT"
-    } else if normalized.eq_ignore_ascii_case("PATCH") {
-        "PATCH"
-    } else if normalized.eq_ignore_ascii_case("DELETE") {
-        "DELETE"
-    } else {
-        // `GET`, `POST` and unknown methods get no override field.
-        return maud::html! {};
-    };
-    maud::html! {
-        input
-            type="hidden"
-            name=(crate::middleware::DEFAULT_METHOD_OVERRIDE_FIELD)
-            value=(value);
-    }
-}
-
-/// HTML-escapes `input` (the same 4 characters `maud::escape::escape_to_string`
-/// does: `&`, `<`, `>`, `"`) by appending to `out`.
-///
-/// `maud::escape::escape_to_string` scans one byte at a time and calls
-/// `String::push`/`push_str` per byte even when nothing needs escaping —
-/// on a scaffolded form's field values (mostly clean prose/numbers, no
-/// `&<>"`) that per-byte dispatch dominated `benches/form_render.rs`'s
-/// profile. This does the identical escape (output verified byte-for-byte
-/// against a naive reference by the `fast_escape_matches_naive_reference`
-/// proptest) but copies each clean run in one `push_str` instead of one
-/// call per byte. Slicing at the positions found below is always on a
-/// UTF-8 char boundary: `&`, `<`, `>`, and `"` are single-byte ASCII code
-/// points, so they can never be a continuation byte of a multi-byte
-/// sequence, and no multi-byte sequence can contain one of those bytes
-/// either.
-#[cfg(feature = "maud")]
-#[allow(
-    clippy::string_slice,
-    reason = "every slice index below comes from a position() match on a single-byte ASCII \
-              value (&, <, >, \"), which can never land inside a multi-byte UTF-8 sequence — \
-              always a char boundary. Proven for arbitrary input by the \
-              fast_escape_matches_naive_reference proptest."
-)]
-#[allow(
-    clippy::arithmetic_side_effects,
-    reason = "`i + 1` where `i` is a byte index already `< input.len()` (from `bytes.iter().\
-              enumerate()`), and `input.len() <= isize::MAX` is a `str` invariant — cannot \
-              overflow `usize`."
-)]
-fn write_escaped(input: &str, out: &mut String) {
-    let bytes = input.as_bytes();
-    let mut start = 0;
-    for (i, &b) in bytes.iter().enumerate() {
-        let replacement = match b {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            _ => continue,
-        };
-        out.push_str(&input[start..i]);
-        out.push_str(replacement);
-        start = i + 1;
-    }
-    out.push_str(&input[start..]);
-}
+pub use autumn_ui::links::method_input;
 
 /// Pre-escape a field name the same way `maud::html!` would, for building
 /// an `id`/`name`-derived string (`{field_html}-error`).
@@ -2435,16 +2361,6 @@ impl<'a> FieldSpec<'a> {
             otp: OtpFormat::digits(6),
         }
     }
-}
-
-/// Append ` {name}="{value}"` with the value escaped.
-#[cfg(feature = "maud")]
-pub(crate) fn push_attr(out: &mut String, name: &str, value: &str) {
-    out.push(' ');
-    out.push_str(name);
-    out.push_str("=\"");
-    write_escaped(value, out);
-    out.push('"');
 }
 
 /// The required marker. `aria-hidden` stops a second "required" from a
@@ -6669,18 +6585,6 @@ fn is_form_element(tag: &str) -> bool {
     matches!(tag, "input" | "select" | "textarea" | "button")
 }
 
-/// Close a tag: the body and the end tag, or nothing for a void tag.
-#[cfg(feature = "maud")]
-fn close_element(out: &mut String, tag: &str, body: maud::Markup) {
-    out.push('>');
-    if !is_void_tag(tag) {
-        out.push_str(&body.into_string());
-        out.push_str("</");
-        out.push_str(tag);
-        out.push('>');
-    }
-}
-
 /// The attribute names [`push_option_attrs`] writes for `opts` on a custom
 /// control.
 #[cfg(feature = "maud")]
@@ -6707,80 +6611,6 @@ fn option_attr_names(opts: &FieldOptions<'_>) -> Vec<String> {
                 .map(|(prefix, name, _)| format!("{prefix}{name}")),
         )
         .collect()
-}
-
-/// `true` when `tag` is `[a-z][a-z0-9]*` and is not a tag that loads or
-/// runs code or changes the page (`script`, `style`, `iframe`, …).
-#[cfg(feature = "maud")]
-fn is_valid_control_tag(tag: &str) -> bool {
-    tag.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && tag
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && !matches!(
-            tag,
-            "script"
-                | "style"
-                | "iframe"
-                | "frame"
-                | "object"
-                | "embed"
-                | "base"
-                | "link"
-                | "meta"
-                | "template"
-        )
-}
-
-/// `true` for an HTML void element: it has no body and no end tag.
-#[cfg(feature = "maud")]
-fn is_void_tag(tag: &str) -> bool {
-    matches!(
-        tag,
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "source"
-            | "track"
-            | "wbr"
-    )
-}
-
-/// Keep the attributes a widget may set.
-///
-/// Drop a malformed name, a name in
-/// `owned`, an `on*` or `hx-on*` handler and `style`, and a second copy of
-/// a name. An inline handler and `style` break a strict CSP.
-#[cfg(feature = "maud")]
-pub(crate) fn clean_attrs<'v>(
-    attrs: &[(&'v str, &'v str)],
-    owned: &[&str],
-) -> Vec<(&'v str, &'v str)> {
-    let mut kept: Vec<(&str, &str)> = Vec::with_capacity(attrs.len());
-    for &(name, value) in attrs {
-        let well_formed = name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b':');
-        let handler =
-            name.starts_with("on") || name.starts_with("hx-on") || name.starts_with("data-hx-on");
-        if well_formed
-            && !handler
-            && name != "style"
-            && !owned.contains(&name)
-            && !kept.iter().any(|(k, _)| *k == name)
-        {
-            kept.push((name, value));
-        }
-    }
-    kept
 }
 
 /// Render a [`FieldRenderer`] control bound to `changeset[field]`, with the
@@ -7720,6 +7550,14 @@ mod tests {
     }
 
     #[cfg(feature = "maud")]
+    #[test]
+    fn method_input_writes_the_field_the_override_layer_reads() {
+        assert_eq!(
+            autumn_ui::links::METHOD_OVERRIDE_FIELD,
+            crate::middleware::DEFAULT_METHOD_OVERRIDE_FIELD
+        );
+    }
+
     #[test]
     fn method_input_is_empty_for_safe_or_unknown_methods() {
         assert_eq!(method_input("GET").into_string(), "");

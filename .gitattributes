@@ -56,4 +56,10 @@ crates/autumn-web/tests/fixtures/axe-core/axe.min.js -diff linguist-vendored
 # hash and size budget as Linux.
 crates/autumn-web/vendor/*.js text eol=lf
 crates/autumn-web/src/ui/**/*.css text eol=lf
+crates/autumn-ui/src/**/*.css text eol=lf
+crates/autumn-ui/vendor/*.js text eol=lf
 examples/mesh-catalog/tests/proto_consumer/** text eol=lf
+
+# The devtools wire-contract fixture is compared byte for byte with the
+# serialized protocol, so a Windows checkout must keep its LF endings.
+crates/autumn-devtools-core/tests/fixtures/*.json text eol=lf

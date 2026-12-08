@@ -43,6 +43,7 @@ idle_close_secs = 300           # close a database idle this long
 # replica_retention_after_delete = "0s"  # see "Deleting a database's replica"
 # restore_check_sample = 1      # see "Restore check"
 # replication_workers = 4       # see "Replication lag"
+# replica_key = "{base}/fleet/tenant/{tenant}"  # see "Replica keys"
 # mmap_size = 0                 # bytes; see "Memory-mapped reads"
 # cache_size_kib = 0            # KiB; 0 = SQLite default
 
@@ -594,6 +595,58 @@ file systems.
 replicating, the number this process does not own (`unowned`), the worst lag
 and which database has it.
 
+### Replica keys
+
+`replica_key` sets the replica key of each database. Use it to keep the key
+of a replica that the app shipped before it moved to the fleet. Then a new
+volume can restore the old replica.
+
+```toml
+[database.fleet]
+mode = "tenant"
+root = "/var/lib/app/fleet"
+replica_key = "{base}/tenants/{tenant}"
+```
+
+| Placeholder | Value |
+| --- | --- |
+| `{base}` | The replication root of the fleet: `<prefix>/<profile>`, or `<prefix>/<profile>/fleets/<name>` for a named fleet |
+| `{tenant}` | The tenant id. Use it with `mode = "tenant"` |
+| `{slot}` | The slot, as five digits. Use it with `mode = "slot"` |
+
+The default is `{base}/fleet/tenant/{tenant}` (`{base}/fleet/slot/{slot}`
+for slots). Every key of a database is under its root: generations, epochs,
+the tombstone marker and sidecar scopes. Purge, restore, the restore check,
+`autumn fleet restore`, `autumn fleet delete` and `autumn fleet lake` all
+use the same root.
+
+Rules:
+
+- The key placeholder fills one full segment, one time.
+- `{base}` can only be the first segment.
+- At least one literal segment comes before the key placeholder.
+- No segment is empty, `.` or `..`, and no segment has `\` or `:`.
+- `{base}/generations`, `{base}/epochs`, `{base}/fleets`,
+  `{base}/fleet/{tenant}` and `{base}/fleet/{slot}` are refused. These keys
+  belong to the control database, to named fleets and to the default layout.
+- A named fleet cannot put its keys under the keys of the control database.
+
+Boot refuses a template whose roots are at or above the replication root.
+Boot also refuses two fleets whose listing prefixes start with one another.
+This check sees the fleets of one process only.
+
+A template without `{base}`, for example `legacy/tenants/{tenant}`, gives
+the same keys in each profile. Boot logs a warning for it. Two profiles that
+use one destination then write the same keys.
+
+A changed template does not move the replicas. The old keys stay in the
+destination, and the fleet no longer finds them. Copy them to the new keys
+before the change, or delete them after it.
+
+`AUTUMN_DATABASE__FLEET__REPLICA_KEY` overrides `replica_key`. In code, use
+`FleetReplication::with_replica_key` and `FleetLake::with_replica_key`.
+`FleetReplication::replica_root_of` gives the root of one database.
+
 ### Replication lag
 
 The `[replication] rpo_secs` bound holds while one pass over the open
@@ -683,8 +736,8 @@ Rules:
   this process: a delete or a restore in another process does not clear it.
 - A clock step back that is shorter than one sync interval can escape the
   check. Keep the host clock in sync without steps (slew it).
-- In `generations` mode the bound is the instant before the last ship that
-  worked.
+- In `generations` and `log` mode the bound is the instant before the
+  last ship that worked.
 - The bound does not change `worst_lag_seconds`. Use the lag for alerts.
   Use the bound for a decision about one write.
 
@@ -868,7 +921,11 @@ let load = fleet.lake()?.load(MySink::open(..)).await?;
   `Unreplicated`.
 - A `LakeGeneration` holds the generation id and the WAL position. So a
   new commit in the same generation is a change. For generations it holds
-  the manifest's generation id, and no WAL position.
+  the manifest's generation id, and no WAL position. For a base of `Log`
+  mode it holds `(0, <position of the last record>)`.
+- A base of `ShipMode::Log` comes with its log records in
+  `LakeMember::log`, in order. The `file` holds only the base: a sink for
+  the engine replays the records on it first.
 - `finish()` gives the lake. A sink that keeps its lake between loads
   drops, at `finish`, each member that it got from neither `add` nor
   `keep`. A deleted tenant is gone then. So is a tenant that failed in
@@ -1038,7 +1095,7 @@ A move takes a row out of one fleet database and puts it into another. For
 example, an agent goes to the next cell. The move writes to two databases.
 Each database has its own replica, and a takeover can rewind one database
 and not the other. The rules apply to every engine that has a replica bound:
-SQLite, and the engine of a plugin in `generations` mode. An engine in
+SQLite, and the engine of a plugin in `generations` or `log` mode. An engine in
 `rebuild` mode, and a sidecar, have no bound of their own.
 
 ### Delete on acknowledgement loses rows
@@ -1220,7 +1277,8 @@ Core has no generic extractor. Each plugin names its own and maps its own
 errors.
 
 - **The fleet.** `resolve::<E>` uses the `DatabaseFleet<E>` in the app
-  state. Put it there with `state.insert_extension(fleet)`, for example in a
+  state. Put it there with `autumn_web::fleet::insert_fleet(&state, fleet)`
+  (or `state.insert_extension(fleet)`), for example in a
   `state_initializer`. Without it, `resolve` returns `503` (`NoFleet`). With
   `sqlite`, `resolve::<SqliteEngine>` also finds the fleet of
   `[database.fleet]`.
@@ -1228,13 +1286,66 @@ errors.
   with no request.
 - **No routing key.** A request with no tenant returns `400`
   (`NoRoutingKey`). An app state with no config returns `503`.
-- **Ownership.** `autumn_web::fleet::ownership_store(state)` returns the store
-  of `fleet_ownership_store`, else the SQL store of the control database.
-  Give it to `FleetOwnership::new`, then call `DatabaseFleet::start_ownership`
-  and `DatabaseFleet::spawn_ownership` before the first request.
+- **Ownership.** Call `autumn_web::fleet::join_ownership(&state, &fleet,
+  ownership_config)`, then `DatabaseFleet::spawn_ownership`, before the
+  first request. All fleets of the app share one ownership. See
+  [More than one fleet](#more-than-one-fleet).
 - **Replication.** Call `autumn_web::fleet::install_replication` before the
   first request too. Without it, a standby that becomes the owner opens empty
   databases. See [Shipping a plugin engine](#shipping-a-plugin-engine).
+
+### More than one fleet
+
+An app can run several fleets at once (issue #3826): the `SQLite` fleet of
+`[database.fleet]` and a DuckDB fleet of a plugin, or two fleets of one
+engine. Give every fleet but one a name:
+
+```rust,ignore
+use autumn_web::fleet_layout::FleetName;
+
+let fleet = DatabaseFleet::with_engine(&config, DuckDbEngine::new())?
+    .named(FleetName::parse("duckdb")?)?;
+autumn_web::fleet::install_replication(&state, &fleet, &config)?;
+if let Some(ownership) = &config.ownership {
+    autumn_web::fleet::join_ownership(&state, &fleet, ownership).await?;
+}
+autumn_web::fleet::insert_fleet(&state, fleet)?;
+```
+
+The fleet with no name is the default fleet. A name is 1 to 32 bytes of
+`a-z`, `0-9`, `_` and `-`, and is not `default`. Name the fleet before you
+clone it. The name keeps the fleets apart where they share a store:
+
+| Where | Default fleet | Fleet `duckdb` |
+| --- | --- | --- |
+| Replica keys (default) | `<root>/fleet/tenant/<id>` | `<root>/fleets/duckdb/fleet/tenant/<id>` |
+| Tombstones on the control database | `tenant:<id>` | `duckdb/tenant:<id>`, `fleet = 'duckdb'` |
+| Health | `replication:fleet` | `replication:fleet:duckdb` |
+
+So a delete of `acme` in one fleet does not touch `acme` in the other. The
+default fleet keeps its keys, so an app with one fleet sees no change.
+
+- **One name per replica root.** A second fleet with the same name, also a
+  second fleet with no name, gets `InstallReplicationError::RootInUse`.
+- **One fleet per directory.** Two fleets on one `root` get
+  `InstallReplicationError::FleetRootShared`, also with two names.
+- **One ownership.** `join_ownership` builds the ownership for the first
+  fleet and installs the same one for the others. A slot then has one owner
+  and one epoch for every engine: a tenant's databases move between hosts
+  together, and the `421` of one engine is the `421` of all of them. Each
+  fleet's `[..ownership]` must name the same owner and slots, or the join
+  is refused. Core's `[database.fleet]` joins the same way.
+- **Release at shutdown.** Stop the fleet's `spawn_ownership` loop, then
+  call `release_ownership`. Each fleet votes once. The last vote releases
+  the ranges, and only when every fleet was ready: shipped, and the last
+  process on its volume. A fleet that is not ready, or never votes, keeps
+  the ranges for all of them: they lapse. `verification/fleet_shared_ownership.rs`
+  proves the rule.
+- **Two fleets of one engine.** `fleet_of::<E>` finds the fleet with no
+  name, or the only named one. With more, use `fleet_named::<E>(state,
+  name)`, `resolve_named` and `resolve_key_named`.
+- **Memory.** `max_open` and `max_resident_bytes` are per fleet. Two fleets
+  on one host share its memory: size the two budgets together.
 
 ### Sidecar engines
 
@@ -1268,7 +1379,8 @@ storage. Core does every write to the replica. The engine only gives files.
 
 | Mode | What core does | RPO |
 | --- | --- | --- |
-| `Continuous(_)` | Ships the changes as they commit. Only `SqliteEngine` (WAL shipping). `ContinuousShipper` is sealed. | `sync_interval` |
+| `Continuous(_)` | Ships the changes as they commit. Only `SqliteEngine` (WAL shipping). `ContinuousShipper` is sealed: a plugin engine uses `Log`. | `sync_interval` |
+| `Log { every, base_every }` | Continuous replication for a plugin engine. Ships a base (`log_base`) at the first ship of each open and every `base_every`, then the engine's log (`read_log`) every `every` and at close. A restore takes the base and replays the records after it (`replay_log`). See [Log mode](#log-mode-continuous-replication-for-a-plugin-engine). | `every` |
 | `Generations { every }` | Takes a `snapshot` every `every` and at close. The first `snapshot` is at a random time in the first `every` after the open. This spreads the ships of databases that open together. Ships only the files whose SHA-256 is not in the previous generation. | `every`. See [What a generation costs](#what-a-generation-costs). |
 | `Rebuild` | Ships nothing. `restore_latest` calls `FleetEngine::rebuild`. | none |
 
@@ -1286,14 +1398,17 @@ state.insert_extension(fleet);
 It is the same code core uses for the `SQLite` fleet of `[database.fleet]`:
 
 - It reads `restore_missing`, `replica_retention_after_delete`,
-  `restore_check_sample` and `replication_workers` from the section.
+  `restore_check_sample`, `replication_workers` and `replica_key` from the
+  section.
 - It keeps the tombstones on the control database.
-- It registers the `replication:fleet` health indicator and starts the loop.
+- It registers the `replication:fleet` health indicator
+  (`replication:fleet:<name>` for a named fleet) and starts the loop.
 - With `[replication]` off it installs nothing and returns
   `ReplicationInstall::NoReplication`.
-- One replica root holds one fleet. A second fleet gets
-  `InstallReplicationError::RootInUse`. Two fleets with one tenant id write
-  the same keys.
+- One replica root holds one fleet of each name. A second fleet with the
+  same name gets `InstallReplicationError::RootInUse`: two fleets with one
+  name and one tenant id write the same keys. Name it with
+  `DatabaseFleet::named`. See [More than one fleet](#more-than-one-fleet).
 - `InstallReplicationError::Thread` leaves a replica with no loop. Stop the
   boot.
 - A one-off task (`autumn task`) builds no `[replication]`. There the
@@ -1360,8 +1475,83 @@ A generation of `Generations` mode is these objects:
   `DatabaseFleet::restore_latest(key)` restores from the newest replica, in
   every mode. Within the retention, it undoes a delete.
 
-`plugin_conformance::fleet` checks the engine side. `fleet-fenced-ship`
-and `fleet-unchanged-files` need a fixture that installs replication.
+`plugin_conformance::fleet` checks the engine side. `fleet-fenced-ship`,
+`fleet-unchanged-files` and `fleet-log-replay` need a fixture that installs
+replication.
+
+### Log mode: continuous replication for a plugin engine
+
+`Generations` ships each changed file whole. An engine that keeps a log of
+its changes (a write-ahead log, a journal, a sequence of write batches)
+ships only those changes in `Log` mode. A ship then costs the bytes
+written, not the size of the database, so `every` can be a second.
+
+```rust,ignore
+fn ship_mode(&self) -> ShipMode {
+    ShipMode::Log {
+        every: Duration::from_secs(1),
+        base_every: Duration::from_hours(1),
+    }
+}
+```
+
+The engine implements four more methods. A `LogPosition` is a place in its
+log: a byte offset or a sequence number. Within one base, a later change has
+a greater position.
+
+| Method | What it does |
+| --- | --- |
+| `log_base(handle, path, dir)` | Writes a copy, as `snapshot` does, and returns `LogBase::new(files, position)`: the copy holds every change through `position`. |
+| `read_log(handle, path, from, out)` | Writes the committed changes after `from` into the file `out`, ending at a commit. Returns `LogRead::Written { through }`, `LogRead::Empty` (no change; write no file), or `LogRead::Gap` (the log after `from` is gone). |
+| `log_shipped(handle, through)` | Every change through `through` is in the replica. The engine may drop its log up to there. |
+| `replay_log(key, path, records)` | Applies the records in order to a base copy at `path` that is not open. |
+
+A base is a generation, with the files, the manifest and the fence of
+`Generations` mode. Its manifest has the position of the base. A record is
+one more object under the base:
+
+```text
+<key prefix>/generations/<id>/manifest.json    the base; "log": <position>
+<key prefix>/generations/<id>/log/<from>-<through>-<ms>-<sha256>
+```
+
+- **Each open ships its own base.** The first ship of an open is a base,
+  so the records of an open never follow another open's base. The files
+  that did not change are held by the old base and not shipped again.
+- **A gap ships a base.** `LogRead::Gap` means the engine dropped or
+  rewrote its log after the last record. Core ships a new base at once.
+  So `log_shipped` is a hint: keep the log until it, or pay for a base.
+- **A due base.** Every `base_every` the next ship is a base. A base with
+  the same files and position as the last one ships nothing. Prune keeps
+  the two newest bases with their records, so `base_every` bounds how many
+  records a restore replays and how long the replica keeps them.
+- **Restore.** Core takes the newest base, by epoch and then by time. It
+  downloads the files, then the records that follow the base without a
+  gap, and checks the SHA-256 of each. Of two records at one position, the
+  one that reaches further wins: a put that landed but reported a failure
+  is read again by the next ship. Then `replay_log` applies them, before
+  the database is published. A record that does not match its hash, or a
+  replay that fails, keeps the database on disk.
+- **Point in time.** A restore to a time takes the newest base at or
+  before it, and the records shipped at or before it.
+- **Close.** The close ships the log after the last record, with the
+  closed handle: read the log files at `path`. A failed close ship is kept
+  as unshipped work, and its retry ships a whole base.
+- **One writer.** Only one process may write a database while one has it
+  open. Refuse a second open of the path in another process, with the
+  engine's own lock.
+- **Fence.** Each record is a put through the fence, as in every mode.
+- **Restore check.** The check downloads the base and its records and
+  checks every hash. Only the engine can replay, so the check does not.
+- **Lake.** A base reaches the sink as a `LakeFormat::Generations` member
+  with its records in `LakeMember::log`. A sink for the engine replays
+  them on `file` before it reads it. `LakeGeneration::segment` is
+  `(0, <position of the last record>)`, so a new record is a change.
+
+`fleet-log-replay` in the conformance kit checks the engine side: a ship
+with no write puts nothing, the writes after a base ship as records, and a
+restore of the base and its records gives every write. Give the kit's
+engine a `base_every` of more than a minute.
 
 ### What a generation costs
 

@@ -14,6 +14,12 @@ Subcommands:
   update <capture> --refresh  rewrite every captured profile; keeps `notes`
   report <capture>            print what the capture saw, with call counts
   gated <capture>             print the fingerprints the gate requires
+  self-test                   check the plan readers on fixed plans
+
+A Postgres statement has two generic plans. A SQLite statement has one
+`EXPLAIN QUERY PLAN`: a `SCAN` of a table is a full-scan finding, an
+automatic index is an auto-index finding, and `USE TEMP B-TREE` is a sort
+finding.
 
 Only `read`, `write`, `batch`, `utility` and `other` statements are gated.
 DDL is left to the migration gates.
@@ -113,8 +119,9 @@ def load_capture(capture: Path) -> dict[str, dict]:
                 e["calls"][site] += rec["calls"]
                 e["sites"][site] = True
             elif rec["type"] == "plan":
-                # Prefer a complete plan over a failed attempt.
-                if e["plan"] is None or (rec.get("plan") and not e["plan"].get("plan")):
+                # Prefer a complete plan over a failed attempt. A SQLite plan
+                # can be an empty list, which is complete.
+                if e["plan"] is None or (rec.get("plan") is not None and e["plan"].get("plan") is None):
                     e["plan"] = rec
     return {fp: e for fp, e in out.items() if "statement" in e}
 
@@ -127,6 +134,8 @@ def findings(plan: dict | None) -> tuple[list[str], list[str], list[str]]:
     """Return (tables, indexes, findings) from the two generic plans."""
     if not plan:
         return [], [], []
+    if plan.get("backend") == "sqlite":
+        return sqlite_findings(plan.get("plan") or [])
     tables, indexes, out = set(), set(), []
     for lines in (plan.get("plan") or [], plan.get("plan_index_forced") or []):
         for line in lines:
@@ -151,6 +160,51 @@ def findings(plan: dict | None) -> tuple[list[str], list[str], list[str]]:
             key = next((x.split("Sort Key:", 1)[1].strip() for x in forced[k + 1 : k + 3] if "Sort Key:" in x), "?")
             out.append(f"sort: {key} (the plan sorts, even with enable_seqscan = off)")
     return sorted(tables), sorted(indexes), sorted(set(out))
+
+
+# `EXISTS` marks a lookup that stops at the first match.
+SQLITE_SCAN = re.compile(r"^\s*SCAN (\S+)(?: EXISTS)?(.*)$")
+SQLITE_SEARCH = re.compile(r"^\s*SEARCH (\S+)(?: EXISTS)? USING (.*)$")
+SQLITE_INDEX = re.compile(r"(AUTOMATIC )?(?:PARTIAL )?(?:COVERING )?INDEX(?: (\S+))?")
+SQLITE_CATALOG = {"sqlite_schema", "sqlite_master", "sqlite_temp_schema", "sqlite_temp_master"}
+SQLITE_TEMP_BTREE = re.compile(r"USE TEMP B-TREE FOR (.+?)\s*$")
+
+
+def sqlite_findings(lines: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Return (tables, indexes, findings) from one `EXPLAIN QUERY PLAN`."""
+    tables, indexes, out = set(), set(), set()
+    for line in lines:
+        scan = SQLITE_SCAN.match(line)
+        search = SQLITE_SEARCH.match(line)
+        if scan:
+            target, rest = scan.groups()
+            # `SCAN CONSTANT ROW`, `SCAN 2-ROW VALUES CLAUSE` and a subquery
+            # read no table.
+            if target == "CONSTANT" or target.endswith("-ROW") or target.startswith("("):
+                continue
+            tables.add(target)
+            # A virtual table (FTS5) answers through its own index.
+            if "VIRTUAL TABLE" in rest:
+                continue
+            idx = SQLITE_INDEX.search(rest)
+            if idx and idx.group(2):
+                indexes.add(idx.group(2))
+            # The schema table is small and has no index to add.
+            if target.rsplit(".", 1)[-1] in SQLITE_CATALOG:
+                continue
+            out.add(f"full-scan: {target} (EXPLAIN QUERY PLAN reads every row)")
+        elif search:
+            target, using = search.groups()
+            tables.add(target)
+            idx = SQLITE_INDEX.search(using)
+            if idx and idx.group(1):
+                out.add(f"auto-index: {target} (SQLite builds a temporary index on each run; no index serves it)")
+            elif idx and idx.group(2):
+                indexes.add(idx.group(2))
+        sort = SQLITE_TEMP_BTREE.search(line)
+        if sort:
+            out.add(f"sort: {sort.group(1).lower()} (USE TEMP B-TREE)")
+    return sorted(tables), sorted(indexes), sorted(out)
 
 
 def toml_str(s: str) -> str:
@@ -185,8 +239,18 @@ def render(fp: str, e: dict, notes: str) -> str:
         parts += ["[[site]]", f"file = {toml_str(file)}", f"function = {toml_str(function)}", ""]
     parts.append("[plan]")
     if plan is None:
-        reason = "not planned: not a Postgres read or write" if e.get("backend") != "postgres" or e["kind"] not in ("read", "write") else "not planned: no connection URL reached the capture"
+        reason = "not planned: not a Postgres or SQLite read or write" if e.get("backend") not in ("postgres", "sqlite") or e["kind"] not in ("read", "write") else "not planned: no connection URL reached the capture"
         parts.append(f"status = {toml_str(reason)}")
+    elif plan.get("backend") == "sqlite":
+        # An INSERT of values has an empty plan, which is still a plan.
+        status = "ok" if plan.get("plan") is not None else "error"
+        parts.append(f"status = {toml_str(status)}")
+        parts.append("method = \"EXPLAIN QUERY PLAN\"")
+        if plan.get("planned_on"):
+            parts.append(f"planned_on = {toml_str(plan['planned_on'])}")
+        if plan.get("plan_error"):
+            parts.append(f"error = {toml_str(plan['plan_error'].strip())}")
+        parts.append(f"plan = {toml_list(plan.get('plan') or [])}")
     else:
         status = "ok" if plan.get("plan") and plan.get("plan_index_forced") else "error"
         parts.append(f"status = {toml_str(status)}")
@@ -235,7 +299,50 @@ def cmd_report(capture: Path) -> None:
         print(f"{calls:>8}  {fp:16}  {kind:7} {sites:>5} {finds:>5}  {stmt}")
 
 
+def self_test() -> None:
+    """Check the plan readers against plans whose findings are known."""
+    cases = [
+        (["SEARCH t USING INTEGER PRIMARY KEY (rowid=?)"], ["t"], [], []),
+        (["SEARCH t USING INDEX t_a (a=?)", "USE TEMP B-TREE FOR ORDER BY"], ["t"], ["t_a"], ["sort: order by (USE TEMP B-TREE)"]),
+        (["SCAN t"], ["t"], [], ["full-scan: t (EXPLAIN QUERY PLAN reads every row)"]),
+        (["SCAN t USING COVERING INDEX t_a"], ["t"], ["t_a"], ["full-scan: t (EXPLAIN QUERY PLAN reads every row)"]),
+        (
+            ["SCAN t", "BLOOM FILTER ON u (x=?)", "SEARCH u USING AUTOMATIC COVERING INDEX (x=?)"],
+            ["t", "u"],
+            [],
+            ["auto-index: u (SQLite builds a temporary index on each run; no index serves it)", "full-scan: t (EXPLAIN QUERY PLAN reads every row)"],
+        ),
+        (["SEARCH t USING INDEX t_a (a=?)", "LIST SUBQUERY 1", "  SCAN u"], ["t", "u"], ["t_a"], ["full-scan: u (EXPLAIN QUERY PLAN reads every row)"]),
+        (["SCAN CONSTANT ROW"], [], [], []),
+        (["SEARCH d EXISTS USING INTEGER PRIMARY KEY (rowid=?)"], ["d"], [], []),
+        (["SEARCH d EXISTS USING INDEX d_a (a=?)"], ["d"], ["d_a"], []),
+        (["SCAN 2-ROW VALUES CLAUSE"], [], [], []),
+        (["SCAN temp.sqlite_schema"], ["temp.sqlite_schema"], [], []),
+        (["SCAN docs VIRTUAL TABLE INDEX 0:M1"], ["docs"], [], []),
+        (["SCAN t", "USE TEMP B-TREE FOR GROUP BY"], ["t"], [], ["full-scan: t (EXPLAIN QUERY PLAN reads every row)", "sort: group by (USE TEMP B-TREE)"]),
+        ([], [], [], []),
+    ]
+    failures = 0
+    for lines, tables, indexes, finds in cases:
+        got = findings({"backend": "sqlite", "plan": lines})
+        if got != (tables, indexes, finds):
+            print(f"self-test: {lines} -> {got}, want {(tables, indexes, finds)}")
+            failures += 1
+    pg = findings({"plan": ["Seq Scan on t"], "plan_index_forced": ["Sort", "  Sort Key: a", "  ->  Seq Scan on t"]})
+    if pg != (["t"], [], ["full-scan: t (no index serves it, even with enable_seqscan = off)", "sort: a (the plan sorts, even with enable_seqscan = off)"]):
+        print(f"self-test: the Postgres reader changed: {pg}")
+        failures += 1
+    insert = render("f", {"kind": "write", "backend": "sqlite", "statement": "INSERT INTO t VALUES (?)", "sites": {}, "plan": {"backend": "sqlite", "plan": []}}, "")
+    if 'status = "ok"' not in insert or "plan = []" not in insert:
+        print(f"self-test: an empty SQLite plan must render as ok:\n{insert}")
+        failures += 1
+    print(f"ledger_catalog self-test: {len(cases) + 2} cases, {failures} failures")
+    sys.exit(1 if failures else 0)
+
+
 def main(argv: list[str]) -> None:
+    if argv == ["self-test"]:
+        self_test()
     if len(argv) < 2:
         sys.exit(__doc__)
     sub, capture = argv[0], Path(argv[1])

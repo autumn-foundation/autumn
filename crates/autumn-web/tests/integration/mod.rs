@@ -103,7 +103,10 @@ mod data_capsule;
 mod data_capsule_pg;
 #[cfg(feature = "db")]
 mod data_classification;
+#[cfg(feature = "db")]
+mod db_cancelled_tx_release;
 mod db_telemetry_tests;
+mod devtools;
 #[cfg(feature = "db")]
 mod directory_shard_router;
 #[cfg(feature = "db")]
@@ -257,6 +260,8 @@ mod maud_render;
 #[cfg(feature = "mcp")]
 mod mcp_endpoint;
 #[cfg(feature = "mcp")]
+mod mcp_input_required;
+#[cfg(feature = "mcp")]
 mod mcp_modern;
 #[cfg(feature = "mcp")]
 mod mcp_plugin;
@@ -295,6 +300,8 @@ mod model_field_attrs;
 #[cfg(feature = "db")]
 mod model_votable;
 #[cfg(feature = "db")]
+mod money_ledger_post_perf;
+#[cfg(feature = "db")]
 mod money_ledger_postgres;
 mod named_roles;
 #[cfg(feature = "maud")]
@@ -325,6 +332,7 @@ mod openapi;
 mod openapi_direction;
 #[cfg(feature = "openapi")]
 mod openapi_export;
+mod optimistic_lock_guide;
 // The `jwt` and `push` feature-off paths (default-on features).
 mod optional_jwt_and_push;
 #[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
@@ -436,6 +444,8 @@ mod perf_profile_gates_ci_coverage;
 // Postgres fork (jsonb snapshot cast, Timestamptz binds, COALESCE unique index).
 #[cfg(feature = "db")]
 mod ledger_postgres;
+#[cfg(all(feature = "db", not(feature = "sqlite")))]
+mod version_history_indexes_pg;
 // Ledger findings/fix harness for the generated `ledger_as_of`/`ledger_diff`
 // read path: profiles the unbounded full-chain read against a deep,
 // production-shaped chain and (after the fix) the bounded replacement.
@@ -602,6 +612,9 @@ mod tenant_db_bulkhead;
 mod test_app_integration;
 mod test_db_integration;
 mod test_db_reset_table;
+// `TestDb` pool connections outlive the test runtime that opened them. Docker.
+#[cfg(feature = "db")]
+mod testdb_cross_runtime;
 mod throttle_route;
 mod time_zone_integration;
 #[cfg(feature = "tls")]

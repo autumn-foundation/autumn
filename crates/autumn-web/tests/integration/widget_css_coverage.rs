@@ -27,30 +27,58 @@ const WIDGET_SOURCES: &[&str] = &[
     "src/job_tracking.rs",
 ];
 
-/// Opt-in widget families (#3408): the module in `src/widgets/` and the
-/// CSS file in `src/ui/widgets/` have this name.
+/// Opt-in widget families (#3408): the widget module and the CSS file in
+/// `crates/autumn-ui/src/widgets/` have this name.
 const FAMILY_MODULES: &[&str] = &["search", "social", "workflow", "charts"];
 
-/// Every `.rs` file in `src/widgets/`, relative to the crate root.
+/// The directories that hold widget modules, from the autumn-web root. The
+/// widgets are moving to autumn-ui, so the gate reads both.
+// autumn-ui first: an autumn-web module of the same name is only an adapter.
+const WIDGET_DIRS: &[&str] = &["../autumn-ui/src/widgets", "src/widgets"];
+
+/// Every `.rs` file in each of [`WIDGET_DIRS`], relative to the crate root.
 fn widget_module_files() -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/widgets");
-    let mut files: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
-        .map(|entry| entry.expect("dir entry").path())
-        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
-        .map(|path| {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .expect("file name");
-            format!("src/widgets/{name}")
-        })
-        .collect();
+    let mut files = Vec::new();
+    for dir_name in WIDGET_DIRS {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir_name);
+        files.extend(
+            std::fs::read_dir(&dir)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+                .map(|entry| entry.expect("dir entry").path())
+                .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
+                .map(|path| {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .expect("file name");
+                    format!("{dir_name}/{name}")
+                }),
+        );
+    }
     files.sort();
     files
 }
 
-/// All widget sources: the fixed list plus every `src/widgets/` file.
+/// The module name of a widget module path, such as `charts`.
+fn widget_module_name(path: &str) -> Option<&str> {
+    WIDGET_DIRS.iter().find_map(|dir| {
+        path.strip_prefix(dir)?
+            .strip_prefix('/')?
+            .strip_suffix(".rs")
+    })
+}
+
+/// The path of the widget module `module`, in whichever widget directory
+/// holds it.
+fn widget_module_path(module: &str) -> String {
+    WIDGET_DIRS
+        .iter()
+        .map(|dir| format!("{dir}/{module}.rs"))
+        .find(|path| Path::new(env!("CARGO_MANIFEST_DIR")).join(path).exists())
+        .unwrap_or_else(|| panic!("no widget module `{module}` in {WIDGET_DIRS:?}"))
+}
+
+/// All widget sources: the fixed list plus every widget module.
 fn all_widget_sources() -> Vec<String> {
     let mut files: Vec<String> = WIDGET_SOURCES.iter().map(|s| (*s).to_owned()).collect();
     files.extend(widget_module_files());
@@ -121,7 +149,7 @@ fn emitted_classes(source: &str) -> Vec<String> {
 /// The family module that `path` is, and whether this build has its
 /// feature on. `None` for a core source.
 fn family_of(path: &str) -> Option<(&'static str, bool)> {
-    let module = path.strip_prefix("src/widgets/")?.strip_suffix(".rs")?;
+    let module = widget_module_name(path)?;
     let on = match module {
         "search" => cfg!(feature = "widgets-search"),
         "social" => cfg!(feature = "widgets-social"),
@@ -148,7 +176,7 @@ fn every_emitted_autumn_class_has_backing_css() {
             Some((module, false)) => format!(
                 "{}{}",
                 autumn_web::ui::WIDGETS_COMPONENT_CSS,
-                read_source(&format!("src/ui/widgets/{module}.css"))
+                read_source(&format!("../autumn-ui/src/widgets/{module}.css"))
             ),
             _ => autumn_web::ui::WIDGETS_COMPONENT_CSS.to_owned(),
         };
@@ -166,7 +194,7 @@ fn every_emitted_autumn_class_has_backing_css() {
         missing.is_empty(),
         "the following autumn-* classes are emitted but have no backing rule in \
          autumn_web::ui::WIDGETS_COMPONENT_CSS:\n{missing:#?}\n\
-         Add a `.{{class}}` rule to crates/autumn-web/src/ui/widgets.css."
+         Add a `.{{class}}` rule to crates/autumn-ui/src/widgets.css."
     );
 }
 
@@ -175,10 +203,10 @@ fn every_emitted_autumn_class_has_backing_css() {
 /// not rely on it.
 #[test]
 fn every_core_class_is_in_the_core_css_file() {
-    let core_css = read_source("src/ui/widgets.css");
+    let core_css = read_source("../autumn-ui/src/widgets.css");
     let family_files: Vec<String> = FAMILY_MODULES
         .iter()
-        .map(|m| format!("src/widgets/{m}.rs"))
+        .map(|m| widget_module_path(m))
         .collect();
     let mut missing = std::collections::BTreeSet::new();
     for path in all_widget_sources() {
@@ -195,8 +223,8 @@ fn every_core_class_is_in_the_core_css_file() {
     }
     assert!(
         missing.is_empty(),
-        "core widgets emit these classes, but src/ui/widgets.css has no rule for them. \
-         Move the rule out of src/ui/widgets/<family>.css: {missing:#?}"
+        "core widgets emit these classes, but crates/autumn-ui/src/widgets.css has no rule for them. \
+         Move the rule out of crates/autumn-ui/src/widgets/<family>.css: {missing:#?}"
     );
 }
 
@@ -205,10 +233,10 @@ fn every_core_class_is_in_the_core_css_file() {
 /// is the only family on, and the core file carries no dead rules.
 #[test]
 fn every_family_class_is_in_its_own_css_file() {
-    let core_css = read_source("src/ui/widgets.css");
+    let core_css = read_source("../autumn-ui/src/widgets.css");
     let family_files: Vec<String> = FAMILY_MODULES
         .iter()
-        .map(|m| format!("src/widgets/{m}.rs"))
+        .map(|m| widget_module_path(m))
         .collect();
     let core_classes: std::collections::BTreeSet<String> = all_widget_sources()
         .iter()
@@ -218,14 +246,14 @@ fn every_family_class_is_in_its_own_css_file() {
 
     let mut problems = Vec::new();
     for module in FAMILY_MODULES {
-        let family_css = read_source(&format!("src/ui/widgets/{module}.css"));
+        let family_css = read_source(&format!("../autumn-ui/src/widgets/{module}.css"));
         let classes: std::collections::BTreeSet<String> =
-            emitted_classes(&read_source(&format!("src/widgets/{module}.rs")))
+            emitted_classes(&read_source(&widget_module_path(module)))
                 .into_iter()
                 .collect();
         assert!(
             !classes.is_empty(),
-            "src/widgets/{module}.rs emits no class"
+            "the widget module `{module}` emits no class"
         );
         for class in classes {
             if core_classes.contains(&class) {
@@ -233,13 +261,13 @@ fn every_family_class_is_in_its_own_css_file() {
             }
             if !has_rule(&family_css, &class) {
                 problems.push(format!(
-                    "`.{class}` has no rule in src/ui/widgets/{module}.css"
+                    "`.{class}` has no rule in crates/autumn-ui/src/widgets/{module}.css"
                 ));
             }
             if has_rule(&core_css, &class) {
                 problems.push(format!(
                     "`.{class}` is only emitted by `{module}`, so move its rule from \
-                     src/ui/widgets.css to src/ui/widgets/{module}.css"
+                     crates/autumn-ui/src/widgets.css to crates/autumn-ui/src/widgets/{module}.css"
                 ));
             }
         }

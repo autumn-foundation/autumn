@@ -1183,19 +1183,56 @@ pub struct IrohDoctorData {
     pub address_lookup: String,
     /// The secret key file.
     pub key_file: IrohKeyFile,
-    /// `[cluster] enabled = true` with `transport = "iroh"`.
-    pub cluster_uses_iroh: bool,
     /// `[iroh] allow_readable_secret_key`.
     pub allow_readable_secret_key: bool,
+    /// `[iroh] allowed_peers` is not empty.
+    pub has_allowed_peers: bool,
+    /// How the app is served over iroh.
+    pub app: IrohAppAccess,
+    /// How the cluster uses iroh.
+    pub cluster: IrohClusterAccess,
 }
+
+/// The `[iroh]` keys that serve the app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IrohAppAccess {
+    /// `[iroh] serve_app`.
+    pub serve: bool,
+    /// `[iroh] serve_app_to_any_peer`.
+    pub to_any_peer: bool,
+}
+
+/// The `[cluster]` keys that apply to iroh.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IrohClusterAccess {
+    /// `[cluster] enabled = true` with `transport = "iroh"`.
+    pub uses_iroh: bool,
+    /// `[cluster] accept_any_iroh_peer`, with the cluster on iroh.
+    pub accepts_any_peer: bool,
+    /// `[cluster] seed_peers` is not empty.
+    pub has_seeds: bool,
+}
+
+/// A warning and its hint.
+type IrohWarning = (String, &'static str);
 
 /// Grade `[iroh]` (pure, injectable for tests).
 ///
+/// - `serve_app` with no `allowed_peers` and no `serve_app_to_any_peer` →
+///   **Fail**. Boot checks `[iroh]` also when it is off.
 /// - A cluster on iroh with `[iroh]` off → **Fail** (boot refuses it).
 /// - Off → **Pass**.
+/// - A relay that is not valid → **Fail** (boot refuses it).
 /// - A key file that others can read, or that holds no key → **Fail** (boot
 ///   refuses it).
-/// - A key file that doctor cannot read → **Warn**.
+/// - Else each of these gives a **Warn**, and the detail names all of them:
+///   - a key file that doctor cannot read, or one that others can read with
+///     `allow_readable_secret_key`;
+///   - the app or the cluster accepts any peer, with no `allowed_peers`;
+///   - a cluster on iroh that admits no peer: no seeds, no `allowed_peers`
+///     and no `accept_any_iroh_peer`.
+///
+///   A warning also shows the relay and lookup modes.
 /// - Otherwise → **Pass**, with the relay and lookup modes.
 #[must_use]
 pub fn check_iroh_impl(data: &IrohDoctorData) -> CheckResult {
@@ -1205,8 +1242,18 @@ pub fn check_iroh_impl(data: &IrohDoctorData) -> CheckResult {
         detail: Some(detail),
         hint,
     };
+    if data.app.serve && !data.has_allowed_peers && !data.app.to_any_peer {
+        return result(
+            CheckStatus::Fail,
+            "[iroh] serve_app needs allowed_peers; boot refuses it".into(),
+            Some(
+                "Set [iroh] allowed_peers to the endpoint ids that may call the app, \
+                 or set serve_app_to_any_peer = true",
+            ),
+        );
+    }
     if !data.enabled {
-        if data.cluster_uses_iroh {
+        if data.cluster.uses_iroh {
             return result(
                 CheckStatus::Fail,
                 "[cluster] transport = \"iroh\" needs [iroh] enabled = true".into(),
@@ -1215,42 +1262,30 @@ pub fn check_iroh_impl(data: &IrohDoctorData) -> CheckResult {
         }
         return result(CheckStatus::Pass, "[iroh] is off".into(), None);
     }
-    match data.key_file {
-        IrohKeyFile::Exposed(mode) if data.allow_readable_secret_key => {
-            return result(
-                CheckStatus::Warn,
-                format!(
-                    "the [iroh] secret key file has mode {mode:o}; allow_readable_secret_key \
-                     lets it through"
-                ),
-                Some("Mount the key with mode 0600 and remove allow_readable_secret_key"),
-            );
-        }
-        IrohKeyFile::Exposed(mode) => {
-            return result(
-                CheckStatus::Fail,
-                format!("the [iroh] secret key file has mode {mode:o}; others can access it"),
-                Some(
-                    "Run `chmod 600` on [iroh] secret_key_path; the key is the node's identity. \
-                     For a secret volume, set [iroh] allow_readable_secret_key = true",
-                ),
-            );
-        }
-        IrohKeyFile::NotAKey => {
-            return result(
-                CheckStatus::Fail,
-                "the [iroh] secret key file does not hold 32 bytes or 64 hex characters".into(),
-                Some("Remove the file to make a new identity, or restore the right file"),
-            );
-        }
-        IrohKeyFile::Unreadable => {
-            return result(
-                CheckStatus::Warn,
-                "doctor cannot read the [iroh] secret key file".into(),
-                Some("Run doctor as the user that runs the app"),
-            );
-        }
-        IrohKeyFile::Missing | IrohKeyFile::Ok => {}
+    if data.relay == "invalid" {
+        return result(
+            CheckStatus::Fail,
+            "[iroh] relay is not valid; boot refuses it".into(),
+            Some("Set [iroh] relay to \"disabled\", \"n0\", or a list of relay URLs"),
+        );
+    }
+    let modes = format!(
+        "relay = {}, address_lookup = {}",
+        data.relay, data.address_lookup
+    );
+    let mut warnings = match iroh_key_file_grade(data) {
+        Ok(warning) => warning.into_iter().collect::<Vec<_>>(),
+        Err(fail) => return fail,
+    };
+    warnings.extend(iroh_access_warnings(data));
+    if let Some((_, hint)) = warnings.first() {
+        let hint = *hint;
+        let mut detail = warnings
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>();
+        detail.push(modes);
+        return result(CheckStatus::Warn, detail.join("; "), Some(hint));
     }
     let key = if data.key_file == IrohKeyFile::Missing {
         "key file is created on first boot"
@@ -1264,12 +1299,71 @@ pub fn check_iroh_impl(data: &IrohDoctorData) -> CheckResult {
     };
     result(
         CheckStatus::Pass,
-        format!(
-            "iroh on, relay = {}, address_lookup = {}; {key}{reach}",
-            data.relay, data.address_lookup
-        ),
+        format!("iroh on, {modes}; {key}{reach}"),
         None,
     )
+}
+
+/// Grade the key file: `Err` for a failure, else an optional warning.
+fn iroh_key_file_grade(data: &IrohDoctorData) -> Result<Option<IrohWarning>, CheckResult> {
+    let fail = |detail: String, hint| CheckResult {
+        name: "iroh",
+        status: CheckStatus::Fail,
+        detail: Some(detail),
+        hint: Some(hint),
+    };
+    match data.key_file {
+        IrohKeyFile::Exposed(mode) if data.allow_readable_secret_key => Ok(Some((
+            format!(
+                "the [iroh] secret key file has mode {mode:o}; allow_readable_secret_key \
+                 lets it through"
+            ),
+            "Mount the key with mode 0600 and remove allow_readable_secret_key",
+        ))),
+        IrohKeyFile::Exposed(mode) => Err(fail(
+            format!("the [iroh] secret key file has mode {mode:o}; others can access it"),
+            "Run `chmod 600` on [iroh] secret_key_path; the key is the node's identity. \
+             For a secret volume, set [iroh] allow_readable_secret_key = true",
+        )),
+        IrohKeyFile::NotAKey => Err(fail(
+            "the [iroh] secret key file does not hold 32 bytes or 64 hex characters".into(),
+            "Remove the file to make a new identity, or restore the right file",
+        )),
+        IrohKeyFile::Unreadable => Ok(Some((
+            "doctor cannot read the [iroh] secret key file".into(),
+            "Run doctor as the user that runs the app",
+        ))),
+        IrohKeyFile::Missing | IrohKeyFile::Ok => Ok(None),
+    }
+}
+
+/// The warnings for who may connect. `allowed_peers` silences them all.
+fn iroh_access_warnings(data: &IrohDoctorData) -> Vec<IrohWarning> {
+    const ALLOW_LIST: &str = "Set [iroh] allowed_peers to the endpoint ids that may connect";
+    let mut warnings = Vec::new();
+    if data.has_allowed_peers {
+        return warnings;
+    }
+    if data.app.serve && data.app.to_any_peer {
+        warnings.push((
+            "[iroh] serves the app to any peer that can dial the endpoint".into(),
+            ALLOW_LIST,
+        ));
+    }
+    let cluster = data.cluster;
+    if cluster.uses_iroh && cluster.accepts_any_peer {
+        warnings.push((
+            "the cluster accepts any iroh peer; only the MAC stops a stranger".into(),
+            ALLOW_LIST,
+        ));
+    }
+    if cluster.uses_iroh && !cluster.accepts_any_peer && !cluster.has_seeds {
+        warnings.push((
+            "the cluster has no seed_peers, so it admits no iroh peer".into(),
+            "Add the other nodes to [cluster] seed_peers, and add this node to theirs",
+        ));
+    }
+    warnings
 }
 
 /// Read the key file at `path` the way the app does.
@@ -1362,14 +1456,14 @@ fn iroh_doctor_data_from(
     );
     let allow_readable_secret_key = env_bool("AUTUMN_IROH__ALLOW_READABLE_SECRET_KEY")
         .unwrap_or_else(|| toml_bool(iroh, "allow_readable_secret_key"));
+    let flag = |env_key: &str, table, key: &str| {
+        env_bool(env_key).unwrap_or_else(|| toml_bool(table, key))
+    };
+    let has_allowed_peers = has_list(env, "AUTUMN_IROH__ALLOWED_PEERS", iroh, "allowed_peers");
+    let uses_iroh = cluster_enabled && transport == "iroh";
     IrohDoctorData {
         enabled,
-        relay: choice(
-            "AUTUMN_IROH__RELAY",
-            iroh,
-            "relay",
-            &["disabled", "n0", "custom"],
-        ),
+        relay: iroh_relay_mode(env, iroh),
         address_lookup: choice(
             "AUTUMN_IROH__ADDRESS_LOOKUP",
             iroh,
@@ -1382,8 +1476,74 @@ fn iroh_doctor_data_from(
         } else {
             IrohKeyFile::Missing
         },
-        cluster_uses_iroh: cluster_enabled && transport == "iroh",
+        has_allowed_peers,
+        app: IrohAppAccess {
+            serve: flag("AUTUMN_IROH__SERVE_APP", iroh, "serve_app"),
+            to_any_peer: flag(
+                "AUTUMN_IROH__SERVE_APP_TO_ANY_PEER",
+                iroh,
+                "serve_app_to_any_peer",
+            ),
+        },
+        cluster: IrohClusterAccess {
+            uses_iroh,
+            accepts_any_peer: uses_iroh
+                && flag(
+                    "AUTUMN_CLUSTER__ACCEPT_ANY_IROH_PEER",
+                    cluster,
+                    "accept_any_iroh_peer",
+                ),
+            has_seeds: has_list(env, "AUTUMN_CLUSTER__SEED_PEERS", cluster, "seed_peers"),
+        },
     }
+}
+
+/// The `[iroh] relay` mode, as boot reads and checks it: the TOML relay
+/// keys, then their env overrides, then the relay rules of
+/// `IrohConfig::validate`. A relay that boot refuses gives `invalid`.
+fn iroh_relay_mode(env: &dyn autumn_web::config::Env, iroh: Option<&toml::Table>) -> String {
+    use autumn_web::config::{AutumnConfig, IrohConfig};
+    let mut keys = toml::Table::new();
+    for key in ["relay", "relay_urls", "allow_http_relay"] {
+        if let Some(value) = iroh.and_then(|t| t.get(key)) {
+            keys.insert(key.to_owned(), value.clone());
+        }
+    }
+    let mut root = toml::Table::new();
+    root.insert("iroh".to_owned(), toml::Value::Table(keys));
+    let Ok(mut config) = toml::Value::Table(root).try_into::<AutumnConfig>() else {
+        return "invalid".to_owned();
+    };
+    config.apply_env_overrides_with_env(env);
+    let relay = IrohConfig {
+        relay: config.iroh.relay,
+        relay_urls: config.iroh.relay_urls,
+        allow_http_relay: config.iroh.allow_http_relay,
+        ..IrohConfig::default()
+    };
+    if relay.validate().is_err() {
+        return "invalid".to_owned();
+    }
+    relay.relay.as_str().to_owned()
+}
+
+/// Whether a list key has an entry. The env form is a CSV, and it wins over
+/// the TOML array.
+fn has_list(
+    env: &dyn autumn_web::config::Env,
+    env_key: &str,
+    table: Option<&toml::Table>,
+    key: &str,
+) -> bool {
+    env.var(env_key).ok().map_or_else(
+        || {
+            table
+                .and_then(|t| t.get(key))
+                .and_then(toml::Value::as_array)
+                .is_some_and(|list| !list.is_empty())
+        },
+        |list| list.split(',').any(|entry| !entry.trim().is_empty()),
+    )
 }
 
 /// Resolve `[iroh]` from the active profile's merged config and the `.env`
@@ -5276,7 +5436,7 @@ fn role_label(role: &Role) -> String {
 /// effective schedule and drains), so any hard-fail it asserts false-positives
 /// on valid deployments. The authoritative zero-coverage guard is instead the
 /// runtime startup warning (`warn_pinned_uncovered_queues` in
-/// `crates/autumn-web/src/job.rs`), which has the job registry and the real effective
+/// `crates/autumn-web/src/job/local.rs`), which has the job registry and the real effective
 /// schedule. This check only reports, for operator awareness, what this process
 /// claims and which queues it does not.
 ///
@@ -5783,9 +5943,7 @@ fn check_pending_migrations(database_url: &str) -> CheckResult {
             name: "pending_migrations",
             status: CheckStatus::Warn,
             detail: Some("diesel CLI not found; cannot check pending migrations".into()),
-            hint: Some(
-                "Install diesel_cli: `cargo install diesel_cli --no-default-features --features postgres`",
-            ),
+            hint: Some(crate::migrate::DIESEL_CLI_INSTALL_HINT),
         },
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -14747,9 +14905,154 @@ pub struct Vault {
             relay: "disabled".into(),
             address_lookup: "static".into(),
             key_file,
-            cluster_uses_iroh: cluster,
+            cluster: IrohClusterAccess {
+                uses_iroh: cluster,
+                accepts_any_peer: false,
+                has_seeds: true,
+            },
             allow_readable_secret_key: false,
+            has_allowed_peers: false,
+            app: IrohAppAccess::default(),
         }
+    }
+
+    #[test]
+    fn iroh_hints_have_no_runs_of_spaces() {
+        let mut app = iroh_data(true, IrohKeyFile::Ok, true);
+        app.app.serve = true;
+        let mut both = app.clone();
+        both.app.to_any_peer = true;
+        both.cluster.accepts_any_peer = true;
+        let mut alone = iroh_data(true, IrohKeyFile::Ok, true);
+        alone.cluster.has_seeds = false;
+        for data in [app, both, alone] {
+            let r = check_iroh_impl(&data);
+            for text in [
+                r.detail.unwrap_or_default(),
+                r.hint.unwrap_or_default().to_owned(),
+            ] {
+                assert!(!text.contains("  "), "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn iroh_shows_every_warning_at_once() {
+        let mut data = iroh_data(true, IrohKeyFile::Ok, true);
+        data.app.serve = true;
+        data.app.to_any_peer = true;
+        data.cluster.accepts_any_peer = true;
+        let r = check_iroh_impl(&data);
+        assert!(matches!(r.status, CheckStatus::Warn), "{r:?}");
+        let detail = r.detail.unwrap();
+        assert!(detail.contains("app"), "{detail}");
+        assert!(detail.contains("cluster"), "{detail}");
+        // A warning keeps the modes in view, as a pass does.
+        assert!(detail.contains("relay = disabled"), "{detail}");
+        assert!(detail.contains("address_lookup = static"), "{detail}");
+    }
+
+    #[test]
+    fn iroh_fail_on_a_relay_that_boot_refuses() {
+        let mut data = iroh_data(true, IrohKeyFile::Ok, false);
+        data.relay = "invalid".into();
+        let r = check_iroh_impl(&data);
+        assert!(matches!(r.status, CheckStatus::Fail), "{r:?}");
+        assert!(r.detail.unwrap().contains("relay"));
+    }
+
+    #[test]
+    fn iroh_fail_on_serve_app_without_a_list_also_when_iroh_is_off() {
+        let mut data = iroh_data(false, IrohKeyFile::Missing, false);
+        data.app.serve = true;
+        let r = check_iroh_impl(&data);
+        assert!(
+            matches!(r.status, CheckStatus::Fail),
+            "boot checks [iroh] also when it is off: {r:?}"
+        );
+    }
+
+    #[test]
+    fn iroh_warn_when_the_cluster_can_admit_no_peer() {
+        let mut data = iroh_data(true, IrohKeyFile::Ok, true);
+        data.cluster.has_seeds = false;
+        let r = check_iroh_impl(&data);
+        assert!(matches!(r.status, CheckStatus::Warn), "{r:?}");
+        assert!(r.detail.unwrap().contains("seed_peers"));
+        data.cluster.accepts_any_peer = true;
+        let r = check_iroh_impl(&data);
+        assert!(
+            !r.detail.unwrap().contains("no seed_peers"),
+            "the opt-in admits peers without seeds"
+        );
+    }
+
+    #[test]
+    fn iroh_fail_when_serve_app_has_no_allow_list_and_no_opt_in() {
+        let mut data = iroh_data(true, IrohKeyFile::Ok, false);
+        data.app.serve = true;
+        let r = check_iroh_impl(&data);
+        assert!(
+            matches!(r.status, CheckStatus::Fail),
+            "boot refuses it: {r:?}"
+        );
+        assert!(r.detail.unwrap().contains("allowed_peers"));
+
+        data.has_allowed_peers = true;
+        assert!(matches!(check_iroh_impl(&data).status, CheckStatus::Pass));
+    }
+
+    #[test]
+    fn iroh_warn_when_the_app_or_the_cluster_accepts_any_peer() {
+        let mut app = iroh_data(true, IrohKeyFile::Ok, false);
+        app.app.serve = true;
+        app.app.to_any_peer = true;
+        let r = check_iroh_impl(&app);
+        assert!(matches!(r.status, CheckStatus::Warn), "{r:?}");
+        assert!(r.detail.unwrap().contains("any peer"));
+
+        let mut cluster = iroh_data(true, IrohKeyFile::Ok, true);
+        cluster.cluster.accepts_any_peer = true;
+        let r = check_iroh_impl(&cluster);
+        assert!(matches!(r.status, CheckStatus::Warn), "{r:?}");
+        assert!(r.detail.unwrap().contains("cluster"));
+
+        cluster.has_allowed_peers = true;
+        assert!(
+            matches!(check_iroh_impl(&cluster).status, CheckStatus::Pass),
+            "allowed_peers replaces the opt-in"
+        );
+    }
+
+    #[test]
+    fn iroh_data_reads_the_access_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let table: toml::Table = toml::from_str(
+            "[iroh]\nenabled = true\nserve_app = true\nallowed_peers = []\n\
+             [cluster]\nenabled = true\ntransport = \"iroh\"\naccept_any_iroh_peer = true\n",
+        )
+        .unwrap();
+        let env = autumn_web::config::MockEnv::new();
+        let data = iroh_doctor_data_from(&table, &env, dir.path());
+        assert!(data.app.serve);
+        assert!(!data.has_allowed_peers, "an empty list is no list");
+        assert!(!data.app.to_any_peer);
+        assert!(data.cluster.accepts_any_peer);
+        assert!(!data.cluster.has_seeds);
+
+        let env = autumn_web::config::MockEnv::new()
+            .with("AUTUMN_CLUSTER__SEED_PEERS", "ab")
+            .with("AUTUMN_IROH__ALLOWED_PEERS", "ab")
+            .with("AUTUMN_IROH__SERVE_APP_TO_ANY_PEER", "true")
+            .with("AUTUMN_CLUSTER__TRANSPORT", "tcp");
+        let data = iroh_doctor_data_from(&table, &env, dir.path());
+        assert!(data.has_allowed_peers);
+        assert!(data.cluster.has_seeds);
+        assert!(data.app.to_any_peer);
+        assert!(
+            !data.cluster.accepts_any_peer,
+            "the opt-in applies only to a cluster on iroh"
+        );
     }
 
     #[test]
@@ -14799,6 +15102,65 @@ pub struct Vault {
     }
 
     #[test]
+    fn iroh_data_reads_relay_urls_as_custom() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = autumn_web::config::MockEnv::new();
+        for relay in [
+            "[\"https://a.example\", \"https://b.example\"]",
+            "\"https://a.example\"",
+        ] {
+            let table: toml::Table =
+                toml::from_str(&format!("[iroh]\nenabled = true\nrelay = {relay}\n")).unwrap();
+            assert_eq!(
+                iroh_doctor_data_from(&table, &env, dir.path()).relay,
+                "custom",
+                "{relay}"
+            );
+        }
+        let table: toml::Table = toml::from_str("[iroh]\nrelay = [\"n0\"]\n").unwrap();
+        assert_eq!(iroh_doctor_data_from(&table, &env, dir.path()).relay, "n0");
+        // Boot refuses these, so doctor does not show them as `disabled`.
+        for relay in [
+            "\"bogus\"",
+            "[\"n0\", \"https://a.example\"]",
+            "5",
+            "[\"ftp://relay.example\"]",
+            "[\"https://\"]",
+            "[\"http://127.0.0.1:3340\"]",
+            "\"custom\"",
+            "[\"https://a.example\"]\nrelay_urls = [\"https://b.example\"]",
+        ] {
+            let table: toml::Table = toml::from_str(&format!("[iroh]\nrelay = {relay}\n")).unwrap();
+            assert_eq!(
+                iroh_doctor_data_from(&table, &env, dir.path()).relay,
+                "invalid",
+                "{relay}"
+            );
+        }
+
+        // The keys that make a relay valid count too.
+        for iroh in [
+            "relay = [\"http://127.0.0.1:3340\"]\nallow_http_relay = true",
+            "relay = \"custom\"\nrelay_urls = [\"https://a.example\"]",
+        ] {
+            let table: toml::Table = toml::from_str(&format!("[iroh]\n{iroh}\n")).unwrap();
+            assert_eq!(
+                iroh_doctor_data_from(&table, &env, dir.path()).relay,
+                "custom",
+                "{iroh}"
+            );
+        }
+
+        let urls = autumn_web::config::MockEnv::new()
+            .with("AUTUMN_IROH__RELAY", "https://a.example,https://b.example");
+        let table = toml::Table::new();
+        assert_eq!(
+            iroh_doctor_data_from(&table, &urls, dir.path()).relay,
+            "custom"
+        );
+    }
+
+    #[test]
     fn iroh_data_reads_toml_env_and_the_key_file() {
         let dir = tempfile::tempdir().unwrap();
         let table: toml::Table = toml::from_str(
@@ -14812,7 +15174,7 @@ pub struct Vault {
         assert_eq!(data.relay, "n0");
         assert_eq!(data.address_lookup, "static");
         assert_eq!(data.key_file, IrohKeyFile::Missing);
-        assert!(data.cluster_uses_iroh);
+        assert!(data.cluster.uses_iroh);
 
         std::fs::create_dir_all(dir.path().join("keys")).unwrap();
         let key = dir.path().join("keys/iroh.key");
@@ -14846,14 +15208,14 @@ pub struct Vault {
             data.relay, "n0",
             "an invalid env value keeps the TOML value"
         );
-        assert!(data.cluster_uses_iroh);
+        assert!(data.cluster.uses_iroh);
 
         let env = autumn_web::config::MockEnv::new()
             .with("AUTUMN_IROH__ENABLED", "false")
             .with("AUTUMN_CLUSTER__TRANSPORT", "tcp");
         let data = iroh_doctor_data_from(&table, &env, dir.path());
         assert!(!data.enabled, "the env override wins");
-        assert!(!data.cluster_uses_iroh);
+        assert!(!data.cluster.uses_iroh);
     }
 
     // ── check_http3_impl ─────────────────────────────────────────────────────
@@ -20554,7 +20916,7 @@ foo = "bar"
     fn documented_fleet_topology_examples_pass_the_coverage_check() {
         const GUIDE: &str = include_str!("../../../docs/guide/jobs.md");
         // The `JobFleetConfig` rustdoc mirrors the example; scan both so they cannot drift.
-        const CONFIG_RS: &str = include_str!("../../autumn-web/src/config.rs");
+        const CONFIG_RS: &str = include_str!("../../autumn-web/src/config/jobs.rs");
 
         // Check only the blocks that declare a topology. Rustdoc fences carry a `/// ` prefix
         // on every line, so strip it.

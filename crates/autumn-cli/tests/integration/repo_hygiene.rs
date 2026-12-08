@@ -1244,6 +1244,19 @@ fn test_shards_partition_the_workspace_nextest_archive() {
         ),
         "`test-archive` must build `integration_tests` alone on macOS"
     );
+    // The same rustc on the 16 GB Linux runner: beside other compiles the
+    // host reclaims the runner (exit 143) during the build.
+    let linux_build = ci_job(&ci, "test-build");
+    let alone = linux_build
+        .find("cargo test --workspace --no-run --test integration_tests\n")
+        .expect("`test-build` must build `integration_tests` alone first");
+    let archive = linux_build
+        .find("cargo nextest archive --workspace \\\n")
+        .expect("`test-build` must archive every workspace test binary");
+    assert!(
+        alone < archive,
+        "`test-build` must build `integration_tests` before the workspace archive"
+    );
     // A cold macOS build fills the disk, and the runner is lost with no log.
     assert!(
         ci_job(&ci, "test-archive")
@@ -10442,4 +10455,44 @@ fn s3_crates_share_uncapped_aws_pins() {
             "{name} = \"{version}\" must not carry an upper cap"
         );
     }
+}
+
+/// `postgresql_embedded`'s build script reads `POSTGRESQL_VERSION`. Only a
+/// full `=MAJOR.MINOR.PATCH` version makes it fetch one release tag and reuse
+/// its `~/.theseus` archive cache. `*`, a range or `=16` makes it page
+/// through the whole GitHub releases list on every cold build, which is how
+/// `managed-pg-bundled` builds failed in CI on a truncated, empty or
+/// rate-limited listing.
+#[test]
+fn bundled_postgres_version_is_pinned_exactly_for_workspace_builds() {
+    let path = workspace_root().join(".cargo/config.toml");
+    let config =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let value = config
+        .lines()
+        .map(str::trim)
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "POSTGRESQL_VERSION").then(|| value.trim().trim_matches('"').to_owned())
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{} sets no POSTGRESQL_VERSION under [env]; without it a \
+                 managed-pg-bundled build resolves `*` over the network",
+                path.display()
+            )
+        });
+    let parts: Vec<&str> = value
+        .strip_prefix('=')
+        .map(|rest| rest.split('.').collect())
+        .unwrap_or_default();
+    assert!(
+        parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())),
+        "POSTGRESQL_VERSION in {} is {value:?}; it must be an exact `=MAJOR.MINOR.PATCH` \
+         version, or postgresql_embedded's build script scans every release",
+        path.display()
+    );
 }

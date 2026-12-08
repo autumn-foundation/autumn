@@ -41,6 +41,26 @@ use autumn_web::migrate::{
 /// Default directory containing Diesel migration files.
 const DEFAULT_MIGRATIONS_DIR: &str = "migrations";
 
+/// The Diesel CLI install, for a message printed when `diesel` is missing.
+///
+/// The `postgres` feature links the system libpq. Without it `cargo install`
+/// compiles for a minute or two and then fails with
+/// `unable to find library -lpq`, a linker error that names no package. So
+/// the library comes first.
+pub const DIESEL_CLI_INSTALL_STEPS: &str = "  \
+  1. Install the PostgreSQL client library the Diesel CLI links:\n     \
+     Debian/Ubuntu: sudo apt-get install -y libpq-dev\n     \
+     Fedora:        sudo dnf install -y libpq-devel\n     \
+     macOS:         brew install libpq && brew link --force libpq\n  \
+  2. cargo install diesel_cli --no-default-features --features postgres\n  \
+  See docs/guide/generators.md (\"Five commands to a working CRUD app\").";
+
+/// [`DIESEL_CLI_INSTALL_STEPS`] on one line, for `autumn doctor` hints.
+pub const DIESEL_CLI_INSTALL_HINT: &str = "Install libpq first (libpq-dev on \
+  Debian/Ubuntu, libpq-devel on Fedora, `brew install libpq && brew link --force libpq` on \
+  macOS), then `cargo install diesel_cli --no-default-features --features postgres` \
+  (docs/guide/generators.md)";
+
 /// Seam message shown when a `sqlite://` database URL is resolved but this CLI
 /// build targets Postgres only. The `sqlite` backend-flip is a separate,
 /// non-default cargo feature that must never be co-built with the default
@@ -1424,7 +1444,7 @@ fn profile_file_lookup_names(profile: &str) -> Vec<String> {
 }
 
 /// Read `autumn.toml`, layering profile overrides the same way the runtime
-/// loader does (see `crates/autumn-web/src/config.rs`):
+/// loader does (see `crates/autumn-web/src/config/load.rs`):
 ///
 ///   `autumn.toml` ← `[profile.{name}]` (inline) ← `autumn-{profile}.toml`
 ///
@@ -1557,7 +1577,7 @@ pub fn read_autumn_toml_table_with_profile_in_using(
 /// Deep-merge `overlay` into `base`: nested tables are merged recursively,
 /// every other value (scalars, arrays) in `overlay` replaces the matching key
 /// in `base`. Keys present only in `base` are preserved. This matches the
-/// framework's profile-overlay merge semantics (`crates/autumn-web/src/config.rs`).
+/// framework's profile-overlay merge semantics (`crates/autumn-web/src/config/env.rs`).
 fn deep_merge_toml(base: &mut toml::Table, overlay: toml::Table) {
     for (key, overlay_val) in overlay {
         match (base.get_mut(&key), overlay_val) {
@@ -2542,9 +2562,7 @@ fn check_diesel_cli() {
         }
         _ => {
             eprintln!("\u{2717} diesel CLI not found on PATH.");
-            eprintln!(
-                "  Install it with: cargo install diesel_cli --no-default-features --features postgres"
-            );
+            eprintln!("{DIESEL_CLI_INSTALL_STEPS}");
             std::process::exit(1);
         }
     }
@@ -3268,6 +3286,49 @@ fn show_diesel_migration_status(database_url: &str, migrations_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── Diesel CLI install hint ───────────────────────────────────────────
+
+    /// The install command alone fails on a machine without libpq headers,
+    /// so both hints name the library, before the command.
+    #[test]
+    fn diesel_cli_install_hints_name_libpq_before_the_cargo_install() {
+        for hint in [DIESEL_CLI_INSTALL_STEPS, DIESEL_CLI_INSTALL_HINT] {
+            let install = hint
+                .find("cargo install diesel_cli --no-default-features --features postgres")
+                .expect("hint names the documented install command");
+            for package in ["libpq-dev", "libpq-devel", "brew link --force libpq"] {
+                let at = hint
+                    .find(package)
+                    .unwrap_or_else(|| panic!("{package} in {hint}"));
+                assert!(
+                    at < install,
+                    "{package} must come before the install in {hint}"
+                );
+            }
+            assert!(hint.contains("docs/guide/generators.md"), "{hint}");
+        }
+        assert!(
+            !DIESEL_CLI_INSTALL_HINT.contains('\n'),
+            "doctor hints are one line"
+        );
+    }
+
+    /// The steps match the prerequisite in docs/guide/generators.md, which
+    /// scripts/clean-room-diesel-cli.sh runs on a machine without libpq.
+    #[test]
+    fn diesel_cli_install_steps_match_the_generators_guide() {
+        let guide = include_str!("../../../docs/guide/generators.md");
+        for line in [
+            "sudo apt-get install -y libpq-dev",
+            "sudo dnf install -y libpq-devel",
+            "brew install libpq && brew link --force libpq",
+            "cargo install diesel_cli --no-default-features --features postgres",
+        ] {
+            assert!(DIESEL_CLI_INSTALL_STEPS.contains(line), "steps lack {line}");
+            assert!(guide.contains(line), "generators.md lacks {line}");
+        }
+    }
 
     // ── Advisory-lock API accessibility ───────────────────────────────────
 

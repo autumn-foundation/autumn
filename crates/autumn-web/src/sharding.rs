@@ -555,12 +555,14 @@ impl DirectoryShardRouter {
         // Bound the lookup so a stuck control query does not hang routing. Set it even
         // for 0 (disabled): a pooled connection can still carry a shorter route-specific
         // timeout from a prior `Db`/repository checkout.
-        diesel::sql_query(format!(
-            "SET statement_timeout = {}",
-            self.statement_timeout_ms
-        ))
-        .execute(&mut conn)
-        .await
+        {
+            use diesel_async::SimpleAsyncConnection as _;
+            conn.batch_execute(&format!(
+                "SET statement_timeout = {}",
+                self.statement_timeout_ms
+            ))
+            .await
+        }
         .map_err(|e| {
             AutumnError::service_unavailable_msg(format!(
                 "DirectoryShardRouter could not set statement_timeout: {e}"
@@ -3613,6 +3615,7 @@ mod tests {
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
             mmap_size: 0,

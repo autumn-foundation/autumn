@@ -973,6 +973,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Build `integration_tests` first and alone, as `test-archive` does
+          # on macOS. Its rustc peaks at about 13.2 GB on Linux too, and this
+          # runner has 16 GB. With other rustc processes beside it, the host
+          # reclaims the runner mid-build: exit 143, "The runner has received
+          # a shutdown signal", about 25 minutes in, with no error from cargo.
+          # `--workspace` keeps the feature set of the archive below, which
+          # then reuses the binary.
+          cargo test --workspace --no-run --test integration_tests
           mkdir -p "${RUNNER_TEMP}/nextest-archive" "${RUNNER_TEMP}/trybuild-archive"
           cargo nextest archive --workspace \
             --archive-file "${RUNNER_TEMP}/nextest-archive/workspace-tests.tar.zst"
@@ -1426,6 +1434,7 @@ jobs:
             repl,
             webmcp,
             ledger-capture,
+            ledger-sqlite,
             widgets,
             jwt-push,
             error-reporting,
@@ -1473,6 +1482,33 @@ jobs:
             | tee "${RUNNER_TEMP}/ledger-capture-lib.log"
           grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/ledger-capture-lib.log" \
             || { echo "::error::no ledger_capture unit tests ran"; exit 1; }
+      - name: Run ledger-capture unit tests under SQLite (EXPLAIN QUERY PLAN)
+        if: matrix.lane == 'ledger-sqlite'
+        # The SQLite planner compiles only with `sqlite`. The same features as
+        # the capture below, so the step shares its build of autumn-web.
+        run: |
+          set -euo pipefail
+          cargo test -p autumn-web --features "sqlite,test-support,storage,ledger-capture" --lib ledger_capture:: \
+            | tee "${RUNNER_TEMP}/ledger-sqlite-lib.log"
+          grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/ledger-sqlite-lib.log" \
+            || { echo "::error::no ledger_capture unit tests ran"; exit 1; }
+      - name: Ledger capture of the SQLite suites, and the ledger gate
+        if: matrix.lane == 'ledger-sqlite'
+        # The Docker sweep reaches only Postgres. A statement that runs only
+        # under `sqlite` (a fleet store, a `#[cfg(feature = "sqlite")]` path)
+        # is captured here and planned with EXPLAIN QUERY PLAN. A statement
+        # with no docs/perf/ledger/queries/<fp>.toml fails: run
+        # `scripts/ledger-profile-sqlite.sh` and commit the new files.
+        env:
+          LEDGER_CAPTURE_DIR: ${{ runner.temp }}/ledger-capture-sqlite
+        run: scripts/ledger-profile-sqlite.sh --check
+      - name: Upload the SQLite Ledger capture
+        if: always() && matrix.lane == 'ledger-sqlite'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ledger-capture-sqlite
+          path: ${{ runner.temp }}/ledger-capture-sqlite
+          if-no-files-found: ignore
       - name: Check every widget family combination (#3408)
         if: matrix.lane == 'widgets'
         # Each widget family (`widgets-search`, `widgets-social`,
@@ -1715,7 +1751,7 @@ jobs:
             grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
               || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
           }
-          cargo test -p autumn-web --features "http3,test-support" --lib -- http3:: tls::tests::quic \
+          cargo test -p autumn-web --features "http3,test-support" --lib -- http3:: h3_server:: tls::tests::quic \
             | tee "${RUNNER_TEMP}/http3-lib.log"
           assert_ran "${RUNNER_TEMP}/http3-lib.log" "autumn-web http3 unit tests"
           cargo test -p autumn-web --features "http3,test-support" \
@@ -1729,11 +1765,23 @@ jobs:
             grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
               || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
           }
-          cargo test -p autumn-web --features "iroh,test-support" --lib -- \
-            iroh:: cluster::transport::iroh_transport:: config::tests::iroh \
-            config::tests::cluster_iroh config::tests::env_override_sets_iroh \
+          # `mcp` compiles the MCP host guard test. That test and the router
+          # test check a host that the iroh handshake verified. `h3_server::`
+          # is the h3 core that iroh shares with `http3`.
+          cargo test -p autumn-web --features "iroh,test-support,mcp" --lib -- \
+            iroh:: h3_server:: cluster::transport::iroh_transport:: \
+            config::tests::iroh config::tests::cluster_iroh \
+            config::tests::env_override_sets_iroh config::tests::parse_iroh \
+            config::tests::an_empty_relay config::tests::a_bad_iroh_section \
+            router::tests::trusted_host_accepts_a_host_the_transport_verified \
+            mcp::tests::the_host_guard_accepts_a_host_the_transport_verified \
             | tee "${RUNNER_TEMP}/iroh-lib.log"
           assert_ran "${RUNNER_TEMP}/iroh-lib.log" "autumn-web iroh unit tests"
+          # `autumn iroh` and `iroh://` URLs in the CLI. No default build has
+          # the CLI's `iroh` feature, so only this lane runs these.
+          cargo test -p autumn-cli --features iroh --bin autumn -- iroh:: \
+            | tee "${RUNNER_TEMP}/iroh-cli.log"
+          assert_ran "${RUNNER_TEMP}/iroh-cli.log" "autumn-cli iroh unit tests"
       - name: Run ACME-gated tests (certificate provisioning + renewal)
         if: matrix.lane == 'acme'
         # `acme` is not a default feature either, so the `test` job's workspace
@@ -2043,7 +2091,7 @@ jobs:
           # claim_next_redis_job), so neither the consolidated
           # `integration_tests` sweep below nor the workspace `test` job runs
           # it. Named explicitly rather than as a bare `--lib -- --ignored`:
-          # `crates/autumn-web/src/job.rs` carries ~36 ignored Docker tests, and turning
+          # `crates/autumn-web/src/job/tests.rs` carries ~36 ignored Docker tests, and turning
           # the whole set on is its own change. #1186 added
           # `redis_admin_enqueued_page_merges_concurrency_parked_jobs` here,
           # which asserts the enqueued tab lists concurrency-parked jobs.
@@ -2770,7 +2818,8 @@ jobs:
             --lib -- db::tests::sqlite_ db::tests::percent_decode db::fleet \
             fleet_layout:: app::fleet_boot_tests db::sqlite_types:: \
             plugin_conformance::fleet replication::fence fleet::replication:: \
-            migrate::tests::sqlite_sets_ \
+            migrate::tests::sqlite_sets_ migrate::tests::every_sqlite_ \
+            migrate::tests::a_sqlite_app_migration_ migrate::tests::an_app_migration_ \
             mail::db_suppression:: db::tests::sim_sqlite_ \
             time::tests::sim_spawn_blocking_ungated
           # The #1907 durable job queue and lease scheduler are a large slice of
@@ -2903,10 +2952,11 @@ jobs:
           # `gdpr/portability/pg.rs` import) joins them: the `Test (Docker)`
           # sweep runs it without coverage, so the patch gate saw none of that
           # file. The Postgres tick coordinator of `scheduler.rs`
-          # (`scheduled_coordination_pg`) runs only there too. A filter that
+          # (`scheduled_coordination_pg`) runs only there too, and so does the
+          # `DirectoryShardRouter` lookup (`directory_shard_router`). A filter that
           # matches nothing exits 0, so check the count.
           cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
-            --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: \
+            --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: directory_shard_router:: \
             | tee "$RUNNER_TEMP/isolation-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/isolation-cov.log"
           # Issue #2555: the Postgres `TestDb::reset_table` runs only in this
@@ -2949,6 +2999,10 @@ jobs:
             --test integration_tests -- --ignored experiments_pg_integration:: \
             | tee "$RUNNER_TEMP/experiments-pg-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/experiments-pg-cov.log"
+          cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
+            --test integration_tests -- --ignored framework_retention_pg:: \
+            | tee "$RUNNER_TEMP/retention-pg-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/retention-pg-cov.log"
           # Issue #3325: the paged comment read, its page lookup and the
           # router's page paths run only in these Docker tests of the
           # consolidated binary. A filter that matches nothing exits 0, so
@@ -3059,10 +3113,21 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- routes::tests:: \
             | tee "$RUNNER_TEMP/cli-routes-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-routes-cov.log"
+          # Same gap for `autumn iroh` and the `monitor`/`export` iroh URLs.
+          # They compile only with the CLI's `iroh` feature. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --features iroh --bin autumn -- \
+            iroh:: export:: parse_iroh parse_monitor parse_export \
+            | tee "$RUNNER_TEMP/cli-iroh-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-iroh-cov.log"
           # Issue #2572: same gap for `deps::`. Check the count.
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- deps:: \
             | tee "$RUNNER_TEMP/cli-deps-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-deps-cov.log"
+          # Same gap for `srm::` and its `experiments::` caller (the
+          # sample ratio mismatch check). Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- srm:: experiments:: \
+            | tee "$RUNNER_TEMP/cli-srm-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-srm-cov.log"
           # Issue #2374: same gap for `built_artifact::`. Check the count.
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- built_artifact:: \
             | tee "$RUNNER_TEMP/cli-built-artifact-cov.log"
@@ -3071,6 +3136,9 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- new:: \
             | tee "$RUNNER_TEMP/cli-new-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-new-cov.log"
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- test_cmd:: \
+            | tee "$RUNNER_TEMP/cli-test-cmd-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-test-cmd-cov.log"
           # Issue #2458: same gap for the `serve` ready-file parser tests. Check
           # the count.
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- serve::tests::ready_payload \
@@ -3248,6 +3316,16 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- assets:: \
             | tee "$RUNNER_TEMP/cli-assets-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-assets-cov.log"
+          # Same gap for `autumn canary verdict` (`canary_verdict::`): the log
+          # parser, the verdict and the exit codes. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: \
+            | tee "$RUNNER_TEMP/cli-canary-verdict-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-canary-verdict-cov.log"
+          # Same gap for `autumn slo check` (`slo::check::`): the log grader,
+          # the report and the exit codes. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: \
+            | tee "$RUNNER_TEMP/cli-slo-check-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-slo-check-cov.log"
           # PR #3774: same gap for `routes::run_dump_mode`, which runs through
           # the `cli_tests` binary (it spawns the real `autumn` binary, which no
           # other lane instruments). Check the count.

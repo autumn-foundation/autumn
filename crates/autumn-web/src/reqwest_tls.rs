@@ -1,27 +1,22 @@
 //! TLS setup for the `reqwest` clients that the framework builds.
 //!
-//! `reqwest` 0.13 uses `aws-lc-rs` and the platform root store by default.
-//! The framework keeps one crypto backend (`ring`) and a fixed root store
-//! (`webpki-roots`), as the Postgres `verify-full` connector does. So every
-//! framework client gets a preconfigured rustls config from this module.
+//! Every framework client gets a preconfigured rustls config from this
+//! module: the post-quantum provider of [`crate::tls_provider`] and a fixed
+//! root store (`webpki-roots`), as the Postgres `verify-full` connector uses.
 //!
 //! This module does not install a process-wide `CryptoProvider`, so the app
-//! can install its own provider for its own clients. (With `managed-pg`,
-//! `postgresql_embedded` installs `ring` as that provider before its first
-//! download.)
+//! can install its own provider for its own clients.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
-/// The rustls client config for framework clients: `ring`, the Mozilla roots
-/// and HTTP/1.1 ALPN.
+/// The rustls client config for framework clients: the post-quantum
+/// provider, the Mozilla roots and HTTP/1.1 ALPN.
 static CLIENT_CONFIG: LazyLock<rustls::ClientConfig> = LazyLock::new(|| {
-    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap_or_else(|err| panic!("ring supports the default TLS versions: {err}"))
-    .with_root_certificates(root_store())
-    .with_no_client_auth();
+    let mut config = rustls::ClientConfig::builder_with_provider(crate::tls_provider::provider())
+        .with_safe_default_protocol_versions()
+        .unwrap_or_else(|err| panic!("aws-lc-rs supports the default TLS versions: {err}"))
+        .with_root_certificates(root_store())
+        .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     config
 });
@@ -54,22 +49,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn client_config_uses_ring_and_webpki_roots() {
+    fn client_config_uses_the_post_quantum_provider_and_webpki_roots() {
+        use crate::tls_provider::group_names;
         let config = client_config();
         assert_eq!(config.alpn_protocols, vec![b"http/1.1".to_vec()]);
-        // The key-exchange groups tell the providers apart: aws-lc-rs adds
-        // X25519MLKEM768, which ring does not have.
-        let groups = |provider: &rustls::crypto::CryptoProvider| {
-            provider
-                .kx_groups
-                .iter()
-                .map(|group| group.name())
-                .collect::<Vec<_>>()
-        };
         assert_eq!(
-            groups(config.crypto_provider()),
-            groups(&rustls::crypto::ring::default_provider()),
-            "framework clients must use the ring provider"
+            group_names(config.crypto_provider()),
+            group_names(&crate::tls_provider::provider()),
+            "framework clients must use the post-quantum provider"
         );
         assert_eq!(root_store().len(), webpki_roots::TLS_SERVER_ROOTS.len());
     }

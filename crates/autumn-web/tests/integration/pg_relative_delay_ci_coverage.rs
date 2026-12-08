@@ -1,11 +1,11 @@
 //! The Postgres relative-delay clock-skew regression tests must stay named in
 //! CI (issue #2111 follow-up).
 //!
-//! `crates/autumn-web/src/job.rs`'s Postgres relative-delay Docker tests are `--lib`
+//! `crates/autumn-web/src/job/tests.rs`'s Postgres relative-delay Docker tests are `--lib`
 //! unit tests: they drive crate-private types (`PgDueAt`, `pg_enqueue_job_at`,
 //! `pg_enqueue_on_conn_at`), so the consolidated `integration_tests` sweep
 //! cannot reach them. ci.yml's Docker step names them by full test path
-//! instead of a shared `pg_` prefix — job.rs carries ~30 other ignored
+//! instead of a shared `pg_` prefix — job/tests.rs carries ~30 other ignored
 //! `pg_*` tests that prefix would also revive. A renamed test would compile,
 //! pass locally, and never run in CI — the pass-count check beside the
 //! invocation only catches the whole lane going empty, not one test
@@ -33,23 +33,23 @@ pub(super) fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The text of `job.rs`'s `mod pg { ... }` block, exclusive of its own
-/// opening/closing brace lines.
+/// The text of the `mod pg { ... }` block in `job/tests.rs`, exclusive of its
+/// own opening/closing brace lines.
 ///
-/// `mod pg` sits one level inside `mod tests`, so (rustfmt's consistent
+/// `mod pg` sits at the top level of `job/tests.rs`, so (rustfmt's consistent
 /// 4-space-per-level indent) its own `mod pg {` / closing `}` lines sit at
-/// exactly 4 spaces, and everything inside sits at 8+. Bounding on that
-/// avoids matching a same-named function some other module might define.
+/// column 0, and everything inside sits at 4+. Bounding on that avoids
+/// matching a same-named function some other module might define.
 pub(super) fn pg_tests_module(source: &str) -> String {
-    let open = "\n    mod pg {\n";
+    let open = "\nmod pg {\n";
     let start = source
         .find(open)
-        .expect("job.rs no longer has a `mod pg` block inside `mod tests`");
+        .expect("job/tests.rs no longer has a `mod pg` block");
     let body = &source[start + open.len()..];
-    let close = "\n    }\n";
+    let close = "\n}\n";
     let end = body
         .find(close)
-        .expect("could not find the end of job.rs's `mod pg` block");
+        .expect("could not find the end of job/tests.rs's `mod pg` block");
     body[..end].to_string()
 }
 
@@ -59,8 +59,8 @@ fn pg_relative_delay_tests_are_named_in_ci() {
     // Normalize CRLF to LF: Windows checkouts (`.gitattributes`' `* text=auto`
     // with no override for these files) give `\r\n` line endings, which would
     // never match `pg_tests_module`'s hardcoded `\n`-terminated boundaries.
-    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs"))
-        .expect("read job.rs")
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job/tests.rs"))
+        .expect("read job/tests.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .expect("read ci.yml")
@@ -74,7 +74,7 @@ fn pg_relative_delay_tests_are_named_in_ci() {
             .expect("filter has a trailing test name");
         assert!(
             pg_mod.contains(&format!("async fn {test_name}(")),
-            "job.rs's `mod pg` no longer has a test named `{test_name}` — it was renamed, \
+            "job/tests.rs's `mod pg` no longer has a test named `{test_name}` — it was renamed, \
              deleted, or moved out of `mod pg` (whose full path, `job::tests::pg::{test_name}`, \
              is exactly what ci.yml's filter targets). Update CI_FILTERS or the ci.yml filter it \
              names"

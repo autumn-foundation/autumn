@@ -38,6 +38,47 @@ fn assert_update_signature_unchanged() {
     }
 }
 
+fn edit_form(_article: &Article, _conflict: bool) -> autumn_web::prelude::Markup {
+    autumn_web::prelude::html! {}
+}
+
+/// The conflict handler from `docs/guide/cloud-native.md`, copied verbatim.
+/// `optimistic_lock_guide` fails when the guide's copy drifts from this one.
+mod guide_conflict_handler {
+    use super::{edit_form, PgArticleRepository, UpdateArticle, ArticleRepository};
+
+    // guide:begin
+    use autumn_web::prelude::*;
+    use autumn_web::RepositoryError;
+    use autumn_web::reexports::axum::http::StatusCode;
+    use autumn_web::reexports::axum::response::{IntoResponse, Response};
+
+    async fn update_article(
+        repo: PgArticleRepository,
+        Path(id): Path<i64>,
+        Form(input): Form<UpdateArticle>,
+    ) -> Response {
+        match repo.update(id, &input).await {
+            Ok(article) => Redirect::to(&format!("/articles/{}", article.id)).into_response(),
+            Err(e) if e.downcast_ref::<RepositoryError>().is_some() => {
+                // Someone saved first. Re-read the row and show the form again.
+                match repo.find_by_id(id).await {
+                    Ok(Some(current)) => (StatusCode::CONFLICT, edit_form(&current, true)).into_response(),
+                    Ok(None) => StatusCode::NOT_FOUND.into_response(),
+                    Err(e) => e.into_response(),
+                }
+            }
+            Err(e) => e.into_response(),
+        }
+    }
+    // guide:end
+
+    pub fn assert_is_a_handler() {
+        let _ = update_article;
+    }
+}
+
 fn main() {
     assert_update_signature_unchanged();
+    guide_conflict_handler::assert_is_a_handler();
 }

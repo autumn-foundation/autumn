@@ -61,11 +61,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 #[cfg(feature = "idempotency")]
-use axum::body::{Body, Bytes};
+use super::body_prefix::{CollectedBody, collect_body_prefix};
+#[cfg(feature = "idempotency")]
+use axum::body::Body;
 #[cfg(feature = "idempotency")]
 use axum::http::{HeaderMap, Method, Request, Response};
-#[cfg(feature = "idempotency")]
-use futures::StreamExt as _;
 #[cfg(feature = "idempotency")]
 use sha2::Digest as _;
 #[cfg(feature = "idempotency")]
@@ -317,62 +317,6 @@ fn scan_for_token(bytes: &[u8], form: &TokenForm, field: &str) -> Option<String>
 }
 
 #[cfg(feature = "idempotency")]
-/// Body collected up to a scan/cache limit.
-enum CollectedBody {
-    /// The whole body fits within the limit and is fully buffered.
-    Full(Bytes),
-    /// The body exceeded the limit. `prefix` is the first `limit` bytes of the
-    /// body — including the leading bytes of the chunk that crossed the cap, so
-    /// a token near the front is scannable even when the very first chunk is
-    /// already over-limit; `body` chains the full, unmodified body (every byte
-    /// of every chunk) with the remaining stream for pass-through.
-    Oversized { prefix: Bytes, body: Body },
-    /// The body stream yielded an error before EOF (and before crossing the
-    /// limit). The bytes read so far are discarded: buffering-then-rebuilding
-    /// them would hand a downstream handler a silently TRUNCATED form (a valid
-    /// leading `_submit_token` followed by missing tail fields), so the caller
-    /// must fail the request instead of pretending the short read succeeded.
-    Errored(axum::Error),
-}
-
-#[cfg(feature = "idempotency")]
-/// Buffer `body` up to `limit` bytes without corrupting oversized bodies.
-async fn collect_body(body: Body, limit: usize) -> CollectedBody {
-    let mut buf = Vec::<u8>::new();
-    let mut stream = body.into_data_stream();
-    loop {
-        match stream.next().await {
-            None => break,
-            // Never return a truncated `Full`: the handler would get a form missing its tail
-            // fields after the leading token was consumed.
-            Some(Err(err)) => return CollectedBody::Errored(err),
-            Some(Ok(chunk)) => {
-                let remaining = limit.saturating_sub(buf.len());
-                if chunk.len() > remaining {
-                    // Fill the scan prefix with the head of this chunk, so a leading token
-                    // is found even when the first chunk alone exceeds the limit (an
-                    // upstream middleware may have rebuilt the body as one chunk).
-                    let mut prefix_buf = buf.clone();
-                    prefix_buf.extend_from_slice(&chunk[..remaining]);
-                    let prefix = Bytes::from(prefix_buf);
-                    // The handler gets every byte: the buffered bytes, the whole chunk,
-                    // then the rest of the stream.
-                    let mut leading = Vec::with_capacity(2);
-                    if !buf.is_empty() {
-                        leading.push(Ok::<Bytes, axum::Error>(Bytes::from(buf)));
-                    }
-                    leading.push(Ok::<Bytes, axum::Error>(chunk));
-                    let body = Body::from_stream(futures::stream::iter(leading).chain(stream));
-                    return CollectedBody::Oversized { prefix, body };
-                }
-                buf.extend_from_slice(&chunk);
-            }
-        }
-    }
-    CollectedBody::Full(Bytes::from(buf))
-}
-
-#[cfg(feature = "idempotency")]
 /// Extract the submitted `_submit_token` from the form body of `req`,
 /// returning the token (if present) and a request whose body is preserved for
 /// the handler.
@@ -387,17 +331,11 @@ async fn extract_submitted_token(
     max_scan_bytes: usize,
 ) -> Result<(Option<String>, Request<Body>), axum::Error> {
     let (parts, body) = req.into_parts();
-    match collect_body(body, max_scan_bytes).await {
-        CollectedBody::Full(bytes) => {
-            let token = scan_for_token(&bytes, form, field);
-            Ok((token, Request::from_parts(parts, Body::from(bytes))))
-        }
-        CollectedBody::Oversized { prefix, body } => {
-            let token = scan_for_token(&prefix, form, field);
-            Ok((token, Request::from_parts(parts, body)))
-        }
-        CollectedBody::Errored(err) => Err(err),
-    }
+    let (prefix, body) = collect_body_prefix(body, max_scan_bytes)
+        .await
+        .into_prefix_and_body()?;
+    let token = scan_for_token(&prefix, form, field);
+    Ok((token, Request::from_parts(parts, body)))
 }
 
 #[cfg(feature = "idempotency")]
@@ -778,7 +716,7 @@ async fn cache_consumed_token_response(
     owner: &str,
 ) -> Response<Body> {
     let (parts, body) = response.into_parts();
-    match collect_body(body, MAX_CACHEABLE_RESPONSE_BODY).await {
+    match collect_body_prefix(body, MAX_CACHEABLE_RESPONSE_BODY).await {
         CollectedBody::Full(bytes) => {
             let status = parts.status.as_u16();
             if (200..400).contains(&status) {
@@ -838,6 +776,7 @@ mod tests {
         IdempotencyEntry, IdempotencyFuture, IdempotencyStoreError, MemoryIdempotencyStore,
     };
     use axum::Router;
+    use axum::body::Bytes;
     use axum::routing::{get, post};
 
     /// `TokenForm::of` must agree with the parsers of the extractors. A form

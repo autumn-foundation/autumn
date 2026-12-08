@@ -62,8 +62,13 @@ acme = ["tls", "autumn-web/acme"]
 # never co-built with the `postgres` bundle. Default builds target Postgres and
 # reference no SQLite symbol. (See autumn-web's `sqlite` feature for parity.)
 sqlite = ["autumn-web/sqlite", "diesel_migrations/sqlite"]
+# `autumn iroh` and `iroh://` URLs for `autumn monitor` and `autumn export`.
+# Off by default: it adds the iroh QUIC stack to the build.
+iroh = ["autumn-web/iroh"]
 
 [dependencies]
+# The env names the UI preview reads, for `autumn dev --ui`. std and maud only.
+autumn-ui = { version = "0.11.0", path = "../autumn-ui", features = ["preview"] }
 autumn-web = { version = "0.11.0", path = "../autumn-web", default-features = false, features = [
     # Enable `postgres` with `db`. All CLI builds, including `sqlite`, call the
     # Postgres migrate API (#2605).
@@ -94,6 +99,9 @@ autumn-web = { version = "0.11.0", path = "../autumn-web", default-features = fa
     "openapi"
 ] }
 autumn-schema-core = { version = "0.11.0", path = "../autumn-schema-core" }
+# `autumn canary verdict` sketches two request logs and compares them with
+# `autumn_sketch::drift`. std only, no dependencies of its own.
+autumn-sketch = { version = "0.11.0", path = "../autumn-sketch" }
 # The wire descriptor types the macros write. `autumn contracts` reads them.
 autumn-macros-support = { version = "0.11.0", path = "../autumn-macros-support" }
 # `autumn edge serve` / `autumn edge ttfb` (#1790). `node` is the native edge
@@ -134,7 +142,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
 tokio-postgres-rustls = "0.14"
-rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 semver = { workspace = true }
@@ -160,6 +168,8 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 windows-service = "0.8"
 
 [dev-dependencies]
+# The shutdown token of the iroh test peer (`IrohNode::run`).
+tokio-util = { workspace = true }
 # `form` (urlencoded bodies) is needed by the generated-app e2e gates that drive
 # the real, browser-facing form flow. `cookies` is already unified in from the
 # normal dependency above and is restated here only so the dev-only cookie jar

@@ -1535,6 +1535,7 @@ double-submits and replays.
 | `migrations(EmbeddedMigrations)` | Diesel embedded migrations |
 | `openapi(OpenApiConfig)` | OpenAPI generation; `register_schema(key, json)` seeds a hand-written component schema (seeded first, so it wins over anything derived, in both request and response positions). Get the document out with `autumn openapi export` — no boot, no database (#802). A type with different request and response shapes gets two components, `Widget` and `WidgetRequest` (#2607). To render a ref yourself, use `openapi::schema_entry_to_value_in(entry, &openapi::schema_component_index_for(&config, &routes), SchemaDirection::Request)` for a request; `schema_entry_to_value` renders a response |
 | `mount_mcp(path)`, `expose_all_as_mcp()`, `secure_mcp(layer)`, `mcp_tasks(config)`, `mcp_instructions(text)`, `mcp_catalog(catalog)` | MCP endpoint projection (`mcp`); `Route::mcp()/mcp_exclude()/mcp_stream()/mcp_task()/mcp_core()` toggle exposure per route (plugin fluent opt-in); `mcp_tasks` sets task-tool limits; `mcp_instructions` sets the server instructions; `mcp_catalog(McpCatalog::Progressive)` lists core tools plus `search_tools` and `call_tool` |
+| `autumn_web::mcp::{InputRequired, McpInput}` | Multi round-trip input for `tools/call` on MCP `2026-07-28` (`mcp`). Return `Err(InputRequired::new().elicit_url(key, message, url))` (or `elicit_form(key, message, schema)`, plus `.state(json)`) to ask the user, for example to connect a third-party account; read the retry with the `McpInput` extractor (`accepted(key)`, `response(key)`, `state()`). The server seals `requestState` to the caller, tool, arguments and a 15-minute expiry. Legacy clients get a tool error with the URLs; direct HTTP calls get `428`. Guide: `docs/guide/mcp.md` |
 | `exception_filter(...)`, `error_pages(...)` | Error rendering |
 | `scoped(prefix, layer, routes)` | Scoped route group |
 | `scoped_guarded(prefix, layer, routes)` | Scoped group whose `layer` is the auth guard, such as `RequireApiToken` (trunk-dev, #2468). `routes audit` lists its unclassified routes as `gated` with `provenance: "declared"`. The audit cannot check the claim. Do not use it with a layer that does not authenticate. A plugin cannot use it for its own routes |
@@ -2119,8 +2120,10 @@ endpoint instead of TCP: seeds are `<endpoint-id>` or
 `<endpoint-id>@<ip:port>`, `bind_addr` is not used, `advertise_addr` is the
 direct `ip:port` peers dial. One QUIC connection carries frames both ways, so
 a node behind NAT still converges. A frame whose sender's own record names
-another endpoint id is dropped (`reason="sender"`). Needs `[iroh] enabled =
-true`.
+another endpoint id is dropped (`reason="sender"`). A node accepts only known
+peers (its seeds and the members that it has learned), so a joining node must
+be in the `seed_peers` of a node that it dials; `accept_any_iroh_peer = true`
+is the opt-in for any peer. Needs `[iroh] enabled = true`.
 
 ### `[iroh]` (feature `iroh`, #3818)
 
@@ -2132,7 +2135,7 @@ endpoint id). Off by default.
 enabled = true
 secret_key_path = ".autumn/iroh/secret.key"  # created 0600; the node's identity
 bind_addr = "0.0.0.0:7947"                   # UDP; port 0 = any free port
-relay = "disabled"                           # "disabled" | "n0" | "custom" (+ relay_urls)
+relay = "disabled"                           # "disabled" | "n0" | ["https://relay.example"] | "custom" (+ relay_urls)
 address_lookup = "static"                    # "static" | "n0-dns"
 allowed_peers = []                           # endpoint ids that may connect
 ```
@@ -2141,9 +2144,30 @@ allowed_peers = []                           # endpoint ids that may connect
 - A key file that group or others can access is refused, unless
   `allow_readable_secret_key = true`. `http://` relay URLs need
   `allow_http_relay = true`.
+- `serve_app = true` serves the app to iroh peers as HTTP/3 on ALPN `h3`
+  (needs `allowed_peers`, or `serve_app_to_any_peer = true`). Handlers take
+  `autumn_web::iroh::IrohPeer { endpoint_id, .. }` (403 off iroh) or
+  `OptionalIrohPeer`. `ConnectInfo` is a per-peer `fd00::/8` address;
+  forwarded headers are removed.
+- `http::Client` sends `iroh://<endpoint-id>[@<ip:port>]/path` as HTTP/3
+  through the app's endpoint (`Client::from_state`, or `with_iroh(node)`),
+  so `[http.client.base_urls]` and `wire_client!` work over iroh. Only to a
+  peer the app named (`allowed_peers`, `base_urls`, the client's base URL)
+  unless `allow_any_iroh_peer()`. The handshake proves the callee's key. No
+  redirect following, `pin_to` or `get_ssrf_safe` (`ClientError::Iroh`).
 - `autumn_web::iroh::IrohNode` is on `AppState` when enabled:
-  `register(alpn)` (applies `allowed_peers`), `connect(peer, alpn)`, `id()`,
+  `register(alpn)` (applies `allowed_peers`), `register_with_filter(alpn, f)` (ignores `allowed_peers`),
+  `connect(peer, alpn)`, `id()`,
   `dial_addr()`. Env: `AUTUMN_IROH__<KEY>`. See `docs/guide/iroh.md`.
+- `autumn_web::iroh::Gateway::new(node, peer)?.serve(listener, shutdown)`
+  (with `http-client`) is a local HTTP/1.1 port to one iroh peer
+  (`max_body_bytes`, `max_response_bytes`, `max_in_flight`, `timeout`). It
+  refuses cross-site browser requests unless `allow_any_host()`.
+  The CLI (`--features iroh`): `autumn iroh id` prints its endpoint id for
+  `allowed_peers`; `autumn iroh forward <peer>` opens `127.0.0.1:7070` to
+  the node (`/actuator/health`, `/mcp`, `curl`); `autumn monitor` and
+  `autumn export` take `iroh://` URLs. Flags: `--iroh-relay`,
+  `--iroh-n0-dns`, `--iroh-key`.
 
 ### `[failure_capture]` — failure capsules (0.7.0, #1598)
 
@@ -2223,6 +2247,20 @@ In-process HTTPS termination on the same host:port (off by default).
   `AUTUMN_HEALTHCHECK_INSECURE=1` so the generated Dockerfile's HEALTHCHECK
   probes its own loopback listener over TLS instead of failing forever. See
   `docs/guide/tls.md`.
+- **Post-quantum key exchange (#3881):** every framework TLS config (this
+  listener, HTTP/3, iroh, the HTTP client, webhooks, Postgres, Redis, SMTP,
+  ACME)
+  uses `autumn_web::tls_provider::provider()`: `aws-lc-rs` with
+  `X25519MLKEM768`, then `MLKEM1024`, first, and classical groups as fallback.
+  Build your own rustls configs from that provider, not
+  `rustls::crypto::ring::default_provider()` (no ML-KEM). For a dependency
+  that reads the process default, call
+  `autumn_web::tls_provider::install_process_default()`. The build needs a C
+  compiler for `aws-lc-sys`. See ADR 0056.
+- `key_exchange` (default `"hybrid"`): `"post_quantum_only"` makes the HTTPS
+  and HTTP/3 listeners refuse a client with no ML-KEM group (CNSA 2.0).
+  `AUTUMN_SERVER__TLS__KEY_EXCHANGE`. `TlsConfig` gained the field, so a
+  struct literal needs `key_exchange: KeyExchange::Hybrid` or `..`.
 
 ### `[server.http3]` (feature `http3`)
 

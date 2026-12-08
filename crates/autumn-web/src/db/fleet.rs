@@ -74,7 +74,9 @@ use std::time::Duration;
 use tokio::sync::{Notify, OnceCell};
 use tokio_util::sync::CancellationToken;
 
-pub use super::fleet_engine::{ContinuousShipper, FleetEngine, ShipMode};
+pub use super::fleet_engine::{
+    ContinuousShipper, FleetEngine, LogBase, LogPosition, LogRead, LogRecord, ShipMode,
+};
 use crate::config::DatabaseFleetConfig;
 use crate::error::AutumnError;
 use crate::fleet_layout::{FleetDbKey, FleetLayoutError, FleetMode, FleetPathTemplate, TenantDbId};
@@ -208,7 +210,7 @@ mod replica {
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
-/// Generation shipping: `ShipMode::Generations`.
+/// Generation shipping: `ShipMode::Generations` and `ShipMode::Log`.
 #[cfg(feature = "sqlite")]
 pub(crate) mod generations;
 
@@ -925,11 +927,12 @@ pub struct FleetStats {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct ShipReport {
-    /// The id of the new generation in `generations` mode. `None` when
-    /// nothing changed, or in `continuous` mode.
+    /// The id of the new generation in `generations` mode, or of a new base
+    /// in `log` mode. `None` when nothing changed, for a log record, or in
+    /// `continuous` mode.
     pub generation: Option<String>,
-    /// Objects with new data: files of a generation, or WAL segments and a
-    /// base snapshot.
+    /// Objects with new data: files of a generation, one log record, or WAL
+    /// segments and a base snapshot.
     pub shipped: usize,
     /// Files whose hash the previous generation holds. They are not
     /// shipped again.
@@ -1121,6 +1124,8 @@ struct Counters {
 
 struct Inner<E: FleetEngine> {
     engine: E,
+    /// `None`: the default fleet. See [`FleetName`](crate::fleet_layout::FleetName).
+    name: Option<crate::fleet_layout::FleetName>,
     root: PathBuf,
     template: FleetPathTemplate,
     max_open: usize,
@@ -1139,6 +1144,8 @@ struct Inner<E: FleetEngine> {
     ownership: std::sync::OnceLock<Arc<super::fleet_ownership::FleetOwnership>>,
     /// The shared volume lock held while ownership is installed.
     volume_lock: Mutex<Option<VolumeLock>>,
+    /// The fleet cast its release vote.
+    ownership_voted: AtomicBool,
     /// Set when the fleet logged [`UNREPLICATED_WARNING`].
     unreplicated_warned: AtomicBool,
     state: Mutex<State<E>>,
@@ -1168,6 +1175,7 @@ impl<E: FleetEngine> Clone for DatabaseFleet<E> {
 impl<E: FleetEngine> fmt::Debug for DatabaseFleet<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DatabaseFleet")
+            .field("name", &self.display_name())
             .field("mode", &self.mode())
             .field("root", &self.inner.root)
             .field("path", &self.inner.template.as_str())
@@ -1212,6 +1220,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         Ok(Self {
             inner: Arc::new(Inner {
                 engine: engine(&root),
+                name: None,
                 root,
                 template,
                 max_open: config.max_open.max(1),
@@ -1227,6 +1236,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
                 replication: std::sync::OnceLock::new(),
                 ownership: std::sync::OnceLock::new(),
                 volume_lock: Mutex::new(None),
+                ownership_voted: AtomicBool::new(false),
                 unreplicated_warned: AtomicBool::new(false),
                 state: Mutex::new(State::default()),
                 lifecycle: std::sync::RwLock::new(Vec::new()),
@@ -1242,6 +1252,38 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     #[must_use]
     pub fn engine(&self) -> &E {
         &self.inner.engine
+    }
+
+    /// This fleet with the name `name` (issue #3826). Name every fleet of an
+    /// app but one: two fleets with no name ship to the same replica keys,
+    /// so the second replication install refuses. Name the fleet before
+    /// anything holds a clone of it.
+    ///
+    /// # Errors
+    ///
+    /// [`FleetError::Io`] when a clone of the fleet exists.
+    pub fn named(mut self, name: crate::fleet_layout::FleetName) -> Result<Self, FleetError> {
+        let inner = Arc::get_mut(&mut self.inner).ok_or_else(|| FleetError::Io {
+            op: "name the fleet",
+            detail: "name the fleet before it is cloned or installed".to_owned(),
+        })?;
+        inner.name = Some(name);
+        Ok(self)
+    }
+
+    /// The name of this fleet. `None`: the default fleet.
+    #[must_use]
+    pub fn name(&self) -> Option<&crate::fleet_layout::FleetName> {
+        self.inner.name.as_ref()
+    }
+
+    /// The name for logs and health: the name, or `default`.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.inner
+            .name
+            .as_ref()
+            .map_or("default", crate::fleet_layout::FleetName::as_str)
     }
 
     /// What one database holds.
@@ -1341,6 +1383,11 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     /// [`refresh`](super::fleet_ownership::FleetOwnership::refresh):
     /// [`start_ownership`](Self::start_ownership) does both in that order.
     ///
+    /// Several fleets of one app can install one ownership (issue #3826).
+    /// A slot then has one owner and one epoch for every engine, and the
+    /// ranges are released only when every fleet is ready
+    /// ([`release_ownership`](Self::release_ownership)).
+    ///
     /// The process first takes a shared OS lock on the root, so that
     /// [`release_ownership`](Self::release_ownership) knows when it is the
     /// last process on the volume. Without it, the process it replaces could
@@ -1348,8 +1395,9 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     ///
     /// # Errors
     ///
-    /// [`FleetError::Io`] when the volume lock cannot be taken, or when
-    /// ownership is already installed.
+    /// [`FleetError::Io`] when the volume lock cannot be taken, when
+    /// ownership is already installed, or when a fleet that shares the
+    /// ownership has already cast its release vote.
     pub fn install_ownership(
         &self,
         ownership: Arc<super::fleet_ownership::FleetOwnership>,
@@ -1365,6 +1413,14 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             op: "lock the fleet volume",
             detail: error.to_string(),
         })?;
+        if !ownership.join() {
+            return Err(FleetError::Io {
+                op: "install fleet ownership",
+                detail: "the ownership is shutting down: a fleet that shares it has voted to \
+                         release"
+                    .to_owned(),
+            });
+        }
         self.inner
             .ownership
             .set(ownership)
@@ -1405,19 +1461,63 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     /// left unshipped. Otherwise the leases lapse. They also lapse when the
     /// store does not answer within a renew interval, or when a store call
     /// outlived the loop's shutdown wait: it may still extend a lease.
+    ///
+    /// When several fleets share the ownership, each one votes here, once
+    /// (issue #3826). The last vote releases, and only when every fleet was
+    /// ready. A fleet that never calls this keeps the ranges: they lapse.
+    /// Stop the fleet's [`spawn_ownership`](Self::spawn_ownership) loop
+    /// first.
     pub async fn release_ownership(&self) -> bool {
+        use super::fleet_ownership::Vote;
         let Some(ownership) = self.ownership() else {
             return false;
         };
-        if self.unshipped() {
-            tracing::warn!("fleet ownership: unshipped writes; the ranges lapse instead");
+        if self.inner.ownership_voted.swap(true, Ordering::AcqRel) {
             return false;
+        }
+        let lock = self.ready_to_release(ownership).await;
+        let locks = match ownership.vote(lock.map(|lock| Box::new(lock) as Box<dyn Send>)) {
+            Vote::Release(locks) => locks,
+            Vote::Waiting => {
+                tracing::info!(
+                    fleet = self.display_name(),
+                    "fleet ownership: ready; the last fleet that shares the ownership releases"
+                );
+                return false;
+            }
+            Vote::Lapse => return false,
+        };
+        let released = tokio::time::timeout(ownership.renew_interval(), ownership.release_all())
+            .await
+            .is_ok();
+        drop(locks);
+        if !released {
+            tracing::warn!("fleet ownership: the store did not answer; the ranges lapse instead");
+        }
+        released
+    }
+
+    /// The exclusive volume lock when this fleet may release: nothing is
+    /// unshipped, no store call runs, and no other process serves the
+    /// volume. `None` otherwise, with the reason logged. A fleet with
+    /// unshipped writes keeps its shared lock, so another process on the
+    /// volume does not see itself as the last one.
+    async fn ready_to_release(
+        &self,
+        ownership: &super::fleet_ownership::FleetOwnership,
+    ) -> Option<VolumeLock> {
+        if self.unshipped() {
+            tracing::warn!(
+                fleet = self.display_name(),
+                "fleet ownership: unshipped writes; the ranges lapse instead"
+            );
+            return None;
         }
         if ownership.unsettled() {
             tracing::warn!(
                 "fleet ownership: a store call is still running; the ranges lapse instead"
             );
-            return false;
+            return None;
         }
         let shared = self
             .inner
@@ -1425,28 +1525,20 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        if shared.is_none() {
-            return false;
-        }
-        drop(shared);
+        drop(shared?);
         let root = self.root().to_path_buf();
         let last = crate::time::spawn_blocking(move || VolumeLock::exclusive(&root))
             .await
             .ok()
             .and_then(Result::ok)
             .flatten();
-        let Some(_last) = last else {
-            tracing::info!("fleet ownership: another process on this volume serves; not released");
-            return false;
-        };
-        if tokio::time::timeout(ownership.renew_interval(), ownership.release_all())
-            .await
-            .is_err()
-        {
-            tracing::warn!("fleet ownership: the store did not answer; the ranges lapse instead");
-            return false;
+        if last.is_none() {
+            tracing::info!(
+                fleet = self.display_name(),
+                "fleet ownership: another process on this volume serves; not released"
+            );
         }
-        true
+        last
     }
 
     /// The epoch to open `key` under: `None` without ownership.
@@ -2937,15 +3029,17 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     }
 
     /// Ship the open database of `key` now: one generation in
-    /// `generations` mode, one WAL tick in `continuous` mode. Core checks
-    /// the fence before each write.
+    /// `generations` mode, one WAL tick in `continuous` mode, and in `log`
+    /// mode the log since the last record (or a base when one is due).
+    /// Core checks the fence before each write.
     ///
     /// # Errors
     ///
     /// [`FleetError::NotReplicated`] with no replica, or in `rebuild` mode.
     /// [`FleetError::Fenced`] when a newer epoch owns the replica.
     /// [`FleetError::Unavailable`] when the database is not open in this
-    /// process, or the ship failed. The error of [`FleetEngine::snapshot`].
+    /// process, or the ship failed. The error of [`FleetEngine::snapshot`],
+    /// [`FleetEngine::log_base`] or [`FleetEngine::read_log`].
     pub async fn ship_now(&self, key: &FleetDbKey) -> Result<ShipReport, FleetError> {
         self.check_key(key)?;
         self.ship_replica(key).await
@@ -2953,7 +3047,8 @@ impl<E: FleetEngine> DatabaseFleet<E> {
 
     /// Bring the database of `key` back from its newest replica, as an
     /// operator does after a loss. `generations`: the newest generation.
-    /// `continuous`: the latest WAL state. `rebuild`: the engine builds it
+    /// `log`: the newest base and the log records after it, replayed by
+    /// [`FleetEngine::replay_log`]. `continuous`: the latest WAL state. `rebuild`: the engine builds it
     /// again ([`FleetEngine::rebuild`]).
     ///
     /// It takes the tombstone row of a delete, so it undoes a delete within
@@ -3555,6 +3650,7 @@ mod tests {
             replica_retention_after_delete: std::time::Duration::ZERO,
             restore_check_sample: 0,
             replication_workers: 4,
+            replica_key: None,
             min_residency: std::time::Duration::from_secs(2),
             max_open_policy: crate::config::FleetMaxOpenPolicy::Soft,
             mmap_size: 0,
@@ -3638,7 +3734,7 @@ mod tests {
             (stats.open, stats.opens_total, stats.created_total),
             (1, 1, 1)
         );
-        assert_eq!(stats.migrations_applied_total, 3);
+        assert_eq!(stats.migrations_applied_total, 4);
         // Two tenants in the same slot share the database.
         let again = fleet.open(&FleetDbKey::Slot(slot)).await.unwrap();
         assert_eq!(again.path(), db.path());
@@ -3709,7 +3805,7 @@ mod tests {
         assert!(opens.iter().all(Result::is_ok));
         let stats = fleet.stats();
         assert_eq!(stats.opens_total, 1);
-        assert_eq!(stats.migrations_applied_total, 3);
+        assert_eq!(stats.migrations_applied_total, 4);
     }
 
     #[tokio::test]
@@ -4008,13 +4104,16 @@ mod tests {
     async fn the_wait_policy_answers_503_when_no_room_comes_in_time() {
         use crate::config::FleetMaxOpenPolicy::Wait;
         let tmp = tempfile::tempdir().unwrap();
-        let fleet = capped(tmp.path(), 1, Wait, Duration::from_secs(60), 1);
+        // The deadline is also the pool's connect timeout, so the first open
+        // must create its database in that time. A slow runner needs more
+        // than 1 s for it.
+        let fleet = capped(tmp.path(), 1, Wait, Duration::from_secs(60), 3);
         drop(fleet.open(&slot(1)).await.unwrap());
         let started = std::time::Instant::now();
         let error = fleet.open(&slot(2)).await.unwrap_err();
         assert!(matches!(error, FleetError::AtCapacity { .. }));
-        assert!(started.elapsed() >= Duration::from_millis(900));
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() >= Duration::from_millis(2900));
+        assert!(started.elapsed() < Duration::from_secs(30));
         assert_eq!(fleet.stats().refused_total, 1);
         assert_eq!(fleet.stats().peak_open, 1);
     }
@@ -5105,12 +5204,12 @@ mod tests {
             .apply_migrations_on_open(false)
             .build()
             .unwrap();
-        assert_eq!(fleet.migrate(&FleetDbKey::Slot(5)).await.unwrap(), 3);
+        assert_eq!(fleet.migrate(&FleetDbKey::Slot(5)).await.unwrap(), 4);
         assert_eq!(fleet.migrate(&FleetDbKey::Slot(5)).await.unwrap(), 0);
         // Only the key that was named.
         assert!(matches!(
             fleet.open(&FleetDbKey::Slot(6)).await,
-            Err(FleetError::PendingMigrations { count: 3, .. })
+            Err(FleetError::PendingMigrations { count: 4, .. })
         ));
         // A missing database is reported and not created.
         let missing = FleetDbKey::Slot(7);
@@ -5201,7 +5300,7 @@ mod tests {
         let report = fleet
             .migrate_keys(vec![FleetDbKey::Slot(1), FleetDbKey::Slot(3)], 2)
             .await;
-        assert_eq!((report.databases, report.applied), (2, 3));
+        assert_eq!((report.databases, report.applied), (2, 4));
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         assert!(
             !fleet.exists(&FleetDbKey::Slot(3)),
@@ -5418,7 +5517,7 @@ mod tests {
             .unwrap();
         let err = report_only.open(&FleetDbKey::Slot(5)).await.unwrap_err();
         assert!(
-            matches!(err, FleetError::PendingMigrations { count: 3, .. }),
+            matches!(err, FleetError::PendingMigrations { count: 4, .. }),
             "{err}"
         );
         assert_eq!(err.http_status(), http::StatusCode::SERVICE_UNAVAILABLE);
@@ -5427,7 +5526,7 @@ mod tests {
 
         let report = report_only.migrate_all(4).await.unwrap();
         assert_eq!(report.databases, 2);
-        assert_eq!(report.applied, 3);
+        assert_eq!(report.applied, 4);
         assert!(report.failed.is_empty());
         let db = report_only.open(&FleetDbKey::Slot(5)).await.unwrap();
         assert!(table_exists(&db, "_autumn_version_history").await);
@@ -6491,6 +6590,9 @@ mod engine_tests;
 
 #[cfg(all(test, feature = "sqlite"))]
 mod generations_tests;
+
+#[cfg(all(test, feature = "sqlite"))]
+mod log_tests;
 
 #[cfg(all(test, feature = "sqlite"))]
 mod local_restore_tests;

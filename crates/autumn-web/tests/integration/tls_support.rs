@@ -103,7 +103,7 @@ impl rustls::client::danger::ServerCertVerifier for RecordingVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        rustls::crypto::aws_lc_rs::default_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -152,9 +152,18 @@ impl CertFixture {
             .renewals
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
-        let later = filetime::FileTime::from_unix_time(now_unix() + nth, 0);
-        filetime::set_file_mtime(&self.cert, later).unwrap();
-        filetime::set_file_mtime(&self.key, later).unwrap();
+        let later = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs((now_unix() + nth).unsigned_abs());
+        std::fs::File::options()
+            .write(true)
+            .open(&self.cert)
+            .and_then(|f| f.set_modified(later))
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&self.key)
+            .and_then(|f| f.set_modified(later))
+            .unwrap();
     }
 
     /// Overwrite the certificate with bytes that are not a certificate at all —
@@ -350,7 +359,7 @@ pub async fn tls_connect_alpn(
     verifier: Arc<RecordingVerifier>,
     alpn: &[&[u8]],
 ) -> std::io::Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()

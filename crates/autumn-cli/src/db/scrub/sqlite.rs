@@ -1827,7 +1827,7 @@ mod tests {
         conn.batch_execute("ALTER TABLE users ADD COLUMN ssn TEXT;")
             .expect("alter");
         let mut plan = ScrubPlan::default();
-        plan.tables.push(super::super::TablePlan {
+        plan.tables.push(super::super::classify::TablePlan {
             table: "users".to_owned(),
             columns: Vec::new(),
             sql: Some("UPDATE \"users\" SET \"email\" = 'gone'".to_owned()),

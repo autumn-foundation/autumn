@@ -8,6 +8,7 @@ single command. Four subcommands cover the cases you actually hit:
 | `autumn generate model`              | A `#[model]` struct, a Diesel `up.sql`/`down.sql` pair, a `schema.rs` entry      |
 | `autumn generate migration`          | A Diesel migration directory; columns are inferred when the name matches a verb |
 | `autumn generate task`               | A one-off operational `#[task]` skeleton under `tasks/`                         |
+| `autumn generate ui`                 | A component in the UI crate of `autumn new --ui`: view model, markup, fixture, and its registration (see [UI preview](ui-preview.md)) |
 | `autumn generate job`                | A `#[job]` background-job handler with args struct, `registered_jobs()` aggregator, and `.jobs(…)` wiring in `src/main.rs` |
 | `autumn generate channel`            | A real-time broadcast channel over the `Channels` API — an htmx SSE live view by default, or a raw `#[ws]` handler with `--ws` |
 | `autumn generate webhook`            | A signature-verified, replay-protected inbound provider webhook (Stripe/GitHub/Slack/generic) — handler, event dispatch, `autumn.toml` endpoint config, and tests |
@@ -28,8 +29,17 @@ ordinary user code that you should edit freely.
 
 This is the path that every other batteries-included framework boasts about.
 On a fresh machine with Rust and Postgres installed, there is one one-time
-prerequisite: `autumn migrate` delegates to the Diesel CLI, so install it
-once with `cargo install diesel_cli --no-default-features --features postgres`.
+prerequisite: `autumn migrate` delegates to the Diesel CLI. Its `postgres`
+feature links the PostgreSQL client library (libpq), which a Postgres running
+in Docker does not put on your machine, so install the library first:
+`sudo apt-get install -y libpq-dev` on Debian/Ubuntu,
+`sudo dnf install -y libpq-devel` on Fedora, or
+`brew install libpq && brew link --force libpq` on macOS (Homebrew keeps
+`libpq` out of the linker's path until it is linked). Without it the install
+compiles for a minute or two and then fails with
+`unable to find library -lpq` (`library not found for -lpq` on macOS). Then
+install the CLI once with
+`cargo install diesel_cli --no-default-features --features postgres`.
 
 ```bash
 autumn new my-app
@@ -799,6 +809,20 @@ pub async fn cleanup_users(TaskArgs(args): TaskArgs<CleanupUsersArgs>) -> Autumn
 Register the function with `.one_off_tasks(one_off_tasks![...])` before running
 it with `autumn task cleanup_users --dry-run`.
 
+## `autumn generate ui`
+
+```sh
+autumn generate ui price_tag
+```
+
+Needs the UI crate that `autumn new <name> --ui` writes: a directory with
+`src/components/mod.rs` that holds the `// autumn:ui-modules` and
+`// autumn:ui-register` lines. Run it in the app or in the UI crate. It
+writes `src/components/price_tag.rs` (`PriceTagView`, `price_tag(&view)` and a
+`price-tag` fixture) and adds the module and its `register` call above those
+lines. `autumn dev --ui` shows the new fixture on the next save. See
+[UI preview](ui-preview.md).
+
 ## `autumn generate job`
 
 For background work that should survive process restarts, be retried on failure,
@@ -974,7 +998,7 @@ pub async fn payments_webhook(webhook: SignedWebhook) -> AutumnResult<Json<serde
         // TODO: fill this in
         "payment_intent.succeeded" => on_payment_intent_succeeded(&event).await?,
         // …one arm and one `on_*` stub function per preset event…
-        _ => tracing::debug!(event_type, "unhandled webhook event — acknowledged and ignored"),
+        _ => autumn_web::reexports::tracing::debug!(event_type, "unhandled webhook event — acknowledged and ignored"),
     }
     Ok(Json(serde_json::json!({ "received": true })))
 }
@@ -1292,7 +1316,7 @@ JavaScript at all. Autumn's default CSP is `script-src 'self'` with no
 `'unsafe-inline'`, so an inline `onclick="return confirm(..)"` is blocked
 by the browser — the form would submit with no prompt, which is worse
 than not promising one. The framework's server-rendered replacement for
-`window.confirm()`, [`confirm_action`](../../crates/autumn-web/src/widgets/feedback.rs), submits
+`window.confirm()`, [`confirm_action`](../../crates/autumn-ui/src/widgets/feedback.rs), submits
 its own single-action form and so cannot carry a bulk form's checkbox
 selection (HTML forbids nesting forms). To confirm a batch, post the
 selection to an interstitial page that lists the affected rows and asks
@@ -1725,7 +1749,7 @@ methods were waiting for (issue #1332) — zero lines of user code:
 - Per row: a **Restore** submit posting to
   `POST /<plural>/{id}/restore`, and a **Purge** control posting to
   `POST /<plural>/{id}/purge` behind
-  [`confirm_action`](../../crates/autumn-web/src/widgets/feedback.rs)'s server-rendered dialog
+  [`confirm_action`](../../crates/autumn-ui/src/widgets/feedback.rs)'s server-rendered dialog
   (titled per row, so the person confirming an irreversible delete can see
   which record it is). Both carry the CSRF hidden field.
 - A `Deleted At` column showing each row's `deleted_at` stamp, so the page

@@ -94,6 +94,8 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     ///   checkpointer.
     /// - `Generations`: core ships a generation of each open database every
     ///   `every`, and at close.
+    /// - `Log`: core ships a base of each open database, then its log every
+    ///   `every`, and at close. A new base every `base_every`.
     /// - `Rebuild`: nothing ships. The tombstones still apply.
     ///
     /// Install before the first open, once.
@@ -129,7 +131,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
                     );
                 }
             }
-            ShipMode::Generations { .. } => {
+            ShipMode::Generations { .. } | ShipMode::Log { .. } => {
                 // A process that died during a ship leaves its scratch.
                 sweep_scratch(
                     &super::generations::ship_scratch(self.root()),
@@ -326,12 +328,12 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             found,
         };
         let mode = self.inner.engine.ship_mode();
-        // A stamp the engine does not know: in `generations` mode it counts
-        // as 0, so a newer epoch of another owner in the replica replaces the
-        // file. In the other modes the file stays.
+        // A stamp the engine does not know: in `generations` and `log` mode
+        // it counts as 0, so a newer epoch of another owner in the replica
+        // replaces the file. In the other modes the file stays.
         let stamp = match self.inner.engine.epoch_stamp(key, path)? {
             Some(stamp) => stamp,
-            None if matches!(mode, ShipMode::Generations { .. }) => 0,
+            None if mode.ships_generations() => 0,
             None => return Ok(()),
         };
         if stamp > epoch {
@@ -376,7 +378,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
                     restore_in_place(self.root(), replication, key, None, path)?;
                     settle.done();
                 }
-                ShipMode::Generations { .. } => {
+                ShipMode::Generations { .. } | ShipMode::Log { .. } => {
                     // Only a generation above the stamp holds newer data. The
                     // newer owner can have written its marker and no
                     // generation: then the file on disk is the newest data.
@@ -448,7 +450,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
                     }),
                 }
             }
-            ShipMode::Generations { .. } => {
+            ShipMode::Generations { .. } | ShipMode::Log { .. } => {
                 let db = self.get_open(key).ok_or_else(not_open)?;
                 self.ship_generation(&replication, db).await
             }
@@ -494,7 +496,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
                     key.clone(),
                     path.clone(),
                 );
-                let generations = matches!(mode, ShipMode::Generations { .. });
+                let generations = mode.ships_generations();
                 crate::time::spawn_blocking(move || {
                     check_contained(fleet.root(), &task_path)?;
                     if generations {
@@ -1109,7 +1111,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             .join(crate::fleet_layout::RESERVED_DIR)
             .join(RESTORE_CHECK_DIR);
         let checker = Arc::clone(&replication);
-        let generations = matches!(self.inner.engine.ship_mode(), ShipMode::Generations { .. });
+        let generations = self.inner.engine.ship_mode().ships_generations();
         let now = replication.now();
         let mut report = crate::time::spawn_blocking(move || {
             // A process that died during a check leaves its files.

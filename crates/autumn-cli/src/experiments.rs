@@ -14,9 +14,11 @@
 //! autumn experiments set-weights <name> <v=w,v=w,...>      # update variant weights
 //! autumn experiments conclude <name> <winner>              # pin winner, stop assignments
 //! autumn experiments override <name> <actor_id> <variant>  # pin actor to variant (QA/staff)
+//! autumn experiments srm <name>                            # sample ratio mismatch check
 //! ```
 
 use crate::pg::{self, ResultExt as _};
+use crate::srm;
 
 // ── Options ───────────────────────────────────────────────────────────────────
 
@@ -51,6 +53,17 @@ pub struct OverrideOptions {
     pub actor: Option<String>,
 }
 
+/// Options for `autumn experiments srm <name>`.
+pub struct SrmOptions {
+    pub name: String,
+    /// Significance level for the chi-square test.
+    pub alpha: f64,
+    /// Print the report as JSON instead of a table.
+    pub json: bool,
+    /// Seconds after the last weight change before assignments count.
+    pub settle_secs: u32,
+}
+
 // ── SQL helpers ──────────────────────────────────────────────────────────────
 
 const LIST_SQL: &str = "SELECT name, state::text, \
@@ -62,6 +75,42 @@ const LIST_SQL: &str = "SELECT name, state::text, \
 const STATUS_SQL: &str = "SELECT name, description, state::text, variants::text, winner, \
     exclusion_group, updated_at::text AS updated_at \
     FROM autumn_experiments WHERE name = $1;";
+
+// The SRM window opens at the last change that could have set the weights. Sticky assignments
+// made under earlier weights were bucketed against a split the experiment no longer has, so they
+// are left out. `created` and `updated` come from the app and the admin plugin, `set_weights` from
+// the app (bare) and this CLI (`set_weights=<json>`). Replicas serve a cached config while they
+// reload, so the window opens `$2` seconds after the change: an assignment bucketed under the old
+// weights in that gap would otherwise count against the new ones for good. A macro, so `concat!`
+// can splice it into both queries below.
+macro_rules! srm_window_start {
+    () => {
+        "SELECT MAX(changed_at) + make_interval(secs => $2::float8) \
+         FROM autumn_experiment_changes \
+         WHERE experiment = $1 \
+         AND (mutation IN ('created', 'updated') OR left(mutation, 11) = 'set_weights')"
+    };
+}
+
+/// How long after a weight change the SRM window opens when the caller gives
+/// no `--settle`: well past the seconds a replica takes to reload.
+pub const DEFAULT_SRM_SETTLE_SECS: u32 = 300;
+
+const SRM_CONFIG_SQL: &str = concat!(
+    "SELECT state::text, variants::text, (",
+    srm_window_start!(),
+    ")::text AS since FROM autumn_experiments WHERE name = $1;"
+);
+
+// Overrides are pinned by hand, not bucketed, so they say nothing about the bucketer.
+const SRM_COUNTS_SQL: &str = concat!(
+    "SELECT variant, COUNT(*)::text FROM autumn_experiment_assignments \
+     WHERE experiment = $1 AND NOT is_override \
+     AND assigned_at >= COALESCE((",
+    srm_window_start!(),
+    "), '-infinity'::timestamptz) \
+     GROUP BY variant ORDER BY variant;"
+);
 
 // Each mutation below checks its guard in its own WHERE/EXISTS clause rather than in a separate
 // SELECT, so the check is atomic with the write and leaves no TOCTOU window. Zero rows affected
@@ -220,6 +269,107 @@ pub fn run_override(opts: &OverrideOptions) {
     );
 }
 
+/// Run `autumn experiments srm <name>`.
+///
+/// Exits 0 when the split is healthy or there is too little to test, and 3 on
+/// a sample ratio mismatch (1 and 2 are taken by command and connection
+/// errors).
+pub fn run_srm(opts: &SrmOptions) {
+    let db_url = resolve_database_url();
+    let (config_rows, count_rows) = pg::block_on_or_die("experiments srm", async {
+        let mut client = pg::connect("experiments srm", &db_url).await?;
+        // One snapshot for both reads: a weight change committed between them
+        // would otherwise test new-split counts against the old weights.
+        let txn = client
+            .build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await
+            .pg()?;
+        let settle = f64::from(opts.settle_secs);
+        let config = txn
+            .query(SRM_CONFIG_SQL, &[&opts.name, &settle])
+            .await
+            .pg()?;
+        let counts = txn
+            .query(SRM_COUNTS_SQL, &[&opts.name, &settle])
+            .await
+            .pg()?;
+        txn.commit().await.pg()?;
+        Ok((config, counts))
+    });
+    let Some(config) = config_rows.first().map(pg::row_to_strings) else {
+        pg::die(
+            "experiments srm",
+            format!("experiment '{}' not found", opts.name),
+        );
+    };
+    let variants_json = config.get(1).cloned().flatten().unwrap_or_default();
+    let since = config.get(2).cloned().flatten();
+    let counts: Vec<Vec<Option<String>>> = count_rows.iter().map(pg::row_to_strings).collect();
+    let (arms, unknown) =
+        srm_arms(&variants_json, &counts).unwrap_or_else(|e| pg::die("experiments srm", e));
+
+    let report = srm::judge(&arms, &unknown, opts.alpha);
+    if opts.json {
+        println!(
+            "{}",
+            srm::render_json(&opts.name, since.as_deref(), &report)
+        );
+    } else {
+        let window = since.as_deref().map_or_else(
+            || "all assignments".to_owned(),
+            |s| format!("assignments from {s}, once the last weight change settled"),
+        );
+        print!("{}", srm::render_text(&opts.name, &window, &report));
+    }
+    if report.verdict == srm::Verdict::Mismatch {
+        std::process::exit(3);
+    }
+}
+
+/// Configured variants with their counts, and counts for unknown variant names.
+type SrmCounts = (Vec<srm::Arm>, Vec<(String, u64)>);
+
+/// Pair the configured variants (a `[{"name", "weight"}]` JSON array) with
+/// `(variant, count)` rows. Counts for names the configuration does not have
+/// come back separately.
+fn srm_arms(variants_json: &str, counts: &[Vec<Option<String>>]) -> Result<SrmCounts, String> {
+    let variants: Vec<serde_json::Value> = serde_json::from_str(variants_json)
+        .map_err(|e| format!("variants column is not a JSON array: {e}"))?;
+    let mut arms = Vec::with_capacity(variants.len());
+    for v in &variants {
+        let name = v["name"]
+            .as_str()
+            .ok_or_else(|| format!("variant without a name: {v}"))?;
+        let weight = v["weight"]
+            .as_u64()
+            .and_then(|w| u32::try_from(w).ok())
+            .ok_or_else(|| format!("variant {name:?} has no valid weight: {v}"))?;
+        arms.push(srm::Arm {
+            name: name.to_owned(),
+            weight,
+            observed: 0,
+        });
+    }
+    let mut unknown = Vec::new();
+    for row in counts {
+        let name = row.first().cloned().flatten().unwrap_or_default();
+        let count: u64 = row
+            .get(1)
+            .cloned()
+            .flatten()
+            .and_then(|c| c.parse().ok())
+            .ok_or_else(|| format!("bad assignment count for variant {name:?}"))?;
+        match arms.iter_mut().find(|a| a.name == name) {
+            Some(arm) => arm.observed += count,
+            None => unknown.push((name, count)),
+        }
+    }
+    Ok((arms, unknown))
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /// Convert `"control=50,treatment=50"` to `[{"name":"control","weight":50},...]`.
@@ -266,6 +416,61 @@ mod tests {
         assert!(CONCLUDE_SQL.contains("autumn_experiments"));
         assert!(OVERRIDE_UPSERT_SQL.contains("autumn_experiment_overrides"));
         assert!(EXPERIMENT_AUDIT_SQL.contains("autumn_experiment_changes"));
+    }
+
+    #[test]
+    fn srm_sql_excludes_overrides_and_opens_at_the_last_weight_change() {
+        assert!(SRM_COUNTS_SQL.contains("autumn_experiment_assignments"));
+        assert!(SRM_COUNTS_SQL.contains("NOT is_override"));
+        for sql in [SRM_CONFIG_SQL, SRM_COUNTS_SQL] {
+            assert!(sql.contains("autumn_experiment_changes"), "{sql}");
+            assert!(sql.contains("'set_weights'"), "{sql}");
+            assert!(sql.contains("'created', 'updated'"), "{sql}");
+            assert!(sql.contains("make_interval(secs => $2"), "{sql}");
+            assert!(!sql.contains(":'"), "{sql}");
+        }
+    }
+
+    #[test]
+    fn srm_arms_pairs_counts_with_configured_variants() {
+        let counts = vec![
+            vec![Some("control".to_owned()), Some("510".to_owned())],
+            vec![Some("removed".to_owned()), Some("2".to_owned())],
+            vec![Some("treatment".to_owned()), Some("490".to_owned())],
+        ];
+        let (arms, unknown) = srm_arms(
+            r#"[{"name":"control","weight":50},{"name":"treatment","weight":50},{"name":"off","weight":0}]"#,
+            &counts,
+        )
+        .unwrap();
+        assert_eq!(
+            arms.iter()
+                .map(|a| (a.name.as_str(), a.weight, a.observed))
+                .collect::<Vec<_>>(),
+            vec![("control", 50, 510), ("treatment", 50, 490), ("off", 0, 0)]
+        );
+        assert_eq!(unknown, vec![("removed".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn srm_arms_rejects_malformed_rows() {
+        assert!(srm_arms("{}", &[]).unwrap_err().contains("JSON array"));
+        assert!(
+            srm_arms(r#"[{"weight":1}]"#, &[])
+                .unwrap_err()
+                .contains("without a name")
+        );
+        assert!(
+            srm_arms(r#"[{"name":"a","weight":-1}]"#, &[])
+                .unwrap_err()
+                .contains("weight")
+        );
+        let bad = vec![vec![Some("a".to_owned()), Some("many".to_owned())]];
+        assert!(
+            srm_arms(r#"[{"name":"a","weight":1}]"#, &bad)
+                .unwrap_err()
+                .contains("count")
+        );
     }
 
     #[test]

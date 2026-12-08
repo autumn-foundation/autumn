@@ -284,12 +284,12 @@ pub const PLUGIN_SURFACES: &[PluginSurface] = &[
     PluginSurface {
         name: "db::fleet_engine",
         tier: SurfaceTier::Experimental,
-        note: "`FleetEngine`, `ShipMode` and `DatabaseFleet::with_engine`: one database engine of a fleet, and how core ships it (`ship_now`, `restore_latest`, `replication::FencedDestination`). Requires the `db` feature. `DatabaseFleet::install_replication` and `ShipMode::Generations` need the `sqlite` feature. Experimental: the trait may change in any release while the fleet seams land (ADR 0040).",
+        note: "`FleetEngine`, `ShipMode` and `DatabaseFleet::with_engine`: one database engine of a fleet, and how core ships it (`ship_now`, `restore_latest`, `replication::FencedDestination`). Requires the `db` feature. `DatabaseFleet::install_replication`, `ShipMode::Generations` and `ShipMode::Log` (continuous replication of the engine's own log: `log_base`, `read_log`, `log_shipped`, `replay_log`) need the `sqlite` feature. Experimental: the trait may change in any release while the fleet seams land (ADR 0040).",
     },
     PluginSurface {
         name: "fleet",
         tier: SurfaceTier::Experimental,
-        note: "`resolve`, `resolve_key`, `FleetLease`, `fleet_of` and `ownership_store`: the request path an engine plugin's fleet extractor calls. `install_replication` (with the `sqlite` feature): connects the fleet to `[replication]` at boot. Also `FleetDatabase::sidecar_replica` and `replication::ScopedDestination` for a sidecar engine (requires the `db` feature). Experimental while the fleet seams land (ADR 0040).",
+        note: "`resolve`, `resolve_key`, `FleetLease`, `fleet_of` and `ownership_store`: the request path an engine plugin's fleet extractor calls. `insert_fleet`, `fleet_named`, `fleet_names`, `resolve_named` and `resolve_key_named` for an app with several fleets, and `join_ownership`, `JoinedOwnership` and `shared_ownership` for the one slot ownership they share (issue #3826). `install_replication` (with the `sqlite` feature): connects the fleet to `[replication]` at boot. Also `FleetDatabase::sidecar_replica` and `replication::ScopedDestination` for a sidecar engine (requires the `db` feature). Experimental while the fleet seams land (ADR 0040).",
     },
     PluginSurface {
         name: "form::FieldRenderer",

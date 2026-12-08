@@ -66,10 +66,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use axum::body::{Body, Bytes};
 use axum::extract::{FromRequestParts, OptionalFromRequestParts};
 use axum::http::{Request, Response, StatusCode};
-use futures::StreamExt as _;
 use http::header::HeaderName;
 
 use tower::{Layer, Service};
@@ -79,6 +77,10 @@ use super::config::CsrfConfig;
 
 /// Error body returned with a `403 Forbidden` when CSRF validation fails.
 const CSRF_FORBIDDEN_MESSAGE: &str = "CSRF token missing or invalid";
+
+/// Error body returned with a `403 Forbidden` for a `WebSocket` handshake from
+/// a foreign `Origin`.
+const CROSS_ORIGIN_WEBSOCKET_MESSAGE: &str = "cross-origin WebSocket handshake refused";
 
 /// Outcome of CSRF verification for a mutating request.
 enum CsrfVerdict {
@@ -94,13 +96,11 @@ enum CsrfVerdict {
     Missing,
 }
 
-/// The configured CSRF form field name, placed in request extensions by [`CsrfLayer`].
-///
-/// [`ChangesetForm`](crate::form::ChangesetForm) reads this so `form_tag` emits the
-/// hidden input under the correct field name even when `security.csrf.form_field` has
-/// been customised from its default `"_csrf"`.
-#[derive(Clone, Debug)]
-pub struct CsrfFormField(pub String);
+/// The configured CSRF form field name and the request's CSRF token. The
+/// [`CsrfLayer`] puts both in the request extensions, and each one is a
+/// request extractor. They are in autumn-ui, so a UI crate's widgets take
+/// them too.
+pub use autumn_ui::csrf::{CsrfFormField, CsrfToken};
 
 /// The configured CSRF token header name, placed in request extensions by [`CsrfLayer`].
 ///
@@ -119,123 +119,6 @@ pub struct CsrfTokenHeader(pub String);
 /// not apply to it. Crate-private, so only Autumn's own layers set it.
 #[derive(Debug, Clone, Copy)]
 pub struct CsrfNotApplicable;
-
-/// A CSRF token extracted from the request.
-///
-/// Use this as a handler parameter to access the CSRF token for embedding
-/// in HTML forms. The token is generated per-request and stored in
-/// request extensions by the [`CsrfLayer`].
-///
-/// With CSRF off (`security.csrf.enabled = false`, the dev default), the
-/// token is empty and nothing checks it, so one handler works in every
-/// profile. To know whether CSRF is on, take `Option<CsrfToken>`: it is
-/// `None` with CSRF off.
-///
-/// ## Examples
-///
-/// ```rust,ignore
-/// use autumn_web::prelude::*;
-/// use autumn_web::security::CsrfToken;
-///
-/// #[get("/edit")]
-/// async fn edit_form(csrf: CsrfToken) -> Markup {
-///     html! {
-///         form method="POST" {
-///             input type="hidden" name="_csrf" value=(csrf.token());
-///             // ...
-///         }
-///     }
-/// }
-/// ```
-#[derive(Clone, Debug)]
-pub struct CsrfToken(String);
-
-impl CsrfToken {
-    /// Returns the CSRF token value for embedding in forms or headers.
-    #[must_use]
-    pub fn token(&self) -> &str {
-        &self.0
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn new(token: String) -> Self {
-        Self(token)
-    }
-}
-
-impl std::fmt::Display for CsrfToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<S> FromRequestParts<S> for CsrfToken
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    /// The token from [`CsrfLayer`]. With CSRF off (no layer), an empty
-    /// token: nothing checks it.
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        Ok(parts
-            .extensions
-            .get::<Self>()
-            .cloned()
-            .unwrap_or_else(|| Self(String::new())))
-    }
-}
-
-impl<S> OptionalFromRequestParts<S> for CsrfToken
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(parts.extensions.get::<Self>().cloned())
-    }
-}
-
-impl<S> FromRequestParts<S> for CsrfFormField
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    /// The configured field name. With CSRF off (no layer), the default
-    /// `_csrf`: nothing checks it.
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        Ok(parts
-            .extensions
-            .get::<Self>()
-            .cloned()
-            .unwrap_or_else(|| Self(super::config::default_csrf_field())))
-    }
-}
-
-impl<S> OptionalFromRequestParts<S> for CsrfFormField
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(parts.extensions.get::<Self>().cloned())
-    }
-}
 
 impl<S> FromRequestParts<S> for CsrfTokenHeader
 where
@@ -281,6 +164,9 @@ struct CsrfSettings {
     exempt_paths: Vec<String>,
     signing_keys: Option<Arc<crate::security::config::ResolvedSigningKeys>>,
     max_scan_bytes: usize,
+    /// Origins other than the app's own that may open a `WebSocket` with the
+    /// browser's cookies (`[cors] allowed_origins`, without `*`).
+    trusted_origins: Vec<String>,
 }
 
 /// Tower [`Layer`] that applies CSRF protection.
@@ -315,6 +201,7 @@ impl CsrfLayer {
                 exempt_paths: config.exempt_paths.clone(),
                 signing_keys: None,
                 max_scan_bytes: config.token_scan_bytes,
+                trusted_origins: Vec::new(),
             }),
         }
     }
@@ -339,6 +226,29 @@ impl CsrfLayer {
         Arc::make_mut(&mut self.settings)
             .exempt_paths
             .push(path.into());
+        self
+    }
+
+    /// Let these origins open a `WebSocket` on this app, besides its own.
+    ///
+    /// A `WebSocket` handshake carries no CSRF token, so the layer checks its
+    /// `Origin` instead: a handshake whose `Origin` is neither this app nor
+    /// one of these origins gets `403`. A handshake with no `Origin` (a client
+    /// that is not a browser) is not checked. The router passes
+    /// `[cors] allowed_origins` here. A `*` entry trusts nothing: to accept
+    /// any origin on a socket path, list the path in `exempt_paths`.
+    #[must_use]
+    pub fn with_trusted_origins<I, S>(mut self, origins: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Arc::make_mut(&mut self.settings).trusted_origins = origins
+            .into_iter()
+            .map(Into::into)
+            .map(|origin: String| origin.trim().trim_end_matches('/').to_owned())
+            .filter(|origin| !origin.is_empty() && origin != "*")
+            .collect();
         self
     }
 
@@ -451,6 +361,112 @@ fn request_is_safe(settings: &CsrfSettings, req: &Request<axum::body::Body>) -> 
         })
 }
 
+/// Whether `req` is a `WebSocket` handshake: an HTTP/1.1 `GET` with
+/// `Upgrade: websocket`, or an HTTP/2 extended `CONNECT` (RFC 8441).
+fn is_websocket_handshake(req: &Request<axum::body::Body>) -> bool {
+    crate::security::is_websocket_connect(req)
+        || (req.method() == http::Method::GET
+            && req
+                .headers()
+                .get_all(http::header::UPGRADE)
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .flat_map(|value| value.split(','))
+                .any(|token| token.trim().eq_ignore_ascii_case("websocket")))
+}
+
+/// Whether `req` is a `WebSocket` handshake that a page on another origin
+/// started.
+///
+/// The handshake skips token verification, because a browser cannot add a
+/// header to it. The browser does send `Origin` on every handshake, and the
+/// session cookie with it, so the `Origin` stands in for the token: it must
+/// be this app (the same host and scheme check as `_method` overrides) or a
+/// trusted origin. No `Origin` means no browser, so nothing to check. An
+/// exempt path, or a request an outer layer marked [`CsrfNotApplicable`], is
+/// not checked either.
+fn is_cross_origin_websocket(settings: &CsrfSettings, req: &Request<axum::body::Body>) -> bool {
+    if !is_websocket_handshake(req) || req.extensions().get::<CsrfNotApplicable>().is_some() {
+        return false;
+    }
+    let headers = req.headers();
+    let Some(origin) = headers.get(http::header::ORIGIN) else {
+        return false;
+    };
+    // A value that is not text (or the opaque `null`) cannot match below.
+    let origin = origin.to_str().unwrap_or("null").trim();
+    if !settings.exempt_paths.is_empty() {
+        let clean = crate::security::path::clean_path(req.uri().path());
+        if crate::security::path::is_exempt_path(clean.as_str(), &settings.exempt_paths) {
+            return false;
+        }
+    }
+    let identity = req
+        .extensions()
+        .get::<crate::security::trusted_proxies::ResolvedClientIdentity>();
+    let same_origin = crate::middleware::method_override::origin_matches_request_with_identity(
+        origin, headers, identity,
+    ) || origin_matches_uri_authority(origin, req);
+    let trusted = settings
+        .trusted_origins
+        .iter()
+        .any(|trusted| trusted.eq_ignore_ascii_case(origin));
+    !same_origin && !trusted
+}
+
+/// An HTTP/2 request carries its host in `:authority`, not in a `Host`
+/// header. With no `Host` and no resolved host, compare the `Origin` with the
+/// URI's scheme and authority.
+fn origin_matches_uri_authority(origin: &str, req: &Request<axum::body::Body>) -> bool {
+    let identity = req
+        .extensions()
+        .get::<crate::security::trusted_proxies::ResolvedClientIdentity>();
+    if req.headers().contains_key(http::header::HOST)
+        || identity.is_some_and(|identity| identity.host.is_some())
+    {
+        return false;
+    }
+    let Some(authority) = req.uri().authority() else {
+        return false;
+    };
+    // A trusted proxy's `X-Forwarded-Proto` names the scheme the browser used.
+    let request_scheme = identity
+        .and_then(|identity| identity.scheme.as_deref())
+        .or_else(|| req.uri().scheme_str());
+    let mut headers = http::HeaderMap::new();
+    if let Ok(host) = http::HeaderValue::from_str(authority.as_str()) {
+        headers.insert(http::header::HOST, host);
+    }
+    if let Some(scheme) = request_scheme
+        && let Ok(proto) = http::HeaderValue::from_str(scheme)
+    {
+        headers.insert("x-forwarded-proto", proto);
+    }
+    crate::middleware::method_override::origin_matches_request_with_identity(origin, &headers, None)
+}
+
+/// The `403` for a refused request, as problem details or plain text.
+fn forbidden_response<ResBody: From<&'static str> + From<String> + Default>(
+    req: &Request<axum::body::Body>,
+    message: &'static str,
+) -> Response<ResBody> {
+    if wants_problem_details(req.headers()) {
+        let request_id = req
+            .extensions()
+            .get::<crate::middleware::RequestId>()
+            .map(std::string::ToString::to_string);
+        let instance = Some(req.uri().path().to_owned());
+        return csrf_problem_response(message, request_id, instance);
+    }
+    let mut response = Response::new(ResBody::from(message));
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    response.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+
 impl<S, ResBody> Service<Request<axum::body::Body>> for CsrfService<S>
 where
     S: Service<Request<axum::body::Body>, Response = Response<ResBody>> + Clone + Send + 'static,
@@ -467,6 +483,10 @@ where
     }
 
     fn call(&mut self, mut req: Request<axum::body::Body>) -> Self::Future {
+        if is_cross_origin_websocket(&self.settings, &req) {
+            let response = forbidden_response(&req, CROSS_ORIGIN_WEBSOCKET_MESSAGE);
+            return Box::pin(async move { Ok(response) });
+        }
         let is_safe = request_is_safe(&self.settings, &req);
 
         // Drop a cookie that fails HMAC verification (unsigned, or signed by a removed key) so a
@@ -497,7 +517,7 @@ where
             |token| (token, None),
         );
 
-        req.extensions_mut().insert(CsrfToken(token));
+        req.extensions_mut().insert(CsrfToken::new(token));
         req.extensions_mut()
             .insert(CsrfFormField(self.settings.form_field.clone()));
         req.extensions_mut().insert(CsrfTokenHeader(
@@ -529,28 +549,9 @@ where
         Box::pin(async move {
             let verdict = verify_csrf_token(&mut req, &settings, verify_against.as_deref()).await;
             if !matches!(verdict, CsrfVerdict::Valid) {
-                let request_id = req
-                    .extensions()
-                    .get::<crate::middleware::RequestId>()
-                    .map(std::string::ToString::to_string);
-                let instance = Some(req.uri().path().to_owned());
-                let prefers_problem = wants_problem_details(req.headers());
-
                 // A token beyond the scanned prefix counts as missing. Oversized bodies
                 // themselves are rejected downstream by the body and upload limits.
-                let message = CSRF_FORBIDDEN_MESSAGE;
-
-                if prefers_problem {
-                    return Ok(csrf_problem_response(message, request_id, instance));
-                }
-
-                let mut response = Response::new(ResBody::from(message));
-                *response.status_mut() = StatusCode::FORBIDDEN;
-                response.headers_mut().insert(
-                    http::header::CONTENT_TYPE,
-                    http::HeaderValue::from_static("text/plain; charset=utf-8"),
-                );
-                return Ok(response);
+                return Ok(forbidden_response(&req, CSRF_FORBIDDEN_MESSAGE));
             }
 
             let mut response = inner.call(req).await?;
@@ -686,13 +687,10 @@ async fn verify_csrf_token(
     // never held in memory.
     let body = std::mem::replace(req.body_mut(), axum::body::Body::empty());
 
-    let (prefix, rebuilt) = match collect_body_prefix(body, settings.max_scan_bytes).await {
-        CollectedBody::Full(bytes) => {
-            let rebuilt = Body::from(bytes.clone());
-            (bytes, rebuilt)
-        }
-        CollectedBody::Oversized { prefix, body } => (prefix, body),
-        CollectedBody::Errored(err) => {
+    let collected = super::body_prefix::collect_body_prefix(body, settings.max_scan_bytes).await;
+    let (prefix, rebuilt) = match collected.into_prefix_and_body() {
+        Ok(parts) => parts,
+        Err(err) => {
             // A body that errored mid-read (e.g. a client disconnect) cannot be rebuilt or
             // confirmed, so it counts as a missing token. The handler never runs.
             tracing::debug!(error = %err, "CSRF token scan: body read error, treating as missing token");
@@ -738,56 +736,149 @@ async fn verify_csrf_token(
     }
 }
 
-/// Body buffered up to a bounded scan prefix, plus a reconstruction of the full
-/// body for downstream handlers. Mirrors the `collect_body` pattern in
-/// [`submit_token`](crate::security::submit_token) so both middlewares scan a
-/// bounded prefix and stream the remainder identically.
-enum CollectedBody {
-    /// The whole body fit within the cap and is fully buffered. The same bytes
-    /// serve as both the scan prefix and the rebuilt body.
-    Full(Bytes),
-    /// The body exceeded the cap. `prefix` is the first `limit` bytes (the scan
-    /// window); `body` replays the complete, unmodified body — the buffered
-    /// prefix bytes plus the over-limit chunk and the remaining stream — so the
-    /// handler receives every byte with the tail streamed rather than buffered.
-    Oversized { prefix: Bytes, body: Body },
-    /// The body stream errored before EOF. The bytes read so far are discarded:
-    /// the caller rejects the request rather than forward a truncated body.
-    Errored(axum::Error),
-}
+#[cfg(test)]
+mod websocket_origin_tests {
+    use super::{CsrfConfig, CsrfLayer, CsrfNotApplicable, is_cross_origin_websocket};
+    use axum::body::Body;
+    use axum::http::Request;
 
-/// Buffer `body` up to `limit` bytes into a scan prefix without failing when the
-/// body is larger, reconstructing the full body for pass-through.
-async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
-    let mut buf = Vec::<u8>::new();
-    let mut stream = body.into_data_stream();
-    loop {
-        match stream.next().await {
-            None => break,
-            Some(Err(err)) => return CollectedBody::Errored(err),
-            Some(Ok(chunk)) => {
-                let remaining = limit.saturating_sub(buf.len());
-                if chunk.len() > remaining {
-                    // Fill the prefix from the over-limit chunk, so a leading token is found even
-                    // when the first chunk alone exceeds the cap (a body built by `Body::from`).
-                    let mut prefix_buf = buf.clone();
-                    prefix_buf.extend_from_slice(&chunk[..remaining]);
-                    let prefix = Bytes::from(prefix_buf);
-                    // Replay the whole body: the buffered bytes, the complete over-limit chunk
-                    // (not just its scanned head), then the unbuffered rest of the stream.
-                    let mut leading = Vec::with_capacity(2);
-                    if !buf.is_empty() {
-                        leading.push(Ok::<Bytes, axum::Error>(Bytes::from(buf)));
-                    }
-                    leading.push(Ok::<Bytes, axum::Error>(chunk));
-                    let body = Body::from_stream(futures::stream::iter(leading).chain(stream));
-                    return CollectedBody::Oversized { prefix, body };
-                }
-                buf.extend_from_slice(&chunk);
-            }
-        }
+    fn layer() -> CsrfLayer {
+        CsrfLayer::from_config(&CsrfConfig {
+            enabled: true,
+            exempt_paths: vec!["/public-socket".to_owned()],
+            ..Default::default()
+        })
+        .with_trusted_origins(["https://partner.example/", "*"])
     }
-    CollectedBody::Full(Bytes::from(buf))
+
+    fn handshake(path: &str, origin: Option<&str>) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", "app.example")
+            .header("upgrade", "WebSocket");
+        if let Some(origin) = origin {
+            builder = builder.header("origin", origin);
+        }
+        builder.body(Body::empty()).unwrap()
+    }
+
+    fn refused(req: &Request<Body>) -> bool {
+        is_cross_origin_websocket(&layer().settings, req)
+    }
+
+    #[test]
+    fn a_foreign_or_opaque_origin_is_refused() {
+        assert!(refused(&handshake(
+            "/feed",
+            Some("https://attacker.example")
+        )));
+        assert!(refused(&handshake("/feed", Some("null"))));
+        // A sibling origin under the same site is still another origin.
+        assert!(refused(&handshake(
+            "/feed",
+            Some("https://evil.app.example")
+        )));
+        // `*` in the trusted list trusts nothing.
+        assert!(refused(&handshake("/feed", Some("https://any.example"))));
+    }
+
+    #[test]
+    fn own_trusted_and_originless_handshakes_pass() {
+        assert!(!refused(&handshake("/feed", Some("https://app.example"))));
+        assert!(!refused(&handshake(
+            "/feed",
+            Some("https://PARTNER.example")
+        )));
+        assert!(!refused(&handshake("/feed", None)));
+    }
+
+    #[test]
+    fn an_explicit_default_port_on_the_host_still_matches() {
+        let req = Request::builder()
+            .method("GET")
+            .uri("/feed")
+            .header("host", "app.example:443")
+            .header("x-forwarded-proto", "https")
+            .header("upgrade", "websocket")
+            .header("origin", "https://app.example")
+            .body(Body::empty())
+            .unwrap();
+        assert!(!refused(&req));
+        let other_port = Request::builder()
+            .method("GET")
+            .uri("/feed")
+            .header("host", "app.example:8443")
+            .header("upgrade", "websocket")
+            .header("origin", "https://app.example")
+            .body(Body::empty())
+            .unwrap();
+        assert!(refused(&other_port));
+    }
+
+    #[test]
+    fn an_exempt_path_or_a_marked_request_is_not_checked() {
+        assert!(!refused(&handshake(
+            "/public-socket/x",
+            Some("https://attacker.example")
+        )));
+        let mut req = handshake("/feed", Some("https://attacker.example"));
+        req.extensions_mut().insert(CsrfNotApplicable);
+        assert!(!refused(&req));
+    }
+
+    #[test]
+    fn an_http2_connect_handshake_is_checked_and_a_plain_get_is_not() {
+        let mut connect = Request::builder()
+            .method("CONNECT")
+            .uri("https://app.example/feed")
+            .header("origin", "https://attacker.example")
+            .body(Body::empty())
+            .unwrap();
+        connect
+            .extensions_mut()
+            .insert(hyper::ext::Protocol::from_static("websocket"));
+        assert!(refused(&connect));
+
+        let mut own = Request::builder()
+            .method("CONNECT")
+            .uri("https://app.example/feed")
+            .header("origin", "https://app.example")
+            .body(Body::empty())
+            .unwrap();
+        own.extensions_mut()
+            .insert(hyper::ext::Protocol::from_static("websocket"));
+        assert!(!refused(&own), "h2 names its host in :authority, not Host");
+
+        // Behind a TLS-terminating proxy over h2c, the URI says `http` but the
+        // resolved scheme says the browser used `https`.
+        let mut proxied = Request::builder()
+            .method("CONNECT")
+            .uri("http://app.example/feed")
+            .header("origin", "https://app.example")
+            .body(Body::empty())
+            .unwrap();
+        proxied
+            .extensions_mut()
+            .insert(hyper::ext::Protocol::from_static("websocket"));
+        proxied
+            .extensions_mut()
+            .insert(crate::security::trusted_proxies::ResolvedClientIdentity {
+                addr: None,
+                host: None,
+                scheme: Some("https".to_owned()),
+            });
+        assert!(!refused(&proxied));
+
+        let plain = Request::builder()
+            .method("GET")
+            .uri("/feed")
+            .header("host", "app.example")
+            .header("origin", "https://attacker.example")
+            .body(Body::empty())
+            .unwrap();
+        assert!(!refused(&plain), "a GET with no Upgrade is not a handshake");
+    }
 }
 
 #[cfg(test)]
@@ -841,7 +932,7 @@ mod tests {
 
     use super::*;
     use axum::Router;
-    use axum::body::Body;
+    use axum::body::{Body, Bytes};
     use axum::routing::{get, post};
     use std::fmt::Write as _;
     use tower::ServiceExt;

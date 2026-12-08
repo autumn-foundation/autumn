@@ -24,6 +24,7 @@ use diesel::connection::SimpleConnection as _;
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use diesel_async::pooled_connection::deadpool::Pool;
 use diesel_async::{AsyncPgConnection, RunQueryDsl as _};
+use testcontainers::ImageExt as _;
 use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 use tokio::sync::Mutex;
@@ -89,7 +90,17 @@ async fn start_pg() -> (
     String,
     testcontainers::ContainerAsync<Postgres>,
 ) {
-    let container = Postgres::default()
+    start_pg_from(Postgres::default().into()).await
+}
+
+async fn start_pg_from(
+    request: testcontainers::ContainerRequest<Postgres>,
+) -> (
+    Pool<AsyncPgConnection>,
+    String,
+    testcontainers::ContainerAsync<Postgres>,
+) {
+    let container = request
         .start()
         .await
         .expect("failed to start postgres container");
@@ -980,6 +991,50 @@ async fn a_failing_dataset_is_reported_without_aborting_the_run() {
     assert!(failure.metadata.contains_key("error"), "{failure:?}");
 }
 
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_batch_that_fails_after_the_count_reports_the_count() {
+    // The count succeeds and the batch DELETE fails. The report keeps the
+    // count and names the table.
+    let (pool, _url, _container) = start_pg().await;
+    insert_assignment(&pool, "old-actor", 400).await;
+    {
+        let mut conn = pool.get().await.expect("conn");
+        diesel::sql_query(
+            "CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'delete refused'; END $$",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("create function");
+        diesel::sql_query(
+            "CREATE TRIGGER refuse_delete BEFORE DELETE ON autumn_experiment_assignments \
+             FOR EACH ROW EXECUTE PROCEDURE refuse_delete()",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("create trigger");
+    }
+
+    let state = state_with(&pool, config_with_windows());
+    let reports = run_retention(&state, &RetentionRunOptions::default())
+        .await
+        .expect("the run itself must not fail");
+
+    let assignments = reports
+        .iter()
+        .find(|r| r.dataset == "experiment_assignments")
+        .expect("reported");
+    let error = assignments.error.as_deref().expect("the batch failed");
+    assert!(
+        error.contains("autumn_experiment_assignments") && error.contains("delete refused"),
+        "{error}"
+    );
+    assert_eq!(assignments.eligible_rows, Some(1), "{assignments:?}");
+    assert_eq!(assignments.rows_removed, 0, "{assignments:?}");
+    assert!(assignments.truncated, "{assignments:?}");
+}
+
 /// An audit sink whose every write fails, like a full archive disk.
 struct UnwritableAuditSink;
 
@@ -1128,5 +1183,622 @@ async fn a_completed_sweep_reports_truncated_false_and_audits_it() {
         event.metadata.get("truncated").map(String::as_str),
         Some("false"),
         "a drained sweep must record completeness honestly: {event:?}"
+    );
+}
+
+// ── Batches find their rows by ctid ──────────────────────────────────────
+
+#[derive(Debug, diesel::QueryableByName)]
+struct ScanRow {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    relname: String,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    pkey_scans: i64,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    inserted: i64,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    deleted: i64,
+}
+
+/// For each sweep table: the scans of its primary-key index, and the rows
+/// inserted into it and deleted from it, from the statistics views. A new
+/// connection each call reads a fresh statistics snapshot.
+fn sweep_table_stats(url: &str) -> Vec<ScanRow> {
+    let mut conn = PgConnection::establish(url).expect("db connection");
+    diesel::RunQueryDsl::load(
+        diesel::sql_query(
+            "SELECT t.relname::TEXT AS relname, \
+                    COALESCE(SUM(i.idx_scan), 0)::BIGINT AS pkey_scans, \
+                    t.n_tup_ins AS inserted, t.n_tup_del AS deleted \
+             FROM pg_stat_user_tables t \
+             JOIN pg_stat_user_indexes i ON i.relid = t.relid \
+             JOIN pg_index x ON x.indexrelid = i.indexrelid AND x.indisprimary \
+             WHERE t.relname IN ('autumn_jobs', 'autumn_job_tracking', \
+                                 'autumn_repository_commit_hooks', \
+                                 'autumn_experiment_assignments') \
+             GROUP BY t.relname, t.n_tup_ins, t.n_tup_del \
+             ORDER BY 1",
+        ),
+        &mut conn,
+    )
+    .expect("statistics")
+}
+
+/// Wait until the statistics of all four sweep tables satisfy `done`, then a
+/// second more for late messages. Postgres 11 sends statistics when a session
+/// ends or goes idle, and delivers them a little later.
+async fn settled_stats(url: &str, done: impl Fn(&ScanRow) -> bool) -> Vec<ScanRow> {
+    for _ in 0..100 {
+        let stats = sweep_table_stats(url);
+        if stats.len() == 4 && stats.iter().all(&done) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let stats = sweep_table_stats(url);
+    assert_eq!(stats.len(), 4, "the statistics of the sweep tables");
+    assert!(
+        stats.iter().all(&done),
+        "the statistics did not arrive: {stats:?}"
+    );
+    stats
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_sweep_never_scans_a_primary_key_index() {
+    // The sub-select already found each row. A batch that finds it again by key
+    // scans the primary-key index for each row.
+    const ROWS: i64 = 3_000;
+    let (_pool, url, _container) = start_pg().await;
+    let mut setup = PgConnection::establish(&url).expect("db connection");
+    setup
+        .batch_execute(&format!(
+            "INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT md5(g::TEXT), 'demo', 'completed', NOW() - INTERVAL '90 days', \
+                    NOW() - INTERVAL '90 days' FROM generate_series(1, {ROWS}) g; \
+             INSERT INTO autumn_job_tracking (key, record, updated_at, expires_at) \
+             SELECT md5(g::TEXT), '{{}}'::JSONB, NOW() - INTERVAL '90 days', \
+                    NOW() + INTERVAL '365 days' FROM generate_series(1, {ROWS}) g; \
+             INSERT INTO autumn_repository_commit_hooks \
+                 (id, handler_key, hook_name, status, enqueued_at, finished_at) \
+             SELECT md5(g::TEXT), 'h', 'after_save', 'completed', \
+                    NOW() - INTERVAL '90 days', NOW() - INTERVAL '90 days' \
+             FROM generate_series(1, {ROWS}) g; \
+             INSERT INTO autumn_experiment_assignments (experiment, actor, variant, assigned_at) \
+             SELECT 'gone', md5(g::TEXT), 'control', NOW() - INTERVAL '90 days' \
+             FROM generate_series(1, {ROWS}) g; \
+             ANALYZE;"
+        ))
+        .expect("seed");
+    drop(setup);
+    let before = settled_stats(&url, |row| row.inserted == ROWS).await;
+
+    // A pool of its own: closing it ends its sessions, which sends their statistics.
+    let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&url);
+    let sweep_pool = Pool::builder(manager).max_size(1).build().expect("pool");
+    let mut config = config_with_windows();
+    config.retention.commit_hooks = Some("30d".to_owned());
+    let state = state_with(&sweep_pool, config);
+    let reports = run_retention(&state, &RetentionRunOptions::default())
+        .await
+        .expect("sweep");
+    for dataset in [
+        "job_history",
+        "job_tracking",
+        "commit_hooks",
+        "experiment_assignments",
+    ] {
+        let report = reports
+            .iter()
+            .find(|r| r.dataset == dataset)
+            .expect("reported");
+        assert_eq!(report.error, None, "{report:?}");
+        assert_eq!(report.rows_removed, 3_000, "{report:?}");
+    }
+    drop(state);
+    sweep_pool.close();
+    drop(sweep_pool);
+    let after = settled_stats(&url, |row| row.deleted == ROWS).await;
+
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(
+            after.pkey_scans, before.pkey_scans,
+            "the sweep of {} scanned its primary-key index",
+            after.relname
+        );
+    }
+
+    // The counter works: one lookup by key shows as one primary-key scan.
+    let mut probe = PgConnection::establish(&url).expect("db connection");
+    probe
+        .batch_execute("SET enable_seqscan = off; SELECT 1 FROM autumn_jobs WHERE id = 'x';")
+        .expect("probe");
+    drop(probe);
+    let jobs_scans = |stats: &[ScanRow]| {
+        stats
+            .iter()
+            .find(|row| row.relname == "autumn_jobs")
+            .map(|row| row.pkey_scans)
+    };
+    let expected = jobs_scans(&after).map(|scans| scans + 1);
+    let mut probed = sweep_table_stats(&url);
+    for _ in 0..100 {
+        if jobs_scans(&probed) == expected {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        probed = sweep_table_stats(&url);
+    }
+    assert_eq!(
+        jobs_scans(&probed),
+        expected,
+        "the key lookup was not counted"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_job_replayed_while_a_batch_waits_on_it_survives() {
+    let (pool, url, _container) = start_pg().await;
+    for i in 0..5 {
+        insert_job(&pool, &format!("old-{i}"), "completed", 90).await;
+    }
+
+    // Another session replays `old-0` and updates `old-1`, and holds both row locks. The
+    // update moves `old-1` to a new ctid, and `old-1` stays stale.
+    let mut holder = PgConnection::establish(&url).expect("db connection");
+    holder
+        .batch_execute(
+            "BEGIN; \
+             UPDATE autumn_jobs SET status = 'enqueued', finished_at = NULL WHERE id = 'old-0'; \
+             UPDATE autumn_jobs SET attempt = attempt + 1 WHERE id = 'old-1';",
+        )
+        .expect("hold the rows");
+
+    let state = state_with(&pool, config_with_windows());
+    let options = RetentionRunOptions {
+        dry_run: false,
+        dataset: Some("job_history"),
+    };
+    let sweep = run_retention(&state, &options);
+    let release = async {
+        let mut watcher = PgConnection::establish(&url).expect("db connection");
+        let mut waited = false;
+        for _ in 0..200 {
+            let rows: Vec<CountRow> = diesel::RunQueryDsl::load(
+                diesel::sql_query(
+                    "SELECT COUNT(*) AS count FROM pg_stat_activity \
+                     WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM autumn_jobs%'",
+                ),
+                &mut watcher,
+            )
+            .expect("activity");
+            if rows[0].count > 0 {
+                waited = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        holder.batch_execute("COMMIT").expect("commit");
+        waited
+    };
+    let (reports, waited) = tokio::join!(sweep, release);
+    let reports = reports.expect("sweep");
+
+    assert!(waited, "the batch never waited on the held rows");
+    assert_eq!(reports[0].error, None, "{:?}", reports[0]);
+    assert_eq!(
+        ids(&pool, "SELECT id AS value FROM autumn_jobs ORDER BY id").await,
+        vec!["old-0".to_owned()],
+        "the replayed job survives, and the updated job is swept"
+    );
+    assert_eq!(reports[0].rows_removed, 4);
+    assert!(!reports[0].truncated, "{:?}", reports[0]);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn every_table_drains_past_one_batch_and_keeps_its_fresh_rows() {
+    // A batch names its rows by `ctid`. Stale rows and kept rows share heap
+    // pages. An update before the sweep gives every row a new `ctid`.
+    let (pool, url, _container) = start_pg().await;
+    insert_experiment(&pool, "live", "running").await;
+    PgConnection::establish(&url)
+        .expect("db connection")
+        .batch_execute(
+            "INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT 'job-' || g, 'demo', 'completed', NOW() - age, NOW() - age \
+             FROM generate_series(1, 1500) AS g, \
+                  LATERAL (SELECT CASE WHEN g % 3 = 0 THEN INTERVAL '1 day' \
+                                       ELSE INTERVAL '90 days' END AS age) AS a; \
+             INSERT INTO autumn_job_tracking (key, record, updated_at, expires_at) \
+             SELECT 'key-' || g, '{}'::JSONB, \
+                    NOW() - CASE WHEN g % 3 = 0 THEN INTERVAL '1 day' \
+                                 ELSE INTERVAL '90 days' END, \
+                    NOW() + INTERVAL '365 days' \
+             FROM generate_series(1, 1500) AS g; \
+             INSERT INTO autumn_repository_commit_hooks \
+                 (id, handler_key, hook_name, status, enqueued_at, finished_at) \
+             SELECT 'hook-' || g, 'h', 'after_save', 'completed', NOW() - age, NOW() - age \
+             FROM generate_series(1, 1500) AS g, \
+                  LATERAL (SELECT CASE WHEN g % 3 = 0 THEN INTERVAL '1 day' \
+                                       ELSE INTERVAL '90 days' END AS age) AS a; \
+             INSERT INTO autumn_experiment_assignments \
+                 (experiment, actor, variant, assigned_at) \
+             SELECT CASE WHEN g % 3 = 0 THEN 'live' ELSE 'gone' END, 'actor-' || g, \
+                    'control', NOW() - INTERVAL '90 days' \
+             FROM generate_series(1, 1500) AS g; \
+             UPDATE autumn_jobs SET name = 'moved'; \
+             UPDATE autumn_job_tracking SET record = '{\"moved\": true}'::JSONB; \
+             UPDATE autumn_repository_commit_hooks SET hook_name = 'moved'; \
+             UPDATE autumn_experiment_assignments SET variant = 'moved';",
+        )
+        .expect("seed");
+
+    let mut config = config_with_windows();
+    config.retention.commit_hooks = Some("30d".to_owned());
+    let state = state_with(&pool, config);
+    let reports = run_retention(&state, &RetentionRunOptions::default())
+        .await
+        .expect("sweep");
+
+    for (dataset, table) in [
+        ("job_history", "autumn_jobs"),
+        ("job_tracking", "autumn_job_tracking"),
+        ("commit_hooks", "autumn_repository_commit_hooks"),
+        ("experiment_assignments", "autumn_experiment_assignments"),
+    ] {
+        let report = reports
+            .iter()
+            .find(|r| r.dataset == dataset)
+            .unwrap_or_else(|| panic!("{dataset} reported"));
+        assert_eq!(report.error, None, "{report:?}");
+        assert_eq!(report.eligible_rows, Some(1_000), "{report:?}");
+        assert_eq!(report.rows_removed, 1_000, "{report:?}");
+        assert!(!report.truncated, "{report:?}");
+        assert_eq!(
+            count(&pool, &format!("SELECT COUNT(*) AS count FROM {table}")).await,
+            500,
+            "{table} keeps every fresh row"
+        );
+    }
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT COUNT(*) AS count FROM autumn_experiment_assignments \
+             WHERE experiment <> 'live'"
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_row_rewritten_while_its_batch_waits_is_swept_by_the_next_lap() {
+    // A batch finds its rows by tuple address. A concurrent UPDATE gives a row a new address.
+    // On Postgres 16 the TID scan skips that row, so batch 2 deletes nothing. It selected
+    // fewer rows than the batch size, so the next batch starts a new lap at block 0, and
+    // that lap deletes the row.
+    let (pool, _url, _container) = start_pg_from(Postgres::default().with_tag("16-alpine")).await;
+    {
+        // 500 old stale rows fill batch 1. The scrubbed row is the youngest stale row, so it is
+        // alone in batch 2. The fresh rows and ANALYZE give the planner production statistics.
+        let mut conn = pool.get().await.expect("conn");
+        diesel_async::SimpleAsyncConnection::batch_execute(
+            &mut *conn,
+            "INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT 'old-' || g, 'demo', 'completed', NOW() - INTERVAL '90 days', \
+                    NOW() - INTERVAL '90 days' FROM generate_series(1, 500) AS g; \
+             INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT 'fresh-' || g, 'demo', 'completed', NOW(), NOW() \
+             FROM generate_series(1, 5000) AS g; \
+             INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             VALUES ('scrubbed', 'demo', 'completed', NOW() - INTERVAL '31 days', \
+                     NOW() - INTERVAL '31 days'); \
+             ANALYZE autumn_jobs",
+        )
+        .await
+        .expect("seed");
+    }
+
+    // A scrub rewrites the stale row and keeps it stale. The scrub transaction holds the row
+    // lock until COMMIT.
+    let mut scrub = pool.get().await.expect("conn");
+    diesel_async::SimpleAsyncConnection::batch_execute(
+        &mut *scrub,
+        "BEGIN; UPDATE autumn_jobs SET last_error = NULL WHERE id = 'scrubbed'",
+    )
+    .await
+    .expect("scrub");
+
+    let state = state_with(&pool, config_with_windows());
+    let options = RetentionRunOptions {
+        dry_run: false,
+        dataset: Some("job_history"),
+    };
+    let (first, plan) = tokio::join!(run_retention(&state, &options), async {
+        // Wait until the batch DELETE waits on the scrubbed row's lock.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let batch = loop {
+            let waiting = ids(
+                &pool,
+                "SELECT query AS value FROM pg_stat_activity \
+                 WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM autumn_jobs%'",
+            )
+            .await;
+            if let Some(batch) = waiting.into_iter().next() {
+                break batch;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the batch DELETE never waited on the scrubbed row"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        // The plan of the statement the sweep sent, with the same statistics.
+        let plan = plan_of(&pool, &batch).await;
+        diesel_async::SimpleAsyncConnection::batch_execute(&mut *scrub, "COMMIT")
+            .await
+            .expect("commit scrub");
+        plan
+    });
+    drop(scrub);
+    assert!(
+        plan.contains("TID Cond: (ctid = ANY"),
+        "the batch DELETE must read its rows with a TID scan:\n{plan}"
+    );
+
+    let first = first.expect("sweep");
+    assert_eq!(first[0].eligible_rows, Some(501), "{:?}", first[0]);
+    assert_eq!(first[0].rows_removed, 501, "{:?}", first[0]);
+    assert!(!first[0].truncated, "{:?}", first[0]);
+    assert_eq!(
+        count(&pool, "SELECT COUNT(*) AS count FROM autumn_jobs").await,
+        5_000
+    );
+
+    let second = run_retention(&state, &options).await.expect("second sweep");
+    assert_eq!(second[0].rows_removed, 0, "{:?}", second[0]);
+    assert!(!second[0].truncated, "{:?}", second[0]);
+}
+
+#[derive(diesel::QueryableByName)]
+struct PlanRow {
+    #[diesel(sql_type = diesel::sql_types::Text, column_name = "QUERY PLAN")]
+    line: String,
+}
+
+/// `EXPLAIN (COSTS OFF)` of a sweep batch, with a 30-day cutoff in place of `$1`. `$2` is a
+/// tuple-id array in a heap-order `DELETE`, and the batch size in other batches.
+async fn plan_of(pool: &Pool<AsyncPgConnection>, batch: &str) -> String {
+    let mut conn = pool.get().await.expect("conn");
+    let sql = batch
+        .replace("$1", "(NOW() - INTERVAL '30 days')")
+        .replace("$2::tid[]", "'{\"(0,1)\"}'::tid[]")
+        .replace("$2", "500");
+    diesel::sql_query(format!("EXPLAIN (COSTS OFF) {sql}"))
+        .load::<PlanRow>(&mut conn)
+        .await
+        .expect("explain")
+        .into_iter()
+        .map(|row| row.line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_batch_that_fails_mid_pass_reports_the_rows_already_removed() {
+    // Each batch autocommits. When batch 2 fails, the 500 rows of batch 1 are gone, and the
+    // report must say so with the cutoff, the error and `truncated`.
+    let (pool, _url, _container) = start_pg().await;
+    {
+        // 500 old stale rows fill batch 1. The poison row is the youngest stale row, so it is
+        // in batch 2. A trigger makes any DELETE of the poison row fail.
+        let mut conn = pool.get().await.expect("conn");
+        diesel_async::SimpleAsyncConnection::batch_execute(
+            &mut *conn,
+            "INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             SELECT 'old-' || g, 'demo', 'completed', NOW() - INTERVAL '90 days', \
+                    NOW() - INTERVAL '90 days' FROM generate_series(1, 500) AS g; \
+             INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+             VALUES ('poison', 'demo', 'completed', NOW() - INTERVAL '31 days', \
+                     NOW() - INTERVAL '31 days'); \
+             CREATE FUNCTION refuse_poison() RETURNS trigger AS $$ \
+             BEGIN \
+               IF OLD.id = 'poison' THEN RAISE EXCEPTION 'poison row'; END IF; \
+               RETURN OLD; \
+             END $$ LANGUAGE plpgsql; \
+             CREATE TRIGGER refuse_poison BEFORE DELETE ON autumn_jobs \
+             FOR EACH ROW EXECUTE PROCEDURE refuse_poison()",
+        )
+        .await
+        .expect("seed");
+    }
+
+    let state = state_with(&pool, config_with_windows());
+    let reports = run_retention(
+        &state,
+        &RetentionRunOptions {
+            dry_run: false,
+            dataset: Some("job_history"),
+        },
+    )
+    .await
+    .expect("the run itself must not fail");
+
+    let report = &reports[0];
+    assert_eq!(report.rows_removed, 500, "{report:?}");
+    assert_eq!(report.eligible_rows, Some(501), "{report:?}");
+    assert!(report.truncated, "{report:?}");
+    assert!(report.cutoff.is_some(), "{report:?}");
+    let error = report
+        .error
+        .as_deref()
+        .expect("the failed batch is reported");
+    assert!(
+        error.contains("retention sweep of autumn_jobs failed") && error.contains("poison row"),
+        "{error}"
+    );
+    assert_eq!(
+        ids(&pool, "SELECT id AS value FROM autumn_jobs").await,
+        vec!["poison".to_owned()]
+    );
+}
+
+// ── Heap-order batches start at a block (#3889) ─────────────────────────
+
+#[derive(Debug, diesel::QueryableByName)]
+struct ReadRow {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    read: i64,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    deleted: i64,
+}
+
+/// The tuples that scans and fetches read from `table`, and the rows deleted
+/// from it. A new connection reads a fresh statistics snapshot.
+fn table_reads(url: &str, table: &str) -> ReadRow {
+    let mut conn = PgConnection::establish(url).expect("db connection");
+    let mut rows: Vec<ReadRow> = diesel::RunQueryDsl::load(
+        diesel::sql_query(format!(
+            "SELECT (seq_tup_read + COALESCE(idx_tup_fetch, 0))::BIGINT AS read, \
+                    n_tup_del AS deleted \
+             FROM pg_stat_user_tables WHERE relname = '{table}'"
+        )),
+        &mut conn,
+    )
+    .expect("statistics");
+    rows.pop().expect("a statistics row")
+}
+
+/// The statistics of `table` once `deleted` rows show as deleted.
+async fn settled_reads(url: &str, table: &str, deleted: i64) -> ReadRow {
+    for _ in 0..100 {
+        if table_reads(url, table).deleted >= deleted {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let reads = table_reads(url, table);
+    assert_eq!(reads.deleted, deleted, "the statistics of {table}");
+    reads
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_heap_order_pass_reads_each_row_a_bounded_number_of_times() {
+    // A kept row follows each stale row. A batch that starts at block 0 reads again each
+    // kept row that earlier batches passed, so the pass reads the square of its rows. A
+    // batch that starts where the last batch stopped reads each row about once per lap.
+    // Postgres 14 and later read from a block with a Tid Range Scan.
+    const ROWS: i64 = 40_000;
+    let (pool, url, _container) = start_pg_from(Postgres::default().with_tag("16-alpine")).await;
+    insert_experiment(&pool, "live", "running").await;
+    PgConnection::establish(&url)
+        .expect("db connection")
+        .batch_execute(&format!(
+            "INSERT INTO autumn_jobs \
+                 (id, name, status, enqueued_at, finished_at, unique_key, unique_window) \
+             SELECT 'job-' || g, 'demo', 'completed', NOW() - INTERVAL '90 days', \
+                    NOW() - INTERVAL '90 days', \
+                    CASE WHEN g % 2 = 0 THEN 'unique-' || g END, \
+                    CASE WHEN g % 2 = 0 THEN 'ttl' END \
+             FROM generate_series(1, {ROWS}) AS g; \
+             INSERT INTO autumn_experiment_assignments \
+                 (experiment, actor, variant, assigned_at) \
+             SELECT CASE WHEN g % 2 = 0 THEN 'live' ELSE 'gone' END, 'actor-' || g, \
+                    'control', NOW() - INTERVAL '90 days' \
+             FROM generate_series(1, {ROWS}) AS g; \
+             ANALYZE;"
+        ))
+        .expect("seed");
+    let tables = ["autumn_jobs", "autumn_experiment_assignments"];
+    let mut before = Vec::new();
+    for table in tables {
+        before.push(settled_reads(&url, table, 0).await);
+    }
+
+    // A pool of its own: closing it ends its sessions, which sends their statistics.
+    let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&url);
+    let sweep_pool = Pool::builder(manager).max_size(1).build().expect("pool");
+    let state = state_with(&sweep_pool, config_with_windows());
+    let reports = run_retention(&state, &RetentionRunOptions::default())
+        .await
+        .expect("sweep");
+    for dataset in ["job_history", "experiment_assignments"] {
+        let report = reports
+            .iter()
+            .find(|r| r.dataset == dataset)
+            .expect("reported");
+        assert_eq!(report.error, None, "{report:?}");
+        assert_eq!(report.rows_removed, 20_000, "{report:?}");
+        assert!(!report.truncated, "{report:?}");
+    }
+    drop(state);
+    sweep_pool.close();
+    drop(sweep_pool);
+
+    for (table, before) in tables.into_iter().zip(before) {
+        let after = settled_reads(&url, table, 20_000).await;
+        let read = after.read - before.read;
+        // Two counts read each row once. Each lap reads each row once more. The deletes
+        // fetch each stale row once. Without a start block, the pass reads about 10x.
+        assert!(
+            read <= 5 * ROWS,
+            "the pass of {table} read {read} tuples of a {ROWS}-row table"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_pass_that_stops_at_the_batch_cap_reports_truncated() {
+    // Each DELETE statement writes a new stale row, so every batch finds a row and the
+    // pass stops at the batch cap with a stale row left.
+    let (pool, _url, _container) = start_pg().await;
+    {
+        let mut conn = pool.get().await.expect("conn");
+        diesel_async::SimpleAsyncConnection::batch_execute(
+            &mut *conn,
+            "CREATE SEQUENCE refill_ids; \
+             CREATE FUNCTION refill() RETURNS trigger AS $$ \
+             BEGIN \
+               INSERT INTO autumn_jobs (id, name, status, enqueued_at, finished_at) \
+               VALUES ('refill-' || nextval('refill_ids'), 'demo', 'completed', \
+                       NOW() - INTERVAL '90 days', NOW() - INTERVAL '90 days'); \
+               RETURN NULL; \
+             END $$ LANGUAGE plpgsql; \
+             CREATE TRIGGER refill AFTER DELETE ON autumn_jobs \
+             FOR EACH STATEMENT EXECUTE PROCEDURE refill()",
+        )
+        .await
+        .expect("seed");
+    }
+    insert_job(&pool, "old", "completed", 90).await;
+
+    let state = state_with(&pool, config_with_windows());
+    let reports = run_retention(
+        &state,
+        &RetentionRunOptions {
+            dry_run: false,
+            dataset: Some("job_history"),
+        },
+    )
+    .await
+    .expect("sweep");
+
+    let report = &reports[0];
+    assert_eq!(report.error, None, "{report:?}");
+    assert_eq!(report.eligible_rows, Some(1), "{report:?}");
+    assert_eq!(report.rows_removed, 1_000, "one row per batch: {report:?}");
+    assert!(report.truncated, "{report:?}");
+    assert_eq!(
+        count(&pool, "SELECT COUNT(*) AS count FROM autumn_jobs").await,
+        1
     );
 }

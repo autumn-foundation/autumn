@@ -276,6 +276,16 @@ const fn outcome(log: &WebhookDeliveryLog) -> Outcome {
     }
 }
 
+/// `true` when [`log_with_outcome`] reads the stored log before it writes.
+///
+/// Only a failure uses the stored log: it decides whether the failure is new
+/// or one the counter already holds. A success resets the counter and a
+/// pending log leaves it alone, so neither needs the read. The upsert's own
+/// condition (`SKIP_IGNORED_SQL`) still checks the stored row for them.
+const fn reads_stored_log(log: &WebhookDeliveryLog) -> bool {
+    matches!(outcome(log), Outcome::Failure)
+}
+
 /// A durable [`OutboundWebhookHandler`] on the app database.
 ///
 /// Call [`ensure_schema`](Self::ensure_schema) once at boot, or apply
@@ -489,16 +499,20 @@ async fn log_with_outcome(
     use scoped_futures::ScopedFutureExt as _;
     crate::db::scoped_transaction(conn, |conn| {
         async move {
-            let stored = diesel::sql_query(sql(&format!(
-                "SELECT {LOG_COLUMNS} FROM autumn_webhook_deliveries WHERE id = $1"
-            )))
-            .bind::<Text, _>(&log.id)
-            .get_result::<LogRow>(&mut *conn)
-            .await
-            .optional()?
-            .map(LogRow::into_log)
-            .transpose()?;
-            let counted = super::log_delivery_repeats_failure(stored.as_ref(), log);
+            let counted = if reads_stored_log(log) {
+                let stored = diesel::sql_query(sql(&format!(
+                    "SELECT {LOG_COLUMNS} FROM autumn_webhook_deliveries WHERE id = $1"
+                )))
+                .bind::<Text, _>(&log.id)
+                .get_result::<LogRow>(&mut *conn)
+                .await
+                .optional()?
+                .map(LogRow::into_log)
+                .transpose()?;
+                super::log_delivery_repeats_failure(stored.as_ref(), log)
+            } else {
+                false
+            };
             let upsert = format!("{UPSERT_LOG_SQL}{SKIP_IGNORED_SQL}");
             if write_log_on(conn, log, &upsert).await? == 0 {
                 return Ok(false); // a final log, or a duplicate outcome
@@ -665,6 +679,41 @@ mod tests {
         assert_eq!(outcome(&log(Some(302), None)), Outcome::Failure);
         assert_eq!(outcome(&log(None, Some("timeout"))), Outcome::Failure);
         assert_eq!(outcome(&log(None, None)), Outcome::Pending);
+    }
+
+    #[test]
+    fn only_a_failure_reads_the_stored_log() {
+        assert!(!reads_stored_log(&log(Some(200), None)));
+        assert!(!reads_stored_log(&log(Some(204), None)));
+        assert!(!reads_stored_log(&log(None, None)));
+        assert!(reads_stored_log(&log(Some(500), Some("500"))));
+        assert!(reads_stored_log(&log(Some(302), None)));
+        assert!(reads_stored_log(&log(None, Some("timeout"))));
+    }
+
+    /// The read is skipped only where its answer is not used: for a success
+    /// or a pending log, `counted` is never consulted, and
+    /// `log_delivery_repeats_failure` is `false` for any success.
+    #[test]
+    fn a_skipped_read_cannot_change_the_outcome() {
+        let stored_variants = [
+            None,
+            Some(log(None, None)),
+            Some(log(Some(200), None)),
+            Some(log(Some(500), Some("500"))),
+            Some(log(None, Some("timeout"))),
+        ];
+        for stored in &stored_variants {
+            let success = log(Some(200), None);
+            assert!(!super::super::log_delivery_repeats_failure(
+                stored.as_ref(),
+                &success
+            ));
+        }
+        for new in [log(Some(200), None), log(None, None)] {
+            assert_ne!(outcome(&new), Outcome::Failure);
+            assert!(!reads_stored_log(&new));
+        }
     }
 
     #[test]

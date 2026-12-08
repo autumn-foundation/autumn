@@ -124,7 +124,7 @@ for change in &delta.changes {
 // Prove the stored history was never rewritten.
 let report = repo.ledger_verify(id).await?;
 if let Some(broken) = &report.broken {
-    tracing::error!(seq = broken.seq, kind = %broken.kind, "{}", broken.detail);
+    autumn_web::reexports::tracing::error!(seq = broken.seq, kind = %broken.kind, "{}", broken.detail);
 }
 
 // The raw chain, oldest first.

@@ -5,7 +5,7 @@ verus! {
 // Named role presets (issue #3543, ADR 0035).
 //
 // The runtime is `RolePreset::capabilities` and `RolePreset::validate` in
-// `crates/autumn-web/src/config.rs`. A preset is a built-in base plus optional
+// `crates/autumn-web/src/config/roles.rs`. A preset is a built-in base plus optional
 // overrides. The proofs show:
 //
 // - A preset never runs a capability that its base does not run.

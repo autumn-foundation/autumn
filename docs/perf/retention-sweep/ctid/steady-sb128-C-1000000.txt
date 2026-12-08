@@ -1,0 +1,9 @@
+== steady tick (rows=1000000)
+              tbl               | calls | rows | buffers 
+--------------------------------+-------+------+---------
+ autumn_experiment_assignments  |     3 |  527 |   34200
+ autumn_job_tracking            |     3 |  657 |    1531
+ autumn_jobs                    |     3 |  543 |   21049
+ autumn_repository_commit_hooks |     3 |  618 |    1391
+(4 rows)
+

@@ -1,0 +1,52 @@
+//! The markup of {{project_name}}, with no database and no app build.
+//!
+//! A handler in the app loads its data, builds a view model and calls a
+//! function here. A fixture builds the same view model by hand, so each state
+//! is one fixture. `autumn dev --ui` serves the fixtures with real htmx and
+//! reloads the page on each save. `autumn generate ui <name>` adds a
+//! component.
+
+pub mod components;
+
+use autumn_ui::fixture::{Catalogue, Fixture};
+use autumn_ui::preview::WIDGETS_CSS_PATH;
+use autumn_ui::{AssetUrls, Document, scripts};
+use maud::{Markup, html};
+
+/// The app's stylesheets and scripts. The preview shows each fragment
+/// fixture in it.
+#[must_use]
+pub fn shell(title: &str, body: Markup) -> Document {
+    Document::new(title, body)
+        .stylesheet(WIDGETS_CSS_PATH)
+        .stylesheet("/static/css/autumn.css")
+        .deferred_script(scripts::HTMX_JS_PATH)
+}
+
+/// The body of the welcome page. The app's `/` handler calls it.
+#[must_use]
+pub fn welcome(app_name: &str) -> Markup {
+    let greeting = components::greeting::GreetingView::sample();
+    html! {
+        h1 { "Welcome to " (app_name) "!" }
+        p {
+            "Edit " code { "{{project_name}}-ui/src/lib.rs" }
+            " and save. " code { "autumn dev --ui" } " reloads the page."
+        }
+        (components::greeting::greeting(&greeting))
+    }
+}
+
+fn welcome_page(assets: &dyn AssetUrls) -> Markup {
+    shell("Welcome", welcome("{{project_name}}")).render(assets)
+}
+
+/// Every fixture and mock route, for `autumn dev --ui` and
+/// `tests/catalogue.rs`.
+#[must_use]
+pub fn catalogue() -> Catalogue {
+    let catalogue = Catalogue::new()
+        .shell(shell)
+        .fixture(Fixture::page("welcome", "Welcome page", welcome_page).group("Pages"));
+    components::register(catalogue)
+}

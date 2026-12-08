@@ -838,7 +838,7 @@ use autumn_web::db::sqlite_types::SqliteUuid;
 
 let id: SqliteUuid = some_uuid.into();
 assert_eq!(id.to_string(), some_uuid.to_string());
-let back: uuid::Uuid = *id;
+let back: autumn_web::reexports::uuid::Uuid = *id;
 ```
 
 Both store `TEXT`, and both write a **canonical** form, because SQLite compares

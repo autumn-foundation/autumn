@@ -222,7 +222,59 @@ autumn experiments conclude checkout_v2 treatment
 
 # Pin a QA actor to a specific variant
 autumn experiments override checkout_v2 qa@example.com treatment
+
+# Check that assignment follows the weights
+autumn experiments srm checkout_v2
 ```
+
+### Sample ratio mismatch
+
+Check the split before you read an experiment's results. If the weights say
+50/50 and the assignments table says 52/48 over 100,000 actors, chance does
+not explain it: something is losing or duplicating actors on one side. A
+redirect that drops the cookie, a crash in one variant's handler, or a bot
+filter that sees only one branch all do this. Every metric the experiment
+reports is then biased, in a direction you cannot know.
+
+`autumn experiments srm` counts the actors bucketed into each variant and runs
+a chi-square goodness-of-fit test against the split the weights predict:
+
+```text
+Sample ratio check: checkout_v2 (all assignments, overrides excluded)
+
+  variant    weight      expected    observed  deviation
+  control        50       50000.0       52000     +4.00%
+  treatment      50       50000.0       48000     -4.00%
+
+  chi-square 160.000 on 1 df, p = 1.131e-36
+  ✗ Sample ratio mismatch: do not trust this experiment's results until you find why: ...
+```
+
+- **Overrides are left out.** They are pinned by hand, not bucketed.
+- **Only assignments since the weights were last set count.** Sticky
+  assignments made under older weights were bucketed against a split the
+  experiment no longer has. The window opens at the last `created`, `updated`
+  or `set_weights` entry in the change log, plus a settle time (`--settle`,
+  default 300 seconds). Replicas serve their cached weights while they reload,
+  so an assignment made just after a change can still follow the old split.
+  One of those landing in a variant the new weights turned off would otherwise
+  read as a mismatch forever.
+- **Expected counts come from the bucketer, not the weight ratio.** Actors
+  hash into 10,000 buckets, and each variant's share is the buckets the
+  framework actually gives it. Weights that do not divide 10,000 evenly (say
+  `1` and `99999`) get a share that differs from the ratio, and the check uses
+  the real one.
+- **An assignment to a variant with no bucket, or to an unknown variant, is
+  always a mismatch.** Bucketing cannot produce one. A zero weight has no
+  bucket, and neither does a weight too small for one bucket's width.
+- **Too few assignments is inconclusive, not healthy.** The test needs an
+  expected count of at least 5 in every variant.
+
+The default significance level is `0.0005`, strict on purpose: you run the
+check often, and a real mismatch is usually many orders of magnitude below it.
+Change it with `--alpha`. `--json` prints the report for a dashboard or a CI
+step. The command exits 0 when healthy or inconclusive, and 3 on a mismatch
+(1 and 2 are command and connection errors).
 
 ---
 

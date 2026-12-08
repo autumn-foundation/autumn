@@ -117,6 +117,17 @@ struct HitRow {
     score: f64,
 }
 
+/// One row of a keyword page: the hit, plus the size of the whole match set.
+#[derive(diesel::QueryableByName)]
+struct PagedHitRow {
+    #[diesel(sql_type = BigInt)]
+    record_id: i64,
+    #[diesel(sql_type = Double)]
+    score: f64,
+    #[diesel(sql_type = BigInt)]
+    total: i64,
+}
+
 #[derive(diesel::QueryableByName)]
 struct CountRow {
     #[diesel(sql_type = BigInt)]
@@ -1382,18 +1393,6 @@ impl SearchBackend for PostgresSearchStore {
                  AND search_vector @@ plainto_tsquery($2::text::regconfig, $3){predicate}"
             );
 
-            let total = bind_all(
-                diesel::sql_query(format!(
-                    "SELECT COUNT(*)::bigint AS total FROM {DOCUMENTS_TABLE} WHERE {where_clause}"
-                ))
-                .into_boxed::<autumn_web::RuntimeBackend>(),
-                head.iter().cloned().chain(binds.iter().cloned()),
-            )
-            .get_result::<CountRow>(&mut conn)
-            .await
-            .map_err(SearchError::backend)?
-            .total;
-
             // LIMIT/OFFSET are BOUND: interpolating them would mint a distinct
             // prepared statement per page, which the unbounded statement cache
             // never evicts.
@@ -1401,24 +1400,55 @@ impl SearchBackend for PostgresSearchStore {
             let offset_param = param.saturating_add(1);
             let size = i64::from(query.page.size());
             let offset = i64::from(query.page.page().saturating_sub(1)).saturating_mul(size);
+            // The page and the total come from one scan: `COUNT(*) OVER ()`
+            // runs over the whole match set before ORDER BY/LIMIT/OFFSET cut
+            // it to the page, so each row carries the total. A separate
+            // COUNT statement re-ran the same bitmap heap scan (and, for a
+            // term common enough that the planner filters on the heap,
+            // detoasted every matching search_vector again). One statement
+            // also reads the page and its total from one snapshot.
+            //
+            // `OFFSET 0` keeps the subquery from being pulled up, so the
+            // window buffers only (record_id, score), not the search_vector,
+            // and the outer sort stays a top-N heapsort.
             let rows = bind_all(
                 diesel::sql_query(format!(
-                    "SELECT record_id, \
-                            ts_rank_cd({TS_RANK_WEIGHTS}, search_vector, \
-                                       plainto_tsquery($2::text::regconfig, $3))::double precision \
-                              AS score \
-                     FROM {DOCUMENTS_TABLE} WHERE {where_clause} \
+                    "SELECT record_id, score, COUNT(*) OVER ()::bigint AS total \
+                     FROM (SELECT record_id, \
+                                  ts_rank_cd({TS_RANK_WEIGHTS}, search_vector, \
+                                             plainto_tsquery($2::text::regconfig, $3))::double precision \
+                                    AS score \
+                           FROM {DOCUMENTS_TABLE} WHERE {where_clause} OFFSET 0) AS hits \
                      ORDER BY score DESC, record_id ASC \
                      LIMIT ${limit_param} OFFSET ${offset_param}"
                 ))
                 .into_boxed::<autumn_web::RuntimeBackend>(),
-                head.into_iter()
-                    .chain(binds)
+                head.iter()
+                    .cloned()
+                    .chain(binds.iter().cloned())
                     .chain([Bound::BigInt(size), Bound::BigInt(offset)]),
             )
-            .load::<HitRow>(&mut conn)
+            .load::<PagedHitRow>(&mut conn)
             .await
             .map_err(SearchError::backend)?;
+
+            let total = match rows.first() {
+                Some(row) => row.total,
+                // An empty first page means nothing matched.
+                None if offset == 0 => 0,
+                // A page past the end carries no row to read the total from.
+                None => bind_all(
+                    diesel::sql_query(format!(
+                        "SELECT COUNT(*)::bigint AS total FROM {DOCUMENTS_TABLE} WHERE {where_clause}"
+                    ))
+                    .into_boxed::<autumn_web::RuntimeBackend>(),
+                    head.into_iter().chain(binds),
+                )
+                .get_result::<CountRow>(&mut conn)
+                .await
+                .map_err(SearchError::backend)?
+                .total,
+            };
 
             Ok(Page::new(
                 rows.into_iter()

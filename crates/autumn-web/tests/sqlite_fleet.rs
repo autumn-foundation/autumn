@@ -18,6 +18,8 @@ use std::path::Path as FsPath;
 mod generations;
 #[path = "sqlite_fleet/lake_sink.rs"]
 mod lake_sink;
+#[path = "sqlite_fleet/log.rs"]
+mod log;
 
 use autumn_web::config::{AutumnConfig, DatabaseConfig, DatabaseFleetConfig};
 use autumn_web::db::fleet::DatabaseFleet;
@@ -190,6 +192,7 @@ fn fleet(dir: &FsPath, mode: FleetMode, create_on_demand: bool) -> DatabaseFleet
         replica_retention_after_delete: std::time::Duration::ZERO,
         restore_check_sample: 0,
         replication_workers: 4,
+        replica_key: None,
         min_residency: std::time::Duration::from_secs(2),
         max_open_policy: autumn_web::config::FleetMaxOpenPolicy::Soft,
         mmap_size: 0,

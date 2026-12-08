@@ -44,6 +44,23 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{IrohAddressLookup, IrohConfig, IrohRelayMode, parse_iroh_peer};
 
+#[cfg(feature = "http-client")]
+mod client;
+#[cfg(feature = "http-client")]
+mod gateway;
+mod quic;
+mod serve;
+
+#[cfg(feature = "http-client")]
+pub(crate) use client::{IrohTarget, SendError, send as send_request};
+#[cfg(feature = "http-client")]
+pub use gateway::{
+    DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT,
+    Gateway,
+};
+pub(crate) use serve::spawn_app;
+pub use serve::{APP_ALPN, IrohPeer, OptionalIrohPeer, peer_socket_addr};
+
 pub use ::iroh::EndpointId;
 
 /// The ALPN of the cluster transport.
@@ -60,7 +77,7 @@ const MAX_PENDING_HANDSHAKES: usize = 64;
 const HANDLER_QUEUE: usize = 64;
 
 /// The QUIC close code when this node refuses a connection.
-const REFUSED: u32 = 1;
+pub(crate) const REFUSED: u32 = 1;
 
 /// A failure to set up or use the iroh endpoint.
 #[derive(Debug, thiserror::Error)]
@@ -277,17 +294,24 @@ fn write_new_key(path: &Path, key: &SecretKey) -> std::io::Result<()> {
     written
 }
 
-/// The queue and the allow-list of one ALPN.
+/// Decides if a peer may use an ALPN. The endpoint calls it after the
+/// handshake, before a handler gets the connection.
+pub type PeerFilter = Arc<dyn Fn(&EndpointId) -> bool + Send + Sync>;
+
+/// The queue and the peer filter of one ALPN.
 #[derive(Clone)]
 struct Handler {
     queue: mpsc::Sender<Connection>,
-    allow: Option<Arc<BTreeSet<EndpointId>>>,
+    allow: Option<PeerFilter>,
 }
 
 struct Inner {
     endpoint: Endpoint,
     handlers: Mutex<BTreeMap<Vec<u8>, Handler>>,
     allowed_peers: BTreeSet<EndpointId>,
+    /// Open h3 connections to the peers this node calls.
+    #[cfg(feature = "http-client")]
+    clients: client::Pool,
 }
 
 /// The process's iroh endpoint and its ALPN registry.
@@ -316,6 +340,14 @@ impl IrohNode {
     ///
     /// Returns an [`IrohError`] when the key, a setting or the bind fails.
     pub async fn bind(config: &IrohConfig) -> Result<Self, IrohError> {
+        Self::bind_with_provider(config, crate::tls_provider::provider()).await
+    }
+
+    /// Bind as [`Self::bind`] does, with `provider` for the QUIC handshake.
+    async fn bind_with_provider(
+        config: &IrohConfig,
+        provider: Arc<rustls::crypto::CryptoProvider>,
+    ) -> Result<Self, IrohError> {
         let secret = load_or_create_secret_key_with(
             &config.secret_key_path,
             config.allow_readable_secret_key,
@@ -337,7 +369,12 @@ impl IrohNode {
             addr: config.bind_addr.clone(),
             reason,
         };
+        // No TLS tickets: a connection that this node opens never resumes a
+        // session, so it never sends 0-RTT data that a third party could
+        // replay.
         let mut builder = Endpoint::builder(presets::Minimal)
+            .max_tls_tickets(0)
+            .crypto_provider(provider)
             .secret_key(secret)
             .relay_mode(relay_mode(config)?)
             .clear_ip_transports()
@@ -361,6 +398,8 @@ impl IrohNode {
                 endpoint,
                 handlers: Mutex::new(BTreeMap::new()),
                 allowed_peers,
+                #[cfg(feature = "http-client")]
+                clients: client::Pool::default(),
             }),
         })
     }
@@ -415,12 +454,16 @@ impl IrohNode {
     /// Else any peer does. Returns the queue of connections. A second call
     /// for the same ALPN replaces the first.
     ///
-    /// The endpoint can accept 0-RTT data. A handler that must not act on
-    /// replayable data refuses streams where `RecvStream::is_0rtt` is true.
+    /// The endpoint accepts 0-RTT data: iroh 1.5 has no switch for it, and on
+    /// a server `RecvStream::is_0rtt` does not mark it. This endpoint keeps
+    /// no TLS tickets, so Autumn clients never send 0-RTT data. Another client
+    /// can. rustls makes each session ticket single-use, so a captured early
+    /// request can run at most once more, in a race. A handler that must not
+    /// run twice uses an idempotency key.
     #[must_use]
     pub fn register(&self, alpn: &[u8]) -> mpsc::Receiver<Connection> {
         let allow = (!self.inner.allowed_peers.is_empty())
-            .then(|| Arc::new(self.inner.allowed_peers.clone()));
+            .then(|| set_filter(self.inner.allowed_peers.clone()));
         self.add_handler(alpn, allow)
     }
 
@@ -434,14 +477,23 @@ impl IrohNode {
         alpn: &[u8],
         allow: impl IntoIterator<Item = EndpointId>,
     ) -> mpsc::Receiver<Connection> {
-        self.add_handler(alpn, Some(Arc::new(allow.into_iter().collect())))
+        self.add_handler(alpn, Some(set_filter(allow.into_iter().collect())))
     }
 
-    fn add_handler(
+    /// Accept connections for `alpn` only from the peers that `allow`
+    /// accepts. `allow` runs once per connection, after the handshake. It
+    /// does not apply `[iroh] allowed_peers`: use [`register`](Self::register)
+    /// for that.
+    #[must_use]
+    pub fn register_with_filter(
         &self,
         alpn: &[u8],
-        allow: Option<Arc<BTreeSet<EndpointId>>>,
+        allow: impl Fn(&EndpointId) -> bool + Send + Sync + 'static,
     ) -> mpsc::Receiver<Connection> {
+        self.add_handler(alpn, Some(Arc::new(allow)))
+    }
+
+    fn add_handler(&self, alpn: &[u8], allow: Option<PeerFilter>) -> mpsc::Receiver<Connection> {
         let (queue, accepted) = mpsc::channel(HANDLER_QUEUE);
         let mut handlers = self.lock_handlers();
         handlers.insert(alpn.to_vec(), Handler { queue, allow });
@@ -521,11 +573,13 @@ impl IrohNode {
                 () = shutdown.cancelled() => return,
             };
             let Some(incoming) = incoming else { return };
-            // Under load, ask the client to prove its address first. A spoofed
-            // source cannot answer, so it never holds a handshake slot.
-            if pending.available_permits() < MAX_PENDING_HANDSHAKES.div_euclid(2)
-                && !incoming.remote_addr_validated()
-            {
+            // Ask each client to prove its address first. A spoofed source
+            // cannot answer, so it never holds a handshake slot. The QUIC
+            // layer also sends a handshake failure only to a proved address.
+            // A post-quantum key share puts the ClientHello in two packets,
+            // so without the proof a refused ALPN gets no answer and the
+            // client waits until its idle timeout.
+            if !incoming.remote_addr_validated() {
                 if let Err(err) = incoming.retry() {
                     err.into_incoming().refuse();
                 }
@@ -569,11 +623,7 @@ impl IrohNode {
             return;
         };
         let remote = conn.remote_id();
-        if handler
-            .allow
-            .as_ref()
-            .is_some_and(|allow| !allow.contains(&remote))
-        {
+        if handler.allow.as_ref().is_some_and(|allow| !allow(&remote)) {
             tracing::debug!(peer = %remote, "iroh: peer is not on the allow-list; closing");
             conn.close(VarInt::from_u32(REFUSED), b"not allowed");
             return;
@@ -590,6 +640,11 @@ impl IrohNode {
     pub async fn close(&self) {
         self.inner.endpoint.close().await;
     }
+}
+
+/// A filter that accepts the peers in `set`.
+fn set_filter(set: BTreeSet<EndpointId>) -> PeerFilter {
+    Arc::new(move |id| set.contains(id))
 }
 
 /// Time limit to close the endpoint at shutdown.
@@ -757,6 +812,197 @@ mod tests {
         client.close().await;
     }
 
+    /// The endpoint keeps no TLS session tickets. So a second dial to the
+    /// same peer cannot send 0-RTT data, which a third party could replay.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_second_dial_cannot_send_early_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = IrohNode::bind(&config(dir.path(), "server.key"))
+            .await
+            .unwrap();
+        let client = IrohNode::bind(&config(dir.path(), "client.key"))
+            .await
+            .unwrap();
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let mut accepted = server.register(ALPN);
+        tokio::spawn(server.clone().run(shutdown.clone()));
+
+        let first = tokio::time::timeout(DEADLINE, client.connect(&server.dial_addr(), ALPN))
+            .await
+            .expect("in time")
+            .expect("connects");
+        let held = tokio::time::timeout(DEADLINE, accepted.recv())
+            .await
+            .expect("in time")
+            .expect("accepted");
+        // The server sends its session tickets after the handshake.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        first.close(VarInt::from_u32(0), b"done");
+        drop(held);
+
+        // The control: an endpoint that keeps tickets can send early data on
+        // its second dial. So the test can see the difference.
+        let control = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let server_addr = peer_endpoint_addr(&server.dial_addr()).unwrap();
+        let warm = control.connect(server_addr.clone(), ALPN).await.unwrap();
+        let _warm_held = accepted.recv().await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        warm.close(VarInt::from_u32(0), b"done");
+        let control_dial = control
+            .connect_with_opts(server_addr, ALPN, ::iroh::endpoint::ConnectOptions::new())
+            .await
+            .expect("starts the handshake");
+        assert!(
+            control_dial.into_0rtt().is_ok(),
+            "with tickets, the second dial can send early data"
+        );
+        control.close().await;
+
+        let connecting = client
+            .endpoint()
+            .connect_with_opts(
+                peer_endpoint_addr(&server.dial_addr()).unwrap(),
+                ALPN,
+                ::iroh::endpoint::ConnectOptions::new(),
+            )
+            .await
+            .expect("starts the handshake");
+        assert!(
+            connecting.into_0rtt().is_err(),
+            "no ticket, so no 0-RTT data on the second dial"
+        );
+        shutdown.cancel();
+        server.close().await;
+        client.close().await;
+    }
+
+    /// A log sink for one test.
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Boot logs the endpoint id, at every level. It never logs the secret
+    /// key, and `Debug` does not show it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn boot_logs_the_endpoint_id_and_never_the_secret_key() {
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::dispatcher::set_default(&tracing::Dispatch::new(subscriber));
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path(), "boot.key");
+        let state = crate::state::AppState::for_test();
+        let shutdown = CancellationToken::new();
+        let node = start_from_config(&state, &config, &shutdown)
+            .await
+            .expect("binds")
+            .expect("enabled");
+        let key = std::fs::read_to_string(&config.secret_key_path).unwrap();
+        let key = key.trim();
+        assert_eq!(key.len(), 64, "the key file holds the key as hex");
+        let debug = format!("{node:?}");
+        shutdown.cancel();
+        node.close().await;
+
+        let logs = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            logs.contains(&node.id().to_string()),
+            "the sink gets the boot log"
+        );
+        assert!(!logs.contains(key), "the logs never hold the secret key");
+        assert!(!debug.contains(key), "Debug never shows the secret key");
+    }
+
+    /// Connect `client` to `server` on [`ALPN`]. Return whether it connected.
+    async fn connects(server: &IrohNode, client: &IrohNode) -> bool {
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let _accepted = server.register(ALPN);
+        tokio::spawn(server.clone().run(shutdown.clone()));
+        let result =
+            tokio::time::timeout(DEADLINE, client.connect(&server.dial_addr(), ALPN)).await;
+        shutdown.cancel();
+        matches!(result, Ok(Ok(_)))
+    }
+
+    fn provider_with(
+        groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+    ) -> Arc<rustls::crypto::CryptoProvider> {
+        Arc::new(rustls::crypto::CryptoProvider {
+            kx_groups: groups,
+            ..rustls::crypto::CryptoProvider::clone(&crate::tls_provider::provider())
+        })
+    }
+
+    /// A peer that offers only ML-KEM-1024 (CNSA 2.0) connects. A node on a
+    /// provider with no post-quantum group would refuse it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_endpoint_offers_post_quantum_key_exchange() {
+        use rustls::crypto::aws_lc_rs::kx_group;
+        let dir = tempfile::tempdir().unwrap();
+        let server = IrohNode::bind(&config(dir.path(), "server.key"))
+            .await
+            .unwrap();
+        let cnsa = IrohNode::bind_with_provider(
+            &config(dir.path(), "cnsa.key"),
+            provider_with(vec![kx_group::MLKEM1024]),
+        )
+        .await
+        .unwrap();
+        assert!(
+            connects(&server, &cnsa).await,
+            "an ML-KEM-1024 peer connects"
+        );
+        server.close().await;
+        cnsa.close().await;
+    }
+
+    /// A peer with only classical groups still connects.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_classical_peer_still_connects() {
+        use rustls::crypto::aws_lc_rs::kx_group;
+        let dir = tempfile::tempdir().unwrap();
+        let server = IrohNode::bind(&config(dir.path(), "server.key"))
+            .await
+            .unwrap();
+        let classical = IrohNode::bind_with_provider(
+            &config(dir.path(), "classical.key"),
+            provider_with(vec![kx_group::X25519]),
+        )
+        .await
+        .unwrap();
+        assert!(
+            connects(&server, &classical).await,
+            "an X25519 peer connects"
+        );
+        server.close().await;
+        classical.close().await;
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_unregistered_alpn_is_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -772,8 +1018,8 @@ mod tests {
         let result =
             tokio::time::timeout(DEADLINE, client.connect(&server.dial_addr(), OTHER_ALPN)).await;
         assert!(
-            !matches!(result, Ok(Ok(_))),
-            "a protocol nobody registered must not connect"
+            matches!(result, Ok(Err(_))),
+            "a protocol nobody registered is refused at once, not left to time out: {result:?}"
         );
         shutdown.cancel();
         server.close().await;

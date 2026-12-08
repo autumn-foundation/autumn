@@ -130,7 +130,7 @@ write:
 
 ```rust,ignore
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn sign_up(mut db: ShardedDb, args: Welcome) -> AutumnResult<()> {
     db.tx(|conn| async move {

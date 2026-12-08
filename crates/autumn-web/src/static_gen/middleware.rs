@@ -810,6 +810,15 @@ mod tests {
     use crate::static_gen::{ManifestEntry, StaticManifest};
     use std::collections::HashMap;
 
+    /// Set a file's modification time, so a test can age a page past its
+    /// ISR revalidation window.
+    fn set_mtime(path: &Path, time: std::time::SystemTime) -> std::io::Result<()> {
+        std::fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(time)
+    }
+
     /// Helper: create a temp dist dir with manifest.json and some HTML files.
     fn create_test_dist() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1060,8 +1069,7 @@ mod tests {
 
         let file = dist.join("about/index.html");
         let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
-        filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(old_time))
-            .unwrap_or(());
+        set_mtime(&file, old_time).unwrap_or(());
 
         let router =
             axum::Router::new().fallback(axum::routing::get(|| async { "<h1>About (fresh)</h1>" }));
@@ -1100,7 +1108,7 @@ mod tests {
 
         let file = dist.join("about/index.html");
         let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
-        let _ = filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(old_time));
+        let _ = set_mtime(&file, old_time);
 
         let _ = layer.resolve("/about");
 
@@ -1175,7 +1183,7 @@ mod tests {
         let file = dist.join("about/index.html");
 
         let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
-        let _ = filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(old_time));
+        let _ = set_mtime(&file, old_time);
 
         let router =
             axum::Router::new().fallback(axum::routing::get(|| async { "should not appear" }));
@@ -1509,7 +1517,7 @@ mod tests {
         .expect("write manifest");
 
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
-        let _ = filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(old));
+        let _ = set_mtime(&file, old);
 
         let fresh = axum::Router::new().fallback(axum::routing::get(|| async {
             axum::response::Html("<h1>fresh</h1>")
@@ -2107,7 +2115,7 @@ mod tests {
 
         // Age the file so the ISR staleness branch runs on this resolve.
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
-        let _ = filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(old));
+        let _ = set_mtime(&file, old);
 
         let layer = StaticFileLayer::new(&dist).expect("layer");
         let hit = layer.resolve_entry("/feed").expect("resolves");
@@ -2144,7 +2152,7 @@ mod tests {
         .expect("write manifest");
 
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
-        let _ = filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(old));
+        let _ = set_mtime(&file, old);
 
         // The handler now declares a different type than the manifest records.
         let drifted_handler = axum::Router::new().fallback(axum::routing::get(|| async {
@@ -2224,7 +2232,7 @@ mod tests {
         let file = dist.join("about/index.html");
         std::fs::write(&file, "<h1>stale</h1>").expect("write");
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
-        let _ = filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(old));
+        let _ = set_mtime(&file, old);
 
         let layer = StaticFileLayer::new(&dist)
             .expect("layer")

@@ -184,8 +184,9 @@ Issue #3642 changed the sketch in these ways:
 - The memory budget keeps one database open, and closes only a database
   that holds memory.
 - An open checks and writes the epoch stamp in one transaction.
-- `ShipMode` has `Continuous` and `Rebuild`. Step 3 adds `Generations`. The
-  enum is `#[non_exhaustive]`.
+- `ShipMode` has `Continuous` and `Rebuild`. Step 3 adds `Generations`.
+  `Log` came later (see "Notes on log shipping"). The enum is
+  `#[non_exhaustive]`.
 - The name `DatabaseFleet` stays through a default type parameter, not a
   type alias. An alias cannot have the name of the generic type in the same
   module. With `sqlite`, `DatabaseFleet` is `DatabaseFleet<SqliteEngine>`.
@@ -290,7 +291,8 @@ pub enum ShipMode {
 Step 3 changed this section in these ways:
 
 - `ContinuousShipper` is sealed. Core has one continuous shipper, `SQLite`
-  WAL shipping, and drives it. A plugin engine uses `Generations`.
+  WAL shipping, and drives it. A plugin engine uses `Generations`, or `Log`
+  for continuous replication of its own log.
 - `install_replication` is on `DatabaseFleet<E>`. The ship mode decides
   what it starts. `Rebuild` starts nothing, and the tombstones still apply.
 - The fence is `ShipFence` in `replication/fence.rs`. Before each `put` it
@@ -343,6 +345,39 @@ Step 3 changed this section in these ways:
   A fleet with ownership and no replica logs one warning, at boot or at its
   first open. `verification/fleet_replication_install.rs` models the
   installer and the warning.
+
+##### Notes on log shipping
+
+`ContinuousShipper` stays sealed: it streams SQLite WAL frames, and core
+drives it. A plugin engine gets continuous replication through a new mode,
+`ShipMode::Log { every, base_every }`, built on the generation layout:
+
+- A base is a generation. Its manifest records the log position its files
+  hold (`log`). Core ships one at the first ship of each open, every
+  `base_every`, and when the engine reports a gap in its log
+  (`LogRead::Gap`).
+- Between bases, core calls `read_log(from)` every `every` and ships what
+  is new as one object, `generations/<id>/log/<from>-<through>-<ms>-<sha256>`,
+  through the fence. Then it calls `log_shipped(through)`, so the engine may
+  drop its log. No change ships nothing.
+- A restore takes the newest base (the same epoch and time order), then the
+  records that follow its position without a gap and at or before the
+  target, checks each hash, and calls `replay_log` on the staged copy before
+  it publishes it. Of two records at one position, the longer one wins.
+- The prune, the tombstones, the epoch markers and `purge_replica` need no
+  change: records sit under their base's prefix.
+- The close ships the last record. A failed close is kept as unshipped
+  work, and its retry ships a whole base.
+- The lake gives a base's records to the sink (`LakeMember::log`). Core has
+  no engine there, so a sink for the engine replays them.
+- `plugin_conformance::fleet` adds `fleet-log-replay`.
+  `verification/fleet_generations.rs` proves that the restore walk gives a
+  contiguous chain and that a replay of it holds exactly the log through its
+  end.
+
+The engine methods (`log_base`, `read_log`, `log_shipped`, `replay_log`)
+have defaults that refuse with `NotReplicated`, so engines in other modes
+do not change.
 
 #### 6. `LakeSink`
 
@@ -520,12 +555,49 @@ Notes for the plugins. These are not part of this decision:
 4. Add `LakeSink` and port the SQLite lake to it. Then the DuckDB plugin adds
    the Parquet sink.
 
+### Notes from issue #3826: more than one fleet
+
+An app could run only one fleet. Every place a fleet shares with another
+was keyed by the tenant or the slot alone: the replica keys, the tombstone
+rows, the ownership rows and the health names. So the second
+`install_replication` refused with `RootInUse`, and the rest would have
+collided. Issue #3826 changed this:
+
+- **A fleet has a name.** `FleetName` (`fleet_layout`), set with
+  `DatabaseFleet::named`. The fleet with no name is the default fleet. It
+  keeps every key it had, so an app with one fleet sees no change.
+- **Replica keys.** A named fleet ships under `<root>/fleets/<name>/fleet/`.
+  The source refuses a second fleet of one name (`RootInUse`) and two
+  fleets on one fleet root (`FleetRootShared`).
+  `verification/fleet_names.rs` proves that the prefixes of two fleets never
+  meet, and `fleet_replication_install.rs` the install rule.
+- **Tombstones.** The rows get a `fleet` column, and the key of a named
+  fleet is `<name>/<key name>`. A store reads and lists only its own rows.
+  An old table gets the column at first use. `fleet_names.rs` proves that
+  two fleets never write one key.
+- **Ownership.** All fleets of an app share one `FleetOwnership`
+  (`fleet::join_ownership`). A slot has one owner and one epoch for every
+  engine, so a tenant's databases move together and the fence matches. At
+  shutdown each fleet votes once in `release_ownership`. The last vote
+  releases, and only when every vote was ready; a ready vote holds its
+  exclusive volume lock until the release ends. Concurrent refreshes from
+  the loops of the fleets run one at a time.
+  `verification/fleet_shared_ownership.rs` proves the vote. Ownership
+  rows with a fleet column, for fleets that move apart, are not in scope.
+- **Lookup.** `insert_fleet`, `fleet_named`, `resolve_named` and
+  `resolve_key_named` tell two fleets of one engine apart.
+- **Health.** `replication:fleet:<name>` for a named fleet.
+  `fleet:ownership` stays one indicator: there is one ownership.
+
 ## Open questions
 
 - Should `SqliteEngine` leave core later, as a plugin like the others? The
   control database needs some SQLite code in core either way. WAL shipping
   and the SQLite lake sink are the main candidates to move.
 - Can one fleet hold two engines for one key, or is that always a sidecar?
-  This ADR allows only the sidecar.
-- Does the memory budget belong to each fleet or to the process? Two fleets
-  on one host share its memory.
+  This ADR allows only the sidecar. Issue #3826 lets two fleets of two
+  engines run side by side instead: each has its own keys, budget and
+  replica, and they share the owner of each slot.
+- Does the memory budget belong to each fleet or to the process? It is
+  still per fleet. Two fleets on one host share its memory: size their
+  budgets together. A process-wide budget is not built yet.

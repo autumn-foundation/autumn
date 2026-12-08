@@ -2,6 +2,9 @@
 //!
 //! One database is one text file. Line 1 is the key name, line 2 is the
 //! epoch stamp, and each later line is one value.
+//!
+//! In `ShipMode::Log`, the log position is the number of values. A log
+//! record is the values after its start, one per line.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -9,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::db::fleet::FleetError;
-use crate::db::fleet_engine::{FleetEngine, ShipMode};
+use crate::db::fleet_engine::{FleetEngine, LogBase, LogPosition, LogRead, LogRecord, ShipMode};
 use crate::fleet_layout::FleetDbKey;
 use crate::lock::FencingToken;
 
@@ -29,9 +32,19 @@ pub struct TextEngine {
     pub keep_on_remove: bool,
     /// When set, each snapshot adds a new line, also with no write.
     pub noisy_snapshot: bool,
-    /// `Some`: `ShipMode::Generations` with this interval. `None`:
-    /// `ShipMode::Rebuild`.
+    /// `Some`: `ShipMode::Generations` with this interval, or
+    /// `ShipMode::Log` when `log` is set. `None`: `ShipMode::Rebuild`.
     pub every: Option<Duration>,
+    /// `Some`: `ShipMode::Log` with this base interval.
+    pub log: Option<Duration>,
+    /// When set, `read_log` finds a gap: the log is gone.
+    pub log_gap: AtomicBool,
+    /// When set, `replay_log` applies nothing. A broken engine for the kit.
+    pub skip_replay: bool,
+    /// The last position `log_shipped` gave.
+    pub shipped_through: AtomicU64,
+    /// Records `replay_log` applied.
+    pub replayed: AtomicU64,
     pub opens: AtomicU64,
     pub snapshots: AtomicU64,
     /// The path and the Tokio time of each snapshot, in order.
@@ -47,6 +60,11 @@ impl TextEngine {
             keep_on_remove: false,
             noisy_snapshot: false,
             every: None,
+            log: None,
+            log_gap: AtomicBool::new(false),
+            skip_replay: false,
+            shipped_through: AtomicU64::new(0),
+            replayed: AtomicU64::new(0),
             opens: AtomicU64::new(0),
             snapshots: AtomicU64::new(0),
             snapshot_log: Mutex::new(Vec::new()),
@@ -213,8 +231,88 @@ impl FleetEngine for TextEngine {
     }
 
     fn ship_mode(&self) -> ShipMode {
-        self.every
-            .map_or(ShipMode::Rebuild, |every| ShipMode::Generations { every })
+        match (self.every, self.log) {
+            (Some(every), Some(base_every)) => ShipMode::Log { every, base_every },
+            (Some(every), None) => ShipMode::Generations { every },
+            (None, _) => ShipMode::Rebuild,
+        }
+    }
+
+    async fn log_base(
+        &self,
+        _handle: &TextHandle,
+        path: &Path,
+        dir: &Path,
+    ) -> Result<LogBase, FleetError> {
+        let file = path.file_name().ok_or_else(|| FleetError::Io {
+            op: "snapshot database",
+            detail: "the path has no file name".to_owned(),
+        })?;
+        // One read: the copy and the position agree.
+        let text = std::fs::read_to_string(path).map_err(io("snapshot database"))?;
+        let copy = dir.join(file);
+        std::fs::write(&copy, &text).map_err(io("snapshot database"))?;
+        self.snapshots.fetch_add(1, Ordering::Relaxed);
+        let values = u64::try_from(text.lines().skip(2).count()).unwrap_or(u64::MAX);
+        Ok(LogBase::new(vec![copy], LogPosition::new(values)))
+    }
+
+    async fn read_log(
+        &self,
+        _handle: &TextHandle,
+        path: &Path,
+        from: LogPosition,
+        out: &Path,
+    ) -> Result<LogRead, FleetError> {
+        if self.log_gap.load(Ordering::Acquire) {
+            return Ok(LogRead::Gap);
+        }
+        let text = std::fs::read_to_string(path).map_err(io("read log"))?;
+        let values: Vec<&str> = text.lines().skip(2).collect();
+        let start = usize::try_from(from.get()).unwrap_or(usize::MAX);
+        match start.cmp(&values.len()) {
+            std::cmp::Ordering::Greater => Ok(LogRead::Gap),
+            std::cmp::Ordering::Equal => Ok(LogRead::Empty),
+            std::cmp::Ordering::Less => {
+                let mut body = values[start..].join("\n");
+                body.push('\n');
+                std::fs::write(out, body).map_err(io("write log"))?;
+                Ok(LogRead::Written {
+                    through: LogPosition::new(u64::try_from(values.len()).unwrap_or(u64::MAX)),
+                })
+            }
+        }
+    }
+
+    fn log_shipped(&self, _handle: &TextHandle, through: LogPosition) {
+        self.shipped_through.store(through.get(), Ordering::Release);
+    }
+
+    fn replay_log(
+        &self,
+        key: &FleetDbKey,
+        path: &Path,
+        records: &[LogRecord],
+    ) -> Result<(), FleetError> {
+        if self.skip_replay {
+            return Ok(());
+        }
+        let mut text = std::fs::read_to_string(path).map_err(io("replay log"))?;
+        for record in records {
+            let have = u64::try_from(text.lines().skip(2).count()).unwrap_or(u64::MAX);
+            if have != record.from.get() {
+                return Err(FleetError::Restore {
+                    name: key.name(),
+                    detail: format!(
+                        "the record starts at {} and the database holds {have} value(s)",
+                        record.from
+                    ),
+                });
+            }
+            text.push_str(&std::fs::read_to_string(&record.file).map_err(io("replay log"))?);
+            self.replayed.fetch_add(1, Ordering::Relaxed);
+        }
+        std::fs::write(path, text).map_err(io("replay log"))
     }
 
     fn epoch_stamp(&self, _key: &FleetDbKey, path: &Path) -> Result<Option<u64>, FleetError> {
