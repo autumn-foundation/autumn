@@ -781,8 +781,12 @@ fn generate_scaffold_full_e2e_post() {
         "pub async fn new_form(",
         "pub async fn update",
         "use autumn_web::security::{CsrfFormField, CsrfToken, SubmitFormField, SubmitToken};",
-        "input type=\"hidden\" name=(csrf_field_name)",
-        "(csrf_input(csrf.as_ref(), csrf_field.as_ref()))",
+        // The form and the delete confirm dialog carry the CSRF token and the
+        // configured field name.
+        "form = form.csrf(csrf.token());",
+        "form = form.csrf_field_name(field.0.as_str());",
+        "autumn_web::widgets::confirm_action(\"delete-post\"",
+        "Some(field) => delete_confirm.csrf_field(field.0.as_str())",
         // Issue #1360: one-time submit token wired into create/update forms.
         // The hidden field name follows the configured
         // `security.submit_token.field_name` (via the `SubmitFormField`
