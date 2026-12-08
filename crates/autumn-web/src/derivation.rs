@@ -1625,6 +1625,7 @@ mod tests {
         assert_eq!(moved.definition_hash(), base);
     }
 
+    #[cfg(feature = "sqlite")]
     #[test]
     fn a_filtered_count_recompute_counts_only_matching_rows() {
         let sql = crate::counter_cache::recompute_update_sql(&count_def().sql_view(), "1,2");
@@ -1644,15 +1645,36 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "sqlite"))]
+    #[test]
+    fn a_filtered_count_recompute_counts_only_matching_rows() {
+        let sql = crate::counter_cache::recompute_update_sql(&count_def().sql_view(), "1,2");
+        assert_eq!(
+            sql,
+            "UPDATE \"dv_posts\" SET \"published_comment_count\" = __autumn_cc_truth.value \
+             FROM (SELECT __autumn_cc_truth.id, \
+               (SELECT COUNT(*) FROM \"dv_comments\" AS __autumn_cc_child \
+                WHERE __autumn_cc_child.\"post_id\" = __autumn_cc_truth.id \
+                  AND (__autumn_cc_child.\"published\" = TRUE)) AS value \
+               FROM unnest(ARRAY[1,2]::BIGINT[]) AS __autumn_cc_truth (id) OFFSET 0) \
+               AS __autumn_cc_truth \
+             WHERE \"dv_posts\".\"id\" IN (1,2) \
+               AND \"dv_posts\".\"id\" = __autumn_cc_truth.id \
+               AND \"dv_posts\".\"published_comment_count\" IS DISTINCT FROM __autumn_cc_truth.value"
+        );
+    }
+
     #[test]
     fn a_sum_recompute_sums_the_contribution() {
         let sql = crate::counter_cache::recompute_update_sql(&sum_def().sql_view(), "5");
         let score_sum = crate::counter_cache::sum_expr("__autumn_cc_child.\"score\"");
         assert!(
-            sql.starts_with(&format!(
-                "UPDATE \"dv_posts\" SET \"visible_score\" = \
-                 (SELECT {score_sum} \
-                  FROM \"dv_comments\" AS __autumn_cc_child"
+            sql.starts_with("UPDATE \"dv_posts\" SET \"visible_score\" = "),
+            "{sql}"
+        );
+        assert!(
+            sql.contains(&format!(
+                "(SELECT {score_sum} FROM \"dv_comments\" AS __autumn_cc_child"
             )),
             "{sql}"
         );
