@@ -146,7 +146,7 @@ pub fn read_samples(reader: impl BufRead, accuracy: f64) -> std::io::Result<Samp
 
 /// The `at <file>:<line>` and `in <span>` lines the pretty format writes
 /// under each event: part of the event above, not a line of their own.
-fn is_pretty_continuation(line: &str) -> bool {
+pub fn is_pretty_continuation(line: &str) -> bool {
     let plain = if line.contains('\u{1b}') {
         std::borrow::Cow::Owned(strip_ansi(line))
     } else {
@@ -156,7 +156,7 @@ fn is_pretty_continuation(line: &str) -> bool {
 }
 
 /// The latency in milliseconds on one non-blank line, if it holds one.
-fn latency_ms(line: &str) -> Option<f64> {
+pub fn latency_ms(line: &str) -> Option<f64> {
     if let Ok(ms) = line.parse::<f64>() {
         return Some(ms);
     }
@@ -199,7 +199,7 @@ fn pair_value(line: &str) -> Option<f64> {
 }
 
 /// `line` without its ANSI escape sequences (`ESC [ … letter`).
-fn strip_ansi(line: &str) -> String {
+pub fn strip_ansi(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars();
     while let Some(c) = chars.next() {

@@ -277,6 +277,11 @@ pub fn pluralize_with(count: i64, singular: &str, plural: &str) -> maud::Markup 
 /// ([`autumn_web::format::pluralize_word`] wrapped with `snake_case`
 /// segment-splitting there), so both the CLI-generated names and the
 /// rendered page text agree on the same rules.
+///
+/// Copied as `autumn_macros_support::naming::pluralize_word`, which infers
+/// `#[model]`/`#[repository]` table names and cannot depend on this crate.
+/// A generated app compiles only while the two agree (#1753). Change both:
+/// `autumn-cli`'s `generate::naming` tests fail when they drift.
 #[must_use]
 pub fn pluralize_word(word: &str) -> String {
     if word.is_empty() {

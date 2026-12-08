@@ -107,8 +107,8 @@ fn cloud_native_scaffold_generates_readme_golden_path() {
     );
     // The `libpq` prerequisite must appear BEFORE the
     // `cargo install diesel_cli … --features postgres` command, since that
-    // command's `postgres` feature (and the base `cargo build`, which links the
-    // `db` feature) needs the libpq client library.
+    // command's `postgres` feature links the system libpq. (The app's own
+    // build does not: autumn-web builds its libpq from source.)
     let libpq_at = readme.find("libpq");
     let diesel_at = readme.find("cargo install diesel_cli");
     assert!(

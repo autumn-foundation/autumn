@@ -375,8 +375,8 @@ Put a browser test behind `system-tests`.
 
 Both sweeps run a `--test <binary>` target. A `#[ignore]`d Docker test written
 as a `--lib` unit test — the right home when it drives crate-private types, as
-`crates/autumn-web/src/job.rs`'s Redis job-admin suite does — is reached by neither, and
-`crates/autumn-web/src/job.rs` alone carries ~36 such tests that run nowhere. A new `--lib`
+`crates/autumn-web/src/job/tests.rs`'s Redis job-admin suite does — is reached by neither, and
+`crates/autumn-web/src/job/tests.rs` alone carries ~36 such tests that run nowhere. A new `--lib`
 Docker test must be named in ci.yml's "Run Docker-dependent tests" step, behind
 a non-zero-pass-count check (a filter that matches nothing still exits 0).
 `crates/autumn-web/tests/integration/redis_job_admin_ci_coverage.rs` is the pattern: it

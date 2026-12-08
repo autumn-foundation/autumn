@@ -1,6 +1,6 @@
 //! The Postgres claim Docker tests must stay named in CI (#1720, #3182).
 //!
-//! These tests are `--lib` tests in `job.rs`'s `mod pg`. The consolidated
+//! These tests are `--lib` tests in the `mod pg` of `job/tests.rs`. The consolidated
 //! sweep cannot run them, so ci.yml names each test by full path. If a test
 //! gets a new name, the ci.yml count check fails only after a Docker run.
 //! This test finds the new name without Docker.
@@ -21,8 +21,8 @@ const CI_LOGS: [&str; 2] = ["/pg-claim.log\"", "/pg-claim-cov.log\""];
 #[test]
 fn pg_claim_tests_are_named_in_ci() {
     let root = workspace_root();
-    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs"))
-        .expect("read job.rs")
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job/tests.rs"))
+        .expect("read job/tests.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .expect("read ci.yml")
@@ -33,7 +33,7 @@ fn pg_claim_tests_are_named_in_ci() {
         let test_name = filter.rsplit("::").next().expect("a test name");
         assert!(
             pg_mod.contains(&format!("async fn {test_name}(")),
-            "job.rs's `mod pg` has no test `{test_name}`. Update CI_FILTERS and ci.yml"
+            "job/tests.rs's `mod pg` has no test `{test_name}`. Update CI_FILTERS and ci.yml"
         );
         // The Docker step and the coverage step must both name the test.
         assert!(

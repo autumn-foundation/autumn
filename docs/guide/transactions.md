@@ -9,7 +9,7 @@ returns `Err`, the transaction rolls back.
 use autumn_web::prelude::*;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn create_two_rows(mut db: Db) -> AutumnResult<i64> {
     let id = db
@@ -69,7 +69,7 @@ use autumn_web::prelude::*;
 use autumn_web::db::TxOptions;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn transfer(mut db: Db, from: i64, to: i64, cents: i64) -> AutumnResult<()> {
     // SERIALIZABLE + automatic retry: one argument, no hand-rolled retry loop.
@@ -238,7 +238,7 @@ transaction intact:
 ```rust,no_run
 use autumn_web::prelude::*;
 use autumn_web::db::savepoint;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn with_optional_step(mut db: Db) -> AutumnResult<()> {
     db.tx(|conn| {
@@ -301,7 +301,7 @@ hint, but the durable row must be the source of truth.
 ```rust,no_run
 use autumn_web::db::register_after_commit;
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn create_user(mut db: Db) -> AutumnResult<()> {
     db.tx(|conn| async move {
@@ -336,7 +336,7 @@ job handoff itself must survive process loss.
 
 ```rust,no_run
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn publish_post(mut db: Db) -> AutumnResult<()> {
     db.tx(|conn| async move {
@@ -374,7 +374,7 @@ or equivalent durable intent.
 
 ```rust,no_run
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 async fn register_user(mut db: Db, mailer: Mailer) -> AutumnResult<()> {
     db.tx(|conn| async move {

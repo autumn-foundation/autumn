@@ -41,6 +41,10 @@ Delete on autumn_jobs                                  Buffers: shared hit=7560
 
 ## Change
 
+Changed later: `postgres_batch_sql` is now `postgres_batch`. Jobs and
+experiment assignments batches are a `SELECT` and a `DELETE` (#3889). See
+`../retention-sweep/README.md`, "Heap-order batches start at a block".
+
 `postgres_batch_sql` in `crates/autumn-web/src/data_retention.rs`:
 
 ```
@@ -146,3 +150,9 @@ Later, `autumn_jobs` batches lost their index order. Profile
 `0d1389f5360a67ac` replaced `cd4b4da6e2411405`. See
 `../retention-sweep/README.md`, "Jobs in heap order, and SQLite batches by
 rowid".
+
+Later again, the jobs and assignments batches became a `SELECT` and a
+`DELETE` (#3889). Profiles `44635ac109c57b39`, `64fff2acc01e5c23`,
+`1144050fbb49f382` and `a53fe4e8516656f1` replaced `0d1389f5360a67ac` and
+`7f68f4b8cfe82d9d`. See `../retention-sweep/README.md`, "Heap-order batches
+start at a block".

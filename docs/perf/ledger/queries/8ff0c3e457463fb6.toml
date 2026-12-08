@@ -20,8 +20,8 @@ findings = [
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/job.rs"
-function = "autumn_web::job::pg_claim_next_job_except"
+file = "crates/autumn-web/src/job/postgres.rs"
+function = "autumn_web::job::postgres::pg_claim_next_job_except"
 
 [plan]
 status = "ok"

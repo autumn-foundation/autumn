@@ -540,7 +540,7 @@ for (index, raw_row) in rows.into_iter().enumerate() {
     match raw_row.validate() {
         Ok(row) => import(row),
         // "Validation failed: email: Must be a valid email address"
-        Err(error) => tracing::warn!(row = index, error = %error, "skipped invalid row"),
+        Err(error) => autumn_web::reexports::tracing::warn!(row = index, error = %error, "skipped invalid row"),
     }
 }
 ```

@@ -4,7 +4,7 @@
 //! config/flags; a pinned process never claims jobs from queues outside its
 //! subset, **on both Postgres and Redis backends**."*
 //!
-//! The unit tests in `crates/autumn-web/src/job.rs` cover `QueueSchedule::retain_pinned` as
+//! The unit tests in `crates/autumn-web/src/job/` cover `QueueSchedule::retain_pinned` as
 //! a pure function — they prove the schedule is filtered, not that the running
 //! worker honors it. These tests close that gap end to end on each durable
 //! backend: with jobs waiting in *both* an in-subset and an out-of-subset queue,

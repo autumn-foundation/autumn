@@ -29,8 +29,17 @@ ordinary user code that you should edit freely.
 
 This is the path that every other batteries-included framework boasts about.
 On a fresh machine with Rust and Postgres installed, there is one one-time
-prerequisite: `autumn migrate` delegates to the Diesel CLI, so install it
-once with `cargo install diesel_cli --no-default-features --features postgres`.
+prerequisite: `autumn migrate` delegates to the Diesel CLI. Its `postgres`
+feature links the PostgreSQL client library (libpq), which a Postgres running
+in Docker does not put on your machine, so install the library first:
+`sudo apt-get install -y libpq-dev` on Debian/Ubuntu,
+`sudo dnf install -y libpq-devel` on Fedora, or
+`brew install libpq && brew link --force libpq` on macOS (Homebrew keeps
+`libpq` out of the linker's path until it is linked). Without it the install
+compiles for a minute or two and then fails with
+`unable to find library -lpq` (`library not found for -lpq` on macOS). Then
+install the CLI once with
+`cargo install diesel_cli --no-default-features --features postgres`.
 
 ```bash
 autumn new my-app
@@ -989,7 +998,7 @@ pub async fn payments_webhook(webhook: SignedWebhook) -> AutumnResult<Json<serde
         // TODO: fill this in
         "payment_intent.succeeded" => on_payment_intent_succeeded(&event).await?,
         // …one arm and one `on_*` stub function per preset event…
-        _ => tracing::debug!(event_type, "unhandled webhook event — acknowledged and ignored"),
+        _ => autumn_web::reexports::tracing::debug!(event_type, "unhandled webhook event — acknowledged and ignored"),
     }
     Ok(Json(serde_json::json!({ "received": true })))
 }

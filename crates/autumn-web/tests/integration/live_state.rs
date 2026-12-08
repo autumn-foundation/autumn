@@ -129,7 +129,7 @@ async fn an_app_that_designates_nothing_has_no_live_state() {
 /// the exact loss the freeze exists to prevent.
 #[test]
 fn an_adopted_block_is_unfrozen_only_after_the_handover_can_no_longer_be_abandoned() {
-    let source = include_str!("../../src/app.rs");
+    let source = include_str!("../../src/app/run.rs");
     let ready_path = source
         .split_once("state.probes().mark_startup_complete();")
         .expect("run() marks startup complete")

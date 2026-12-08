@@ -138,7 +138,7 @@ queue/worker when the mail itself must survive restarts.
 
 ```rust,no_run
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
 // Inside a db.tx block:
 async fn register(mut db: Db, mailer: Mailer) -> AutumnResult<()> {
@@ -560,7 +560,7 @@ use autumn_web::inbound_mail::{InboundEmail, InboundMailEndpointConfig, InboundM
 
 #[inbound_mail(to = "support@company.com")]
 async fn support(email: InboundEmail) -> AutumnResult<()> {
-    tracing::info!(from = %email.from, subject = %email.subject, "support mail");
+    autumn_web::reexports::tracing::info!(from = %email.from, subject = %email.subject, "support mail");
     Ok(())
 }
 ```
@@ -611,7 +611,7 @@ use autumn_web::inbound_mail::InboundEmail;
 #[inbound_mail(to = "replies+{token}@app.example")]
 async fn reply(email: InboundEmail) -> AutumnResult<()> {
     let thread_id = email.plus_token().unwrap_or_default();
-    tracing::info!(thread_id, "reply received");
+    autumn_web::reexports::tracing::info!(thread_id, "reply received");
     Ok(())
 }
 ```

@@ -87,7 +87,7 @@ A conversion that can round always names the rule:
 
 ```rust
 use autumn_web::money::{Money, Rounding, Usd};
-use rust_decimal::Decimal;
+use autumn_web::reexports::rust_decimal::Decimal;
 
 let price: Decimal = "1.005".parse().unwrap();
 assert_eq!(Money::<Usd>::from_decimal(price, Rounding::HalfUp)?.minor(), 101);
@@ -157,7 +157,7 @@ justifies:
 use autumn_web::money::ledger::{self, IdempotencyKey, Posting, Transaction};
 use autumn_web::money::{Money, Usd};
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt as _;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
 
 # async fn charge(mut db: Db) -> AutumnResult<()> {
 let amount = Money::<Usd>::from_major(25)?;

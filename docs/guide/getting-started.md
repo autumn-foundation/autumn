@@ -26,17 +26,22 @@ around Rust web frameworks and just want CRUD on screen, jump straight to
 ## Prerequisites
 
 - **Rust 1.97.0+** (edition 2024) — install via [rustup](https://rustup.rs/)
-- **The PostgreSQL client library (`libpq`)** — required to *build*, not just
-  to run. The `postgres` feature is on by default, so a fresh project links `libpq`
-  even before you configure a database. Install `libpq-dev` (Debian/Ubuntu),
-  `libpq` (Homebrew), or `postgresql-devel` (Fedora/RHEL).
 - **A reachable PostgreSQL server** — needed from
   [Add a database](#add-a-database) onward. The first run works without one;
   there is a Docker one-liner below when you get there.
-- **The Diesel CLI** — `autumn migrate` shells out to it. Install it once:
+- **The Diesel CLI** — `autumn migrate` shells out to it. Its `postgres`
+  feature links the PostgreSQL client library (`libpq`), so install that
+  first, then the CLI, once:
   ```bash
+  sudo apt-get install -y libpq-dev                 # Debian/Ubuntu
+  sudo dnf install -y libpq-devel                   # Fedora
+  brew install libpq && brew link --force libpq     # macOS (Homebrew)
   cargo install diesel_cli --no-default-features --features postgres
   ```
+  Without `libpq` the install fails after a minute or two of compiling with
+  `unable to find library -lpq`. Your app does not need it: `autumn-web`
+  builds its own copy of libpq, so `autumn new` and `cargo build` work on a
+  machine without it.
 
 Verify your toolchain:
 
@@ -57,9 +62,9 @@ directions — pick by what you want to *drop*, not by what you want to build:
 >
 > **Building a JSON API?** `autumn new my-app --api` drops the view stack —
 > Maud, Tailwind, htmx, the whole `static/` tree — but **keeps** the database
-> and migrations. The `libpq` prerequisite above still applies to it; the HTML,
-> Tailwind, and htmx sections of this guide do not. The two flags are not
-> combinable.
+> and migrations. The Diesel CLI prerequisite above (with its `libpq`) still
+> applies to it; the HTML, Tailwind, and htmx sections of this guide do not.
+> The two flags are not combinable.
 
 ---
 

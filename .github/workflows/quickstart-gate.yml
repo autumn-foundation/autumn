@@ -263,3 +263,19 @@ jobs:
           cargo test -p autumn-cli --test e2e \
             generated_project_compiles_against_published_autumn_web \
             -- --ignored --exact
+
+  diesel-cli-clean-room:
+    name: "Diesel CLI prerequisite on a machine without libpq-dev"
+    runs-on: ubuntu-latest
+    # The `quickstart` job above installs the Diesel CLI with the documented
+    # command on a runner image that ships libpq-dev, so it cannot see the
+    # machine getting-started describes: Rust, plus Postgres in Docker, and no
+    # libpq headers. This job runs the prerequisite commands of
+    # docs/guide/generators.md ("Five commands to a working CRUD app") as
+    # written in a fresh ubuntu:24.04 container. Docs-only: it reads no code
+    # from this repo, so dispatched release-candidate runs keep it too.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: "Documented Diesel CLI prerequisite, verbatim, in a fresh container"
+        run: ./scripts/clean-room-diesel-cli.sh

@@ -55,22 +55,13 @@ for rev in "$before" "$after"; do
   # A rev from before the crates/ move has the crate at autumn/.
   git -C "$root" show "$rev:crates/autumn-web/src/data_retention.rs" > "$tmp/src.rs" 2>/dev/null \
     || git -C "$root" show "$rev:autumn/src/data_retention.rs" > "$tmp/src.rs"
+  unset JOBS_SELECT TRACK_SELECT HOOKS_SELECT EXP_SELECT
   eval "$(python3 "$here/extract_sql.py" "$tmp/src.rs")"
   psql -q -X -v ON_ERROR_STOP=1 -v n="$n" -f "$tmp/fixture.sql" >/dev/null
   edge_cases
   for v in JOBS TRACK HOOKS EXP; do
-    t=${v}_TABLE; b=${v}_BATCH
-    {
-      echo "\\set QUIET on"; echo "\\set ON_ERROR_STOP on"
-      echo "SET plan_cache_mode = force_custom_plan;"
-      echo "PREPARE batch(timestamptz, bigint) AS ${!b};"
-      for _ in $(seq 1 1000); do
-        echo "EXECUTE batch('$CUTOFF', 500);"
-        echo "SELECT :ROW_COUNT = 0 AS done \\gset"
-        echo "\\if :done \\else"
-      done
-      for _ in $(seq 1 1000); do echo "\\endif"; done
-    } | psql -X -At >/dev/null
+    b=${v}_BATCH; sel=${v}_SELECT
+    bash "$here/batch-loop.sh" "'$CUTOFF'" "${!b}" "${!sel:-}" | psql -X -At >/dev/null
   done
   psql -X -At > "$tmp/$rev.out" <<'SQL'
 SELECT 'autumn_jobs', count(*), md5(string_agg(id || '|' || status || '|' || coalesce(finished_at::text, '-'), ',' ORDER BY id)) FROM autumn_jobs;

@@ -122,7 +122,10 @@ pub struct PluginAsset {
     url: String,
     plain_url: String,
     bytes: &'static [u8],
-    integrity: String,
+    /// Filled by [`integrity`](Self::integrity) on first use: the fingerprint
+    /// and the `ETag` need only the SHA-256, and most bundles never render a
+    /// tag for most of their files.
+    integrity: OnceLock<String>,
     etag: crate::etag::ETag,
     content_type: &'static str,
 }
@@ -151,7 +154,7 @@ impl PluginAsset {
     /// The `sha384-<base64>` Subresource Integrity hash of the bytes.
     #[must_use]
     pub fn integrity(&self) -> &str {
-        &self.integrity
+        self.integrity.get_or_init(|| sri_sha384(self.bytes))
     }
 
     /// The file's bytes.
@@ -316,7 +319,7 @@ impl PluginAssets {
             || self.missing_markup(logical_path),
             |asset| {
                 maud::html! {
-                    script src=(asset.url) integrity=(asset.integrity) crossorigin="anonymous" {}
+                    script src=(asset.url) integrity=(asset.integrity()) crossorigin="anonymous" {}
                 }
             },
         )
@@ -330,7 +333,7 @@ impl PluginAssets {
             || self.missing_markup(logical_path),
             |asset| {
                 maud::html! {
-                    script src=(asset.url) integrity=(asset.integrity) crossorigin="anonymous" defer {}
+                    script src=(asset.url) integrity=(asset.integrity()) crossorigin="anonymous" defer {}
                 }
             },
         )
@@ -347,7 +350,7 @@ impl PluginAssets {
             || self.missing_markup(logical_path),
             |asset| {
                 maud::html! {
-                    link rel="stylesheet" href=(asset.url) integrity=(asset.integrity) crossorigin="anonymous";
+                    link rel="stylesheet" href=(asset.url) integrity=(asset.integrity()) crossorigin="anonymous";
                 }
             },
         )
@@ -513,7 +516,7 @@ impl PluginAssets {
                 content_type: crate::assets::content_type_for(&logical_path),
                 logical_path,
                 bytes,
-                integrity: hashes.integrity,
+                integrity: OnceLock::new(),
                 etag: hashes.etag,
             });
         }
@@ -552,8 +555,6 @@ where
 struct Hashes {
     /// First 8 hex digits of the SHA-256: the fingerprint in the filename.
     short: String,
-    /// `sha384-<base64>` Subresource Integrity value.
-    integrity: String,
     /// Weak `ETag` over the full SHA-256. Weak, because a compression layer
     /// may re-encode the body after the handler sets it, and a strong tag
     /// would then claim byte equality that does not hold.
@@ -562,20 +563,25 @@ struct Hashes {
 
 impl Hashes {
     fn of(bytes: &[u8]) -> Self {
-        use base64::Engine as _;
-        use sha2::{Digest as _, Sha256, Sha384};
+        use sha2::{Digest as _, Sha256};
 
         let sha256 = hex::encode(Sha256::digest(bytes));
-        let integrity = format!(
-            "sha384-{}",
-            base64::engine::general_purpose::STANDARD.encode(Sha384::digest(bytes))
-        );
         Self {
             short: sha256[..8].to_owned(),
-            integrity,
             etag: crate::etag::ETag::weak(sha256),
         }
     }
+}
+
+/// The `sha384-<base64>` Subresource Integrity value of `bytes`.
+fn sri_sha384(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    use sha2::{Digest as _, Sha384};
+
+    format!(
+        "sha384-{}",
+        base64::engine::general_purpose::STANDARD.encode(Sha384::digest(bytes))
+    )
 }
 
 /// `dir/name.ext` → `dir/name.<hash>.ext`; `dir/name` → `dir/name.<hash>`.
@@ -867,6 +873,21 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(Sha384::digest(b"MIT"))
         );
         assert_eq!(BUNDLE.integrity("LICENSE"), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn integrity_is_computed_on_first_use_not_when_the_bundle_is_indexed() {
+        static LAZY: PluginAssets =
+            PluginAssets::from_files("lazy-sri", &[("a.js", b"a"), ("b.js", b"b")]);
+        let a = LAZY.get("a.js").expect("indexed");
+        let b = LAZY.get("b.js").expect("indexed");
+        assert!(a.url().starts_with("/static/_plugins/lazy-sri/a."));
+        assert!(a.integrity.get().is_none());
+        assert!(b.integrity.get().is_none());
+
+        assert!(a.integrity().starts_with("sha384-"));
+        assert!(a.integrity.get().is_some());
+        assert!(b.integrity.get().is_none());
     }
 
     #[test]
