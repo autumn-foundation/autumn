@@ -10507,7 +10507,6 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-devtools-core",
     "autumn-edge",
     "autumn-media-plugin",
-    "autumn-plugin-reference",
     "autumn-schema-core",
     "autumn-search",
     "autumn-sketch",
