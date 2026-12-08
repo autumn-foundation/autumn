@@ -840,3 +840,18 @@ returns all of it. When the body is larger, the prefix is the first `limit`
 bytes, and the replay has the same bytes as the body and fails only when the
 body fails. When the read fails before the limit, the result is an error. A
 proptest in the same Rust module checks the runtime code.
+
+## Destination listing
+
+`destination_list.rs` models the prune rule of `FileDestination::list` in
+`crates/autumn-web/src/replication/destination.rs` (issue #3918). Verify it
+with:
+
+```sh
+verus verification/destination_list.rs
+```
+
+It proves that the walk goes into each directory that holds a key with the
+prefix. So the walk lists the same keys as a full walk filtered by the
+prefix. A proptest in
+the same Rust module compares the two on the runtime code.
