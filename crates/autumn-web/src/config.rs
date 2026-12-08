@@ -268,7 +268,7 @@
 //! | `AUTUMN_IROH__ENABLED` | `iroh.enabled` | `bool` |
 //! | `AUTUMN_IROH__SECRET_KEY_PATH` | `iroh.secret_key_path` | path |
 //! | `AUTUMN_IROH__BIND_ADDR` | `iroh.bind_addr` | `String` |
-//! | `AUTUMN_IROH__RELAY` | `iroh.relay` | `disabled`, `n0` or `custom` |
+//! | `AUTUMN_IROH__RELAY` | `iroh.relay` | `disabled`, `n0`, `custom` or comma-separated URLs |
 //! | `AUTUMN_IROH__RELAY_URLS` | `iroh.relay_urls` | comma-separated URLs |
 //! | `AUTUMN_IROH__ADDRESS_LOOKUP` | `iroh.address_lookup` | `static` or `n0-dns` |
 //! | `AUTUMN_IROH__ALLOWED_PEERS` | `iroh.allowed_peers` | comma-separated endpoint ids |
@@ -380,6 +380,7 @@ pub(crate) use self::realtime::MIN_CLUSTER_SECRET_LEN;
 pub use self::realtime::{
     ChannelBackend, ChannelConfig, ChannelRedisConfig, ClusterConfig, ClusterTransport,
     IrohAddressLookup, IrohConfig, IrohRelayMode, RealtimeConfig, parse_iroh_peer,
+    parse_iroh_relay, read_iroh_relay,
 };
 pub use self::resilience::{CircuitBreakerConfig, CircuitBreakerPolicyConfig, ResilienceConfig};
 pub use self::retention::RetentionConfig;

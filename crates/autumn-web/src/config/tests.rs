@@ -42,7 +42,7 @@ use super::ops::{CostConfig, FailureCaptureConfig, server_timing_enabled};
 use super::realtime::{
     ChannelBackend, ClusterConfig, ClusterTransport, IrohAddressLookup, IrohConfig, IrohRelayMode,
     MAX_CLUSTER_IDENT_LEN, MIN_CLUSTER_PUSH_INTERVAL_MS, MIN_CLUSTER_SECRET_LEN,
-    MIN_CLUSTER_SUSPICION_MULTIPLE, RealtimeConfig, parse_iroh_peer,
+    MIN_CLUSTER_SUSPICION_MULTIPLE, RealtimeConfig, parse_iroh_peer, parse_iroh_relay,
 };
 use super::roles::{
     Capability, ProcessRole, ProcessRoleVisitor, Role, RoleError, RoleName, RolePreset,
@@ -5126,6 +5126,153 @@ fn iroh_custom_relay_needs_https_urls() {
 fn iroh_relay_urls_without_custom_relay_are_rejected() {
     let err = iroh_error("[iroh]\nenabled = true\nrelay_urls = [\"https://relay.example.com\"]\n");
     assert!(err.contains("relay = \"custom\""), "{err}");
+}
+
+/// Parse `[iroh]` through the config loader's deserializer and `toml`.
+fn iroh_from(toml_src: &str) -> Result<IrohConfig, String> {
+    let value: toml::Value = toml::from_str(toml_src).map_err(|err| err.to_string())?;
+    let loaded: AutumnConfig = super::value_de::from_value(value).map_err(|err| err.to_string())?;
+    let direct: AutumnConfig = toml::from_str(toml_src).map_err(|err| err.to_string())?;
+    assert_eq!(loaded.iroh, direct.iroh, "the two readers agree");
+    Ok(loaded.iroh)
+}
+
+#[test]
+fn iroh_relay_takes_a_list_of_urls() {
+    let iroh = iroh_from(
+        "[iroh]\nenabled = true\nrelay = [\"https://a.example\", \"https://b.example\"]\n",
+    )
+    .expect("a list of relay URLs parses");
+    assert_eq!(iroh.relay, IrohRelayMode::Custom);
+    assert_eq!(
+        iroh.relay_urls,
+        vec![
+            "https://a.example".to_owned(),
+            "https://b.example".to_owned()
+        ]
+    );
+    assert!(iroh.validate().is_ok(), "{:?}", iroh.validate());
+}
+
+#[test]
+fn iroh_relay_takes_one_url() {
+    let iroh = iroh_from("[iroh]\nrelay = \"https://relay.example\"\n").expect("parses");
+    assert_eq!(iroh.relay, IrohRelayMode::Custom);
+    assert_eq!(iroh.relay_urls, vec!["https://relay.example".to_owned()]);
+}
+
+#[test]
+fn iroh_relay_modes_still_parse() {
+    for (mode, expected) in [
+        ("disabled", IrohRelayMode::Disabled),
+        ("n0", IrohRelayMode::N0),
+        ("custom", IrohRelayMode::Custom),
+    ] {
+        let iroh = iroh_from(&format!("[iroh]\nrelay = \"{mode}\"\n")).expect("parses");
+        assert_eq!(iroh.relay, expected, "{mode}");
+    }
+    let iroh = iroh_from("[iroh]\nrelay = [\"n0\"]\n").expect("a one-mode list parses");
+    assert_eq!(iroh.relay, IrohRelayMode::N0);
+    assert!(iroh.relay_urls.is_empty());
+}
+
+#[test]
+fn iroh_relay_list_and_relay_urls_are_not_both_set() {
+    let err = iroh_from(
+        "[iroh]\nrelay = [\"https://a.example\"]\nrelay_urls = [\"https://b.example\"]\n",
+    )
+    .expect_err("two places for the URLs");
+    assert!(err.contains("iroh.relay_urls"), "{err}");
+}
+
+#[test]
+fn iroh_relay_list_does_not_mix_a_mode_and_urls() {
+    for bad in [
+        "[\"n0\", \"https://a.example\"]",
+        "[\"disabled\", \"n0\"]",
+        "[\"custom\"]",
+        "[\"relay.example\"]",
+    ] {
+        let err = iroh_from(&format!("[iroh]\nrelay = {bad}\n")).expect_err(bad);
+        assert!(err.contains("relay"), "{bad}: {err}");
+    }
+}
+
+#[test]
+fn iroh_relay_takes_urls_from_the_env() {
+    let env = MockEnv::new().with("AUTUMN_IROH__RELAY", "https://a.example, https://b.example");
+    let mut config = AutumnConfig::default();
+    config.apply_env_overrides_with_env(&env);
+    assert_eq!(config.iroh.relay, IrohRelayMode::Custom);
+    assert_eq!(
+        config.iroh.relay_urls,
+        vec![
+            "https://a.example".to_owned(),
+            "https://b.example".to_owned()
+        ]
+    );
+
+    // A mode from the env drops the TOML relay URLs.
+    let mut config: AutumnConfig =
+        toml::from_str("[iroh]\nrelay = [\"https://a.example\"]\n").expect("parses");
+    config.apply_env_overrides_with_env(&MockEnv::new().with("AUTUMN_IROH__RELAY", "n0"));
+    assert_eq!(config.iroh.relay, IrohRelayMode::N0);
+    assert!(config.iroh.relay_urls.is_empty());
+    assert!(config.validate().is_ok(), "{:?}", config.validate());
+
+    // A value that is not a mode or URLs is ignored.
+    let env = MockEnv::new().with("AUTUMN_IROH__RELAY", "n0,https://a.example");
+    let mut config = AutumnConfig::default();
+    config.apply_env_overrides_with_env(&env);
+    assert_eq!(config.iroh.relay, IrohRelayMode::Disabled);
+    assert!(config.iroh.relay_urls.is_empty());
+}
+
+#[test]
+fn parse_iroh_relay_reads_a_mode_or_urls() {
+    assert_eq!(
+        parse_iroh_relay::<&str>(&[]),
+        Ok((IrohRelayMode::Disabled, Vec::new()))
+    );
+    assert_eq!(
+        parse_iroh_relay(&[" n0 "]),
+        Ok((IrohRelayMode::N0, Vec::new()))
+    );
+    assert_eq!(
+        parse_iroh_relay(&["https://a.example", ""]),
+        Ok((IrohRelayMode::Custom, vec!["https://a.example".to_owned()]))
+    );
+    assert!(parse_iroh_relay(&["n0", "https://a.example"]).is_err());
+    assert!(parse_iroh_relay(&["custom"]).is_err());
+}
+
+#[test]
+fn an_empty_relay_string_is_refused() {
+    for blank in ["", " ", ",", " , "] {
+        assert!(
+            iroh_from(&format!("[iroh]\nrelay = \"{blank}\"\n")).is_err(),
+            "{blank:?}"
+        );
+    }
+    let env = MockEnv::new().with("AUTUMN_IROH__RELAY", ",");
+    let mut config: AutumnConfig =
+        toml::from_str("[iroh]\nrelay = [\"https://a.example\"]\n").expect("parses");
+    config.apply_env_overrides_with_env(&env);
+    assert_eq!(
+        config.iroh.relay,
+        IrohRelayMode::Custom,
+        "a blank env is ignored"
+    );
+    assert_eq!(config.iroh.relay_urls.len(), 1);
+}
+
+#[test]
+fn a_bad_iroh_section_names_the_iroh_table() {
+    let err = iroh_from("iroh = \"on\"\n").expect_err("not a table");
+    assert!(
+        err.contains("an [iroh] table") && !err.contains("IrohConfigToml"),
+        "{err}"
+    );
 }
 
 #[test]

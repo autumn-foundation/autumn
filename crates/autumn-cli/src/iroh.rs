@@ -14,7 +14,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use autumn_web::config::{IrohAddressLookup, IrohConfig, IrohRelayMode};
+use autumn_web::config::{IrohAddressLookup, IrohConfig, parse_iroh_relay};
 
 /// The default local address of `autumn iroh forward`.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7070";
@@ -164,26 +164,8 @@ pub fn node_config(
     key_path: PathBuf,
     bind_addr: &str,
 ) -> Result<IrohConfig, String> {
-    let relays: Vec<&str> = args
-        .relay
-        .iter()
-        .map(|relay| relay.trim())
-        .filter(|relay| !relay.is_empty())
-        .collect();
-    let (relay, relay_urls) = match relays.as_slice() {
-        [] | ["disabled"] => (IrohRelayMode::Disabled, Vec::new()),
-        ["n0"] => (IrohRelayMode::N0, Vec::new()),
-        urls if urls.iter().all(|url| !matches!(*url, "disabled" | "n0")) => (
-            IrohRelayMode::Custom,
-            urls.iter().map(|url| (*url).to_owned()).collect(),
-        ),
-        _ => {
-            return Err(
-                "--iroh-relay is `disabled`, `n0`, or one or more relay URLs; do not mix them"
-                    .to_owned(),
-            );
-        }
-    };
+    let (relay, relay_urls) =
+        parse_iroh_relay(&args.relay).map_err(|err| format!("--iroh-relay: {err}"))?;
     let config = IrohConfig {
         enabled: true,
         secret_key_path: key_path,
@@ -412,6 +394,7 @@ fn start_gateway(url: &str, args: &IrohArgs) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autumn_web::config::IrohRelayMode;
 
     const ID: &str = "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d";
 
@@ -505,6 +488,12 @@ mod tests {
         assert!(config(&args(&["n0", "https://relay.example"])).is_err());
         assert!(config(&args(&["disabled", "n0"])).is_err());
         assert!(config(&args(&["ftp://relay.example"])).is_err());
+        // The CLI and `[iroh] relay` read a relay the same way.
+        let err = config(&args(&["custom"])).expect_err("not a mode of the flag");
+        assert!(
+            err.starts_with("--iroh-relay: ") && err.contains("`disabled`, `n0`"),
+            "{err}"
+        );
     }
 
     #[test]

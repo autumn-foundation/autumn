@@ -2135,7 +2135,7 @@ endpoint id). Off by default.
 enabled = true
 secret_key_path = ".autumn/iroh/secret.key"  # created 0600; the node's identity
 bind_addr = "0.0.0.0:7947"                   # UDP; port 0 = any free port
-relay = "disabled"                           # "disabled" | "n0" | "custom" (+ relay_urls)
+relay = "disabled"                           # "disabled" | "n0" | ["https://relay.example"] | "custom" (+ relay_urls)
 address_lookup = "static"                    # "static" | "n0-dns"
 allowed_peers = []                           # endpoint ids that may connect
 ```
