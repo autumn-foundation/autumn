@@ -14,12 +14,12 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/job.rs"
-function = "autumn_web::job::pg_ack_dead_letter"
+file = "crates/autumn-web/src/job/pg_worker.rs"
+function = "autumn_web::job::pg_worker::pg_ack_dead_letter"
 
 [[site]]
-file = "crates/autumn-web/src/job.rs"
-function = "autumn_web::job::pg_nack_failure"
+file = "crates/autumn-web/src/job/pg_worker.rs"
+function = "autumn_web::job::pg_worker::pg_nack_failure"
 
 [plan]
 status = "ok"
