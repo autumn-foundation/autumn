@@ -169,7 +169,9 @@ fn repository_api_gates_the_macro_crate_api_feature() {
         "autumn-macros-repository must keep its default features off"
     );
     assert!(
-        !names(&features(&m)["db"]).iter().any(|f| f.contains("/api")),
+        !names(&features(&m)["db"])
+            .iter()
+            .any(|f| f.contains("/api")),
         "`db` must not turn the api emitter on by itself"
     );
 }

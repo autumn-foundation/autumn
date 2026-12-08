@@ -1596,6 +1596,7 @@ fn repository_macro_reports_its_own_soft_delete_fact() {
     assert!(plain.contains("Some (false)"), "{plain}");
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_mutation_prechecks_pin_reads_to_primary() {
     let generated = repository_macro(
@@ -1635,6 +1636,7 @@ fn repository_macro_api_mutation_prechecks_pin_reads_to_primary() {
     );
 }
 
+#[cfg(feature = "api")]
 /// Extract the generated `<prefix>_api_list` handler function body from the
 /// full macro output — bounded by the following generated item so
 /// assertions don't accidentally match the always-present `find_all` trait
@@ -1650,6 +1652,7 @@ fn list_handler_section(generated: &str) -> &str {
     &rest[..end]
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_list_paginates_by_default() {
     // #1237: the default JSON list endpoint paginates via `page()` instead
@@ -1679,6 +1682,7 @@ fn repository_macro_api_list_paginates_by_default() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_list_cursor_mode_uses_cursor_page() {
     // #1237: declaring `cursor_key` opts the list endpoint into keyset mode,
@@ -1704,6 +1708,7 @@ fn repository_macro_api_list_cursor_mode_uses_cursor_page() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_list_documents_pagination_in_openapi() {
     // #1237: OpenAPI describes the page/size query params and the Page
@@ -1968,6 +1973,7 @@ fn repository_macro_blind_update_still_validates_nothing() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_create_validates_before_save() {
     // #1253: create runs `#[validate]` rules (via autoref `MaybeValidate`)
@@ -2003,6 +2009,7 @@ fn repository_macro_api_create_validates_before_save() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_update_validates() {
     // #1253: the update path applies the same validate-then-422 wiring.
@@ -2026,6 +2033,7 @@ fn repository_macro_api_update_validates() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_policy_update_validates_after_policy_check() {
     // #1719 follow-up: on the policy-backed update handler, payload
@@ -2138,6 +2146,7 @@ fn repository_macro_no_hooks_without_knob_has_no_from_patch() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_policy_update_validates_merged_model() {
     // #1801 sub-case 1: the policy `--api` update handler unconditionally
@@ -2177,6 +2186,7 @@ fn repository_macro_api_policy_update_validates_merged_model() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_api_policy_create_validates_before_persist() {
     // #1253 AC: the policy-backed create branch validates before persisting
@@ -2307,6 +2317,7 @@ fn parse_repo_args_with_table_and_hooks() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_with_api() {
     let tokens: proc_macro2::TokenStream = r#"Post, api = "/api/posts""#.parse().unwrap();
@@ -2315,6 +2326,7 @@ fn parse_repo_args_with_api() {
     assert_eq!(config.api_path.as_deref(), Some("/api/posts"));
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_with_mcp() {
     let tokens: proc_macro2::TokenStream = r#"Post, api = "/api/posts", mcp"#.parse().unwrap();
@@ -2326,6 +2338,7 @@ fn parse_repo_args_with_mcp() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_with_mcp_read() {
     let tokens: proc_macro2::TokenStream =
@@ -2338,6 +2351,7 @@ fn parse_repo_args_with_mcp_read() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_mcp_defaults_off() {
     let tokens: proc_macro2::TokenStream = r#"Post, api = "/api/posts""#.parse().unwrap();
@@ -2345,6 +2359,7 @@ fn parse_repo_args_mcp_defaults_off() {
     assert_eq!(config.mcp_expose, None, "no `mcp` key => no MCP exposure");
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_rejects_unknown_mcp_mode() {
     let tokens: proc_macro2::TokenStream =
@@ -2358,6 +2373,7 @@ fn parse_repo_args_rejects_unknown_mcp_mode() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_rejects_duplicate_mcp() {
     // `mcp = "read", mcp` must not silently escalate a read-only opt-in
@@ -2374,6 +2390,7 @@ fn parse_repo_args_rejects_duplicate_mcp() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_mcp_bool_gets_tailored_error() {
     // The natural guess coming from `#[api_doc(mcp = false)]` — the error
@@ -2510,6 +2527,7 @@ fn a_repository_that_cascades_into_itself_does_not_name_itself() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_with_grant() {
     let tokens: proc_macro2::TokenStream =
@@ -2524,6 +2542,7 @@ fn parse_repo_args_with_grant() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_rejects_grant_without_mcp() {
     let tokens: proc_macro2::TokenStream =
@@ -2534,6 +2553,7 @@ fn parse_repo_args_rejects_grant_without_mcp() {
     assert!(err.to_string().contains("mcp"), "{err}");
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_rejects_a_duplicate_grant() {
     let tokens: proc_macro2::TokenStream = r#"Post, api = "/api/posts", mcp, grant = A, grant = B"#
@@ -2545,6 +2565,7 @@ fn parse_repo_args_rejects_a_duplicate_grant() {
     assert!(err.to_string().contains("duplicate"), "{err}");
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn a_granted_repository_governs_every_mcp_tool_it_generates() {
     let generated = repository_macro(
@@ -2584,6 +2605,7 @@ fn a_granted_repository_governs_every_mcp_tool_it_generates() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn a_granted_read_only_repository_has_no_write_assertion() {
     let generated = repository_macro(
@@ -2605,6 +2627,7 @@ fn an_ungranted_repository_emits_no_authority() {
     assert_eq!(generated.matches("AgentAuthority").count(), 0);
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_mcp_flags_all_five_crud_api_docs() {
     let generated = repository_macro(
@@ -2619,6 +2642,7 @@ fn repository_macro_mcp_flags_all_five_crud_api_docs() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_macro_mcp_read_flags_only_reads() {
     let generated = repository_macro(
@@ -2652,6 +2676,7 @@ fn repository_macro_without_mcp_emits_no_flags() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn policy_repository_api_replays_after_generated_policy_checks() {
     let generated = repository_macro(
@@ -2676,6 +2701,7 @@ fn policy_repository_api_replays_after_generated_policy_checks() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_with_hooks_and_api() {
     let tokens: proc_macro2::TokenStream =
@@ -4700,6 +4726,7 @@ fn generate_topic_ref_borrows_only_static_topics() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_generates_typed_list_method() {
     // #1126: `list()` is generated alongside `page()` and delegates
@@ -5026,6 +5053,7 @@ fn repository_owner_scoped_search_filters_all_three_phases() {
 // deletable by id via `GET`/`PUT`/`DELETE <api>/{id}`) despite reading,
 // at the declaration site, like a per-owner-scoped one. Reject the
 // combination at compile time instead of silently shipping it.
+#[cfg(feature = "api")]
 #[test]
 fn repository_owner_api_without_policy_or_scope_is_rejected() {
     let tokens: proc_macro2::TokenStream =
@@ -5042,6 +5070,7 @@ fn repository_owner_api_without_policy_or_scope_is_rejected() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_owner_api_with_policy_is_accepted() {
     // Adding `policy = Type` alongside `owner` + `api` is the documented
@@ -5060,6 +5089,7 @@ fn repository_owner_api_with_policy_is_accepted() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_owner_api_with_scope_but_no_policy_is_rejected() {
     // `scope = Type` alone must NOT satisfy the gate: it only filters the
@@ -5087,6 +5117,7 @@ fn repository_owner_api_with_scope_but_no_policy_is_rejected() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn repository_owner_api_with_policy_and_scope_is_accepted() {
     // The full, efficient combination: `policy` gates every single-record
@@ -5172,6 +5203,7 @@ fn parse_repo_args_with_cursor_key_and_type() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn parse_repo_args_cursor_key_combined_with_api() {
     let tokens: proc_macro2::TokenStream = r#"Post, api = "/api/posts", cursor_key = created_at"#
@@ -5295,6 +5327,7 @@ fn soft_delete_config_is_false_by_default() {
     );
 }
 
+#[cfg(feature = "api")]
 #[test]
 fn soft_delete_combined_with_api() {
     let tokens: proc_macro2::TokenStream =
@@ -9067,7 +9100,8 @@ fn repository_macro_plain_repository_emits_no_ledger_tokens() {
 #[test]
 fn repository_expansion_stays_within_budget() {
     // (label, attribute args, ceiling in bytes of `TokenStream::to_string`)
-    let budgets: Vec<(&str, proc_macro2::TokenStream, usize)> = vec![
+    #[cfg_attr(not(feature = "api"), allow(unused_mut))]
+    let mut budgets: Vec<(&str, proc_macro2::TokenStream, usize)> = vec![
         // Raised from 80_000 (#2364): each write descriptor gained a
         // `cascades_into` field, and each repository one name const.
         // Understood and intended: about 400 bytes.
@@ -9080,9 +9114,6 @@ fn repository_expansion_stays_within_budget() {
         // about 90 bytes. Understood and intended.
         ("soft_delete", quote! { Post, soft_delete }, 90_000),
         ("tenant_scoped", quote! { Post, tenant_scoped }, 103_000),
-        // Raised from 95_000 (#2451): each repository publishes its
-        // cascade consts. Understood and intended.
-        ("api", quote! { Post, api = "/posts" }, 96_000),
         ("searchable", quote! { Post, searchable }, 98_000),
         ("versioned", quote! { Post, versioned = true }, 128_000),
         // Raised from 201_000 (#2490): `ledger_as_of_at`/`ledger_diff_at`
@@ -9094,6 +9125,10 @@ fn repository_expansion_stays_within_budget() {
         // intended; ~15% headroom kept over the new measured size.
         ("ledgered", quote! { Post, ledgered, soft_delete }, 234_000),
     ];
+    // Raised from 95_000 (#2451): each repository publishes its
+    // cascade consts. Understood and intended.
+    #[cfg(feature = "api")]
+    budgets.push(("api", quote! { Post, api = "/posts" }, 96_000));
 
     for (label, attr, ceiling) in budgets {
         let generated = repository_macro(attr, quote! { pub trait PostRepository {} }).to_string();
