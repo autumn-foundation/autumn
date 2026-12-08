@@ -1,5 +1,6 @@
 //! `autumn replay` -- replay a failure capsule against the application.
 
+use crate::exit::OrExit as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
@@ -74,7 +75,8 @@ pub fn run(opts: &ReplayOptions<'_>) {
         opts.package,
         opts.bin,
         &crate::routes::CargoProfile::from_release(release),
-    );
+    )
+    .or_exit();
 
     let mut command = Command::new(&binary);
     clear_competing_one_shot_env(&mut command);

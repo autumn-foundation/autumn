@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use exit::OrExit as _;
 
 /// The workspace MSRV: `rust-version` in the root `Cargo.toml`. Generated
 /// projects pin this toolchain.
@@ -40,6 +41,7 @@ mod doctor;
 mod edge;
 mod edge_bundle;
 mod edge_scan;
+mod exit;
 mod experiments;
 mod export;
 mod flags;
@@ -5846,11 +5848,15 @@ enum GenerateCommands {
 
 fn main() {
     let cli = Cli::parse();
-    run_command(cli.command);
+    if let Err(exit) = run_command(cli.command) {
+        exit.terminate();
+    }
 }
 
+/// Run one command. A failed command returns how the process ends, and
+/// `main` ends it.
 #[allow(clippy::too_many_lines)]
-fn run_command(command: Commands) {
+fn run_command(command: Commands) -> Result<(), exit::Exit> {
     match command {
         Commands::Build {
             debug,
@@ -5926,11 +5932,11 @@ fn run_command(command: Commands) {
             match &action {
                 Some(MigrateCommands::New { name }) => {
                     migrate::versions::run_new(name);
-                    return;
+                    return Ok(());
                 }
                 Some(MigrateCommands::CheckCollisions) => {
                     migrate::versions::run_check_collisions();
-                    return;
+                    return Ok(());
                 }
                 _ => {}
             }
@@ -6198,7 +6204,7 @@ fn run_command(command: Commands) {
         } => {
             if list_starters {
                 starters::print_list();
-                return;
+                return Ok(());
             }
             let Some(name) = name else {
                 eprintln!(
@@ -6406,7 +6412,7 @@ fn run_command(command: Commands) {
             list,
             name.as_deref(),
             &args,
-        ),
+        )?,
         Commands::Retention {
             package,
             bin,
@@ -6524,7 +6530,7 @@ fn run_command(command: Commands) {
                 release: args.release,
             });
         }
-        Commands::Graph(command) => run_graph(command),
+        Commands::Graph(command) => run_graph(command)?,
         Commands::Contracts(ContractsSubcommands::Export {
             out,
             from,
@@ -6696,7 +6702,7 @@ fn run_command(command: Commands) {
                 filter.as_deref(),
                 &method,
                 user_only,
-            ),
+            )?,
         },
         Commands::Release(cmd) => run_release_command(cmd),
         Commands::Deploy(cmd) => run_deploy_command(&cmd),
@@ -7159,6 +7165,7 @@ fn run_command(command: Commands) {
             }
         }
     }
+    Ok(())
 }
 
 fn run_replay_command(
@@ -7221,7 +7228,7 @@ fn run_task_command(
     list: bool,
     name: Option<&str>,
     args: &[String],
-) {
+) -> Result<(), task::TaskError> {
     task::run(&task::TaskOptions {
         package,
         bin,
@@ -7229,7 +7236,7 @@ fn run_task_command(
         list,
         name,
         args,
-    });
+    })
 }
 
 /// Resolve every `autumn new --with` name, exiting before the scaffold runs if
@@ -7347,8 +7354,8 @@ fn run_plugin_check_command(
 }
 
 fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) {
-    routes::compile_binary(package, bin);
-    let binary = routes::find_binary(package, bin);
+    routes::compile_binary(package, bin).or_exit();
+    let binary = routes::find_binary(package, bin).or_exit();
 
     let mut command = std::process::Command::new(&binary);
     command.env(routes::DUMP_ENV, "1");
@@ -7437,11 +7444,10 @@ fn run_routes_command(
     filter: Option<&str>,
     method: &[String],
     user_only: bool,
-) {
-    let fmt = format.parse().unwrap_or_else(|e| {
-        eprintln!("autumn routes: {e}");
-        std::process::exit(1);
-    });
+) -> Result<(), exit::Exit> {
+    let fmt = format
+        .parse()
+        .map_err(|e| exit::Exit::failure(format!("autumn routes: {e}")))?;
     // Positional prefix takes precedence over --filter when both are given.
     let effective_filter = prefix.or(filter);
     routes::run(&routes::RoutesOptions {
@@ -7451,7 +7457,8 @@ fn run_routes_command(
         filter: effective_filter,
         methods: method,
         user_only,
-    });
+    })?;
+    Ok(())
 }
 
 fn run_release_command(cmd: ReleaseCommands) {
@@ -8236,7 +8243,7 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
 }
 
 /// Run one `autumn graph` subcommand.
-fn run_graph(command: GraphSubcommands) {
+fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
     let (query, args) = match command {
         GraphSubcommands::Show(args) => (graph::Query::Show, args),
         GraphSubcommands::Touches { name, args } => (graph::Query::Touches(name), args),
@@ -8259,7 +8266,7 @@ fn run_graph(command: GraphSubcommands) {
                     release: args.release,
                 },
             });
-            return;
+            return Ok(());
         }
     };
     let features = routes::CargoFeatures {
@@ -8276,7 +8283,7 @@ fn run_graph(command: GraphSubcommands) {
         check: args.check.as_deref(),
         features,
         release: args.release,
-    });
+    })
 }
 
 /// The value of `result`, or print its error and exit with status 1.

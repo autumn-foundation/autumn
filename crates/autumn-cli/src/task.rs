@@ -5,6 +5,9 @@ use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 
+use crate::exit::Exit;
+use crate::routes::AppBinaryError;
+
 /// Options controlling `autumn task`.
 pub struct TaskOptions<'a> {
     pub package: Option<&'a str>,
@@ -21,16 +24,69 @@ pub struct TaskListing {
     pub description: String,
 }
 
+/// Why `autumn task` failed.
+#[derive(Debug, thiserror::Error)]
+pub enum TaskError {
+    /// The app could not be built or found.
+    #[error(transparent)]
+    App(#[from] AppBinaryError),
+    /// The app binary could not start.
+    #[error("Failed to run {}: {source}", binary.display())]
+    Spawn {
+        /// The binary.
+        binary: std::path::PathBuf,
+        /// Why it did not start.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The app exited non-zero while it listed its tasks.
+    #[error("Binary exited with status {0} while listing tasks")]
+    ListFailed(std::process::ExitStatus),
+    /// The app printed a task listing that is not JSON.
+    #[error("Failed to parse task listing JSON: {source}\nRaw output: {raw}")]
+    Listing {
+        /// The parse error.
+        #[source]
+        source: serde_json::Error,
+        /// What the app printed.
+        raw: String,
+    },
+    /// No task name and no `--list`.
+    #[error("autumn task: missing task name\nTry `autumn task --list` to see registered tasks.")]
+    MissingName,
+    /// The task arguments could not be encoded as JSON.
+    #[error("Failed to encode task args: {0}")]
+    EncodeArgs(#[source] serde_json::Error),
+    /// The task ran and exited non-zero. The task has printed why.
+    #[error("task exited with status {0}")]
+    TaskFailed(std::process::ExitStatus),
+}
+
+impl From<TaskError> for Exit {
+    fn from(error: TaskError) -> Self {
+        match error {
+            TaskError::App(app) => app.into(),
+            TaskError::TaskFailed(status) => Self::child(status),
+            TaskError::ListFailed(status) => Self::child(status).with_message(error.to_string()),
+            other => Self::failure(other.to_string()),
+        }
+    }
+}
+
 /// Run `autumn task`.
-pub fn run(opts: &TaskOptions<'_>) {
+///
+/// # Errors
+///
+/// A [`TaskError`] when the app cannot be built or run, or the task fails.
+pub fn run(opts: &TaskOptions<'_>) -> Result<(), TaskError> {
     eprintln!("autumn task\n");
-    crate::routes::compile_binary(opts.package, opts.bin);
-    let binary = crate::routes::find_binary(opts.package, opts.bin);
+    crate::routes::compile_binary(opts.package, opts.bin)?;
+    let binary = crate::routes::find_binary(opts.package, opts.bin)?;
 
     if opts.list {
-        list_tasks(&binary, opts);
+        list_tasks(&binary, opts)
     } else {
-        run_task(&binary, opts);
+        run_task(&binary, opts)
     }
 }
 
@@ -76,30 +132,31 @@ fn list_tasks_command(binary: &std::path::Path, profile: &str) -> Command {
     command
 }
 
-fn list_tasks(binary: &std::path::Path, opts: &TaskOptions<'_>) {
+fn spawn_error(binary: &std::path::Path) -> impl FnOnce(std::io::Error) -> TaskError + '_ {
+    |source| TaskError::Spawn {
+        binary: binary.to_path_buf(),
+        source,
+    }
+}
+
+fn list_tasks(binary: &std::path::Path, opts: &TaskOptions<'_>) -> Result<(), TaskError> {
     let mut command = list_tasks_command(binary, opts.profile);
     apply_managed_pg_env(&mut command, opts.package);
-    let output = command.output().unwrap_or_else(|error| {
-        eprintln!("Failed to run {}: {error}", binary.display());
-        std::process::exit(1);
-    });
+    let output = command.output().map_err(spawn_error(binary))?;
 
     if !output.status.success() {
-        eprintln!(
-            "Binary exited with status {} while listing tasks",
-            output.status
-        );
-        std::process::exit(output.status.code().unwrap_or(1));
+        return Err(TaskError::ListFailed(output.status));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let tasks: Vec<TaskListing> = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-        eprintln!("Failed to parse task listing JSON: {error}");
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
-    });
+    let tasks: Vec<TaskListing> =
+        serde_json::from_str(&stdout).map_err(|source| TaskError::Listing {
+            source,
+            raw: stdout.clone().into_owned(),
+        })?;
 
     print_task_table(&tasks);
+    Ok(())
 }
 
 /// Makes the command for `autumn task <name>`.
@@ -127,28 +184,18 @@ fn run_task_command(
     command
 }
 
-fn run_task(binary: &std::path::Path, opts: &TaskOptions<'_>) {
-    let Some(name) = opts.name else {
-        eprintln!("autumn task: missing task name");
-        eprintln!("Try `autumn task --list` to see registered tasks.");
-        std::process::exit(1);
-    };
-
-    let args_json = serde_json::to_string(opts.args).unwrap_or_else(|error| {
-        eprintln!("Failed to encode task args: {error}");
-        std::process::exit(1);
-    });
+fn run_task(binary: &std::path::Path, opts: &TaskOptions<'_>) -> Result<(), TaskError> {
+    let name = opts.name.ok_or(TaskError::MissingName)?;
+    let args_json = serde_json::to_string(opts.args).map_err(TaskError::EncodeArgs)?;
 
     let mut command = run_task_command(binary, opts.profile, name, &args_json);
     apply_managed_pg_env(&mut command, opts.package);
-    let status = command.status().unwrap_or_else(|error| {
-        eprintln!("Failed to run {}: {error}", binary.display());
-        std::process::exit(1);
-    });
+    let status = command.status().map_err(spawn_error(binary))?;
 
     if !status.success() {
-        std::process::exit(status.code().unwrap_or(1));
+        return Err(TaskError::TaskFailed(status));
     }
+    Ok(())
 }
 
 pub fn format_task_table(tasks: &[TaskListing]) -> String {
@@ -268,5 +315,43 @@ mod tests {
         assert!(table.contains("Clean stale rows"));
         assert!(table.contains("backfill"));
         assert!(table.contains("Backfill values"));
+    }
+
+    #[test]
+    fn missing_name_exits_1_with_a_hint() {
+        let exit = Exit::from(TaskError::MissingName);
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some(
+                "autumn task: missing task name\n\
+                 Try `autumn task --list` to see registered tasks."
+            )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_task_exits_with_its_code_and_no_message() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let exit = Exit::from(TaskError::TaskFailed(std::process::ExitStatus::from_raw(
+            7 << 8,
+        )));
+        assert_eq!(exit.code(), 7);
+        assert_eq!(exit.message(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_listing_exits_with_its_code_and_names_it() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let exit = Exit::from(TaskError::ListFailed(std::process::ExitStatus::from_raw(
+            3 << 8,
+        )));
+        assert_eq!(exit.code(), 3);
+        assert_eq!(
+            exit.message(),
+            Some("Binary exited with status exit status: 3 while listing tasks")
+        );
     }
 }

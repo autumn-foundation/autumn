@@ -6,6 +6,7 @@
 //!
 //! See `docs/guide/table-ownership.md`.
 
+use crate::exit::OrExit as _;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -343,7 +344,7 @@ pub fn run(opts: &CheckBoundariesOptions<'_>) {
         _ => None,
     };
     let graph = opts.graph.map_or_else(
-        || crate::graph::dump(&opts.build),
+        || crate::graph::dump(&opts.build).or_exit(),
         |path| load_graph(Path::new(path)).unwrap_or_else(|e| fail(&e)),
     );
     let facts = cargo_facts(Path::new("."), &opts.build.features.to_args(), false, None)

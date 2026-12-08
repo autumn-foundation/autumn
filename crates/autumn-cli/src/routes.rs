@@ -10,7 +10,128 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+use crate::exit::Exit;
 use crate::text_width::display_width;
+
+/// Why the app binary could not be built, found or run in a dump mode.
+#[derive(Debug, thiserror::Error)]
+pub enum AppBinaryError {
+    /// `cargo build` could not start.
+    #[error("Failed to run cargo build: {0}")]
+    BuildSpawn(#[source] std::io::Error),
+    /// `cargo build` ran and failed. Cargo has printed why.
+    #[error("Compilation failed")]
+    BuildFailed,
+    /// `cargo metadata` could not start.
+    #[error("Failed to run cargo metadata: {0}")]
+    MetadataSpawn(#[source] std::io::Error),
+    /// `cargo metadata` ran and failed.
+    #[error("Failed to read cargo metadata\n{stderr}")]
+    MetadataFailed {
+        /// What `cargo metadata` printed on stderr.
+        stderr: String,
+    },
+    /// `cargo metadata` printed something that is not JSON.
+    #[error("Failed to parse cargo metadata: {0}")]
+    MetadataParse(#[source] serde_json::Error),
+    /// The working directory cannot be read.
+    #[error("Failed to read the current directory: {0}")]
+    CurrentDir(#[source] std::io::Error),
+    /// The metadata names no binary that fits the selection.
+    #[error(transparent)]
+    Lookup(#[from] BinaryLookupError),
+    /// The binary could not start.
+    #[error("Failed to run {}: {source}", binary.display())]
+    Spawn {
+        /// The binary.
+        binary: PathBuf,
+        /// Why it did not start.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The binary ran in a dump mode and exited non-zero.
+    #[error("Binary exited with status {status} while dumping {what}")]
+    DumpFailed {
+        /// How it exited.
+        status: std::process::ExitStatus,
+        /// What was dumped, for example `the architecture graph`.
+        what: String,
+    },
+}
+
+impl From<AppBinaryError> for Exit {
+    fn from(error: AppBinaryError) -> Self {
+        let code = match &error {
+            AppBinaryError::DumpFailed { status, .. } => Self::child(*status).code(),
+            _ => 1,
+        };
+        Self::failure(format!("\u{2717} {error}")).with_code(code)
+    }
+}
+
+/// Why `cargo metadata` names no single binary for the selection.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BinaryLookupError {
+    /// A field cargo always writes is not there.
+    #[error("{0} missing from cargo metadata")]
+    MissingField(&'static str),
+    /// `--bin` names no binary of the package.
+    #[error("package '{package}' has no binary named '{bin}' (available: {})", available.join(", "))]
+    NoSuchBin {
+        /// The package.
+        package: String,
+        /// The `--bin` name.
+        bin: String,
+        /// The binaries the package has.
+        available: Vec<String>,
+    },
+    /// The package has several binaries and no `--bin` picks one.
+    #[error("package '{package}' has multiple binary targets ({}); use --bin to select one", bins.join(", "))]
+    SeveralBins {
+        /// The package.
+        package: String,
+        /// Its binaries.
+        bins: Vec<String>,
+    },
+    /// Several packages have a binary and no `--package` picks one.
+    #[error("multiple binary packages found in workspace ({}); use -p / --package to select one", packages.join(", "))]
+    SeveralPackages {
+        /// The packages.
+        packages: Vec<String>,
+    },
+    /// Nothing that fits has a binary.
+    #[error("no binary target found in {}", package.as_ref().map_or_else(|| "current package".to_owned(), |name| format!("package '{name}'")))]
+    NoBinary {
+        /// The `--package` name, if one was given.
+        package: Option<String>,
+    },
+}
+
+/// Why `autumn routes` failed.
+#[derive(Debug, thiserror::Error)]
+pub enum RoutesError {
+    /// The app could not be built or run.
+    #[error(transparent)]
+    App(#[from] AppBinaryError),
+    /// The app printed a route listing that is not JSON.
+    #[error("Failed to parse route listing JSON: {source}\nRaw output: {raw}")]
+    Listing {
+        /// The parse error.
+        #[source]
+        source: serde_json::Error,
+        /// What the app printed.
+        raw: String,
+    },
+}
+
+impl From<RoutesError> for Exit {
+    fn from(error: RoutesError) -> Self {
+        match error {
+            RoutesError::App(app) => app.into(),
+            listing @ RoutesError::Listing { .. } => Self::failure(format!("\u{2717} {listing}")),
+        }
+    }
+}
 
 /// Output format for `autumn routes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,12 +278,15 @@ pub fn clear_other_one_shot_envs(command: &mut Command, own: &str) {
 /// exit-status message (e.g. `"the cache-coherence manifest"`) — the one
 /// thing that differs between callers, and data every caller already has.
 ///
-/// Exits the process, after forwarding stderr, when the binary cannot be
-/// spawned or exits non-zero. A caller that needs to continue (or that
-/// post-processes the child's stderr before checking its status, as
-/// `openapi`, `routes_audit` and `plugin_check` do) spawns its own `Command`
-/// instead of calling this.
-pub fn run_dump_mode(binary: &Path, dump_env: &str, what: &str) -> String {
+/// Fails, after forwarding stderr, when the binary cannot be spawned or exits
+/// non-zero. A caller that post-processes the child's stderr before checking
+/// its status, as `openapi`, `routes_audit` and `plugin_check` do, spawns its
+/// own `Command` instead of calling this.
+///
+/// # Errors
+///
+/// [`AppBinaryError::Spawn`] or [`AppBinaryError::DumpFailed`].
+pub fn run_dump_mode(binary: &Path, dump_env: &str, what: &str) -> Result<String, AppBinaryError> {
     let mut command = Command::new(binary);
     command.env(dump_env, "1");
     clear_other_dump_modes(&mut command, dump_env);
@@ -170,29 +294,33 @@ pub fn run_dump_mode(binary: &Path, dump_env: &str, what: &str) -> String {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .output()
-        .unwrap_or_else(|e| {
-            eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-            std::process::exit(1);
-        });
+        .map_err(|source| AppBinaryError::Spawn {
+            binary: binary.to_path_buf(),
+            source,
+        })?;
 
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
 
     if !output.status.success() {
-        eprintln!(
-            "\u{2717} Binary exited with status {} while dumping {what}",
-            output.status
-        );
-        std::process::exit(output.status.code().unwrap_or(1));
+        return Err(AppBinaryError::DumpFailed {
+            status: output.status,
+            what: what.to_owned(),
+        });
     }
 
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Run `autumn routes`.
-pub fn run(opts: &RoutesOptions<'_>) {
+///
+/// # Errors
+///
+/// A [`RoutesError`] when the app cannot be built or run, or prints a listing
+/// that is not JSON.
+pub fn run(opts: &RoutesOptions<'_>) -> Result<(), RoutesError> {
     eprintln!("\u{1F342} autumn routes\n");
-    compile_binary(opts.package, opts.bin);
-    let binary = find_binary(opts.package, opts.bin);
+    compile_binary(opts.package, opts.bin)?;
+    let binary = find_binary(opts.package, opts.bin)?;
 
     let mut command = Command::new(&binary);
     command.env(DUMP_ENV, "1");
@@ -201,25 +329,25 @@ pub fn run(opts: &RoutesOptions<'_>) {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())
         .output()
-        .unwrap_or_else(|e| {
-            eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-            std::process::exit(1);
-        });
+        .map_err(|source| AppBinaryError::Spawn {
+            binary: binary.clone(),
+            source,
+        })?;
 
     if !output.status.success() {
-        eprintln!(
-            "\u{2717} Binary exited with status {} while dumping routes",
-            output.status
-        );
-        std::process::exit(output.status.code().unwrap_or(1));
+        return Err(AppBinaryError::DumpFailed {
+            status: output.status,
+            what: "routes".to_owned(),
+        }
+        .into());
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut routes: Vec<RouteInfo> = serde_json::from_str(&stdout).unwrap_or_else(|e| {
-        eprintln!("\u{2717} Failed to parse route listing JSON: {e}");
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
-    });
+    let mut routes: Vec<RouteInfo> =
+        serde_json::from_str(&stdout).map_err(|source| RoutesError::Listing {
+            source,
+            raw: stdout.clone().into_owned(),
+        })?;
 
     routes = apply_filters(routes, opts.filter, opts.methods, opts.user_only);
     sort_routes(&mut routes);
@@ -229,6 +357,7 @@ pub fn run(opts: &RoutesOptions<'_>) {
         OutputFormat::Json => print_json(&routes),
         OutputFormat::Mermaid => print_mermaid(&routes),
     }
+    Ok(())
 }
 
 /// Filter routes by path prefix, HTTP methods, and/or source.
@@ -452,7 +581,12 @@ pub fn format_mermaid(routes: &[RouteInfo]) -> String {
 
 // ── Binary discovery (mirrored from build.rs) ──────────────────────────────
 
-pub fn find_binary(package: Option<&str>, bin: Option<&str>) -> PathBuf {
+/// Locate the app binary under the default dev profile.
+///
+/// # Errors
+///
+/// See [`find_resolved_binary_in_profile`].
+pub fn find_binary(package: Option<&str>, bin: Option<&str>) -> Result<PathBuf, AppBinaryError> {
     find_binary_in_profile(package, bin, &CargoProfile::default())
 }
 
@@ -464,12 +598,16 @@ pub fn find_binary(package: Option<&str>, bin: Option<&str>) -> PathBuf {
 /// different set of inventory items than the release one that ships -- which
 /// is exactly what `autumn data-flow --check` must not be blind to (#1654
 /// review round 3).
+///
+/// # Errors
+///
+/// See [`find_resolved_binary_in_profile`].
 pub fn find_binary_in_profile(
     package: Option<&str>,
     bin: Option<&str>,
     profile: &CargoProfile,
-) -> PathBuf {
-    find_resolved_binary_in_profile(package, bin, profile).path
+) -> Result<PathBuf, AppBinaryError> {
+    find_resolved_binary_in_profile(package, bin, profile).map(|resolved| resolved.path)
 }
 
 /// A resolved binary and the directory of the package that owns it.
@@ -483,37 +621,37 @@ pub struct ResolvedBinary {
 
 /// Like [`find_binary_in_profile`], and also returns the owning package's
 /// directory. Both come from one selection, so they always match (#2418).
+///
+/// # Errors
+///
+/// An [`AppBinaryError`] when `cargo metadata` fails or names no single
+/// binary for the selection.
 pub fn find_resolved_binary_in_profile(
     package: Option<&str>,
     bin: Option<&str>,
     profile: &CargoProfile,
-) -> ResolvedBinary {
+) -> Result<ResolvedBinary, AppBinaryError> {
     let output = Command::new("cargo")
         .args(["metadata", "--format-version=1", "--no-deps"])
         .output()
-        .expect("failed to run cargo metadata");
+        .map_err(AppBinaryError::MetadataSpawn)?;
 
     if !output.status.success() {
-        eprintln!("\u{2717} Failed to read cargo metadata");
-        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
-        std::process::exit(1);
+        return Err(AppBinaryError::MetadataFailed {
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
     }
 
     let metadata: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("parse cargo metadata");
-    let cwd = std::env::current_dir().expect("current dir");
+        serde_json::from_slice(&output.stdout).map_err(AppBinaryError::MetadataParse)?;
+    let cwd = std::env::current_dir().map_err(AppBinaryError::CurrentDir)?;
 
     // `prefer_built`: with `build.target`, use the path Cargo reported.
-    resolve_binary_target(&metadata, package, &cwd, bin, profile).map_or_else(
-        |error| {
-            eprintln!("\u{2717} {error}");
-            std::process::exit(1);
-        },
-        |resolved| ResolvedBinary {
-            path: crate::built_artifact::prefer_built(resolved.path),
-            ..resolved
-        },
-    )
+    let resolved = resolve_binary_target(&metadata, package, &cwd, bin, profile)?;
+    Ok(ResolvedBinary {
+        path: crate::built_artifact::prefer_built(resolved.path),
+        ..resolved
+    })
 }
 
 #[cfg(test)]
@@ -523,7 +661,7 @@ fn resolve_binary_in_profile(
     cwd: &Path,
     bin: Option<&str>,
     profile: &CargoProfile,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, BinaryLookupError> {
     resolve_binary_target(metadata, package, cwd, bin, profile).map(|resolved| resolved.path)
 }
 
@@ -543,13 +681,13 @@ fn resolve_binary_target(
     cwd: &Path,
     bin: Option<&str>,
     profile: &CargoProfile,
-) -> Result<ResolvedBinary, String> {
+) -> Result<ResolvedBinary, BinaryLookupError> {
     let target_dir = metadata["target_directory"]
         .as_str()
-        .ok_or("target_directory missing from cargo metadata")?;
+        .ok_or(BinaryLookupError::MissingField("target_directory"))?;
     let packages = metadata["packages"]
         .as_array()
-        .ok_or("packages missing from cargo metadata")?;
+        .ok_or(BinaryLookupError::MissingField("packages"))?;
 
     let matching_packages: Vec<_> = package.map_or_else(
         || {
@@ -600,20 +738,19 @@ fn resolve_binary_target(
             if bins.iter().any(|b| b == bin_name) {
                 Some(bin_name.to_owned())
             } else if !bins.is_empty() {
-                return Err(format!(
-                    "package '{pkg_name}' has no binary named '{bin_name}' \
-                     (available: {})",
-                    bins.join(", ")
-                ));
+                return Err(BinaryLookupError::NoSuchBin {
+                    package: pkg_name,
+                    bin: bin_name.to_owned(),
+                    available: bins,
+                });
             } else {
                 None
             }
         } else if bins.len() > 1 {
-            return Err(format!(
-                "package '{pkg_name}' has multiple binary targets ({}); \
-                 use --bin to select one",
-                bins.join(", ")
-            ));
+            return Err(BinaryLookupError::SeveralBins {
+                package: pkg_name,
+                bins,
+            });
         } else {
             bins.into_iter().next()
         };
@@ -631,20 +768,17 @@ fn resolve_binary_target(
         keep_the_cwd_package(&mut candidates, cwd);
     }
     if package.is_none() && candidates.len() > 1 {
-        let names: Vec<&str> = candidates.iter().map(|(n, _, _)| n.as_str()).collect();
-        return Err(format!(
-            "multiple binary packages found in workspace ({}); \
-             use -p / --package to select one",
-            names.join(", ")
-        ));
+        return Err(BinaryLookupError::SeveralPackages {
+            packages: candidates.into_iter().map(|(name, _, _)| name).collect(),
+        });
     }
 
-    let (_, bin_name, manifest_dir) = candidates.pop().ok_or_else(|| {
-        package.map_or_else(
-            || "no binary target found in current package".to_owned(),
-            |pkg_name| format!("no binary target found in package '{pkg_name}'"),
-        )
-    })?;
+    let (_, bin_name, manifest_dir) =
+        candidates
+            .pop()
+            .ok_or_else(|| BinaryLookupError::NoBinary {
+                package: package.map(str::to_owned),
+            })?;
 
     let mut path = PathBuf::from(target_dir);
     // Cargo's artifact-directory rule: dev -> target/debug, release ->
@@ -730,25 +864,35 @@ impl CargoProfile {
     }
 }
 
-pub fn compile_binary(package: Option<&str>, bin: Option<&str>) {
+/// Compile the app with its default features and the dev profile.
+///
+/// # Errors
+///
+/// See [`compile_binary_with`].
+pub fn compile_binary(package: Option<&str>, bin: Option<&str>) -> Result<(), AppBinaryError> {
     compile_binary_with(
         package,
         bin,
         &CargoFeatures::default(),
         &CargoProfile::default(),
-    );
+    )
 }
 
 /// Compile the app under an explicit Cargo feature selection and profile.
 ///
 /// Pairs with [`find_binary_in_profile`]: a command that builds and then runs
 /// the binary must agree with itself about which profile it means.
+///
+/// # Errors
+///
+/// [`AppBinaryError::BuildSpawn`] when cargo cannot start, and
+/// [`AppBinaryError::BuildFailed`] when the build fails.
 pub fn compile_binary_with(
     package: Option<&str>,
     bin: Option<&str>,
     features: &CargoFeatures,
     profile: &CargoProfile,
-) {
+) -> Result<(), AppBinaryError> {
     let mut cargo = Command::new("cargo");
     cargo.arg("build");
     if let Some(pkg) = package {
@@ -760,11 +904,12 @@ pub fn compile_binary_with(
     cargo.args(features.to_args());
     cargo.args(profile.to_args());
 
-    let status = crate::built_artifact::run_build(&mut cargo).expect("failed to run cargo build");
+    let status =
+        crate::built_artifact::run_build(&mut cargo).map_err(AppBinaryError::BuildSpawn)?;
     if !status.success() {
-        eprintln!("\u{2717} Compilation failed");
-        std::process::exit(1);
+        return Err(AppBinaryError::BuildFailed);
     }
+    Ok(())
 }
 
 /// The Cargo feature selection an audited build should be made under.
@@ -1347,7 +1492,12 @@ mod tests {
             None,
             &CargoProfile::default(),
         );
-        assert!(result.unwrap_err().contains("package 'missing'"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("package 'missing'")
+        );
     }
 
     #[test]
@@ -1374,7 +1524,7 @@ mod tests {
             None,
             &CargoProfile::default(),
         );
-        let err = result.unwrap_err();
+        let err = result.unwrap_err().to_string();
         assert!(
             err.contains("multiple binary packages"),
             "expected ambiguity error, got: {err}"
@@ -1487,7 +1637,7 @@ mod tests {
             None,
             &CargoProfile::default(),
         );
-        assert!(result.unwrap_err().contains("no binary target"));
+        assert!(result.unwrap_err().to_string().contains("no binary target"));
     }
 
     #[test]
@@ -1534,7 +1684,7 @@ mod tests {
             None,
             &CargoProfile::default(),
         );
-        let err = result.unwrap_err();
+        let err = result.unwrap_err().to_string();
         assert!(
             err.contains("multiple binary targets"),
             "expected multi-bin error, got: {err}"
@@ -1589,7 +1739,7 @@ mod tests {
             Some("missing"),
             &CargoProfile::default(),
         );
-        let err = result.unwrap_err();
+        let err = result.unwrap_err().to_string();
         assert!(
             err.contains("no binary named 'missing'"),
             "expected named-binary error, got: {err}"
@@ -1799,7 +1949,83 @@ mod tests {
             None,
             &CargoProfile::default(),
         )
-        .expect_err("two binary members are ambiguous");
+        .expect_err("two binary members are ambiguous")
+        .to_string();
         assert!(error.contains("multiple binary packages"), "{error}");
+    }
+
+    #[test]
+    fn binary_lookup_errors_keep_their_wording() {
+        let cases = [
+            (
+                BinaryLookupError::MissingField("packages"),
+                "packages missing from cargo metadata",
+            ),
+            (
+                BinaryLookupError::NoSuchBin {
+                    package: "app".into(),
+                    bin: "x".into(),
+                    available: vec!["a".into(), "b".into()],
+                },
+                "package 'app' has no binary named 'x' (available: a, b)",
+            ),
+            (
+                BinaryLookupError::SeveralBins {
+                    package: "app".into(),
+                    bins: vec!["a".into(), "b".into()],
+                },
+                "package 'app' has multiple binary targets (a, b); use --bin to select one",
+            ),
+            (
+                BinaryLookupError::SeveralPackages {
+                    packages: vec!["a".into(), "b".into()],
+                },
+                "multiple binary packages found in workspace (a, b); \
+                 use -p / --package to select one",
+            ),
+            (
+                BinaryLookupError::NoBinary { package: None },
+                "no binary target found in current package",
+            ),
+            (
+                BinaryLookupError::NoBinary {
+                    package: Some("app".into()),
+                },
+                "no binary target found in package 'app'",
+            ),
+        ];
+        for (error, message) in cases {
+            assert_eq!(error.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn app_binary_errors_exit_1_with_a_cross() {
+        let exit = Exit::from(AppBinaryError::BuildFailed);
+        assert_eq!(exit.code(), 1);
+        assert_eq!(exit.message(), Some("\u{2717} Compilation failed"));
+
+        let exit = Exit::from(AppBinaryError::MetadataFailed {
+            stderr: "boom".into(),
+        });
+        assert_eq!(
+            exit.message(),
+            Some("\u{2717} Failed to read cargo metadata\nboom")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_dump_exits_with_the_child_code() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let exit = Exit::from(AppBinaryError::DumpFailed {
+            status: std::process::ExitStatus::from_raw(4 << 8),
+            what: "routes".into(),
+        });
+        assert_eq!(exit.code(), 4);
+        assert_eq!(
+            exit.message(),
+            Some("\u{2717} Binary exited with status exit status: 4 while dumping routes")
+        );
     }
 }
