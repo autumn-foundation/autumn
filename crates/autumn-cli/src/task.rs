@@ -354,4 +354,90 @@ mod tests {
             Some("Binary exited with status exit status: 3 while listing tasks")
         );
     }
+
+    fn opts<'a>(name: Option<&'a str>, args: &'a [String]) -> TaskOptions<'a> {
+        TaskOptions {
+            package: None,
+            bin: None,
+            profile: "dev",
+            list: name.is_none(),
+            name,
+            args,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_tasks_reports_a_failed_listing_with_its_status() {
+        let error = list_tasks(Path::new("false"), &opts(None, &[])).expect_err("exit 1");
+        assert!(
+            matches!(&error, TaskError::ListFailed(s) if s.code() == Some(1)),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_tasks_reports_output_that_is_not_json() {
+        let error = list_tasks(Path::new("true"), &opts(None, &[])).expect_err("no JSON");
+        assert!(
+            matches!(&error, TaskError::Listing { raw, .. } if raw.is_empty()),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .starts_with("Failed to parse task listing JSON: ")
+        );
+    }
+
+    #[test]
+    fn a_binary_that_does_not_start_is_named() {
+        let missing = Path::new("/nonexistent/autumn-task-app");
+        for error in [
+            list_tasks(missing, &opts(None, &[])).expect_err("no binary"),
+            run_task(missing, &opts(Some("cleanup"), &[])).expect_err("no binary"),
+        ] {
+            assert!(matches!(error, TaskError::Spawn { .. }), "{error}");
+            let exit = Exit::from(error);
+            assert_eq!(exit.code(), 1);
+            assert!(
+                exit.message()
+                    .is_some_and(|m| m.starts_with("Failed to run /nonexistent/autumn-task-app: ")),
+                "{exit}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_task_needs_a_name() {
+        let error = run_task(Path::new("true"), &opts(None, &[])).expect_err("no name");
+        assert!(matches!(error, TaskError::MissingName), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_task_passes_the_task_status_through() {
+        let args = ["--dry-run".to_owned()];
+        run_task(Path::new("true"), &opts(Some("cleanup"), &args)).expect("exit 0");
+        let error =
+            run_task(Path::new("false"), &opts(Some("cleanup"), &args)).expect_err("exit 1");
+        assert!(
+            matches!(&error, TaskError::TaskFailed(s) if s.code() == Some(1)),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn other_errors_exit_1_with_their_message() {
+        let error = serde_json::from_str::<u8>("x").expect_err("bad JSON");
+        let exit = Exit::from(TaskError::EncodeArgs(error));
+        assert_eq!(exit.code(), 1);
+        assert!(
+            exit.message()
+                .is_some_and(|m| m.starts_with("Failed to encode task args: "))
+        );
+        let exit = Exit::from(TaskError::App(AppBinaryError::BuildFailed));
+        assert_eq!(exit.message(), Some("\u{2717} Compilation failed"));
+    }
 }

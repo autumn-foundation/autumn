@@ -599,13 +599,17 @@ pub fn run(opts: &GraphOptions<'_>) -> Result<(), GraphError> {
         features: opts.features.clone(),
         release: opts.release,
     })?;
+    report(&graph, opts)
+}
 
+/// Answer the query on `graph`, write `--manifest` and compare with `--check`.
+fn report(graph: &ArchitectureGraph, opts: &GraphOptions<'_>) -> Result<(), GraphError> {
     // Read the committed copy before writing anything, or `--manifest P --check P` would compare
     // against the copy this run just wrote and always pass.
     let committed = opts.check.map(read_committed).transpose()?;
 
     if let Some(path) = opts.manifest {
-        write_manifest(&graph, std::path::Path::new(path)).map_err(|source| {
+        write_manifest(graph, std::path::Path::new(path)).map_err(|source| {
             GraphError::WriteManifest {
                 path: path.to_owned(),
                 source,
@@ -615,16 +619,15 @@ pub fn run(opts: &GraphOptions<'_>) -> Result<(), GraphError> {
     }
 
     if opts.json {
-        let json =
-            answer_json(&graph, &opts.query).ok_or_else(|| unresolved(&graph, &opts.query))?;
+        let json = answer_json(graph, &opts.query).ok_or_else(|| unresolved(graph, &opts.query))?;
         println!("{json}");
     } else {
-        let report = answer(&graph, &opts.query).ok_or_else(|| unresolved(&graph, &opts.query))?;
+        let report = answer(graph, &opts.query).ok_or_else(|| unresolved(graph, &opts.query))?;
         print!("{report}");
     }
 
     if let (Some(path), Some(committed)) = (opts.check, committed) {
-        if let Some(drift) = format_drift(&committed, &graph) {
+        if let Some(drift) = format_drift(&committed, graph) {
             return Err(GraphError::Drift {
                 drift,
                 path: path.to_owned(),
@@ -1023,5 +1026,99 @@ mod tests {
         let message = exit.message().expect("message");
         assert!(message.starts_with("\u{2717} The app produced no architecture graph."));
         assert!(message.ends_with("here too.\nRaw output: hello\n"));
+    }
+
+    fn opts<'a>(
+        query: Query,
+        json: bool,
+        manifest: Option<&'a str>,
+        check: Option<&'a str>,
+    ) -> GraphOptions<'a> {
+        GraphOptions {
+            query,
+            package: None,
+            bin: None,
+            manifest,
+            json,
+            check,
+            features: routes::CargoFeatures::default(),
+            release: false,
+        }
+    }
+
+    #[test]
+    fn report_writes_the_manifest_and_matches_its_own_check() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("nested/graph.json");
+        let path = path.to_str().expect("utf-8");
+        report(&graph(), &opts(Query::Show, false, Some(path), None)).expect("writes");
+        report(&graph(), &opts(Query::Show, true, None, Some(path))).expect("no drift");
+    }
+
+    #[test]
+    fn report_fails_on_drift_from_the_check_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("graph.json");
+        let empty = build(&[], 0, &[], &[], &[], &[]);
+        std::fs::write(&path, empty.to_json()).expect("write");
+        let error =
+            report(&graph(), &opts(Query::Show, false, None, path.to_str())).expect_err("drift");
+        assert!(matches!(error, GraphError::Drift { .. }), "{error}");
+    }
+
+    #[test]
+    fn report_fails_on_a_check_file_that_is_not_a_graph() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("graph.json");
+        std::fs::write(&path, "not json").expect("write");
+        let error =
+            report(&graph(), &opts(Query::Show, false, None, path.to_str())).expect_err("bad file");
+        assert!(matches!(error, GraphError::NotAGraph { .. }), "{error}");
+        let exit = crate::exit::Exit::from(error);
+        assert!(
+            exit.message()
+                .is_some_and(|m| m.contains("is not an architecture graph"))
+        );
+    }
+
+    #[test]
+    fn report_fails_when_the_manifest_cannot_be_written() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // A file where the parent directory should be.
+        let blocker = dir.path().join("file");
+        std::fs::write(&blocker, "").expect("write");
+        let path = blocker.join("graph.json");
+        let error = report(&graph(), &opts(Query::Show, false, path.to_str(), None))
+            .expect_err("cannot write");
+        assert!(matches!(error, GraphError::WriteManifest { .. }), "{error}");
+    }
+
+    #[test]
+    fn report_fails_on_an_unknown_name_in_both_formats() {
+        for json in [false, true] {
+            let error = report(
+                &graph(),
+                &opts(Query::Impact("Nope".into()), json, None, None),
+            )
+            .expect_err("unknown");
+            assert!(
+                matches!(&error, GraphError::Unresolved { name, known } if name == "Nope" && !known.is_empty()),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn report_answers_a_known_name() {
+        report(
+            &graph(),
+            &opts(Query::Touches("Post".into()), false, None, None),
+        )
+        .expect("known");
+        report(
+            &graph(),
+            &opts(Query::Impact("posts".into()), true, None, None),
+        )
+        .expect("known");
     }
 }

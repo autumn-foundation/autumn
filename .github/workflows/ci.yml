@@ -3113,6 +3113,11 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- routes::tests:: \
             | tee "$RUNNER_TEMP/cli-routes-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-routes-cov.log"
+          # Same gap for the typed command errors: `exit::` and the commands
+          # that return them to `main` (`task::`, `graph::`). Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: \
+            | tee "$RUNNER_TEMP/cli-exit-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-cov.log"
           # Same gap for `autumn iroh` and the `monitor`/`export` iroh URLs.
           # They compile only with the CLI's `iroh` feature. Check the count.
           cargo llvm-cov --no-report -p autumn-cli --features iroh --bin autumn -- \

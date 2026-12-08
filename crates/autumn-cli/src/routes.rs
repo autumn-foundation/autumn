@@ -2028,4 +2028,49 @@ mod tests {
             Some("\u{2717} Binary exited with status exit status: 4 while dumping routes")
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_dump_mode_returns_stdout_of_a_clean_exit() {
+        let stdout = run_dump_mode(Path::new("true"), DUMP_ENV, "routes").expect("exit 0");
+        assert_eq!(stdout, "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_dump_mode_reports_a_failed_dump_with_its_status() {
+        let error = run_dump_mode(Path::new("false"), DUMP_ENV, "the graph").expect_err("exit 1");
+        assert!(
+            matches!(&error, AppBinaryError::DumpFailed { status, what } if status.code() == Some(1) && what == "the graph"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn run_dump_mode_names_a_binary_that_does_not_start() {
+        let error = run_dump_mode(Path::new("/nonexistent/autumn-app"), DUMP_ENV, "routes")
+            .expect_err("no binary");
+        let exit = Exit::from(error);
+        assert_eq!(exit.code(), 1);
+        assert!(
+            exit.message()
+                .is_some_and(|m| m.starts_with("\u{2717} Failed to run /nonexistent/autumn-app: ")),
+            "{exit}"
+        );
+    }
+
+    #[test]
+    fn a_listing_that_is_not_json_exits_1_with_the_raw_output() {
+        let source = serde_json::from_str::<u8>("x").expect_err("bad JSON");
+        let exit = Exit::from(RoutesError::Listing {
+            source,
+            raw: "junk".into(),
+        });
+        assert_eq!(exit.code(), 1);
+        let message = exit.message().expect("message");
+        assert!(message.starts_with("\u{2717} Failed to parse route listing JSON: "));
+        assert!(message.ends_with("\nRaw output: junk"));
+        let exit = Exit::from(RoutesError::App(AppBinaryError::BuildFailed));
+        assert_eq!(exit.message(), Some("\u{2717} Compilation failed"));
+    }
 }
