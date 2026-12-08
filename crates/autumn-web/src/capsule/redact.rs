@@ -2630,6 +2630,12 @@ mod tests {
         (request, values)
     }
 
+    /// A header value that may hold non-ASCII bytes (obs-text). `http` 1.6
+    /// rejects those in a `&str` conversion, but a client can still send them.
+    fn obs_text(value: &str) -> axum::http::HeaderValue {
+        axum::http::HeaderValue::from_bytes(value.as_bytes()).expect("obs-text header value")
+    }
+
     #[allow(
         clippy::needless_pass_by_value,
         reason = "fixture bodies read better handed over than borrowed at every call site"
@@ -3209,7 +3215,7 @@ mod tests {
             "Bearer \u{a0}hunter2secret\u{a0}",
         ] {
             let (_request, values) = redact(
-                Request::get("/").header(header::AUTHORIZATION, padded),
+                Request::get("/").header(header::AUTHORIZATION, obs_text(padded)),
                 CapturedBody::Absent,
                 &filter_with(&[]),
             );
@@ -3232,7 +3238,7 @@ mod tests {
         let (_request, params) = redact(
             Request::get("/").header(
                 header::AUTHORIZATION,
-                "Digest \u{a0}response=\u{a0}deadbeef\u{a0}, nonce=\u{a0}cafebabe",
+                obs_text("Digest \u{a0}response=\u{a0}deadbeef\u{a0}, nonce=\u{a0}cafebabe"),
             ),
             CapturedBody::Absent,
             &filter_with(&[]),
@@ -3248,7 +3254,7 @@ mod tests {
 
         // Same for a cookie value.
         let (_request, cookie) = redact(
-            Request::get("/").header(header::COOKIE, "session=\u{a0}sess-abcdef\u{a0}"),
+            Request::get("/").header(header::COOKIE, obs_text("session=\u{a0}sess-abcdef\u{a0}")),
             CapturedBody::Absent,
             &filter_with(&[]),
         );
@@ -3269,7 +3275,7 @@ mod tests {
             "Bearer\u{a0}hunter2secret",
         ] {
             let (_request, values) = redact(
-                Request::get("/").header(header::AUTHORIZATION, separated),
+                Request::get("/").header(header::AUTHORIZATION, obs_text(separated)),
                 CapturedBody::Absent,
                 &filter_with(&[]),
             );
@@ -3306,7 +3312,10 @@ mod tests {
 
         // The wide separator leaves no leading space on the credential.
         let (_request, wide) = redact(
-            Request::get("/").header(header::AUTHORIZATION, "Bearer\u{3000}\u{a0}tok1234"),
+            Request::get("/").header(
+                header::AUTHORIZATION,
+                obs_text("Bearer\u{3000}\u{a0}tok1234"),
+            ),
             CapturedBody::Absent,
             &filter_with(&[]),
         );
