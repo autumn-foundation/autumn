@@ -8,7 +8,7 @@
 //! AC coverage:
 //! - AC 2: `prestop_grace_secs` config field (≥ 5 default)
 //! - AC 3: `autumn_shutdown_aborted_requests_total` counter
-//! - AC 7: per-hook shutdown timeout + overrun logging (internal tests in app.rs)
+//! - AC 7: per-hook shutdown timeout + overrun logging (internal tests in app/tests.rs)
 //! - AC 9: integration test — SIGTERM during long HTTP request
 
 use autumn_web::config::AutumnConfig;
@@ -205,12 +205,12 @@ fn probe_draining_is_observable_for_job_runtime_coordination() {
 /// the grace period would delay the handover for nothing.
 ///
 /// Asserted against `run()`'s source, the way the other structural contracts in
-/// `app.rs` are: the behaviour itself needs two processes and a real socket
+/// the `app` module are: the behaviour itself needs two processes and a real socket
 /// (proven end-to-end by `examples/hot-upgrade`'s `live_upgrade` test), but the
 /// ordering it depends on is worth pinning where a refactor would break it.
 #[test]
 fn an_upgrade_cutover_drains_without_flipping_readiness_or_waiting_out_the_grace() {
-    let source = include_str!("../../src/app.rs");
+    let source = include_str!("../../src/app/run.rs");
     let shutdown_task = source
         .split_once("let shutdown_task = tokio::spawn(async move {")
         .expect("run() spawns a shutdown task")

@@ -1765,9 +1765,16 @@ jobs:
             grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
               || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
           }
-          cargo test -p autumn-web --features "iroh,test-support" --lib -- \
-            iroh:: cluster::transport::iroh_transport:: config::tests::iroh \
-            config::tests::cluster_iroh config::tests::env_override_sets_iroh \
+          # `mcp` compiles the MCP host guard test. That test and the router
+          # test check a host that the iroh handshake verified. `h3_server::`
+          # is the h3 core that iroh shares with `http3`.
+          cargo test -p autumn-web --features "iroh,test-support,mcp" --lib -- \
+            iroh:: h3_server:: cluster::transport::iroh_transport:: \
+            config::tests::iroh config::tests::cluster_iroh \
+            config::tests::env_override_sets_iroh config::tests::parse_iroh \
+            config::tests::an_empty_relay config::tests::a_bad_iroh_section \
+            router::tests::trusted_host_accepts_a_host_the_transport_verified \
+            mcp::tests::the_host_guard_accepts_a_host_the_transport_verified \
             | tee "${RUNNER_TEMP}/iroh-lib.log"
           assert_ran "${RUNNER_TEMP}/iroh-lib.log" "autumn-web iroh unit tests"
           # `autumn iroh` and `iroh://` URLs in the CLI. No default build has
@@ -2084,7 +2091,7 @@ jobs:
           # claim_next_redis_job), so neither the consolidated
           # `integration_tests` sweep below nor the workspace `test` job runs
           # it. Named explicitly rather than as a bare `--lib -- --ignored`:
-          # `crates/autumn-web/src/job.rs` carries ~36 ignored Docker tests, and turning
+          # `crates/autumn-web/src/job/tests.rs` carries ~36 ignored Docker tests, and turning
           # the whole set on is its own change. #1186 added
           # `redis_admin_enqueued_page_merges_concurrency_parked_jobs` here,
           # which asserts the enqueued tab lists concurrency-parked jobs.
@@ -2945,10 +2952,11 @@ jobs:
           # `gdpr/portability/pg.rs` import) joins them: the `Test (Docker)`
           # sweep runs it without coverage, so the patch gate saw none of that
           # file. The Postgres tick coordinator of `scheduler.rs`
-          # (`scheduled_coordination_pg`) runs only there too. A filter that
+          # (`scheduled_coordination_pg`) runs only there too, and so does the
+          # `DirectoryShardRouter` lookup (`directory_shard_router`). A filter that
           # matches nothing exits 0, so check the count.
           cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
-            --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: \
+            --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: directory_shard_router:: \
             | tee "$RUNNER_TEMP/isolation-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/isolation-cov.log"
           # Issue #2555: the Postgres `TestDb::reset_table` runs only in this
@@ -3313,6 +3321,11 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: \
             | tee "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-canary-verdict-cov.log"
+          # Same gap for `autumn slo check` (`slo::check::`): the log grader,
+          # the report and the exit codes. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: \
+            | tee "$RUNNER_TEMP/cli-slo-check-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-slo-check-cov.log"
           # PR #3774: same gap for `routes::run_dump_mode`, which runs through
           # the `cli_tests` binary (it spawns the real `autumn` binary, which no
           # other lane instruments). Check the count.

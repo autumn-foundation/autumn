@@ -1222,6 +1222,7 @@ type IrohWarning = (String, &'static str);
 ///   **Fail**. Boot checks `[iroh]` also when it is off.
 /// - A cluster on iroh with `[iroh]` off → **Fail** (boot refuses it).
 /// - Off → **Pass**.
+/// - A relay that is not valid → **Fail** (boot refuses it).
 /// - A key file that others can read, or that holds no key → **Fail** (boot
 ///   refuses it).
 /// - Else each of these gives a **Warn**, and the detail names all of them:
@@ -1230,6 +1231,8 @@ type IrohWarning = (String, &'static str);
 ///   - the app or the cluster accepts any peer, with no `allowed_peers`;
 ///   - a cluster on iroh that admits no peer: no seeds, no `allowed_peers`
 ///     and no `accept_any_iroh_peer`.
+///
+///   A warning also shows the relay and lookup modes.
 /// - Otherwise → **Pass**, with the relay and lookup modes.
 #[must_use]
 pub fn check_iroh_impl(data: &IrohDoctorData) -> CheckResult {
@@ -1259,6 +1262,17 @@ pub fn check_iroh_impl(data: &IrohDoctorData) -> CheckResult {
         }
         return result(CheckStatus::Pass, "[iroh] is off".into(), None);
     }
+    if data.relay == "invalid" {
+        return result(
+            CheckStatus::Fail,
+            "[iroh] relay is not valid; boot refuses it".into(),
+            Some("Set [iroh] relay to \"disabled\", \"n0\", or a list of relay URLs"),
+        );
+    }
+    let modes = format!(
+        "relay = {}, address_lookup = {}",
+        data.relay, data.address_lookup
+    );
     let mut warnings = match iroh_key_file_grade(data) {
         Ok(warning) => warning.into_iter().collect::<Vec<_>>(),
         Err(fail) => return fail,
@@ -1266,12 +1280,12 @@ pub fn check_iroh_impl(data: &IrohDoctorData) -> CheckResult {
     warnings.extend(iroh_access_warnings(data));
     if let Some((_, hint)) = warnings.first() {
         let hint = *hint;
-        let detail = warnings
+        let mut detail = warnings
             .into_iter()
             .map(|(text, _)| text)
-            .collect::<Vec<_>>()
-            .join("; ");
-        return result(CheckStatus::Warn, detail, Some(hint));
+            .collect::<Vec<_>>();
+        detail.push(modes);
+        return result(CheckStatus::Warn, detail.join("; "), Some(hint));
     }
     let key = if data.key_file == IrohKeyFile::Missing {
         "key file is created on first boot"
@@ -1285,10 +1299,7 @@ pub fn check_iroh_impl(data: &IrohDoctorData) -> CheckResult {
     };
     result(
         CheckStatus::Pass,
-        format!(
-            "iroh on, relay = {}, address_lookup = {}; {key}{reach}",
-            data.relay, data.address_lookup
-        ),
+        format!("iroh on, {modes}; {key}{reach}"),
         None,
     )
 }
@@ -1452,12 +1463,7 @@ fn iroh_doctor_data_from(
     let uses_iroh = cluster_enabled && transport == "iroh";
     IrohDoctorData {
         enabled,
-        relay: choice(
-            "AUTUMN_IROH__RELAY",
-            iroh,
-            "relay",
-            &["disabled", "n0", "custom"],
-        ),
+        relay: iroh_relay_mode(env, iroh),
         address_lookup: choice(
             "AUTUMN_IROH__ADDRESS_LOOKUP",
             iroh,
@@ -1490,6 +1496,35 @@ fn iroh_doctor_data_from(
             has_seeds: has_list(env, "AUTUMN_CLUSTER__SEED_PEERS", cluster, "seed_peers"),
         },
     }
+}
+
+/// The `[iroh] relay` mode, as boot reads and checks it: the TOML relay
+/// keys, then their env overrides, then the relay rules of
+/// `IrohConfig::validate`. A relay that boot refuses gives `invalid`.
+fn iroh_relay_mode(env: &dyn autumn_web::config::Env, iroh: Option<&toml::Table>) -> String {
+    use autumn_web::config::{AutumnConfig, IrohConfig};
+    let mut keys = toml::Table::new();
+    for key in ["relay", "relay_urls", "allow_http_relay"] {
+        if let Some(value) = iroh.and_then(|t| t.get(key)) {
+            keys.insert(key.to_owned(), value.clone());
+        }
+    }
+    let mut root = toml::Table::new();
+    root.insert("iroh".to_owned(), toml::Value::Table(keys));
+    let Ok(mut config) = toml::Value::Table(root).try_into::<AutumnConfig>() else {
+        return "invalid".to_owned();
+    };
+    config.apply_env_overrides_with_env(env);
+    let relay = IrohConfig {
+        relay: config.iroh.relay,
+        relay_urls: config.iroh.relay_urls,
+        allow_http_relay: config.iroh.allow_http_relay,
+        ..IrohConfig::default()
+    };
+    if relay.validate().is_err() {
+        return "invalid".to_owned();
+    }
+    relay.relay.as_str().to_owned()
 }
 
 /// Whether a list key has an entry. The env form is a CSV, and it wins over
@@ -5401,7 +5436,7 @@ fn role_label(role: &Role) -> String {
 /// effective schedule and drains), so any hard-fail it asserts false-positives
 /// on valid deployments. The authoritative zero-coverage guard is instead the
 /// runtime startup warning (`warn_pinned_uncovered_queues` in
-/// `crates/autumn-web/src/job.rs`), which has the job registry and the real effective
+/// `crates/autumn-web/src/job/local.rs`), which has the job registry and the real effective
 /// schedule. This check only reports, for operator awareness, what this process
 /// claims and which queues it does not.
 ///
@@ -5908,9 +5943,7 @@ fn check_pending_migrations(database_url: &str) -> CheckResult {
             name: "pending_migrations",
             status: CheckStatus::Warn,
             detail: Some("diesel CLI not found; cannot check pending migrations".into()),
-            hint: Some(
-                "Install diesel_cli: `cargo install diesel_cli --no-default-features --features postgres`",
-            ),
+            hint: Some(crate::migrate::DIESEL_CLI_INSTALL_HINT),
         },
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -14914,6 +14947,18 @@ pub struct Vault {
         let detail = r.detail.unwrap();
         assert!(detail.contains("app"), "{detail}");
         assert!(detail.contains("cluster"), "{detail}");
+        // A warning keeps the modes in view, as a pass does.
+        assert!(detail.contains("relay = disabled"), "{detail}");
+        assert!(detail.contains("address_lookup = static"), "{detail}");
+    }
+
+    #[test]
+    fn iroh_fail_on_a_relay_that_boot_refuses() {
+        let mut data = iroh_data(true, IrohKeyFile::Ok, false);
+        data.relay = "invalid".into();
+        let r = check_iroh_impl(&data);
+        assert!(matches!(r.status, CheckStatus::Fail), "{r:?}");
+        assert!(r.detail.unwrap().contains("relay"));
     }
 
     #[test]
@@ -15054,6 +15099,65 @@ pub struct Vault {
         let detail = check_iroh_impl(&relayed).detail.unwrap();
         assert!(detail.contains("created on first boot"), "{detail}");
         assert!(!detail.contains("direct address"), "{detail}");
+    }
+
+    #[test]
+    fn iroh_data_reads_relay_urls_as_custom() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = autumn_web::config::MockEnv::new();
+        for relay in [
+            "[\"https://a.example\", \"https://b.example\"]",
+            "\"https://a.example\"",
+        ] {
+            let table: toml::Table =
+                toml::from_str(&format!("[iroh]\nenabled = true\nrelay = {relay}\n")).unwrap();
+            assert_eq!(
+                iroh_doctor_data_from(&table, &env, dir.path()).relay,
+                "custom",
+                "{relay}"
+            );
+        }
+        let table: toml::Table = toml::from_str("[iroh]\nrelay = [\"n0\"]\n").unwrap();
+        assert_eq!(iroh_doctor_data_from(&table, &env, dir.path()).relay, "n0");
+        // Boot refuses these, so doctor does not show them as `disabled`.
+        for relay in [
+            "\"bogus\"",
+            "[\"n0\", \"https://a.example\"]",
+            "5",
+            "[\"ftp://relay.example\"]",
+            "[\"https://\"]",
+            "[\"http://127.0.0.1:3340\"]",
+            "\"custom\"",
+            "[\"https://a.example\"]\nrelay_urls = [\"https://b.example\"]",
+        ] {
+            let table: toml::Table = toml::from_str(&format!("[iroh]\nrelay = {relay}\n")).unwrap();
+            assert_eq!(
+                iroh_doctor_data_from(&table, &env, dir.path()).relay,
+                "invalid",
+                "{relay}"
+            );
+        }
+
+        // The keys that make a relay valid count too.
+        for iroh in [
+            "relay = [\"http://127.0.0.1:3340\"]\nallow_http_relay = true",
+            "relay = \"custom\"\nrelay_urls = [\"https://a.example\"]",
+        ] {
+            let table: toml::Table = toml::from_str(&format!("[iroh]\n{iroh}\n")).unwrap();
+            assert_eq!(
+                iroh_doctor_data_from(&table, &env, dir.path()).relay,
+                "custom",
+                "{iroh}"
+            );
+        }
+
+        let urls = autumn_web::config::MockEnv::new()
+            .with("AUTUMN_IROH__RELAY", "https://a.example,https://b.example");
+        let table = toml::Table::new();
+        assert_eq!(
+            iroh_doctor_data_from(&table, &urls, dir.path()).relay,
+            "custom"
+        );
     }
 
     #[test]

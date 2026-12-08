@@ -39,8 +39,8 @@ The endpoint id is public. Give it to the peers that dial this node.
 | `enabled` | `false` | Bind the endpoint. |
 | `secret_key_path` | `.autumn/iroh/secret.key` | The secret key: the node's identity. |
 | `bind_addr` | `0.0.0.0:0` | The UDP `ip:port` to bind. Port `0` takes a free port. |
-| `relay` | `"disabled"` | `"disabled"`, `"n0"` (n0's public relays) or `"custom"`. |
-| `relay_urls` | `[]` | The relays for `relay = "custom"`. Each starts with `https://`. |
+| `relay` | `"disabled"` | `"disabled"`, `"n0"` (n0's public relays), `"custom"`, or relay URLs: one URL, comma-separated URLs, or a list. |
+| `relay_urls` | `[]` | The relays for `relay = "custom"`. Each starts with `https://`. Do not also put URLs in `relay`. |
 | `address_lookup` | `"static"` | `"static"` (from config and from connections) or `"n0-dns"`. |
 | `allowed_peers` | `[]` | Endpoint ids that may connect. Empty means no list. |
 | `allow_readable_secret_key` | `false` | Boot with a key file that group or others can access, and warn. |
@@ -48,8 +48,9 @@ The endpoint id is public. Give it to the peers that dial this node.
 | `serve_app` | `false` | Serve the app to iroh peers, as HTTP/3 on ALPN `h3`. |
 | `serve_app_to_any_peer` | `false` | With `serve_app`, serve any peer, with no `allowed_peers` list. |
 
-Each key has an `AUTUMN_IROH__<KEY>` env override. `relay_urls` and
-`allowed_peers` take comma-separated values.
+Each key has an `AUTUMN_IROH__<KEY>` env override. `relay`, `relay_urls`
+and `allowed_peers` take comma-separated values. A `relay` mode other than
+`custom` from the env clears the relay URLs from TOML.
 
 ### The secret key
 
@@ -89,7 +90,8 @@ punching, and to carry traffic when a direct path fails. Traffic through a
 relay stays end-to-end encrypted.
 
 - `relay = "n0"` uses n0's public relays.
-- `relay = "custom"` with `relay_urls` uses your own `iroh-relay` servers.
+- `relay = ["https://relay.example.com"]` uses your own `iroh-relay`
+  servers. `relay = "custom"` with `relay_urls` is the same. Do not set both.
 
 `address_lookup = "n0-dns"` publishes the endpoint's addresses to n0's
 DNS, and resolves peers from it. Then a bare `<endpoint-id>` is enough to
@@ -334,6 +336,7 @@ accepts only the peers that it knows. See
 - group or others can access the key file (it warns with
   `allow_readable_secret_key`);
 - the file holds no key;
+- `relay` is not valid;
 - `[cluster] enabled = true` with `transport = "iroh"` is set and `[iroh]` is
   off;
 - `serve_app = true` has no `allowed_peers` and no `serve_app_to_any_peer`.

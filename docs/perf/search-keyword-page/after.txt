@@ -1,0 +1,14 @@
+variant=after
+PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+fixture rows=160000 (articles,products,users)
+searches=300
+--- pg_stat_statements by statement (ranked by buffers)
+page_plain | calls=165 | rows=3120 | buffers=17507432 | hit=11500802 | read=6006630 | temp_r=0 | temp_w=0 | buffers%=95.0 | calls%=55.0
+page_tenant | calls=135 | rows=2242 | buffers=923131 | hit=560527 | read=362604 | temp_r=0 | temp_w=0 | buffers%=5.0 | calls%=45.0
+--- workload totals
+statements=300 | buffers=18430563 | temp_written=0
+--- pg_statio_user_tables / indexes (blocks touched, hit+read)
+autumn_search_documents | heap=1846454 | idx=49376 | toast=5245689
+autumn_search_documents_pkey | idx_scan=0 | idx_tup_read=0
+autumn_search_documents_tenant_idx | idx_scan=302 | idx_tup_read=16941792
+autumn_search_documents_vector_idx | idx_scan=302 | idx_tup_read=9536479

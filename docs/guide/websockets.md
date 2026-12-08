@@ -204,7 +204,7 @@ To set a different message limit on one route, write the upgrade yourself:
 use autumn_web::ws::WebSocketUpgrade;
 
 #[get("/upload")]
-async fn upload(ws: WebSocketUpgrade) -> axum::response::Response {
+async fn upload(ws: WebSocketUpgrade) -> autumn_web::reexports::axum::response::Response {
     ws.max_message_size(16 * 1024 * 1024)
         .on_upgrade(|mut socket| async move {
             while let Some(Ok(_msg)) = socket.recv().await {}

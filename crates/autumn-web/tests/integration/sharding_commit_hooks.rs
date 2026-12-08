@@ -238,7 +238,7 @@ mod sharding_commit_hook_tests {
 
         // 2. Replay with the same idempotency key. The opaque tenant `from_fn`
         //    layer (installed above) forces fail-closed idempotency replay
-        //    (`src/router.rs`), so the cached mutation is NOT re-served to a
+        //    (`src/router/`), so the cached mutation is NOT re-served to a
         //    principal behind an opaque auth/tenant layer: the replay returns 409
         //    ("idempotency replay requires an inner replay stop for this route")
         //    and the inner handler is not re-executed. That is the intended secure

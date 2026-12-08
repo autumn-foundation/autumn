@@ -27,7 +27,7 @@ set -euo pipefail
 export CARGO_TERM_COLOR=never
 
 # Files that the two gates touch. A warning in one of these fails the run.
-WATCHED='--> crates/autumn-web/src/(app\.rs|config\.rs|tenancy\.rs|error\.rs|lib\.rs|prelude\.rs|test\.rs|auth\.rs|push/)'
+WATCHED='--> crates/autumn-web/src/(app\.rs|app/|config\.rs|config/|tenancy\.rs|error\.rs|lib\.rs|prelude\.rs|test\.rs|auth\.rs|push/)'
 
 LOG=$(mktemp)
 TREE=$(mktemp)

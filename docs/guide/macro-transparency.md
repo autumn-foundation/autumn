@@ -1199,7 +1199,7 @@ async fn get_user(id: i64) -> AutumnResult<User> {
     // #1716: registers this read in the cache-coherence manifest. It lives in
     // the BODY, not beside the function, because it expands to an anonymous
     // `const _` that an `impl` block cannot hold.
-    inventory::submit! {
+    autumn_web::reexports::inventory::submit! {
         CachedReadDescriptor {
             id: concat!(module_path!(), "::", "get_user"),
             kind: ReadKind::Cached,
@@ -1707,7 +1707,7 @@ an `InboundMailRouter`.
 ```rust
 #[inbound_mail(to = "support@company.com")]
 async fn handle_support(email: InboundEmail) -> AutumnResult<()> {
-    tracing::info!(from = %email.from, "inbound support email");
+    autumn_web::reexports::tracing::info!(from = %email.from, "inbound support email");
     Ok(())
 }
 

@@ -943,7 +943,7 @@ pub async fn draft_refund(
     Extension(invocation): Extension<AgentInvocation>,
     repo: PgRefundRepository,
 ) -> AutumnResult<Json<Refund>> {
-    tracing::info!(correlation_id = %invocation.correlation_id, tool = %invocation.tool);
+    autumn_web::reexports::tracing::info!(correlation_id = %invocation.correlation_id, tool = %invocation.tool);
     // …
 }
 ```

@@ -53,7 +53,9 @@ The `scripts/check-docs-*.sh` gates are being ported to
   [`guide_index.rs`](src/docs/guide_index.rs),
   [`aliases.rs`](src/docs/aliases.rs),
   [`routes.rs`](src/docs/routes.rs) and
-  [`paths.rs`](src/docs/paths.rs) (new here, not a port). The guide-index gate reads
+  [`paths.rs`](src/docs/paths.rs) and
+  [`crate_imports.rs`](src/docs/crate_imports.rs) (both new here, not
+  ports). The guide-index gate reads
   links inside block quotes, list items and raw HTML, so it carries a finer,
   character-indexed model of its own in `src/docs/guide_index/`.
 

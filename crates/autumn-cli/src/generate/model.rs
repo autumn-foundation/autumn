@@ -195,6 +195,11 @@ fn plan_model_with_options_impl(
 ) -> Result<Plan, GenerateError> {
     ensure_project_root(project_root)?;
     validate_resource_name(name)?;
+    // `destroy` recomputes the plan for a resource generated before this check
+    // existed; it must still be able to remove it.
+    if !for_revert {
+        validate_table_inference(name)?;
+    }
     let mut fields = parse_fields(field_tokens)?;
     apply_unique_flags(&mut fields, &options.uniques)?;
     validate_field_names(&fields)?;
@@ -1685,6 +1690,30 @@ pub(super) fn validate_resource_name(name: &str) -> Result<(), GenerateError> {
     Ok(())
 }
 
+/// For a generator that names the table from the resource name and emits a
+/// bare `#[autumn_web::model]` on its `PascalCase` struct, which infers the
+/// table back from the struct name (#1753). A segment that starts with a digit, a
+/// doubled `_` or a trailing `_` does not survive that trip (`post_2` →
+/// `Post2` → `post2s`), so the app would name a schema module that does not
+/// exist.
+pub(super) fn validate_table_inference(name: &str) -> Result<(), GenerateError> {
+    let table = super::naming::pluralize(&super::naming::snake(name));
+    let struct_name = super::naming::pascal(name);
+    let ident = syn::Ident::new(&struct_name, proc_macro2::Span::call_site());
+    let inferred = autumn_macros_support::naming::infer_table_name(&ident);
+    if table == inferred {
+        return Ok(());
+    }
+    let suggestion = autumn_macros_support::naming::pascal_to_snake(&struct_name);
+    Err(GenerateError::InvalidName(
+        name.to_owned(),
+        format!(
+            "'{name}' would name the table '{table}', but `#[model]` on its struct \
+             `{struct_name}` reads the table as '{inferred}'; use '{suggestion}' instead"
+        ),
+    ))
+}
+
 /// Field names the model template emits unconditionally (`id` and
 /// `created_at`). User-provided fields with these names would produce
 /// duplicate struct members and duplicate columns in the migration.
@@ -3147,6 +3176,82 @@ mod tests {
             assert!(
                 err.to_string().contains("keyword"),
                 "expected keyword error for '{name}'; got: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn plan_rejects_names_whose_table_model_cannot_infer() {
+        // The plan names the table from the resource name; the bare
+        // `#[autumn_web::model]` it emits reads the table back from the struct
+        // name. These names lose a `_` on the way to `PascalCase`, so the two
+        // disagree and the app names a missing schema module (#1753).
+        for (name, table, inferred, suggestion) in [
+            ("post_2", "post_2s", "post2s", "post2"),
+            ("post_", "post_", "posts", "post"),
+            ("blog__post", "blog__posts", "blog_posts", "blog_post"),
+            ("HTTP_log", "http_logs", "h_t_t_p_logs", "h_t_t_p_log"),
+        ] {
+            let tmp = project();
+            let err = plan_model(tmp.path(), name, &[], "20260427000000").unwrap_err();
+            let msg = err.to_string();
+            assert!(
+                matches!(err, GenerateError::InvalidName(_, _)),
+                "expected '{name}' to be rejected; got: {msg}"
+            );
+            for part in [table, inferred, suggestion] {
+                assert!(
+                    msg.contains(&format!("'{part}'")),
+                    "'{part}' missing from: {msg}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resource_name_check_alone_still_accepts_names_model_cannot_infer() {
+        // `db pull` and the non-model generators share `validate_resource_name`.
+        // Introspection writes `#[model(table = "post_2s")]` explicitly, so a
+        // `post_2s` table must still pull; only the bare-`#[model]` generators
+        // add `validate_table_inference`.
+        for name in ["post_2", "post_", "blog__post", "HTTP_log"] {
+            assert!(validate_resource_name(name).is_ok(), "{name}");
+            assert!(validate_table_inference(name).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn revert_plan_still_accepts_names_model_cannot_infer() {
+        // `destroy model`/`destroy scaffold` must remove a `post_2` generated
+        // before the check existed.
+        let tmp = project();
+        assert!(
+            plan_model_with_options_for_revert(
+                tmp.path(),
+                "post_2",
+                &[],
+                "20260427000000",
+                &ModelOptions::default(),
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn plan_accepts_names_whose_table_model_infers() {
+        for name in [
+            "post2",
+            "Post2",
+            "blog_post",
+            "BlogPost",
+            "Blog_Post",
+            "HTTPLog",
+            "Person",
+        ] {
+            let tmp = project();
+            assert!(
+                plan_model(tmp.path(), name, &[], "20260427000000").is_ok(),
+                "expected '{name}' to be accepted"
             );
         }
     }

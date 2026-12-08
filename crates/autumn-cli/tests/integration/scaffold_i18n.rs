@@ -290,7 +290,7 @@ fn views_look_up_every_user_facing_string_through_the_t_macro() {
         "(\"Created at\", maud::html!",
         "DataTableConfig::new(\"No posts yet.\")",
         "flash.success(\"Post created\")",
-        "confirm('Delete this Post?')",
+        ".title(\"Delete this Post?\")",
         "Link::new(paths::index(), \"Back to list\")",
         "Link::new(paths::edit(row.id), \"Edit\")",
     ];
@@ -1192,20 +1192,24 @@ fn a_resource_that_would_collide_with_the_shared_chrome_is_refused() {
 }
 
 #[test]
-fn the_delete_prompt_survives_a_translation_containing_a_quote_or_backslash() {
-    // The prompt travels through a JavaScript string literal, and a translation
-    // is not trusted input — it can come from a translator, a TMS, or a
-    // crowdsourced `.ftl`. Escaping only apostrophes would leave a backslash to
-    // close the literal early and turn the rest of the value into code.
+fn the_delete_prompt_is_translated_html_not_an_inline_script() {
+    // The prompt used to travel through an inline `onclick` JavaScript literal,
+    // which the default CSP blocks, so it never showed. It is now the title of
+    // the server-rendered confirm dialog: HTML text, escaped by maud, so a
+    // translation with a quote or backslash cannot become code.
     let (_tmp, project) = i18n_project(&[]);
     let routes = fs::read_to_string(project.join("src/routes/posts.rs")).unwrap();
     assert!(
-        routes.contains("serde_json::to_string(&t!(locale, \"post.delete.confirm\"))"),
-        "the prompt must be encoded as a JS string literal, not hand-escaped:\n{routes}"
+        routes.contains("@let delete_title = t!(locale, \"post.delete.confirm\");"),
+        "the dialog title must be the translated prompt:\n{routes}"
     );
     assert!(
-        !routes.contains(".replace('\\'',"),
-        "a single-character escape is not a JS string encoder:\n{routes}"
+        routes.contains("@let delete_cancel = t!(locale, \"common.cancel\");"),
+        "the dialog's Cancel button must be translated:\n{routes}"
+    );
+    assert!(
+        !routes.contains("onclick="),
+        "an inline onclick confirm is blocked by the default CSP:\n{routes}"
     );
 }
 

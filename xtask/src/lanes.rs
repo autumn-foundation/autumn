@@ -97,6 +97,18 @@ pub struct Step {
     pub shard: Option<&'static str>,
 }
 
+/// The crate-import docs gate, shared by the lint and pre-push lanes.
+fn docs_crate_imports() -> Step {
+    Step::cmd(
+        "docs-crate-imports",
+        "Guide fences import re-exported crates through autumn_web::reexports",
+        DOCS_CRATE_IMPORTS,
+    )
+}
+
+/// `cargo xtask check docs-crate-imports`.
+const DOCS_CRATE_IMPORTS: &str = "cargo xtask check docs-crate-imports";
+
 impl Step {
     /// A step from a command line written as one string.
     ///
@@ -260,6 +272,10 @@ pub fn lint() -> Lane {
                 &["paths"],
             )
             .in_shard(GATES),
+            // No guide fence imports a crate `autumn_web` re-exports that an
+            // `autumn new` app does not depend on (E0432 in the reader's own
+            // file). No build. See xtask/src/docs/crate_imports.rs.
+            docs_crate_imports().in_shard(GATES),
             Step::cmd("clippy-workspace", "Clippy", CLIPPY_WORKSPACE).in_shard("clippy-workspace"),
             Step::cmd(
                 "clippy-gated",
@@ -362,6 +378,7 @@ pub fn pre_push() -> Lane {
             // Postgres lanes in CI.
             sqlite_unification(),
             bin_names(),
+            docs_crate_imports(),
             // A note written into CHANGELOG.md instead of `changelog.d/` is
             // cheapest to fix before the push.
             Step::script(

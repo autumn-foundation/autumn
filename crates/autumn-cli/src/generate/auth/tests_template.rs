@@ -796,6 +796,14 @@ pub(super) fn render_sessions_tests_file(pascal_name: &str, _snake_name: &str) -
 //! export AUTUMN_TEST_CONFIRMED_PASSWORD=some-password-123
 //! ```
 //!
+//! The account-deletion test needs a second confirmed account. It signs out
+//! every session of that account:
+//!
+//! ```sh
+//! export AUTUMN_TEST_DELETION_EMAIL=deleter@example.com
+//! export AUTUMN_TEST_DELETION_PASSWORD=some-password-456
+//! ```
+//!
 //! Seed it directly if needed (replace `users` with your table name):
 //!
 //! ```sql
@@ -964,6 +972,72 @@ fn revoke_other_sessions_keeps_current_session_alive() {{
         resp_page.contains(" 200"),
         "sessions page must render for the surviving session:\n{{resp_page}}"
     );
+}}
+
+/// The `name=value` of the cookie `name` in the `Set-Cookie` headers.
+fn named_cookie(resp: &str, name: &str) -> Option<String> {{
+    resp.lines()
+        .filter(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
+        .filter_map(|l| l.splitn(2, ':').nth(1))
+        .map(|v| v.split(';').next().unwrap_or("").trim().to_owned())
+        .find(|c| c.starts_with(&format!("{{name}}=")))
+}}
+
+/// A scheduled account deletion signs out every device. The remember-me
+/// cookie stops working too (issue #3915).
+///
+/// It signs out all sessions of the account, so it uses its own confirmed
+/// account: `AUTUMN_TEST_DELETION_EMAIL` / `AUTUMN_TEST_DELETION_PASSWORD`.
+/// The test cancels the deletion before it asserts.
+#[test]
+fn scheduled_deletion_signs_out_every_device() {{
+    let Some(base) = base_url() else {{
+        eprintln!("skipping: AUTUMN_TEST_BASE_URL not set");
+        return;
+    }};
+    let (Ok(email), Ok(password)) = (
+        std::env::var("AUTUMN_TEST_DELETION_EMAIL"),
+        std::env::var("AUTUMN_TEST_DELETION_PASSWORD"),
+    ) else {{
+        eprintln!("skipping: AUTUMN_TEST_DELETION_EMAIL/PASSWORD not set");
+        return;
+    }};
+
+    let cookie_a = login(&base, &email, &password);
+    let cookie_b = login(&base, &email, &password);
+    let remember_login = post_form(
+        &base,
+        "/login",
+        &format!("email={{email}}&password={{password}}&remember=on"),
+        "",
+    );
+    assert!(
+        remember_login.contains(" 30"),
+        "remember-me login failed:\n{{remember_login}}"
+    );
+    // `None` when `[auth.remember]` is off or uses another cookie name.
+    let remember = named_cookie(&remember_login, "autumn.remember");
+
+    let deleted = post_form(&base, "/account/delete", "confirmation=DELETE", &cookie_a);
+    let resp_b = get(&base, "/account", &cookie_b);
+    let resp_remember = remember.as_ref().map(|c| get(&base, "/account", c));
+
+    // Cancel first, so a failed assert does not leave the account scheduled.
+    let cookie_c = login(&base, &email, &password);
+    let cancelled = post_form(&base, "/account/delete/cancel", "", &cookie_c);
+
+    assert!(deleted.contains(" 200"), "delete failed:\n{{deleted}}");
+    assert!(
+        resp_b.contains("HTTP/1.1 401") || resp_b.contains("HTTP/1.0 401"),
+        "another device must be signed out:\n{{resp_b}}"
+    );
+    if let Some(resp) = resp_remember {{
+        assert!(
+            !resp.contains(" 200"),
+            "the remember-me cookie must not sign in again:\n{{resp}}"
+        );
+    }}
+    assert!(cancelled.contains(" 30"), "cancel failed:\n{{cancelled}}");
 }}
 "#
     )

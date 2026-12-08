@@ -7060,7 +7060,6 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                     ::autumn_web::RuntimeConnection,
                 >,
             > {
-                use ::autumn_web::reexports::diesel_async::RunQueryDsl as _;
                 // Staging fault injection (#3071). Inert outside a fault scope.
                 ::autumn_web::fault_injection::__database_fault().await?;
                 let mut conn = pool.get().await.map_err(|e| {
@@ -7091,10 +7090,12 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 // statement timeout is tracked by #1996/#1910.
                 ::autumn_web::backend_select! {
                     pg => {{
-                        ::autumn_web::reexports::diesel::sql_query(
-                            ::std::format!("SET statement_timeout = {timeout_ms}")
+                        // Simple query protocol: one round trip. `sql_query(..).execute`
+                        // would prepare an unnamed statement first, which is two.
+                        ::autumn_web::reexports::diesel_async::SimpleAsyncConnection::batch_execute(
+                            &mut *conn,
+                            &::std::format!("SET statement_timeout = {timeout_ms}"),
                         )
-                        .execute(&mut conn)
                         .await
                         .map_err(|e| {
                             ::autumn_web::reexports::tracing::error!(
@@ -28354,6 +28355,24 @@ mod tests {
         assert!(
             generated.contains("SET statement_timeout = {timeout_ms}"),
             "pg arm must still emit `SET statement_timeout`: {generated}"
+        );
+
+        // The `SET` goes over the simple query protocol (one round trip), not
+        // `sql_query(..).execute`, which prepares first and takes two.
+        let pg_arm = &generated[generated
+            .find("backend_select ! { pg => { {")
+            .expect("backend_select! pg arm")..];
+        let set_at = pg_arm
+            .find("SET statement_timeout = {timeout_ms}")
+            .expect("pg arm SET");
+        let before_set = &pg_arm[..set_at];
+        assert!(
+            before_set.contains("SimpleAsyncConnection :: batch_execute"),
+            "the checkout SET must use batch_execute: {generated}"
+        );
+        assert!(
+            !before_set.contains("sql_query"),
+            "the checkout SET must not go through sql_query: {generated}"
         );
 
         // SQLite arm: an explicit `let _ = timeout_ms ;` no-op — NOT a

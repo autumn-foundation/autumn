@@ -125,7 +125,6 @@ pub(super) fn render_routes_file(
     let create_button_ref = labels.lit_ref("common.create", "Create");
     let save_button = labels.lit("common.save", "Save");
     let save_button_ref = labels.lit_ref("common.save", "Save");
-    let delete_button = labels.markup("common.delete", "Delete");
     // The shared `{snake}_form_for` helper renders the labels, so it needs the locale too.
     let form_for_locale_arg = if labels.enabled() {
         "locale.clone(), "
@@ -138,10 +137,10 @@ pub(super) fn render_routes_file(
     } else {
         ""
     };
-    // Used by the i18n `delete_confirm_js` escaping and the JSON-field `into_new` arms.
-    // The project has no direct `serde_json` dependency, and an unused import would warn.
+    // Used by the JSON-field `into_new` arms. The project has no direct `serde_json`
+    // dependency, and an unused import would warn.
     let has_json_field = fields.iter().any(|f| f.kind == FieldKind::Json);
-    let serde_json_import = if labels.enabled() || has_json_field {
+    let serde_json_import = if has_json_field {
         "use autumn_web::reexports::serde_json;\n"
     } else {
         ""
@@ -167,25 +166,33 @@ pub(super) fn render_routes_file(
             ),
         )
     };
-    // The translated `window.confirm` prompt lands in a JavaScript string literal, and a
-    // translation is untrusted input. Maud escapes it for HTML only. `serde_json::to_string`
-    // escapes quotes, backslashes and control characters, and JSON strings are valid JS;
-    // escaping only `'` would let a trailing `\` close the string early.
-    let delete_confirm_key = format!("{snake_name}.delete.confirm");
-    let delete_confirm_ftl = format!("Delete this {pascal_name}?");
-    let (delete_confirm_bind, delete_confirm_attr) = if labels.enabled() {
+    // Delete goes through the framework's server-rendered confirm dialog. An inline
+    // `onclick="return confirm(..)"` is blocked by the default CSP (`script-src 'self'`,
+    // no `'unsafe-inline'`), so the form would submit with no prompt at all.
+    // `confirm_action` renders a `<dialog>` that `autumn-widgets.js` (loaded by the
+    // generated layout) or the native `command` API opens, plus a `<noscript>` submit.
+    // The prompt is rendered as HTML text, so a translation needs no JavaScript escaping.
+    let delete_title_key = format!("{snake_name}.delete.confirm");
+    let delete_title_ftl = format!("Delete this {pascal_name}?");
+    let delete_trigger = labels.lit_ref("common.delete", "Delete");
+    let (delete_confirm_binds, delete_title_arg, delete_cancel) = if labels.enabled() {
         (
             format!(
-                r#"@let delete_confirm_js = format!("return confirm({{}})", serde_json::to_string(&{}).unwrap_or_else(|_| "\"\"".into()));
-            "#,
-                labels.lit(&delete_confirm_key, &delete_confirm_ftl)
+                "@let delete_title = {};\n        @let delete_cancel = {};\n        ",
+                labels.lit(&delete_title_key, &delete_title_ftl),
+                labels.lit("common.cancel", "Cancel"),
             ),
-            "(delete_confirm_js)".to_owned(),
+            "&delete_title".to_owned(),
+            ".cancel_label(&delete_cancel)",
         )
     } else {
-        (
-            String::new(),
-            format!("\"return confirm('Delete this {pascal_name}?')\""),
+        (String::new(), format!("\"{delete_title_ftl}\""), "")
+    };
+    let delete_control = |id_expr: &str| {
+        format!(
+            "{delete_confirm_binds}@let delete_confirm = autumn_web::widgets::ConfirmActionConfig::new().title({delete_title_arg}){delete_cancel};\n        \
+             @let delete_confirm = match csrf_field.as_ref() {{ Some(field) => delete_confirm.csrf_field(field.0.as_str()), None => delete_confirm }};\n        \
+             (autumn_web::widgets::confirm_action(\"delete-{snake_name}\", {delete_trigger}, &paths::delete({id_expr}), autumn_web::reexports::http::Method::POST, csrf.as_ref().map(|token| token.token()).unwrap_or_default(), &delete_confirm))\n"
         )
     };
     // `--searchable` only, so no unreferenced key is registered. One key serves the `<h1>`,
@@ -1616,7 +1623,6 @@ mod attachment_read_back_tests {{
             );
         }
         // The submit control is an `a11y::Button`, which requires an accessible name (#1706).
-        // The delete button stays raw markup: `Button` cannot express its `onclick` confirm.
         let new_form_layout = format!(
             "{layout_fn}({new_title}, {cp_new}{flash_arg}, html! {{\n        \
              h1 {{ {new_heading} }}\n        \
@@ -1637,11 +1643,9 @@ mod attachment_read_back_tests {{
              (submit_token_input(submit_token.as_ref(), submit_field.as_ref()))\n{lock_version_hidden_input}{changeset_inputs}            \
              (autumn_web::a11y::Button::new({save_button}).submit())\n        \
              }}\n        \
-             form action=(paths::delete(*id)) method=\"post\" {{\n            \
-             (csrf_input(csrf.as_ref(), csrf_field.as_ref()))\n            \
-             {delete_confirm_bind}button type=\"submit\" onclick={delete_confirm_attr} {{ {delete_button} }}\n        \
-             }}\n    \
-             }})"
+             {delete_control}    \
+             }})",
+            delete_control = delete_control("*id"),
         );
         let (new_form_body, edit_form_body) = wrap_form_bodies(
             new_form_layout,
@@ -1696,11 +1700,9 @@ mod attachment_read_back_tests {{
              {lock_conflict_banner}\
              {edit_current_attachment_markup}\
              ({snake_name}_form_for({form_for_locale_arg}&changeset, paths::update({id_value_expr}), {save_button_ref}, csrf.as_ref(), csrf_field.as_ref(), submit_token.as_ref(), submit_field.as_ref(){option_args}{form_exclude_edit}{form_lock_edit}{form_parent_fk}))\n        \
-             form action=(paths::delete({id_value_expr})) method=\"post\" {{\n            \
-             (csrf_input(csrf.as_ref(), csrf_field.as_ref()))\n            \
-             {delete_confirm_bind}button type=\"submit\" onclick={delete_confirm_attr} {{ {delete_button} }}\n        \
-             }}\n    \
-             }})"
+             {delete_control}    \
+             }})",
+            delete_control = delete_control(&id_value_expr),
         );
         let (new_form_body, edit_form_body) = wrap_form_bodies(
             new_form_layout,
@@ -3585,7 +3587,7 @@ pub async fn search(
         String::new()
     };
 
-    format!(
+    let file = format!(
         r"//! Generated by `autumn generate scaffold`.
 //!
 //! HTML route handlers for the resource. Edit freely — once generated,
@@ -4111,5 +4113,29 @@ pub async fn events(
         + &paths_macro
         + &search_handler
         + &nested_section
-        + &attachment_read_back_unit_tests
+        + &attachment_read_back_unit_tests;
+    drop_unused_csrf_input(file)
+}
+
+/// The generated `csrf_input` helper, exactly as `render_routes_file` emits it.
+const CSRF_INPUT_FN: &str = r#"
+fn csrf_input(csrf: Option<&CsrfToken>, field: Option<&CsrfFormField>) -> Markup {
+    let csrf_field_name = field.map(|field| field.0.as_str()).unwrap_or("_csrf");
+    html! {
+        @if let Some(csrf) = csrf {
+            input type="hidden" name=(csrf_field_name) value=(csrf.token());
+        }
+    }
+}
+"#;
+
+/// Remove the `csrf_input` helper from a routes file that never calls it, so the
+/// app does not start with a dead-code warning. Its callers depend on the flags
+/// (`--live`, `--soft-delete`, `--reorder`, `--import`); the default edit page's
+/// delete renders its own CSRF field through `confirm_action`.
+fn drop_unused_csrf_input(file: String) -> String {
+    if file.matches("csrf_input(").count() > 1 {
+        return file;
+    }
+    file.replacen(CSRF_INPUT_FN, "", 1)
 }

@@ -1208,7 +1208,7 @@ pub(super) fn locale_bundles(project_root: &Path, dir: &str) -> Vec<PathBuf> {
 /// Ship the `i18n/` sidecar into a generated `Dockerfile`, in both stages.
 ///
 /// `.i18n_auto()` reads `i18n/<default>.ftl` from the working directory at
-/// startup and **panics** when it is missing (`crates/autumn-web/src/app.rs`'s
+/// startup and **panics** when it is missing (`crates/autumn-web/src/app/preflight.rs`'s
 /// `resolve_i18n_bundle`). `autumn new --with-i18n` handles this by resolving
 /// the Dockerfile's i18n anchors; a plain `autumn new` strips them, so a project
 /// that adopts `--i18n` later builds an image with no bundle in it and

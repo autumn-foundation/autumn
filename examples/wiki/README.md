@@ -123,7 +123,7 @@ fn docs() -> &'static MarkdownRegistry {
     })
 }
 
-pub async fn doc_params(_router: axum::Router) -> Vec<StaticParams> {
+pub async fn doc_params(_router: autumn_web::reexports::axum::Router) -> Vec<StaticParams> {
     docs().static_params()
 }
 
