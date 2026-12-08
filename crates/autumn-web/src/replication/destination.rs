@@ -373,9 +373,12 @@ impl ReplicaDestination for ScopedDestination {
     }
 }
 
-/// How deep the filesystem destination will walk when listing. Autumn's own
-/// layout is four levels; anything deeper is either a mistake or a planted tree.
-const MAX_LIST_DEPTH: usize = 16;
+/// Returns true when a directory can hold a key that starts with `prefix`.
+/// `mark` is the directory key, then `/`. `verification/destination_list.rs`
+/// proves that it never returns false for a directory that holds such a key.
+fn may_hold(mark: &str, prefix: &str) -> bool {
+    mark.starts_with(prefix) || prefix.starts_with(mark)
+}
 
 /// A destination backed by a local directory.
 ///
@@ -451,54 +454,58 @@ impl FileDestination {
         Ok(())
     }
 
-    /// Walk `dir`, pushing every file's key (relative to the root) into `out`.
+    /// Each object key that starts with `prefix`, in no order. Staging files
+    /// and names that are not UTF-8 are not objects.
     ///
-    /// Symlinks are skipped rather than listed: a symlink planted in a shared
-    /// destination would otherwise become an "object" whose `get` reads whatever
-    /// it points at. Recursion is depth-bounded for the same reason — a deep tree
-    /// planted there must not overflow the stack.
-    fn collect(
-        &self,
-        dir: &Path,
-        depth: usize,
-        out: &mut Vec<String>,
-    ) -> Result<(), DestinationError> {
-        if depth > MAX_LIST_DEPTH {
-            return Err(DestinationError::Rejected {
-                detail: format!(
-                    "the destination directory nests deeper than {MAX_LIST_DEPTH} levels"
-                ),
-            });
-        }
-        let entries = match std::fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(DestinationError::io("list objects")(e)),
-        };
-        for entry in entries {
-            let entry = entry.map_err(DestinationError::io("list objects"))?;
-            let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .map_err(DestinationError::io("list objects"))?;
-            if file_type.is_symlink() {
+    /// The walk starts at the root and goes only into a directory that can
+    /// hold such a key, so other trees are not read. It uses a stack, not
+    /// recursion. There is no depth limit.
+    ///
+    /// The walk skips symlinks. A symlink in a shared destination would
+    /// otherwise become an object whose `get` reads the target.
+    fn collect(&self, prefix: &str) -> Result<Vec<String>, DestinationError> {
+        let mut out = Vec::new();
+        let mut key = String::new();
+        // Each directory to read, with its key and then `/`. The root has an
+        // empty key.
+        let mut stack = vec![(self.root.clone(), String::new())];
+        while let Some((dir, mark)) = stack.pop() {
+            // Check again: the directory can become a symlink after its push.
+            if dir != self.root
+                && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink())
+            {
                 continue;
             }
-            if file_type.is_dir() {
-                self.collect(&path, depth.saturating_add(1), out)?;
-            } else if let Ok(rel) = path.strip_prefix(&self.root) {
-                let key = rel
-                    .components()
-                    .filter_map(|c| c.as_os_str().to_str())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                // Staging files are not objects.
-                if !key.contains(".tmp-") {
-                    out.push(key);
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(DestinationError::io("list objects")(e)),
+            };
+            for entry in entries {
+                let entry = entry.map_err(DestinationError::io("list objects"))?;
+                let file_type = entry
+                    .file_type()
+                    .map_err(DestinationError::io("list objects"))?;
+                if file_type.is_symlink() {
+                    continue;
+                }
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                key.clear();
+                key.push_str(&mark);
+                key.push_str(&name);
+                if file_type.is_dir() {
+                    key.push('/');
+                    if may_hold(&key, prefix) {
+                        stack.push((entry.path(), key.clone()));
+                    }
+                } else if key.starts_with(prefix) && !key.contains(".tmp-") {
+                    out.push(key.clone());
                 }
             }
         }
-        Ok(())
+        Ok(out)
     }
 }
 
@@ -567,9 +574,7 @@ impl ReplicaDestination for FileDestination {
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, DestinationError> {
-        let mut keys = Vec::new();
-        self.collect(&self.root.clone(), 0, &mut keys)?;
-        keys.retain(|k| k.starts_with(prefix));
+        let mut keys = self.collect(prefix)?;
         keys.sort();
         Ok(keys)
     }
@@ -777,5 +782,193 @@ mod tests {
         assert_eq!(std::fs::read(&target).expect("read"), b"rows");
         assert!(format!("{scope:?}").contains("prod/fleet/tenant/acme/duckdb"));
         assert!(!scope.is_stopped(), "no stop: writes are allowed");
+    }
+
+    /// Puts `x` at each key. Returns the keys it wrote.
+    fn put_all(dest: &FileDestination, keys: &[&str]) -> Vec<String> {
+        for key in keys {
+            dest.put(key, b"x").expect("put");
+        }
+        let mut keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
+        keys.sort();
+        keys
+    }
+
+    /// A key with `depth` directories, under `top`.
+    fn deep_key(top: &str, depth: usize) -> String {
+        let dirs: Vec<String> = (0..depth).map(|i| format!("d{i}")).collect();
+        [top, &dirs.join("/"), "f"].join("/")
+    }
+
+    /// #3918: a deep tree next to the prefix does not stop the list.
+    #[test]
+    fn file_destination_lists_a_prefix_next_to_a_deep_sibling() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = FileDestination::new(dir.path()).expect("dest");
+        let ours = "app/dev/fleet/tenant/acme/generations/g/snapshot";
+        dest.put(ours, b"x").expect("put");
+        dest.put(&deep_key("other", 16), b"x").expect("put");
+        assert_eq!(
+            dest.list("app/dev/fleet/tenant/acme/").expect("list"),
+            [ours]
+        );
+        assert_eq!(dest.list("app/").expect("list"), [ours]);
+    }
+
+    /// #3918: the list includes a key more than 16 levels deep. This is also
+    /// true for the empty prefix.
+    #[test]
+    fn file_destination_lists_a_deep_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = FileDestination::new(dir.path()).expect("dest");
+        let deep = deep_key("app", 24);
+        let keys = put_all(&dest, &[&deep, "app/x", "b"]);
+        assert_eq!(
+            dest.list("app/").expect("list"),
+            [deep.clone(), "app/x".to_owned()]
+        );
+        assert_eq!(dest.list("").expect("list"), keys);
+        assert_eq!(dest.list(&deep).expect("list"), [deep]);
+    }
+
+    /// The prefix is a text prefix, as on S3: it can end in a part of a
+    /// segment.
+    #[test]
+    fn file_destination_lists_a_prefix_that_ends_in_a_segment() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = FileDestination::new(dir.path()).expect("dest");
+        put_all(&dest, &["a/acme/x", "a/acmex/y", "a/b/z", "ac"]);
+        assert_eq!(dest.list("a/ac").expect("list"), ["a/acme/x", "a/acmex/y"]);
+        assert_eq!(
+            dest.list("a/acme").expect("list"),
+            ["a/acme/x", "a/acmex/y"]
+        );
+        assert_eq!(dest.list("a/acme/").expect("list"), ["a/acme/x"]);
+        assert_eq!(dest.list("a/acme/x").expect("list"), ["a/acme/x"]);
+        assert_eq!(dest.list("a").expect("list").len(), 4);
+        assert_eq!(dest.list("a/acme/x/").expect("list"), Vec::<String>::new());
+        assert_eq!(dest.list("missing/").expect("list"), Vec::<String>::new());
+    }
+
+    /// A prefix never reads outside the root.
+    #[test]
+    fn file_destination_lists_nothing_outside_its_root() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("outside")).expect("mkdir");
+        std::fs::write(dir.path().join("outside/secret"), b"x").expect("write");
+        let dest = FileDestination::new(dir.path().join("dest")).expect("dest");
+        dest.put("a/x", b"x").expect("put");
+        for prefix in ["../", "../outside/", "/", "a/../", "a/./", "./a", "a//"] {
+            assert_eq!(
+                dest.list(prefix).expect("list"),
+                Vec::<String>::new(),
+                "prefix {prefix:?}"
+            );
+        }
+    }
+
+    /// A symlinked directory is not walked, also when it is on the path to
+    /// the prefix.
+    #[cfg(unix)]
+    #[test]
+    fn file_destination_does_not_list_through_a_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("outside/fleet")).expect("mkdir");
+        std::fs::write(dir.path().join("outside/fleet/secret"), b"x").expect("write");
+        let dest = FileDestination::new(dir.path().join("dest")).expect("dest");
+        dest.put("app/x", b"x").expect("put");
+        std::os::unix::fs::symlink(dir.path().join("outside"), dir.path().join("dest/link"))
+            .expect("symlink");
+        assert_eq!(dest.list("").expect("list"), ["app/x"]);
+        assert_eq!(dest.list("link/").expect("list"), Vec::<String>::new());
+        assert_eq!(
+            dest.list("link/fleet/").expect("list"),
+            Vec::<String>::new()
+        );
+    }
+
+    /// The list does not open a directory that cannot hold a key with the
+    /// prefix. The root user can read any directory. So the test asserts only
+    /// when another user runs it.
+    #[cfg(unix)]
+    #[test]
+    fn file_destination_does_not_open_a_sibling() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = FileDestination::new(dir.path()).expect("dest");
+        put_all(&dest, &["app/x", "other/y"]);
+        let locked = dir.path().join("other");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        let opens = std::fs::read_dir(&locked).is_ok();
+        let listed = dest.list("app/");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        if opens {
+            return;
+        }
+        assert_eq!(listed.expect("list"), ["app/x"]);
+    }
+
+    /// A staging file is not an object.
+    #[test]
+    fn file_destination_does_not_list_a_staging_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = FileDestination::new(dir.path()).expect("dest");
+        dest.put("app/x", b"x").expect("put");
+        std::fs::write(dir.path().join("app/y.tmp-0123456789abcdef"), b"x").expect("write");
+        assert_eq!(dest.list("app/").expect("list"), ["app/x"]);
+    }
+
+    /// A name that is not UTF-8 is not a key. Its directory is not walked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn file_destination_skips_a_name_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = FileDestination::new(dir.path()).expect("dest");
+        dest.put("app/x", b"x").expect("put");
+        let bad = dir
+            .path()
+            .join("app")
+            .join(std::ffi::OsStr::from_bytes(b"b\xff"));
+        std::fs::create_dir_all(&bad).expect("mkdir");
+        std::fs::write(bad.join("y"), b"x").expect("write");
+        assert_eq!(dest.list("").expect("list"), ["app/x"]);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        /// The pruned walk lists the same keys as a filter of all keys.
+        #[test]
+        fn file_destination_list_is_a_prefix_filter(
+            keys in proptest::collection::vec(
+                proptest::collection::vec(
+                    proptest::prop_oneof!["a", "b", "ab", "ba"],
+                    1..5,
+                ),
+                0..12,
+            ),
+            prefix in "[ab/]{0,7}",
+        ) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let dest = FileDestination::new(dir.path()).expect("dest");
+            let mut stored = Vec::new();
+            for key in keys {
+                let key = key.join("/");
+                let path = dest.path_for(&key).expect("path");
+                // A key cannot be both a file and a directory.
+                let written = path
+                    .parent()
+                    .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+                    && std::fs::write(&path, b"x").is_ok();
+                if written && !stored.contains(&key) {
+                    stored.push(key);
+                }
+            }
+            let mut want: Vec<String> =
+                stored.into_iter().filter(|k| k.starts_with(&prefix)).collect();
+            want.sort();
+            proptest::prop_assert_eq!(dest.list(&prefix).expect("list"), want);
+        }
     }
 }

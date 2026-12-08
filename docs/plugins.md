@@ -14,7 +14,7 @@ struct LiveFeedPlugin;
 impl Plugin for LiveFeedPlugin {
     fn build(self, app: AppBuilder) -> AppBuilder {
         app.on_startup(|state| async move {
-            tracing::info!(profile = state.profile(), "live feed started");
+            autumn_web::reexports::tracing::info!(profile = state.profile(), "live feed started");
             Ok(())
         })
     }
@@ -453,7 +453,7 @@ impl Plugin for HelloPlugin {
         app.on_startup(move |_state| {
             let greeting = greeting.clone();
             async move {
-                tracing::info!(%greeting, "hello plugin started");
+                autumn_web::reexports::tracing::info!(%greeting, "hello plugin started");
                 Ok(())
             }
         })
@@ -510,7 +510,7 @@ registered them). Check with [`AppBuilder::has_plugin`]:
 impl Plugin for MyTelemetryPlugin {
     fn build(self, app: AppBuilder) -> AppBuilder {
         if app.has_plugin(std::any::type_name::<OtherTelemetryPlugin>()) {
-            tracing::info!("other telemetry plugin already registered; noop");
+            autumn_web::reexports::tracing::info!("other telemetry plugin already registered; noop");
             return app;
         }
         app.with_extension(self.exporter)

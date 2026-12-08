@@ -23,17 +23,17 @@ Run these steps top-to-bottom on a clean checkout to get a route serving.
   container here; just follow that step in order. To generate a full
   deployment/compose stack instead, see
   `autumn release init --target docker-compose` in the CLI reference below.
-- **The PostgreSQL client library (`libpq`).** The default scaffold keeps the
-  `db` feature, so the base app links `libpq` at build time — it must be
-  installed for `cargo build` / `autumn dev` to succeed, even before you have a
-  running database configured. It is also required by the Diesel CLI's
-  `postgres` feature installed below. Install it with your package manager (e.g.
-  `libpq-dev` on Debian/Ubuntu, `libpq` via Homebrew on macOS).
-- **Diesel CLI** for the database path (its `postgres` feature needs the
-  `libpq` client library above):
+- **Diesel CLI** for the database path. Its `postgres` feature links the
+  PostgreSQL client library (`libpq`), so install that first. The app itself
+  does not need it: `autumn-web` builds its own copy, so `cargo build` and
+  `autumn dev` work without it.
   ```sh
+  sudo apt-get install -y libpq-dev                 # Debian/Ubuntu
+  sudo dnf install -y libpq-devel                   # Fedora
+  brew install libpq && brew link --force libpq     # macOS (Homebrew)
   cargo install diesel_cli --no-default-features --features postgres
   ```
+  Without `libpq` the install fails with `unable to find library -lpq`.
 
 ### 2. Configure the database
 

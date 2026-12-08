@@ -608,7 +608,7 @@ required; `description`/`order` default to `""`/`0`) and pairs with
 pages sort by `(order, slug)`.
 
 ```rust
-async fn doc_params(_router: axum::Router) -> Vec<StaticParams> {
+async fn doc_params(_router: autumn_web::reexports::axum::Router) -> Vec<StaticParams> {
     docs().static_params()            // one entry per page, keyed "slug"
 }
 
@@ -3772,7 +3772,12 @@ sli = "availability"      # or "latency" (needs threshold_ms, a bucket bound)
 ```bash
 autumn slo generate --selector 'job="shop"'   # writes deploy/slo/ (6 files)
 autumn slo generate --check                   # CI: fail on drift
+autumn slo check --log access.log             # grade each SLO on a log; exit 2 on a miss
 ```
+
+`autumn slo check` counts the events the generated rules count, from the
+access log, and prints the budget spent and, for latency SLOs, the tightest
+`threshold_ms` the traffic meets.
 
 The files are Prometheus burn-rate rules and alerts (14.4x over 1h/5m, 6x over
 6h/30m, 1x over 3d/6h), a `PrometheusRule`, a Grafana dashboard, an Argo
@@ -4995,7 +5000,7 @@ Chromium, and hands back a `Page` with htmx-aware auto-waiting assertions. Add
 let runner = SystemTest::new()
     .routes(routes![index, create_todo])
     .state(state)                                       // real pool/policies
-    .layer(axum::middleware::from_fn(scope_to_tenant))  // 0.7.0
+    .layer(autumn_web::reexports::axum::middleware::from_fn(scope_to_tenant))  // 0.7.0
     .build().await.unwrap();
 
 let page = runner.page().await.unwrap();

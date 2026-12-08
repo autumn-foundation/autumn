@@ -1163,14 +1163,21 @@ fn execute_writes_csrf_aware_form_handlers() {
     assert!(routes.contains(
         "use autumn_web::security::{CsrfFormField, CsrfToken, SubmitFormField, SubmitToken};"
     ));
-    assert!(routes.contains("fn csrf_input("));
-    assert!(routes.contains("input type=\"hidden\" name=(csrf_field_name"));
-    assert!(routes.contains("value=(csrf.token());"));
     assert!(routes.contains("pub async fn new_form("));
     assert!(routes.contains("csrf: Option<CsrfToken>"));
     assert!(routes.contains("csrf_field: Option<CsrfFormField>"));
-    assert!(routes.contains("(csrf_input(csrf.as_ref(), csrf_field.as_ref()))"));
+    // The create/edit form carries the token and the configured field name.
+    assert!(routes.contains("form = form.csrf(csrf.token());"));
+    assert!(routes.contains("form = form.csrf_field_name(field.0.as_str());"));
     assert!(routes.contains("pub async fn edit_form("));
+    // So does the delete confirm dialog's form.
+    assert!(routes.contains("csrf.as_ref().map(|token| token.token()).unwrap_or_default()"));
+    assert!(routes.contains(
+        "Some(field) => delete_confirm.csrf_field(field.0.as_str()), None => delete_confirm"
+    ));
+    // Nothing in the default scaffold calls `csrf_input`, so it is not emitted:
+    // a dead helper would warn in every new app.
+    assert!(!routes.contains("csrf_input("), "{routes}");
     // #1360: the submit token's hidden field name comes from the configured
     // `security.submit_token.field_name` at runtime, so a custom name still
     // matches what `SubmitTokenLayer` scans for.
@@ -2286,9 +2293,20 @@ fn delete_button_has_destructive_confirmation() {
     .unwrap();
     plan.execute(Flags::default()).unwrap();
     let routes = fs::read_to_string(tmp.path().join("src/routes/posts.rs")).unwrap();
+    // The default CSP is `script-src 'self'` with no `'unsafe-inline'`, so the
+    // browser blocks an inline `onclick="return confirm(..)"` and the form
+    // submits with no prompt. The confirm must be the server-rendered dialog.
     assert!(
-        routes.contains(r#"onclick="return confirm("#) || routes.contains("hx-confirm="),
-        "delete button must have an onclick confirm or hx-confirm: {routes}"
+        routes.contains("autumn_web::widgets::confirm_action(\"delete-post\""),
+        "delete must go through the confirm_action dialog: {routes}"
+    );
+    assert!(
+        !routes.contains("onclick="),
+        "an inline onclick confirm is blocked by the default CSP: {routes}"
+    );
+    assert!(
+        routes.contains(".title(\"Delete this Post?\")"),
+        "the dialog must ask the same question the old prompt did: {routes}"
     );
 }
 

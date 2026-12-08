@@ -85,9 +85,44 @@ pub struct HookNote {
 #[autumn_web::repository(HookNote, table = "hook_notes", tenant_scoped)]
 pub trait HookNoteRepository {}
 
-async fn boot(db_name: &str) -> SqlitePool {
+/// Where a test's database lives.
+enum Store {
+    /// A WAL-mode file in a temporary directory, the layout an app runs on. A
+    /// read never waits on a writer, and a writer waits on `busy_timeout`.
+    WalFile,
+    /// A shared-cache in-memory database. A read that meets another
+    /// connection's open write fails at once with "database table is locked",
+    /// and `busy_timeout` does not apply. Only the test that exercises the
+    /// worker under that lock contention uses it.
+    SharedCache,
+}
+
+/// A booted test database: the pool, and the temporary directory a
+/// [`Store::WalFile`] database lives in. The directory is removed on drop, so
+/// a test keeps this value alive until it finishes.
+struct TestDb {
+    pool: SqlitePool,
+    _dir: Option<tempfile::TempDir>,
+}
+
+async fn boot(db_name: &str) -> TestDb {
+    boot_with(db_name, Store::WalFile).await
+}
+
+async fn boot_with(db_name: &str, store: Store) -> TestDb {
+    let (url, dir) = match store {
+        Store::WalFile => {
+            let dir = tempfile::TempDir::new().expect("temp dir");
+            let path = dir.path().join(format!("{db_name}.db"));
+            (format!("sqlite://{}", path.display()), Some(dir))
+        }
+        Store::SharedCache => (
+            format!("sqlite://file:{db_name}?mode=memory&cache=shared"),
+            None,
+        ),
+    };
     let config = DatabaseConfig {
-        url: Some(format!("sqlite://file:{db_name}?mode=memory&cache=shared")),
+        url: Some(url),
         primary_pool_size: Some(4),
         ..Default::default()
     };
@@ -131,7 +166,7 @@ async fn boot(db_name: &str) -> SqlitePool {
     .execute(&mut conn)
     .await
     .expect("create commit hook queue table");
-    pool
+    TestDb { pool, _dir: dir }
 }
 
 #[derive(diesel::QueryableByName)]
@@ -153,43 +188,24 @@ async fn hook_row_status(pool: &SqlitePool, id: &str) -> Option<(String, Option<
 }
 
 /// Count `hook_notes` rows, with `tenant` as the only bind when it is given.
-///
-/// The database is `cache=shared`. A read that meets the worker's write lock
-/// fails at once with "database table is locked": the busy timeout does not
-/// apply. Such a read is tried again.
 async fn count_rows(pool: &SqlitePool, sql: &str, tenant: Option<&str>) -> i64 {
     #[derive(diesel::QueryableByName)]
     struct CountRow {
         #[diesel(sql_type = diesel::sql_types::BigInt)]
         n: i64,
     }
-    const ATTEMPTS: u32 = 200;
-    let mut attempt = 1;
-    loop {
-        let mut conn = pool.get().await.expect("checkout");
-        let result = match tenant {
-            Some(tenant) => {
-                diesel::sql_query(sql)
-                    .bind::<diesel::sql_types::Text, _>(tenant)
-                    .get_result::<CountRow>(&mut conn)
-                    .await
-            }
-            None => {
-                diesel::sql_query(sql)
-                    .get_result::<CountRow>(&mut conn)
-                    .await
-            }
-        };
-        match result {
-            Ok(row) => return row.n,
-            Err(error) if attempt < ATTEMPTS && error.to_string().contains("is locked") => {
-                attempt += 1;
-                drop(conn);
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            Err(error) => panic!("count notes: {error:?}"),
+    let mut conn = pool.get().await.expect("checkout");
+    let query = diesel::sql_query(sql);
+    let result = match tenant {
+        Some(tenant) => {
+            query
+                .bind::<diesel::sql_types::Text, _>(tenant)
+                .get_result::<CountRow>(&mut conn)
+                .await
         }
-    }
+        None => query.get_result::<CountRow>(&mut conn).await,
+    };
+    result.expect("count notes").n
 }
 
 async fn count_notes(pool: &SqlitePool, tenant: &str) -> i64 {
@@ -325,11 +341,46 @@ where
     panic!("timed out waiting for: {label}");
 }
 
+// ── the fixture: a count never meets a worker's open write ─────────────────────
+
+/// Every count above runs while the worker may be writing `hook_notes`. On a
+/// shared-cache database such a read fails at once with "database table is
+/// locked: hook_notes", and whether it does depends on how the two tasks are
+/// scheduled. This test holds a write open on one connection and counts on
+/// another, so it fails every time `boot` hands out a database with that lock.
+#[tokio::test]
+async fn a_count_does_not_meet_an_open_write_on_the_test_database() {
+    let TestDb { pool, _dir } = boot("hook_open_write").await;
+
+    let mut writer = pool.get().await.expect("checkout writer");
+    diesel::sql_query("BEGIN IMMEDIATE")
+        .execute(&mut writer)
+        .await
+        .expect("begin write");
+    diesel::sql_query("INSERT INTO hook_notes (body, tenant_id) VALUES ('open', 'tenant-a')")
+        .execute(&mut writer)
+        .await
+        .expect("insert under the open write");
+
+    assert_eq!(
+        total_notes(&pool).await,
+        0,
+        "a count during an open write sees the last committed state"
+    );
+
+    diesel::sql_query("COMMIT")
+        .execute(&mut writer)
+        .await
+        .expect("commit");
+    drop(writer);
+    assert_eq!(total_notes(&pool).await, 1, "the committed row is counted");
+}
+
 // ── (a) delivered-once after simulated restart + idempotency dedup ────────────
 
 #[tokio::test]
 async fn queued_hook_survives_restart_and_is_delivered_exactly_once_on_sqlite() {
-    let pool = boot("hook_deliver_once").await;
+    let TestDb { pool, _dir } = boot("hook_deliver_once").await;
     let handler_key = unique_handler_key();
 
     let observed = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
@@ -403,7 +454,7 @@ async fn queued_hook_survives_restart_and_is_delivered_exactly_once_on_sqlite() 
 
 #[tokio::test]
 async fn cross_tenant_hooks_never_leak_across_tenants_on_sqlite() {
-    let pool = boot("hook_cross_tenant").await;
+    let TestDb { pool, _dir } = boot("hook_cross_tenant").await;
     let handler_key = unique_handler_key();
 
     let runner_pool = pool.clone();
@@ -498,7 +549,7 @@ async fn cross_tenant_hooks_never_leak_across_tenants_on_sqlite() {
 
 #[tokio::test]
 async fn hook_with_no_tenant_fails_closed_and_writes_nothing_on_sqlite() {
-    let pool = boot("hook_fail_closed").await;
+    let TestDb { pool, _dir } = boot("hook_fail_closed").await;
     let handler_key = unique_handler_key();
 
     let attempts = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -560,7 +611,7 @@ async fn hook_with_no_tenant_fails_closed_and_writes_nothing_on_sqlite() {
 // rows must run with the tenant UNSET and therefore write NOTHING.
 #[tokio::test]
 async fn hook_with_blank_or_whitespace_persisted_tenant_fails_closed_on_sqlite() {
-    let pool = boot("hook_blank_tenant").await;
+    let TestDb { pool, _dir } = boot("hook_blank_tenant").await;
     let handler_key = unique_handler_key();
 
     let attempts = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -640,7 +691,7 @@ async fn hook_with_blank_or_whitespace_persisted_tenant_fails_closed_on_sqlite()
 // tenant UNSET and its tenant_scoped write fails closed.
 #[tokio::test]
 async fn blank_ambient_tenant_is_never_embedded_on_sqlite() {
-    let pool = boot("hook_blank_embed").await;
+    let TestDb { pool, _dir } = boot("hook_blank_embed").await;
     let handler_key = unique_handler_key();
 
     let attempts = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -708,7 +759,7 @@ async fn blank_ambient_tenant_is_never_embedded_on_sqlite() {
 
 #[tokio::test]
 async fn transient_hook_failure_retries_then_succeeds_on_sqlite() {
-    let pool = boot("hook_retry").await;
+    let TestDb { pool, _dir } = boot("hook_retry").await;
     let handler_key = unique_handler_key();
 
     let calls = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -761,7 +812,7 @@ async fn transient_hook_failure_retries_then_succeeds_on_sqlite() {
 
 #[tokio::test]
 async fn permanently_failing_hook_is_dead_lettered_on_sqlite() {
-    let pool = boot("hook_dead_letter").await;
+    let TestDb { pool, _dir } = boot("hook_dead_letter").await;
     let handler_key = unique_handler_key();
 
     let calls = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -813,10 +864,13 @@ async fn permanently_failing_hook_is_dead_lettered_on_sqlite() {
 }
 
 // ── (c2) dead-letter survives read contention on the shared-cache table ─────────
+//
+// The one test on `Store::SharedCache`: its readers make the worker's settle
+// writes meet "database table is locked", which the worker must retry.
 
 #[tokio::test]
 async fn dead_letter_survives_concurrent_readers_on_sqlite() {
-    let pool = boot("hook_dead_letter_contention").await;
+    let TestDb { pool, _dir } = boot_with("hook_dead_letter_contention", Store::SharedCache).await;
     let handler_key = unique_handler_key();
 
     autumn_web::__private::register_repository_commit_hook_runner(
@@ -869,7 +923,7 @@ async fn dead_letter_survives_concurrent_readers_on_sqlite() {
 
 #[tokio::test]
 async fn graceful_shutdown_settles_in_flight_hook_on_sqlite() {
-    let pool = boot("hook_drain").await;
+    let TestDb { pool, _dir } = boot("hook_drain").await;
     let handler_key = unique_handler_key();
 
     let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -935,7 +989,7 @@ async fn graceful_shutdown_settles_in_flight_hook_on_sqlite() {
 
 #[tokio::test]
 async fn worker_handle_joins_after_the_in_flight_hook_is_acked_on_sqlite() {
-    let pool = boot("hook_handle_join").await;
+    let TestDb { pool, _dir } = boot("hook_handle_join").await;
     let handler_key = unique_handler_key();
 
     let started = Arc::new(tokio::sync::Notify::new());
@@ -979,7 +1033,7 @@ async fn worker_handle_joins_after_the_in_flight_hook_is_acked_on_sqlite() {
 
 #[tokio::test]
 async fn stopping_worker_claims_no_further_row_on_sqlite() {
-    let pool = boot("hook_stop_no_claim").await;
+    let TestDb { pool, _dir } = boot("hook_stop_no_claim").await;
     let handler_key = unique_handler_key();
 
     let runs = Arc::new(AtomicU64::new(0));

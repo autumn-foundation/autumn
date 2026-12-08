@@ -574,7 +574,7 @@ router hook once and then leaves it alone:
 use autumn_web::capsule::regression::RegressionContext;
 use autumn_web::test::TestApp;
 
-pub fn router(ctx: &RegressionContext<'_>) -> axum::Router {
+pub fn router(ctx: &RegressionContext<'_>) -> autumn_web::reexports::axum::Router {
     TestApp::new()
         .routes(autumn_web::routes![checkout, charge])
         .with_clock(ctx.clock())

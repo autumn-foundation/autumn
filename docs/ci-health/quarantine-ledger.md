@@ -247,6 +247,49 @@ quarantine, per the rule above.
 
 ## Closed entries
 
+### `sqlite_commit_hook_worker::cross_tenant_hooks_never_leak_across_tenants_on_sqlite`: `database table is locked: hook_notes` (closed: test fixture, fixed)
+
+- **Observed**: 4 times in `Test ledger-sqlite`: job 142712714995
+  (trunk-dev c2fa66c, 2026-12-01), and jobs 144677730392, 144713455659 and
+  144758887300 (2026-12-03 23:00 to 2026-12-04 01:50). In the 20 completed
+  `Test ledger-sqlite` jobs from 2026-12-03 20:20 to 2026-12-04 06:31 it
+  failed 3 times (15%). #3885 then made the count helper retry a locked
+  read for about 2 s. After that, CI could no longer show the rate.
+- **Owner**: Semaphore (CI-health routine).
+- **Failure signature**: `count notes: DatabaseError(Unknown, "database
+  table is locked: hook_notes")` from `total_notes` inside the
+  `wait_until("both hooks delivered")` poll.
+- **Mechanism (confirmed)**: shared state between connections, in the test
+  fixture. `boot` opened a `cache=shared` in-memory database. In shared-cache
+  mode, a read of a table that another connection is writing in an open
+  transaction fails at once with `SQLITE_LOCKED_SHAREDCACHE`. The busy timeout
+  does not apply to that error. The test polls `hook_notes` while the worker
+  writes to it, so the result depends on how the two tasks are scheduled.
+  Verdict: the test, not the product. Apps run on a WAL file database, where
+  a read sees the last commit and does not wait on a writer, and
+  `build_sqlite_pool` already warns at boot that shared cache fails fast
+  (#2885).
+- **Fix**: `boot` gives each test a WAL-mode file database in a temporary
+  directory, and the retry in `count_rows` is removed. Only
+  `dead_letter_survives_concurrent_readers_on_sqlite` stays on shared cache,
+  because it tests that the worker retries its settle write under that lock.
+  New test `a_count_does_not_meet_an_open_write_on_the_test_database` holds a
+  write open on one connection and counts on another.
+- **Measurement**: the lock is a scheduling race, so this run could not
+  reproduce it locally: 0 of 140 runs of the old file hit one locked read
+  (`SEMAPHORE_LOCKED_READ` counter on the retry branch), under no load, under
+  6 busy loops, pinned to one core, and with `ledger-capture`. The new test
+  forces the interleaving. On the old fixture (`boot` on `Store::SharedCache`)
+  it fails 20/20 with the CI signature. On the new fixture the whole binary
+  passes 50/50 (default threads), 20/20 pinned to one core, 20/20 with
+  `--test-threads=1`, and 50/50 with CI's flags
+  (`sqlite,test-support,storage,ledger-capture`, `--test-threads=1`, capture
+  on).
+- **Reproduce**: `RERUN_TARGET="--test sqlite_commit_hook_worker"
+  RERUN_FEATURES="sqlite,test-support" scripts/rerun-protocol.sh 50 1
+  autumn-web`. Revert check: change `boot` to call `boot_with(db_name,
+  Store::SharedCache)` and run the filter `a_count_does_not_meet`.
+
 ### `shard_local_jobs::shard_local_job_tests::enqueue_in_tx_commits_and_rolls_back_with_the_shard_write`: `connection closed` (closed: product bug in `TestDb`, fixed)
 
 - **Observed**: 3 times in the `ci.yml` runs created 2026-11-16 to

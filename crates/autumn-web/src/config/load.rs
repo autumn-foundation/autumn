@@ -201,7 +201,19 @@ impl AutumnConfig {
         // seq probe, on the next pass, so later sections are still enumerated. Each path only
         // advances Str→Map→Seq, so the loop terminates; two passes suffice today.
         const MAX_PASSES: usize = 8;
+        // Leaves that read a scalar or a list, and refuse the scalar probe.
+        // A list probe from the start keeps the walk at two passes.
+        const SEQ_PROBE_LEAVES: &[&str] = &["iroh.relay"];
         let de = SchemaDeserializer::new();
+        {
+            let mut probes = de
+                .any_probe
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for leaf in SEQ_PROBE_LEAVES {
+                probes.insert((*leaf).to_owned(), AnyProbe::Seq);
+            }
+        }
         let mut prev_rejected: Vec<String> = Vec::new();
         for _ in 0..MAX_PASSES {
             de.rejected
@@ -1524,7 +1536,19 @@ impl AutumnConfig {
             &mut self.iroh.secret_key_path,
         );
         parse_env_string(env, "AUTUMN_IROH__BIND_ADDR", &mut self.iroh.bind_addr);
-        parse_env(env, "AUTUMN_IROH__RELAY", &mut self.iroh.relay);
+        // A mode or comma-separated URLs. A mode other than `custom` drops
+        // the URLs, so the env can switch a TOML relay list to `n0`.
+        if let Ok(value) = env.var("AUTUMN_IROH__RELAY") {
+            match super::realtime::read_iroh_relay(&value) {
+                Ok((mode, urls)) => {
+                    self.iroh.relay = mode;
+                    if !urls.is_empty() || mode != super::realtime::IrohRelayMode::Custom {
+                        self.iroh.relay_urls = urls;
+                    }
+                }
+                Err(_) => eprintln!("Warning: AUTUMN_IROH__RELAY={value:?} is not valid, ignoring"),
+            }
+        }
         parse_env_csv_non_empty(env, "AUTUMN_IROH__RELAY_URLS", &mut self.iroh.relay_urls);
         parse_env(
             env,

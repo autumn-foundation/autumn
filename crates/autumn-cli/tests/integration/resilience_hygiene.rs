@@ -107,11 +107,28 @@ fn pg_worker_idle_sleep_ms(job_rs: &str) -> u64 {
 fn postgres_job_runtime_is_not_described_as_listen_notify() {
     // The Postgres workers poll. Nothing in the job runtime uses
     // LISTEN/NOTIFY, so a line that names it may only deny it.
-    for file in [
-        "crates/autumn-web/src/job.rs",
-        "crates/autumn-web/src/job/sqlite.rs",
-        "crates/autumn-web/src/sim/substrate.rs",
-    ] {
+    let mut files = vec!["crates/autumn-web/src/job.rs".to_owned()];
+    let mut children: Vec<String> =
+        std::fs::read_dir(workspace_root().join("crates/autumn-web/src/job"))
+            .expect("read the job module directory")
+            .map(|entry| {
+                entry
+                    .expect("read a job module entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|name| {
+                std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+            })
+            .map(|name| format!("crates/autumn-web/src/job/{name}"))
+            .collect();
+    children.sort();
+    files.extend(children);
+    files.push("crates/autumn-web/src/sim/substrate.rs".to_owned());
+    for file in &files {
         let source = read(file);
         for (index, line) in source.lines().enumerate() {
             assert!(
@@ -125,7 +142,7 @@ fn postgres_job_runtime_is_not_described_as_listen_notify() {
 
 #[test]
 fn jobs_guide_documents_the_postgres_poll_interval() {
-    let poll_ms = pg_worker_idle_sleep_ms(&read("crates/autumn-web/src/job.rs"));
+    let poll_ms = pg_worker_idle_sleep_ms(&read("crates/autumn-web/src/job/postgres.rs"));
     let guide = read("docs/guide/jobs.md");
     let section = markdown_section(&guide, "Postgres delivery semantics");
     assert!(

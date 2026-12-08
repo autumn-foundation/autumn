@@ -1,0 +1,16 @@
+variant=before
+PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+fixture rows=160000 (articles,products,users)
+searches=300
+--- pg_stat_statements by statement (ranked by buffers)
+page_plain | calls=165 | rows=3120 | buffers=17507522 | hit=11615296 | read=5892226 | temp_r=0 | temp_w=0 | buffers%=86.5 | calls%=27.5
+count_plain | calls=165 | rows=165 | buffers=1642561 | hit=118109 | read=1524452 | temp_r=0 | temp_w=0 | buffers%=8.1 | calls%=27.5
+page_tenant | calls=135 | rows=2242 | buffers=923131 | hit=657569 | read=265562 | temp_r=0 | temp_w=0 | buffers%=4.6 | calls%=22.5
+count_tenant | calls=135 | rows=135 | buffers=175735 | hit=41049 | read=134686 | temp_r=0 | temp_w=0 | buffers%=0.9 | calls%=22.5
+--- workload totals
+statements=600 | buffers=20248949 | temp_written=0
+--- pg_statio_user_tables / indexes (blocks touched, hit+read)
+autumn_search_documents | heap=3623033 | idx=98309 | toast=5245016
+autumn_search_documents_pkey | idx_scan=0 | idx_tup_read=0
+autumn_search_documents_tenant_idx | idx_scan=601 | idx_tup_read=33692901
+autumn_search_documents_vector_idx | idx_scan=602 | idx_tup_read=19010396

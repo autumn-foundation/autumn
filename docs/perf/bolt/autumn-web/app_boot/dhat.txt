@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/app_boot
+# unit: whole process
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 1,225,336
+blocks allocated: 14,038
+peak live bytes (whole run): 430,529
+
+         bytes      blocks  site
+
+       214,207       7,054  <autumn_web::config::value_de::Entries>::step_value
+       131,383         528  autumn_web::router::build_router_pre_state
+        87,745         241  autumn_web::router::apply_middleware
+        82,537           4  <autumn_web::middleware::metrics::MetricsCollector>::new
+        77,460       1,373  <autumn_web::config::value_de::ConfigDe>::struct_entries
+        58,228         910  <autumn_web::config::schema::SchemaDeserializer>::into_schema
+        41,291          72  <autumn_web::config::AutumnConfig>::validate_toml_detailed
+        35,992           8  autumn_web::telemetry::init_logging_only
+        35,627          71  autumn_web::config::env::profile_defaults_as_toml
+        34,740         127  autumn_web::router::try_build_router_inner
+        29,912           2  <tokio::runtime::park::CachedParkThread>::block_on
+        24,462          71  autumn_web::router::apply_startup_barrier
+        23,418          14  <autumn_web::reqwest_tls::CLIENT_CONFIG::{closure#0} as core::ops::function::FnOnce>::call_once
+        22,464          14  autumn_web::route_listing::append_probe_and_actuator_routes
+        21,504          64  <tokio::signal::registry::EventInfo as core::default::Default>::default
+        20,741         177  autumn_web::assets::plugin::routes_for
+        19,005           7  <autumn_web::config::AutumnConfig>::get_schema_keys
+        17,588          18  <autumn_web::state::AppState>::insert_extension
+        17,400          58  <&&&&autumn_web::router::ComposedRegisteredLayers as tower_layer::Layer>::layer
+        16,536           9  autumn_web::graph::install

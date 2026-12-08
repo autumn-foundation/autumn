@@ -1,6 +1,6 @@
 # Job enqueue: index the TTL-window dedup check
 
-Harness: `extract_sql.py` writes the SQL that `crates/autumn-web/src/job.rs` ships
+Harness: `extract_sql.py` writes the SQL that `crates/autumn-web/src/job/postgres.rs` ships
 (`pg_insert_job` without `telemetry-otlp`, and `pg_evict_expired_unique_key`).
 `gen_pgbench.py` turns it into one pgbench script per job kind. `schema.sql`
 (the shipped `autumn_jobs` migrations), `schema_before.sql` (the same without

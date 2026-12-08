@@ -15,7 +15,7 @@ notes = "Rendered by ledger_catalog.py from a capture record that docs/perf/rete
 
 [[site]]
 file = "crates/autumn-web/src/data_retention.rs"
-function = "autumn_web::data_retention::sweep_postgres"
+function = "autumn_web::data_retention::run_postgres_batch"
 
 [plan]
 status = "ok"

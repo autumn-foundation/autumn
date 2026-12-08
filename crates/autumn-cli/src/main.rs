@@ -2317,10 +2317,12 @@ enum Commands {
     #[command(subcommand)]
     Alert(AlertCommands),
 
-    /// Turn the `[[slo]]` tables in autumn.toml into monitoring files.
+    /// Turn the `[[slo]]` tables in autumn.toml into monitoring files, or
+    /// grade them against a request log.
     ///
-    /// Writes Prometheus burn-rate rules, a Grafana dashboard, and Argo
-    /// Rollouts and Flagger analysis templates. See docs/guide/slo.md.
+    /// `generate` writes Prometheus burn-rate rules, a Grafana dashboard, and
+    /// Argo Rollouts and Flagger analysis templates. `check` grades every SLO
+    /// against an access log. See docs/guide/slo.md.
     #[command(subcommand)]
     Slo(SloCommands),
     /// Issue and revoke API bearer tokens backed by the `api_tokens` table.
@@ -4408,6 +4410,25 @@ enum SloCommands {
     /// Reads the `[[slo]]` tables in autumn.toml (issue #3069). The output is
     /// deterministic, so you can commit it and check it in CI with `--check`.
     Generate(SloGenerateArgs),
+    /// Grade every SLO against a request log, with no Prometheus.
+    ///
+    /// Reads Autumn's access log (JSON or text, one `request served` event
+    /// per line) and counts the events the generated rules would count. For
+    /// each SLO it prints the good ratio, the share of the error budget the
+    /// log spent, and a verdict; for a latency SLO, also the tightest
+    /// `threshold_ms` the traffic meets. Exit 0 when every SLO is met, 2 when
+    /// one is missed, 1 when the config or the log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn slo check --log access.log
+    ///   kubectl logs deploy/shop | autumn slo check --log -
+    #[command(verbatim_doc_comment)]
+    Check {
+        /// The request log. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+    },
 }
 
 #[derive(clap::Args)]
@@ -6247,6 +6268,12 @@ fn run_command(command: Commands) {
             rule_labels: args.rule_label,
             check: args.check,
         }),
+        Commands::Slo(SloCommands::Check { log }) => {
+            let code = slo::check::run(&log);
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         Commands::Console {
             profile,
             package,
@@ -8604,6 +8631,16 @@ mod tests {
         assert_eq!(args.selector.as_deref(), Some("job=\"shop\""));
         assert_eq!(args.prometheus_url, "http://prom:9090");
         assert!(args.check);
+    }
+
+    #[test]
+    fn parse_slo_check_reads_the_log_path() {
+        let cli = Cli::try_parse_from(["autumn", "slo", "check", "--log", "-"]).unwrap();
+        let Commands::Slo(SloCommands::Check { log }) = cli.command else {
+            panic!("expected slo check");
+        };
+        assert_eq!(log, PathBuf::from("-"));
+        assert!(Cli::try_parse_from(["autumn", "slo", "check"]).is_err());
     }
 
     #[test]

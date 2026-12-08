@@ -32,7 +32,9 @@ pub fn infer_table_name(ident: &syn::Ident) -> String {
 /// produce the same table name so the generated app compiles. It is duplicated
 /// rather than imported because this proc-macro crate cannot depend on
 /// `autumn-web` (that would create a dependency cycle: `autumn-web` depends on
-/// `autumn-macros`).
+/// `autumn-macros`). `autumn-cli`, which depends on both, checks the two copies
+/// against each other and against the CLI's table naming in its
+/// `generate::naming` tests.
 #[must_use]
 pub fn pluralize_word(word: &str) -> String {
     if word.is_empty() {
@@ -117,8 +119,8 @@ mod tests {
     // Irregular-plural inference (#1753): the derived table name MUST match the
     // CLI scaffold's `src/schema.rs`, which pluralises through
     // `autumn_web::format::pluralize_word`. These mirror the assertions in
-    // `crates/autumn-web/src/format.rs` and `crates/autumn-cli/src/generate/naming.rs` so all
-    // three implementations agree.
+    // `crates/autumn-web/src/format.rs` and `crates/autumn-cli/src/generate/naming.rs`;
+    // the CLI's tests are the ones that compare the copies directly.
     #[test]
     fn infer_table_name_irregular_plurals() {
         let cases = [

@@ -6,7 +6,7 @@ places the panel. You write no JavaScript.
 
 ```rust
 use autumn_web::prelude::*;
-use http::Method;
+use autumn_web::reexports::http::Method;
 
 let help = popover(
     "Help",

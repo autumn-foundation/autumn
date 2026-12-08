@@ -137,7 +137,7 @@ fn route_key(line: &str) -> Option<String> {
 }
 
 /// The value after a `key=` or `key: ` that starts a word, without quotes.
-fn text_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+pub fn text_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let mut from = 0;
     while let Some(at) = line.get(from..)?.find(key) {
         let start = from + at;

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Write a Ledger capture record for each retention sweep batch DELETE.
+"""Write a Ledger capture record for each retention sweep statement.
 
-The Docker sweep has no Postgres retention test with stale rows to batch, so
-its capture may miss these statements. This writes the records the capture
-would: the normalized text and fingerprint (a port of `normalize` and
+The Docker sweep of CI captures these statements in the `ledger-capture`
+artifact. This script writes the same records locally, with no CI run: the
+normalized text and fingerprint (a port of `normalize` and
 `fingerprint` in crates/autumn-web/src/ledger_capture.rs, checked against the catalog
 below), the site, and EXPLAIN (GENERIC_PLAN, COSTS OFF) with and without
 enable_seqscan, run with psql on the PG* database. Render the profiles with
@@ -132,12 +132,15 @@ def main():
         k, v = line.split("=", 1)
         sql[k] = subprocess.run(["bash", "-c", f"printf %s {v}"], check=True,
                                 capture_output=True, text=True).stdout
-    site = {"file": "crates/autumn-web/src/data_retention.rs",
-            "function": "autumn_web::data_retention::sweep_postgres"}
     lines = []
     for var in ("JOBS", "TRACK", "HOOKS", "EXP"):
-        for part in ("BATCH", "COUNT"):
-            raw = sql[f"{var}_{part}"]
+        for part in ("SELECT", "BATCH", "COUNT"):
+            raw = sql.get(f"{var}_{part}")
+            if raw is None:
+                continue
+            fn = "count_stale" if part == "COUNT" else "run_postgres_batch"
+            site = {"file": "crates/autumn-web/src/data_retention.rs",
+                    "function": f"autumn_web::data_retention::{fn}"}
             norm = normalize(raw)
             fp = fingerprint(norm)
             kind = "write" if part == "BATCH" else "read"
