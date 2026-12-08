@@ -211,7 +211,7 @@ pub async fn create_invitation(
         ));
     }
 
-    let org_id: i64 = tenant_id.parse().map_err(|_| {
+    let org_id: i64 = tenant_id.as_str().parse().map_err(|_| {
         AutumnError::internal_server_error_msg("Corrupt organization id in session")
     })?;
     let Some(organization) = org_repo.find_by_id(org_id).await? else {
@@ -272,7 +272,7 @@ pub async fn create_invitation(
 
                 diesel::insert_into(invitations::table)
                     .values(InsertInvitation {
-                        tenant_id,
+                        tenant_id: tenant_id.into_string(),
                         email: insert_email,
                         role: insert_role,
                         token_hash,

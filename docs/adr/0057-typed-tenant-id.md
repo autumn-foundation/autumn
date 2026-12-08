@@ -1,0 +1,117 @@
+# ADR 0057: A Typed Tenant Id
+
+- Status: Accepted
+- Date: 2026-12-08
+- Deciders: Autumn maintainers
+- Tags: tenancy, api, breaking-change
+
+## Context
+
+A tenant id is a `String` everywhere in the framework. The public API spells
+it in five shapes:
+
+| Shape | Where |
+| --- | --- |
+| `String` | `Tenant(pub String)`, `with_tenant`, `extract_tenant_from_parts`, model fields |
+| `&str` | `TenantInsertable::tenant_values`, `ModelTenantIdMeta::try_set_tenant_id`, cost, bulkhead and cell APIs |
+| `Option<String>` | the `CURRENT_TENANT` task-local, nullable model fields |
+| `Option<&str>` | plugin sandbox capabilities, log context |
+| `""` or `"default"` | the "no tenant" value: `""` in framework tables, `"default"` in `DisplayTenantId` |
+
+The compiler cannot tell a tenant id from an email, a slug or a user id. A
+call that swaps two `&str` arguments compiles. The idiomatic-Rust survey of
+2026-12-08 ranked this gap first among the breaking ones ("newtypes for
+ids").
+
+`fleet_layout::TenantDbId` already exists. It is a *validated* id: safe as a
+file name. It is not the id the request carries.
+
+## Decision
+
+Add `autumn_web::tenancy::TenantId`, a newtype over `String`, and use it at
+every public surface that names a tenant.
+
+### Shape
+
+- `TenantId` does **not** validate. Each tenancy source (header, subdomain,
+  session, JWT, custom domain) already checks its own input. A stored
+  `tenant_id` column must read back as a `TenantId`, including `""`. A use
+  that needs a stricter shape parses a refinement, as `TenantDbId` does.
+- No `Deref<Target = str>`. Deref to the inner type is the "Deref
+  polymorphism" anti-pattern. Use `as_str()`, `AsRef<str>`, `Borrow<str>` or
+  `Display`.
+- `Borrow<str>` holds because `Hash`, `Eq` and `Ord` agree with `str`: a
+  `HashMap<TenantId, _>` reads with a `&str`.
+- `PartialEq` with `str`, `&str` and `String`, both ways, so a test can write
+  `assert_eq!(tenant, "acme")`.
+- `From<String>`, `From<&str>`, `From<&String>`, `FromStr` (infallible) in;
+  `From<TenantId> for String` and `into_string()` out.
+- `TenantId::current()` reads the task scope. It replaces
+  `CURRENT_TENANT.try_with(Clone::clone).ok().flatten()`.
+
+### Wire and storage
+
+- **serde:** `#[serde(transparent)]`. JSON, query strings and capsules keep
+  the plain-string shape. Old payloads read unchanged.
+- **Diesel:** `AsExpression` and `FromSqlRow` with `sql_type = Text`, and
+  `ToSql<Text, DB>` / `FromSql<Text, DB>` for every backend where `String`
+  has them (Postgres and SQLite). A `tenant_id: TenantId` field works in a
+  `Queryable`, `Selectable` or `Insertable` struct, and
+  `col.eq(&tenant_id)` compiles. No column changes type. No migration.
+- **sqlx:** Autumn has no sqlx dependency, so it ships no `sqlx::Type` impl.
+  An app on sqlx binds `tenant_id.as_str()`.
+- **OpenAPI:** `OpenApiSchema` gives `{"type": "string"}`, the same as
+  `String`.
+
+### Staging
+
+The change lands in stages. Each stage is one PR, and all of them ship in the
+same release, so an app migrates once.
+
+1. **The type and the request edge** (this ADR's PR). `TenantId`, the
+   `Tenant` extractor (`Tenant(pub TenantId)`), `with_tenant(impl
+   Into<TenantId>)`, `extract_tenant_from_parts*` return `TenantId`, and
+   `DisplayTenantId` for `TenantId` and `Option<TenantId>`. The examples and
+   the `saas` / `teams` templates follow.
+2. **Framework parameters.** The `&str` / `Option<&str>` tenant parameters
+   in cost, bulkhead, tenant cells, cell router, custom domains, ACME, job
+   tenant lanes, sharding, search, log context and the plugin sandbox take
+   `&TenantId` or `Option<&TenantId>`.
+3. **The task-local and the macros.** `CURRENT_TENANT` holds
+   `Option<TenantId>`. `#[model]` and `#[repository]` emit `TenantId` for
+   the generated `tenant_id` field, and `TenantInsertable` /
+   `ModelTenantIdMeta` take `&TenantId`. This stage waits for the
+   `autumn-macros-repository/src/repository.rs` split, so it does not
+   conflict with it.
+4. **The "no tenant" value.** One spelling, decided with stage 3: framework
+   tables keep `""` on disk, and the API shows it as `None`.
+
+### Compatibility shims
+
+- `with_tenant` takes `impl Into<TenantId>`, so every caller that passes a
+  `String` or a `&str` compiles unchanged.
+- `PartialEq<&str>` keeps `assert_eq!(tenant, "acme")` compiling.
+- `Tenant(t)` destructuring breaks where `t` was used as a `String`. The fix
+  is `t.as_str()` or `t.into_string()`.
+- No `#[deprecated]` aliases: a `type TenantId = String` alias cannot become
+  a newtype later without a second break, and the extractor's field type
+  cannot be deprecated.
+
+## Consequences
+
+- An app that reads `Tenant(t)` as a `String` gets a compile error, and the
+  migration guide gives the one-line fix.
+- Model fields stay `String` until stage 3. A model can opt in now by
+  declaring `tenant_id: TenantId` on a hand-written Diesel struct.
+- The pattern sets the house rule for the next ids (user, job, plugin): a
+  non-validating newtype at the edge, a validating refinement where a use
+  needs one.
+
+## Alternatives
+
+- **`type TenantId = String`.** No safety. Rejected.
+- **A validating `TenantId`.** Breaks reading rows written by older
+  versions, and the `""` sentinel. Rejected; `TenantDbId` keeps validation
+  where it matters.
+- **`Arc<str>` inside.** Cheaper clones, but every Diesel load allocates a
+  `String` anyway. Revisit if a profile shows clone cost.

@@ -12,12 +12,20 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+mod id;
+
+pub use id::TenantId;
+
 tokio::task_local! {
     pub static CURRENT_TENANT: Option<String>;
 }
 
+/// Extractor for the request's tenant.
+///
+/// Reads the tenant the tenancy middleware scoped, or resolves it from the
+/// request with the configured `tenancy.source`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Tenant(pub String);
+pub struct Tenant(pub TenantId);
 
 impl axum::extract::FromRequestParts<crate::AppState> for Tenant {
     type Rejection = crate::AutumnError;
@@ -27,7 +35,7 @@ impl axum::extract::FromRequestParts<crate::AppState> for Tenant {
         state: &crate::AppState,
     ) -> Result<Self, Self::Rejection> {
         // If the tenancy middleware already scoped the tenant, read it instead of extracting again.
-        if let Ok(Some(tenant_id)) = CURRENT_TENANT.try_with(Clone::clone) {
+        if let Some(tenant_id) = TenantId::current() {
             return Ok(Self(tenant_id));
         }
 
@@ -48,7 +56,7 @@ impl axum::extract::FromRequestParts<crate::AppState> for Tenant {
             proxies.as_deref(),
         )
         .await?;
-        Ok(Self(tenant_id))
+        Ok(Self(TenantId::from(tenant_id)))
     }
 }
 
@@ -65,12 +73,17 @@ pub(crate) fn current_tenant_id() -> String {
         .unwrap_or_default()
 }
 
-// Scopes `tenant_id` as the current tenant outside the tenancy middleware, e.g. in tests.
-pub async fn with_tenant<F, R>(tenant_id: String, future: F) -> R
+/// Run `future` with `tenant_id` as the current tenant.
+///
+/// Use it outside the tenancy middleware, for example in a job or a test.
+/// Takes a [`TenantId`], a `String` or a `&str`.
+pub async fn with_tenant<F, R>(tenant_id: impl Into<TenantId>, future: F) -> R
 where
     F: Future<Output = R>,
 {
-    CURRENT_TENANT.scope(Some(tenant_id), future).await
+    CURRENT_TENANT
+        .scope(Some(tenant_id.into().into_string()), future)
+        .await
 }
 
 /// Resolve the request's tenant, recording it into a failure capsule and
@@ -90,7 +103,7 @@ where
 pub async fn extract_tenant_from_parts(
     parts: &mut axum::http::request::Parts,
     config: &crate::config::AutumnConfig,
-) -> Result<String, crate::AutumnError> {
+) -> Result<TenantId, crate::AutumnError> {
     extract_tenant_impl(
         parts,
         config,
@@ -99,6 +112,7 @@ pub async fn extract_tenant_from_parts(
         None,
     )
     .await
+    .map(TenantId::from)
 }
 
 /// The proxies that can set the tenant header: the peer addresses in
@@ -188,8 +202,10 @@ pub async fn extract_tenant_from_parts_with_domains(
     parts: &mut axum::http::request::Parts,
     config: &crate::config::AutumnConfig,
     domains: Option<&crate::custom_domain::CustomDomainRegistry>,
-) -> Result<String, crate::AutumnError> {
-    extract_tenant_impl(parts, config, domains, None).await
+) -> Result<TenantId, crate::AutumnError> {
+    extract_tenant_impl(parts, config, domains, None)
+        .await
+        .map(TenantId::from)
 }
 
 /// `proxies` is the cached policy for `header_trust = "trusted_proxy"`.
@@ -1103,6 +1119,18 @@ impl DisplayTenantId for String {
 impl DisplayTenantId for Option<String> {
     fn tenant_id_str(&self) -> &str {
         self.as_deref().unwrap_or("default")
+    }
+}
+
+impl DisplayTenantId for TenantId {
+    fn tenant_id_str(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl DisplayTenantId for Option<TenantId> {
+    fn tenant_id_str(&self) -> &str {
+        self.as_ref().map_or("default", TenantId::as_str)
     }
 }
 
