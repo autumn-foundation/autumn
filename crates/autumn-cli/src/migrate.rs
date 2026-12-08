@@ -47,7 +47,7 @@ const DEFAULT_MIGRATIONS_DIR: &str = "migrations";
 /// compiles for a minute or two and then fails with
 /// `unable to find library -lpq`, a linker error that names no package. So
 /// the library comes first.
-pub(crate) const DIESEL_CLI_INSTALL_STEPS: &str = "  \
+pub const DIESEL_CLI_INSTALL_STEPS: &str = "  \
   1. Install the PostgreSQL client library the Diesel CLI links:\n     \
      Debian/Ubuntu: sudo apt-get install -y libpq-dev\n     \
      Fedora:        sudo dnf install -y libpq-devel\n     \
@@ -56,7 +56,7 @@ pub(crate) const DIESEL_CLI_INSTALL_STEPS: &str = "  \
   See docs/guide/generators.md (\"Five commands to a working CRUD app\").";
 
 /// [`DIESEL_CLI_INSTALL_STEPS`] on one line, for `autumn doctor` hints.
-pub(crate) const DIESEL_CLI_INSTALL_HINT: &str = "Install libpq first (libpq-dev on \
+pub const DIESEL_CLI_INSTALL_HINT: &str = "Install libpq first (libpq-dev on \
   Debian/Ubuntu, libpq-devel on Fedora, `brew install libpq && brew link --force libpq` on \
   macOS), then `cargo install diesel_cli --no-default-features --features postgres` \
   (docs/guide/generators.md)";
