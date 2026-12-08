@@ -5908,9 +5908,7 @@ fn check_pending_migrations(database_url: &str) -> CheckResult {
             name: "pending_migrations",
             status: CheckStatus::Warn,
             detail: Some("diesel CLI not found; cannot check pending migrations".into()),
-            hint: Some(
-                "Install diesel_cli: `cargo install diesel_cli --no-default-features --features postgres`",
-            ),
+            hint: Some(crate::migrate::DIESEL_CLI_INSTALL_HINT),
         },
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();

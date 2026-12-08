@@ -262,8 +262,8 @@ fn check_pending_migrations(database_url: &str, migrations_dir: &str) -> Result<
         }
     } else {
         eprintln!(
-            "  \u{26a0} diesel CLI not found; skipping pending-migration check.\n  \
-             Install with: cargo install diesel_cli --no-default-features --features postgres"
+            "  \u{26a0} diesel CLI not found; skipping pending-migration check.\n{}",
+            crate::migrate::DIESEL_CLI_INSTALL_STEPS
         );
     }
     Ok(())
