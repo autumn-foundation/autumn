@@ -110,7 +110,10 @@ rather than pretending they all work the same way.
 **`sweep`** — a scheduled batched `DELETE` against a framework-owned Postgres or
 SQLite table. Rows are deleted in batches of 500, up to 1000 batches per dataset per
 run, so one run never holds a long lock or spikes replication lag; a first
-sweep of a years-old table finishes over several ticks. Completeness is
+sweep of a years-old table finishes over several ticks. On Postgres, a batch
+of job history or experiment assignments starts at the heap block where the
+last full batch stopped, so a pass does not read emptied pages again (#3889).
+Every batch counts toward the 1000, also a batch that deletes nothing. Completeness is
 established by re-counting the stale rows at the end of the run, not inferred
 from the last batch's size, and a run that left rows behind is reported (and
 audited) as `truncated` rather than looking like a clean sweep. The cutoff is resolved by the database itself (`NOW() -
