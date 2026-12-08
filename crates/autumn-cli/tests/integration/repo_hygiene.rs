@@ -10496,3 +10496,78 @@ fn bundled_postgres_version_is_pinned_exactly_for_workspace_builds() {
         path.display()
     );
 }
+
+/// Crates whose production code has no `unwrap()`. Each one denies
+/// `clippy::unwrap_used` outside tests, so the count cannot climb back.
+/// Add a crate here once its count reaches zero.
+const UNWRAP_FREE_CRATES: &[&str] = &[
+    "autumn-admin-plugin",
+    "autumn-billing",
+    "autumn-cache-redis",
+    "autumn-devtools-core",
+    "autumn-edge",
+    "autumn-media-plugin",
+    "autumn-plugin-reference",
+    "autumn-schema-core",
+    "autumn-search",
+    "autumn-sketch",
+    "autumn-storage-s3",
+    "autumn-ui",
+];
+
+/// `true` when `source` has a `#![cfg_attr(not(test), deny(...))]` inner
+/// attribute that names `lint`.
+fn denies_outside_tests(source: &str, lint: &str) -> bool {
+    let compact: String = source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(str::chars)
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let opener = "#![cfg_attr(not(test),deny(";
+    compact.match_indices(opener).any(|(at, _)| {
+        let rest = &compact[at + opener.len()..];
+        rest.find(')')
+            .is_some_and(|end| rest[..end].split(',').any(|item| item == lint))
+    })
+}
+
+#[test]
+fn unwrap_free_crates_deny_unwrap_used_outside_tests() {
+    let root = workspace_root();
+    let missing: Vec<&str> = UNWRAP_FREE_CRATES
+        .iter()
+        .copied()
+        .filter(|krate| {
+            let lib = root.join("crates").join(krate).join("src/lib.rs");
+            let source = std::fs::read_to_string(&lib)
+                .unwrap_or_else(|e| panic!("read {}: {e}", lib.display()));
+            !denies_outside_tests(&source, "clippy::unwrap_used")
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these crates must keep `#![cfg_attr(not(test), deny(clippy::unwrap_used))]` \
+         in src/lib.rs: {missing:?}"
+    );
+}
+
+#[test]
+fn deny_outside_tests_detector_reads_the_attribute_shapes() {
+    let single = "#![cfg_attr(not(test), deny(clippy::unwrap_used))]";
+    assert!(denies_outside_tests(single, "clippy::unwrap_used"));
+    let gate = "#![cfg_attr(\n    not(test),\n    deny(\n        clippy::unwrap_used,\n        clippy::expect_used,\n    )\n)]";
+    assert!(denies_outside_tests(gate, "clippy::unwrap_used"));
+    assert!(!denies_outside_tests(
+        "#![cfg_attr(not(test), deny(clippy::expect_used))]",
+        "clippy::unwrap_used"
+    ));
+    assert!(!denies_outside_tests(
+        "#![deny(clippy::unwrap_used)]",
+        "clippy::unwrap_used"
+    ));
+    assert!(!denies_outside_tests(
+        "// #![cfg_attr(not(test), deny(clippy::unwrap_used))]",
+        "clippy::unwrap_used"
+    ));
+}

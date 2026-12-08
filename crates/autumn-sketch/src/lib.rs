@@ -17,6 +17,9 @@
 //! to the fleet's answer. The crate is std only and does not depend on
 //! `autumn-web`.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 pub mod bloom;
 pub mod distinct;
 pub mod drift;
