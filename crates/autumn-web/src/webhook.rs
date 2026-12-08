@@ -759,7 +759,7 @@ impl InMemoryWebhookReplayStore {
             let mut state = self
                 .state
                 .lock()
-                .expect("webhook replay store lock poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.checks_since_cleanup = state.checks_since_cleanup.saturating_add(1);
 
             if let Some(expires_at) = state.seen.get(key).copied() {
@@ -806,7 +806,7 @@ impl WebhookReplayStore for InMemoryWebhookReplayStore {
     fn remove<'a>(&'a self, key: &'a str) -> WebhookReplayFuture<'a> {
         self.state
             .lock()
-            .expect("webhook replay store lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .seen
             .remove(key);
         Box::pin(async move { Ok(true) })

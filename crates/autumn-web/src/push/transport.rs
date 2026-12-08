@@ -124,7 +124,7 @@ impl RecordingPushTransport {
     pub fn responding_with(self, endpoint: &str, status: u16) -> Self {
         self.statuses
             .lock()
-            .expect("recording transport mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push((endpoint.to_owned(), status));
         self
     }
@@ -138,7 +138,7 @@ impl RecordingPushTransport {
     pub fn requests(&self) -> Vec<PushRequest> {
         self.requests
             .lock()
-            .expect("recording transport mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }
@@ -148,12 +148,12 @@ impl PushTransport for RecordingPushTransport {
         Box::pin(async move {
             self.requests
                 .lock()
-                .expect("recording transport mutex poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(request.clone());
             let status = self
                 .statuses
                 .lock()
-                .expect("recording transport mutex poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
                 .find(|(endpoint, _)| *endpoint == request.endpoint)
                 .map_or(201, |(_, status)| *status);

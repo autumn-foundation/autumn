@@ -202,10 +202,13 @@ fn fire_concurrent(
                     }
                     _ => Classification::TransportError,
                 };
-                results.lock().unwrap().push(RequestOutcome {
-                    classification,
-                    elapsed_ms,
-                });
+                results
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(RequestOutcome {
+                        classification,
+                        elapsed_ms,
+                    });
             })
         })
         .collect();
@@ -217,7 +220,7 @@ fn fire_concurrent(
     Arc::try_unwrap(results)
         .expect("all request threads have joined")
         .into_inner()
-        .expect("results mutex should not be poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Sample a process's resident set size in KB, or `None` if unsupported on
@@ -329,7 +332,10 @@ fn measure_one_cycle(
                 match sample_rss_kb(pid) {
                     Some(kb) => {
                         consecutive_misses = 0;
-                        rss_samples.lock().unwrap().push(kb);
+                        rss_samples
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(kb);
                     }
                     None if rss_sampling_supported() => {
                         consecutive_misses += 1;
@@ -366,9 +372,13 @@ fn measure_one_cycle(
             }
         }
     }
-    stats
-        .rss_samples_kb
-        .extend(rss_samples.lock().unwrap().iter().copied());
+    stats.rss_samples_kb.extend(
+        rss_samples
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .copied(),
+    );
 
     process_likely_dead.load(Ordering::Relaxed)
 }

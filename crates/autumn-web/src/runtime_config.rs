@@ -876,7 +876,12 @@ impl InMemoryConfigStore {
 
 impl ConfigStore for InMemoryConfigStore {
     fn get_raw(&self, key: &str) -> Result<Option<String>, ConfigStoreError> {
-        Ok(self.values.read().unwrap().get(key).cloned())
+        Ok(self
+            .values
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+            .cloned())
     }
 
     fn set_raw(
@@ -889,10 +894,13 @@ impl ConfigStore for InMemoryConfigStore {
         let old_value = old_raw.map(ConfigValue::Text);
         let new_value = Some(ConfigValue::Text(new_raw.clone()));
         let record = ConfigChangeRecord::now(key, old_value, new_value, actor);
-        self.values.write().unwrap().insert(key.to_owned(), new_raw);
+        self.values
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key.to_owned(), new_raw);
         self.history
             .write()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(key.to_owned())
             .or_default()
             .push(record);
@@ -907,10 +915,13 @@ impl ConfigStore for InMemoryConfigStore {
     ) -> Result<(), ConfigStoreError> {
         let old_value = old_raw.map(ConfigValue::Text);
         let record = ConfigChangeRecord::now(key, old_value, None, actor);
-        self.values.write().unwrap().remove(key);
+        self.values
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(key);
         self.history
             .write()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(key.to_owned())
             .or_default()
             .push(record);
@@ -921,7 +932,7 @@ impl ConfigStore for InMemoryConfigStore {
         let mut pairs: Vec<(String, String)> = self
             .values
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
@@ -934,7 +945,10 @@ impl ConfigStore for InMemoryConfigStore {
         key: &str,
         limit: usize,
     ) -> Result<Vec<ConfigChangeRecord>, ConfigStoreError> {
-        let guard = self.history.read().unwrap();
+        let guard = self
+            .history
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(guard
             .get(key)
             .map(|records| records.iter().rev().take(limit).cloned().collect())
@@ -1570,6 +1584,42 @@ impl RuntimeConfigService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Poison `lock`: take its write guard and panic while it is held.
+    fn poison<T>(lock: &RwLock<T>) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = lock
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            panic!("poison the config store lock");
+        }));
+        assert!(lock.is_poisoned());
+    }
+
+    #[test]
+    fn in_memory_store_still_works_after_its_locks_are_poisoned() {
+        let store = InMemoryConfigStore::new();
+        poison(&store.values);
+        poison(&store.history);
+
+        store
+            .set_raw("max_upload_mb", None, "75".to_owned(), Some("ops"))
+            .expect("set");
+        assert_eq!(
+            store.get_raw("max_upload_mb").expect("get").as_deref(),
+            Some("75")
+        );
+        assert_eq!(store.list_overrides().expect("list").len(), 1);
+        assert_eq!(
+            store.history("max_upload_mb", 10).expect("history").len(),
+            1
+        );
+
+        store
+            .unset_raw("max_upload_mb", Some("75".to_owned()), None)
+            .expect("unset");
+        assert_eq!(store.get_raw("max_upload_mb").expect("get"), None);
+    }
 
     // ── helpers ─────────────────────────────────────────────────────
 

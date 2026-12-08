@@ -596,10 +596,6 @@ impl TenantCell {
     ///
     /// Returns [`QuotaExceeded`] if the net growth would exceed the tenant's
     /// quota; the scratch buffer is left unchanged.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the tenant cell's scratch lock is poisoned.
     pub fn scratch_insert(
         &self,
         key: impl Into<String>,
@@ -611,7 +607,7 @@ impl TenantCell {
             .inner
             .scratch
             .lock()
-            .expect("tenant cell scratch lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let state = &mut *scratch;
         if let Some(old_val_cap) = state.map.get(&key).map(Vec::capacity) {
             // `insert` keeps the stored key and swaps only the value, so charge just the
@@ -642,16 +638,12 @@ impl TenantCell {
     }
 
     /// Fetch a clone of the scratch value for `key`, if present.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the tenant cell's scratch lock is poisoned.
     #[must_use]
     pub fn scratch_get(&self, key: &str) -> Option<Vec<u8>> {
         self.inner
             .scratch
             .lock()
-            .expect("tenant cell scratch lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .map
             .get(key)
             .cloned()
@@ -666,10 +658,6 @@ impl TenantCell {
     /// on removal, so the bucket slot this entry occupied stays resident and is
     /// charged against the entry high-water mark until the whole cell is dropped
     /// (see [`scratch_insert`](Self::scratch_insert)).
-    ///
-    /// # Panics
-    ///
-    /// Panics if the tenant cell's scratch lock is poisoned.
     #[must_use = "the removed scratch value is returned; bind it or `let _ =` it"]
     pub fn scratch_remove(&self, key: &str) -> Option<Vec<u8>> {
         // `remove_entry` returns the stored key so its capacity is released too. The per-entry
@@ -679,7 +667,7 @@ impl TenantCell {
                 .inner
                 .scratch
                 .lock()
-                .expect("tenant cell scratch lock poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             scratch.map.remove_entry(key)
         }?;
         self.inner
@@ -795,10 +783,6 @@ impl TenantCellRegistry {
     }
 
     /// Fetch the cell for `tenant_id`, if one is resident.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry lock is poisoned.
     #[must_use]
     // The read guard must stay held across `touch` so a writer cannot evict the cell between
     // lookup and touch.
@@ -808,7 +792,7 @@ impl TenantCellRegistry {
             .inner
             .state
             .read()
-            .expect("tenant cell registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Sample `now`/`seq` under the guard so a timestamp taken before a lock wait never
         // stamps the cell.
         if let Some(cell) = guard.resident.get(tenant_id) {
@@ -831,10 +815,6 @@ impl TenantCellRegistry {
     ///
     /// Every call also stamps the cell's last-access time and, on a miss, may
     /// evict idle or least-recently-used cells to honor the registry's limits.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry lock is poisoned.
     #[must_use]
     pub fn get_or_create(&self, tenant_id: &str, quota_bytes: usize) -> Arc<TenantCell> {
         // Fast path: refresh under the read guard so a writer cannot evict the cell between
@@ -844,7 +824,7 @@ impl TenantCellRegistry {
                 .inner
                 .state
                 .read()
-                .expect("tenant cell registry lock poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(cell) = guard.resident.get(tenant_id) {
                 cell.touch(self.now_millis(), self.next_seq());
                 cell.set_quota_bytes(quota_bytes);
@@ -855,7 +835,7 @@ impl TenantCellRegistry {
             .inner
             .state
             .write()
-            .expect("tenant cell registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Another writer may have inserted between dropping the read lock and
         // taking the write lock.
         if let Some(cell) = state.resident.get(tenant_id) {
@@ -983,17 +963,13 @@ impl TenantCellRegistry {
     /// request owns the cell. A weak tenant-keyed tombstone remains during that
     /// time, and [`get_or_create`](Self::get_or_create) resurrects the same cell
     /// rather than creating an independent quota or scratch domain.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry lock is poisoned.
     #[must_use = "the evicted cell is returned so it (and its memory) can be dropped"]
     pub fn evict(&self, tenant_id: &str) -> Option<Arc<TenantCell>> {
         let mut state = self
             .inner
             .state
             .write()
-            .expect("tenant cell registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let removed = state.resident.remove(tenant_id);
         if removed.is_some() {
             Self::enqueue_lifecycle_candidate_locked(&mut state, tenant_id.to_string());
@@ -1011,10 +987,6 @@ impl TenantCellRegistry {
     /// Removal drops only the registry's strong reference; any outstanding
     /// `Arc<TenantCell>` keeps its cell alive and reclaims deterministically on
     /// drop.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry lock is poisoned.
     #[must_use]
     pub fn evict_idle_older_than(&self, ttl: Duration) -> usize {
         let ttl_millis = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
@@ -1022,7 +994,7 @@ impl TenantCellRegistry {
             .inner
             .state
             .write()
-            .expect("tenant cell registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Read the clock under the write guard so a pre-wait `now` cannot age out a cell
         // another thread just touched.
         let now = self.now_millis();
@@ -1056,16 +1028,12 @@ impl TenantCellRegistry {
     }
 
     /// Number of resident cells.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry lock is poisoned.
     #[must_use]
     pub fn len(&self) -> usize {
         self.inner
             .state
             .read()
-            .expect("tenant cell registry lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .resident
             .len()
     }
@@ -1075,16 +1043,12 @@ impl TenantCellRegistry {
     ///
     /// Expired weak records are removed incrementally by future mutating registry
     /// operations, so cleanup work per operation remains bounded under churn.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry lock is poisoned.
     #[must_use]
     pub fn accounting_domain_count(&self) -> usize {
         self.inner
             .state
             .read()
-            .expect("tenant cell registry lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .lifecycle
             .len()
     }
@@ -1114,10 +1078,6 @@ impl TenantCellRegistry {
     /// allocator metadata, allocation padding, size-class rounding, and
     /// fragmentation are intentionally excluded, so this remains a lower bound
     /// rather than a claim about exact allocated bytes.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry lock is poisoned.
     #[must_use]
     pub fn structural_overhead(&self) -> TenantCellStructuralOverhead {
         // `ArcInner` holds a strong and a weak counter before the payload. Its layout is
@@ -1132,7 +1092,7 @@ impl TenantCellRegistry {
             .inner
             .state
             .read()
-            .expect("tenant cell registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let cells = &state.resident;
         let resident_cells = cells.len();
         let registry_fixed_bytes = std::mem::size_of::<RegistryInner>()
