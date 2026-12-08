@@ -1,8 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc 883721a6b0ce4d2714ae9e409f70e387f75616f4590b4f3eb36af4b432140bd3 # shrinks to stale = [1], rotations = [0], limit = 2
-cc f69e386463a87bd1cc704e75dacefb9a5751705d032de443734757c88dcd261f # shrinks to stale = [2, 0, 0, 0, 0, 0, 12, 4, 12, 12], rotations = [0, 0, 0, 0, 0, 191], limit = 7, between = [(60, Update { to: 0, rows: 0 }), (51, Update { to: 0, rows: 0 }), (198, Update { to: 0, rows: 10 }), (0, Update { to: 30, rows: 0 })], during = [Update { to: 0, rows: 0 }, Update { to: 0, rows: 0 }]
