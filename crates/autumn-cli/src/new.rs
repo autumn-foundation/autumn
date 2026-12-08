@@ -1109,15 +1109,11 @@ fn daemon_readme_body(vars: &TemplateVars<'_>) -> String {
 /// Bundled/managed-Postgres daemon (`--bundled-pg`) golden-path body: the app
 /// owns its Postgres and auto-applies migrations, so there is no external server
 /// to configure — it runs via `autumn serve --bundled-pg`. It keeps the `db`
-/// feature, so `libpq` is still linked at build time.
+/// feature, whose libpq `autumn-web` builds from source, and runs no Diesel CLI,
+/// so it has no libpq prerequisite either.
 fn bundled_pg_readme_body(vars: &TemplateVars<'_>) -> String {
     format!(
-        "- **The PostgreSQL client library (`libpq`).** This starter keeps the `db`\n\
-         \x20 feature, so the binary links `libpq` at build time — install it with your\n\
-         \x20 package manager (e.g. `libpq-dev` on Debian/Ubuntu, `libpq` via Homebrew on\n\
-         \x20 macOS).\n\
-         \n\
-         ### 2. Run the server\n\
+        "\n### 2. Run the server\n\
          \n\
          This project was generated with `--bundled-pg`: it embeds and manages its own\n\
          Postgres. You do **not** install a server, edit the `[database]` block, or run\n\
