@@ -249,17 +249,7 @@ fn resolve_edge_capsule_from_metadata(
         .ok_or("packages missing from cargo metadata")?;
 
     let matching: Vec<_> = package.map_or_else(
-        || {
-            packages
-                .iter()
-                .filter(|pkg| {
-                    pkg["manifest_path"]
-                        .as_str()
-                        .and_then(|manifest| Path::new(manifest).parent())
-                        .is_some_and(|dir| dir.starts_with(cwd))
-                })
-                .collect()
-        },
+        || crate::dev::packages_under(packages, cwd),
         |pkg_name| {
             packages
                 .iter()
@@ -962,17 +952,7 @@ fn resolve_binary_from_metadata(
         .ok_or("packages missing from cargo metadata")?;
 
     let matching_packages: Vec<_> = package.map_or_else(
-        || {
-            packages
-                .iter()
-                .filter(|pkg| {
-                    pkg["manifest_path"]
-                        .as_str()
-                        .and_then(|manifest| Path::new(manifest).parent())
-                        .is_some_and(|dir| dir.starts_with(cwd))
-                })
-                .collect()
-        },
+        || crate::dev::packages_under(packages, cwd),
         |pkg_name| {
             packages
                 .iter()
@@ -1494,6 +1474,33 @@ mod tests {
                 }]
             }]
         })
+    }
+
+    #[test]
+    fn resolve_binary_prefers_the_package_in_cwd_over_a_member_below_it() {
+        // `autumn new --ui`: Cargo can list the `-ui` member first.
+        let metadata = serde_json::json!({
+            "target_directory": "/tmp/target",
+            "packages": [
+                {
+                    "name": "shop-ui",
+                    "manifest_path": "/projects/shop/shop-ui/Cargo.toml",
+                    "targets": [{"name": "shop-ui", "kind": ["bin"]}]
+                },
+                {
+                    "name": "shop",
+                    "manifest_path": "/projects/shop/Cargo.toml",
+                    "targets": [{"name": "shop", "kind": ["bin"]}]
+                }
+            ]
+        });
+        let (bin, manifest_dir, pkg) =
+            resolve_binary_from_metadata(&metadata, false, None, None, Path::new("/projects/shop"))
+                .unwrap();
+        assert!(bin.to_string_lossy().contains("release"), "{bin:?}");
+        assert_eq!(bin.file_stem().unwrap(), "shop");
+        assert_eq!(manifest_dir, Some(PathBuf::from("/projects/shop")));
+        assert_eq!(pkg.as_deref(), Some("shop"));
     }
 
     #[test]

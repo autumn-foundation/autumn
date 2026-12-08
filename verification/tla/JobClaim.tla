@@ -6,7 +6,7 @@
 (*                                                                         *)
 (* Two workers race for one job row. The fence is `claimed_by = $me AND    *)
 (* status = 'running'`; the job has no generation column. Statements      *)
-(* (crates/autumn-web/src/job.rs):                                                    *)
+(* (crates/autumn-web/src/job/):                                                      *)
 (*                                                                         *)
 (*   claim    pg_claim_sql_single_queue                                    *)
 (*   renew    pg_renew_claim: SET claimed_at = NOW() WHERE id = $1 AND     *)

@@ -36,7 +36,8 @@ pub fn layout(title: &str, current_path: &str, flash: maud::Markup, content: mau
                 title { (title) }
                 link rel="stylesheet" href=(autumn_web::flash::FLASH_CSS_PATH);
                 link rel="stylesheet" href=(autumn_web::ui::WIDGETS_CSS_PATH);
-                link rel="stylesheet" href="/static/css/app.css";
+                // build.rs writes this from static/css/input.css with Tailwind.
+                link rel="stylesheet" href="/static/css/autumn.css";
                 (javascript_include_tag("htmx"))
                 script src=(autumn_web::htmx::AUTUMN_WIDGETS_JS_PATH) defer {}
                 // Agent readiness: the ARD link and the WebMCP script, which

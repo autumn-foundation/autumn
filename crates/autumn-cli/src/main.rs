@@ -16,6 +16,7 @@ mod build;
 mod built_artifact;
 mod cache_audit;
 mod canary;
+mod canary_verdict;
 mod capacity;
 mod capacity_driver;
 mod capsule;
@@ -48,6 +49,7 @@ mod git_root;
 mod graph;
 mod http;
 mod i18n;
+mod iroh;
 mod jobs;
 mod lifecycle;
 mod maintenance;
@@ -82,6 +84,7 @@ mod service;
 mod setup;
 mod shard;
 mod slo;
+mod srm;
 mod starters;
 mod task;
 mod test_cmd;
@@ -1546,6 +1549,11 @@ enum Commands {
         /// and --with-seed; not combinable with --daemon or --bundled-pg.
         #[arg(long)]
         api: bool,
+        /// Put the markup in a `<name>-ui` workspace member (maud and
+        /// autumn-ui only). `autumn dev --ui` previews it with no database,
+        /// and `autumn generate ui <name>` adds a component. Not with --api.
+        #[arg(long)]
+        ui: bool,
         /// Scaffold the app with this plugin already wired (repeatable).
         ///
         /// Takes the same names as `autumn plugin add`: a first-party plugin,
@@ -1602,6 +1610,12 @@ enum Commands {
         /// Log all registered routes, tasks, middleware, and config at startup
         #[arg(long)]
         show_config: bool,
+        /// Run only the app's UI preview (its `-ui` crate, or `[dev] ui_package`)
+        #[arg(long, conflicts_with = "with_ui")]
+        ui: bool,
+        /// Run the app and its UI preview side by side
+        #[arg(long)]
+        with_ui: bool,
     },
     /// Run the app as a production (non-watch) server, optionally as a daemon.
     ///
@@ -1831,7 +1845,8 @@ enum Commands {
     ///   3. Run all pending app + framework migrations against it.
     ///   4. Shell out to `cargo test`, forwarding trailing args to the test
     ///      harness after `--` (like `cargo test -- <args>`), and exit with its
-    ///      exit code (a failing suite fails the command).
+    ///      exit code (a failing suite fails the command). A root package with
+    ///      workspace members and no default-members gets `--workspace`.
     ///
     /// `--reset` drops and recreates the database first (clean slate for schema
     /// drift). The command refuses to run against a non-test database name.
@@ -1884,22 +1899,41 @@ enum Commands {
     Fleet(FleetCommands),
     /// Live monitoring dashboard for a running Autumn application
     Monitor {
-        /// URL of the running Autumn application
+        /// URL of the running Autumn application. An `iroh://` URL goes
+        /// over iroh (feature `iroh`).
         #[arg(short, long, default_value = "http://localhost:3000")]
         url: String,
         /// Polling interval in seconds
         #[arg(short, long, default_value = "1")]
         interval: u64,
+        #[command(flatten)]
+        iroh: iroh::IrohArgs,
     },
     /// Export an offline diagnostic snapshot of the application
     Export {
-        /// URL of the running Autumn application
+        /// URL of the running Autumn application. An `iroh://` URL goes
+        /// over iroh (feature `iroh`).
         #[arg(short, long, default_value = "http://localhost:3000")]
         url: String,
         /// Output file for diagnostics
         #[arg(short, long, default_value = "autumn-diag.json")]
         output: String,
+        #[command(flatten)]
+        iroh: iroh::IrohArgs,
     },
+    /// Reach an app over iroh, by its endpoint id. To go through NAT, set
+    /// `--iroh-relay`.
+    ///
+    /// `autumn iroh id` prints this machine's endpoint id. Add it to the
+    /// app's `[iroh] allowed_peers`. `autumn iroh forward` opens a local HTTP
+    /// port to the app. Needs the `iroh` feature.
+    ///
+    /// Examples:
+    ///   autumn iroh id
+    ///   autumn iroh forward iroh://<endpoint-id>@203.0.113.7:7947
+    ///   autumn monitor --url iroh://<endpoint-id>@203.0.113.7:7947
+    #[command(subcommand, verbatim_doc_comment)]
+    Iroh(iroh::IrohCommands),
     /// Export or import model data as CSV.
     ///
     /// `autumn data export` streams all rows of a model to a CSV file.
@@ -2283,10 +2317,12 @@ enum Commands {
     #[command(subcommand)]
     Alert(AlertCommands),
 
-    /// Turn the `[[slo]]` tables in autumn.toml into monitoring files.
+    /// Turn the `[[slo]]` tables in autumn.toml into monitoring files, or
+    /// grade them against a request log.
     ///
-    /// Writes Prometheus burn-rate rules, a Grafana dashboard, and Argo
-    /// Rollouts and Flagger analysis templates. See docs/guide/slo.md.
+    /// `generate` writes Prometheus burn-rate rules, a Grafana dashboard, and
+    /// Argo Rollouts and Flagger analysis templates. `check` grades every SLO
+    /// against an access log. See docs/guide/slo.md.
     #[command(subcommand)]
     Slo(SloCommands),
     /// Issue and revoke API bearer tokens backed by the `api_tokens` table.
@@ -4295,6 +4331,57 @@ enum CanaryCommands {
     Promote,
     /// Report whether a canary rollback is currently pending.
     Status,
+    /// Decide whether the canary is slower than stable, by its whole latency
+    /// distribution rather than one percentile.
+    ///
+    /// Reads two request logs (one latency per line: a number of
+    /// milliseconds, a JSON access-log line with `duration_ms`, or a text
+    /// access-log line with `duration_ms: ` or `=`), sketches each one in fixed
+    /// memory and runs a one-sided Kolmogorov-Smirnov test. A canary whose
+    /// median doubled under an unchanged p99 fails; a faster canary never
+    /// does. Exits 0 when the canary is not slower, 2 when it is, 1 when a
+    /// log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --significance 0.001 --rollback
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --by-route
+    #[command(verbatim_doc_comment)]
+    Verdict {
+        /// Request log of the stable version.
+        #[arg(long, value_name = "FILE")]
+        baseline: PathBuf,
+        /// Request log of the canary.
+        #[arg(long, value_name = "FILE")]
+        candidate: PathBuf,
+        /// False-alarm rate of the test: the chance that a canary drawn from
+        /// stable's distribution is called slower.
+        #[arg(long, value_name = "ALPHA", default_value_t = 0.01)]
+        significance: f64,
+        /// Relative accuracy of the latency sketches.
+        #[arg(long, value_name = "FRACTION", default_value_t = 0.01)]
+        accuracy: f64,
+        /// When the canary is slower, also write the rollback flag (as
+        /// `autumn canary rollback` does) so the canary replica drains.
+        #[arg(long)]
+        rollback: bool,
+        /// Judge each `METHOD route` of the access log on its own, so a slow
+        /// route that carries little traffic is not hidden by the rest. The
+        /// significance is split over the routes tested (Bonferroni).
+        #[arg(long)]
+        by_route: bool,
+        /// With --by-route, the fewest requests a route needs in each log to
+        /// be tested.
+        #[arg(long, value_name = "N", default_value_t = 30, requires = "by_route")]
+        min_requests: u64,
+        /// With --by-route, the most routes kept apart; the rest share one
+        /// `(other routes)` sketch.
+        #[arg(long, value_name = "N", default_value_t = 256, requires = "by_route")]
+        max_routes: usize,
+    },
 }
 
 /// Subcommands for `autumn alert`.
@@ -4323,6 +4410,25 @@ enum SloCommands {
     /// Reads the `[[slo]]` tables in autumn.toml (issue #3069). The output is
     /// deterministic, so you can commit it and check it in CI with `--check`.
     Generate(SloGenerateArgs),
+    /// Grade every SLO against a request log, with no Prometheus.
+    ///
+    /// Reads Autumn's access log (JSON or text, one `request served` event
+    /// per line) and counts the events the generated rules would count. For
+    /// each SLO it prints the good ratio, the share of the error budget the
+    /// log spent, and a verdict; for a latency SLO, also the tightest
+    /// `threshold_ms` the traffic meets. Exit 0 when every SLO is met, 2 when
+    /// one is missed, 1 when the config or the log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn slo check --log access.log
+    ///   kubectl logs deploy/shop | autumn slo check --log -
+    #[command(verbatim_doc_comment)]
+    Check {
+        /// The request log. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+    },
 }
 
 #[derive(clap::Args)]
@@ -4597,6 +4703,38 @@ enum ExperimentsCommands {
         /// Actor identifier stored in the change log.
         #[arg(long, value_name = "ACTOR")]
         actor: Option<String>,
+    },
+    /// Check that assignment follows the weights (sample ratio mismatch).
+    ///
+    /// Counts the actors bucketed into each variant since the weights were
+    /// last set (overrides excluded) and runs a chi-square test against the
+    /// split the weights predict. A mismatch means something is losing or
+    /// duplicating actors on one side, and the experiment's results cannot be
+    /// trusted until it is found. Run it before reading any results.
+    ///
+    /// Assignments in the first --settle seconds after a weight change are
+    /// left out: replicas may still bucket with the old weights while they
+    /// reload.
+    ///
+    /// Exits 0 when healthy or inconclusive, 3 on a mismatch.
+    ///
+    /// # Example
+    ///
+    ///   autumn experiments srm checkout_v2
+    ///   autumn experiments srm checkout_v2 --alpha 0.001 --json
+    #[command(verbatim_doc_comment)]
+    Srm {
+        /// Experiment name.
+        name: String,
+        /// Significance level: flag a mismatch when p is below this.
+        #[arg(long, value_name = "P", default_value_t = srm::DEFAULT_ALPHA, value_parser = srm::parse_alpha)]
+        alpha: f64,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Seconds after the last weight change before assignments count.
+        #[arg(long, value_name = "SECS", default_value_t = experiments::DEFAULT_SRM_SETTLE_SECS)]
+        settle: u32,
     },
 }
 
@@ -4889,6 +5027,21 @@ enum GenerateCommands {
         /// the DSL's inline `:unique` modifier (`email:String:unique`).
         #[arg(long, value_name = "FIELD")]
         unique: Vec<String>,
+        /// Print the file plan and exit without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Overwrite existing files instead of erroring on collision.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Add a component to the UI crate that `autumn new --ui` writes.
+    ///
+    /// Creates `src/components/<name>.rs` with a view model, the markup and
+    /// a fixture, and registers it in `src/components/mod.rs`. Run it in the
+    /// app or in the UI crate. `autumn dev --ui` shows the new fixture.
+    Ui {
+        /// Component name (`snake_case` or `PascalCase`, e.g. `price_tag`).
+        name: String,
         /// Print the file plan and exit without writing anything.
         #[arg(long)]
         dry_run: bool,
@@ -5719,7 +5872,13 @@ fn run_command(command: Commands) {
         Commands::Dev {
             package,
             show_config,
-        } => dev::run(package.as_deref(), show_config),
+            ui,
+            with_ui,
+        } => dev::run(
+            package.as_deref(),
+            show_config,
+            dev::ui::UiMode::from_flags(ui, with_ui),
+        ),
         Commands::Serve {
             action,
             daemon,
@@ -5959,9 +6118,41 @@ fn run_command(command: Commands) {
             }
             CanaryCommands::Promote => canary::run_promote(None),
             CanaryCommands::Status => canary::run_status(None),
+            CanaryCommands::Verdict {
+                baseline,
+                candidate,
+                significance,
+                accuracy,
+                rollback,
+                by_route,
+                min_requests,
+                max_routes,
+            } => {
+                let code = canary_verdict::run(&canary_verdict::VerdictOptions {
+                    baseline: &baseline,
+                    candidate: &candidate,
+                    significance,
+                    accuracy,
+                    rollback,
+                    flag_file: None,
+                    by_route,
+                    min_requests,
+                    max_routes,
+                });
+                if code != 0 {
+                    std::process::exit(code);
+                }
+            }
         },
-        Commands::Monitor { url, interval } => monitor::run(&url, interval),
-        Commands::Export { url, output } => export::run(&url, &output),
+        Commands::Monitor {
+            url,
+            interval,
+            iroh,
+        } => monitor::run(&or_exit(iroh::local_url(&url, &iroh)), interval),
+        Commands::Export { url, output, iroh } => {
+            export::run(&or_exit(iroh::local_url(&url, &iroh)), &url, &output);
+        }
+        Commands::Iroh(command) => or_exit(iroh::run(command)),
         Commands::Data(DataCommands::Export {
             model,
             url,
@@ -6002,6 +6193,7 @@ fn run_command(command: Commands) {
             daemon,
             bundled_pg,
             api,
+            ui,
             with,
         } => {
             if list_starters {
@@ -6018,11 +6210,11 @@ fn run_command(command: Commands) {
             if let Some(starter) = starter {
                 // A starter brings a complete composition; the base-project
                 // scaffolding toggles do not apply.
-                if with_i18n || with_seed || daemon || bundled_pg || api {
+                if with_i18n || with_seed || daemon || bundled_pg || api || ui {
                     eprintln!(
                         "Error: --starter cannot be combined with --with-i18n, \
-                         --with-seed, --daemon, --bundled-pg, or --api (a starter \
-                         brings its own composition)"
+                         --with-seed, --daemon, --bundled-pg, --api, or --ui (a \
+                         starter brings its own composition)"
                     );
                     std::process::exit(1);
                 }
@@ -6046,6 +6238,7 @@ fn run_command(command: Commands) {
                     with_daemon: daemon || bundled_pg,
                     with_bundled_pg: bundled_pg,
                     with_api: api,
+                    with_ui: ui,
                 };
                 // Before the preflight: it queries the network, and a
                 // contradictory request must fail first.
@@ -6075,6 +6268,12 @@ fn run_command(command: Commands) {
             rule_labels: args.rule_label,
             check: args.check,
         }),
+        Commands::Slo(SloCommands::Check { log }) => {
+            let code = slo::check::run(&log);
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         Commands::Console {
             profile,
             package,
@@ -6884,6 +7083,19 @@ fn run_command(command: Commands) {
                     actor,
                 });
             }
+            ExperimentsCommands::Srm {
+                name,
+                alpha,
+                json,
+                settle,
+            } => {
+                experiments::run_srm(&experiments::SrmOptions {
+                    name,
+                    alpha,
+                    json,
+                    settle_secs: settle,
+                });
+            }
         },
         Commands::DevLoopBench {
             example,
@@ -7507,6 +7719,14 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             };
             apply_plan(plan, generate::Flags { dry_run, force }, mode);
         }
+        GenerateCommands::Ui {
+            name,
+            dry_run,
+            force,
+        } => {
+            let plan = generate::ui::plan_ui(&resolve_cwd(), &name);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+        }
         GenerateCommands::Task {
             name,
             dry_run,
@@ -8059,6 +8279,14 @@ fn run_graph(command: GraphSubcommands) {
     });
 }
 
+/// The value of `result`, or print its error and exit with status 1.
+fn or_exit<T>(result: Result<T, String>) -> T {
+    result.unwrap_or_else(|err| {
+        eprintln!("error: {err}");
+        std::process::exit(1);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -8403,6 +8631,16 @@ mod tests {
         assert_eq!(args.selector.as_deref(), Some("job=\"shop\""));
         assert_eq!(args.prometheus_url, "http://prom:9090");
         assert!(args.check);
+    }
+
+    #[test]
+    fn parse_slo_check_reads_the_log_path() {
+        let cli = Cli::try_parse_from(["autumn", "slo", "check", "--log", "-"]).unwrap();
+        let Commands::Slo(SloCommands::Check { log }) = cli.command else {
+            panic!("expected slo check");
+        };
+        assert_eq!(log, PathBuf::from("-"));
+        assert!(Cli::try_parse_from(["autumn", "slo", "check"]).is_err());
     }
 
     #[test]
@@ -8950,9 +9188,34 @@ mod tests {
             cli.command,
             Commands::Dev {
                 package: None,
-                show_config: false
+                show_config: false,
+                ui: false,
+                with_ui: false,
             }
         ));
+    }
+
+    #[test]
+    fn parse_dev_ui_flags() {
+        let cli = Cli::try_parse_from(["autumn", "dev", "--ui"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Dev {
+                ui: true,
+                with_ui: false,
+                ..
+            }
+        ));
+        let cli = Cli::try_parse_from(["autumn", "dev", "--with-ui", "-p", "app"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Dev {
+                ui: false,
+                with_ui: true,
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(["autumn", "dev", "--ui", "--with-ui"]).is_err());
     }
 
     #[test]
@@ -9181,6 +9444,7 @@ mod tests {
             Commands::Dev {
                 package,
                 show_config,
+                ..
             } => {
                 assert_eq!(package.as_deref(), Some("hello"));
                 assert!(!show_config);
@@ -9196,7 +9460,8 @@ mod tests {
             cli.command,
             Commands::Dev {
                 package: None,
-                show_config: true
+                show_config: true,
+                ..
             }
         ));
     }
@@ -9247,7 +9512,7 @@ mod tests {
     fn parse_monitor_defaults() {
         let cli = Cli::try_parse_from(["autumn", "monitor"]).unwrap();
         match cli.command {
-            Commands::Monitor { url, interval } => {
+            Commands::Monitor { url, interval, .. } => {
                 assert_eq!(url, "http://localhost:3000");
                 assert_eq!(interval, 1);
             }
@@ -9260,7 +9525,7 @@ mod tests {
         let cli = Cli::try_parse_from(["autumn", "monitor", "-u", "http://prod:8080", "-i", "5"])
             .unwrap();
         match cli.command {
-            Commands::Monitor { url, interval } => {
+            Commands::Monitor { url, interval, .. } => {
                 assert_eq!(url, "http://prod:8080");
                 assert_eq!(interval, 5);
             }
@@ -9272,7 +9537,7 @@ mod tests {
     fn parse_export_defaults() {
         let cli = Cli::try_parse_from(["autumn", "export"]).unwrap();
         match cli.command {
-            Commands::Export { url, output } => {
+            Commands::Export { url, output, .. } => {
                 assert_eq!(url, "http://localhost:3000");
                 assert_eq!(output, "autumn-diag.json");
             }
@@ -9292,12 +9557,110 @@ mod tests {
         ])
         .unwrap();
         match cli.command {
-            Commands::Export { url, output } => {
+            Commands::Export { url, output, .. } => {
                 assert_eq!(url, "http://prod:8080");
                 assert_eq!(output, "snapshot.json");
             }
             _ => panic!("expected Export command"),
         }
+    }
+
+    #[test]
+    fn parse_monitor_with_an_iroh_url_and_relay() {
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "monitor",
+            "-u",
+            "iroh://af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d",
+            "--iroh-relay",
+            "n0",
+            "--iroh-n0-dns",
+            "--iroh-key",
+            "/keys/ops.key",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Monitor { url, iroh, .. } => {
+                assert!(url.starts_with("iroh://"));
+                assert_eq!(iroh.relay, vec!["n0".to_owned()]);
+                assert!(iroh.n0_dns);
+                assert_eq!(iroh.key, Some(std::path::PathBuf::from("/keys/ops.key")));
+            }
+            _ => panic!("expected Monitor command"),
+        }
+    }
+
+    #[test]
+    fn parse_export_with_iroh_relays() {
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "export",
+            "--iroh-relay",
+            "https://r1.example,https://r2.example",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Export { iroh, .. } => {
+                assert_eq!(iroh.relay.len(), 2);
+            }
+            _ => panic!("expected Export command"),
+        }
+    }
+
+    #[test]
+    fn parse_iroh_id() {
+        let cli = Cli::try_parse_from(["autumn", "iroh", "id"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Iroh(iroh::IrohCommands::Id { .. })
+        ));
+    }
+
+    #[test]
+    fn parse_iroh_forward_defaults_and_flags() {
+        let id = "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d";
+        let cli = Cli::try_parse_from(["autumn", "iroh", "forward", id]).unwrap();
+        match cli.command {
+            Commands::Iroh(iroh::IrohCommands::Forward {
+                peer,
+                listen,
+                allow_non_loopback,
+                timeout_secs,
+                ..
+            }) => {
+                assert_eq!(peer, id);
+                assert_eq!(listen.to_string(), iroh::DEFAULT_LISTEN);
+                assert!(!allow_non_loopback);
+                assert_eq!(timeout_secs, iroh::DEFAULT_TIMEOUT_SECS);
+            }
+            _ => panic!("expected iroh forward"),
+        }
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "iroh",
+            "forward",
+            id,
+            "--listen",
+            "0.0.0.0:9000",
+            "--allow-non-loopback",
+            "--timeout-secs",
+            "5",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Iroh(iroh::IrohCommands::Forward {
+                listen,
+                allow_non_loopback,
+                timeout_secs,
+                ..
+            }) => {
+                assert_eq!(listen.to_string(), "0.0.0.0:9000");
+                assert!(allow_non_loopback);
+                assert_eq!(timeout_secs, 5);
+            }
+            _ => panic!("expected iroh forward"),
+        }
+        assert!(Cli::try_parse_from(["autumn", "iroh", "forward"]).is_err());
     }
 
     #[test]

@@ -7,7 +7,8 @@
 //! - [`TenantDbId`]: a tenant id that is safe to use as a file name;
 //! - [`FleetDbKey`]: the identity of one database in the fleet;
 //! - [`FleetPathTemplate`]: how a key maps to a path under the fleet root,
-//!   and back again when the fleet enumerates its files.
+//!   and back again when the fleet enumerates its files;
+//! - [`ReplicaKeyTemplate`]: how a key maps to its replica key prefix.
 //!
 //! The runtime half (pools, lazy open, migrations, eviction, replication) is
 //! `crate::db::fleet`, compiled only under the `sqlite` feature. Keeping the
@@ -25,6 +26,12 @@
 
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
+
+mod replica_key;
+
+pub use replica_key::{
+    ReplicaKeyTemplate, default_replica_root, listings_overlap, replica_listing,
+};
 
 /// Number of logical routing slots. Mirrors [`crate::config::SLOT_COUNT`].
 const SLOTS: u16 = 16384;
@@ -113,6 +120,14 @@ pub enum FleetLayoutError {
     /// The path template is malformed or does not fit the mode.
     #[error("database.fleet.path {template:?}: {reason}")]
     InvalidTemplate {
+        /// The configured template.
+        template: String,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The replica key template is malformed or does not fit the mode.
+    #[error("database.fleet.replica_key {template:?}: {reason}")]
+    InvalidReplicaKey {
         /// The configured template.
         template: String,
         /// What is wrong with it.

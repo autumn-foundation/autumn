@@ -47,6 +47,10 @@ async fn pancakes() -> Markup {
 - `set` takes any `Serialize` value: text, numbers, lists, `jiff` dates and
   times (written as ISO 8601), and other nodes. A value that is `null`
   removes the property.
+- `set` keeps the UTC offset of a `jiff::ZonedDateTime` and removes its
+  `[zone]` part, because ISO 8601 has no `[zone]` part. For example,
+  `2026-01-01T10:00:00-05:00[America/New_York]` becomes
+  `2026-01-01T10:00:00-05:00`. A text value with this shape changes too.
 - `set_opt` sets the property only for `Some`.
 - `JsonLd::graph([…])` puts several nodes under one `@context`.
 - `id(iri)` sets `@id`, so other nodes can refer to this one.
@@ -248,7 +252,7 @@ writes.
 | `missing-type` | error | A top-level node has no `@type`. |
 | `missing-required` | error | Google requires a property the node lacks. |
 | `unknown-property` | warning | The type has no such property. The message suggests the closest one. |
-| `wrong-value` | warning | The value does not fit the property: a date that is not ISO 8601, a URL that is not one, a number that is text, a node of the wrong type, an enumeration value that is not a member. |
+| `wrong-value` | warning | The value does not fit the property: a date or time that is not ISO 8601 (see below), a URL that is not one, a number that is text, a node of the wrong type, an enumeration value that is not a member. |
 | `empty-value` | warning | The value is an empty string or list. |
 | `missing-recommended` | warning | Google recommends a property a top-level node lacks. |
 | `unknown-type` | notice | The type is not in the CLI's vocabulary, so it is not checked. A name close to a known type is a warning instead, with a "did you mean". |
@@ -259,6 +263,15 @@ is checked as a literal. Its `@type`, when it is `Date`, `DateTime`, `URL` or
 another primitive, is the literal's datatype: the literal must fit it, and the
 property must take it. The values in a `{"@list": […]}` or `{"@set": […]}` are
 each checked as a value of the property.
+
+A date is `YYYY-MM-DD`, and the day must exist: `2026-02-30` fails. A time
+is `HH:MM` or `HH:MM:SS`. A fraction (`.5`) can follow the seconds. An offset
+(`Z`, `+05`, `+0530` or `+05:30`) can follow the time. The hour is `00` to
+`23`, and the minute is `00` to `59`. The second is `00` to `60`, because a
+leap second is valid. A `DateTime` is a date, then `T` or a space, then a
+time. A date alone also passes. The audit ignores spaces before and after the
+value. An RFC 9557 time-zone name such as
+`[America/New_York]` is not ISO 8601, so it fails.
 
 The audit fails, with exit code 1, on an error. With `--strict` it also fails
 on a warning. A notice never fails it. Nested nodes are checked too: an

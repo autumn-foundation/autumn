@@ -37,6 +37,9 @@ pub enum ChangeClass {
     ConfigEdit,
     /// Custom `dev.watch_dirs` entry edit to restarted server.
     WatchDirEdit,
+    /// Markup edit in an app's UI crate to the reloaded `autumn dev --ui`
+    /// preview: a build of the UI crate only, with no app build.
+    UiMarkupEdit,
     /// Cold-start onboarding: `autumn new` → `autumn dev` → first HTTP 200,
     /// **including the first clean compile**, for the no-DB `hello` shape.
     /// This is the gated onboarding budget (issue #977).
@@ -57,6 +60,7 @@ impl ChangeClass {
             Self::StaticAsset => "static_asset",
             Self::ConfigEdit => "config_edit",
             Self::WatchDirEdit => "watch_dir_edit",
+            Self::UiMarkupEdit => "ui_markup_edit",
             Self::ColdStartHello => "cold_start_hello",
             Self::ColdStartDb => "cold_start_db",
         }
@@ -72,6 +76,7 @@ impl ChangeClass {
             Self::StaticAsset => "Static asset edit to browser reload",
             Self::ConfigEdit => "Config edit (autumn.toml) to restarted server",
             Self::WatchDirEdit => "Custom watch_dirs edit to restarted server",
+            Self::UiMarkupEdit => "Markup edit in a UI crate to reloaded preview",
             Self::ColdStartHello => "Cold start (autumn new → first 200, no-DB)",
             Self::ColdStartDb => "Cold start (autumn new → first 200, database-backed)",
         }
@@ -127,6 +132,13 @@ pub const fn budget_for(class: ChangeClass) -> LatencyBudget {
             p50_ms: 3_000,
             p95_ms: 8_000,
             max_ms: 15_000,
+        },
+        // The UI crate links autumn-ui and maud only, so a markup edit must
+        // stay well under a warm Rust route edit in `examples/hello`.
+        ChangeClass::UiMarkupEdit => LatencyBudget {
+            p50_ms: 1_500,
+            p95_ms: 3_000,
+            max_ms: 6_000,
         },
         // Cold-start onboarding budget (#977). CI runners differ: two runs of 5 samples measured
         // 50.4-52.8s and 75.8-76.9s. The gate checks p95 and max only; with 3 runs p95 is the
@@ -324,6 +336,10 @@ fn build_diagnostics(
         ChangeClass::ConfigEdit | ChangeClass::WatchDirEdit => {
             "Server restart latency increased. Check for new startup hooks, \
              increased migration count, or blocking I/O in app initialisation."
+        }
+        ChangeClass::UiMarkupEdit => {
+            "The UI crate build slowed. Check that autumn-ui still depends on maud \
+             only (its boundary test), and run `cargo build -p <app>-ui --timings`."
         }
         ChangeClass::ColdStartHello | ChangeClass::ColdStartDb => {
             "Cold-start onboarding slowed: the first clean compile got heavier. \
@@ -570,6 +586,7 @@ fn print_budget_table() {
                 ChangeClass::StaticAsset,
                 ChangeClass::ConfigEdit,
                 ChangeClass::WatchDirEdit,
+                ChangeClass::UiMarkupEdit,
             ],
         )
     );
@@ -1430,6 +1447,14 @@ mod tests {
     }
 
     #[test]
+    fn budget_ui_markup_edit_is_under_a_hello_route_edit() {
+        let ui = budget_for(ChangeClass::UiMarkupEdit);
+        let hello = budget_for(ChangeClass::RustRouteEditHello);
+        assert_eq!(ui.p95_ms, 3_000);
+        assert!(ui.p95_ms < hello.p95_ms && ui.max_ms < hello.max_ms);
+    }
+
+    #[test]
     fn budget_all_classes_have_nonzero_p95() {
         for class in [
             ChangeClass::InitialBoot,
@@ -1439,6 +1464,7 @@ mod tests {
             ChangeClass::StaticAsset,
             ChangeClass::ConfigEdit,
             ChangeClass::WatchDirEdit,
+            ChangeClass::UiMarkupEdit,
         ] {
             assert!(
                 budget_for(class).p95_ms > 0,
@@ -1801,6 +1827,7 @@ mod tests {
             ChangeClass::StaticAsset,
             ChangeClass::ConfigEdit,
             ChangeClass::WatchDirEdit,
+            ChangeClass::UiMarkupEdit,
         ];
         let keys: Vec<_> = classes.iter().map(|c| c.key()).collect();
         let unique: std::collections::HashSet<_> = keys.iter().copied().collect();
@@ -1821,6 +1848,7 @@ mod tests {
             ChangeClass::StaticAsset,
             ChangeClass::ConfigEdit,
             ChangeClass::WatchDirEdit,
+            ChangeClass::UiMarkupEdit,
         ];
         let names: Vec<_> = classes.iter().map(|c| c.journey_name()).collect();
         let unique: std::collections::HashSet<_> = names.iter().copied().collect();
@@ -2365,6 +2393,7 @@ mod tests {
             ChangeClass::StaticAsset,
             ChangeClass::ConfigEdit,
             ChangeClass::WatchDirEdit,
+            ChangeClass::UiMarkupEdit,
         ] {
             let budget = budget_for(class);
             // Stats that blow past both the p95 and max budgets so the result fails

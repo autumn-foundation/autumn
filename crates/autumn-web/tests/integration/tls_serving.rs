@@ -75,7 +75,7 @@ async fn serve_tls_with_handshake_timeout(handshake_timeout: Duration) -> TestSe
 /// return the raw response (status line + headers + body). Runs synchronously,
 /// so callers wrap it in `spawn_blocking`.
 fn https_get(addr: SocketAddr, path: &str) -> std::io::Result<String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -107,6 +107,60 @@ fn https_get(addr: SocketAddr, path: &str) -> std::io::Result<String> {
         Err(e) => return Err(e),
     }
     Ok(resp)
+}
+
+/// Complete one handshake as a stock rustls client and return the key-exchange
+/// group the server chose. The client offers `kx_groups` in that order.
+fn handshake_group(
+    addr: SocketAddr,
+    kx_groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+) -> std::io::Result<rustls::NamedGroup> {
+    let provider = Arc::new(rustls::crypto::CryptoProvider {
+        kx_groups,
+        ..rustls::crypto::aws_lc_rs::default_provider()
+    });
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(RecordingVerifier::default()))
+        .with_no_client_auth();
+    let server_name = ServerName::try_from("localhost").unwrap();
+    let mut conn = rustls::ClientConnection::new(Arc::new(config), server_name)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let mut sock = std::net::TcpStream::connect(addr)?;
+    while conn.is_handshaking() {
+        conn.complete_io(&mut sock)?;
+    }
+    conn.negotiated_key_exchange_group()
+        .map(rustls::crypto::SupportedKxGroup::name)
+        .ok_or_else(|| std::io::Error::other("no key-exchange group"))
+}
+
+/// A browser offers `X25519MLKEM768` first. The listener must take it, so a
+/// recorded session cannot be decrypted later by a quantum computer.
+#[tokio::test]
+async fn listener_negotiates_post_quantum_key_exchange() {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    let server = serve_tls().await;
+    let addr = server.addr;
+
+    let browser_like = vec![kx_group::X25519MLKEM768, kx_group::X25519];
+    let group = tokio::task::spawn_blocking(move || handshake_group(addr, browser_like))
+        .await
+        .unwrap()
+        .expect("TLS handshake");
+    assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+
+    let classical = vec![kx_group::X25519, kx_group::SECP256R1];
+    let group = tokio::task::spawn_blocking(move || handshake_group(addr, classical))
+        .await
+        .unwrap()
+        .expect("a classical client still connects");
+    assert_eq!(group, rustls::NamedGroup::X25519);
+
+    server.shutdown.cancel();
+    let _ = server.handle.await;
 }
 
 #[tokio::test]

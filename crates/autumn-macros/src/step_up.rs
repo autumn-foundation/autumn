@@ -63,19 +63,30 @@ fn parse_step_up_args(attr: TokenStream) -> syn::Result<Option<u64>> {
 }
 
 /// Parse a duration string at macro-expansion time.
+///
+/// Clone class `step_up::max_age_grammar` (linked, not merged): this
+/// function and `autumn_web::step_up::parse_max_age_str` in
+/// `crates/autumn-web/src/step_up.rs` parse the same `max_age` grammar,
+/// once at macro-expansion time and once at runtime. `autumn-macros` cannot
+/// depend on `autumn-web`, so they stay two copies. Both test modules run the
+/// same `parse_max_age_grammar_table`: change both copies and both tables
+/// together. The multiplications are checked, as in every other duration
+/// parser in the workspace since #236.
 fn parse_max_age_str_at_compile_time(lit: &LitStr) -> Result<u64, String> {
     let s = lit.value();
     if let Some(mins) = s.strip_suffix('m') {
         return mins
             .parse::<u64>()
-            .map(|m| m * 60)
-            .map_err(|_| format!("invalid max_age: '{s}' (expected e.g. \"5m\")"));
+            .map_err(|_| format!("invalid max_age: '{s}' (expected e.g. \"5m\")"))?
+            .checked_mul(60)
+            .ok_or_else(|| format!("invalid max_age: '{s}' (overflow)"));
     }
     if let Some(hours) = s.strip_suffix('h') {
         return hours
             .parse::<u64>()
-            .map(|h| h * 3600)
-            .map_err(|_| format!("invalid max_age: '{s}' (expected e.g. \"1h\")"));
+            .map_err(|_| format!("invalid max_age: '{s}' (expected e.g. \"1h\")"))?
+            .checked_mul(3600)
+            .ok_or_else(|| format!("invalid max_age: '{s}' (overflow)"));
     }
     if let Some(secs) = s.strip_suffix('s') {
         return secs
@@ -315,6 +326,75 @@ mod tests {
             generated,
             include_str!("../testdata/step_up_golden.txt").trim_end()
         );
+    }
+
+    /// Characterization for clone class `step_up::max_age_grammar`:
+    /// the same table runs against `autumn_web::step_up::parse_max_age_str`,
+    /// the runtime copy. Change a row here, change it there.
+    #[test]
+    fn parse_max_age_grammar_table() {
+        let parse = |s: &str| {
+            super::parse_max_age_str_at_compile_time(&syn::LitStr::new(
+                s,
+                proc_macro2::Span::call_site(),
+            ))
+        };
+        let ok: &[(&str, u64)] = &[
+            ("1m", 60),
+            ("5m", 300),
+            ("0m", 0),
+            ("1h", 3_600),
+            ("2h", 7_200),
+            ("30s", 30),
+            ("300", 300),
+            ("0", 0),
+            ("+5m", 300),
+            ("18446744073709551615", u64::MAX),
+            ("18446744073709551615s", u64::MAX),
+            ("307445734561825860m", 18_446_744_073_709_551_600),
+            ("5124095576030431h", 18_446_744_073_709_551_600),
+        ];
+        for &(input, secs) in ok {
+            assert_eq!(parse(input), Ok(secs), "input {input:?}");
+        }
+        let err: &[(&str, &str)] = &[
+            ("", "invalid max_age: '' (expected seconds or e.g. \"5m\")"),
+            (
+                "5x",
+                "invalid max_age: '5x' (expected seconds or e.g. \"5m\")",
+            ),
+            ("5ms", "invalid max_age: '5ms' (expected e.g. \"30s\")"),
+            ("1h30m", "invalid max_age: '1h30m' (expected e.g. \"5m\")"),
+            ("-5m", "invalid max_age: '-5m' (expected e.g. \"5m\")"),
+            (" 5m", "invalid max_age: ' 5m' (expected e.g. \"5m\")"),
+            (
+                "5d",
+                "invalid max_age: '5d' (expected seconds or e.g. \"5m\")",
+            ),
+            ("h", "invalid max_age: 'h' (expected e.g. \"1h\")"),
+        ];
+        for &(input, message) in err {
+            assert_eq!(parse(input), Err(message.to_owned()), "input {input:?}");
+        }
+    }
+
+    #[test]
+    fn parse_max_age_rejects_overflow() {
+        for input in [
+            "307445734561825861m",
+            "18446744073709551615m",
+            "5124095576030432h",
+            "18446744073709551615h",
+        ] {
+            assert_eq!(
+                super::parse_max_age_str_at_compile_time(&syn::LitStr::new(
+                    input,
+                    proc_macro2::Span::call_site(),
+                )),
+                Err(format!("invalid max_age: '{input}' (overflow)")),
+                "input {input:?}"
+            );
+        }
     }
 
     #[test]

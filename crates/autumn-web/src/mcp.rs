@@ -79,10 +79,12 @@ use crate::sse::{Event, Sse};
 use crate::openapi::{ApiDoc, SchemaDirection, schema_entry_to_value_in};
 
 mod catalog;
+mod input;
 mod modern;
 mod tasks;
 
 pub use catalog::McpCatalog;
+pub use input::{INPUT_REQUIRED_STATUS, InputRequired, McpInput, STATE_TTL_SECS};
 pub use tasks::McpTaskConfig;
 
 /// Protocol version advertised when a client requests an unsupported one (or
@@ -289,6 +291,8 @@ pub(crate) struct McpWiring {
     pub instructions: Option<String>,
     /// How `tools/list` presents the catalog.
     pub catalog: McpCatalog,
+    /// The keys that seal the `requestState` of an `InputRequiredResult`.
+    pub signing_keys: Arc<crate::security::config::ResolvedSigningKeys>,
 }
 
 /// The shared MCP server state attached to the endpoint handler. Holds the
@@ -352,6 +356,8 @@ pub struct McpServer {
     search_index: Vec<catalog::ToolWords>,
     /// Enforces each grant's `rate` cap. Per process.
     rate_limiter: crate::agent_authority::rate::RateLimiter,
+    /// The keys that seal the `requestState` of an `InputRequiredResult`.
+    signing_keys: Arc<crate::security::config::ResolvedSigningKeys>,
 }
 
 impl McpServer {
@@ -1013,6 +1019,7 @@ impl McpServer {
             meta_tools,
             search_index,
             rate_limiter: crate::agent_authority::rate::RateLimiter::default(),
+            signing_keys: wiring.signing_keys,
         }
     }
 }
@@ -1225,6 +1232,10 @@ struct ReplayContext<'a> {
     /// arrived on (#1640), when there is one.
     #[cfg(feature = "tls")]
     client_cert: Option<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>,
+    /// True when the transport proved the envelope's host. The replay keeps
+    /// the marker, so the router's trusted-host check accepts it too.
+    #[cfg(feature = "iroh")]
+    verified_host: bool,
     /// True for a request in the modern era (protocol `2026-07-28`). Its
     /// results get `resultType` and `_meta.serverInfo`.
     modern: bool,
@@ -1267,14 +1278,15 @@ async fn mcp_host_origin_guard(
 
     // The `Origin` check below only fires for browsers. Without this, an agent
     // sending no `Origin` could list tools under an arbitrary `Host`.
-    let host_trusted = host
-        .and_then(crate::router::extract_host_without_port)
-        .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
-        .filter(|h| !h.is_empty())
-        .map_or_else(
-            || server.trusted_hosts.allows_missing_host(),
-            |h| server.trusted_hosts.allows_host(&h),
-        );
+    let host_trusted = crate::router::transport_verified_host(&req)
+        || host
+            .and_then(crate::router::extract_host_without_port)
+            .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .map_or_else(
+                || server.trusted_hosts.allows_missing_host(),
+                |h| server.trusted_hosts.allows_host(&h),
+            );
     if !host_trusted {
         return (StatusCode::BAD_REQUEST, "Invalid Host header").into_response();
     }
@@ -1293,28 +1305,55 @@ async fn mcp_host_origin_guard(
     next.run(req).await
 }
 
+/// The request extensions of the `/mcp` envelope that a replayed
+/// `tools/call` keeps. Each one is optional.
+struct EnvelopeExtensions {
+    identity: Option<crate::security::ResolvedClientIdentity>,
+    /// The peer address, from the `ConnectInfo<SocketAddr>` extension.
+    peer: Option<std::net::SocketAddr>,
+    /// The verified mTLS client identity (#1640), set by `ClientIdentityLayer`.
+    #[cfg(feature = "tls")]
+    client_cert: Option<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>,
+    envelope_admission: Option<crate::middleware::EnvelopeAdmission>,
+    /// True when the transport proved the host (an iroh request to the node's
+    /// own endpoint id).
+    #[cfg(feature = "iroh")]
+    verified_host: bool,
+}
+
+impl EnvelopeExtensions {
+    fn read(extensions: &axum::http::Extensions) -> Self {
+        Self {
+            identity: extensions
+                .get::<crate::security::ResolvedClientIdentity>()
+                .cloned(),
+            peer: extensions
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                .map(|info| info.0),
+            #[cfg(feature = "tls")]
+            client_cert: extensions
+                .get::<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>()
+                .cloned(),
+            envelope_admission: extensions
+                .get::<crate::middleware::EnvelopeAdmission>()
+                .cloned(),
+            #[cfg(feature = "iroh")]
+            verified_host: extensions
+                .get::<crate::router::TransportVerifiedHost>()
+                .is_some(),
+        }
+    }
+}
+
 /// The Streamable-HTTP POST handler: parses one JSON-RPC message (or a batch)
 /// and responds with `application/json`.
 async fn serve_mcp(
     axum::extract::Extension(server): axum::extract::Extension<Arc<McpServer>>,
-    identity: Option<axum::extract::Extension<crate::security::ResolvedClientIdentity>>,
-    // The peer is a `ConnectInfo<SocketAddr>` extension. Reading it through
-    // `Extension` rather than the `ConnectInfo` extractor makes it optional.
-    connect_info: Option<
-        axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>,
-    >,
-    // The verified mTLS client identity (#1640), set by `ClientIdentityLayer`.
-    #[cfg(feature = "tls")] client_cert: Option<
-        axum::extract::Extension<std::sync::Arc<crate::tls::client_auth::ClientIdentity>>,
-    >,
-    envelope_admission: Option<axum::extract::Extension<crate::middleware::EnvelopeAdmission>>,
+    extensions: axum::http::Extensions,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let identity = identity.as_ref().map(|ext| &ext.0);
-    #[cfg(feature = "tls")]
-    let client_cert = client_cert.map(|ext| ext.0);
-
+    let envelope = EnvelopeExtensions::read(&extensions);
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|o| o.to_str().ok())
@@ -1344,11 +1383,13 @@ async fn serve_mcp(
 
     let ctx = ReplayContext {
         headers: &headers,
-        identity,
-        peer: connect_info.map(|ext| (ext.0).0),
-        envelope_admission: envelope_admission.map(|ext| ext.0),
+        identity: envelope.identity.as_ref(),
+        peer: envelope.peer,
+        envelope_admission: envelope.envelope_admission,
         #[cfg(feature = "tls")]
-        client_cert,
+        client_cert: envelope.client_cert,
+        #[cfg(feature = "iroh")]
+        verified_host: envelope.verified_host,
         modern,
     };
 
@@ -2512,6 +2553,12 @@ fn apply_replay_extensions(
     if let Some(client_cert) = &ctx.client_cert {
         extensions.insert(std::sync::Arc::clone(client_cert));
     }
+    // The replay copies the envelope's `Host`. Without the marker, the
+    // router's trusted-host check refuses a host that the transport proved.
+    #[cfg(feature = "iroh")]
+    if ctx.verified_host {
+        extensions.insert(crate::router::TransportVerifiedHost);
+    }
     // The envelope already took a token from the default limiter's shared
     // bucket, so that limiter skips the replay. Per-route limiters (path
     // overrides, `#[throttle]`) still charge it.
@@ -2605,6 +2652,10 @@ fn apply_replayed(headers: &mut HeaderMap, replayed: Vec<(HeaderName, HeaderValu
 /// Dispatch a `tools/call` through the real router and shape the response as an
 /// MCP tool result — buffered JSON for an ordinary tool, or a progressive SSE
 /// stream for a `#[api_doc(mcp, stream)]` tool whose handler returns `Sse`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one linear pipeline: prepare, admit, dispatch, then shape the result"
+)]
 async fn serve_tools_call(
     server: &Arc<McpServer>,
     ctx: &ReplayContext<'_>,
@@ -2618,6 +2669,10 @@ async fn serve_tools_call(
             modern::stamp(&mut message, info);
         }
         json_response(&message)
+    };
+    let retry = match RetryInput::read(&params, ctx.modern) {
+        Ok(retry) => retry,
+        Err(message) => return json_response(&error(id, -32602, message)),
     };
     let (params, arguments, via_call_tool) = match prepare_call(server, &id, params, reply) {
         PreparedCall::Run(params, arguments, via_call_tool) => (params, arguments, via_call_tool),
@@ -2639,6 +2694,19 @@ async fn serve_tools_call(
     ) {
         Ok(req) => req,
         Err(message) => return json_response(&error(id, -32602, &message)),
+    };
+
+    let owner = server.task_owner(ctx);
+    let binding = input::Binding {
+        owner: owner.bytes(),
+        tool: &tool.name,
+        arguments: &arguments,
+    };
+    let now_secs = server.state.clock().now().as_second();
+    let (url, form) = (retry.url, retry.form);
+    match retry.into_input(&server.signing_keys, &binding, now_secs) {
+        Ok(input) => request.extensions_mut().insert(input),
+        Err(refused) => return reply(error(id, -32602, refused.message())),
     };
 
     // Resolved before dispatch so the correlation id exists before anything can
@@ -2679,6 +2747,10 @@ async fn serve_tools_call(
         }
     };
 
+    let input_required = response
+        .extensions()
+        .get::<input::InputRequiredMarker>()
+        .map(|marker| Arc::clone(&marker.0));
     let Dispatched {
         status,
         request_id,
@@ -2687,6 +2759,29 @@ async fn serve_tools_call(
         actor,
     } = Dispatched::inspect(&response);
     audit.adopt_actor(actor.as_deref());
+
+    if let Some(asked) = input_required {
+        audit
+            .record_outcome(
+                &server.state,
+                Some(status),
+                request_id.as_deref(),
+                Disposition::Settled,
+            )
+            .await;
+        let result = if ctx.modern && asked.answerable(url, form) {
+            asked
+                .result(&server.signing_keys, &binding, now_secs)
+                .unwrap_or_else(|| {
+                    tool_error("the server could not seal the request state: it is too large")
+                })
+        } else {
+            tool_error(&asked.fallback_text())
+        };
+        let mut resp = reply(success(id, result));
+        apply_replayed(resp.headers_mut(), replayed);
+        return resp;
+    }
     let client_accepts_sse = ctx
         .headers
         .get(header::ACCEPT)
@@ -2730,6 +2825,63 @@ async fn serve_tools_call(
         )
         .await;
     resp
+}
+
+/// The input fields of a `tools/call` that retries an `InputRequiredResult`.
+struct RetryInput {
+    /// `inputResponses`, or empty.
+    responses: serde_json::Map<String, Value>,
+    /// `requestState`, still sealed.
+    request_state: Option<String>,
+    /// Whether the client declared URL elicitation.
+    url: bool,
+    /// Whether the client declared form elicitation.
+    form: bool,
+}
+
+impl RetryInput {
+    /// Read the fields. A legacy request declares no elicitation: the legacy
+    /// era of this server has no multi round-trip input.
+    fn read(params: &Value, modern: bool) -> Result<Self, &'static str> {
+        let responses = match params.get("inputResponses") {
+            None | Some(Value::Null) => serde_json::Map::new(),
+            Some(Value::Object(map)) => map.clone(),
+            Some(_) => return Err("`inputResponses` must be a JSON object"),
+        };
+        let request_state = match params.get("requestState") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(token)) => Some(token.clone()),
+            Some(_) => return Err("`requestState` must be a string"),
+        };
+        let (url, form) = if modern {
+            input::declared_modes(params)
+        } else {
+            (false, false)
+        };
+        Ok(Self {
+            responses,
+            request_state,
+            url,
+            form,
+        })
+    }
+
+    /// Open the sealed state, if any, and build the extractor value for the
+    /// handler. A refused state stops the call before the handler runs.
+    fn into_input(
+        self,
+        keys: &crate::security::config::ResolvedSigningKeys,
+        binding: &input::Binding<'_>,
+        now_secs: i64,
+    ) -> Result<McpInput, input::StateError> {
+        let state = self
+            .request_state
+            .as_deref()
+            .map(|token| input::open(keys, binding, now_secs, token))
+            .transpose()?
+            .flatten();
+        Ok(McpInput::new(self.responses, state, self.url, self.form))
+    }
 }
 
 /// A `tools/call` after the meta-tool step and the argument check.
@@ -2923,6 +3075,12 @@ async fn run_task(
     // A task has no HTTP response to carry `Set-Cookie` or `Server-Timing`.
     outcome.status = Some(status);
     outcome.request_id = request_id;
+    // A task result cannot carry an `InputRequiredResult`. The task completes
+    // with a tool error that holds each message and URL, and never the state.
+    if let Some(marker) = response.extensions().get::<input::InputRequiredMarker>() {
+        let result = tool_error(&marker.0.fallback_text());
+        return (result, outcome, Disposition::Settled, None);
+    }
     // Limit how many task results buffer at once. The caller keeps the
     // permit until the result is stored.
     let permit = server.tasks.buffer_permit().await;
@@ -5158,8 +5316,40 @@ mod tests {
                 tasks: McpTaskConfig::default(),
                 instructions: None,
                 catalog: McpCatalog::Full,
+                signing_keys: Arc::new(crate::security::config::ResolvedSigningKeys::new(
+                    b"test".to_vec(),
+                    Vec::new(),
+                )),
             },
         )
+    }
+
+    #[cfg(feature = "iroh")]
+    #[tokio::test]
+    async fn the_host_guard_accepts_a_host_the_transport_verified() {
+        use tower::ServiceExt as _;
+        let server = Arc::new(server_with_trusted(Vec::new(), &["app.example"]));
+        let app = axum::Router::new()
+            .route("/mcp", axum::routing::post(|| async { "ok" }))
+            .layer(axum::middleware::from_fn(move |req, next| {
+                mcp_host_origin_guard(Arc::clone(&server), req, next)
+            }));
+        let id = "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d";
+        let request = |verified: bool| {
+            let mut request = axum::http::Request::post(format!("https://{id}/mcp"))
+                .body(axum::body::Body::empty())
+                .expect("a request");
+            if verified {
+                request
+                    .extensions_mut()
+                    .insert(crate::router::TransportVerifiedHost);
+            }
+            request
+        };
+        let verified = app.clone().oneshot(request(true)).await.expect("an answer");
+        assert_eq!(verified.status(), StatusCode::OK);
+        let unverified = app.oneshot(request(false)).await.expect("an answer");
+        assert_eq!(unverified.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]

@@ -169,8 +169,8 @@ AUTUMN_SERVER__PORT=8080 AUTUMN_LOG__LEVEL=debug cargo run
 Implement `FromRequestParts<AppState>` and return `AutumnError` on failure:
 
 ```rust
-use axum::extract::FromRequestParts;
-use axum::http::request::Parts;
+use autumn_web::reexports::axum::extract::FromRequestParts;
+use autumn_web::reexports::axum::http::request::Parts;
 use autumn_web::prelude::*;
 
 pub struct ApiKey(pub String);

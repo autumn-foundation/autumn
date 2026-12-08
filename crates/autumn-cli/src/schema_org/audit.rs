@@ -611,9 +611,9 @@ fn range_fits(range: &[&str], value: &Value) -> bool {
         | ("Number", Value::Number(_))
         | ("Boolean", Value::Bool(_)) => true,
         ("URL", Value::String(s)) => is_url(s),
-        ("Date", Value::String(s)) => is_iso_date(s),
-        ("DateTime", Value::String(s)) => is_iso_date_time(s) || is_iso_date(s),
-        ("Time", Value::String(s)) => is_iso_time(s),
+        ("Date", Value::String(s)) => is_iso_date(s.trim()),
+        ("DateTime", Value::String(s)) => is_iso_date_time(s.trim()) || is_iso_date(s.trim()),
+        ("Time", Value::String(s)) => is_iso_time(s.trim()),
         ("Number", Value::String(s)) => s.trim().parse::<f64>().is_ok(),
         ("Integer", Value::Number(n)) => n.is_i64() || n.is_u64(),
         ("Integer", Value::String(s)) => s.trim().parse::<i64>().is_ok(),
@@ -631,34 +631,80 @@ fn is_member(t: &SchemaType, s: &str) -> bool {
     t.members.contains(&vocab::strip_schema_prefix(s))
 }
 
+/// `http://` or `https://` in any letter case (RFC 3986 §3.1), or a path.
 fn is_url(s: &str) -> bool {
     let s = s.trim();
-    s.starts_with("https://") || s.starts_with("http://") || s.starts_with('/')
+    let has_scheme = |scheme: &str| {
+        s.get(..scheme.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+    };
+    has_scheme("https://") || has_scheme("http://") || s.starts_with('/')
 }
 
-fn digits(s: &str, n: usize) -> bool {
-    s.len() == n && s.bytes().all(|b| b.is_ascii_digit())
+/// The value of a field of exactly `n` ASCII digits.
+fn field<T: std::str::FromStr>(s: &str, n: usize) -> Option<T> {
+    if s.len() == n && s.bytes().all(|b| b.is_ascii_digit()) {
+        s.parse().ok()
+    } else {
+        None
+    }
 }
 
-/// `YYYY-MM-DD`.
+/// `YYYY-MM-DD`, a day that exists in the calendar.
 fn is_iso_date(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('-').collect();
-    parts.len() == 3 && digits(parts[0], 4) && digits(parts[1], 2) && digits(parts[2], 2)
+    let mut parts = s.split('-');
+    let (Some(y), Some(m), Some(d), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    match (field(y, 4), field(m, 2), field(d, 2)) {
+        (Some(y), Some(m), Some(d)) => jiff::civil::Date::new(y, m, d).is_ok(),
+        _ => false,
+    }
 }
 
-/// `HH:MM`, `HH:MM:SS`, with optional fraction and offset.
+/// `HH:MM` or `HH:MM:SS[.fff]`, then an optional offset. The hour is 00 to
+/// 23. The second is 00 to 60, because ISO 8601 has leap seconds.
 fn is_iso_time(s: &str) -> bool {
-    let core = s
-        .trim_end_matches('Z')
-        .split(['+', '-'])
-        .next()
-        .unwrap_or("");
-    let core = core.split('.').next().unwrap_or("");
-    let parts: Vec<&str> = core.split(':').collect();
-    (parts.len() == 2 || parts.len() == 3) && parts.iter().all(|p| digits(p, 2))
+    let (clock, offset) = s.find(['Z', '+', '-']).map_or((s, ""), |i| s.split_at(i));
+    let (hms, fraction) = clock
+        .split_once(['.', ','])
+        .map_or((clock, None), |(hms, f)| (hms, Some(f)));
+    let clock_ok = match hms.split(':').collect::<Vec<_>>().as_slice() {
+        [h, m] => fraction.is_none() && is_hour_minute(h, m),
+        [h, m, sec] => is_hour_minute(h, m) && field::<u8>(sec, 2).is_some_and(|sec| sec <= 60),
+        _ => false,
+    };
+    let fraction_ok =
+        fraction.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()));
+    clock_ok && fraction_ok && is_offset(offset)
 }
 
-/// `YYYY-MM-DDTHH:MM[:SS][.fff][Z|±HH:MM]`.
+/// Hour 00 to 23 and minute 00 to 59.
+fn is_hour_minute(h: &str, m: &str) -> bool {
+    field::<u8>(h, 2).is_some_and(|h| h < 24) && field::<u8>(m, 2).is_some_and(|m| m < 60)
+}
+
+/// No offset, `Z`, `±HH`, `±HHMM` or `±HH:MM`. An RFC 9557 `[Zone]` suffix is
+/// not ISO 8601, so it fails.
+fn is_offset(s: &str) -> bool {
+    if s.is_empty() || s == "Z" {
+        return true;
+    }
+    let Some(rest) = s.strip_prefix(['+', '-']) else {
+        return false;
+    };
+    let hm = match rest.len() {
+        2 => Some((rest, "00")),
+        4 => rest.split_at_checked(2),
+        5 => rest.split_once(':'),
+        _ => None,
+    };
+    hm.is_some_and(|(h, m)| is_hour_minute(h, m))
+}
+
+/// A date, `T` or a space, then a time as [`is_iso_time`] takes it.
 fn is_iso_date_time(s: &str) -> bool {
     s.split_once(['T', ' '])
         .is_some_and(|(date, time)| is_iso_date(date) && is_iso_time(time))
@@ -1335,6 +1381,216 @@ mod tests {
         assert!(!is_iso_date_time("2026-11-27T"));
         assert!(is_iso_time("19:30"));
         assert!(!is_iso_time("7pm"));
+    }
+
+    fn wrong_paths(report: &PageReport) -> Vec<&str> {
+        report
+            .findings
+            .iter()
+            .filter(|f| f.rule == "wrong-value")
+            .map(|f| f.path.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_zone_name_suffix_is_a_wrong_value() {
+        let report = audit_html(
+            "page",
+            &page(
+                r#"{"@context":"https://schema.org","@type":"Event","name":"x",
+                "startDate":"2026-01-01T10:00:00-05:00[America/New_York]",
+                "endDate":{"@value":"2026-01-01T15:00:00Z[UTC]","@type":"DateTime"},
+                "doorTime":"10:00:00-05:00[America/New_York]"}"#,
+            ),
+        );
+        assert_eq!(
+            wrong_paths(&report),
+            ["$.doorTime", "$.endDate[\"@value\"]", "$.startDate"]
+        );
+    }
+
+    #[test]
+    fn a_json_ld_zoned_date_time_passes_the_audit() {
+        let start: jiff::ZonedDateTime = "2026-01-01T10:00:00-05:00[America/New_York]"
+            .parse()
+            .expect("zoned date-time");
+        let node = autumn_web::json_ld::JsonLd::new("Event")
+            .set("name", "x")
+            .set("startDate", &start)
+            .set("endDate", start.timestamp());
+        let report = audit_html("page", &page(&node.to_json()));
+        assert_eq!(wrong_paths(&report), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn impossible_dates_are_not_iso_8601() {
+        for bad in [
+            "2026-13-45",
+            "2026-00-10",
+            "2026-01-00",
+            "2026-02-30",
+            "2025-02-29",
+            "2026-04-31",
+            "2026-1-01",
+            "+2026-01-01",
+        ] {
+            assert!(!is_iso_date(bad), "{bad}");
+        }
+        for good in ["2024-02-29", "2000-02-29", "2026-12-31", "0001-01-01"] {
+            assert!(is_iso_date(good), "{good}");
+        }
+    }
+
+    #[test]
+    fn impossible_times_and_offsets_are_not_iso_8601() {
+        for bad in [
+            "99:99:99",
+            "24:00",
+            "23:60",
+            "10:00:61",
+            "10:00:00.",
+            "10:00:00Zjunk",
+            "10:00:00+25:00",
+            "10:00:00+05:60",
+            "10:00:00+5",
+            "10:00:00-05:00[America/New_York]",
+            "10:00:00Z[UTC]",
+            "10:00:00Z[Etc/Unknown]",
+            "10:00:00+05:00junk",
+            "10:00:00+",
+            "10:00:00+05:0",
+            "10:00:00+05:00:00",
+            "10:00:00-",
+        ] {
+            assert!(!is_iso_time(bad), "{bad}");
+        }
+        for good in [
+            "00:00",
+            "23:59:60Z",
+            "10:00:00.5",
+            "10:00:00,5",
+            "10:00:00+05:30",
+            "10:00:00+0530",
+            "10:00:00-05",
+            "10:00-05:00",
+        ] {
+            assert!(is_iso_time(good), "{good}");
+        }
+        assert!(!is_iso_date_time("2026-01-01T99:99:99Z"));
+        assert!(!is_iso_date_time("2026-13-01T10:00:00Z"));
+    }
+
+    /// Every month and day from 00 to 99 agrees with jiff's calendar. This
+    /// checks the field parsing. The leap-day cases above check the calendar.
+    #[test]
+    fn every_month_and_day_matches_the_calendar() {
+        for year in [0, 1900, 2000, 2024, 2025, 2026, 9999] {
+            for month in 0..=99_i8 {
+                for day in 0..=99_i8 {
+                    let s = format!("{year:04}-{month:02}-{day:02}");
+                    let real = jiff::civil::Date::new(year, month, day).is_ok();
+                    assert_eq!(is_iso_date(&s), real, "{s}");
+                }
+            }
+        }
+    }
+
+    /// Every hour, minute and second from 00 to 99: only real times pass.
+    #[test]
+    fn every_hour_minute_and_second_is_range_checked() {
+        for h in 0..=99_u8 {
+            for m in 0..=99_u8 {
+                assert_eq!(is_iso_time(&format!("{h:02}:{m:02}")), h < 24 && m < 60);
+                for sec in 0..=99_u8 {
+                    let s = format!("{h:02}:{m:02}:{sec:02}");
+                    assert_eq!(is_iso_time(&s), h < 24 && m < 60 && sec <= 60, "{s}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_impossible_start_date_is_a_wrong_value() {
+        for date in [
+            "2026-13-45",
+            "2026-01-01T99:99:99Z",
+            "2026-01-01T10:00:00-05:00[America/New_York]",
+        ] {
+            let json = format!(
+                r#"{{"@context":"https://schema.org","@type":"Event","name":"X",
+                "startDate":"{date}"}}"#
+            );
+            let report = audit_html("page", &page(&json));
+            let finding = report
+                .findings
+                .iter()
+                .find(|f| f.rule == "wrong-value" && f.path == "$.startDate")
+                .unwrap_or_else(|| panic!("{date}: {:?}", rules(&report)));
+            assert_eq!(finding.severity, Severity::Warning);
+            assert_eq!(
+                finding.message,
+                format!(
+                    "`startDate` expects DateTime or Date, not {}",
+                    describe(&json!(date))
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_real_start_date_is_not_a_wrong_value() {
+        for date in [
+            "2024-02-29",
+            "2026-01-01T10:00:00-05:00",
+            "2026-01-01 10:00:00Z",
+            "2026-12-31T23:59:60.5+05:30",
+        ] {
+            let json = format!(
+                r#"{{"@context":"https://schema.org","@type":"Event","name":"X",
+                "startDate":"{date}"}}"#
+            );
+            let report = audit_html("page", &page(&json));
+            assert!(
+                !report.findings.iter().any(|f| f.path == "$.startDate"),
+                "{date}: {:?}",
+                rules(&report)
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_object_with_an_impossible_date_is_a_wrong_value() {
+        let report = audit_html(
+            "page",
+            &page(
+                r#"{"@context":"https://schema.org","@type":"Event","name":"x",
+                "startDate":{"@value":"2026-02-30","@type":"Date"}}"#,
+            ),
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.rule == "wrong-value" && f.path == "$.startDate[\"@value\"]"),
+            "{:?}",
+            rules(&report)
+        );
+    }
+
+    #[test]
+    fn spaces_around_a_date_are_ignored() {
+        assert!(range_fits(&["Date"], &json!(" 2026-01-01 ")));
+        assert!(range_fits(&["DateTime"], &json!("2026-01-01T10:00:00Z\n")));
+        assert!(range_fits(&["Time"], &json!(" 10:00")));
+        assert!(!range_fits(&["Date"], &json!(" 2026-13-01 ")));
+    }
+
+    #[test]
+    fn a_url_scheme_is_case_insensitive() {
+        assert!(is_url("HTTPS://E.COM/x"));
+        assert!(is_url("Http://e.com"));
+        assert!(!is_url("ftp://e.com"));
+        assert!(!is_url("https:/e.com"));
     }
 
     #[test]

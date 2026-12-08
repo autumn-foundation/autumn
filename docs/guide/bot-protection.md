@@ -56,6 +56,9 @@ and `<script>` tag.  You do not need to add the script tag yourself.
 The middleware runs before your handler.  If the CAPTCHA passes, the request
 arrives at the handler body-intact; if it fails, your handler is never called.
 
+The layer buffers at most `security.upload.max_request_size_bytes` bytes of a
+form. A larger form gets 413, and your handler is not called.
+
 ```rust,no_run
 #[post("/signup")]
 async fn signup_submit(form: Form<SignupForm>) -> impl IntoResponse {

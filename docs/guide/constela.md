@@ -301,7 +301,7 @@ for effect in outcome.effects {
     match effect {
         Effect::Fetch { url, .. } if my_allowlist.permits(&url) => proxy(&url).await?,
         Effect::Navigate { url, .. } => return Ok(Redirect::to(&url).into_response()),
-        other => tracing::debug!(?other, "declined effect from a generated document"),
+        other => autumn_web::reexports::tracing::debug!(?other, "declined effect from a generated document"),
     }
 }
 ```

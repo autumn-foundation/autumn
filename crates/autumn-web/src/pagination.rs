@@ -295,66 +295,10 @@ fn parse_query(query: &str) -> PageRequest {
 
 // ── SortDir ─────────────────────────────────────────────────────────
 
-/// Sort direction for an allowlisted list query column.
-///
-/// This is the single canonical sort-direction type for the framework:
-/// [`ListQuery::direction`] returns it, the `data_table` widget renders
-/// header links with it, and the repository `list()` method applies it.
-/// The `data_table` widget re-exports this same type as
-/// `autumn_web::widgets::SortDir`.
-///
-/// `Asc` is the default — an absent or unrecognized `dir=` query parameter
-/// resolves to ascending order (see [`SortDir::from_param`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SortDir {
-    /// Ascending order (the default).
-    #[default]
-    Asc,
-    /// Descending order.
-    Desc,
-}
-
-impl SortDir {
-    /// Query-parameter value: `"asc"` or `"desc"`.
-    #[must_use]
-    pub const fn param_value(self) -> &'static str {
-        match self {
-            Self::Asc => "asc",
-            Self::Desc => "desc",
-        }
-    }
-
-    /// `aria-sort` attribute value: `"ascending"` or `"descending"`.
-    #[must_use]
-    pub const fn aria_value(self) -> &'static str {
-        match self {
-            Self::Asc => "ascending",
-            Self::Desc => "descending",
-        }
-    }
-
-    /// Returns the opposite direction.
-    #[must_use]
-    pub const fn toggled(self) -> Self {
-        match self {
-            Self::Asc => Self::Desc,
-            Self::Desc => Self::Asc,
-        }
-    }
-
-    /// Parse a `dir=` query value. Only `"desc"` (case-insensitive) selects
-    /// [`SortDir::Desc`]; **every other value — including an empty string, a
-    /// typo, or a missing parameter — falls back to [`SortDir::Asc`]**. A list
-    /// endpoint must never 400 on a malformed direction.
-    #[must_use]
-    pub const fn from_param(value: &str) -> Self {
-        if value.eq_ignore_ascii_case("desc") {
-            Self::Desc
-        } else {
-            Self::Asc
-        }
-    }
-}
+/// Sort direction for an allowlisted list query column. It lives in
+/// [`autumn_ui::widgets`], so the `data_table` widget and the query layer
+/// share one type.
+pub use autumn_ui::widgets::SortDir;
 
 // ── ListQuery ───────────────────────────────────────────────────────
 

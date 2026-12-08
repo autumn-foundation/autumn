@@ -553,7 +553,7 @@ pub enum FieldKind {
     References,
     /// `enum{a,b,c}` — a closed-set column. Stored as `TEXT` with a `CHECK`
     /// constraint enumerating the allowed values (see
-    /// [`create_table_sql_with_metadata_and_id`](super::schema_edit::create_table_sql_with_metadata_and_id)),
+    /// [`create_table_sql_with_metadata_and_id`](super::schema_edit::create_sql::create_table_sql_with_metadata_and_id)),
     /// and rendered in the `#[model]` struct as a generated Rust enum rather
     /// than the bare `String` [`FieldKind::rust_type`] reports here — see
     /// [`Field::rust_type`] and [`Field::enum_type_name`], which override this

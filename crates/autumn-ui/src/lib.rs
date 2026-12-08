@@ -10,7 +10,9 @@
 //!
 //! - The default build depends on `maud` and nothing else.
 //! - `src/` reads no file, network, environment or clock, and has no
-//!   `async fn` other than the optional `Theme` extractor.
+//!   `async fn` other than the optional `Theme` extractor. The one exception
+//!   is the `preview` module, the local server, behind the `preview`
+//!   feature.
 //! - Markup names each asset by its served path and asks an [`AssetUrls`]
 //!   for the URL. autumn-web answers with a hashed URL; a preview answers
 //!   with the bare path.
@@ -18,13 +20,24 @@
 //! Start with [`Document`] and
 //! [`Catalogue`](fixture::Catalogue).
 
+pub mod a11y;
 pub mod assets;
+#[cfg(feature = "maud")]
+pub mod check;
+pub mod csrf;
 #[cfg(feature = "maud")]
 pub mod document;
 #[cfg(feature = "maud")]
 pub mod fixture;
+#[cfg(feature = "maud")]
+pub mod links;
+#[cfg(feature = "preview")]
+pub mod preview;
+pub mod scripts;
 pub mod theme;
 pub mod tokens;
+pub mod widgets;
+pub mod widgets_css;
 
 pub use assets::{AssetUrls, Unhashed};
 #[cfg(feature = "maud")]

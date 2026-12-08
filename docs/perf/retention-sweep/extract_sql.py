@@ -2,9 +2,11 @@
 """Print the retention sweep's Postgres SQL from crates/autumn-web/src/data_retention.rs.
 
 run.sh sources the output, so the harness measures the statements the source
-at the checked-out commit issues: the table, predicate and batch key per
-dataset, the COUNT, and the batched DELETE with every `{placeholder}` of its
-format! string filled in. `$1` is the cutoff and `$2` the batch size.
+at the checked-out commit issues: the table, the COUNT and the batched DELETE
+of each dataset, with every `{placeholder}` of the format! strings filled in.
+`$1` is the cutoff. In an index-order DELETE, `$2` is the batch size. A
+heap-order dataset also gets `<VAR>_SELECT` ($2 batch size, $3 start tuple
+id), and its DELETE takes the selected tuple ids as `$2`.
 
     extract_sql.py [path/to/data_retention.rs]
 """
@@ -71,28 +73,54 @@ def lookup(fn, dataset):
     return literals(fn_body(fn).split("_ =>", 1)[1])[0]
 
 
-sweep = fn_body("sweep_postgres")
-delete = next(s for s in literals(sweep) if s.startswith("DELETE FROM"))
+# The batch is in `postgres_batch`: a DELETE in index order, or a SELECT and a
+# DELETE in heap order. Older revisions have one DELETE in `postgres_batch_sql`,
+# `sweep_batch_sql` or `sweep_postgres`.
 count = next(s for s in literals(fn_body("count_stale")) if s.startswith("SELECT COUNT"))
+if "fn postgres_batch(" in text:
+    found = literals(fn_body("postgres_batch"))
+    index_delete = next(s for s in found if s.startswith("DELETE FROM") and "ORDER BY" in s)
+    heap_select = next(s for s in found if s.startswith("SELECT ctid"))
+    heap_delete = next(s for s in found if s.startswith("DELETE FROM") and "ORDER BY" not in s)
+else:
+    batch_fn = next(f for f in ("postgres_batch_sql", "sweep_batch_sql", "sweep_postgres")
+                    if f"fn {f}(" in text)
+    index_delete = next(s for s in literals(fn_body(batch_fn)) if s.startswith("DELETE FROM"))
+    heap_select = heap_delete = None
 
 
 def order(dataset):
-    """`{order}`: " ORDER BY <sweep_order>", or "" where sweep_order is None."""
+    """`sweep_order` of `dataset`, or None where it leaves the order to the planner."""
     got = arm("sweep_order", dataset)
-    return f" ORDER BY {got[0]}" if got else ""
+    if got is None:
+        sys.exit(f"extract_sql.py: no `sweep_order` arm names {dataset}")
+    return got[0] if got else None
 
 
 # Per-dataset helpers the batch format! may name, besides the table and
-# predicate.
-helpers = {"key": lambda d: lookup("sweep_key_column", d), "order": order}
+# predicate. `key` is the primary key: equivalence.sh sorts the survivors by it.
+# A one-DELETE revision formats `{order}` as " ORDER BY <order>", or "".
+KEYS = {"JobTracking": "key"}
+
+
+def fill(sql, values, dataset):
+    for ph in set(re.findall(r"\{(\w+)\}", sql)) - set(values):
+        if ph == "key":
+            values[ph] = KEYS.get(dataset, "id")
+        elif ph == "order":
+            got = order(dataset)
+            values[ph] = got if heap_select else (f" ORDER BY {got}" if got else "")
+    return sql.format(**values)
+
 
 for var, dataset in (("JOBS", "JobHistory"), ("TRACK", "JobTracking"),
                      ("HOOKS", "CommitHooks"), ("EXP", "ExperimentAssignments")):
     table, predicate = arm("stale_row_predicate", dataset)[:2]
     values = {"table": table, "predicate": predicate}
-    for ph in set(re.findall(r"\{(\w+)\}", delete)) - set(values):
-        values[ph] = helpers[ph](dataset)
     print(f"{var}_TABLE={shlex.quote(table)}")
-    print(f"{var}_KEY={shlex.quote(values['key'])}")
     print(f"{var}_COUNT={shlex.quote(count.format(**values))}")
-    print(f"{var}_BATCH={shlex.quote(delete.format(**values))}")
+    if heap_select and order(dataset) is None:
+        print(f"{var}_SELECT={shlex.quote(fill(heap_select, values, dataset))}")
+        print(f"{var}_BATCH={shlex.quote(fill(heap_delete, values, dataset))}")
+    else:
+        print(f"{var}_BATCH={shlex.quote(fill(index_delete, values, dataset))}")

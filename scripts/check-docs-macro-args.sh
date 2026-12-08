@@ -849,6 +849,7 @@ RUSTDOC_CRATES = (
     "crates/autumn-storage-s3",
     "crates/autumn-cache-redis",
     "crates/autumn-schema-core",
+    "crates/autumn-devtools-core",
     "crates/autumn-admin-plugin",
     "crates/autumn-media-plugin",
 )

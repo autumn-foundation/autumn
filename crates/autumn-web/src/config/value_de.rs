@@ -1487,18 +1487,50 @@ sli = "availability"
     /// into `toml::Table` or `toml::Value`.
     #[test]
     fn config_code_parses_text_only_into_raw_toml() {
-        let sources = [
-            ("config.rs", include_str!("../config.rs")),
-            ("capacity.rs", include_str!("../capacity.rs")),
+        // `capacity.rs` keeps its tests inline. The config module keeps its
+        // tests in `config/tests.rs`, and this file is the deserializer itself.
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut sources = vec![
+            (
+                "capacity.rs".to_owned(),
+                include_str!("../capacity.rs").to_owned(),
+                true,
+            ),
+            (
+                "config.rs".to_owned(),
+                include_str!("../config.rs").to_owned(),
+                false,
+            ),
         ];
-        for (file, src) in sources {
+        let mut children: Vec<_> = std::fs::read_dir(src_dir.join("config"))
+            .expect("read src/config")
+            .map(|entry| entry.expect("dir entry").path())
+            .filter(|path| {
+                path.extension().is_some_and(|ext| ext == "rs")
+                    && !path.ends_with("tests.rs")
+                    && !path.ends_with("value_de.rs")
+            })
+            .collect();
+        children.sort();
+        assert!(children.len() > 20, "config has its child modules");
+        for path in children {
+            let name = format!(
+                "config/{}",
+                path.file_name().expect("file name").to_string_lossy()
+            );
+            let text = std::fs::read_to_string(&path).expect("read config child");
+            sources.push((name, text, false));
+        }
+        for (file, src, inline_tests) in sources {
             // A Windows checkout can have CRLF line ends.
             let src = src.replace("\r\n", "\n");
             let body = src
                 .split("\n#[cfg(test)]\nmod tests {")
                 .next()
                 .expect("source");
-            assert!(body.len() < src.len(), "{file} has no test module marker");
+            if inline_tests {
+                assert!(body.len() < src.len(), "{file} has no test module marker");
+            }
             for (number, line) in body.lines().enumerate() {
                 let Some(at) = line.find("toml::from_str") else {
                     continue;

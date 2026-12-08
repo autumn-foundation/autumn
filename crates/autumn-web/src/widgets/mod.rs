@@ -129,149 +129,111 @@
 //! already returns an HTML fragment — the only addition for a full no-JS page
 //! is wrapping the response in your layout template.
 
-// The core modules compile with `maud`. `nav` also holds `localized_path`,
-// which needs no `maud`. Each opt-in family has its own feature.
-#[cfg(feature = "widgets-charts")]
-mod charts;
-#[cfg(feature = "maud")]
-mod data;
-#[cfg(feature = "maud")]
-mod feedback;
-#[cfg(feature = "maud")]
-mod layout;
-mod nav;
+// The social widgets read autumn-web models, so they stay here.
 #[cfg(feature = "widgets-search")]
 mod search;
-#[cfg(feature = "widgets-social")]
+#[cfg(all(feature = "db", feature = "widgets-social"))]
 mod social;
-#[cfg(feature = "widgets-workflow")]
-mod workflow;
 
-#[cfg(feature = "widgets-charts")]
-pub use charts::*;
-#[cfg(feature = "maud")]
-pub use data::*;
-#[cfg(feature = "maud")]
-pub use feedback::*;
-#[cfg(feature = "maud")]
-pub use layout::*;
-pub use nav::*;
+// Every other widget, `SortDir`, and the shared helpers are in autumn-ui,
+// so a UI crate renders the same markup.
+pub use autumn_ui::widgets::*;
 #[cfg(feature = "widgets-search")]
 pub use search::*;
-#[cfg(feature = "widgets-social")]
+#[cfg(all(feature = "db", feature = "widgets-social"))]
 pub use social::*;
 
-#[cfg(feature = "widgets-workflow")]
-pub use workflow::*;
-
-/// `url` with its comment-page cursor set to `after`.
+/// Render an [`AlertVariant::Error`] alert that lists every field error in
+/// a [`Changeset`](crate::form::Changeset), or `None` when the changeset is
+/// valid.
 ///
-/// The function removes each `after` pair that `url` has, then adds
-/// `after={after}` when `after` is `Some`. A `#fragment` stays at the end.
-/// Thus a host page can pass its current address as `return_to`.
-#[cfg(feature = "widgets-social")]
-pub(crate) fn with_page_cursor(url: &str, after: Option<i64>) -> String {
-    let (address, fragment) = match url.split_once('#') {
-        Some((address, fragment)) => (address, Some(fragment)),
-        None => (url, None),
-    };
-    let (path, query) = address.split_once('?').unwrap_or((address, ""));
-    let cursor = after.map(|after| format!("after={after}"));
-    let pairs: Vec<&str> = query
-        .split('&')
-        .filter(|pair| !pair.is_empty() && *pair != "after" && !pair.starts_with("after="))
-        .chain(cursor.as_deref())
-        .collect();
-    let mut out = path.to_owned();
-    if !pairs.is_empty() {
-        out.push('?');
-        out.push_str(&pairs.join("&"));
+/// This calls [`autumn_ui::widgets::error_summary`] with the changeset's
+/// errors. See there for the markup, the field links and the focus rule.
+///
+/// # Example
+///
+/// ```rust
+/// use std::collections::HashMap;
+/// use autumn_web::form::Changeset;
+/// use autumn_web::widgets::error_summary;
+///
+/// let valid = Changeset::new(());
+/// assert!(error_summary(&valid).is_none());
+///
+/// let mut errs = HashMap::new();
+/// errs.insert("email".to_string(), vec!["is invalid".to_string()]);
+/// errs.insert("name".to_string(), vec!["must be <set>".to_string()]);
+/// let invalid = Changeset::from_errors((), errs);
+/// let out = error_summary(&invalid).unwrap().into_string();
+/// assert!(out.contains(r#"class="autumn-alert autumn-alert--error""#));
+/// assert!(out.contains(r##"<a href="#email">is invalid</a>"##));
+/// assert!(out.contains("must be &lt;set&gt;")); // caller text escaped
+/// assert!(out.contains(r#"tabindex="-1""#));
+/// assert!(out.contains(" autofocus"));
+/// ```
+#[cfg(feature = "maud")]
+#[must_use]
+pub fn error_summary<T>(changeset: &crate::form::Changeset<T>) -> Option<maud::Markup> {
+    if changeset.is_valid() {
+        return None;
     }
-    if let Some(fragment) = fragment {
-        out.push('#');
-        out.push_str(fragment);
-    }
-    out
+    autumn_ui::widgets::error_summary(
+        changeset
+            .all_errors()
+            .iter()
+            .map(|(field, messages)| (field.as_str(), messages.as_slice())),
+    )
 }
 
-// The toast constants need no `maud`: an app without `maud` can still target the
-// region in an OOB swap or an `HX-Trigger`.
+// The comment-page cursor helper. `commentable` builds its redirects with it.
+#[cfg(all(feature = "db", feature = "widgets-social"))]
+pub(crate) use autumn_ui::widgets::support::with_page_cursor;
 
-/// The default id for the `toast_region` container, and the OOB target
-/// `toast` appends into.
-///
-/// Drop `toast_region(DEFAULT_TOAST_REGION_ID)` once in your base layout;
-/// `toast(msg, variant)` then appends into it out-of-band.
-pub const DEFAULT_TOAST_REGION_ID: &str = "toast-region";
+#[cfg(all(test, feature = "maud"))]
+mod proptests {
+    use super::{MeterConfig, meter_with, progress};
 
-/// The time a toast shows before it fades out, when you do not set
-/// `ToastConfig::duration`. The stylesheet default (`5s`) must match.
-pub const DEFAULT_TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
+    proptest::proptest! {
+        /// A progress value is always in `0..=max`, and `max` is above 0.
+        #[test]
+        fn progress_value_is_always_in_range(
+            value in proptest::option::of(proptest::num::f64::ANY),
+            max in proptest::num::f64::ANY,
+        ) {
+            let html = progress("P", value, max).into_string();
+            let attr = |name: &str| -> Option<f64> {
+                let key = format!(r#" {name}=""#);
+                let at = html.find(&key)? + key.len();
+                html[at..at + html[at..].find('"')?].parse().ok()
+            };
+            let max = attr("max").expect("max");
+            proptest::prop_assert!(max.is_finite() && max > 0.0);
+            if let Some(v) = attr("value") {
+                proptest::prop_assert!((0.0..=max).contains(&v), "{} not in 0..={}", v, max);
+            }
+        }
 
-/// Strip a leading `#` from a CSS ID selector to get a bare element ID.
-///
-/// `aria-controls` takes an ID (no `#`), while `hx-target` takes a CSS selector.
-#[cfg(feature = "maud")]
-fn selector_to_id(selector: &str) -> &str {
-    selector.strip_prefix('#').unwrap_or(selector)
-}
-
-/// Build a root element's `class` string, merging `base` with any
-/// caller-supplied extra class. Shared by every widget with a `.class()`
-/// escape hatch (`card`, `hero`, ...).
-#[cfg(feature = "maud")]
-fn merge_class(base: &str, extra: Option<&str>) -> String {
-    match extra {
-        Some(e) if !e.is_empty() => format!("{base} {e}"),
-        _ => base.to_string(),
-    }
-}
-
-/// Render `content` inside the `<h1>`–`<h6>` element selected by `level`, with
-/// `class` applied and an optional `id` (used by [`modal`] so `aria-labelledby`
-/// has a target). Shared by every widget with a configurable heading level
-/// (`card`, `hero`, `modal`, ...) so an `HeadingLevel` variant is matched in
-/// one place.
-#[cfg(feature = "maud")]
-fn heading(
-    level: HeadingLevel,
-    id: Option<&str>,
-    class: &str,
-    content: &maud::Markup,
-) -> maud::Markup {
-    maud::html! {
-        @match level {
-            HeadingLevel::H1 => h1 id=[id] class=(class) { (content) },
-            HeadingLevel::H2 => h2 id=[id] class=(class) { (content) },
-            HeadingLevel::H3 => h3 id=[id] class=(class) { (content) },
-            HeadingLevel::H4 => h4 id=[id] class=(class) { (content) },
-            HeadingLevel::H5 => h5 id=[id] class=(class) { (content) },
-            HeadingLevel::H6 => h6 id=[id] class=(class) { (content) },
+        /// A meter value and its thresholds are always in `min..=max`.
+        #[test]
+        fn meter_values_are_always_in_range(
+            value in proptest::num::f64::ANY,
+            a in proptest::num::f64::ANY,
+            b in proptest::num::f64::ANY,
+            low in proptest::num::f64::ANY,
+        ) {
+            let html = meter_with("M", value, a..=b, &MeterConfig::new().low(low)).into_string();
+            let attr = |name: &str| -> Option<f64> {
+                let key = format!(r#" {name}=""#);
+                let at = html.find(&key)? + key.len();
+                html[at..at + html[at..].find('"')?].parse().ok()
+            };
+            let (min, max) = (attr("min").expect("min"), attr("max").expect("max"));
+            proptest::prop_assert!(min.is_finite() && max.is_finite() && min <= max);
+            let v = attr("value").expect("value");
+            proptest::prop_assert!((min..=max).contains(&v));
+            if let Some(l) = attr("low") {
+                proptest::prop_assert!((min..=max).contains(&l));
+            }
         }
     }
-}
-
-// ── Deterministic hashing (badge/avatar colors) ────────────────────────────
-
-/// FNV-1a 64-bit hash of `s`. Deterministic across processes and platforms
-/// (unlike `std`'s `DefaultHasher`), so the same input always maps to the same
-/// badge variant / avatar color on every render and every machine.
-#[cfg(feature = "maud")]
-fn fnv1a_hash(s: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in s.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
-
-/// Panic in a debug build when `label` gives no accessible name.
-#[cfg(feature = "maud")]
-#[track_caller]
-fn assert_named(widget: &str, label: &str) {
-    debug_assert!(
-        !crate::a11y::is_blank(label),
-        "{widget}: the label is empty or blank, so the element has no accessible name"
-    );
 }

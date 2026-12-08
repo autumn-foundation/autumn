@@ -19,6 +19,10 @@ struct TextFixture {
     generations: bool,
     /// Each snapshot differs, also with no write.
     noisy_snapshot: bool,
+    /// Ship in `Log` mode, with a replica and tombstones.
+    log: bool,
+    /// `replay_log` applies nothing.
+    skip_replay: bool,
     /// Ship in `Generations` mode through `fleet::install_replication`, as
     /// an engine plugin does at boot.
     installer: bool,
@@ -70,8 +74,10 @@ impl FleetFixture for TextFixture {
             skip_epoch: self.skip_epoch,
             keep_on_remove: self.keep_on_remove,
             noisy_snapshot: self.noisy_snapshot,
-            every: (self.generations || self.installer)
+            every: (self.generations || self.installer || self.log)
                 .then_some(std::time::Duration::from_hours(1)),
+            log: self.log.then_some(std::time::Duration::from_hours(2)),
+            skip_replay: self.skip_replay,
             ..TextEngine::new(self.bytes)
         };
         let scratch = std::path::Path::new(&config.root)
@@ -80,7 +86,7 @@ impl FleetFixture for TextFixture {
             .to_path_buf();
         let fleet = DatabaseFleet::with_engine(&config, engine).map_err(|e| e.to_string())?;
         #[cfg(feature = "sqlite")]
-        if self.generations {
+        if self.generations || self.log {
             replicate(&fleet, &scratch)?;
         }
         #[cfg(feature = "sqlite")]
@@ -112,7 +118,7 @@ impl FleetFixture for TextFixture {
         fleet: &DatabaseFleet<TextEngine>,
         key: &crate::fleet_layout::FleetDbKey,
     ) -> Option<Result<(), crate::db::fleet::FleetError>> {
-        if self.generations || self.installer {
+        if self.generations || self.installer || self.log {
             Some(fleet.restore_latest(key).await)
         } else {
             None
@@ -212,7 +218,12 @@ async fn an_engine_in_generations_mode_passes_every_check() {
     };
     let report = run_fleet_conformance("text", &fixture, tmp.path()).await;
     assert!(report.passed(), "{}", report.to_text_report());
-    for check in &report.checks {
+    assert_eq!(status(&report, "fleet-log-replay"), CheckStatus::Skip);
+    for check in report
+        .checks
+        .iter()
+        .filter(|check| check.name != "fleet-log-replay")
+    {
         assert_eq!(
             check.status,
             CheckStatus::Pass,
@@ -221,6 +232,51 @@ async fn an_engine_in_generations_mode_passes_every_check() {
             check.message
         );
     }
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_engine_in_log_mode_passes_every_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = TextFixture {
+        bytes: 100,
+        log: true,
+        ..TextFixture::default()
+    };
+    let report = run_fleet_conformance("text", &fixture, tmp.path()).await;
+    assert!(report.passed(), "{}", report.to_text_report());
+    for check in &report.checks {
+        let expected = if check.name == "fleet-unchanged-files" {
+            CheckStatus::Skip
+        } else {
+            CheckStatus::Pass
+        };
+        assert_eq!(check.status, expected, "{}: {}", check.name, check.message);
+    }
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_log_engine_that_replays_nothing_fails_the_log_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = TextFixture {
+        bytes: 100,
+        log: true,
+        skip_replay: true,
+        ..TextFixture::default()
+    };
+    let report = run_fleet_conformance("text", &fixture, tmp.path()).await;
+    assert_eq!(status(&report, "fleet-log-replay"), CheckStatus::Fail);
+    let check = report
+        .checks
+        .iter()
+        .find(|check| check.name == "fleet-log-replay")
+        .unwrap();
+    assert!(
+        check.message.contains("replay_log"),
+        "the failure names the method: {}",
+        check.message
+    );
 }
 
 #[cfg(feature = "sqlite")]
@@ -366,7 +422,12 @@ async fn a_fixture_on_the_boot_installer_passes_every_check() {
         ..TextFixture::default()
     };
     let report = run_fleet_conformance("text", &fixture, tmp.path()).await;
-    for check in &report.checks {
+    assert_eq!(status(&report, "fleet-log-replay"), CheckStatus::Skip);
+    for check in report
+        .checks
+        .iter()
+        .filter(|check| check.name != "fleet-log-replay")
+    {
         assert_eq!(
             check.status,
             CheckStatus::Pass,

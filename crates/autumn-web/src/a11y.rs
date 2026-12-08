@@ -184,26 +184,7 @@ impl Render for Img {
 }
 
 /// The `type` of a [`Button`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ButtonType {
-    /// `type="button"` — an inert button driven by JavaScript/htmx.
-    #[default]
-    Button,
-    /// `type="submit"` — submits the enclosing form.
-    Submit,
-    /// `type="reset"` — resets the enclosing form.
-    Reset,
-}
-
-impl ButtonType {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Button => "button",
-            Self::Submit => "submit",
-            Self::Reset => "reset",
-        }
-    }
-}
+pub use autumn_ui::a11y::ButtonType;
 
 /// A button with a mandatory accessible name (WCAG 4.1.2 Name, Role, Value).
 ///
@@ -552,28 +533,9 @@ fn checked_name(entry: &str, name: impl Into<String>) -> String {
     name
 }
 
-/// Whether `text` shows nothing: only white space and zero-width characters.
-///
-/// Such a text gives no accessible name, and the name check of every
-/// primitive rejects it. Use this to give a name from data a fallback:
-///
-/// ```rust
-/// use autumn_web::a11y::is_blank;
-///
-/// let title = "\u{200B}".to_owned();
-/// let label = if is_blank(&title) { "Untitled".to_owned() } else { title };
-/// assert_eq!(label, "Untitled");
-/// ```
-#[must_use]
-pub fn is_blank(text: &str) -> bool {
-    text.chars().all(|c| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}'
-            )
-    })
-}
+/// Whether `text` shows nothing. It lives in [`autumn_ui::a11y`], so the
+/// widgets in autumn-ui use the same rule.
+pub use autumn_ui::a11y::is_blank;
 
 /// How a [`TextField`]'s accessible name is provided.
 #[derive(Debug, Clone)]

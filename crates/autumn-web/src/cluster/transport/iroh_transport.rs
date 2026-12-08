@@ -15,8 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::str::FromStr as _;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use ::iroh::endpoint::{Connection, ReadToEndError, VarInt};
@@ -32,7 +33,7 @@ use super::{
 use crate::cluster::wire::{LENGTH_PREFIX_BYTES, MAX_FRAME_BYTES};
 use crate::config::parse_iroh_peer;
 use crate::entropy::Entropy;
-use crate::iroh::{CLUSTER_ALPN, IrohNode};
+use crate::iroh::{CLUSTER_ALPN, EndpointId, IrohNode};
 
 /// The largest uni stream accepted: one frame and its length prefix.
 const MAX_STREAM_BYTES: usize = MAX_FRAME_BYTES.saturating_add(LENGTH_PREFIX_BYTES);
@@ -106,6 +107,9 @@ impl Connections {
 /// The direct addresses known for each peer endpoint id: from the seeds
 /// and from the member records. A dial tries all of them.
 type Hints = Arc<Mutex<HashMap<String, BTreeSet<SocketAddr>>>>;
+
+/// The endpoint ids that may connect: the seeds and the members in the view.
+type Known = Arc<RwLock<BTreeSet<EndpointId>>>;
 
 /// One peer's unauthenticated-frame count, and the token that closes every
 /// connection from that peer.
@@ -215,6 +219,12 @@ pub struct IrohPeerTransport {
     readers: Mutex<Option<Readers>>,
     connections: Arc<Connections>,
     hints: Hints,
+    known: Known,
+    /// Connections refused because the peer is not known.
+    #[cfg(test)]
+    refused: Arc<AtomicU64>,
+    /// Accept any peer. Set by [`accept_any_peer`](Self::accept_any_peer).
+    any_peer: Arc<AtomicBool>,
     budget: Arc<Budget>,
     live_inbound: Arc<AtomicUsize>,
     framing_rejections: Arc<AtomicU64>,
@@ -234,11 +244,34 @@ impl std::fmt::Debug for IrohPeerTransport {
 impl IrohPeerTransport {
     /// Register the cluster ALPN on `node`.
     ///
-    /// When `[iroh] allowed_peers` is set, only those ids may connect.
+    /// When `[iroh] allowed_peers` is set, only those ids can connect. If it
+    /// is not set, only the known peers can connect: the seeds and the
+    /// members that the node has learned.
+    /// [`accept_any_peer`](Self::accept_any_peer) removes that limit.
     /// `advertise` is the direct `ip:port` that peers dial; when `None`, the
     /// node advertises its own direct address.
     pub fn new(node: IrohNode, advertise: Option<SocketAddr>) -> Self {
-        let accepted = node.register(CLUSTER_ALPN);
+        let known = Known::default();
+        let refused = Arc::new(AtomicU64::new(0));
+        let any_peer = Arc::new(AtomicBool::new(false));
+        let accepted = if node.allowed_peers().is_empty() {
+            let filter = Arc::clone(&known);
+            let count = Arc::clone(&refused);
+            let any = Arc::clone(&any_peer);
+            node.register_with_filter(CLUSTER_ALPN, move |id| {
+                let admitted = any.load(Ordering::Relaxed)
+                    || filter
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(id);
+                if !admitted {
+                    note_refused(&count, id);
+                }
+                admitted
+            })
+        } else {
+            node.register(CLUSTER_ALPN)
+        };
         let (inbound_tx, incoming) = mpsc::channel(PEER_QUEUE_CAPACITY);
         Self {
             own_id: node.id().to_string(),
@@ -252,6 +285,10 @@ impl IrohPeerTransport {
             readers: Mutex::new(None),
             connections: Arc::new(Connections::default()),
             hints: Hints::default(),
+            known,
+            #[cfg(test)]
+            refused,
+            any_peer,
             budget: Arc::new(Budget::default()),
             live_inbound: Arc::new(AtomicUsize::new(0)),
             framing_rejections: Arc::new(AtomicU64::new(0)),
@@ -259,6 +296,22 @@ impl IrohPeerTransport {
             in_flight: Arc::new(AtomicUsize::new(0)),
             idle_timeout: DEFAULT_INBOUND_IDLE_TIMEOUT,
         }
+    }
+
+    /// Accept a connection from any endpoint id, not only from the known
+    /// peers. The MAC check on each frame still applies. When
+    /// `[iroh] allowed_peers` is set, it still applies.
+    #[must_use]
+    pub fn accept_any_peer(self) -> Self {
+        self.any_peer.store(true, Ordering::Relaxed);
+        self
+    }
+
+    /// How many connections this node closed because it did not know the
+    /// peer.
+    #[cfg(test)]
+    fn refused_peers(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
     }
 
     /// Set how long a connection may go without a frame from the peer
@@ -406,8 +459,14 @@ impl PeerTransport for IrohPeerTransport {
             let addrs = hints.entry(id.to_owned()).or_default();
             addrs.extend(direct);
         }
-        let ids = hints.keys().cloned().collect();
+        let ids: BTreeSet<String> = hints.keys().cloned().collect();
         *self.hints.lock().unwrap_or_else(PoisonError::into_inner) = hints;
+        // The targets are the seeds and the members in the view: the peers
+        // that may connect.
+        *self.known.write().unwrap_or_else(PoisonError::into_inner) = ids
+            .iter()
+            .filter_map(|id| EndpointId::from_str(id).ok())
+            .collect();
         ids
     }
 
@@ -483,6 +542,28 @@ impl PeerTransport for IrohPeerTransport {
 
     fn retain_peers(&self, live: &BTreeSet<String>) {
         self.lock_peers().retain(|addr, _| live.contains(addr));
+    }
+}
+
+/// Whether the peer closed `conn` because it refused this node.
+fn refused_by_peer(conn: &Connection) -> bool {
+    matches!(
+        conn.close_reason(),
+        Some(::iroh::endpoint::ConnectionError::ApplicationClosed(close))
+            if close.error_code == VarInt::from_u32(crate::iroh::REFUSED)
+    )
+}
+
+/// Count a refused peer. Log the first refusal and each 100th after it.
+fn note_refused(count: &AtomicU64, id: &EndpointId) {
+    let before = count.fetch_add(1, Ordering::Relaxed);
+    if before.checked_rem(100) == Some(0) {
+        tracing::warn!(
+            peer = %id,
+            refused = before.saturating_add(1),
+            "cluster: refused an iroh peer that this node does not know; add it to \
+             seed_peers, or set [cluster] accept_any_iroh_peer = true"
+        );
     }
 }
 
@@ -586,7 +667,11 @@ async fn read_frames(
         }
     }
     readers.connections.forget(&peer, &conn);
-    conn.close(VarInt::from_u32(CLOSED_BY_CLUSTER), b"closed");
+    // A local close replaces the peer's close reason. The writer reads that
+    // reason to see a refusal, so close only a connection that is open.
+    if conn.close_reason().is_none() {
+        conn.close(VarInt::from_u32(CLOSED_BY_CLUSTER), b"closed");
+    }
 }
 
 /// What one peer's writer task owns.
@@ -673,6 +758,9 @@ async fn iroh_writer(
         return;
     };
     let mut backoff = RECONNECT_BACKOFF_MIN;
+    // The connection of the last write. A refusal can arrive after the peer
+    // has the bytes, so it is read here, on the next frame.
+    let mut last: Option<Connection> = None;
     loop {
         let queued = tokio::select! {
             biased;
@@ -680,8 +768,32 @@ async fn iroh_writer(
             frame = queue.recv() => frame,
             () = writer.shutdown.cancelled() => None,
         };
-        let Some(frame) = queued else { return };
+        let Some(mut frame) = queued else { return };
         let _held = InFlightFrame::claim(&writer.in_flight);
+
+        if let Some(previous) = last.take() {
+            if refused_by_peer(&previous) {
+                // The peer does not know this node. Wait before the next
+                // dial, as after a failed dial.
+                tokio::select! {
+                    () = tokio::time::sleep(crate::cluster::jittered(backoff, writer.entropy.as_ref())) => {}
+                    () = writer.shutdown.cancelled() => return,
+                }
+                backoff = backoff.saturating_mul(2).min(RECONNECT_BACKOFF_MAX);
+                // Each push carries the whole document, so the frames queued
+                // during the wait are old. Send only the newest. A backlog
+                // would go out before the next refusal arrives, and reset
+                // the wait.
+                while let Ok(newer) = queue.try_recv() {
+                    frame = newer;
+                }
+            } else if previous.stats().frame_rx.stream > 0 {
+                // The peer sent frames on the connection, so it admitted this
+                // node. A write alone does not show that: the peer can
+                // acknowledge the bytes and then refuse.
+                backoff = RECONNECT_BACKOFF_MIN;
+            }
+        }
 
         let Some(tracked) = writer.connection(&peer).await else {
             if writer.shutdown.is_cancelled() {
@@ -694,12 +806,12 @@ async fn iroh_writer(
             backoff = backoff.saturating_mul(2).min(RECONNECT_BACKOFF_MAX);
             continue;
         };
-        backoff = RECONNECT_BACKOFF_MIN;
         if writer.write(&tracked.conn, &frame).await {
             tracked.writes.fetch_add(1, Ordering::Relaxed);
         } else {
             writer.readers.connections.forget(&peer, &tracked.conn);
         }
+        last = Some(tracked.conn);
     }
 }
 
@@ -736,6 +848,14 @@ mod tests {
         handle: ClusterHandle,
         node: IrohNode,
         token: CancellationToken,
+        refused: Arc<AtomicU64>,
+    }
+
+    impl Started {
+        /// How many connections this node refused as unknown.
+        fn refused(&self) -> u64 {
+            self.refused.load(Ordering::Relaxed)
+        }
     }
 
     fn start(
@@ -745,8 +865,30 @@ mod tests {
         seeds: Vec<String>,
         advertise: Option<SocketAddr>,
     ) -> Started {
+        start_with(node, id, secret, seeds, advertise, false)
+    }
+
+    /// Start a node that accepts a connection from any endpoint id.
+    fn start_open(node: IrohNode, id: &str, secret: &[u8], seeds: Vec<String>) -> Started {
+        start_with(node, id, secret, seeds, None, true)
+    }
+
+    fn start_with(
+        node: IrohNode,
+        id: &str,
+        secret: &[u8],
+        seeds: Vec<String>,
+        advertise: Option<SocketAddr>,
+        any_peer: bool,
+    ) -> Started {
         let token = CancellationToken::new();
         let transport = IrohPeerTransport::new(node.clone(), advertise);
+        let transport = if any_peer {
+            transport.accept_any_peer()
+        } else {
+            transport
+        };
+        let refused = Arc::clone(&transport.refused);
         tokio::spawn(node.clone().run(token.child_token()));
         let handle = ClusterNode::start(
             ClusterRuntimeConfig {
@@ -768,6 +910,7 @@ mod tests {
             handle,
             node,
             token,
+            refused,
         }
     }
 
@@ -806,21 +949,12 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn two_nodes_converge_over_iroh() {
         let dir = tempfile::tempdir().unwrap();
-        let a = start(
-            iroh_node(dir.path(), "a").await,
-            "node-a",
-            SECRET,
-            vec![],
-            None,
-        );
-        let seed = a.node.dial_addr();
-        let b = start(
-            iroh_node(dir.path(), "b").await,
-            "node-b",
-            SECRET,
-            vec![seed],
-            None,
-        );
+        let a_node = iroh_node(dir.path(), "a").await;
+        let b_node = iroh_node(dir.path(), "b").await;
+        let a_seed = a_node.dial_addr();
+        let b_seed = b_node.dial_addr();
+        let a = start(a_node, "node-a", SECRET, vec![b_seed], None);
+        let b = start(b_node, "node-b", SECRET, vec![a_seed], None);
 
         let both = ["node-a".to_owned(), "node-b".to_owned()];
         assert!(
@@ -849,16 +983,18 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_node_that_cannot_be_dialed_still_hears_back() {
         let dir = tempfile::tempdir().unwrap();
+        let b_node = iroh_node(dir.path(), "b").await;
+        // `a` cannot dial `b`, so it names `b` by id only: that admits `b`.
         let a = start(
             iroh_node(dir.path(), "a").await,
             "node-a",
             SECRET,
-            vec![],
+            vec![b_node.id().to_string()],
             None,
         );
         let seed = a.node.dial_addr();
         let b = start(
-            iroh_node(dir.path(), "b").await,
+            b_node,
             "node-b",
             SECRET,
             vec![seed],
@@ -886,13 +1022,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_node_with_the_wrong_secret_never_joins() {
         let dir = tempfile::tempdir().unwrap();
-        let a = start(
-            iroh_node(dir.path(), "a").await,
-            "node-a",
-            SECRET,
-            vec![],
-            None,
-        );
+        let a = start_open(iroh_node(dir.path(), "a").await, "node-a", SECRET, vec![]);
         let seed = a.node.dial_addr();
         let intruder = start(
             iroh_node(dir.path(), "x").await,
@@ -915,13 +1045,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_frame_whose_sender_names_another_endpoint_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let a = start(
-            iroh_node(dir.path(), "a").await,
-            "node-a",
-            SECRET,
-            vec![],
-            None,
-        );
+        let a = start_open(iroh_node(dir.path(), "a").await, "node-a", SECRET, vec![]);
         let b = iroh_node(dir.path(), "b").await;
         let x = iroh_node(dir.path(), "x").await;
 
@@ -956,6 +1080,289 @@ mod tests {
         stop(vec![a]).await;
         b.close().await;
         x.close().await;
+    }
+
+    /// The reason a refused connection gives.
+    async fn close_reason(conn: &Connection) -> Option<Vec<u8>> {
+        match tokio::time::timeout(DEADLINE, conn.closed()).await {
+            Ok(::iroh::endpoint::ConnectionError::ApplicationClosed(close)) => {
+                Some(close.reason.to_vec())
+            }
+            _ => None,
+        }
+    }
+
+    /// A peer that this node does not know is closed at accept, before it
+    /// sends a frame. It holds the right secret, but no seed or member names
+    /// its endpoint id.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unknown_peer_is_refused_at_accept() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = start(
+            iroh_node(dir.path(), "a").await,
+            "node-a",
+            SECRET,
+            vec![],
+            None,
+        );
+        let x = iroh_node(dir.path(), "x").await;
+        let conn = x
+            .connect(&a.node.dial_addr(), CLUSTER_ALPN)
+            .await
+            .expect("the handshake completes");
+        assert_eq!(
+            close_reason(&conn).await.as_deref(),
+            Some(&b"not allowed"[..]),
+            "the node closes an unknown peer"
+        );
+
+        let refused_before = a.refused();
+        let joiner = start(x, "node-x", SECRET, vec![a.node.dial_addr()], None);
+        assert!(
+            wait_for(|| a.refused() > refused_before).await,
+            "x dials a and a refuses it"
+        );
+        assert_eq!(view(&a.handle), ["node-a".to_owned()], "x never joins");
+        stop(vec![a, joiner]).await;
+    }
+
+    /// `refused_peers` counts each connection that the transport closes as
+    /// unknown.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn refused_peers_counts_unknown_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = iroh_node(dir.path(), "a").await;
+        let token = CancellationToken::new();
+        let transport = IrohPeerTransport::new(node.clone(), None);
+        tokio::spawn(node.clone().run(token.child_token()));
+        assert_eq!(transport.refused_peers(), 0);
+
+        let x = iroh_node(dir.path(), "x").await;
+        for _ in 0..2 {
+            let conn = x
+                .connect(&node.dial_addr(), CLUSTER_ALPN)
+                .await
+                .expect("the handshake completes");
+            assert_eq!(
+                close_reason(&conn).await.as_deref(),
+                Some(&b"not allowed"[..])
+            );
+        }
+        assert_eq!(transport.refused_peers(), 2);
+        token.cancel();
+    }
+
+    /// `a` names `b` and `c`. `b` and `c` name only `a`. `c` learns `b`
+    /// from `a`'s gossip, so `c` admits `b` when `b` dials it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_member_learned_from_gossip_is_admitted() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_node = iroh_node(dir.path(), "a").await;
+        let b_node = iroh_node(dir.path(), "b").await;
+        let c_node = iroh_node(dir.path(), "c").await;
+        let (a_seed, b_seed, c_seed) = (a_node.dial_addr(), b_node.dial_addr(), c_node.dial_addr());
+        let b_id = b_node.id();
+        let a = start(a_node, "node-a", SECRET, vec![b_seed, c_seed], None);
+        let b = start(b_node, "node-b", SECRET, vec![a_seed.clone()], None);
+        let c = start(c_node, "node-c", SECRET, vec![a_seed], None);
+
+        let all = [
+            "node-a".to_owned(),
+            "node-b".to_owned(),
+            "node-c".to_owned(),
+        ];
+        assert!(
+            wait_for(|| view(&a.handle) == all && view(&b.handle) == all && view(&c.handle) == all)
+                .await,
+            "every view holds every node"
+        );
+        let conn = b
+            .node
+            .connect(&c.node.dial_addr(), CLUSTER_ALPN)
+            .await
+            .expect("b reaches c");
+        assert!(
+            tokio::time::timeout(PUSH * 10, conn.closed())
+                .await
+                .is_err(),
+            "c keeps the connection from {b_id}"
+        );
+        stop(vec![a, b, c]).await;
+    }
+
+    /// With `accept_any_peer`, a node admits a joiner that it does not know.
+    /// The MAC still decides.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn accept_any_peer_lets_an_unknown_node_join() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = start_open(iroh_node(dir.path(), "a").await, "node-a", SECRET, vec![]);
+        let b = start(
+            iroh_node(dir.path(), "b").await,
+            "node-b",
+            SECRET,
+            vec![a.node.dial_addr()],
+            None,
+        );
+        let both = ["node-a".to_owned(), "node-b".to_owned()];
+        assert!(
+            wait_for(|| view(&a.handle) == both && view(&b.handle) == both).await,
+            "b joins a: a={:?} b={:?}",
+            view(&a.handle),
+            view(&b.handle)
+        );
+        stop(vec![a, b]).await;
+    }
+
+    /// With `[iroh] allowed_peers`, the cluster admits only that list, as
+    /// every other protocol on the endpoint does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn allowed_peers_replace_the_derived_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = iroh_node(dir.path(), "listed").await;
+        let seed = iroh_node(dir.path(), "seed").await;
+        let a_node = IrohNode::bind(&crate::config::IrohConfig {
+            enabled: true,
+            secret_key_path: dir.path().join("a"),
+            bind_addr: "127.0.0.1:0".to_owned(),
+            allowed_peers: vec![listed.id().to_string()],
+            ..crate::config::IrohConfig::default()
+        })
+        .await
+        .expect("binds");
+        let a = start(a_node, "node-a", SECRET, vec![seed.dial_addr()], None);
+
+        let refused = seed
+            .connect(&a.node.dial_addr(), CLUSTER_ALPN)
+            .await
+            .expect("the handshake completes");
+        assert_eq!(
+            close_reason(&refused).await.as_deref(),
+            Some(&b"not allowed"[..]),
+            "a seed that is not on allowed_peers is refused"
+        );
+        let kept = listed
+            .connect(&a.node.dial_addr(), CLUSTER_ALPN)
+            .await
+            .expect("the handshake completes");
+        assert!(
+            tokio::time::timeout(PUSH * 10, kept.closed())
+                .await
+                .is_err(),
+            "a listed peer is kept"
+        );
+        stop(vec![a]).await;
+        listed.close().await;
+        seed.close().await;
+    }
+
+    /// `accept_any_peer` after `start` keeps the accept loop: the node still
+    /// reads frames from a new peer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn accept_any_peer_after_start_keeps_the_accept_loop() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = iroh_node(dir.path(), "a").await;
+        let x = iroh_node(dir.path(), "x").await;
+        let token = CancellationToken::new();
+        tokio::spawn(a.clone().run(token.child_token()));
+        let transport = IrohPeerTransport::new(a.clone(), None);
+        let mut incoming = transport.take_incoming().expect("the frame queue");
+        let entropy: Arc<dyn Entropy> = Arc::new(SeededEntropy::new(7));
+        PeerTransport::start(&transport, &token, &entropy);
+        let _transport = transport.accept_any_peer();
+
+        let conn = x
+            .connect(&a.dial_addr(), CLUSTER_ALPN)
+            .await
+            .expect("the handshake completes");
+        let envelope = wire::sign_envelope(
+            SECRET,
+            "autumn",
+            "node-x",
+            1,
+            1,
+            &ClusterMessage::StatePush {
+                state: ClusterState::default(),
+            },
+        )
+        .expect("signs");
+        let frame = wire::encode_frame(&envelope).expect("frames");
+        let mut stream = conn.open_uni().await.expect("opens a stream");
+        stream.write_all(&frame).await.expect("writes");
+        stream.finish().expect("finishes");
+        let received = tokio::time::timeout(DEADLINE, incoming.recv()).await;
+        assert!(
+            matches!(received, Ok(Some(_))),
+            "the frame reaches the cluster"
+        );
+        token.cancel();
+        a.close().await;
+        x.close().await;
+    }
+
+    /// A node that a peer refuses waits longer between dials. Without the
+    /// wait, it dials on each push round (every 50 ms here).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_dialer_backs_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = start(
+            iroh_node(dir.path(), "a").await,
+            "node-a",
+            SECRET,
+            vec![],
+            None,
+        );
+        let b = start(
+            iroh_node(dir.path(), "b").await,
+            "node-b",
+            SECRET,
+            vec![a.node.dial_addr()],
+            None,
+        );
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let refused = a.refused();
+        assert!(refused >= 1, "b dials a");
+        assert!(
+            refused <= 10,
+            "b waits between dials: {refused} refusals in 2 s"
+        );
+        stop(vec![a, b]).await;
+    }
+
+    /// A node that stops sends its farewell over iroh. The peer marks it as
+    /// left before the suspicion timeout.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_departing_node_says_farewell_over_iroh() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_node = iroh_node(dir.path(), "a").await;
+        let b_node = iroh_node(dir.path(), "b").await;
+        let (a_seed, b_seed) = (a_node.dial_addr(), b_node.dial_addr());
+        let a = start(a_node, "node-a", SECRET, vec![b_seed], None);
+        let b = start(b_node, "node-b", SECRET, vec![a_seed], None);
+        let both = ["node-a".to_owned(), "node-b".to_owned()];
+        assert!(wait_for(|| view(&a.handle) == both && view(&b.handle) == both).await);
+
+        b.token.cancel();
+        let left = || {
+            a.handle
+                .inner
+                .lock_state()
+                .members
+                .get("node-b")
+                .is_some_and(|record| {
+                    record.status == crate::cluster::membership::MemberStatus::Left
+                })
+        };
+        let poll = async {
+            while !left() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        assert!(
+            tokio::time::timeout(SUSPICION, poll).await.is_ok(),
+            "a gets the farewell of b before the suspicion timeout"
+        );
+        b.node.close().await;
+        stop(vec![a]).await;
     }
 
     fn iroh_cluster_config() -> crate::config::ClusterConfig {
@@ -1008,6 +1415,57 @@ mod tests {
         node.close().await;
     }
 
+    /// `[cluster] accept_any_iroh_peer` reaches the transport that boot
+    /// installs. Without it, the same peer is refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_installer_applies_accept_any_iroh_peer() {
+        let dir = tempfile::tempdir().unwrap();
+        let x = iroh_node(dir.path(), "x").await;
+        for any in [false, true] {
+            let token = CancellationToken::new();
+            let state = crate::state::AppState::for_test();
+            let node = crate::iroh::start_from_config(
+                &state,
+                &crate::config::IrohConfig {
+                    enabled: true,
+                    secret_key_path: dir.path().join(format!("boot-{any}.key")),
+                    bind_addr: "127.0.0.1:0".to_owned(),
+                    ..crate::config::IrohConfig::default()
+                },
+                &token,
+            )
+            .await
+            .expect("binds")
+            .expect("enabled");
+            let config = crate::config::ClusterConfig {
+                accept_any_iroh_peer: any,
+                ..iroh_cluster_config()
+            };
+            crate::cluster::install_from_config(&state, &config, &token).expect("installs");
+            let conn = x
+                .connect(&node.dial_addr(), CLUSTER_ALPN)
+                .await
+                .expect("the handshake completes");
+            if any {
+                assert!(
+                    tokio::time::timeout(PUSH * 10, conn.closed())
+                        .await
+                        .is_err(),
+                    "accept_any_iroh_peer = true keeps the connection"
+                );
+            } else {
+                assert_eq!(
+                    close_reason(&conn).await.as_deref(),
+                    Some(&b"not allowed"[..]),
+                    "accept_any_iroh_peer = false refuses an unknown peer"
+                );
+            }
+            token.cancel();
+            node.close().await;
+        }
+        x.close().await;
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn start_from_config_binds_nothing_when_iroh_is_off() {
         let state = crate::state::AppState::for_test();
@@ -1026,13 +1484,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn reset_streams_spend_the_budget_and_close_the_connection() {
         let dir = tempfile::tempdir().unwrap();
-        let a = start(
-            iroh_node(dir.path(), "a").await,
-            "node-a",
-            SECRET,
-            vec![],
-            None,
-        );
+        let a = start_open(iroh_node(dir.path(), "a").await, "node-a", SECRET, vec![]);
         let x = iroh_node(dir.path(), "x").await;
         let conn = x
             .connect(&a.node.dial_addr(), CLUSTER_ALPN)

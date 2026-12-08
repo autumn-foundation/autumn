@@ -506,6 +506,88 @@ tokio::task_local! {
     pub(crate) static REQUEST_QUERY_CAPTURE: Arc<Mutex<Vec<crate::inspector::QueryRecord>>>;
 }
 
+tokio::task_local! {
+    /// Task-local sink for the devtools recorder ([`crate::devtools`]), a
+    /// fourth lane beside timing, test capture and cost metering.
+    ///
+    /// Scoped by the recorder layer around each request when the devtools
+    /// protocol is mounted (the `dev` profile of a debug build with
+    /// `[dev] devtools = true`). Kept apart from [`REQUEST_QUERY_CAPTURE`] so a
+    /// test harness that scopes its own capture around the same request sees
+    /// every statement too.
+    #[cfg(feature = "db")]
+    pub(crate) static REQUEST_DEVTOOLS_CAPTURE: Arc<crate::devtools::QuerySink>;
+}
+
+/// Split diesel's `DebugQuery` text into the statement and the rendered bind
+/// list that follows its `-- binds:` marker. See [`strip_bind_annotation`].
+///
+/// Diesel writes `{statement} -- binds: {binds:?}`, and the marker text can
+/// also occur before the annotation (inside a SQL literal or comment) or after
+/// it (inside a bind value). The annotation's marker is the first one whose
+/// remainder is exactly one complete `Debug` list, `[...]` to the end of the
+/// text: a marker inside a SQL literal is followed by more SQL, so its
+/// remainder is not a lone list, and a marker inside a bind value comes after
+/// the real one. With no such marker the text is split at the first one,
+/// which can only cut the statement short, never move bind text into it.
+#[cfg(feature = "db")]
+fn split_bind_annotation(sql: &str) -> (&str, Option<&str>) {
+    const MARKER: &str = "-- binds:";
+    let split_at = |idx: usize| {
+        let binds = sql[idx + MARKER.len()..].trim();
+        (sql[..idx].trim_end(), Some(binds))
+    };
+    let mut first = None;
+    for (idx, _) in sql.match_indices(MARKER) {
+        first.get_or_insert(idx);
+        if is_whole_debug_list(sql[idx + MARKER.len()..].trim()) {
+            return split_at(idx);
+        }
+    }
+    first.map_or((sql, None), split_at)
+}
+
+/// Whether `text` is one `Debug`-rendered list: it opens with `[` and that
+/// bracket closes at its last byte. Quoted strings and chars are skipped with
+/// their backslash escapes, so brackets inside a value do not count.
+#[cfg(feature = "db")]
+fn is_whole_debug_list(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.first() != Some(&b'[') {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'[' | b'(' | b'{' => depth += 1,
+            b']' | b')' | b'}' => {
+                let Some(d) = depth.checked_sub(1) else {
+                    return false;
+                };
+                depth = d;
+                if depth == 0 {
+                    return i + 1 == bytes.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Strip the trailing `-- binds: [...]` annotation that diesel's `DebugQuery`
 /// `Display` appends to a query's SQL text.
 ///
@@ -530,13 +612,12 @@ tokio::task_local! {
 /// to one template.
 ///
 /// Robust to input without the marker (transaction-control SQL diesel runs via
-/// `batch_execute`, or synthetic test input): returns the input unchanged. Uses
-/// the last occurrence, since diesel always appends the annotation after the
-/// full statement.
+/// `batch_execute`, or synthetic test input): returns the input unchanged. The
+/// marker text inside a SQL literal or a bind value does not move the split;
+/// see [`split_bind_annotation`].
 #[cfg(feature = "db")]
 fn strip_bind_annotation(sql: &str) -> &str {
-    sql.rfind("-- binds:")
-        .map_or(sql, |idx| sql[..idx].trim_end())
+    split_bind_annotation(sql).0
 }
 
 /// Record one instrumented DB query into the current request's
@@ -555,6 +636,15 @@ pub(crate) fn record_request_db_query(elapsed: Duration, sql: Option<&str>) {
     // Lane 3: per-request cost metering (#1720).
     #[cfg(feature = "db")]
     crate::cost::record_db_query();
+
+    // Lane 4: the devtools recorder, active only when it scoped a sink.
+    #[cfg(feature = "db")]
+    if let Some(sql) = sql {
+        let _ = REQUEST_DEVTOOLS_CAPTURE.try_with(|sink| {
+            let (statement, binds) = split_bind_annotation(sql);
+            sink.record(statement, binds, elapsed);
+        });
+    }
 
     // Lane 2: SQL capture, active only when a test scoped `REQUEST_QUERY_CAPTURE`.
     // Each lane may be active without the other.
@@ -605,12 +695,13 @@ pub(crate) fn request_query_capture_active() -> bool {
 }
 
 /// Whether any per-request DB lane is active: `Server-Timing` timing, test
-/// query capture, or cost metering (issue #1720).
+/// query capture, cost metering (issue #1720), or the devtools recorder.
 #[cfg(feature = "db")]
 fn request_db_lane_active() -> bool {
     request_db_timing_active()
         || request_query_capture_active()
         || crate::cost::request_cost_active()
+        || REQUEST_DEVTOOLS_CAPTURE.try_with(|_| ()).is_ok()
 }
 
 /// diesel-async [`Instrumentation`](diesel::connection::Instrumentation)
@@ -686,6 +777,24 @@ pub(crate) struct RequestQueryTimer {
     /// gate's own instrumentation on a connection, so it takes the turn too
     /// (issue #3067). Off a sim runtime it does nothing.
     turn: crate::sim::gate::QueryTurn,
+    /// The devtools sink of the request that checked the connection out.
+    ///
+    /// A `SQLite` statement runs on a blocking thread, where the request's
+    /// [`REQUEST_DEVTOOLS_CAPTURE`] scope is not visible, so the timer carries
+    /// the sink itself. Both handles are weak, and the link is valid only while
+    /// the [`Db`] that installed it holds its lease: `Db` drops the lease
+    /// before the connection goes back to the pool, so another task that reuses
+    /// the connection while the request is still running cannot record into
+    /// the request.
+    devtools: Option<DevtoolsLink>,
+}
+
+/// A timer's link to one checkout's devtools sink. See
+/// [`RequestQueryTimer::devtools`].
+#[cfg(feature = "db")]
+struct DevtoolsLink {
+    sink: std::sync::Weak<crate::devtools::QuerySink>,
+    lease: std::sync::Weak<()>,
 }
 
 #[cfg(feature = "db")]
@@ -708,6 +817,7 @@ impl Default for RequestQueryTimer {
             pending: None,
             clock: std::sync::Arc::new(crate::time::SystemClock),
             turn: crate::sim::gate::QueryTurn::default(),
+            devtools: None,
         }
     }
 }
@@ -727,12 +837,40 @@ struct PendingQuery {
 #[cfg(feature = "db")]
 impl RequestQueryTimer {
     /// A timer reading its instants from `clock` (the app's injected clock).
-    fn with_clock(clock: std::sync::Arc<dyn crate::time::ClockSource>) -> Self {
+    ///
+    /// With a `lease`, takes the current request's devtools sink, if one is
+    /// scoped, so a statement run on a blocking thread still reaches it for as
+    /// long as the lease is held.
+    fn with_clock(
+        clock: std::sync::Arc<dyn crate::time::ClockSource>,
+        lease: Option<&Arc<()>>,
+    ) -> Self {
+        let devtools = lease.and_then(|lease| {
+            REQUEST_DEVTOOLS_CAPTURE
+                .try_with(|sink| DevtoolsLink {
+                    sink: Arc::downgrade(sink),
+                    lease: Arc::downgrade(lease),
+                })
+                .ok()
+        });
         Self {
             pending: None,
             clock,
             turn: crate::sim::gate::QueryTurn::default(),
+            devtools,
         }
+    }
+
+    /// The carried devtools sink, while the checkout that installed it still
+    /// holds the connection, its request is still recording, and the request's
+    /// own scope is not visible here (a blocking thread).
+    fn detached_devtools_sink(&self) -> Option<Arc<crate::devtools::QuerySink>> {
+        if REQUEST_DEVTOOLS_CAPTURE.try_with(|_| ()).is_ok() {
+            return None;
+        }
+        let link = self.devtools.as_ref()?;
+        link.lease.upgrade()?;
+        link.sink.upgrade()
     }
 
     /// Whether `sql` is a statement that must **not** be counted as an
@@ -789,7 +927,8 @@ impl RequestQueryTimer {
     /// (non-exhaustive, unstable-to-build) `InstrumentationEvent`.
     fn on_start(&mut self, now: crate::time::MonotonicInstant, sql: impl FnOnce() -> String) {
         // Pool housekeeping (the recycle ping) is never an application query.
-        if !request_db_lane_active() || POOL_CHECKOUT.try_with(|()| ()).is_ok() {
+        let observed = request_db_lane_active() || self.detached_devtools_sink().is_some();
+        if !observed || POOL_CHECKOUT.try_with(|()| ()).is_ok() {
             self.pending = None;
             return;
         }
@@ -809,7 +948,12 @@ impl RequestQueryTimer {
     /// a matching `StartQuery` is ignored.
     fn on_finish(&mut self, now: crate::time::MonotonicInstant) {
         if let Some(p) = self.pending.take() {
-            record_request_db_query(now.saturating_duration_since(p.started_at), Some(&p.sql));
+            let elapsed = now.saturating_duration_since(p.started_at);
+            record_request_db_query(elapsed, Some(&p.sql));
+            if let Some(sink) = self.detached_devtools_sink() {
+                let (statement, binds) = split_bind_annotation(&p.sql);
+                sink.record(statement, binds, elapsed);
+            }
         }
     }
 }
@@ -3477,6 +3621,10 @@ pub struct Db {
     is_test_tx: bool,
     /// Set with `SET LOCAL` at the start of each transaction (#3057).
     tx_timeouts: TxTimeouts,
+    /// Keeps the devtools link of this checkout's query timer valid. Released
+    /// before the connection returns to the pool, so a timer left on it stops
+    /// recording into this request. `None` off a devtools request.
+    devtools_lease: Option<Arc<()>>,
     /// The tenant's `tenancy.max_db_connections` permit (#3072). Last, so it
     /// drops after the connection.
     _tenant_permit: Option<crate::bulkhead::TenantPermit>,
@@ -4093,6 +4241,17 @@ pub(crate) struct DbCheckoutParams<'a> {
 /// built with recording pools (TLS, a custom provider), the scope is noted
 /// and truncated instead — there is no recorder on the wire for a marker to
 /// reach.
+/// The statement `Db::checkout` sends on every Postgres checkout: the session
+/// `SET statement_timeout`, with the capsule marker (when one is armed) in the
+/// same simple-query batch so it costs no extra round trip.
+#[cfg(not(feature = "sqlite"))]
+fn checkout_set_sql(timeout_ms: u64, marker: Option<&str>) -> String {
+    marker.map_or_else(
+        || format!("SET statement_timeout = {timeout_ms}"),
+        |marker| format!("SET statement_timeout = {timeout_ms}; {marker}"),
+    )
+}
+
 #[cfg(not(feature = "sqlite"))]
 fn capsule_checkout_marker(capture_gap: Option<&str>) -> Option<String> {
     #[cfg(feature = "reporting")]
@@ -4144,8 +4303,6 @@ impl Db {
     pub(crate) async fn checkout(params: DbCheckoutParams<'_>) -> Result<Self, AutumnError> {
         // `SET statement_timeout` is a Postgres GUC. SQLite rejects it, which would
         // 503 every `Db` route, so everything around it is gated off under `sqlite`.
-        #[cfg(not(feature = "sqlite"))]
-        use diesel_async::RunQueryDsl as _;
 
         // The span lasts until `Db` drops, so it measures the whole connection hold,
         // not just `pool.get()`.
@@ -4221,6 +4378,9 @@ impl Db {
         #[cfg(not(feature = "sqlite"))]
         let timeout_ms = pg_timeout_ms(params.statement_timeout);
 
+        // A devtools request leases its sink to this checkout's timer; see `Db::devtools_lease`.
+        let devtools_lease = REQUEST_DEVTOOLS_CAPTURE.try_with(|_| Arc::new(())).ok();
+
         // Install the timer only when a lane (Server-Timing, test capture, cost metering)
         // is active: `set_instrumentation` replaces the connection's instrumentation and
         // would clobber an app's `set_default_instrumentation`. A fresh timer also replaces
@@ -4231,32 +4391,26 @@ impl Db {
         {
             use diesel_async::AsyncConnection as _;
             if request_db_lane_active() {
-                conn.set_instrumentation(RequestQueryTimer::with_clock(std::sync::Arc::clone(
-                    &params.clock,
-                )));
+                conn.set_instrumentation(RequestQueryTimer::with_clock(
+                    std::sync::Arc::clone(&params.clock),
+                    devtools_lease.as_ref(),
+                ));
             }
         }
 
+        // The `SET` goes over the simple query protocol: one round trip, where
+        // `sql_query(..).execute` would prepare an unnamed statement first and take two.
         // With capsule capture armed (#1598), the attribution marker rides in the same
         // round trip as the `SET`, so it adds no checkout latency.
         #[cfg(not(feature = "sqlite"))]
         {
+            use diesel_async::SimpleAsyncConnection as _;
             #[cfg(feature = "reporting")]
             let capture_gap = params.capture_gap.as_deref();
             #[cfg(not(feature = "reporting"))]
             let capture_gap = None;
-            let outcome = match capsule_checkout_marker(capture_gap) {
-                Some(marker) => {
-                    use diesel_async::SimpleAsyncConnection as _;
-                    conn.batch_execute(&format!("SET statement_timeout = {timeout_ms}; {marker}"))
-                        .await
-                }
-                None => diesel::sql_query(format!("SET statement_timeout = {timeout_ms}"))
-                    .execute(&mut conn)
-                    .await
-                    .map(|_| ()),
-            };
-            outcome.map_err(|e| {
+            let sql = checkout_set_sql(timeout_ms, capsule_checkout_marker(capture_gap).as_deref());
+            conn.batch_execute(&sql).await.map_err(|e| {
                 tracing::error!("Failed to set database statement_timeout to {timeout_ms}ms: {e}");
                 AutumnError::service_unavailable_msg(format!("Database initialization error: {e}"))
             })?;
@@ -4283,6 +4437,7 @@ impl Db {
                 params.statement_timeout,
                 params.idle_in_transaction_timeout,
             ),
+            devtools_lease,
             _tenant_permit: tenant_permit,
         })
     }
@@ -4627,6 +4782,8 @@ impl Db {
     /// Postgres rolls back when the socket closes and releases the locks. A
     /// connection returned to the pool would keep them.
     fn release_connection(&mut self) {
+        // First, so no statement on the pooled connection reaches this request.
+        self.devtools_lease = None;
         if !self.conn.release(self.is_test_tx) {
             return;
         }
@@ -5797,6 +5954,91 @@ mod tests {
     /// what makes it safe to leave a `RequestQueryTimer` installed on a pooled
     /// connection that a later opted-out request reuses.
     #[cfg(feature = "db")]
+    #[cfg(feature = "db")]
+    #[test]
+    fn split_bind_annotation_finds_diesels_marker_among_lookalikes() {
+        // A literal marker before, and a bind marker after, the real one.
+        assert_eq!(
+            split_bind_annotation(r#"SELECT '-- binds: [1]' || $1 -- binds: ["x -- binds: [2]"]"#),
+            (
+                "SELECT '-- binds: [1]' || $1",
+                Some(r#"["x -- binds: [2]"]"#)
+            )
+        );
+        // Brackets and quotes inside values do not end the list early.
+        assert_eq!(
+            split_bind_annotation(r#"SELECT $1, $2 -- binds: [[1, 2], Some("]\" [")]"#),
+            ("SELECT $1, $2", Some(r#"[[1, 2], Some("]\" [")]"#))
+        );
+        // No well-formed list: split at the first marker, which can only cut
+        // the statement short.
+        assert_eq!(
+            split_bind_annotation("SELECT 1 -- binds: oops -- binds: [x"),
+            ("SELECT 1", Some("oops -- binds: [x"))
+        );
+        assert_eq!(split_bind_annotation("SELECT 1"), ("SELECT 1", None));
+    }
+
+    /// A `SQLite` statement runs on a blocking thread, which sees none of the
+    /// request's task-locals. The timer carries the request's devtools sink
+    /// there, and stops recording once the request dropped it.
+    #[cfg(feature = "db")]
+    #[tokio::test]
+    async fn request_query_timer_reaches_the_devtools_sink_off_task() {
+        let sink = Arc::new(crate::devtools::QuerySink::for_test(false));
+        let lease = Arc::new(());
+        let timer = REQUEST_DEVTOOLS_CAPTURE
+            .scope(Arc::clone(&sink), async {
+                RequestQueryTimer::with_clock(Arc::new(crate::time::SystemClock), Some(&lease))
+            })
+            .await;
+        let t0 = crate::time::MonotonicInstant::ORIGIN;
+        let mut timer = std::thread::spawn(move || {
+            let mut timer = timer;
+            timer.on_start(t0, || "SELECT * FROM posts -- binds: []".to_owned());
+            timer.on_finish(t0.saturating_add(Duration::from_millis(3)));
+            timer
+        })
+        .join()
+        .expect("blocking thread");
+        let (queries, _, total) = sink.take_for_test();
+        assert_eq!(queries.len(), 1);
+        assert_eq!(queries[0].sql, "SELECT * FROM posts");
+        assert_eq!(total, Duration::from_millis(3));
+
+        // The request is over: a timer left on the pooled connection is inert.
+        drop(sink);
+        timer.on_start(t0, || {
+            panic!("an unobserved statement must not be formatted")
+        });
+        timer.on_finish(t0);
+    }
+
+    /// The `Db` returned its connection while the request still runs. Another
+    /// task that reuses the connection must not record into the request.
+    #[cfg(feature = "db")]
+    #[tokio::test]
+    async fn a_released_lease_stops_the_timer_while_the_request_runs() {
+        let sink = Arc::new(crate::devtools::QuerySink::for_test(false));
+        let lease = Arc::new(());
+        let mut timer = REQUEST_DEVTOOLS_CAPTURE
+            .scope(Arc::clone(&sink), async {
+                RequestQueryTimer::with_clock(Arc::new(crate::time::SystemClock), Some(&lease))
+            })
+            .await;
+        drop(lease);
+        let t0 = crate::time::MonotonicInstant::ORIGIN;
+        timer.on_start(t0, || {
+            panic!("a statement after release must not be formatted")
+        });
+        timer.on_finish(t0.saturating_add(Duration::from_millis(1)));
+        let (queries, _, _) = sink.take_for_test();
+        assert!(
+            queries.is_empty(),
+            "the sink is still alive but the lease is gone"
+        );
+    }
+
     #[tokio::test]
     async fn request_query_timer_on_start_is_cheap_noop_off_request() {
         let mut timer = RequestQueryTimer::default();
@@ -6108,6 +6350,16 @@ mod tests {
         );
         // No marker (transaction-control / synthetic input) → unchanged.
         assert_eq!(strip_bind_annotation("SELECT 1"), "SELECT 1");
+        // A bind value holding the marker text stays out of the statement.
+        assert_eq!(
+            strip_bind_annotation(r#"SELECT $1 -- binds: ["a -- binds: b"]"#),
+            "SELECT $1"
+        );
+        // The marker inside a SQL literal is part of the statement.
+        assert_eq!(
+            strip_bind_annotation("SELECT '-- binds: example' -- binds: []"),
+            "SELECT '-- binds: example'"
+        );
         assert_eq!(strip_bind_annotation("BEGIN"), "BEGIN");
 
         // A classic N+1: one parent query, then the same per-row child query
@@ -6452,6 +6704,16 @@ mod tests {
     // `Db::checkout` and `#[repository]` code run `SET statement_timeout` on every
     // acquire, which already proves the connection is alive, so the pool skips the
     // extra round trip of deadpool's default `Verified` recycling (#2485).
+    #[cfg(not(feature = "sqlite"))]
+    #[test]
+    fn checkout_set_sql_carries_the_marker_in_the_same_batch() {
+        assert_eq!(checkout_set_sql(5000, None), "SET statement_timeout = 5000");
+        assert_eq!(
+            checkout_set_sql(0, Some("SET autumn.capsule_request = 'abc'")),
+            "SET statement_timeout = 0; SET autumn.capsule_request = 'abc'"
+        );
+    }
+
     #[cfg(not(feature = "sqlite"))]
     #[test]
     fn pg_manager_config_uses_fast_recycling_without_tls() {
@@ -7512,7 +7774,7 @@ mod tests {
     // can still be accurate and is not matched.
     #[test]
     fn no_source_doc_still_calls_the_sqlite_runtime_unwired() {
-        let sources = [
+        let mut sources: Vec<(String, String)> = [
             ("crates/autumn-web/src/db.rs", include_str!("db.rs")),
             ("crates/autumn-web/src/config.rs", include_str!("config.rs")),
             (
@@ -7523,7 +7785,23 @@ mod tests {
                 "docs/guide/sqlite-in-production.md",
                 include_str!("../../../docs/guide/sqlite-in-production.md"),
             ),
-        ];
+        ]
+        .into_iter()
+        .map(|(name, text)| (name.to_owned(), text.to_owned()))
+        .collect();
+        // The config module keeps its sections in `src/config/`.
+        let config_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/config");
+        for entry in std::fs::read_dir(&config_dir).expect("read src/config") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().is_some_and(|ext| ext == "rs") {
+                let name = format!(
+                    "crates/autumn-web/src/config/{}",
+                    path.file_name().expect("file name").to_string_lossy()
+                );
+                let text = std::fs::read_to_string(&path).expect("read config source");
+                sources.push((name, text));
+            }
+        }
         // Split, because this file is one of the files scanned: a phrase
         // written whole here would be a finding against itself.
         let stale = [
@@ -8528,7 +8806,7 @@ pub(crate) mod tls {
     /// `libpq`/`psql` behavior for `require` (which self-signed and
     /// private-CA deployments rely on).
     fn relaxed_connector() -> Result<MakeRustlsConnect, ConnectionError> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = crate::tls_provider::provider();
         let config = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .map_err(|e| {
@@ -8568,7 +8846,7 @@ pub(crate) mod tls {
                 })?;
             }
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = crate::tls_provider::provider();
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| {

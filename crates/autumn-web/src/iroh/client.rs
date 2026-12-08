@@ -18,7 +18,10 @@ use h3::error::{Code, StreamError};
 use super::{APP_ALPN, EndpointId, IrohNode};
 
 type Quic = crate::h3_server::LimitedConnection<super::quic::Connection>;
-type Sender = h3::client::SendRequest<<Quic as h3::quic::Connection<Bytes>>::OpenStreams, Bytes>;
+type Opener = <Quic as h3::quic::Connection<Bytes>>::OpenStreams;
+type Sender = h3::client::SendRequest<Opener, Bytes>;
+type Stream =
+    h3::client::RequestStream<<Opener as h3::quic::OpenStreams<Bytes>>::BidiStream, Bytes>;
 
 /// The most connections a node keeps open to the peers it calls. A call to
 /// another peer still works: its connection closes after the call.
@@ -138,7 +141,7 @@ impl Pool {
 /// `request` carries an absolute URI: h3 sends its authority. A request on
 /// a kept connection that fails before it is sent is sent once more on a
 /// new connection: the old one closed. With `discard_body`, the response
-/// body is not read.
+/// body is not read. A response body over `max_body` bytes fails the call.
 ///
 /// # Errors
 ///
@@ -149,36 +152,10 @@ pub async fn send(
     target: &IrohTarget,
     request: Request<Bytes>,
     discard_body: bool,
+    max_body: Option<usize>,
 ) -> Result<Response<Bytes>, SendError> {
-    let pool = &node.inner.clients;
     let (head, body) = request.into_parts();
-    let (mut generation, mut sender, pooled) =
-        if let Some((generation, sender)) = pool.get(&target.id) {
-            (generation, sender, true)
-        } else {
-            let (generation, sender) = dial(node, target).await?;
-            (generation, sender, false)
-        };
-    let stream = match sender.send_request(request_head(&head)).await {
-        Ok(stream) => stream,
-        Err(_) if pooled => {
-            pool.evict(&target.id, generation);
-            (generation, sender) = dial(node, target).await?;
-            sender
-                .send_request(request_head(&head))
-                .await
-                .map_err(|err| {
-                    pool.evict(&target.id, generation);
-                    SendError::NotSent(format!("sending the request failed: {err}"))
-                })?
-        }
-        Err(err) => {
-            pool.evict(&target.id, generation);
-            return Err(SendError::NotSent(format!(
-                "sending the request failed: {err}"
-            )));
-        }
-    };
+    let stream = open_stream(node, target, &head).await?;
     // The connection stays in the pool: a stream error leaves it usable,
     // and a closed one leaves when its driver stops, or at its next request.
     let failed = |step: &str, err: &StreamError| SendError::Sent(format!("{step} failed: {err}"));
@@ -186,15 +163,19 @@ pub async fn send(
     // before it reads the body (401, 413) and stop the upload: its answer is
     // the result, not the failed upload. A server can also stream its answer
     // from the body, so the upload goes on until the whole response is read.
-    let (mut upload_half, mut stream) = stream.split();
+    let (upload_half, mut stream) = stream.split();
+    let mut upload_half = ResetOnDrop {
+        stream: upload_half,
+        done: false,
+    };
     let mut uploading = true;
     let mut upload_error = None;
     let (response, collected) = {
         let upload = async {
             if !body.is_empty() {
-                upload_half.send_data(body).await?;
+                upload_half.stream.send_data(body).await?;
             }
-            upload_half.finish().await
+            upload_half.stream.finish().await
         };
         tokio::pin!(upload);
         let response = {
@@ -227,8 +208,19 @@ pub async fn send(
                     biased;
                     chunk = stream.recv_data() => {
                         match chunk.map_err(|err| failed("reading the response body", &err))? {
-                            Some(mut chunk) => collected
-                                .extend_from_slice(&chunk.copy_to_bytes(chunk.remaining())),
+                            Some(mut chunk) => {
+                                let size = collected.len().saturating_add(chunk.remaining());
+                                if let Some(max) = max_body
+                                    && size > max
+                                {
+                                    stream.stop_sending(Code::H3_REQUEST_CANCELLED);
+                                    return Err(SendError::Sent(format!(
+                                        "the response body is over {max} bytes"
+                                    )));
+                                }
+                                collected
+                                    .extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
+                            }
                             None => break,
                         }
                     }
@@ -241,10 +233,28 @@ pub async fn send(
     };
     // The whole response is in: the peer does not want the rest of the body.
     if uploading {
-        upload_half.stop_stream(Code::H3_REQUEST_CANCELLED);
+        upload_half.stream.stop_stream(Code::H3_REQUEST_CANCELLED);
     }
+    upload_half.done = true;
     let (parts, ()) = response.into_parts();
     Ok(Response::from_parts(parts, Bytes::from(collected)))
+}
+
+/// The upload half of a request. Dropped before the upload ends (a
+/// cancelled call, an early error), it resets the stream. A plain drop would
+/// send FIN after a part of a DATA frame, and the peer would close the
+/// connection that other requests share.
+struct ResetOnDrop<S: h3::quic::SendStream<Bytes>> {
+    stream: h3::client::RequestStream<S, Bytes>,
+    done: bool,
+}
+
+impl<S: h3::quic::SendStream<Bytes>> Drop for ResetOnDrop<S> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.stream.stop_stream(Code::H3_REQUEST_CANCELLED);
+        }
+    }
 }
 
 /// The head of a request, without its body, for one send.
@@ -255,6 +265,52 @@ fn request_head(parts: &axum::http::request::Parts) -> Request<()> {
     *head.version_mut() = parts.version;
     *head.headers_mut() = parts.headers.clone();
     head
+}
+
+/// Opens a request stream to `target` and sends the request head. It uses
+/// the pooled connection, and dials again once if that connection is gone.
+async fn open_stream(
+    node: &IrohNode,
+    target: &IrohTarget,
+    head: &axum::http::request::Parts,
+) -> Result<Stream, SendError> {
+    let pool = &node.inner.clients;
+    let (mut generation, mut sender, pooled) =
+        if let Some((generation, sender)) = pool.get(&target.id) {
+            (generation, sender, true)
+        } else {
+            let (generation, sender) = dial(node, target).await?;
+            (generation, sender, false)
+        };
+    match sender.send_request(request_head(head)).await {
+        Ok(stream) => Ok(stream),
+        // The head is over the peer's limit. Nothing was sent, and the
+        // connection is still good.
+        Err(StreamError::HeaderTooBig {
+            actual_size,
+            max_size,
+            ..
+        }) => Err(SendError::NotSent(format!(
+            "the request head is {actual_size} bytes; the peer accepts {max_size}"
+        ))),
+        Err(_) if pooled => {
+            pool.evict(&target.id, generation);
+            (generation, sender) = dial(node, target).await?;
+            sender
+                .send_request(request_head(head))
+                .await
+                .map_err(|err| {
+                    pool.evict(&target.id, generation);
+                    SendError::NotSent(format!("sending the request failed: {err}"))
+                })
+        }
+        Err(err) => {
+            pool.evict(&target.id, generation);
+            Err(SendError::NotSent(format!(
+                "sending the request failed: {err}"
+            )))
+        }
+    }
 }
 
 /// Open a connection to `target` and keep it, if the pool has room.

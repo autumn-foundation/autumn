@@ -384,6 +384,48 @@ async fn keyword_search_paginates_with_a_stable_total() {
     assert_eq!(second.total_elements, 2);
 }
 
+// The total rides on the page's rows, so a page with no rows has to get it
+// another way: a first page with no rows means nothing matched, and a page
+// past the end still reports the size of the whole match set.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn an_empty_page_still_reports_the_true_total() {
+    let fixture = Fixture::start().await;
+    for record in corpus() {
+        fixture.index(&[doc(&record)]).await;
+    }
+    let search = |text: &'static str, page: u32, size: u32| {
+        let store = Arc::clone(&fixture.store);
+        async move {
+            store
+                .keyword_search(
+                    &Fixture::definition(),
+                    &KeywordQuery::new(text, PageRequest::new(page, size)),
+                )
+                .await
+                .expect("keyword search")
+        }
+    };
+
+    // The last page is partial and carries the total on its one row.
+    let last = search("rust", 2, 1).await;
+    assert_eq!(last.content.len(), 1);
+    assert_eq!(last.total_elements, 2);
+
+    for page in [3, 50] {
+        let past = search("rust", page, 1).await;
+        assert!(past.content.is_empty(), "page {page}: {:?}", past.content);
+        assert_eq!(past.total_elements, 2, "page {page} past the end");
+    }
+
+    let none = search("nonexistentterm", 1, 10).await;
+    assert!(none.content.is_empty());
+    assert_eq!(none.total_elements, 0);
+    let none_later = search("nonexistentterm", 4, 10).await;
+    assert!(none_later.content.is_empty());
+    assert_eq!(none_later.total_elements, 0);
+}
+
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_blank_query_returns_nothing_rather_than_every_row() {

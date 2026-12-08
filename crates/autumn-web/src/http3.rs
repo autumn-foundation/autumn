@@ -577,8 +577,8 @@ mod tests {
     async fn bind_rejects_a_tls_config_with_no_quic_initial_suite() {
         // QUIC protects its first packets with TLS13_AES_128_GCM_SHA256.
         let provider = Arc::new(rustls::crypto::CryptoProvider {
-            cipher_suites: vec![rustls::crypto::ring::cipher_suite::TLS13_AES_256_GCM_SHA384],
-            ..rustls::crypto::ring::default_provider()
+            cipher_suites: vec![rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384],
+            ..rustls::crypto::CryptoProvider::clone(&crate::tls_provider::provider())
         });
         let key = crate::tls::certified_key_from_pem(
             include_bytes!("../tests/fixtures/tls/localhost.cert.pem"),

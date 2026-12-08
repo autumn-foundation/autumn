@@ -221,12 +221,21 @@ pub(crate) const DEFAULT_N_PLUS_ONE_THRESHOLD: usize = 5;
 /// to be treated as different queries.
 #[must_use]
 pub fn detect_n_plus_one(queries: &[QueryRecord], threshold: usize) -> Option<NPlusOneWarning> {
-    if threshold == 0 || queries.is_empty() {
+    detect_n_plus_one_in(queries.iter().map(|q| q.sql.as_str()), threshold)
+}
+
+/// [`detect_n_plus_one`] over bare SQL texts. The devtools recorder uses it,
+/// so its N+1 banner matches the inspector's.
+pub(crate) fn detect_n_plus_one_in<'a>(
+    sqls: impl IntoIterator<Item = &'a str>,
+    threshold: usize,
+) -> Option<NPlusOneWarning> {
+    if threshold == 0 {
         return None;
     }
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for q in queries {
-        *counts.entry(normalize_sql(&q.sql)).or_insert(0) += 1;
+    for sql in sqls {
+        *counts.entry(normalize_sql(sql)).or_insert(0) += 1;
     }
     counts
         .into_iter()

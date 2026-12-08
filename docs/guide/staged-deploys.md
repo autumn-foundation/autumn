@@ -338,7 +338,79 @@ async fn handler(canary: CanaryRoute) -> String {
 The extractor never fails — a missing or non-truthy header means
 `routed_to_canary == false`.
 
-### 4. Roll back cleanly
+### 4. Decide from the latency distribution
+
+One percentile hides a lot: a canary can keep stable's p99 while its median
+doubles, or grow a second hump of slow requests under p99.
+`autumn canary verdict` compares the whole latency distribution of two request
+logs and tells you whether the canary is slower:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log
+```
+
+```text
+🍂 Canary verdict
+                requests        p50        p90        p99
+   stable          20000     53.0ms     90.9ms     98.5ms
+   canary           1000     61.0ms     90.9ms     98.5ms
+
+   Slowdown 0.159  (chance allows 0.049 at significance 0.01)
+   Speedup  0.019
+
+   ❌ SLOWER: at some latency, 15.9% fewer of the canary's requests had finished than stable's. Roll back.
+```
+
+Each log line is a number of milliseconds, a JSON access-log line with a
+`duration_ms` field (top level or under `fields`), or a text access-log line
+with `duration_ms: ` (the pretty format) or `duration_ms=`. Point it at the access logs of the two cohorts, or at a
+file of latencies you exported from anywhere else. Each log is streamed into a
+fixed-memory `DdSketch` from `autumn-sketch`, and
+the two are compared with a one-sided Kolmogorov-Smirnov test
+(`autumn_sketch::drift`). A canary that got *faster* never fails it.
+
+The command exits `0` when the canary is not slower, `2` when it is, and `1`
+when a log cannot be read, so a pipeline step can gate on it. `--significance`
+sets the false-alarm rate (default `0.01`). `--rollback` also writes the
+rollback flag below when the canary is slower.
+
+#### Which route got slower?
+
+The whole-log test can miss a slow route that carries little traffic. Here
+`/search` is 2% of requests and ten times slower on the canary, and the
+whole log is still within chance. `--by-route` keeps one sketch per
+`METHOD route` (the `method` and `route` fields of the access log) and tests
+each one on its own:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --by-route
+```
+
+```text
+🍂 Canary verdict by route
+      route             stable   canary p50 stable→canary p99 stable→canary  slowdown   allowed
+   ❌ GET /search           40       40    10.1ms→100.5ms    19.9ms→198.4ms     0.900     0.378
+   ✅ (all routes)        2045     2045     10.9ms→10.9ms    19.9ms→100.5ms     0.018     0.053
+   ✅ GET /items/{id}     2000     2000     10.1ms→10.1ms     19.9ms→19.9ms     0.000     0.053
+   ·  POST /login            5        5     30.0ms→30.0ms     30.0ms→30.0ms   too few         -
+
+   3 key(s) tested at significance 3.33e-3 each (0.01 overall, Bonferroni); keys with fewer than 30 requests on either side are not tested.
+
+   ❌ SLOWER: GET /search. Roll back.
+```
+
+Testing many routes at one significance would call some route slower by
+chance alone, so the significance is split evenly over the keys tested
+(the Bonferroni correction): the chance that any key is called slower when
+none is stays at `--significance`. A route needs `--min-requests` (default
+`30`) in each log to be tested. Past `--max-routes` (default `256`) keys, the
+rest share one `(other routes)` sketch, so a log of raw paths still runs in
+bounded memory. The canary log keeps the routes the stable log kept, so
+`(other routes)` holds the same routes on both sides. Lines without a route, such as bare numbers, are grouped
+under `(no route)`. The exit codes and `--rollback` work as above, and the
+rollback reason names the slower routes.
+
+### 5. Roll back cleanly
 
 When the controller decides the canary is unhealthy, it triggers a rollback. The
 running replica notices within ~500 ms and runs the **same graceful-shutdown

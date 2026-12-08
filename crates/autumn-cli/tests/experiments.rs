@@ -326,3 +326,107 @@ async fn experiments_never_leak_credentials_on_failure() {
         "credentials leaked!\nstdout: {stdout}\nstderr: {stderr}",
     );
 }
+
+/// Insert `n` bucketed assignments to `variant`, with actors `<prefix>:<i>`.
+async fn seed_assignments(url: &str, experiment: &str, variant: &str, prefix: &str, n: i32) {
+    apply_sql(
+        url,
+        &[&format!(
+            "INSERT INTO autumn_experiment_assignments (experiment, actor, variant) \
+             SELECT '{experiment}', '{prefix}:' || g, '{variant}' FROM generate_series(1, {n}) g;"
+        )],
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers); run with -- --ignored"]
+async fn experiments_srm_flags_a_lopsided_split_and_reopens_the_window_on_new_weights() {
+    let (_container, url) = start_experiments_db().await;
+    seed_experiment(
+        &url,
+        "checkout_flow",
+        r#"[{"name":"control","weight":50},{"name":"treatment","weight":50}]"#,
+    )
+    .await;
+    // 600/400 under 50/50: chi-square 40, p ≈ 2.5e-10.
+    seed_assignments(&url, "checkout_flow", "control", "c", 600).await;
+    seed_assignments(&url, "checkout_flow", "treatment", "t", 400).await;
+    // Overrides are hand-pinned and must not count.
+    apply_sql(
+        &url,
+        &[
+            "INSERT INTO autumn_experiment_assignments (experiment, actor, variant, is_override) \
+           SELECT 'checkout_flow', 'qa:' || g, 'treatment', TRUE FROM generate_series(1, 200) g;",
+        ],
+    )
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let envs = [("AUTUMN_DATABASE__URL", url.as_str())];
+
+    let (stdout, stderr, code) =
+        common::run_autumn(tmp.path(), &["experiments", "srm", "checkout_flow"], &envs);
+    assert_eq!(code, Some(3), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("Sample ratio mismatch"), "stdout: {stdout}");
+    assert!(stdout.contains("all assignments"), "stdout: {stdout}");
+
+    let (stdout, _, code) = common::run_autumn(
+        tmp.path(),
+        &["experiments", "srm", "checkout_flow", "--json"],
+        &envs,
+    );
+    assert_eq!(code, Some(3));
+    let report: serde_json::Value = serde_json::from_str(&stdout).expect("srm --json is JSON");
+    assert_eq!(report["verdict"], "mismatch");
+    assert_eq!(report["total"], 1_000, "overrides excluded: {report}");
+
+    // New weights open a new window: the old assignments no longer count.
+    run_autumn_ok(
+        tmp.path(),
+        &[
+            "experiments",
+            "set-weights",
+            "checkout_flow",
+            "control=60,treatment=40",
+        ],
+        &envs,
+    );
+    let (stdout, _) = run_autumn_ok(
+        tmp.path(),
+        &["experiments", "srm", "checkout_flow", "--json"],
+        &envs,
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["verdict"], "inconclusive", "{report}");
+    assert_eq!(report["total"], 0);
+    assert!(report["since"].is_string(), "{report}");
+
+    // 600/400 under the new 60/40 weights.
+    seed_assignments(&url, "checkout_flow", "control", "c2", 600).await;
+    seed_assignments(&url, "checkout_flow", "treatment", "t2", 400).await;
+    // Inside the default settle time they do not count yet: a replica may
+    // still have been bucketing with the old weights.
+    let (stdout, _) = run_autumn_ok(
+        tmp.path(),
+        &["experiments", "srm", "checkout_flow", "--json"],
+        &envs,
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["total"], 0, "{report}");
+    // With no settle time they count, and the split is healthy.
+    let (stdout, _) = run_autumn_ok(
+        tmp.path(),
+        &["experiments", "srm", "checkout_flow", "--settle", "0"],
+        &envs,
+    );
+    assert!(
+        stdout.contains("No sample ratio mismatch"),
+        "stdout: {stdout}"
+    );
+
+    run_autumn_fail(
+        tmp.path(),
+        &["experiments", "srm", "no_such_experiment"],
+        &envs,
+    );
+}

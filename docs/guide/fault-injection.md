@@ -137,7 +137,7 @@ if let Some(faults) = state.extension::<FaultInjection>() {
     faults.disarm("ops@example.com", "game day over").await;
     faults.arm("ops@example.com").await;
     let snapshot = faults.snapshot();
-    tracing::info!(armed = snapshot.armed, injected = snapshot.injected);
+    autumn_web::reexports::tracing::info!(armed = snapshot.armed, injected = snapshot.injected);
 }
 ```
 

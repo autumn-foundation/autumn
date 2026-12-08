@@ -942,8 +942,7 @@ pub async fn counter_cache_after_insert<M: Send + Sync + 'static>(
             continue;
         }
         if let Some(parent_id) = (spec.fk_of)(record) {
-            let scope = TenantScope::SameTenantAsChild((spec.pk_of)(record));
-            contributions.push((index, parent_id, contrib, scope));
+            contributions.push((index, parent_id, contrib, live_scope(spec, record)));
         }
     }
     apply_ordered(conn, specs, contributions).await
@@ -977,8 +976,7 @@ pub async fn counter_cache_after_insert_many<M: Send + Sync + 'static>(
                 continue;
             }
             if let Some(parent_id) = (spec.fk_of)(record) {
-                let scope = TenantScope::SameTenantAsChild((spec.pk_of)(record));
-                contributions.push((index, parent_id, contrib, scope));
+                contributions.push((index, parent_id, contrib, live_scope(spec, record)));
             }
         }
     }
@@ -1028,11 +1026,13 @@ pub type CapturedContributions = Vec<(i64, Vec<CapturedContribution>)>;
 ///
 /// Folding several children of one parent into a single `+ n` is a pure
 /// optimization: re-parenting 1000 children becomes two statements rather than
-/// 2000. It is only sound when the association has no tenant column, since the
-/// tenant predicate is scoped to a single witness child and a mixed-tenant batch
-/// folded behind one arbitrary witness would either sweep cross-tenant children
-/// into the increment or drop legitimate ones. Tenant-scoped specs therefore
-/// keep one statement per contribution — in the same global order.
+/// 2000. A tenant-scoped leg folds only children that carry the same tenant
+/// ([`TenantScope::Captured`] with equal values): each delta is guarded by "the
+/// parent sits in this tenant", so a mixed-tenant batch folded behind one
+/// tenant would either sweep cross-tenant children into the increment or drop
+/// legitimate ones. A delta scoped by a probe of one witness child
+/// ([`TenantScope::SameTenantAsChild`]) keeps its own statement, in the same
+/// global order.
 async fn apply_ordered<M: 'static>(
     conn: &mut RuntimeConnection,
     specs: &[CounterCacheSpec<M>],
@@ -1058,17 +1058,24 @@ fn fold_and_order<M: 'static>(
     // when no `i64` could hold an intermediate sum (`[MAX, MAX, -MAX, -MAX]`
     // is zero, not two statements the database would refuse).
     let mut totals: Vec<(usize, i64, i128, TenantScope)> = Vec::with_capacity(contributions.len());
-    // `(spec, parent)` -> where that parent's running total lives in `totals`.
-    let mut seen: HashMap<(usize, i64), usize> = HashMap::new();
+    // `(spec, parent, tenant)` -> where that running total lives in `totals`.
+    // The tenant is `None` for an untenanted leg, whose deltas all fold.
+    let mut seen: HashMap<(usize, i64, Option<Option<String>>), usize> = HashMap::new();
     for (spec_index, parent_id, delta, scope) in contributions {
-        if specs[spec_index].tenant_column.is_some() {
-            totals.push((spec_index, parent_id, i128::from(delta), scope));
-            continue;
-        }
-        if let Some(&at) = seen.get(&(spec_index, parent_id)) {
+        let tenant = if specs[spec_index].tenant_column.is_some() {
+            let TenantScope::Captured(tenant) = &scope else {
+                totals.push((spec_index, parent_id, i128::from(delta), scope));
+                continue;
+            };
+            Some(tenant.clone())
+        } else {
+            None
+        };
+        let key = (spec_index, parent_id, tenant);
+        if let Some(&at) = seen.get(&key) {
             totals[at].2 += i128::from(delta);
         } else {
-            seen.insert((spec_index, parent_id), totals.len());
+            seen.insert(key, totals.len());
             totals.push((spec_index, parent_id, i128::from(delta), scope));
         }
     }
@@ -1094,9 +1101,9 @@ fn fold_and_order<M: 'static>(
 /// Order each tenant-scoped parent's deltas so their running sum stays between
 /// zero and their total.
 ///
-/// A tenant-scoped leg cannot fold: each delta is guarded by its own child's
-/// tenant, and two children of one parent need not share one. What it can do
-/// is choose the order. Walking toward the total and stepping back past it
+/// A tenant-scoped leg folds only within one tenant: each delta is guarded by
+/// its own child's tenant, and two children of one parent need not share one.
+/// What it can do across tenants is choose the order. Walking toward the total and stepping back past it
 /// keeps every prefix within `[min(0, total), max(0, total)]` whenever the
 /// deltas allow it at all, so `[MAX, MAX, -MAX]` goes out as `MAX, -MAX, MAX`
 /// and a parent whose start and end both fit never passes through a value
@@ -1582,9 +1589,27 @@ pub async fn counter_cache_after_update<M: Send + Sync + 'static>(
         // Collected, not applied: every delta goes out in one global lock order
         // (see `apply_ordered`), so two transactions swapping children between
         // the same parents cannot lock them in opposite orders.
-        push_diff(index, old, new, (spec.pk_of)(record), &mut moves);
+        push_diff(index, old, new, live_scope(spec, record), &mut moves);
     }
     apply_ordered(conn, specs, moves).await
+}
+
+/// How a delta onto `record`'s parent is confined to `record`'s tenant.
+///
+/// A tenant-scoped leg whose child carries the tenant as a field reads it off
+/// the record, which is the row as the mutation just wrote it, and scopes the
+/// delta by that value ([`TenantScope::Captured`]). It is the same predicate
+/// as an `EXISTS` probe of the child row ("the parent sits in the child's
+/// tenant"), with the tenant spelled as text instead of read back, and two
+/// children of one parent in one tenant then share a predicate, so
+/// [`fold_and_order`] can fold them into one statement. A leg without
+/// [`CounterCacheSpec::tenant_of`] keeps the probe of the child row, and an
+/// untenanted leg emits no predicate either way.
+fn live_scope<M: 'static>(spec: &CounterCacheSpec<M>, record: &M) -> TenantScope {
+    match (spec.tenant_column, spec.tenant_of) {
+        (Some(_), Some(tenant_of)) => TenantScope::Captured(tenant_of(record)),
+        _ => TenantScope::SameTenantAsChild((spec.pk_of)(record)),
+    }
 }
 
 /// A record's `(parent, contribution)` after a mutation, or `None` when it
@@ -1612,8 +1637,8 @@ fn contribution_of<M: 'static>(spec: &CounterCacheSpec<M>, record: &M) -> Captur
 /// weight onto the new one, each skipped when it is 0, so a row the filter
 /// rejects never touches a parent row.
 ///
-/// The new side is always scoped by the child row as it now is. The old side
-/// is too, unless the tenant changed: then the row no longer says which tenant
+/// The new side is always scoped by `live`, the child row's tenant as it now
+/// is (see [`live_scope`]). The old side is too, unless the tenant changed: then the row no longer says which tenant
 /// the old parent sits in, so the removal is scoped by the tenant the capture
 /// read, and a parent left behind in the old tenant is found rather than
 /// missed.
@@ -1621,13 +1646,12 @@ fn push_diff(
     index: usize,
     old: CapturedContribution,
     new: CapturedContribution,
-    witness: i64,
+    live: TenantScope,
     out: &mut Vec<Contribution>,
 ) {
     if old == new {
         return;
     }
-    let live = TenantScope::SameTenantAsChild(witness);
     let new_tenant = new.as_ref().and_then(|new| new.tenant.clone());
     if let (Some(old), Some(new)) = (&old, &new)
         && old.parent == new.parent
@@ -1817,7 +1841,13 @@ pub async fn counter_cache_after_update_many<M: Send + Sync + 'static>(
             };
             let old = before[found].1.get(index).cloned().flatten();
             let new = contribution_of(spec, record);
-            push_diff(index, old, new, child_id, &mut contributions);
+            push_diff(
+                index,
+                old,
+                new,
+                live_scope(spec, record),
+                &mut contributions,
+            );
         }
     }
     apply_ordered(conn, specs, contributions).await
@@ -1892,13 +1922,23 @@ pub async fn counter_cache_after_upsert_many<M: Send + Sync + 'static>(
                     if let Some(new) = new
                         && new.contrib != 0
                     {
-                        let scope = TenantScope::SameTenantAsChild(child_id);
-                        contributions.push((index, new.parent, new.contrib, scope));
+                        contributions.push((
+                            index,
+                            new.parent,
+                            new.contrib,
+                            live_scope(spec, record),
+                        ));
                     }
                 }
                 Some(old_fks) => {
                     let old = old_fks.get(index).cloned().flatten();
-                    push_diff(index, old, new, child_id, &mut contributions);
+                    push_diff(
+                        index,
+                        old,
+                        new,
+                        live_scope(spec, record),
+                        &mut contributions,
+                    );
                 }
             }
         }
@@ -2465,6 +2505,118 @@ mod tests {
         );
     }
 
+    /// One tenant-scoped leg onto `posts`, whose child carries the tenant.
+    fn tenant_leg() -> Vec<CounterCacheSpec<Dummy>> {
+        let mut posts = spec(false);
+        posts.tenant_column = Some("tenant_id");
+        posts.tenant_of = Some(|_| Some("acme".to_owned()));
+        vec![posts]
+    }
+
+    fn in_tenant(tenant: &str) -> TenantScope {
+        TenantScope::Captured(Some(tenant.to_owned()))
+    }
+
+    #[test]
+    fn a_tenant_scoped_leg_scopes_a_delta_by_the_tenant_the_record_carries() {
+        // The child carries the tenant as a field: the delta is scoped by that
+        // value, not by a probe of the child row.
+        let specs = tenant_leg();
+        assert_eq!(live_scope(&specs[0], &Dummy), in_tenant("acme"));
+        // Without `tenant_of` the probe stays, and an untenanted leg has no
+        // predicate to scope.
+        let mut probe = specs[0];
+        probe.tenant_of = None;
+        assert_eq!(
+            live_scope(&probe, &Dummy),
+            TenantScope::SameTenantAsChild(1)
+        );
+        assert_eq!(
+            live_scope(&spec(false), &Dummy),
+            TenantScope::SameTenantAsChild(1)
+        );
+    }
+
+    #[test]
+    fn tenant_scoped_children_of_one_parent_in_one_tenant_fold_into_one_statement() {
+        // A `save_many` chunk of one tenant's comments: one `UPDATE` per
+        // parent, not one per comment.
+        let specs = tenant_leg();
+        let ordered = fold_and_order(
+            &specs,
+            vec![
+                (0, 9, 1, in_tenant("acme")),
+                (0, 2, 1, in_tenant("acme")),
+                (0, 9, 1, in_tenant("acme")),
+                (0, 2, 1, in_tenant("acme")),
+                (0, 9, 1, in_tenant("acme")),
+            ],
+        );
+        assert_eq!(
+            ordered,
+            vec![(0, 2, 2, in_tenant("acme")), (0, 9, 3, in_tenant("acme"))]
+        );
+    }
+
+    #[test]
+    fn tenant_scoped_children_in_different_tenants_never_fold_together() {
+        // A child naming another tenant's parent moves nothing, so it must keep
+        // its own predicate: folded behind `acme` it would count, and folded
+        // behind `globex` it would drop the legitimate ones.
+        let specs = tenant_leg();
+        let ordered = fold_and_order(
+            &specs,
+            vec![
+                (0, 2, 1, in_tenant("acme")),
+                (0, 2, 1, in_tenant("globex")),
+                (0, 2, 1, in_tenant("acme")),
+                (0, 2, 1, TenantScope::Captured(None)),
+                (0, 2, 1, TenantScope::Captured(None)),
+            ],
+        );
+        // One statement per tenant; `order_tenant_runs` puts the larger
+        // deltas of a run first.
+        assert_eq!(
+            ordered,
+            vec![
+                (0, 2, 2, in_tenant("acme")),
+                (0, 2, 2, TenantScope::Captured(None)),
+                (0, 2, 1, in_tenant("globex")),
+            ]
+        );
+        // A delta scoped by a probe of one child row is that child's alone.
+        let ordered = fold_and_order(
+            &specs,
+            vec![
+                (0, 2, 1, TenantScope::SameTenantAsChild(10)),
+                (0, 2, 1, TenantScope::SameTenantAsChild(11)),
+                (0, 2, 1, in_tenant("acme")),
+            ],
+        );
+        assert_eq!(ordered.len(), 3, "{ordered:?}");
+    }
+
+    #[test]
+    fn a_folded_tenant_total_past_i64_goes_out_in_same_sign_pieces() {
+        let specs = tenant_leg();
+        let ordered = fold_and_order(
+            &specs,
+            vec![
+                (0, 2, i64::MAX, in_tenant("acme")),
+                (0, 2, i64::MAX, in_tenant("acme")),
+                (0, 2, -i64::MAX, in_tenant("acme")),
+                (0, 2, 3, in_tenant("acme")),
+            ],
+        );
+        assert_eq!(
+            ordered,
+            vec![
+                (0, 2, i64::MAX, in_tenant("acme")),
+                (0, 2, 3, in_tenant("acme"))
+            ]
+        );
+    }
+
     #[test]
     fn a_net_total_no_single_delta_can_carry_goes_out_in_same_sign_pieces() {
         // Two children each weighing `i64::MAX` onto one parent: the sum is
@@ -2548,7 +2700,7 @@ mod tests {
             0,
             Some(captured(7, i64::MIN)),
             Some(captured(7, i64::MAX)),
-            1,
+            TenantScope::SameTenantAsChild(1),
             &mut out,
         );
         assert_eq!(
@@ -2573,7 +2725,13 @@ mod tests {
 
         // An ordinary edit is still one delta for the difference.
         let mut out = Vec::new();
-        push_diff(0, Some(captured(7, 3)), Some(captured(7, 10)), 1, &mut out);
+        push_diff(
+            0,
+            Some(captured(7, 3)),
+            Some(captured(7, 10)),
+            TenantScope::SameTenantAsChild(1),
+            &mut out,
+        );
         assert_eq!(out, vec![(0, 7, 7, TenantScope::SameTenantAsChild(1))]);
     }
 
@@ -2584,7 +2742,13 @@ mod tests {
         // whose sum is the whole, rather than wrapping to `i64::MIN` again and
         // moving the parent the wrong way by 2^63.
         let mut out = Vec::new();
-        push_diff(0, Some(captured(7, i64::MIN)), None, 1, &mut out);
+        push_diff(
+            0,
+            Some(captured(7, i64::MIN)),
+            None,
+            TenantScope::SameTenantAsChild(1),
+            &mut out,
+        );
         assert_eq!(
             out,
             vec![
@@ -2604,7 +2768,7 @@ mod tests {
             0,
             Some(captured(7, i64::MIN)),
             Some(captured(8, 4)),
-            1,
+            TenantScope::SameTenantAsChild(1),
             &mut out,
         );
         assert_eq!(
@@ -2677,7 +2841,7 @@ mod tests {
             0,
             Some(captured_in(7, 3, Some("a"))),
             Some(captured_in(7, 3, Some("b"))),
-            1,
+            TenantScope::SameTenantAsChild(1),
             &mut out,
         );
         assert_eq!(
@@ -2691,7 +2855,7 @@ mod tests {
             0,
             Some(captured_in(7, 3, Some("a"))),
             Some(captured_in(8, 3, Some("b"))),
-            1,
+            TenantScope::SameTenantAsChild(1),
             &mut out,
         );
         assert_eq!(
@@ -2705,7 +2869,7 @@ mod tests {
             0,
             Some(captured_in(7, 1, None)),
             Some(captured_in(7, 1, Some("b"))),
-            1,
+            TenantScope::SameTenantAsChild(1),
             &mut out,
         );
         assert_eq!(
@@ -2722,7 +2886,7 @@ mod tests {
             0,
             Some(captured_in(7, 3, Some("a"))),
             Some(captured_in(7, 10, Some("a"))),
-            1,
+            TenantScope::SameTenantAsChild(1),
             &mut out,
         );
         assert_eq!(out, vec![(0, 7, 7, live)]);
@@ -2730,7 +2894,13 @@ mod tests {
         // Unparented after a tenant change: the removal is still under the old
         // tenant, and nothing is added.
         let mut out = Vec::new();
-        push_diff(0, Some(captured_in(7, 3, Some("a"))), None, 1, &mut out);
+        push_diff(
+            0,
+            Some(captured_in(7, 3, Some("a"))),
+            None,
+            TenantScope::SameTenantAsChild(1),
+            &mut out,
+        );
         assert_eq!(out, vec![(0, 7, -3, was_a)]);
     }
 
@@ -3019,18 +3189,36 @@ mod tests {
     fn a_filter_flip_on_the_same_parent_is_one_delta() {
         let mut out = Vec::new();
         // Unpublished (0) -> published (1) with the parent unchanged.
-        push_diff(0, Some(captured(4, 0)), Some(captured(4, 1)), 11, &mut out);
+        push_diff(
+            0,
+            Some(captured(4, 0)),
+            Some(captured(4, 1)),
+            TenantScope::SameTenantAsChild(11),
+            &mut out,
+        );
         assert_eq!(out, vec![(0, 4, 1, TenantScope::SameTenantAsChild(11))]);
 
         // A rejected row that stays rejected moves nothing, even across a
         // reparent: neither side has a weight to move.
         out.clear();
-        push_diff(0, Some(captured(4, 0)), Some(captured(5, 0)), 11, &mut out);
+        push_diff(
+            0,
+            Some(captured(4, 0)),
+            Some(captured(5, 0)),
+            TenantScope::SameTenantAsChild(11),
+            &mut out,
+        );
         assert!(out.is_empty(), "{out:?}");
 
         // A reparent of a qualifying row moves both ends.
         out.clear();
-        push_diff(0, Some(captured(4, 3)), Some(captured(5, 3)), 11, &mut out);
+        push_diff(
+            0,
+            Some(captured(4, 3)),
+            Some(captured(5, 3)),
+            TenantScope::SameTenantAsChild(11),
+            &mut out,
+        );
         assert_eq!(
             out,
             vec![
@@ -3041,7 +3229,13 @@ mod tests {
 
         // A weight edit on an unchanged parent is the difference only.
         out.clear();
-        push_diff(0, Some(captured(4, 3)), Some(captured(4, 10)), 11, &mut out);
+        push_diff(
+            0,
+            Some(captured(4, 3)),
+            Some(captured(4, 10)),
+            TenantScope::SameTenantAsChild(11),
+            &mut out,
+        );
         assert_eq!(out, vec![(0, 4, 7, TenantScope::SameTenantAsChild(11))]);
     }
 

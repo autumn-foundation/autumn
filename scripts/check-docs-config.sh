@@ -7496,7 +7496,7 @@ def self_test():
     # A quoted name counts as its accessor's ARGUMENT, not as its neighbour. The
     # window this replaced took a name off any line within three of a call.
     _acc_for, real_index = accessor(ROOT, test_module_files(ROOT))
-    real_acc = _acc_for('crates/autumn-web/src/config.rs')
+    real_acc = _acc_for('crates/autumn-web/src/config/load.rs')
 
     def args_of(text, acc=ACCESSOR, index=None):
         m = acc.search(text)
@@ -7525,7 +7525,7 @@ def self_test():
     # about the calls rather than a table of arities.
     # …read through the accessor of the module that DEFINES the helper, since
     # `override_string` is the media plugin's function and means nothing in
-    # `config.rs`. That scoping is the point, so the test asks the right file.
+    # `config/load.rs`. That scoping is the point, so the test asks the right file.
     # A MODULE import is not a macro shadow: Rust keeps the namespaces apart,
     # so `use std::env;` leaves `env!` the std macro. Reading the local
     # spelling alone withheld the alternative from most of the tree.
@@ -7553,7 +7553,7 @@ def self_test():
     # environment IN THAT MODULE, and nothing is admitted on its spelling.
     case('an env-prefixed receiver is not an accessor',
          (bool(_media_acc.search('envelope.var("AUTUMN_LOG__LEVL")')),
-          bool(_acc_for('crates/autumn-web/src/config.rs')
+          bool(_acc_for('crates/autumn-web/src/config/load.rs')
                .search('envelope.var("AUTUMN_LOG__LEVL")'))),
          (False, False))
     case('…nor is an env-prefixed function name',
@@ -7568,12 +7568,12 @@ def self_test():
     case('the receiver rules are scoped to the modules that declare them',
          [bool(_acc_for(f).search('let v = env.get("AUTUMN_LOG__LEVEL");'))
           for f in ('crates/autumn-web/src/lib.rs', 'crates/autumn-cli/src/main.rs',
-                    'crates/autumn-web/src/config.rs')],
+                    'crates/autumn-web/src/config/load.rs')],
          [False, False, True])
     # The house `Env` trait is still read as a method, which is what the first
     # cut of this rule dropped 27 names by refusing.
     case('an Env-typed receiver still reads',
-         bool(_acc_for('crates/autumn-web/src/config.rs')
+         bool(_acc_for('crates/autumn-web/src/config/load.rs')
               .search('env.var("AUTUMN_MASTER_KEY")')), True)
     case('the environment type is read out of the helper signature',
          (_env_param_type('target: &mut String, '
@@ -7709,7 +7709,7 @@ def self_test():
     # and the scan computes its own spans over the body it is scanning — so
     # what crosses between derivation and scan is a module NAME, never an
     # offset.
-    _scoped = _acc_for('crates/autumn-web/src/config.rs')
+    _scoped = _acc_for('crates/autumn-web/src/config/load.rs')
     # Visibility is by PREFIX, which is what a Rust binding does: an inner
     # block sees the function's parameters and the module's items, a sibling
     # sees neither. Asserted on a constructed scope table rather than on the
@@ -8281,7 +8281,7 @@ def self_test():
     # …and the receiver must be an ENVIRONMENT one, derived from the tree and
     # SCOPED to the file that declares it: a binding name is file-local, while
     # a type name is not. `inner` is a field of a wrapper in `deploy.rs`, so it
-    # is an accessor there and an ordinary method name in `config.rs`. `off` is
+    # is an accessor there and an ordinary method name in `config/load.rs`. `off` is
     # bound only inside a test module, so it is derived nowhere — which costs
     # nothing, since the calls using it are test code and already masked.
     case('an accessor needs an environment receiver, scoped to its file',
@@ -8300,7 +8300,7 @@ def self_test():
     # …and BARE `env::var(` is the std accessor only where the file imported
     # `std::env`. It used to be spelled into the base pattern, which is what
     # let `crate::env::var(…)` — an ordinary module somebody named `env` — read
-    # as std. `config.rs` does not import it and `system_info.rs` does, so the
+    # as std. `config/load.rs` does not import it and `system_info.rs` does, so the
     # same call text is an accessor in one file and not in the other; the
     # qualified path needs no import in either.
     case('a bare env:: path is the std module only where it is imported',

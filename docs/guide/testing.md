@@ -679,12 +679,12 @@ use autumn_web::time::{Clock, SignedDuration, TickingClock, Timestamp};
 use std::time::Duration;
 
 #[get("/token")]
-async fn check_token(clock: Clock) -> axum::http::StatusCode {
+async fn check_token(clock: Clock) -> autumn_web::reexports::axum::http::StatusCode {
     let issued: Timestamp = "2025-01-01T00:00:00Z".parse().unwrap();
     if clock.now() < issued + SignedDuration::from_hours(30 * 24) {
-        axum::http::StatusCode::OK
+        autumn_web::reexports::axum::http::StatusCode::OK
     } else {
-        axum::http::StatusCode::UNAUTHORIZED
+        autumn_web::reexports::axum::http::StatusCode::UNAUTHORIZED
     }
 }
 

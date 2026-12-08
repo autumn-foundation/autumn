@@ -93,8 +93,13 @@ impl TrustFixture {
             .rotations
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
-        let later = filetime::FileTime::from_unix_time(now_unix() + nth, 0);
-        filetime::set_file_mtime(path, later).expect("set mtime");
+        let later = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs((now_unix() + nth).unsigned_abs());
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(later))
+            .expect("set mtime");
     }
 }
 
@@ -253,7 +258,7 @@ pub async fn mtls_get_with_headers(
 /// cache — which is what a long-lived client does, and the only way to observe
 /// whether the listener allows resumption.
 pub fn client_config(client: Option<(&str, &str)>) -> Arc<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("protocol versions")

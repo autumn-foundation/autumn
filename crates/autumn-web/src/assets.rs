@@ -337,6 +337,30 @@ pub fn asset_url(path: &str) -> String {
     compiled_asset_url(path).unwrap_or_else(|| app_asset_url(path))
 }
 
+/// [`asset_url`] as an [`autumn_ui::AssetUrls`], for markup from a UI crate.
+///
+/// autumn-ui markup names each file by its served path
+/// (`"/static/css/app.css"`). This gives the URL [`asset_url`] gives for it:
+/// content-hashed where the file has a fingerprint. A path outside
+/// `/static/` comes back as it is.
+///
+/// ```rust
+/// use autumn_ui::AssetUrls as _;
+/// use autumn_web::assets::Fingerprinted;
+///
+/// assert_eq!(Fingerprinted.url("/_autumn/ui/x"), "/_autumn/ui/x");
+/// assert!(Fingerprinted.url("/static/css/app.css").starts_with("/static/css/app."));
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Fingerprinted;
+
+impl autumn_ui::AssetUrls for Fingerprinted {
+    fn url(&self, path: &'static str) -> String {
+        path.strip_prefix("/static/")
+            .map_or_else(|| path.to_owned(), asset_url)
+    }
+}
+
 /// [`asset_url`] for a file in the app's own `static/` tree: the manifest
 /// lookup alone, without the compiled-asset lookup.
 fn app_asset_url(path: &str) -> String {
@@ -1143,5 +1167,32 @@ mod cache_control_service_tests {
         assert!(cache_control_for_request(&req("/static/a.css?v=1")).is_some());
         assert!(cache_control_for_request(&req("/static")).is_none());
         assert!(cache_control_for_request(&req("/")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod fingerprinted_tests {
+    use super::{Fingerprinted, asset_url};
+    use autumn_ui::AssetUrls as _;
+
+    #[test]
+    fn a_static_path_gets_the_asset_url() {
+        assert_eq!(
+            Fingerprinted.url("/static/css/app.css"),
+            asset_url("css/app.css")
+        );
+    }
+
+    #[cfg(feature = "htmx")]
+    #[test]
+    fn a_framework_script_gets_its_hashed_url() {
+        let url = Fingerprinted.url(crate::htmx::HTMX_JS_PATH);
+        assert_ne!(url, crate::htmx::HTMX_JS_PATH);
+        assert!(super::is_fingerprinted_path(&url), "{url}");
+    }
+
+    #[test]
+    fn a_path_outside_static_is_unchanged() {
+        assert_eq!(Fingerprinted.url("/_stories/x"), "/_stories/x");
     }
 }

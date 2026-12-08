@@ -55,7 +55,7 @@ pub fn ceiling_ms(base: u64, cap: u64, retry: u64) -> (r: u64)
         lemma_pow2_pos(retry as nat);
     }
     // `base.saturating_mul(factor)`.
-    let p = Ghost(pow2(retry as nat));
+    let p: Ghost<nat> = Ghost(pow2(retry as nat));
     let raw: u64 = if base > u64::MAX / factor {
         proof {
             assert(base as nat * factor as nat > u64::MAX) by (nonlinear_arith)

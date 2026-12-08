@@ -17,7 +17,9 @@
 //!      test `DATABASE_URL` exported, forwarding any trailing arguments to the
 //!      test harness after a `--` separator (mirroring `cargo test -- <args>`),
 //!      so `autumn test -- --nocapture some_test` runs
-//!      `cargo test -- --nocapture some_test`.
+//!      `cargo test -- --nocapture some_test`. In a root package with
+//!      workspace members and no `default-members`, it adds `--workspace`, so
+//!      the members' tests run too.
 //!
 //! The command refuses to run against a database whose name cannot be made
 //! test-shaped, mirroring the production-safety guardrails of `autumn migrate`
@@ -70,9 +72,11 @@ pub fn run(reset: bool, cargo_args: &[String]) -> ! {
 
     run_step("migrate", &["migrate"], &test_url);
 
+    // `autumn.toml` is read from the current directory, so `Cargo.toml` is too.
+    let workspace = std::fs::read_to_string("Cargo.toml").is_ok_and(|m| needs_workspace_flag(&m));
     eprintln!("\u{2500}\u{2500} cargo test \u{2500}\u{2500}");
     let status = Command::new("cargo")
-        .args(cargo_test_args(cargo_args))
+        .args(cargo_test_args(cargo_args, workspace))
         .env("AUTUMN_ENV", "test")
         .env("DATABASE_URL", &test_url)
         .env("AUTUMN_DATABASE__PRIMARY_URL", &test_url)
@@ -98,14 +102,38 @@ pub fn run(reset: bool, cargo_args: &[String]) -> ! {
 /// `user_args` arrives as `["--nocapture", "some_test"]`. Passing those straight
 /// to `cargo test` would make cargo reject `--nocapture` as an unknown flag; the
 /// `--` separator must be reinserted so they reach the harness instead. When
-/// there are no user args, plain `cargo test` (no trailing `--`) is emitted.
-fn cargo_test_args(user_args: &[String]) -> Vec<String> {
+/// there are no user args, no `--` is added.
+///
+/// `workspace` adds `--workspace` before the `--`, so every member's tests run.
+fn cargo_test_args(user_args: &[String], workspace: bool) -> Vec<String> {
     let mut args = vec!["test".to_owned()];
+    if workspace {
+        args.push("--workspace".to_owned());
+    }
     if !user_args.is_empty() {
         args.push("--".to_owned());
         args.extend(user_args.iter().cloned());
     }
     args
+}
+
+/// Whether `autumn test` must add `--workspace` for the `Cargo.toml` text
+/// `manifest`. True for a root package with workspace members and no
+/// `default-members`, such as an app made by `autumn new --ui`: there a bare
+/// `cargo test` tests only the root package.
+pub fn needs_workspace_flag(manifest: &str) -> bool {
+    let Ok(manifest) = manifest.parse::<toml::Table>() else {
+        return false;
+    };
+    let Some(workspace) = manifest.get("workspace").and_then(toml::Value::as_table) else {
+        return false;
+    };
+    manifest.contains_key("package")
+        && !workspace.contains_key("default-members")
+        && workspace
+            .get("members")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|members| !members.is_empty())
 }
 
 /// Run one provisioning step by self-invoking the `autumn` binary with the test
@@ -232,14 +260,14 @@ mod tests {
 
     #[test]
     fn cargo_test_args_empty_input_is_plain_test() {
-        assert_eq!(cargo_test_args(&[]), vec!["test".to_owned()]);
+        assert_eq!(cargo_test_args(&[], false), vec!["test".to_owned()]);
     }
 
     #[test]
     fn cargo_test_args_forwards_harness_args_after_separator() {
         let user = vec!["--nocapture".to_owned(), "some_test".to_owned()];
         assert_eq!(
-            cargo_test_args(&user),
+            cargo_test_args(&user, false),
             vec!["test", "--", "--nocapture", "some_test"]
         );
     }
@@ -247,7 +275,45 @@ mod tests {
     #[test]
     fn cargo_test_args_forwards_single_filter_after_separator() {
         let user = vec!["my_filter".to_owned()];
-        assert_eq!(cargo_test_args(&user), vec!["test", "--", "my_filter"]);
+        assert_eq!(
+            cargo_test_args(&user, false),
+            vec!["test", "--", "my_filter"]
+        );
+    }
+
+    #[test]
+    fn cargo_test_args_put_workspace_before_the_separator() {
+        assert_eq!(cargo_test_args(&[], true), vec!["test", "--workspace"]);
+        let user = vec!["my_filter".to_owned()];
+        assert_eq!(
+            cargo_test_args(&user, true),
+            vec!["test", "--workspace", "--", "my_filter"]
+        );
+    }
+
+    #[test]
+    fn a_root_package_with_members_needs_workspace_flag() {
+        let manifest = "[package]\nname = \"shop\"\n\n[workspace]\nmembers = [\"shop-ui\"]\n";
+        assert!(needs_workspace_flag(manifest));
+    }
+
+    #[test]
+    fn manifests_without_skipped_members_keep_a_bare_cargo_test() {
+        for manifest in [
+            // A standalone app: the scaffold's empty workspace table.
+            "[package]\nname = \"shop\"\n\n[workspace]\n",
+            // A member of a larger workspace.
+            "[package]\nname = \"shop\"\n",
+            // A virtual workspace already tests every member.
+            "[workspace]\nmembers = [\"a\", \"b\"]\n",
+            // The app chose its default members.
+            "[package]\nname = \"shop\"\n[workspace]\nmembers = [\"shop-ui\"]\ndefault-members = [\".\"]\n",
+            "[package]\nname = \"shop\"\n[workspace]\nmembers = []\n",
+            "not toml [",
+            "",
+        ] {
+            assert!(!needs_workspace_flag(manifest), "{manifest}");
+        }
     }
 
     #[test]

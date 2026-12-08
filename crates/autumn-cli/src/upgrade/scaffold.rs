@@ -92,6 +92,9 @@ struct ManifestFile {
     daemon: bool,
     #[serde(default)]
     bundled_pg: bool,
+    /// Written only when set, so a manifest from before `--ui` reads the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ui: bool,
     /// Paths the developer has claimed as theirs. A plain list of names, on
     /// purpose: unlike the digests it is meant to be hand-editable — removing a
     /// line is how a file comes back under reconciliation.
@@ -179,6 +182,7 @@ impl Manifest {
             seed: self.options.with_seed,
             daemon: self.options.with_daemon,
             bundled_pg: self.options.with_bundled_pg,
+            ui: self.options.with_ui,
             files: self.digests.clone(),
             pinned: self.pinned.clone(),
         };
@@ -220,6 +224,7 @@ impl Manifest {
                 with_seed: file.seed,
                 with_daemon: file.daemon,
                 with_bundled_pg: file.bundled_pg,
+                with_ui: file.ui,
             },
             digests: file.files,
             pinned: file.pinned,
@@ -585,6 +590,9 @@ pub fn resolve_options(root: &Path, manifest: Option<&Manifest>) -> GenerateOpti
         with_seed: false,
         with_daemon: bundled_pg || autumn_toml.contains("this app uses no database"),
         with_bundled_pg: bundled_pg,
+        // `autumn new --ui` points Tailwind at the UI crate.
+        with_ui: std::fs::read_to_string(root.join("static/css/input.css"))
+            .is_ok_and(|css| css.contains("-ui/src\";")),
     }
 }
 
@@ -2221,6 +2229,43 @@ mod tests {
     }
 
     #[test]
+    fn the_ui_flag_round_trips_and_stays_out_of_a_plain_manifest() {
+        let manifest = |with_ui| Manifest {
+            version: Some("0.7.0".to_owned()),
+            written_by: Some("0.7.0".to_owned()),
+            options: GenerateOptions {
+                with_ui,
+                ..GenerateOptions::default()
+            },
+            digests: BTreeMap::new(),
+            pinned: BTreeSet::new(),
+        };
+        let with_ui = manifest(true).render();
+        assert!(with_ui.contains("ui = true"), "{with_ui}");
+        assert!(Manifest::parse(&with_ui).unwrap().options.with_ui);
+        let plain = manifest(false).render();
+        assert!(!plain.contains("ui ="), "{plain}");
+        assert!(!Manifest::parse(&plain).unwrap().options.with_ui);
+    }
+
+    #[test]
+    fn resolve_options_infers_ui_from_the_tailwind_source() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        write(
+            tmp.path(),
+            "static/css/input.css",
+            "@import \"tailwindcss\";\n",
+        );
+        assert!(!resolve_options(tmp.path(), None).with_ui);
+        write(
+            tmp.path(),
+            "static/css/input.css",
+            "@import \"tailwindcss\";\n@source \"../../shop-ui/src\";\n",
+        );
+        assert!(resolve_options(tmp.path(), None).with_ui);
+    }
+
+    #[test]
     fn manifest_keys_with_dots_and_slashes_survive_the_round_trip() {
         // `.github/workflows/ci.yml` is a TOML *key* here; quoted wrong it
         // becomes a nested table and the digest is lost — which silently
@@ -2356,6 +2401,40 @@ mod tests {
 
         let entries = plan_in(tmp.path()).entries;
         assert_eq!(status_of(&entries, "clippy.toml"), &Status::Update);
+    }
+
+    #[test]
+    fn an_untouched_ui_workflow_from_an_older_release_is_an_update() {
+        let opts = GenerateOptions {
+            with_ui: true,
+            ..GenerateOptions::default()
+        };
+        let tmp = scaffolded(opts);
+        // The workflow that an older `--ui` scaffold wrote: a bare `cargo test`.
+        let old = fs::read_to_string(tmp.path().join(".github/workflows/ci.yml"))
+            .unwrap()
+            .replace(" --workspace", "");
+        write(tmp.path(), ".github/workflows/ci.yml", &old);
+        let mut manifest = Manifest::load(tmp.path()).unwrap();
+        manifest
+            .digests
+            .insert(".github/workflows/ci.yml".to_owned(), digest(&old));
+        manifest.save(tmp.path()).unwrap();
+
+        let entries = plan_in(tmp.path()).entries;
+        assert_eq!(
+            status_of(&entries, ".github/workflows/ci.yml"),
+            &Status::Update
+        );
+        let planned = entries
+            .iter()
+            .find(|entry| entry.path == ".github/workflows/ci.yml")
+            .unwrap();
+        assert!(
+            planned.template.contains("run: cargo test --workspace\n"),
+            "{}",
+            planned.template
+        );
     }
 
     #[test]

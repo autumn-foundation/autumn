@@ -851,9 +851,10 @@ presents a private or provider-internal CA — Google Memorystore, for instance
 gcp-cloud-run` provisions Memorystore with `transit_encryption_mode =
 "DISABLED"` and keeps the connection inside the VPC instead.
 
-Autumn installs the process-wide rustls `CryptoProvider` (`ring`) that the
-`redis` crate's TLS transport requires, once and only for TLS URLs. If your
-application installs its own provider — for example `aws-lc-rs` — install it
+Autumn installs the process-wide rustls `CryptoProvider` that the `redis`
+crate's TLS transport requires, once and only for TLS URLs. It is
+`autumn_web::tls_provider::provider()`: `aws-lc-rs` with post-quantum key
+exchange first. If your application installs its own provider, install it
 at the top of `main`, before the app builder runs: Autumn keeps whatever is
 already installed, and it may reach for one as early as config validation. A
 plaintext `redis://` URL never claims the default, so it cannot pre-empt that
@@ -935,8 +936,8 @@ A handler that catches the conflict and signals a retry. `update` returns an
 ```rust
 use autumn_web::prelude::*;
 use autumn_web::RepositoryError;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use autumn_web::reexports::axum::http::StatusCode;
+use autumn_web::reexports::axum::response::{IntoResponse, Response};
 
 async fn update_article(
     repo: PgArticleRepository,
@@ -1158,7 +1159,7 @@ hook.
 autumn_web::app()
     .plugin(MyPlugin)          // plugin hook registered first → runs last
     .on_shutdown(|| async {    // app hook registered second → runs first
-        tracing::info!("app cleanup");
+        autumn_web::reexports::tracing::info!("app cleanup");
     })
     .run()
     .await;

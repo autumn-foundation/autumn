@@ -33,6 +33,24 @@ scripts/verify-verus.sh                          # uses `verus` on PATH
 VERUS_BIN=/path/to/verus scripts/verify-verus.sh
 ```
 
+## Retention heap cursor
+
+`retention_heap_cursor.rs` is a copy of `next_start` in
+`crates/autumn-web/src/data_retention/heap_cursor.rs` (issue #3889). It picks
+the start block of each heap-order retention batch. Change the two together.
+Verify it with:
+
+```sh
+verus verification/retention_heap_cursor.rs
+```
+
+It proves that a pass ends only after a batch from block 0 deletes nothing.
+In a lap the start block never goes back, and it moves only after a full
+select. A short or empty batch starts a new lap at block 0, and two empty
+batches in a row end the pass. Two proptests in `heap_cursor.rs` check the
+runtime function on a model heap. In the model, scans can wrap, and concurrent
+updates move stale rows.
+
 ## Protobuf field numbers
 
 `proto_field_numbers.rs` models how `autumn contracts export --proto` gives
@@ -161,7 +179,7 @@ same rules on the runtime.
 ## Fleet generations
 
 `fleet_generations.rs` models generation shipping (`ShipMode::Generations`
-in `crates/autumn-web/src/db/fleet_engine.rs`, the shipper in
+and `ShipMode::Log` in `crates/autumn-web/src/db/fleet_engine.rs`, the shipper in
 `crates/autumn-web/src/db/fleet/generations.rs`, and the fence in
 `crates/autumn-web/src/replication/fence.rs`). Verify it with:
 
@@ -187,10 +205,19 @@ It proves these properties:
 - The start phase of the ship timer is below `every`. So the first ship is
   less than `every` after the open, and the later ships are `every` apart.
   The model has no timer rounding. Tokio adds up to one millisecond.
+- `ShipMode::Log`: the restore walk (`log_chain`) gives a chain in which
+  each record starts where the one before it ends, from the base. A replay
+  of the base and such a chain holds exactly the changes through the end of
+  the chain: none is lost and none applies twice. With no record at the
+  base, nothing is replayed. Of two records at one position, the one kept
+  reaches as far as both. The engine drops its log only through a position
+  in the replica. A record is a put, so the fence holds in `Log` mode too.
 
-The unit tests in `generations.rs` and `db/fleet/generations_tests.rs`, the
-kit checks `fleet-fenced-ship` and `fleet-unchanged-files`, and the takeover
-test in `tests/sqlite_fleet/generations.rs` check the runtime. The TLA+ spec
+The unit tests in `generations.rs`, `db/fleet/generations_tests.rs` and
+`db/fleet/log_tests.rs`, the kit checks `fleet-fenced-ship`,
+`fleet-unchanged-files` and `fleet-log-replay`, and the tests in
+`tests/sqlite_fleet/generations.rs` and `tests/sqlite_fleet/log.rs` check
+the runtime. The TLA+ spec
 needs no change. A list and a put are still two steps. So the witness
 `StaleGenerationLandsLate` still holds. The (epoch, time) order is still
 necessary.
@@ -499,7 +526,7 @@ panic there.
 
 | Model | Production code | Properties |
 | --- | --- | --- |
-| `job_claim` | `crates/autumn-web/src/job.rs` (`docs/adr/0016-durable-job-claim-lease.md`) | A stale holder's settle is rejected. At most one execution runs at a time. |
+| `job_claim` | `crates/autumn-web/src/job/` (`docs/adr/0016-durable-job-claim-lease.md`) | A stale holder's settle is rejected. At most one execution runs at a time. |
 | `tick_election` | `crates/autumn-web/src/scheduler.rs`, `execute_cron_task` (#3052) | Each tick runs at most once. |
 | `lease_lock` | `crates/autumn-web/src/lock/lease.rs` (`docs/adr/0015-fencing-lease-lock.md`) | A stale holder's write is rejected. Tokens are unique per grant. At most one holder trusts its lease. |
 
@@ -534,7 +561,7 @@ fourth checks the fleet slot ownership over every interleaving:
 
 | Spec | Production code | Properties |
 | --- | --- | --- |
-| `JobClaim` | `crates/autumn-web/src/job.rs` | A stale holder's settle is rejected. At most one execution runs at a time. |
+| `JobClaim` | `crates/autumn-web/src/job/` | A stale holder's settle is rejected. At most one execution runs at a time. |
 | `TickElection` | `crates/autumn-web/src/scheduler.rs` | Each tick runs at most once. |
 | `LeaseLock` | `crates/autumn-web/src/lock/lease.rs` | A stale write is rejected. Tokens are unique. At most one holder trusts its lease. |
 | `FleetSlotOwnership` | `crates/autumn-web/src/db/fleet_ownership.rs`, `crates/autumn-web/src/replication/engine.rs`, `restore.rs` | At most one host serves. A serving host's epoch is current. Epochs are unique. A restore takes the newest epoch. The current owner is never fenced. |
@@ -754,6 +781,21 @@ default fleet or two named fleets, and that two fleets never write one
 tombstone key. The tests in `crates/autumn-web/src/fleet_layout.rs` and
 `crates/autumn-web/src/fleet/replication/` check the runtime.
 
+## Fleet replica keys
+
+`fleet_replica_key.rs` models `ReplicaKeyTemplate` in
+`crates/autumn-web/src/fleet_layout/replica_key.rs` (issue #3831). Verify it
+with:
+
+```sh
+verus verification/fleet_replica_key.rs
+```
+
+It proves four rules. Two ids never share a key. A key gives back at most
+one id. One listing of the template prefix finds every key. Two fleets whose
+listing prefixes do not start with one another never meet. The tests in
+`crates/autumn-web/src/fleet_layout/replica_key.rs` check the runtime.
+
 ## Shared fleet ownership
 
 `fleet_shared_ownership.rs` models the release votes of the fleets that
@@ -768,3 +810,66 @@ It proves that the ranges are released at most once, only after every fleet
 voted ready, that one vote that is not ready keeps them for good, and that
 one fleet alone keeps the old rule. The tests in
 `crates/autumn-web/src/fleet/ownership/` check the runtime.
+
+## Devtools protocol
+
+Four models cover the pure core of the devtools protocol
+(`crates/autumn-devtools-core`, ADR 0055). Verify them with:
+
+```sh
+verus verification/devtools_ring.rs
+verus verification/devtools_redact.rs
+verus verification/devtools_join.rs
+verus verification/devtools_guard.rs
+```
+
+- `devtools_ring.rs` models `RingBuffer`. It proves I1: the buffer holds at
+  most its capacity, each push gets the next number, and a full buffer drops
+  only its oldest; the held numbers are one contiguous run. It proves I6: a
+  client resuming after a cursor gets exactly the held numbers above it, and a
+  gap exactly when a number above the cursor is no longer held.
+- `devtools_redact.rs` models `redact_pairs`. It proves I3: same keys in the
+  same order, every filtered value becomes `[FILTERED]`, every other value is
+  unchanged, and redacting twice equals redacting once.
+- `devtools_join.rs` models `Row::merge` and `RowTable::ingest`. It proves I4:
+  rows of two keys never merge, merge is commutative on disjoint rows,
+  associative and idempotent, and two facts from two sources commute.
+- `devtools_guard.rs` models `guard::check`. It proves I5: the decision equals
+  "local host and marker and allowed origin", the refusal names the first rule
+  that failed, the suffix check decides `*.localhost` and `*.test`, and a
+  rebinding name such as `localhost.evil.example` is not local.
+
+The proptests in `autumn-devtools-core` (`i1_…` to `i7_…`) check the same
+rules on the runtime code. The header parsing the guard depends on is covered
+by its table tests.
+
+## Bounded body read
+
+`body_prefix.rs` models `collect_body_prefix` in
+`crates/autumn-web/src/security/body_prefix.rs`. The CSRF, submit-token and
+bot-protection layers use it. Verify it with:
+
+```sh
+verus verification/body_prefix.rs
+```
+
+It proves three rules. When the body is not larger than the limit, the read
+returns all of it. When the body is larger, the prefix is the first `limit`
+bytes, and the replay has the same bytes as the body and fails only when the
+body fails. When the read fails before the limit, the result is an error. A
+proptest in the same Rust module checks the runtime code.
+
+## Destination listing
+
+`destination_list.rs` models the prune rule of `FileDestination::list` in
+`crates/autumn-web/src/replication/destination.rs` (issue #3918). Verify it
+with:
+
+```sh
+verus verification/destination_list.rs
+```
+
+It proves that the walk goes into each directory that holds a key with the
+prefix. So the walk lists the same keys as a full walk filtered by the
+prefix. A proptest in
+the same Rust module compares the two on the runtime code.

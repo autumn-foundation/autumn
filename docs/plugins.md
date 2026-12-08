@@ -14,7 +14,7 @@ struct LiveFeedPlugin;
 impl Plugin for LiveFeedPlugin {
     fn build(self, app: AppBuilder) -> AppBuilder {
         app.on_startup(|state| async move {
-            tracing::info!(profile = state.profile(), "live feed started");
+            autumn_web::reexports::tracing::info!(profile = state.profile(), "live feed started");
             Ok(())
         })
     }
@@ -453,7 +453,7 @@ impl Plugin for HelloPlugin {
         app.on_startup(move |_state| {
             let greeting = greeting.clone();
             async move {
-                tracing::info!(%greeting, "hello plugin started");
+                autumn_web::reexports::tracing::info!(%greeting, "hello plugin started");
                 Ok(())
             }
         })
@@ -510,7 +510,7 @@ registered them). Check with [`AppBuilder::has_plugin`]:
 impl Plugin for MyTelemetryPlugin {
     fn build(self, app: AppBuilder) -> AppBuilder {
         if app.has_plugin(std::any::type_name::<OtherTelemetryPlugin>()) {
-            tracing::info!("other telemetry plugin already registered; noop");
+            autumn_web::reexports::tracing::info!("other telemetry plugin already registered; noop");
             return app;
         }
         app.with_extension(self.exporter)
@@ -609,7 +609,7 @@ framework (see [The framework-side gate](#the-framework-side-gate)).
 | `autumn_edge::host` | experimental | Reference edge-capsule host API. Experimental alongside the rest of the edge lane (issue #1790). |
 | `background` | stable | `BackgroundTask`, `PluginCapability`, `BackgroundCapability` and `Role::runs_plugin`: role-aware background work. |
 | `db::Pool` | stable | The pool type `DatabasePoolProvider::create_pool` returns, re-exported so a plugin need not depend on `diesel-async` itself (requires the `db` feature). |
-| `db::fleet_engine` | experimental | `FleetEngine`, `ShipMode` and `DatabaseFleet::with_engine`: one database engine of a fleet, and how core ships it (`ship_now`, `restore_latest`, `replication::FencedDestination`). Requires the `db` feature. `DatabaseFleet::install_replication` and `ShipMode::Generations` need the `sqlite` feature. Experimental: the trait may change in any release while the fleet seams land (ADR 0040). |
+| `db::fleet_engine` | experimental | `FleetEngine`, `ShipMode` and `DatabaseFleet::with_engine`: one database engine of a fleet, and how core ships it (`ship_now`, `restore_latest`, `replication::FencedDestination`). Requires the `db` feature. `DatabaseFleet::install_replication`, `ShipMode::Generations` and `ShipMode::Log` (continuous replication of the engine's own log: `log_base`, `read_log`, `log_shipped`, `replay_log`) need the `sqlite` feature. Experimental: the trait may change in any release while the fleet seams land (ADR 0040). |
 | `fleet` | experimental | `resolve`, `resolve_key`, `FleetLease`, `fleet_of` and `ownership_store`: the request path an engine plugin's fleet extractor calls. `insert_fleet`, `fleet_named`, `fleet_names`, `resolve_named` and `resolve_key_named` for an app with several fleets, and `join_ownership`, `JoinedOwnership` and `shared_ownership` for the one slot ownership they share (issue #3826). `install_replication` (with the `sqlite` feature): connects the fleet to `[replication]` at boot. Also `FleetDatabase::sidecar_replica` and `replication::ScopedDestination` for a sidecar engine (requires the `db` feature). Experimental while the fleet seams land (ADR 0040). |
 | `form::FieldRenderer` | stable | Bind a plugin form control to `Changeset<T>` (`custom_input_with`) and `form_for` (`FieldControl::custom`), with `FieldContext` and `CustomControl` (requires the `maud` feature). |
 | `plugin_conformance` | stable | The library-level conformance harness plugin authors run in their own test suite. `plugin_conformance::widgets` checks a widget pack (requires the `plugin-conformance` feature, on by default). |

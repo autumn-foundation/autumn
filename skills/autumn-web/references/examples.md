@@ -197,14 +197,14 @@ recommend Autumn Harvest only for durable multi-step workflows.
 
 ## WebSocket, broadcast, and SSE
 
-Pattern from `examples/ws-echo`:
+Pattern (a running app version is `examples/reddit-clone/src/routes/live.rs`):
 
 ```rust
 use autumn_web::prelude::*;
 use autumn_web::ws::{Message, WebSocket, WithShutdown, WsHandler};
 // WithShutdown requires CancellationToken — tokio-util is a transitive dep,
 // not a re-export, so add it to Cargo.toml: tokio-util = { version = "0.7", features = ["sync"] }
-use tokio_util::sync::CancellationToken;
+use autumn_web::reexports::tokio_util::sync::CancellationToken;
 
 #[ws("/echo")]
 async fn echo() -> impl WsHandler {
@@ -262,7 +262,7 @@ fragments. Use Redis channels for multi-replica deployments.
 
 ## Signed webhooks
 
-Pattern from `examples/signed-webhooks/src/lib.rs`:
+Pattern (a running app version is `examples/reddit-clone/src/routes/webhooks.rs`):
 
 ```rust
 use autumn_web::prelude::*;
@@ -519,14 +519,14 @@ seek. `into_response_ranged` reads the request's `Range` header and answers with
 use autumn_web::download::Download;
 use autumn_web::storage::SharedBlobStore;
 use autumn_web::{secured, AutumnError};
-use http::HeaderMap;
+use autumn_web::reexports::http::HeaderMap;
 
 #[secured(scopes = ["media:watch"])]
 async fn watch(
     store: SharedBlobStore,
     key: String,
     headers: HeaderMap,
-) -> Result<axum::response::Response, AutumnError> {
+) -> Result<autumn_web::reexports::axum::response::Response, AutumnError> {
     Ok(Download::from_blob(&store, key)
         .await?
         .content_type("video/mp4")

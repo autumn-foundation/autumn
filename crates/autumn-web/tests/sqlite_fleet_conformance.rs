@@ -123,8 +123,12 @@ async fn the_sqlite_engine_passes_the_fleet_conformance_kit() {
     let report = run_fleet_conformance("sqlite", &SqliteFixture, tmp.path()).await;
     assert!(report.passed(), "{}", report.to_text_report());
     for check in &report.checks {
-        // Continuous shipping ships changes, not files.
-        let expected = if check.name == "fleet-unchanged-files" {
+        // Continuous shipping ships WAL frames: not files, and not the log
+        // records of `ShipMode::Log`.
+        let expected = if matches!(
+            check.name.as_str(),
+            "fleet-unchanged-files" | "fleet-log-replay"
+        ) {
             autumn_web::plugin_conformance::CheckStatus::Skip
         } else {
             autumn_web::plugin_conformance::CheckStatus::Pass
@@ -163,6 +167,7 @@ async fn the_sqlite_engine_ships_continuously() {
         replica_retention_after_delete: Duration::ZERO,
         restore_check_sample: 0,
         replication_workers: 1,
+        replica_key: None,
         mmap_size: 0,
         cache_size_kib: 0,
     };

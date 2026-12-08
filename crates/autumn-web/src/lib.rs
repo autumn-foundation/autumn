@@ -229,6 +229,7 @@ pub mod seo;
 #[cfg(feature = "i18n")]
 pub use crate::i18n::t;
 pub(crate) mod accept_drain;
+pub mod devtools;
 #[cfg(feature = "inbound-mail")]
 pub mod inbound_mail;
 pub mod inspector;
@@ -555,7 +556,18 @@ pub mod etag;
 /// `autumn_web::http` so handler code can write `use autumn_web::http::Client`.
 #[cfg(feature = "http-client")]
 pub mod http_client;
-// TLS for the framework's `reqwest` clients: `ring` and Mozilla roots, no process-wide provider.
+/// The rustls crypto provider for framework TLS: `aws-lc-rs` with
+/// post-quantum key exchange first.
+#[cfg(any(
+    feature = "http-client",
+    feature = "postgres",
+    feature = "redis",
+    feature = "tls",
+    feature = "mail",
+    feature = "iroh"
+))]
+pub mod tls_provider;
+// TLS for the framework's `reqwest` clients: the post-quantum provider and Mozilla roots.
 #[cfg(any(feature = "http-client", feature = "acme"))]
 pub(crate) mod reqwest_tls;
 #[cfg(feature = "http-client")]

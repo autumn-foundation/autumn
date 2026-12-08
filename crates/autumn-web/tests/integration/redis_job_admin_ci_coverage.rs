@@ -1,6 +1,6 @@
 //! Every ignored Redis job-admin test must stay named in CI (issue #1186).
 //!
-//! `crates/autumn-web/src/job.rs`'s job-admin Docker tests are `--lib` unit tests: they
+//! `crates/autumn-web/src/job/tests.rs`'s job-admin Docker tests are `--lib` unit tests: they
 //! drive crate-private types, so the consolidated `integration_tests` sweep
 //! cannot reach them. ci.yml's Docker step names them by two prefix filters
 //! instead. A test renamed off those prefixes would compile, pass locally, and
@@ -20,7 +20,7 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Names of `#[ignore]`d test functions in `job.rs` that look like job-admin
+/// Names of `#[ignore]`d test functions in `job/tests.rs` that look like job-admin
 /// Redis tests: a `redis_` name mentioning the admin dashboard.
 fn ignored_redis_job_admin_tests(source: &str) -> Vec<String> {
     let mut names = Vec::new();
@@ -53,8 +53,8 @@ fn ignored_redis_job_admin_tests(source: &str) -> Vec<String> {
 #[test]
 fn ignored_redis_job_admin_tests_are_named_in_ci() {
     let root = workspace_root();
-    let source =
-        std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs")).expect("read job.rs");
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job/tests.rs"))
+        .expect("read job/tests.rs");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
 
     for filter in CI_FILTERS {
@@ -67,7 +67,7 @@ fn ignored_redis_job_admin_tests_are_named_in_ci() {
     let tests = ignored_redis_job_admin_tests(&source);
     assert!(
         tests.len() >= 5,
-        "expected the job-admin Redis Docker tests — did job.rs change shape? found {tests:?}"
+        "expected the job-admin Redis Docker tests — did job/tests.rs change shape? found {tests:?}"
     );
 
     let uncovered: Vec<&String> = tests
@@ -92,8 +92,8 @@ fn ignored_redis_dead_letter_limit_tests_are_named_in_ci() {
     const FILTER: &str = "job::tests::redis_dead_letter_limit_";
     let root = workspace_root();
     // A Windows checkout can have CRLF line ends.
-    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs"))
-        .expect("read job.rs")
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job/tests.rs"))
+        .expect("read job/tests.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
 
@@ -102,10 +102,10 @@ fn ignored_redis_dead_letter_limit_tests_are_named_in_ci() {
         "ci.yml no longer passes the `{FILTER}` libtest filter"
     );
     let marker =
-        "#[ignore = \"requires Docker (testcontainers)\"]\n    async fn redis_dead_letter_limit_";
+        "#[ignore = \"requires Docker (testcontainers)\"]\nasync fn redis_dead_letter_limit_";
     assert!(
         source.matches(marker).count() >= 4,
-        "expected 4 ignored `redis_dead_letter_limit_` Docker tests in job.rs"
+        "expected 4 ignored `redis_dead_letter_limit_` Docker tests in job/tests.rs"
     );
 }
 
@@ -115,8 +115,8 @@ fn ignored_redis_claim_renewal_tests_are_named_in_ci() {
     const FILTER: &str = "job::tests::redis_claim_renewal_";
     let root = workspace_root();
     // A Windows checkout can have CRLF line ends.
-    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job.rs"))
-        .expect("read job.rs")
+    let source = std::fs::read_to_string(root.join("crates/autumn-web/src/job/tests.rs"))
+        .expect("read job/tests.rs")
         .replace("\r\n", "\n");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
 
@@ -124,10 +124,9 @@ fn ignored_redis_claim_renewal_tests_are_named_in_ci() {
         ci.contains(FILTER),
         "ci.yml no longer passes the `{FILTER}` libtest filter"
     );
-    let marker =
-        "#[ignore = \"requires Docker (testcontainers)\"]\n    async fn redis_claim_renewal_";
+    let marker = "#[ignore = \"requires Docker (testcontainers)\"]\nasync fn redis_claim_renewal_";
     assert!(
         source.matches(marker).count() >= 1,
-        "expected an ignored `redis_claim_renewal_` Docker test in job.rs"
+        "expected an ignored `redis_claim_renewal_` Docker test in job/tests.rs"
     );
 }

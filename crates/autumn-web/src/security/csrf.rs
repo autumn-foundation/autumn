@@ -66,10 +66,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use axum::body::{Body, Bytes};
 use axum::extract::{FromRequestParts, OptionalFromRequestParts};
 use axum::http::{Request, Response, StatusCode};
-use futures::StreamExt as _;
 use http::header::HeaderName;
 
 use tower::{Layer, Service};
@@ -98,13 +96,11 @@ enum CsrfVerdict {
     Missing,
 }
 
-/// The configured CSRF form field name, placed in request extensions by [`CsrfLayer`].
-///
-/// [`ChangesetForm`](crate::form::ChangesetForm) reads this so `form_tag` emits the
-/// hidden input under the correct field name even when `security.csrf.form_field` has
-/// been customised from its default `"_csrf"`.
-#[derive(Clone, Debug)]
-pub struct CsrfFormField(pub String);
+/// The configured CSRF form field name and the request's CSRF token. The
+/// [`CsrfLayer`] puts both in the request extensions, and each one is a
+/// request extractor. They are in autumn-ui, so a UI crate's widgets take
+/// them too.
+pub use autumn_ui::csrf::{CsrfFormField, CsrfToken};
 
 /// The configured CSRF token header name, placed in request extensions by [`CsrfLayer`].
 ///
@@ -123,123 +119,6 @@ pub struct CsrfTokenHeader(pub String);
 /// not apply to it. Crate-private, so only Autumn's own layers set it.
 #[derive(Debug, Clone, Copy)]
 pub struct CsrfNotApplicable;
-
-/// A CSRF token extracted from the request.
-///
-/// Use this as a handler parameter to access the CSRF token for embedding
-/// in HTML forms. The token is generated per-request and stored in
-/// request extensions by the [`CsrfLayer`].
-///
-/// With CSRF off (`security.csrf.enabled = false`, the dev default), the
-/// token is empty and nothing checks it, so one handler works in every
-/// profile. To know whether CSRF is on, take `Option<CsrfToken>`: it is
-/// `None` with CSRF off.
-///
-/// ## Examples
-///
-/// ```rust,ignore
-/// use autumn_web::prelude::*;
-/// use autumn_web::security::CsrfToken;
-///
-/// #[get("/edit")]
-/// async fn edit_form(csrf: CsrfToken) -> Markup {
-///     html! {
-///         form method="POST" {
-///             input type="hidden" name="_csrf" value=(csrf.token());
-///             // ...
-///         }
-///     }
-/// }
-/// ```
-#[derive(Clone, Debug)]
-pub struct CsrfToken(String);
-
-impl CsrfToken {
-    /// Returns the CSRF token value for embedding in forms or headers.
-    #[must_use]
-    pub fn token(&self) -> &str {
-        &self.0
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn new(token: String) -> Self {
-        Self(token)
-    }
-}
-
-impl std::fmt::Display for CsrfToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<S> FromRequestParts<S> for CsrfToken
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    /// The token from [`CsrfLayer`]. With CSRF off (no layer), an empty
-    /// token: nothing checks it.
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        Ok(parts
-            .extensions
-            .get::<Self>()
-            .cloned()
-            .unwrap_or_else(|| Self(String::new())))
-    }
-}
-
-impl<S> OptionalFromRequestParts<S> for CsrfToken
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(parts.extensions.get::<Self>().cloned())
-    }
-}
-
-impl<S> FromRequestParts<S> for CsrfFormField
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    /// The configured field name. With CSRF off (no layer), the default
-    /// `_csrf`: nothing checks it.
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        Ok(parts
-            .extensions
-            .get::<Self>()
-            .cloned()
-            .unwrap_or_else(|| Self(super::config::default_csrf_field())))
-    }
-}
-
-impl<S> OptionalFromRequestParts<S> for CsrfFormField
-where
-    S: Send + Sync,
-{
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(parts.extensions.get::<Self>().cloned())
-    }
-}
 
 impl<S> FromRequestParts<S> for CsrfTokenHeader
 where
@@ -638,7 +517,7 @@ where
             |token| (token, None),
         );
 
-        req.extensions_mut().insert(CsrfToken(token));
+        req.extensions_mut().insert(CsrfToken::new(token));
         req.extensions_mut()
             .insert(CsrfFormField(self.settings.form_field.clone()));
         req.extensions_mut().insert(CsrfTokenHeader(
@@ -808,13 +687,10 @@ async fn verify_csrf_token(
     // never held in memory.
     let body = std::mem::replace(req.body_mut(), axum::body::Body::empty());
 
-    let (prefix, rebuilt) = match collect_body_prefix(body, settings.max_scan_bytes).await {
-        CollectedBody::Full(bytes) => {
-            let rebuilt = Body::from(bytes.clone());
-            (bytes, rebuilt)
-        }
-        CollectedBody::Oversized { prefix, body } => (prefix, body),
-        CollectedBody::Errored(err) => {
+    let collected = super::body_prefix::collect_body_prefix(body, settings.max_scan_bytes).await;
+    let (prefix, rebuilt) = match collected.into_prefix_and_body() {
+        Ok(parts) => parts,
+        Err(err) => {
             // A body that errored mid-read (e.g. a client disconnect) cannot be rebuilt or
             // confirmed, so it counts as a missing token. The handler never runs.
             tracing::debug!(error = %err, "CSRF token scan: body read error, treating as missing token");
@@ -858,58 +734,6 @@ async fn verify_csrf_token(
     } else {
         CsrfVerdict::Missing
     }
-}
-
-/// Body buffered up to a bounded scan prefix, plus a reconstruction of the full
-/// body for downstream handlers. Mirrors the `collect_body` pattern in
-/// [`submit_token`](crate::security::submit_token) so both middlewares scan a
-/// bounded prefix and stream the remainder identically.
-enum CollectedBody {
-    /// The whole body fit within the cap and is fully buffered. The same bytes
-    /// serve as both the scan prefix and the rebuilt body.
-    Full(Bytes),
-    /// The body exceeded the cap. `prefix` is the first `limit` bytes (the scan
-    /// window); `body` replays the complete, unmodified body — the buffered
-    /// prefix bytes plus the over-limit chunk and the remaining stream — so the
-    /// handler receives every byte with the tail streamed rather than buffered.
-    Oversized { prefix: Bytes, body: Body },
-    /// The body stream errored before EOF. The bytes read so far are discarded:
-    /// the caller rejects the request rather than forward a truncated body.
-    Errored(axum::Error),
-}
-
-/// Buffer `body` up to `limit` bytes into a scan prefix without failing when the
-/// body is larger, reconstructing the full body for pass-through.
-async fn collect_body_prefix(body: Body, limit: usize) -> CollectedBody {
-    let mut buf = Vec::<u8>::new();
-    let mut stream = body.into_data_stream();
-    loop {
-        match stream.next().await {
-            None => break,
-            Some(Err(err)) => return CollectedBody::Errored(err),
-            Some(Ok(chunk)) => {
-                let remaining = limit.saturating_sub(buf.len());
-                if chunk.len() > remaining {
-                    // Fill the prefix from the over-limit chunk, so a leading token is found even
-                    // when the first chunk alone exceeds the cap (a body built by `Body::from`).
-                    let mut prefix_buf = buf.clone();
-                    prefix_buf.extend_from_slice(&chunk[..remaining]);
-                    let prefix = Bytes::from(prefix_buf);
-                    // Replay the whole body: the buffered bytes, the complete over-limit chunk
-                    // (not just its scanned head), then the unbuffered rest of the stream.
-                    let mut leading = Vec::with_capacity(2);
-                    if !buf.is_empty() {
-                        leading.push(Ok::<Bytes, axum::Error>(Bytes::from(buf)));
-                    }
-                    leading.push(Ok::<Bytes, axum::Error>(chunk));
-                    let body = Body::from_stream(futures::stream::iter(leading).chain(stream));
-                    return CollectedBody::Oversized { prefix, body };
-                }
-                buf.extend_from_slice(&chunk);
-            }
-        }
-    }
-    CollectedBody::Full(Bytes::from(buf))
 }
 
 #[cfg(test)]
@@ -1108,7 +932,7 @@ mod tests {
 
     use super::*;
     use axum::Router;
-    use axum::body::Body;
+    use axum::body::{Body, Bytes};
     use axum::routing::{get, post};
     use std::fmt::Write as _;
     use tower::ServiceExt;
