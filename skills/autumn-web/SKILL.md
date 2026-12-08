@@ -717,6 +717,10 @@ pub trait PostRepository {}
 allow_unauthorized_repository_api = true # only when intentional
 ```
 
+The `api` key needs autumn-web's `repository-api` feature. It is on by
+default. With `default-features = false`, add `"repository-api"` to the
+feature list, or the key is a compile error.
+
 ### Associations and preloading (0.6.0)
 
 Declare `#[belongs_to]` / `#[has_many]` / `#[has_one]` on a `#[model]` for
