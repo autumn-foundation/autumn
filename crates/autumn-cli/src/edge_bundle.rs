@@ -15,6 +15,110 @@ use std::path::{Path, PathBuf};
 use autumn_edge::host::EdgeArtifact;
 use autumn_edge::js;
 
+/// Why `autumn edge bundle` wrote no bundle. The message names the flag or
+/// the file and what to do.
+#[derive(Debug, thiserror::Error)]
+pub enum BundleError {
+    /// The capsule file cannot be read.
+    #[error(
+        "cannot read the capsule `{capsule}`: {source}\n  Run `autumn build` first, or give the path with --capsule."
+    )]
+    ReadCapsule {
+        /// The `--capsule` path.
+        capsule: String,
+        /// The read failure.
+        source: std::io::Error,
+    },
+    /// The file is not a wasm capsule.
+    #[error("`{capsule}` is not a capsule: {reason}")]
+    NotCapsule {
+        /// The `--capsule` path.
+        capsule: String,
+        /// What the capsule check found.
+        reason: String,
+    },
+    /// The capsule imports what the JS host does not provide.
+    #[error("`{capsule}` imports what the edge host does not provide: {}\n  A capsule gets stdio, the clock and entropy, and nothing else (no filesystem, no sockets). Remove the code that needs it from the edge-safe module.", missing.join(", "))]
+    UnprovidedImports {
+        /// The `--capsule` path.
+        capsule: String,
+        /// The imports the host does not provide.
+        missing: Vec<String>,
+    },
+    /// `--origin` has no `http://` or `https://`.
+    #[error("--origin `{raw}` must start with http:// or https://")]
+    OriginScheme {
+        /// The flag value.
+        raw: String,
+    },
+    /// `--origin` is not a base URL.
+    #[error("--origin `{raw}` must be a base URL: a host and an optional path, no query")]
+    OriginNotBase {
+        /// The flag value.
+        raw: String,
+    },
+    /// A `--response-header` the parser refuses.
+    #[error("--response-header: {reason}")]
+    ResponseHeader {
+        /// What the parser found.
+        reason: String,
+    },
+    /// A `--response-header` value that is not visible ASCII.
+    #[error("--response-header `{raw}`: the value must be visible ASCII")]
+    HeaderNotAscii {
+        /// The flag value.
+        raw: String,
+    },
+    /// `--probe-path` does not start with `/`.
+    #[error("--probe-path `{path}` must start with `/`")]
+    ProbePath {
+        /// The flag value.
+        path: String,
+    },
+    /// `--shard` without `--store durable-object`.
+    #[error("--shard needs --store durable-object")]
+    ShardNeedsStore,
+    /// `--base-domain` without `--shard subdomain`.
+    #[error("--base-domain needs --shard subdomain")]
+    BaseDomainNeedsShard,
+    /// `--base-domain` is not a DNS name.
+    #[error("--base-domain `{raw}` is not a domain name such as `example.com`")]
+    BaseDomain {
+        /// The flag value.
+        raw: String,
+    },
+    /// A new config needs `--origin`.
+    #[error("--origin is required for a new bundle: it becomes {ORIGIN_VAR} in `{}`", config.display())]
+    MissingOrigin {
+        /// The config file the bundle would write.
+        config: PathBuf,
+    },
+    /// `--name` is not a Worker name.
+    #[error(
+        "--name `{raw}` is not a Worker name: use lowercase letters, digits and `-` (at most 63)"
+    )]
+    WorkerName {
+        /// The flag value.
+        raw: String,
+    },
+    /// The output directory cannot be made.
+    #[error("cannot create `{}`: {source}", path.display())]
+    CreateDir {
+        /// The directory.
+        path: PathBuf,
+        /// The I/O failure.
+        source: std::io::Error,
+    },
+    /// A bundle file cannot be written.
+    #[error("cannot write `{}`: {source}", path.display())]
+    Write {
+        /// The file.
+        path: PathBuf,
+        /// The I/O failure.
+        source: std::io::Error,
+    },
+}
+
 /// The platform a bundle is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum BundleTarget {
@@ -185,46 +289,45 @@ fn report_text(options: &BundleOptions<'_>, report: &BundleReport) -> String {
 /// An unreadable or invalid capsule, a capsule that imports something the JS
 /// host does not provide, a bad `--origin` or `--response-header`, a missing
 /// `--origin` for a new config, or an I/O failure.
-pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleReport, String> {
+pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleReport, BundleError> {
     let capsule_path = project.join(options.capsule);
-    let wasm = std::fs::read(&capsule_path).map_err(|err| {
-        format!(
-            "cannot read the capsule `{}`: {err}\n  Run `autumn build` first, or give the path \
-             with --capsule.",
-            options.capsule
-        )
+    let wasm = std::fs::read(&capsule_path).map_err(|source| BundleError::ReadCapsule {
+        capsule: options.capsule.to_owned(),
+        source,
     })?;
-    let artifact = EdgeArtifact::from_bytes(&wasm)
-        .map_err(|err| format!("`{}` is not a capsule: {err}", options.capsule))?;
+    let artifact = EdgeArtifact::from_bytes(&wasm).map_err(|err| BundleError::NotCapsule {
+        capsule: options.capsule.to_owned(),
+        reason: err.to_string(),
+    })?;
     let imports = artifact.imports();
     let missing = js::unprovided_imports(imports.iter().map(String::as_str));
     if !missing.is_empty() {
-        return Err(format!(
-            "`{}` imports what the edge host does not provide: {}\n  A capsule gets stdio, \
-             the clock and entropy, and nothing else (no filesystem, no sockets). Remove the \
-             code that needs it from the edge-safe module.",
-            options.capsule,
-            missing.join(", ")
-        ));
+        return Err(BundleError::UnprovidedImports {
+            capsule: options.capsule.to_owned(),
+            missing: missing.iter().map(ToString::to_string).collect(),
+        });
     }
 
     let origin = options.origin.map(origin_base).transpose()?;
     let headers = response_headers(options.response_headers)?;
     if !options.probe_path.starts_with('/') {
-        return Err(format!(
-            "--probe-path `{}` must start with `/`",
-            options.probe_path
-        ));
+        return Err(BundleError::ProbePath {
+            path: options.probe_path.to_owned(),
+        });
     }
 
     let (shard, base_domain) = store_options(options)?;
 
     let out = project.join(options.out);
-    std::fs::create_dir_all(&out)
-        .map_err(|err| format!("cannot create `{}`: {err}", out.display()))?;
+    std::fs::create_dir_all(&out).map_err(|source| BundleError::CreateDir {
+        path: out.clone(),
+        source,
+    })?;
     let write = |file: &str, bytes: &[u8]| {
-        std::fs::write(out.join(file), bytes)
-            .map_err(|err| format!("cannot write `{}`: {err}", out.join(file).display()))
+        std::fs::write(out.join(file), bytes).map_err(|source| BundleError::Write {
+            path: out.join(file),
+            source,
+        })
     };
 
     match options.target {
@@ -232,13 +335,11 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
             let config_path = out.join(WRANGLER_FILE);
             let config_written = !config_path.exists();
             if config_written {
-                let origin = origin.as_deref().ok_or_else(|| {
-                    format!(
-                        "--origin is required for a new bundle: it becomes {ORIGIN_VAR} in \
-                         `{}`",
-                        config_path.display()
-                    )
-                })?;
+                let origin = origin
+                    .as_deref()
+                    .ok_or_else(|| BundleError::MissingOrigin {
+                        config: config_path.clone(),
+                    })?;
                 let name = match options.name {
                     Some(name) => worker_name(name)?,
                     None => default_worker_name(project),
@@ -276,15 +377,15 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
 }
 
 /// Parse each `--response-header` into a name and a visible-ASCII value.
-fn response_headers(raw_headers: &[String]) -> Result<Vec<(String, String)>, String> {
+fn response_headers(raw_headers: &[String]) -> Result<Vec<(String, String)>, BundleError> {
     raw_headers
         .iter()
         .map(|raw| {
             let (name, value) = crate::edge::parse_response_header(raw)
-                .map_err(|err| format!("--response-header: {err}"))?;
+                .map_err(|err| BundleError::ResponseHeader { reason: err })?;
             let value = value
                 .to_str()
-                .map_err(|_| format!("--response-header `{raw}`: the value must be visible ASCII"))?
+                .map_err(|_| BundleError::HeaderNotAscii { raw: raw.clone() })?
                 .to_owned();
             Ok((name.as_str().to_owned(), value))
         })
@@ -295,17 +396,17 @@ fn response_headers(raw_headers: &[String]) -> Result<Vec<(String, String)>, Str
 /// Workers KV.
 fn store_options(
     options: &BundleOptions<'_>,
-) -> Result<(Option<EdgeShard>, Option<String>), String> {
+) -> Result<(Option<EdgeShard>, Option<String>), BundleError> {
     let shard = match (options.store, options.shard) {
         (EdgeStore::Kv, Some(_)) => {
-            return Err("--shard needs --store durable-object".to_owned());
+            return Err(BundleError::ShardNeedsStore);
         }
         (EdgeStore::Kv, None) => None,
         (EdgeStore::DurableObject, shard) => Some(shard.unwrap_or(EdgeShard::Subdomain)),
     };
     let base_domain = match (shard, options.base_domain) {
         (Some(EdgeShard::Subdomain), Some(raw)) => Some(base_domain(raw)?),
-        (_, Some(_)) => return Err("--base-domain needs --shard subdomain".to_owned()),
+        (_, Some(_)) => return Err(BundleError::BaseDomainNeedsShard),
         (_, None) => None,
     };
     Ok((shard, base_domain))
@@ -321,24 +422,26 @@ worker.mjs
 ";
 
 /// `https://origin.example.com` with no trailing `/`. `Err` names the rule.
-fn origin_base(raw: &str) -> Result<String, String> {
+fn origin_base(raw: &str) -> Result<String, BundleError> {
     let (scheme, rest) = raw
         .strip_prefix("https://")
         .map(|rest| ("https://", rest))
         .or_else(|| raw.strip_prefix("http://").map(|rest| ("http://", rest)))
-        .ok_or_else(|| format!("--origin `{raw}` must start with http:// or https://"))?;
+        .ok_or_else(|| BundleError::OriginScheme {
+            raw: raw.to_owned(),
+        })?;
     let rest = rest.trim_end_matches('/');
     if rest.is_empty() || rest.starts_with('/') || rest.contains(['?', '#', ' ', '"', '\\']) {
-        return Err(format!(
-            "--origin `{raw}` must be a base URL: a host and an optional path, no query"
-        ));
+        return Err(BundleError::OriginNotBase {
+            raw: raw.to_owned(),
+        });
     }
     Ok(format!("{scheme}{rest}"))
 }
 
 /// A DNS name for `--base-domain`, lowercased, with no leading or trailing
 /// `.`. `Err` names the rule.
-fn base_domain(raw: &str) -> Result<String, String> {
+fn base_domain(raw: &str) -> Result<String, BundleError> {
     let name = raw.trim().trim_matches('.').to_ascii_lowercase();
     let valid = name.contains('.')
         && name.len() <= 253
@@ -352,15 +455,15 @@ fn base_domain(raw: &str) -> Result<String, String> {
     if valid {
         Ok(name)
     } else {
-        Err(format!(
-            "--base-domain `{raw}` is not a domain name such as `example.com`"
-        ))
+        Err(BundleError::BaseDomain {
+            raw: raw.to_owned(),
+        })
     }
 }
 
 /// A Worker name: lowercase letters, digits and `-`, at most 63, starting and
 /// ending with a letter or digit.
-fn worker_name(raw: &str) -> Result<String, String> {
+fn worker_name(raw: &str) -> Result<String, BundleError> {
     let valid = !raw.is_empty()
         && raw.len() <= 63
         && raw
@@ -371,10 +474,9 @@ fn worker_name(raw: &str) -> Result<String, String> {
     if valid {
         Ok(raw.to_owned())
     } else {
-        Err(format!(
-            "--name `{raw}` is not a Worker name: use lowercase letters, digits and `-` \
-             (at most 63)"
-        ))
+        Err(BundleError::WorkerName {
+            raw: raw.to_owned(),
+        })
     }
 }
 
@@ -724,7 +826,9 @@ mod tests {
     #[test]
     fn a_new_bundle_needs_an_origin() {
         let dir = project(OK_CAPSULE);
-        let err = bundle(&options(None, &[]), dir.path()).unwrap_err();
+        let err = bundle(&options(None, &[]), dir.path())
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--origin is required"), "{err}");
     }
 
@@ -736,7 +840,9 @@ mod tests {
   (memory (export "memory") 1)
   (func (export "_start")))"#,
         );
-        let err = bundle(&options(Some("https://o.example"), &[]), dir.path()).unwrap_err();
+        let err = bundle(&options(Some("https://o.example"), &[]), dir.path())
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("wasi_snapshot_preview1::path_open"), "{err}");
         assert!(!dir.path().join("edge/cloudflare").exists());
     }
@@ -749,17 +855,22 @@ mod tests {
             ("https://", "must be a base URL"),
             ("https://o.example/?x=1", "must be a base URL"),
         ] {
-            let err = bundle(&options(Some(origin), &[]), dir.path()).unwrap_err();
+            let err = bundle(&options(Some(origin), &[]), dir.path())
+                .unwrap_err()
+                .to_string();
             assert!(err.contains(expected), "{origin}: {err}");
         }
         let headers = ["set-cookie: a=b".to_owned()];
-        let err = bundle(&options(Some("https://o.example"), &headers), dir.path()).unwrap_err();
+        let err = bundle(&options(Some("https://o.example"), &headers), dir.path())
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("set-cookie"), "{err}");
         let mut named = options(Some("https://o.example"), &[]);
         named.name = Some("Bad_Name");
         assert!(
             bundle(&named, dir.path())
                 .unwrap_err()
+                .to_string()
                 .contains("Worker name")
         );
         let mut missing = options(Some("https://o.example"), &[]);
@@ -767,6 +878,7 @@ mod tests {
         assert!(
             bundle(&missing, dir.path())
                 .unwrap_err()
+                .to_string()
                 .contains("autumn build")
         );
     }
@@ -917,6 +1029,7 @@ mod tests {
         assert!(
             bundle(&kv_shard, dir.path())
                 .unwrap_err()
+                .to_string()
                 .contains("--shard needs --store durable-object")
         );
         let mut single_base = durable(Some("https://o.example"));
@@ -925,6 +1038,7 @@ mod tests {
         assert!(
             bundle(&single_base, dir.path())
                 .unwrap_err()
+                .to_string()
                 .contains("--base-domain needs --shard subdomain")
         );
         for bad in ["localhost", "", "a..b", "-a.com", "a_b.com", "ex ample.com"] {
@@ -933,6 +1047,7 @@ mod tests {
             assert!(
                 bundle(&opts, dir.path())
                     .unwrap_err()
+                    .to_string()
                     .contains("is not a domain name"),
                 "{bad}"
             );
