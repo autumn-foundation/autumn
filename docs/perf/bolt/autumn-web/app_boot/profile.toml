@@ -2,8 +2,8 @@
 package = "autumn-web"
 bench = "app_boot"
 mode = "whole"
-date = "2026-12-08"
-commit = "ef3e5eade1e8"
+date = "2026-12-09"
+commit = "5e1ed28667e6"
 rustc = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "4a2810d5e79127d25049d8ed86b78dcf75bae55d592c96412a105516832bc20f"
@@ -13,9 +13,9 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\""
 
 [totals]
 unit = "whole process"
-instructions = 17450556
-alloc_bytes = 1225336
-alloc_blocks = 14038
-peak_live_bytes = 430529
+instructions = 15612471
+alloc_bytes = 979017
+alloc_blocks = 7756
+peak_live_bytes = 430639
 top_function = "sha2::sha256::soft::unroll::compress"
-top_function_share = 45.0
+top_function_share = 50.3
