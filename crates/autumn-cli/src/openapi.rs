@@ -17,6 +17,7 @@
 //! `--check <path>` re-exports and compares against a committed copy, so a
 //! contract change that was not reviewed fails CI instead of shipping.
 
+use crate::exit::OrExit as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -88,8 +89,8 @@ fn dump_spec(opts: &ExportOptions<'_>) -> String {
     // Build and locate under the SAME profile: a command that builds then runs
     // must agree with itself about which binary it means.
     let profile = CargoProfile::from_release(opts.release);
-    compile_binary_with(opts.package, opts.bin, &opts.features, &profile);
-    let binary = find_binary_in_profile(opts.package, opts.bin, &profile);
+    compile_binary_with(opts.package, opts.bin, &opts.features, &profile).or_exit();
+    let binary = find_binary_in_profile(opts.package, opts.bin, &profile).or_exit();
 
     // `AppBuilder::run` checks `AUTUMN_BUILD_STATIC` and `AUTUMN_DUMP_ROUTES` before the OpenAPI
     // mode, so clear them: if inherited, the child would print something else (#2370).

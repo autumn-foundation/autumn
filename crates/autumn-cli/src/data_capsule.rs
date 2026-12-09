@@ -5,6 +5,7 @@
 //! secret. It prints one JSON line that starts with
 //! `AUTUMN_DATA_CAPSULE_REPORT=`, then exits.
 
+use crate::exit::OrExit as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -83,8 +84,8 @@ pub fn run(opts: &CapsuleOptions<'_>) {
         eprintln!("\u{2717} Bad path {}: {error}", opts.path);
         std::process::exit(1);
     });
-    crate::routes::compile_binary(opts.package, opts.bin);
-    let binary = crate::routes::find_binary(opts.package, opts.bin);
+    crate::routes::compile_binary(opts.package, opts.bin).or_exit();
+    let binary = crate::routes::find_binary(opts.package, opts.bin).or_exit();
     let manifest_dir = opts.package.and_then(crate::dev::find_manifest_dir);
     let mut command = build_command(&binary, opts, &path, manifest_dir.as_deref());
     crate::task::apply_managed_pg_env(&mut command, opts.package);

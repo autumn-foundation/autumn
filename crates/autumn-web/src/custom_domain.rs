@@ -1397,9 +1397,11 @@ impl CustomDomainRegistry {
     pub async fn register(
         &self,
         hostname: &str,
-        tenant: &str,
+        tenant: impl Into<crate::tenancy::TenantId>,
         now_unix: i64,
     ) -> Result<CustomDomain, RegisterError> {
+        let tenant = tenant.into();
+        let tenant = tenant.as_str();
         let host = normalize_hostname(hostname).map_err(RegisterError::Invalid)?;
         if tenant.trim().is_empty() {
             return Err(RegisterError::Invalid(
@@ -1595,10 +1597,10 @@ impl CustomDomainRegistry {
 
     /// One tenant's domains, sorted by hostname.
     #[must_use]
-    pub fn list_for_tenant(&self, tenant: &str) -> Vec<CustomDomain> {
+    pub fn list_for_tenant(&self, tenant: &crate::tenancy::TenantId) -> Vec<CustomDomain> {
         let mut all: Vec<CustomDomain> = read_lock(&self.index)
             .values()
-            .filter(|d| d.tenant == tenant)
+            .filter(|d| d.tenant == *tenant)
             .cloned()
             .collect();
         all.sort_by(|a, b| a.hostname.cmp(&b.hostname));
@@ -1741,10 +1743,14 @@ impl CustomDomainRegistry {
     /// # Errors
     ///
     /// Propagates the store's write error.
-    pub async fn record_issuing_for(&self, hostname: &str, tenant: &str) -> io::Result<bool> {
+    pub async fn record_issuing_for(
+        &self,
+        hostname: &str,
+        tenant: &crate::tenancy::TenantId,
+    ) -> io::Result<bool> {
         self.mutate_if(
             hostname,
-            |d| d.tenant == tenant && Self::is_orderable_state(d.status),
+            |d| d.tenant == *tenant && Self::is_orderable_state(d.status),
             |d| {
                 if d.status == DomainStatus::Verified {
                     d.status = DomainStatus::Issuing;
@@ -2116,7 +2122,7 @@ impl CustomDomainRegistry {
     /// # Errors
     ///
     /// Propagates the store's delete error.
-    pub async fn remove_tenant(&self, tenant: &str) -> io::Result<usize> {
+    pub async fn remove_tenant(&self, tenant: &crate::tenancy::TenantId) -> io::Result<usize> {
         let hostnames: Vec<String> = self
             .list_for_tenant(tenant)
             .into_iter()
@@ -2127,7 +2133,7 @@ impl CustomDomainRegistry {
             // Re-check the tenant per hostname: the list is a snapshot, and another tenant can
             // re-register a hostname while earlier removals await.
             if self
-                .remove_if(&hostname, |current| current.tenant == tenant)
+                .remove_if(&hostname, |current| current.tenant == *tenant)
                 .await?
             {
                 removed += 1;
@@ -2891,7 +2897,7 @@ pub trait CustomDomainPruner: Send + Sync {
     /// Offboard every domain a tenant owns. Returns how many went.
     fn offboard_tenant_domains<'a>(
         &'a self,
-        tenant: &'a str,
+        tenant: &'a crate::tenancy::TenantId,
     ) -> futures::future::BoxFuture<'a, io::Result<usize>>;
 }
 

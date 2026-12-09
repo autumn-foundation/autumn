@@ -14,6 +14,7 @@
 //! #1604; the `provenance: "provable"` tag on each classification lets #1627
 //! grow additional dimensions without breaking the schema.
 
+use crate::exit::OrExit as _;
 use std::process::Command;
 
 use autumn_web::route_listing::{
@@ -953,8 +954,8 @@ pub fn run(opts: &AuditOptions<'_>) {
         build_flags.extend(opts.profile.to_args());
         eprintln!("Building with {}\n", build_flags.join(" "));
     }
-    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &opts.profile);
-    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &opts.profile);
+    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &opts.profile).or_exit();
+    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &opts.profile).or_exit();
 
     // Stderr is captured to read the omitted-routes and security-config markers, then
     // forwarded below.

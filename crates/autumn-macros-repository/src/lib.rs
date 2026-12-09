@@ -7,8 +7,10 @@
 //! Users should not depend on this crate directly — use `autumn-web`
 //! instead, which re-exports everything behind its `db` feature.
 
+#[cfg(feature = "api")]
 mod api;
 mod repository;
+#[cfg(feature = "retention")]
 mod retention;
 
 use proc_macro::TokenStream;

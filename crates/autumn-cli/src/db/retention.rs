@@ -14,6 +14,7 @@
 //! does the same thing for app-declared `#[repository(..., retention(...))]`
 //! policies.
 
+use crate::exit::OrExit as _;
 use std::fmt::Write as _;
 use std::process::{Command, Stdio};
 
@@ -137,8 +138,8 @@ pub fn run(opts: &RetentionOptions<'_>) {
         eprintln!("\u{2717} {refusal}");
         std::process::exit(1);
     }
-    crate::routes::compile_binary(opts.package, opts.bin);
-    let binary = crate::routes::find_binary(opts.package, opts.bin);
+    crate::routes::compile_binary(opts.package, opts.bin).or_exit();
+    let binary = crate::routes::find_binary(opts.package, opts.bin).or_exit();
 
     let mut command = Command::new(&binary);
     clear_competing_one_shot_env(&mut command);
