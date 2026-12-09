@@ -335,7 +335,7 @@ OWNERS = {
     "mailer": "mailer.rs",
     "mailer_preview": "mailer_preview.rs",
     "main": "main_macro.rs",
-    "model": "model.rs",
+    "model": "model/args.rs",
     # Business-time obligations (#1826).
     "obligation": "obligation.rs",
     # A forwarder, not a marker: `oauth2_callback_macro` hands its arguments
