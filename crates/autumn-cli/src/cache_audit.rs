@@ -14,6 +14,7 @@
 //!
 //! See `docs/guide/cache-coherence.md`.
 
+use crate::exit::OrExit as _;
 use std::fmt::Write as _;
 
 use autumn_web::cache::coherence::{
@@ -190,10 +191,10 @@ pub fn run(opts: &CacheAuditOptions<'_>) {
         build_flags.extend(opts.profile.to_args());
         eprintln!("Building with {}\n", build_flags.join(" "));
     }
-    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &opts.profile);
-    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &opts.profile);
+    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &opts.profile).or_exit();
+    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &opts.profile).or_exit();
 
-    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the cache-coherence manifest");
+    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the cache-coherence manifest").or_exit();
     let Some(manifest) = parse_manifest_dump(&stdout) else {
         eprintln!(
             "\u{2717} The app produced no cache-coherence manifest. Either it was built against \

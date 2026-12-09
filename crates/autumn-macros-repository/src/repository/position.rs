@@ -325,26 +325,3 @@ pub(super) fn position_impl_methods(config: &RepoConfig, table_ident: &syn::Iden
         #move_before_after
     }
 }
-
-/// Wrap a counter-cache mutation in `maybe_immediate_transaction`.
-///
-/// `cc_has` is the const that says whether this repository maintains any
-/// counter cache; when it is false the wrapper degrades to a plain call.
-pub(super) fn cc_transaction_wrap(
-    cc_has: &TokenStream,
-    ret_ty: &TokenStream,
-    body: &TokenStream,
-) -> TokenStream {
-    quote! {
-        {
-            #[allow(unused_imports)]
-            use ::autumn_web::reexports::diesel_async::AsyncConnection;
-            #[allow(unused_imports)]
-            use ::autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
-            ::autumn_web::__private::maybe_immediate_transaction::<
-                #ret_ty, ::autumn_web::AutumnError, _,
-            >(&mut *conn, #cc_has, |conn| async move { #body }.scope_boxed())
-            .await
-        }
-    }
-}

@@ -113,6 +113,7 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
             table_name = Some(value.value());
             Ok(())
         } else if meta.path.is_ident("api") {
+            feature_on(&meta, cfg!(feature = "api"), "api", "repository-api")?;
             let value: LitStr = meta.value()?.parse()?;
             api_path = Some(value.value());
             Ok(())
@@ -324,6 +325,7 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
             });
             Ok(())
         } else if meta.path.is_ident("retention") {
+            feature_on(&meta, cfg!(feature = "retention"), "retention", "repository-retention")?;
             // `retention(after = "30d", basis = created_at)` and/or
             // `retention(purge_deleted_after = "90d")`, plus optional
             // `batch_size = N` and `every = "..."` (#1342).
@@ -418,6 +420,7 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
             });
             Ok(())
         } else if meta.path.is_ident("position") {
+            feature_on(&meta, cfg!(feature = "position"), "position", "repository-position")?;
             // `position` (bare, column defaults to "position") or
             // `position(column = "...", scope = "...")` (issue #1358).
             if position.is_some() {
@@ -776,4 +779,29 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
         acknowledge_stale,
         declared_invalidation_edges: false,
     })
+}
+
+/// Refuse a key whose cargo feature this build left out.
+///
+/// `enabled` is `cfg!(feature = "<feature>")` of this crate. `gate` is the
+/// autumn-web feature that turns it on.
+pub(super) fn feature_on(
+    meta: &syn::meta::ParseNestedMeta<'_>,
+    enabled: bool,
+    key: &str,
+    gate: &str,
+) -> syn::Result<()> {
+    if enabled {
+        Ok(())
+    } else {
+        Err(meta.error(feature_off_message(key, gate)))
+    }
+}
+
+/// The error for a key whose cargo feature this build left out.
+pub(super) fn feature_off_message(key: &str, gate: &str) -> String {
+    format!(
+        "the `{key}` key needs autumn-web's `{gate}` feature. It is on by default. A build \
+         with `default-features = false` must list it."
+    )
 }

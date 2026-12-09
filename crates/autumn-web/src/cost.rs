@@ -82,7 +82,7 @@ pub struct RequestCost {
     /// Number of DB queries that the request ran.
     pub db_queries: u64,
     /// The tenant that caused the request, if any.
-    pub tenant: Option<String>,
+    pub tenant: Option<crate::tenancy::TenantId>,
 }
 
 impl RequestCost {
@@ -99,7 +99,7 @@ impl RequestCost {
 
     /// Set the tenant.
     #[must_use]
-    pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
+    pub fn with_tenant(mut self, tenant: impl Into<crate::tenancy::TenantId>) -> Self {
         self.tenant = Some(tenant.into());
         self
     }
@@ -459,7 +459,7 @@ impl CostAccountant {
             cost.cpu,
             cost.allocated_bytes,
             cost.db_queries,
-            cost.tenant.as_deref(),
+            cost.tenant.as_ref().map(crate::tenancy::TenantId::as_str),
         );
     }
 

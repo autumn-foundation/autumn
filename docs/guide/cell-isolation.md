@@ -208,7 +208,7 @@ let router = CellRouter::new(vec![
 ])
 .expect("every slot has one cell");
 
-let url = router.url_for("acme", "/orders?page=2");
+let url = router.url_for(&TenantId::new("acme"), "/orders?page=2");
 ```
 
 Give empty `slots` to every cell to split the slots evenly in order. Use
