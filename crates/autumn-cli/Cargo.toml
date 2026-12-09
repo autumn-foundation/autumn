@@ -155,7 +155,7 @@ directories = "6.0.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-nix = { version = "0.31.2", features = ["fs", "signal", "socket", "user"] }
+nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
 
 # Windows daemon lifecycle (#1639). The workspace forbids `unsafe`, so both of
 # these are chosen for having a safe surface: `sysinfo` supplies the process
@@ -195,7 +195,7 @@ serde-saphyr = "2"
 # Parses each schema `autumn contracts export --avro` writes, and checks Avro
 # schema resolution against `autumn contracts check`. Test-only: the export
 # writes text and needs no Avro library.
-apache-avro = { version = "0.22", default-features = false }
+apache-avro = { version = "0.23", default-features = false }
 
 [lints]
 workspace = true

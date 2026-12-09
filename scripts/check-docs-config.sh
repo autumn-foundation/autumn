@@ -3331,7 +3331,7 @@ def _shell_function_locals(code):
 # A quoted name counts only where the code BINDS it as an environment-variable
 # name or READS the environment with it. Any quoted string was the earlier rule
 # and it kept admitting fixtures: a test may name a variable precisely to prove
-# the runtime ignores it. `crates/autumn-cli/src/doctor.rs` sets
+# the runtime ignores it. `crates/autumn-cli/src/doctor/tests.rs` sets
 # `MockEnv::new().with("AUTUMN_SERVER__TLS__ENABLED", "false")` under a test
 # named `unrecognized_tls_env_var_is_not_detected` — the key is absent from the
 # schema and the server serves plain HTTP for it — and

@@ -940,6 +940,14 @@ fn issue_from_csr(state: &CaState, csr_der: &[u8], domains: &[String]) -> Result
     if spki.algorithm.algorithm != x509_parser::oid_registry::OID_KEY_TYPE_EC_PUBLIC_KEY {
         return Err("CSR public key is not ECDSA".to_owned());
     }
+    let curve = spki
+        .algorithm
+        .parameters
+        .as_ref()
+        .and_then(|params| params.as_oid().ok());
+    if curve != Some(x509_parser::oid_registry::OID_EC_P256) {
+        return Err(format!("CSR public key is not on P-256: {curve:?}"));
+    }
     let public_key = CsrPublicKey {
         der: spki.subject_public_key.data.to_vec(),
     };
@@ -977,9 +985,8 @@ impl rcgen::PublicKeyData for CsrPublicKey {
     }
 
     fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
-        // `AcmeRenewalTask::generate_csr` uses `rcgen::KeyPair::generate()`,
-        // whose default is ECDSA P-256; `issue_from_csr` rejects anything else
-        // before reaching here.
+        // `generate_csr` makes ECDSA P-256 keys; `issue_from_csr` rejects any
+        // other key type or curve before reaching here.
         &rcgen::PKCS_ECDSA_P256_SHA256
     }
 }

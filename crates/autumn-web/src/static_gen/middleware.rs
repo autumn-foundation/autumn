@@ -1249,17 +1249,16 @@ mod tests {
         assert_eq!(ct, "text/html; charset=utf-8");
     }
 
-    /// A recorded value that `HeaderValue::from_str` would *accept* but that is
-    /// not a usable `Content-Type` must still fall back. `from_str` only rejects
-    /// bytes below 0x20 (except tab) and DEL, so blanks, tabs and any byte from
-    /// 0x80 up sail through it — and the compression layer reads such a header
-    /// as empty, bypassing its binary carve-outs and gzipping the body.
+    /// A recorded value that is not a usable `Content-Type` must fall back.
+    /// Blanks and tabs pass `HeaderValue::from_str`, and bytes from 0x80 up pass
+    /// `HeaderValue::from_bytes`. The compression layer reads such a header as
+    /// empty, bypasses its binary carve-outs and gzips the body.
     #[test]
     fn resolved_content_type_rejects_blank_and_non_ascii_recorded_values() {
         for bad in ["   ", "\t", "text/htmlé", "text/html\u{80}"] {
             assert!(
-                http::HeaderValue::from_str(bad).is_ok(),
-                "{bad:?} is supposed to be a value from_str accepts — otherwise \
+                http::HeaderValue::from_bytes(bad.as_bytes()).is_ok(),
+                "{bad:?} is supposed to be a value a header can carry — otherwise \
                  this test is not exercising the extra check"
             );
             assert_eq!(
