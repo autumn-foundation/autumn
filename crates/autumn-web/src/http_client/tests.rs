@@ -4591,13 +4591,18 @@ mod deadline_and_budget {
     #[tokio::test]
     async fn custom_path_obeys_the_deadline_and_the_budget() {
         let (url, hits) = counting(Some(503), &[]).await;
-        let response = with_deadline(
+        let result = with_deadline(
             Duration::from_millis(700),
             Client::new().get(&url).retries(50).no_redirect().send(),
         )
-        .await
-        .unwrap();
-        assert_eq!(response.status().as_u16(), 503);
+        .await;
+        // A retry whose wait fits ends with the last 503. An attempt still in
+        // flight when the deadline passes ends with `DeadlineExceeded`. A slow
+        // runner can take either path.
+        match result {
+            Ok(response) => assert_eq!(response.status().as_u16(), 503),
+            Err(error) => assert!(matches!(error, ClientError::DeadlineExceeded), "{error:?}"),
+        }
         let made = hits.load(Ordering::SeqCst);
         assert!(
             (2..51).contains(&made),
