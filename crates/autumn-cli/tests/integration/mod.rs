@@ -22,6 +22,7 @@ mod destroy_module_import_features;
 mod destroy_provenance;
 mod dump_mode_spawn_exit_status;
 mod edge;
+mod exit_contract_migrate;
 mod exit_contract_task_routes;
 mod fleet_cli;
 mod generate_json_postgres;

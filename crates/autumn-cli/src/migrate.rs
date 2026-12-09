@@ -28,11 +28,15 @@
 //! 4. `database.primary_url` in `autumn.toml`
 //! 5. `database.url` in `autumn.toml`
 
+mod error;
 pub mod safety;
 pub mod versions;
 
+pub use error::MigrateError;
+
 use std::path::Path;
 use std::process::Command;
+
 
 use autumn_web::migrate::{
     AppliedUserMigration, EmbeddedMigrations, FRAMEWORK_MIGRATIONS, MigrationError, MigrationResult,
@@ -268,30 +272,32 @@ pub enum MigrateTarget {
 ///
 /// `wait_override` comes from the `--wait` CLI flag and, when `Some`, takes
 /// precedence over `database.startup_wait_secs` from the config / environment.
+///
+/// # Errors
+///
+/// A [`MigrateError`] when the command fails. Its message is the last
+/// thing to print.
 pub fn run(
     action: &MigrateAction,
     with_maintenance: bool,
     target: &MigrateTarget,
     profile: Option<&str>,
     wait_override: Option<u64>,
-) {
+) -> Result<(), MigrateError> {
     eprintln!("\u{1F342} autumn migrate\n");
 
     match action {
         MigrateAction::Check => {
             // `check` is an offline, SQL-only preflight: it must not parse `.env`, so a
             // malformed local `.env` cannot break offline / CI safety checks.
-            let migrations_dir = resolve_migrations_dir_with(true);
-            run_safety_check(&migrations_dir, profile);
-            return;
+            let migrations_dir = resolve_migrations_dir_with(true)?;
+            return run_safety_check(&migrations_dir, profile);
         }
         MigrateAction::Down(args) => {
-            run_down(args, with_maintenance, target, profile);
-            return;
+            return run_down(args, with_maintenance, target, profile);
         }
         MigrateAction::Baseline(args) => {
-            run_baseline(args, target, profile);
-            return;
+            return run_baseline(args, target, profile);
         }
         _ => {}
     }
@@ -299,24 +305,24 @@ pub fn run(
     // Overlay a project-root `.env` under the real environment (a real env var wins) without
     // mutating the process environment. Built after the non-DB early returns so `migrate check`
     // never reads it.
-    let env = os_env_with_dotenv_or_exit();
+    let env = autumn_web::dotenv::os_env_with_dotenv()?;
 
-    let (targets, config_table) = resolve_targets(target, profile, &env);
+    let (targets, config_table) = resolve_targets(target, profile, &env)?;
 
     let topology = Topology::of(control_is_only_database(
         |key| autumn_web::config::Env::var(&env, key),
         config_table.as_ref(),
     ));
-    let migrations_dir = resolve_run_migrations_dir(action, &targets, topology);
+    let migrations_dir = resolve_run_migrations_dir(action, &targets, topology)?;
 
     // The SQLite apply path uses the in-process harness (#2058), so an all-SQLite run must not
     // demand the `diesel` CLI on PATH.
     if !all_targets_sqlite(&targets) {
-        check_diesel_cli();
+        check_diesel_cli()?;
     }
 
     if with_maintenance && *action == MigrateAction::Run {
-        enable_maintenance_for_migrate();
+        enable_maintenance_for_migrate()?;
     }
 
     match action {
@@ -335,7 +341,7 @@ pub fn run(
                 with_maintenance,
                 wait,
                 lock_policy,
-            );
+            )?;
         }
         MigrateAction::Status => {
             // `status` shells out to `diesel migration list` and reads through the Postgres
@@ -378,39 +384,26 @@ pub fn run(
                     eprintln!();
                     collision_seen = true;
                 }
-                show_status(url, &migrations_dir);
+                show_status(url, &migrations_dir)?;
                 show_rollback_availability(url, &migrations_dir);
                 // Shard targets only require the shard framework migrations, so
                 // report against that set instead of the full control-plane one.
-                show_framework_status(url, is_shard);
+                show_framework_status(url, is_shard)?;
                 eprintln!();
             }
             if sqlite_unsupported || collision_seen {
-                std::process::exit(1);
+                return Err(MigrateError::AlreadyReported);
             }
         }
         MigrateAction::Check | MigrateAction::Down(_) | MigrateAction::Baseline(_) => {
             unreachable!("handled above")
         }
     }
+    Ok(())
 }
 
-/// Build the real OS environment overlaid with a project-root `.env`, exiting
-/// loudly (`exit(1)`) if a `.env` file exists but is malformed or unreadable.
-///
-/// Called only from the database-backed migrate actions (the main `run` flow,
-/// `run_down`, and `run_baseline`), right before each `resolve_targets` — so a
-/// broken local `.env` fails only where a DB URL is actually resolved, never for
-/// the offline `migrate check` preflight.
-fn os_env_with_dotenv_or_exit() -> autumn_web::dotenv::DotenvOsEnv {
-    match autumn_web::dotenv::os_env_with_dotenv() {
-        Ok(env) => env,
-        Err(e) => {
-            eprintln!("  \u{274C} .env: {e}");
-            std::process::exit(1);
-        }
-    }
-}
+/// The `(label, database_url)` targets, and the merged `autumn.toml` table.
+type ResolvedTargets = (Vec<(String, String)>, Option<toml::Table>);
 
 /// Resolve the `(label, database_url)` pairs the command operates on,
 /// in apply order (control first, then shards in declaration order).
@@ -421,7 +414,7 @@ fn resolve_targets(
     target: &MigrateTarget,
     profile: Option<&str>,
     env: &dyn autumn_web::config::Env,
-) -> (Vec<(String, String)>, Option<toml::Table>) {
+) -> Result<ResolvedTargets, MigrateError> {
     // Read autumn.toml once, merged with the profile overlay, so control and shard URLs resolve
     // from the same config; env overrides (and `.env`) still win. `effective_profile` picks the
     // profile the app itself would use (`AUTUMN_ENV` first).
@@ -433,19 +426,16 @@ fn resolve_targets(
         resolve_shard_database_urls_from_sources(|key| env.var(key), config_table.as_ref());
     // Fail closed before applying anything: boot rejects SQLite anywhere in a sharded
     // topology, so migrating it would report success for an app that cannot boot (#2058).
-    if let Err(message) = reject_sqlite_sharding_topology(control.as_deref(), &shards) {
-        eprintln!("{message}");
-        std::process::exit(1);
-    }
+    reject_sqlite_sharding_topology(control.as_deref(), &shards).map_err(MigrateError::Topology)?;
     match build_targets(control, shards, target) {
-        Ok(targets) => (targets, config_table),
+        Ok(targets) => Ok((targets, config_table)),
         Err(message) => {
             eprintln!("{message}");
             if matches!(target, MigrateTarget::All | MigrateTarget::ControlOnly) {
                 // Reuse the standard missing-URL guidance (prints and exits).
                 resolve_database_url();
             }
-            std::process::exit(1);
+            Err(MigrateError::AlreadyReported)
         }
     }
 }
@@ -466,8 +456,8 @@ fn resolve_targets(
 ///
 /// A non-`SQLite` control with all-Postgres shards (the intended sharded
 /// topology), and a control-less non-sharded deployment, both pass. Pure so the
-/// decision is unit-testable; `resolve_targets` prints the message and exits on
-/// `Err`.
+/// decision is unit-testable; `resolve_targets` returns the message as its
+/// error.
 fn reject_sqlite_sharding_topology(
     control: Option<&str>,
     shards: &[(String, String)],
@@ -639,7 +629,7 @@ fn existing_scope_dirs(
     found
 }
 
-/// The migrations directory of `run` and `status`. Exits when it is missing,
+/// The migrations directory of `run` and `status`. Fails when it is missing,
 /// or when a Postgres target would miss a scope directory.
 ///
 /// For `run`, a scope directory can stand in for `migrations/` on a SQLite
@@ -649,12 +639,11 @@ fn resolve_run_migrations_dir(
     action: &MigrateAction,
     targets: &[(String, String)],
     topology: Topology,
-) -> String {
+) -> Result<String, MigrateError> {
     if let Some(message) = migrations_dir_problem(Path::new(""), action, targets, topology) {
-        eprintln!("\u{2717} {message}");
-        std::process::exit(1);
+        return Err(MigrateError::MigrationsDir(message));
     }
-    DEFAULT_MIGRATIONS_DIR.to_string()
+    Ok(DEFAULT_MIGRATIONS_DIR.to_string())
 }
 
 /// Why `run` or `status` cannot use the migrations under `base`, or `None`.
@@ -781,7 +770,7 @@ fn run_all_targets(
     with_maintenance: bool,
     wait: std::time::Duration,
     lock_policy: autumn_web::migrate::MigrationLockPolicy,
-) {
+) -> Result<(), MigrateError> {
     let mut completed: Vec<&str> = Vec::new();
     for (label, url) in targets {
         eprintln!("\u{2500}\u{2500} Migrating {label} \u{2500}\u{2500}");
@@ -813,7 +802,7 @@ fn run_all_targets(
                 eprintln!("      Fix the migration then run `autumn migrate` to retry.");
                 eprintln!("      Run `autumn maintenance off` to re-open traffic manually.");
             }
-            std::process::exit(1);
+            return Err(MigrateError::AlreadyReported);
         }
     }
 
@@ -824,23 +813,20 @@ fn run_all_targets(
     if with_maintenance {
         disable_maintenance_after_migrate();
     }
+    Ok(())
 }
 
 /// Enable maintenance mode before a migrate run.
-fn enable_maintenance_for_migrate() {
+fn enable_maintenance_for_migrate() -> Result<(), MigrateError> {
     use autumn_web::maintenance::{MAINTENANCE_FLAG_FILE, MaintenanceConfig, MaintenanceState};
     let path = std::path::Path::new(MAINTENANCE_FLAG_FILE);
     let config = MaintenanceConfig {
         message: Some("Database migration in progress. Please try again in a moment.".to_owned()),
         ..Default::default()
     };
-    match MaintenanceState::save_to_file(path, &config) {
-        Ok(()) => eprintln!("  \u{26A0}\u{FE0F}  Maintenance mode ENABLED (--with-maintenance)"),
-        Err(e) => {
-            eprintln!("\u{274C} Failed to enable maintenance mode: {e}");
-            std::process::exit(1);
-        }
-    }
+    MaintenanceState::save_to_file(path, &config).map_err(MigrateError::EnableMaintenance)?;
+    eprintln!("  \u{26A0}\u{FE0F}  Maintenance mode ENABLED (--with-maintenance)");
+    Ok(())
 }
 
 /// Disable maintenance mode after a successful migrate run.
@@ -1074,11 +1060,15 @@ fn record_checksums_after_apply(
 /// advisory migration lock that `run`/`down` use (via the `*_locked` helpers),
 /// so a concurrent `autumn migrate down` cannot revert a version between the
 /// read and the write (issue #1203 review).
-fn run_baseline(args: &BaselineArgs, target: &MigrateTarget, profile: Option<&str>) {
+fn run_baseline(
+    args: &BaselineArgs,
+    target: &MigrateTarget,
+    profile: Option<&str>,
+) -> Result<(), MigrateError> {
     // Read `.env` only now that a DB URL is about to be resolved.
-    let env = os_env_with_dotenv_or_exit();
-    let (targets, _) = resolve_targets(target, profile, &env);
-    let migrations_dir = resolve_migrations_dir();
+    let env = autumn_web::dotenv::os_env_with_dotenv()?;
+    let (targets, _) = resolve_targets(target, profile, &env)?;
+    let migrations_dir = resolve_migrations_dir()?;
     let dir = std::path::Path::new(&migrations_dir);
 
     for (label, url) in &targets {
@@ -1089,26 +1079,27 @@ fn run_baseline(args: &BaselineArgs, target: &MigrateTarget, profile: Option<&st
                  hash will replace the previously recorded one. Other environments running the \
                  previous content will now report a mismatch."
             );
-            match autumn_web::migrate::rebaseline_checksum_from_dir_locked(url, dir, version, None)
-            {
-                Ok(()) => eprintln!("  \u{2713} Re-baselined {version}."),
-                Err(e) => {
-                    eprintln!("\u{274C} Re-baseline failed for {label}: {e}");
-                    std::process::exit(1);
-                }
-            }
+            autumn_web::migrate::rebaseline_checksum_from_dir_locked(url, dir, version, None)
+                .map_err(|source| MigrateError::Rebaseline {
+                    label: label.clone(),
+                    source,
+                })?;
+            eprintln!("  \u{2713} Re-baselined {version}.");
         } else {
             match autumn_web::migrate::record_checksums_from_dir_locked(url, dir, None) {
                 Ok(0) => eprintln!("  All applied migrations already have recorded checksums."),
                 Ok(n) => eprintln!("  \u{2713} Recorded checksum(s) for {n} migration(s)."),
-                Err(e) => {
-                    eprintln!("\u{274C} Baseline failed for {label}: {e}");
-                    std::process::exit(1);
+                Err(source) => {
+                    return Err(MigrateError::Baseline {
+                        label: label.clone(),
+                        source,
+                    });
                 }
             }
         }
         eprintln!();
     }
+    Ok(())
 }
 
 /// Print the safety findings for one migration direction (`up.sql`/`down.sql`).
@@ -1127,25 +1118,20 @@ fn print_findings(label: &str, name: &str, findings: &[safety::SafetyFinding]) {
 
 /// Run the migration safety preflight check against all SQL files in `migrations_dir`.
 ///
-/// Prints a human-readable report to stderr and exits with code 1 if any
-/// unsafe or potentially-blocking operations are detected in either direction.
-fn run_safety_check(migrations_dir: &str, profile: Option<&str>) {
+/// Prints a human-readable report to stderr, and fails if any unsafe or
+/// potentially-blocking operation is detected in either direction.
+fn run_safety_check(migrations_dir: &str, profile: Option<&str>) -> Result<(), MigrateError> {
     // The app's backend picks the dialect (#1906): a SQLite app must not be told to use
     // `CREATE INDEX CONCURRENTLY`. `detect_backend_offline` reads no `.env` and never exits,
     // so `check` stays an offline preflight.
     let backend = crate::generate::detect_backend_offline(Path::new("."), profile);
     let (reports, scanned) =
-        match safety_reports(backend, &safety_check_dirs(migrations_base(migrations_dir))) {
-            Ok(found) => found,
-            Err(e) => {
-                eprintln!("\u{2717} Migration safety check failed: {e}");
-                std::process::exit(1);
-            }
-        };
+        safety_reports(backend, &safety_check_dirs(migrations_base(migrations_dir)))
+            .map_err(MigrateError::SafetyCheck)?;
 
     if reports.is_empty() {
         eprintln!("\u{2713} No migrations found in {scanned}");
-        return;
+        return Ok(());
     }
 
     let total = reports.len();
@@ -1163,13 +1149,7 @@ fn run_safety_check(migrations_dir: &str, profile: Option<&str>) {
 
     eprintln!();
     if any_unsafe {
-        eprintln!(
-            "\u{2717} One or more migrations contain operations that are unsafe for a live \
-             rolling deploy."
-        );
-        eprintln!("  Review the findings above, apply the expand/contract pattern where needed,");
-        eprintln!("  or coordinate a maintenance window before deploying these migrations.");
-        std::process::exit(1);
+        return Err(MigrateError::UnsafeForRollingDeploy);
     }
     eprintln!("\u{2713} All {total} migration(s) are safe for a rolling deploy.");
     if any_down_unsafe {
@@ -1178,6 +1158,7 @@ fn run_safety_check(migrations_dir: &str, profile: Option<&str>) {
              (reported above). These only run on `autumn migrate down`, not on deploy."
         );
     }
+    Ok(())
 }
 
 /// The safety reports of every migration in `dirs`, and the scanned
@@ -1611,6 +1592,16 @@ fn deep_merge_toml(base: &mut toml::Table, overlay: toml::Table) {
 ///
 /// Returns `None` when no URL can be resolved, leaving the caller to decide how
 /// to report the failure (the `autumn db` commands surface their own message).
+/// The real OS environment overlaid with a project-root `.env`, for the
+/// shared resolvers that other commands call. Ends the process when a `.env`
+/// exists but cannot be read or parsed.
+fn os_env_with_dotenv_or_exit() -> autumn_web::dotenv::DotenvOsEnv {
+    autumn_web::dotenv::os_env_with_dotenv().unwrap_or_else(|e| {
+        eprintln!("{}", MigrateError::from(e));
+        std::process::exit(1);
+    })
+}
+
 /// The migration lock policy for `profile`, resolved as `autumn migrate`
 /// resolves it: env and project `.env`, then `autumn.toml`, then the defaults.
 pub fn resolve_migration_lock_policy(
@@ -2571,7 +2562,7 @@ fn resolve_startup_wait(
 }
 
 /// Resolve the migrations directory (default: `./migrations/`).
-fn resolve_migrations_dir() -> String {
+fn resolve_migrations_dir() -> Result<String, MigrateError> {
     resolve_migrations_dir_with(false)
 }
 
@@ -2579,26 +2570,27 @@ fn resolve_migrations_dir() -> String {
 /// `migrations-shards/`) can stand in for `migrations/` when
 /// `scope_dirs_count` is true. An app can keep all its sets in scope
 /// directories.
-fn resolve_migrations_dir_with(scope_dirs_count: bool) -> String {
+fn resolve_migrations_dir_with(scope_dirs_count: bool) -> Result<String, MigrateError> {
     if !migrations_dir_found(Path::new(""), scope_dirs_count) {
-        eprintln!("\u{2717} {}", migrations_dir_not_found());
-        std::process::exit(1);
+        return Err(MigrateError::MigrationsDir(migrations_dir_not_found()));
     }
-    DEFAULT_MIGRATIONS_DIR.to_string()
+    Ok(DEFAULT_MIGRATIONS_DIR.to_string())
 }
 
 /// Check that the `diesel` CLI is installed and available on PATH.
-fn check_diesel_cli() {
-    match Command::new("diesel").arg("--version").output() {
+fn check_diesel_cli() -> Result<(), MigrateError> {
+    check_diesel_cli_with(&mut Command::new("diesel"))
+}
+
+/// [`check_diesel_cli`] for the `diesel` that `diesel` runs.
+fn check_diesel_cli_with(diesel: &mut Command) -> Result<(), MigrateError> {
+    match diesel.arg("--version").output() {
         Ok(output) if output.status.success() => {
             let version = String::from_utf8_lossy(&output.stdout);
             eprintln!("  Using {}", version.trim());
+            Ok(())
         }
-        _ => {
-            eprintln!("\u{2717} diesel CLI not found on PATH.");
-            eprintln!("{DIESEL_CLI_INSTALL_STEPS}");
-            std::process::exit(1);
-        }
+        _ => Err(MigrateError::DieselCliMissing),
     }
 }
 
@@ -2732,35 +2724,36 @@ fn down_sql_concurrent_without_opt_out(m: &AppliedUserMigration) -> bool {
 /// Build the newest-first list of user-migration versions to revert.
 ///
 /// With `--to VERSION`, every applied user migration strictly newer than
-/// `VERSION` is reverted (exiting non-zero if `VERSION` is not a currently
-/// applied *user* migration). `VERSION` must be a user migration version —
+/// `VERSION` is reverted (failing if `VERSION` is not a currently applied
+/// *user* migration). `VERSION` must be a user migration version —
 /// framework migrations are forward-only and cannot serve as a boundary.
 /// Otherwise the most recently applied `--steps N` (default 1) versions are
 /// reverted.
 ///
 /// `applied` is ascending by version, so the newest-first plan is its reverse.
-fn build_rollback_plan(args: &DownArgs, applied: &[AppliedUserMigration]) -> Vec<String> {
+fn build_rollback_plan(
+    args: &DownArgs,
+    applied: &[AppliedUserMigration],
+) -> Result<Vec<String>, MigrateError> {
     let Some(target_version) = args.to.as_deref() else {
         let n = args.steps.unwrap_or(1);
-        return applied
+        return Ok(applied
             .iter()
             .rev()
             .take(n)
             .map(|m| m.version.clone())
-            .collect();
+            .collect());
     };
 
     if !applied.iter().any(|m| m.version == target_version) {
-        eprintln!("\u{2717} Version {target_version} is not a currently applied user migration.");
-        eprintln!("  Check `autumn migrate status` to see the applied user migrations.");
-        std::process::exit(1);
+        return Err(MigrateError::NotApplied(target_version.to_owned()));
     }
-    applied
+    Ok(applied
         .iter()
         .filter(|m| m.version.as_str() > target_version)
         .rev()
         .map(|m| m.version.clone())
-        .collect()
+        .collect())
 }
 
 /// Run `autumn migrate down`.
@@ -2769,43 +2762,38 @@ fn run_down(
     with_maintenance: bool,
     target: &MigrateTarget,
     profile: Option<&str>,
-) {
+) -> Result<(), MigrateError> {
     // Judge prod from the same effective profile the rollback targets, so `AUTUMN_ENV=prod`
     // trips the guard even with an explicit `--profile dev`.
     let is_prod = is_production_profile(profile);
     if is_prod && !args.yes_i_mean_prod {
-        eprintln!("\u{2717} Production profile detected.");
-        eprintln!("  Rolling back migrations in production requires explicit confirmation.");
-        eprintln!("  Re-run with --yes-i-mean-prod to proceed.");
-        std::process::exit(1);
+        return Err(MigrateError::ProductionNeedsConfirmation);
     }
 
     // Read `.env` only now that a DB URL is about to be resolved.
-    let env = os_env_with_dotenv_or_exit();
-    let (targets, _) = resolve_targets(target, profile, &env);
-    let migrations_dir = resolve_migrations_dir();
+    let env = autumn_web::dotenv::os_env_with_dotenv()?;
+    let (targets, _) = resolve_targets(target, profile, &env)?;
+    let migrations_dir = resolve_migrations_dir()?;
     let dir = Path::new(&migrations_dir);
-    if let Err(message) = refuse_scope_dirs_for_down(migrations_base(&migrations_dir)) {
-        eprintln!("\u{2717} {message}");
-        std::process::exit(1);
-    }
+    refuse_scope_dirs_for_down(migrations_base(&migrations_dir))
+        .map_err(MigrateError::MigrationsDir)?;
 
     // Preflight every target before mutating any, so a shard whose plan cannot be reverted
     // fails before control has rolled back and left the two at different schema versions.
     // `run_down_target` re-validates each under its own lock.
-    let plans: Vec<(String, Vec<String>)> = targets
+    let plans = targets
         .iter()
         .map(|(label, url)| {
-            (
+            Ok((
                 label.clone(),
-                preflight_rollback_target(args, url, dir, label),
-            )
+                preflight_rollback_target(args, url, dir, label)?,
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<(String, Vec<String>)>, MigrateError>>()?;
 
     // Every target must revert the same versions. `--shard` / `--control-only` resolve to one
     // target, so this never blocks a scoped rollback.
-    reject_divergent_rollback_plans(&plans);
+    let plans = reject_divergent_rollback_plans(plans)?;
 
     // Maintenance mode is a global flag: enable it once, when the first target has work, and
     // disable it after all targets complete. An empty plan never toggles it.
@@ -2831,15 +2819,13 @@ fn run_down(
                     eprintln!();
                 }
             }
-            Err(e) => {
-                eprintln!("\n\u{2717} Rollback failed for {label}: {e}");
-                if maintenance_enabled {
-                    eprintln!(
-                        "  \u{26A0}\u{FE0F}  Maintenance mode left ON for safety. Investigate, then run \
-                         `autumn maintenance off` to re-open traffic."
-                    );
-                }
-                std::process::exit(1);
+            Err(DownTargetError::Refused(refusal)) => return Err(refusal),
+            Err(DownTargetError::Failed(source)) => {
+                return Err(MigrateError::RollbackFailed {
+                    label: label.clone(),
+                    source,
+                    maintenance_on: maintenance_enabled,
+                });
             }
         }
     }
@@ -2850,76 +2836,61 @@ fn run_down(
     if maintenance_enabled {
         disable_maintenance_after_migrate();
     }
+    Ok(())
 }
 
 /// Validate that every planned rollback migration can be reverted: it must have
 /// an executable `down.sql`, and a `CONCURRENTLY` index revert must opt out of
-/// the per-migration transaction. Prints the offending migrations and exits the
-/// process on failure (before any schema is mutated).
+/// the per-migration transaction. Fails, naming the offending migrations,
+/// before any schema is mutated.
 fn check_rollback_plan_revertable(
     applied: &[AppliedUserMigration],
     plan: &[String],
     backend: autumn_web::config::DatabaseBackend,
-) {
-    let missing: Vec<&str> = plan
+) -> Result<(), MigrateError> {
+    let missing: Vec<String> = plan
         .iter()
         .filter_map(|version| {
             let m = applied.iter().find(|m| &m.version == version)?;
-            (!has_revertable_down_sql(m, backend)).then_some(m.name.as_str())
+            (!has_revertable_down_sql(m, backend)).then(|| m.name.clone())
         })
         .collect();
     if !missing.is_empty() {
-        eprintln!(
-            "\u{2717} The following migration(s) have no executable down.sql and cannot be reverted:"
-        );
-        for name in &missing {
-            eprintln!("    \u{2022} {name}");
-        }
-        eprintln!("  Add a down.sql to each migration before running `autumn migrate down`.");
-        std::process::exit(1);
+        return Err(MigrateError::MissingDown(missing));
     }
 
-    let needs_opt_out: Vec<&str> = plan
+    let needs_opt_out: Vec<String> = plan
         .iter()
         .filter_map(|version| {
             let m = applied.iter().find(|m| &m.version == version)?;
-            down_sql_concurrent_without_opt_out(m).then_some(m.name.as_str())
+            down_sql_concurrent_without_opt_out(m).then(|| m.name.clone())
         })
         .collect();
     if !needs_opt_out.is_empty() {
-        eprintln!(
-            "\u{2717} The following migration(s) revert a `CONCURRENTLY` index but do not set \
-             `run_in_transaction = false` and cannot be reverted safely:"
-        );
-        for name in &needs_opt_out {
-            eprintln!("    \u{2022} {name}");
-        }
-        eprintln!(
-            "  `PostgreSQL` rejects `CONCURRENTLY` index operations inside a transaction, so \
-             the revert would fail partway through. Add `run_in_transaction = false` to each \
-             migration's metadata.toml before running `autumn migrate down`."
-        );
-        std::process::exit(1);
+        return Err(MigrateError::ConcurrentInTransaction(needs_opt_out));
     }
+    Ok(())
 }
 
 /// Up-front (read-only, no lock) preflight of one target's rollback plan, run
-/// for every target before any is mutated. Exits on a plan that cannot be
-/// reverted, naming the target. Returns the planned version list so the caller
+/// for every target before any is mutated. Fails on a plan that cannot be
+/// reverted. Returns the planned version list so the caller
 /// can compare plans across targets before mutating any of them.
 fn preflight_rollback_target(
     args: &DownArgs,
     database_url: &str,
     dir: &Path,
     label: &str,
-) -> Vec<String> {
-    let applied = applied_user_migrations_for_target(database_url, dir).unwrap_or_else(|e| {
-        eprintln!("\u{2717} Could not preflight rollback for {label}: {e}");
-        std::process::exit(1);
-    });
-    let plan = build_rollback_plan(args, &applied);
-    check_rollback_plan_revertable(&applied, &plan, target_backend(database_url));
-    plan
+) -> Result<Vec<String>, MigrateError> {
+    let applied = applied_user_migrations_for_target(database_url, dir).map_err(|source| {
+        MigrateError::Preflight {
+            label: label.to_owned(),
+            source,
+        }
+    })?;
+    let plan = build_rollback_plan(args, &applied)?;
+    check_rollback_plan_revertable(&applied, &plan, target_backend(database_url))?;
+    Ok(plan)
 }
 
 /// Whether the targets' rollback plans diverge — i.e. not every target would
@@ -2942,29 +2913,13 @@ fn rollback_plans_diverge(plans: &[(String, Vec<String>)]) -> bool {
 /// — leaving the fleet at mismatched schemas or dropping a still-needed
 /// migration's objects from a shard. Require the operator to reconcile and scope
 /// the command (`--shard`/`--control-only`) rather than diverge further.
-fn reject_divergent_rollback_plans(plans: &[(String, Vec<String>)]) {
-    if !rollback_plans_diverge(plans) {
-        return;
+fn reject_divergent_rollback_plans(
+    plans: Vec<(String, Vec<String>)>,
+) -> Result<Vec<(String, Vec<String>)>, MigrateError> {
+    if rollback_plans_diverge(&plans) {
+        return Err(MigrateError::DivergentPlans(plans));
     }
-    eprintln!("\u{2717} Refusing to roll back: target rollback plans diverge.");
-    eprintln!(
-        "  Each target's plan is computed from its own applied history, and they differ \u{2014}\n  \
-         likely because a previous multi-target migrate failed partway. Rolling back now\n  \
-         would leave targets at different schema versions (or drop a migration's objects\n  \
-         from a lagging target while keeping them on others)."
-    );
-    for (label, plan) in plans {
-        if plan.is_empty() {
-            eprintln!("    \u{2022} {label}: nothing to roll back");
-        } else {
-            eprintln!("    \u{2022} {label}: {}", plan.join(", "));
-        }
-    }
-    eprintln!(
-        "  Reconcile the targets first (`autumn migrate status` per target), then re-run\n  \
-         scoped with --shard <name> or --control-only to roll back one target at a time."
-    );
-    std::process::exit(1);
+    Ok(plans)
 }
 
 /// Roll back the planned user migrations on a single target database. Returns the
@@ -2994,13 +2949,54 @@ fn run_down_target(
     is_shard: bool,
     maintenance: Option<&mut bool>,
     preflighted_plan: &[String],
-) -> Result<usize, autumn_web::migrate::MigrationError> {
-    use autumn_web::migrate::MigrationError;
+) -> Result<usize, DownTargetError> {
+    // The plan runs inside the revert engine, which takes a `MigrationError`. A refusal of
+    // the plan waits here, so the command reports it as it would before the lock.
+    let mut refusal = None;
+    let reverted = revert_target(
+        args,
+        database_url,
+        dir,
+        is_shard,
+        maintenance,
+        preflighted_plan,
+        &mut refusal,
+    );
+    match (refusal, reverted) {
+        (Some(refusal), _) => Err(DownTargetError::Refused(refusal)),
+        (None, Ok(n)) => Ok(n),
+        (None, Err(e)) => Err(DownTargetError::Failed(e)),
+    }
+}
 
+/// Why [`run_down_target`] reverted nothing more.
+enum DownTargetError {
+    /// The plan cannot be reverted. Nothing was reverted on this target.
+    Refused(MigrateError),
+    /// The revert engine failed.
+    Failed(MigrationError),
+}
+
+/// The revert of [`run_down_target`]. A plan that cannot be reverted is
+/// stored in `refusal`.
+fn revert_target(
+    args: &DownArgs,
+    database_url: &str,
+    dir: &Path,
+    is_shard: bool,
+    maintenance: Option<&mut bool>,
+    preflighted_plan: &[String],
+    refusal: &mut Option<MigrateError>,
+) -> Result<usize, MigrationError> {
     // Only the revert engine differs by backend. Both rebuild and re-validate the plan on the
     // connection that reverts it.
     let plan = |applied: &[AppliedUserMigration]| -> Result<Vec<String>, MigrationError> {
-        let plan = build_rollback_plan(args, applied);
+        let refuse = |refusal_slot: &mut Option<MigrateError>, error: MigrateError| {
+            let message = error.to_string();
+            *refusal_slot = Some(error);
+            MigrationError::Migration(message)
+        };
+        let plan = build_rollback_plan(args, applied).map_err(|e| refuse(refusal, e))?;
 
         // A concurrent migrate/down may have changed the history since preflight. Reverting a
         // different list here would diverge this target from the ones already reverted.
@@ -3021,12 +3017,13 @@ fn run_down_target(
         }
 
         // Re-validate under the lock: the `down.sql` files may have changed since preflight.
-        check_rollback_plan_revertable(applied, &plan, target_backend(database_url));
+        check_rollback_plan_revertable(applied, &plan, target_backend(database_url))
+            .map_err(|e| refuse(refusal, e))?;
 
         if let Some(enabled) = maintenance
             && !*enabled
         {
-            enable_maintenance_for_migrate();
+            enable_maintenance_for_migrate().map_err(|e| refuse(refusal, e))?;
             *enabled = true;
         }
         eprintln!("  Rolling back {} migration(s)...\n", plan.len());
@@ -3174,10 +3171,11 @@ fn show_rollback_availability(database_url: &str, migrations_dir: &str) {
 }
 
 /// Show migration status via `diesel migration pending`.
-fn show_status(database_url: &str, migrations_dir: &str) {
+fn show_status(database_url: &str, migrations_dir: &str) -> Result<(), MigrateError> {
     eprintln!("  Checking migration status...\n");
-    show_diesel_migration_status(database_url, Path::new(migrations_dir));
+    show_diesel_migration_status(database_url, Path::new(migrations_dir))?;
     show_checksum_status(database_url, Path::new(migrations_dir));
+    Ok(())
 }
 
 /// Print each applied migration's content-hash state (issue #1203).
@@ -3256,7 +3254,7 @@ fn show_checksum_status(database_url: &str, migrations_dir: &Path) {
     eprintln!();
 }
 
-fn show_framework_status(database_url: &str, is_shard: bool) {
+fn show_framework_status(database_url: &str, is_shard: bool) -> Result<(), MigrateError> {
     eprintln!("  Checking Autumn framework migration status...\n");
 
     // Shard targets require only the shard framework migrations.
@@ -3275,11 +3273,9 @@ fn show_framework_status(database_url: &str, is_shard: bool) {
                 eprintln!("    {migration}");
             }
         }
-        Err(e) => {
-            eprintln!("\u{2717} Failed to check framework migration status: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => return Err(MigrateError::FrameworkStatus(e)),
     }
+    Ok(())
 }
 
 fn pending_framework_migrations_inner<F>(
@@ -3292,29 +3288,32 @@ where
     pending_migrations(database_url, FRAMEWORK_MIGRATIONS)
 }
 
-fn show_diesel_migration_status(database_url: &str, migrations_dir: &Path) {
-    let status = Command::new("diesel")
+fn show_diesel_migration_status(
+    database_url: &str,
+    migrations_dir: &Path,
+) -> Result<(), MigrateError> {
+    run_diesel_migration_list(&mut Command::new("diesel"), database_url, migrations_dir)
+}
+
+/// Run `diesel migration list` through `diesel`.
+fn run_diesel_migration_list(
+    diesel: &mut Command,
+    database_url: &str,
+    migrations_dir: &Path,
+) -> Result<(), MigrateError> {
+    let status = diesel
         .args(["migration", "list", "--migration-dir"])
         .arg(migrations_dir)
         .env("DATABASE_URL", database_url)
         .status();
 
     match status {
-        Ok(s) if s.success() => {}
-        Ok(_) => {
-            eprintln!(
-                "\n\u{2717} Failed to check migration status for {}.",
-                migrations_dir.display()
-            );
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!(
-                "\u{2717} Failed to run diesel migration list for {}: {e}",
-                migrations_dir.display()
-            );
-            std::process::exit(1);
-        }
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => Err(MigrateError::StatusFailed(migrations_dir.to_path_buf())),
+        Err(source) => Err(MigrateError::StatusSpawn {
+            dir: migrations_dir.to_path_buf(),
+            source,
+        }),
     }
 }
 
@@ -4205,6 +4204,124 @@ mod tests {
         }
     }
 
+    // ── Typed failures ────────────────────────────────────────────────────
+
+    #[test]
+    fn a_rollback_to_a_version_that_is_not_applied_is_refused() {
+        let applied = [applied("20260101000000")];
+        let args = DownArgs {
+            steps: None,
+            to: Some("20990101000000".to_string()),
+            yes_i_mean_prod: false,
+        };
+        assert!(matches!(
+            build_rollback_plan(&args, &applied),
+            Err(MigrateError::NotApplied(version)) if version == "20990101000000"
+        ));
+    }
+
+    #[test]
+    fn divergent_plans_are_refused_and_uniform_plans_pass_through() {
+        let uniform = vec![
+            ("control".to_owned(), vec!["2".to_owned()]),
+            ("shard:eu".to_owned(), vec!["2".to_owned()]),
+        ];
+        assert_eq!(
+            reject_divergent_rollback_plans(uniform.clone()).expect("uniform"),
+            uniform
+        );
+        let divergent = vec![
+            ("control".to_owned(), vec!["2".to_owned()]),
+            ("shard:eu".to_owned(), Vec::new()),
+        ];
+        assert!(matches!(
+            reject_divergent_rollback_plans(divergent),
+            Err(MigrateError::DivergentPlans(plans)) if plans.len() == 2
+        ));
+    }
+
+    #[test]
+    fn a_plan_without_down_sql_or_with_a_concurrent_revert_is_refused() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let at = |name: &str, down: Option<&str>, opt_out: bool| {
+            let dir = tmp.path().join(name);
+            std::fs::create_dir_all(&dir).expect("mkdir");
+            if let Some(sql) = down {
+                std::fs::write(dir.join("down.sql"), sql).expect("down.sql");
+            }
+            if opt_out {
+                std::fs::write(dir.join("metadata.toml"), "run_in_transaction = false\n")
+                    .expect("metadata.toml");
+            }
+            AppliedUserMigration {
+                version: name[..1].to_owned(),
+                name: name.to_owned(),
+                dir: Some(dir),
+            }
+        };
+        let backend = autumn_web::config::DatabaseBackend::Postgres;
+        let missing = [at("1_missing", None, false)];
+        assert!(matches!(
+            check_rollback_plan_revertable(&missing, &["1".to_owned()], backend),
+            Err(MigrateError::MissingDown(names)) if names == ["1_missing"]
+        ));
+
+        let concurrent = [at(
+            "2_concurrent",
+            Some("DROP INDEX CONCURRENTLY idx;\n"),
+            false,
+        )];
+        assert!(matches!(
+            check_rollback_plan_revertable(&concurrent, &["2".to_owned()], backend),
+            Err(MigrateError::ConcurrentInTransaction(names)) if names == ["2_concurrent"]
+        ));
+
+        let fine = [at("3_fine", Some("DROP INDEX CONCURRENTLY idx;\n"), true)];
+        assert!(check_rollback_plan_revertable(&fine, &["3".to_owned()], backend).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_diesel_that_is_missing_or_fails_gives_the_install_steps() {
+        assert!(matches!(
+            check_diesel_cli_with(&mut Command::new("/nonexistent/diesel")),
+            Err(MigrateError::DieselCliMissing)
+        ));
+        assert!(matches!(
+            check_diesel_cli_with(&mut Command::new("false")),
+            Err(MigrateError::DieselCliMissing)
+        ));
+        assert!(check_diesel_cli_with(&mut Command::new("true")).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_diesel_migration_list_that_fails_names_the_directory() {
+        let dir = Path::new("migrations");
+        assert!(matches!(
+            run_diesel_migration_list(&mut Command::new("false"), "postgres://x", dir),
+            Err(MigrateError::StatusFailed(d)) if d == dir
+        ));
+        assert!(matches!(
+            run_diesel_migration_list(&mut Command::new("/nonexistent/diesel"), "postgres://x", dir),
+            Err(MigrateError::StatusSpawn { dir: d, .. }) if d == dir
+        ));
+        assert!(run_diesel_migration_list(&mut Command::new("true"), "postgres://x", dir).is_ok());
+    }
+
+    #[test]
+    fn scope_dirs_refuse_a_down_with_the_migrations_dir_error() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        assert!(refuse_scope_dirs_for_down(tmp.path()).is_ok());
+        std::fs::create_dir_all(tmp.path().join("migrations-shards")).expect("mkdir");
+        let message = refuse_scope_dirs_for_down(tmp.path()).expect_err("refused");
+        assert!(
+            MigrateError::MigrationsDir(message)
+                .to_string()
+                .starts_with("\u{2717} `autumn migrate down` reads migrations/ only")
+        );
+    }
+
     /// The Postgres apply and rollback paths refuse an app migration that
     /// shares a version with a framework migration, naming both and the
     /// rename; an app set with its own versions is not refused.
@@ -4291,7 +4408,10 @@ mod tests {
             to: None,
             yes_i_mean_prod: false,
         };
-        assert_eq!(build_rollback_plan(&args, &applied), ["20260102000000"]);
+        assert_eq!(
+            build_rollback_plan(&args, &applied).expect("plan"),
+            ["20260102000000"]
+        );
     }
 
     #[test]
@@ -4308,7 +4428,7 @@ mod tests {
         };
         // Newest-first so dependent migrations revert before their dependencies.
         assert_eq!(
-            build_rollback_plan(&args, &applied),
+            build_rollback_plan(&args, &applied).expect("plan"),
             ["20260103000000", "20260102000000"]
         );
     }
@@ -4326,7 +4446,7 @@ mod tests {
             yes_i_mean_prod: false,
         };
         assert_eq!(
-            build_rollback_plan(&args, &applied),
+            build_rollback_plan(&args, &applied).expect("plan"),
             ["20260103000000", "20260102000000"]
         );
     }

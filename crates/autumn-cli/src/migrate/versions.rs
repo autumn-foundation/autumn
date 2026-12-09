@@ -35,7 +35,7 @@ use jiff::SignedDuration;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
-use super::DEFAULT_MIGRATIONS_DIR;
+use super::{DEFAULT_MIGRATIONS_DIR, MigrateError};
 
 /// Diesel's migration-version format: a 14-digit `YYYYMMDDHHMMSS` stamp.
 const VERSION_FMT: &str = "%Y%m%d%H%M%S";
@@ -389,7 +389,7 @@ fn validate_migration_name(name: &str) -> Result<(), String> {
 /// alone does not catch the race -- both processes would snapshot the same
 /// `taken` set and each successfully create its own, differently-named,
 /// same-version directory. Held for the lifetime of the scan/allocate/create
-/// sequence and removed on drop (including on an early `process::exit` via
+/// sequence and removed on drop (including on an early return via
 /// the `Drop` impl running first) so a crashed holder cannot wedge every
 /// future `migrate new` forever.
 struct NewMigrationLock {
@@ -441,10 +441,8 @@ impl Drop for NewMigrationLock {
 }
 
 /// The part of [`run_new`] that runs while [`NewMigrationLock`] is held.
-/// Returns `Err` instead of calling `std::process::exit` directly: `exit`
-/// does not run destructors, so calling it from inside the locked section
-/// would leak the lock file and wedge every future `migrate new` behind it.
-/// `run_new` lets the lock drop first and only then acts on the result.
+/// `run_new` lets the lock drop before it reports the result, so a failure
+/// never leaves the lock file behind to wedge every later `migrate new`.
 fn run_new_locked(migrations_dir: &Path, name: &str) -> Result<std::path::PathBuf, String> {
     let mut taken: BTreeSet<String> = local_migration_entries(migrations_dir)
         .iter()
@@ -504,38 +502,29 @@ fn run_new_locked(migrations_dir: &Path, name: &str) -> Result<std::path::PathBu
 /// a version that will not collide with any migration this checkout can
 /// see: the working tree, every local and remote-tracking git branch, and
 /// this CLI's own compiled-in framework migrations.
-pub fn run_new(name: &str) {
-    if let Err(e) = validate_migration_name(name) {
-        eprintln!("error: {e}");
-        std::process::exit(2);
-    }
+///
+/// # Errors
+///
+/// [`MigrateError::BadName`] for a name that is not `snake_case`, else a
+/// [`MigrateError`] when the migration cannot be created.
+pub fn run_new(name: &str) -> Result<(), MigrateError> {
+    validate_migration_name(name).map_err(MigrateError::BadName)?;
 
     let migrations_dir = Path::new(DEFAULT_MIGRATIONS_DIR);
     if !migrations_dir.exists() {
-        eprintln!(
-            "\u{2717} Migrations directory not found: {DEFAULT_MIGRATIONS_DIR}/\n  Create it \
-             with `diesel setup`."
-        );
-        std::process::exit(1);
+        return Err(MigrateError::MigrationsDir(format!(
+            "Migrations directory not found: {DEFAULT_MIGRATIONS_DIR}/\n  Create it with \
+             `diesel setup`."
+        )));
     }
 
-    let lock = match NewMigrationLock::acquire(migrations_dir) {
-        Ok(lock) => lock,
-        Err(e) => {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
-    };
+    let lock = NewMigrationLock::acquire(migrations_dir).map_err(MigrateError::New)?;
     let result = run_new_locked(migrations_dir, name);
     drop(lock);
 
-    match result {
-        Ok(dir) => println!("{}", dir.display()),
-        Err(e) => {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
-    }
+    let dir = result.map_err(MigrateError::New)?;
+    println!("{}", dir.display());
+    Ok(())
 }
 
 /// The remote-tracking ref for the repository's default branch.
@@ -633,11 +622,15 @@ fn remote_head_branch() -> Option<String> {
 /// developer's run and CI's run disagree about a version nobody else can
 /// see. (Local branches are covered on the preventive side, in
 /// [`run_new`].)
-pub fn run_check_collisions() {
+///
+/// # Errors
+///
+/// [`MigrateError::AlreadyReported`] after it prints a collision.
+pub fn run_check_collisions() -> Result<(), MigrateError> {
     let migrations_dir = Path::new(DEFAULT_MIGRATIONS_DIR);
     if !migrations_dir.exists() {
         println!("OK: no {DEFAULT_MIGRATIONS_DIR}/ directory -- nothing to check");
-        return;
+        return Ok(());
     }
 
     let mut claimants: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -810,7 +803,7 @@ pub fn run_check_collisions() {
              Keep the descriptive suffix, and if your migration is one half of an ordered\n\
              pair (ADD ... NOT VALID / VALIDATE), keep the pair in order."
         );
-        std::process::exit(1);
+        return Err(MigrateError::AlreadyReported);
     }
 
     if others > 0 {
@@ -831,6 +824,7 @@ pub fn run_check_collisions() {
              SKIPPED -- see the warning above)"
         );
     }
+    Ok(())
 }
 
 #[cfg(test)]
