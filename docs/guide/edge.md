@@ -121,7 +121,7 @@ autumn-web = { version = "0.11", features = ["edge"] }
 | --- | --- |
 | `Path`, `Query`, `HeaderMap` | sessions, auth, CSRF, flash, step-up |
 | `EdgeCache` (a mediated KV read) | a database, a repository, writes of any kind |
-| any pure rendering, including maud markup you pass through | `Clock`, `Rng`, outbound HTTP, the filesystem |
+| any pure rendering: autumn-ui pages and widgets (feature `ui`), or your own maud markup | `Clock`, `Rng`, outbound HTTP, the filesystem |
 
 This is enforced by the type system, not by review. An edge handler must be an
 `axum` handler over the unit `EdgeState`, so an extractor that needs real
@@ -214,6 +214,67 @@ framework writes through, so caching bytes under a key *is* publishing them.
 cannot mediate never executes a single line of handler code — it falls through
 instead. Half-executing a handler and then discovering it needs a KV is how you
 get a duplicated side effect.
+
+## Pages with autumn-ui
+
+autumn-ui depends on maud only, so it compiles for `wasm32-wasip1`. Turn on
+the `ui` feature of `autumn-edge` and an `#[edge]` route renders the same
+document shell, design tokens and widgets as the origin:
+
+```toml
+[dependencies]
+autumn-edge = { version = "0.11", features = ["ui"] }
+maud = "0.27"   # `html!` names the maud crate; no feature needed
+```
+
+```rust
+use autumn_edge::prelude::*;
+use autumn_edge::ui::Document;
+use autumn_edge::ui::widgets::{AlertVariant, alert};
+
+#[get("/page/{name}")]
+#[edge]
+pub async fn page(Path(name): Path<String>, assets: EdgeAssets) -> Html<String> {
+    let body = maud::html! {
+        h1 { "Hello, " (name) }
+        (alert(AlertVariant::Info, maud::html! { "Served at the edge." }))
+    };
+    Html(
+        Document::new("Hello", body)
+            .stylesheet("/static/css/autumn.css")
+            .script(autumn_edge::ui::scripts::HTMX_JS_PATH)
+            .render(&assets)
+            .into_string(),
+    )
+}
+```
+
+`EdgeAssets` gives each asset the URL the origin gives it. That is what keeps
+the page byte-identical on both lanes:
+
+| Substrate | Behind `EdgeAssets` | Installed by |
+| --- | --- | --- |
+| Origin | `autumn_web::assets::Fingerprinted`: the manifest, the framework scripts, plugin bundles | autumn-web, feature `edge`, on each app route |
+| Edge | the asset map `autumn build` baked into the capsule | `autumn_edge::serve` |
+
+`autumn build` runs the origin binary with `AUTUMN_DUMP_ASSET_MAP=<path>`. The
+binary writes every path it hashes, with its URL, and exits. The capsule
+build gets the file as `AUTUMN_EDGE_ASSET_MAP`, and autumn-edge's build script
+bakes it in. Capsule and origin come from one build, so the URLs match.
+
+A capsule built without a map (a plain `cargo build`) installs no
+`EdgeAssets`. A route that takes it falls through to the origin. It never
+links a URL the origin would not link. A widget family behind an autumn-ui
+feature (`widgets-charts`, …) needs that feature: add
+`autumn-ui = { version = "0.11", features = ["widgets-charts"] }`.
+
+The origin answers `Accept: text/markdown` on an HTML page with a Markdown
+copy (`[aeo] markdown`, on by default), and varies each page on `Accept`. The
+capsule does not convert. So for a `200` UTF-8 HTML answer, a request whose
+`Accept` names `text/markdown` falls through (`capsule_error`) and the origin
+negotiates it. Every other page answer, and each `304`, gets `Vary: Accept`
+as at the origin. With `[aeo] markdown = false` the edge still adds the
+header; that costs cache hits, not correctness.
 
 ## Failure is a fallthrough
 
@@ -472,6 +533,12 @@ The capsule build gets the app's `embed-assets` feature too, so a route gated
 on that feature is in both lanes. The app must declare that feature. Keep
 native-only dependencies out of it, or the capsule build fails. The capsule
 does not compile `autumn-web`, so `autumn-web/embed-assets` does nothing there.
+
+Before the capsule compiles, `autumn build` asks the origin binary for its
+asset map and bakes it into the capsule (see
+[Pages with autumn-ui](#pages-with-autumn-ui)). If the binary does not write
+one in 60 seconds, the build warns and goes on; `EdgeAssets` routes then fall
+through to the origin.
 
 A build that makes a capsule checks for the `wasm32-wasip1` target before any
 compile. If the target is missing, the build stops with the `rustup` hint. A

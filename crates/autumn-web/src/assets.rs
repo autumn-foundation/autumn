@@ -361,6 +361,77 @@ impl autumn_ui::AssetUrls for Fingerprinted {
     }
 }
 
+/// Set by `autumn build` to a file path: the app writes [`asset_map`] there
+/// and exits. The edge capsule bakes that file in.
+pub const DUMP_ASSET_MAP_ENV: &str = "AUTUMN_DUMP_ASSET_MAP";
+
+/// Every served asset path this process gives a URL other than its bare path,
+/// with that URL, as [`Fingerprinted`] gives it.
+///
+/// It reads the app's manifest (in release builds, or the embedded one), the
+/// framework scripts and each registered plugin bundle. A path that is not in
+/// the map keeps its bare path, as [`asset_url`] gives it. So an
+/// [`autumn_ui::AssetMap`] built from this answers each path as this process
+/// does.
+#[must_use]
+pub fn asset_map() -> autumn_ui::AssetMap {
+    let mut served: Vec<String> = plugin::registered_plain_urls();
+    #[cfg(feature = "htmx")]
+    served.extend(
+        crate::htmx::FRAMEWORK_SCRIPTS
+            .iter()
+            .map(|asset| asset.plain_url().to_owned()),
+    );
+    served.extend(
+        app_manifest_paths()
+            .into_iter()
+            .map(|rel| format!("/static/{rel}")),
+    );
+
+    let mut map = autumn_ui::AssetMap::new();
+    for path in served {
+        let Some(rel) = path.strip_prefix("/static/") else {
+            continue;
+        };
+        let url = asset_url(rel);
+        if url != path {
+            // A path with a tab or a line end cannot be in a map. Such a
+            // path keeps its bare URL on the edge, and the route that links
+            // it shows a divergence in conformance.
+            let _ = map.insert(path, url);
+        }
+    }
+    map
+}
+
+/// The logical paths of the app's own manifest, when this build reads one.
+// A debug build without `embed-assets` reads no manifest, so the body is
+// const there and not in the other builds.
+#[allow(clippy::missing_const_for_fn)]
+fn app_manifest_paths() -> Vec<String> {
+    #[cfg(feature = "embed-assets")]
+    {
+        if embedded_static_dir().is_some() {
+            return EMBEDDED_MANIFEST
+                .get()
+                .and_then(Option::as_ref)
+                .map(|m| m.files.keys().cloned().collect())
+                .unwrap_or_default();
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        load_manifest()
+            .as_ref()
+            .map(|m| m.files.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+    #[cfg(debug_assertions)]
+    {
+        Vec::new()
+    }
+}
+
 /// [`asset_url`] for a file in the app's own `static/` tree: the manifest
 /// lookup alone, without the compiled-asset lookup.
 fn app_asset_url(path: &str) -> String {

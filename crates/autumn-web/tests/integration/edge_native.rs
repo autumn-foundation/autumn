@@ -376,3 +376,92 @@ fn edge_and_origin_encoders_agree() {
         );
     }
 }
+
+// ── autumn-ui pages and the `EdgeAssets` seam ────────────────────────────
+
+/// An edge page built with autumn-ui, linking a framework script.
+#[get("/edge/page/{name}")]
+#[edge]
+async fn ui_page(
+    Path(name): Path<String>,
+    assets: autumn_web::edge::ui::EdgeAssets,
+) -> axum::response::Html<String> {
+    let body = maud::html! { main { h1 { "Hello, " (name) } } };
+    axum::response::Html(
+        autumn_web::edge::ui::Document::new("Edge page", body)
+            .script(autumn_web::edge::ui::scripts::HTMX_JS_PATH)
+            .render(&assets)
+            .into_string(),
+    )
+}
+
+#[test]
+fn the_asset_map_answers_each_path_as_the_origin_does() {
+    use autumn_ui::AssetUrls as _;
+
+    let map = autumn_web::assets::asset_map();
+    let htmx = autumn_ui::scripts::HTMX_JS_PATH;
+    let origin = autumn_web::assets::Fingerprinted.url(htmx);
+    assert_ne!(origin, htmx, "the framework htmx has a hashed URL");
+    assert_eq!(map.url(htmx), origin);
+    assert_eq!(map.url("/static/css/none.css"), "/static/css/none.css");
+    for (path, url) in map.iter() {
+        assert_ne!(path, url, "the map holds only paths with another URL");
+    }
+}
+
+#[tokio::test]
+async fn the_origin_gives_an_edge_page_its_own_asset_urls() {
+    use autumn_ui::AssetUrls as _;
+
+    let client = TestApp::new().routes(routes![ui_page]).build();
+    let page = client.get("/edge/page/ada").send().await;
+    assert_eq!(page.status.as_u16(), 200);
+    let html = page.text();
+    let htmx = autumn_web::assets::Fingerprinted.url(autumn_ui::scripts::HTMX_JS_PATH);
+    assert!(
+        html.contains(&format!(r#"<script src="{htmx}">"#)),
+        "{html}"
+    );
+    assert!(html.contains("<h1>Hello, ada</h1>"), "{html}");
+}
+
+#[tokio::test]
+async fn an_edge_page_is_the_same_on_both_lanes_with_the_origin_asset_map() {
+    let client = TestApp::new().routes(routes![ui_page]).build();
+    let origin = client.get("/edge/page/ada").send().await.text();
+
+    let assets = autumn_web::edge::ui::EdgeAssets::new(Arc::new(autumn_web::assets::asset_map()));
+    let request = http::Request::builder()
+        .uri("/edge/page/ada")
+        .extension(assets)
+        .body(axum::body::Body::empty())
+        .expect("well-formed request");
+    let response = build_edge_router(edge_routes![ui_page])
+        .oneshot(request)
+        .await
+        .expect("edge dispatch is infallible");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("edge body");
+    assert_eq!(String::from_utf8_lossy(&body), origin);
+}
+
+#[tokio::test]
+async fn an_edge_page_with_no_asset_map_falls_through() {
+    let request = http::Request::builder()
+        .uri("/edge/page/ada")
+        .body(axum::body::Body::empty())
+        .expect("well-formed request");
+    let response = build_edge_router(edge_routes![ui_page])
+        .oneshot(request)
+        .await
+        .expect("edge dispatch is infallible");
+    assert_eq!(
+        response
+            .headers()
+            .get(FALLTHROUGH_SENTINEL)
+            .and_then(|v| v.to_str().ok()),
+        Some("missing_capability")
+    );
+}

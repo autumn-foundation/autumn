@@ -772,6 +772,16 @@ pub(crate) fn resolve_registered_url(rel: &str) -> Option<String> {
     bundle.get(path).map(|asset| asset.url.clone())
 }
 
+/// The plain URL of each file in each registered bundle.
+pub(crate) fn registered_plain_urls() -> Vec<String> {
+    REGISTRY
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .flat_map(|bundle| bundle.iter().map(|asset| asset.plain_url().to_owned()))
+        .collect()
+}
+
 /// `true` when `rel` (a path relative to `/static/`) is a fingerprinted path
 /// of a registered plugin bundle.
 pub(crate) fn is_registered_fingerprint(rel: &str) -> bool {

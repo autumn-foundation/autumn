@@ -63,6 +63,7 @@ use tower::ServiceExt as _;
 
 use crate::extract::EdgeCache;
 use crate::kv::EdgeKv;
+use crate::negotiate::{self, names_markdown};
 use crate::route::{EdgeCapability, EdgeRoute};
 use crate::router::{CapabilityProbe, build_edge_router};
 use crate::wire::{
@@ -117,8 +118,61 @@ where
     R: BufRead + Send + 'static,
     W: Write + Send + 'static,
 {
+    #[cfg(feature = "ui")]
+    return serve_router(
+        routes,
+        |router| with_assets(router, crate::ui::EdgeAssets::baked()),
+        reader,
+        writer,
+    );
+    #[cfg(not(feature = "ui"))]
+    serve_router(routes, |router| router, reader, writer)
+}
+
+/// [`serve_io`] with these asset URLs in place of the baked map.
+///
+/// A test uses it to run the native lane with the map it baked into a wasm
+/// capsule. `None` installs no [`EdgeAssets`](crate::ui::EdgeAssets).
+///
+/// # Errors
+///
+/// As [`serve_io`].
+#[cfg(feature = "ui")]
+pub fn serve_io_with_assets<R, W>(
+    routes: Vec<EdgeRoute>,
+    assets: Option<crate::ui::EdgeAssets>,
+    reader: R,
+    writer: W,
+) -> std::io::Result<()>
+where
+    R: BufRead + Send + 'static,
+    W: Write + Send + 'static,
+{
+    serve_router(routes, |router| with_assets(router, assets), reader, writer)
+}
+
+/// Put `assets` on each request the router serves. `None` puts nothing.
+#[cfg(feature = "ui")]
+fn with_assets(router: Router<()>, assets: Option<crate::ui::EdgeAssets>) -> Router<()> {
+    match assets {
+        Some(assets) => router.layer(axum::Extension(assets)),
+        None => router,
+    }
+}
+
+/// The serve loop over the router that `layer` makes from `routes`.
+fn serve_router<R, W>(
+    routes: Vec<EdgeRoute>,
+    layer: impl FnOnce(Router<()>) -> Router<()>,
+    reader: R,
+    writer: W,
+) -> std::io::Result<()>
+where
+    R: BufRead + Send + 'static,
+    W: Write + Send + 'static,
+{
     let probe = CapabilityProbe::new(&routes);
-    let dispatch_router = build_edge_router(routes);
+    let dispatch_router = layer(build_edge_router(routes));
     let transport = Arc::new(Mutex::new(Transport { reader, writer }));
 
     loop {
@@ -310,6 +364,46 @@ pub async fn strip_request_credentials(
     request
 }
 
+/// The response headers as wire pairs, or the decline when one cannot
+/// cross the wire.
+fn wire_headers(
+    uri: &str,
+    headers: &http::HeaderMap,
+) -> Result<Vec<(String, String)>, EdgeOutcome> {
+    // Header values cross the wire as JSON strings, so they must be valid
+    // UTF-8. A lossy conversion here would silently serve *different
+    // bytes* than the origin (which sends header values verbatim), so a
+    // non-UTF-8 value is a deterministic decline instead: the origin
+    // serves the request with the value intact.
+    let mut out = Vec::with_capacity(headers.len());
+    for (name, value) in headers {
+        // Cookies are session state, and sessions are origin-only: a
+        // cached edge response carrying `set-cookie` would smear one
+        // client's cookie across every client behind the CDN. Declining
+        // lets the origin — which owns cookie semantics — serve it.
+        if name.as_str().eq_ignore_ascii_case("set-cookie") {
+            return Err(EdgeOutcome::fallthrough(
+                FallthroughReason::CapsuleError,
+                format!(
+                    "the handler for {uri} set a cookie; cookies are session state, which \
+                     is origin-only — the edge lane never sets cookies"
+                ),
+            ));
+        }
+        let Ok(text) = std::str::from_utf8(value.as_bytes()) else {
+            return Err(EdgeOutcome::fallthrough(
+                FallthroughReason::CapsuleError,
+                format!(
+                    "the handler for {uri} set a non-UTF-8 value on the `{name}` response \
+                     header, which cannot cross the edge wire byte-faithfully"
+                ),
+            ));
+        };
+        out.push((name.as_str().to_owned(), text.to_owned()));
+    }
+    Ok(out)
+}
+
 fn dispatch<R, W>(
     router: &Router<()>,
     transport: &Arc<Mutex<Transport<R, W>>>,
@@ -323,6 +417,10 @@ where
 {
     let uri = request.uri.clone();
     let identity = request.identity.clone();
+    let wants_markdown = request
+        .headers
+        .iter()
+        .any(|(name, value)| name.eq_ignore_ascii_case("accept") && names_markdown(value));
 
     let mut builder = http::Request::builder().method(method).uri(&request.uri);
     // The guest filters again: it cannot audit its host.
@@ -359,37 +457,10 @@ where
         let Ok(response) = router.oneshot(http_request).await;
 
         let status = response.status().as_u16();
-        // Header values cross the wire as JSON strings, so they must be valid
-        // UTF-8. A lossy conversion here would silently serve *different
-        // bytes* than the origin (which sends header values verbatim), so a
-        // non-UTF-8 value is a deterministic decline instead: the origin
-        // serves the request with the value intact.
-        let mut headers = Vec::with_capacity(response.headers().len());
-        for (name, value) in response.headers() {
-            // Cookies are session state, and sessions are origin-only: a
-            // cached edge response carrying `set-cookie` would smear one
-            // client's cookie across every client behind the CDN. Declining
-            // lets the origin — which owns cookie semantics — serve it.
-            if name.as_str().eq_ignore_ascii_case("set-cookie") {
-                return EdgeOutcome::fallthrough(
-                    FallthroughReason::CapsuleError,
-                    format!(
-                        "the handler for {uri} set a cookie; cookies are session state, which \
-                         is origin-only — the edge lane never sets cookies"
-                    ),
-                );
-            }
-            let Ok(text) = std::str::from_utf8(value.as_bytes()) else {
-                return EdgeOutcome::fallthrough(
-                    FallthroughReason::CapsuleError,
-                    format!(
-                        "the handler for {uri} set a non-UTF-8 value on the `{name}` response \
-                         header, which cannot cross the edge wire byte-faithfully"
-                    ),
-                );
-            };
-            headers.push((name.as_str().to_owned(), text.to_owned()));
-        }
+        let mut headers = match wire_headers(&uri, response.headers()) {
+            Ok(headers) => headers,
+            Err(outcome) => return outcome,
+        };
         let sentinel = strip_sentinel(&mut headers);
 
         if let Some(raw) = sentinel {
@@ -412,6 +483,13 @@ where
                         format!("the edge lane declined {uri}: {reason}"),
                     )
                 },
+            );
+        }
+
+        if negotiate::must_decline(status, wants_markdown, &mut headers) {
+            return EdgeOutcome::fallthrough(
+                FallthroughReason::CapsuleError,
+                format!("{uri} is an HTML page and the request names text/markdown"),
             );
         }
 

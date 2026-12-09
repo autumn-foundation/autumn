@@ -42,7 +42,7 @@ pub mod tokens;
 pub mod widgets;
 pub mod widgets_css;
 
-pub use assets::{AssetUrls, Unhashed};
+pub use assets::{AssetMap, AssetUrls, Unhashed};
 #[cfg(feature = "maud")]
 pub use document::Document;
 
