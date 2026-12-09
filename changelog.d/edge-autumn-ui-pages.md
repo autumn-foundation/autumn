@@ -13,3 +13,8 @@
   `text/markdown` falls through to the origin, which sends the Markdown copy.
   Before, the two lanes sent different headers, and the edge sent HTML to a
   Markdown request.
+- **edge:** the edge node's own errors (502 when the origin does not answer,
+  400 for an unsafe path, 500, 501) are an autumn-ui page with the design
+  tokens when the request's `Accept` names `text/html`. Other clients still
+  get plain text. The page is `autumn_ui::error_page`, which autumn-web's
+  default error pages now share their CSS with.

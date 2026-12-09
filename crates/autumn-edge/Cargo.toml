@@ -85,7 +85,7 @@ host = ["dep:wasmi"]
 # Native-only edge node: an HTTP server that runs a capsule and sends each
 # fallthrough to a remote origin. `autumn edge serve` uses it. NEVER enable
 # this for a `wasm32-*` target.
-node = ["host", "dep:http-body", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:reqwest", "axum/tokio", "axum/http1"]
+node = ["host", "ui", "dep:http-body", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:reqwest", "axum/tokio", "axum/http1"]
 
 [package.metadata.docs.rs]
 all-features = true

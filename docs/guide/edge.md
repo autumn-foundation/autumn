@@ -845,6 +845,9 @@ Rules:
   wait.
 - An origin that does not connect in 10 s, or stops sending for 60 s,
   gives a `502` (or a cut body).
+- An error the node makes itself (`400`, `500`, `501`, `502`) is the
+  autumn-ui error page when the request's `Accept` names `text/html`, and
+  plain text otherwise. The page has its CSS inline and loads no asset.
 - Without `--kv`, a `needs(kv)` route goes to the origin.
 - It stops on Ctrl-C or SIGTERM. Open requests then have 10 s to finish.
 

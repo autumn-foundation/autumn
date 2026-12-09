@@ -31,6 +31,8 @@ pub mod csrf;
 #[cfg(feature = "maud")]
 pub mod document;
 #[cfg(feature = "maud")]
+pub mod error_page;
+#[cfg(feature = "maud")]
 pub mod fixture;
 #[cfg(feature = "maud")]
 pub mod links;
