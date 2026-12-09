@@ -31,8 +31,7 @@
 //!   timestamp and second the level (Autumn's pretty format and tracing's
 //!   compact and full formats), with or without ANSI colours. Span prefixes
 //!   (`request{method=GET uri=/}:`, or a fieldless `request:`) are skipped
-//!   to find the target: the last `a::b:` or `a.b:` path of the prefix, else
-//!   its first `name:` word.
+//!   to find the target, which follows the span chain (see `choose_target`).
 //!
 //! Any other line (the `at …` and `in …` lines under a pretty event, stack
 //! traces, plain output) is not an event and is skipped. Memory holds one
@@ -251,21 +250,8 @@ fn parse_text(line: &str) -> Option<Event> {
         None => return None,
     };
     let items = prefix_items(rest);
-    // The target is the last module path (`a::b`, or a dotted target such as
-    // `autumn.audit`) of the prefix, so spans
-    // before it are skipped; with none, the first `name:` item is. Items
-    // after the target are part of the message (`error: pool exhausted`).
-    let paths = || items.iter().filter(|item| !item.has_fields);
-    let chosen = paths()
-        .rfind(|item| item.name.contains("::") || item.name.contains('.'))
-        .or_else(|| paths().next());
-    let (target, text) = chosen.map_or_else(
-        || {
-            let end = items.last().map_or(0, |item| item.end);
-            (String::new(), &rest[end..])
-        },
-        |item| (item.name.to_owned(), &rest[item.end..]),
-    );
+    let (target, end) = choose_target(&items);
+    let text = &rest[end..];
     Some(Event {
         level,
         target,
@@ -286,8 +272,39 @@ struct PrefixItem<'a> {
     name: &'a str,
     /// A span with fields (`request{method=GET}:`), never the target.
     has_fields: bool,
+    /// Written straight after the item before it, with no space: the next
+    /// span of a chain (`request:handler:`).
+    joined: bool,
     /// The byte offset just past the item's closing `:`.
     end: usize,
+}
+
+/// The target among the prefix items, and the byte offset where the message
+/// starts.
+///
+/// tracing writes the span chain as one word (`a{x=1}:b:`, spaces only
+/// inside field values), then a space, the target and `: `. So when the first
+/// word holds fields or several spans, the next item is the target. A lone
+/// fieldless first word is a span when the next item is a path (`a::b` or
+/// `a.b`) and it is not, and otherwise the target (`shop: error: …`). Items
+/// after the target are part of the message (`inbound_mail.ses: …`).
+fn choose_target(items: &[PrefixItem<'_>]) -> (String, usize) {
+    let Some(first) = items.first() else {
+        return (String::new(), 0);
+    };
+    let is_path = |item: &PrefixItem<'_>| item.name.contains("::") || item.name.contains('.');
+    let chain = 1 + items.iter().skip(1).take_while(|item| item.joined).count();
+    let second = items.get(chain);
+    let first_is_span = chain > 1
+        || first.has_fields
+        || second.is_some_and(|next| is_path(next) && !is_path(first));
+    if !first_is_span {
+        return (first.name.to_owned(), first.end);
+    }
+    match second {
+        Some(target) if !target.has_fields => (target.name.to_owned(), target.end),
+        _ => (String::new(), items[chain - 1].end),
+    }
 }
 
 /// The items that open `text`: spans (`request{method=GET uri=/}:`, nested
@@ -302,6 +319,7 @@ fn prefix_items(text: &str) -> Vec<PrefixItem<'_>> {
         while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
             at += 1;
         }
+        let spaced = at > 0 && bytes.get(at - 1).is_some_and(u8::is_ascii_whitespace);
         let start = at;
         // A name: identifier characters joined by `::`.
         loop {
@@ -358,6 +376,7 @@ fn prefix_items(text: &str) -> Vec<PrefixItem<'_>> {
         items.push(PrefixItem {
             name,
             has_fields,
+            joined: !items.is_empty() && !spaced,
             end: at,
         });
     }

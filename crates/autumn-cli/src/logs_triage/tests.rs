@@ -52,7 +52,7 @@ fn a_compact_line_skips_its_spans_to_find_the_target() {
 
 #[test]
 fn fieldless_spans_before_the_target_are_skipped() {
-    let line = "2026-12-09T10:00:00Z ERROR request: checkout: shop::users: user 42 not found";
+    let line = "2026-12-09T10:00:00Z ERROR request:checkout: shop::users: user 42 not found";
     let event = parse_event(line).expect("a full-format event");
     assert_eq!(event.target, "shop::users");
     assert_eq!(event.text, "user 42 not found");
@@ -104,6 +104,19 @@ fn a_dotted_target_matches_its_json_twin() {
     assert_eq!(text.target, "autumn.fault_injection");
     assert_eq!(text.target, json.target);
     assert_eq!(text.text, json.text);
+}
+
+#[test]
+fn a_dotted_label_that_opens_the_message_stays_in_it() {
+    let text = parse_event(
+        "ERROR autumn_web::inbound_mail: inbound_mail.ses: could not parse SNS signing cert PEM",
+    )
+    .expect("text event");
+    assert_eq!(text.target, "autumn_web::inbound_mail");
+    assert_eq!(
+        text.text,
+        "inbound_mail.ses: could not parse SNS signing cert PEM"
+    );
 }
 
 #[test]
