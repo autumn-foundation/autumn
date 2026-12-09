@@ -117,8 +117,8 @@ pub fn self_signed_placeholder(domains: &[String]) -> Result<StoredCert, String>
     if domains.is_empty() {
         return Err("cannot build a placeholder certificate with no domains".to_owned());
     }
-    let key_pair =
-        KeyPair::generate().map_err(|e| format!("failed to generate placeholder key: {e}"))?;
+    let key_pair = KeyPair::generate_for(CERT_KEY_ALG)
+        .map_err(|e| format!("failed to generate placeholder key: {e}"))?;
     let mut params = CertificateParams::new(domains.to_vec())
         .map_err(|e| format!("failed to build placeholder params: {e}"))?;
     let mut dn = DistinguishedName::new();
@@ -1065,11 +1065,18 @@ pub(crate) async fn await_order_ready(
     Ok(())
 }
 
+/// The key type of every certificate key this module generates: ECDSA P-256.
+///
+/// Named, not left to `rcgen::KeyPair::generate`, because rcgen changed that
+/// default to P-384 in a patch release (0.14.12).
+pub(crate) const CERT_KEY_ALG: &rcgen::SignatureAlgorithm = &rcgen::PKCS_ECDSA_P256_SHA256;
+
 /// Generate a fresh keypair + CSR (DER) for `domains`. Returns the CSR DER and
 /// the private key PEM.
 pub(crate) fn generate_csr(domains: &[String]) -> Result<(Vec<u8>, String), String> {
     use rcgen::{CertificateParams, DistinguishedName, KeyPair};
-    let key_pair = KeyPair::generate().map_err(|e| format!("failed to generate cert key: {e}"))?;
+    let key_pair = KeyPair::generate_for(CERT_KEY_ALG)
+        .map_err(|e| format!("failed to generate cert key: {e}"))?;
     let mut params = CertificateParams::new(domains.to_vec())
         .map_err(|e| format!("failed to build CSR params: {e}"))?;
     params.distinguished_name = DistinguishedName::new();
@@ -1202,6 +1209,18 @@ fn now_unix() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn generated_certificate_keys_are_p256() {
+        let domains = vec!["app.example.com".to_owned()];
+        let (_csr, key_pem) = super::generate_csr(&domains).expect("csr");
+        let key = rcgen::KeyPair::from_pem(&key_pem).expect("csr key parses");
+        assert_eq!(key.algorithm(), &rcgen::PKCS_ECDSA_P256_SHA256);
+
+        let placeholder = super::self_signed_placeholder(&domains).expect("placeholder");
+        let key = rcgen::KeyPair::from_pem(&placeholder.key_pem).expect("placeholder key parses");
+        assert_eq!(key.algorithm(), &rcgen::PKCS_ECDSA_P256_SHA256);
+    }
+
     use super::*;
     use crate::actuator::HealthStatus;
 
