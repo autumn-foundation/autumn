@@ -568,8 +568,9 @@ pub struct ParentShape<'a> {
 /// assumed, so a model without them emits SQL byte-for-byte identical to what
 /// it would emit if the features did not exist.
 // One straight-line assembly of the generated items and their rendered docs,
-// mirroring `model::emit_votable_items`. Splitting it would mean threading a
-// dozen `TokenStream` fragments through helper signatures for no gain.
+// mirroring `model::votable_items::emit_votable_items`. Splitting it would
+// mean threading a dozen `TokenStream` fragments through helper signatures for
+// no gain.
 #[allow(clippy::too_many_lines)]
 pub fn emit_commentable_items(
     model_ident: &syn::Ident,
@@ -655,7 +656,7 @@ pub fn emit_commentable_items(
     // outside this crate, or which renders no names), and then there is
     // nothing to resolve.
     // The counter is read back as `i64` and moved with `SET c = c + 1`, so
-    // anything else is a schema mismatch. `model.rs` rejects the spellings that
+    // anything else is a schema mismatch. `#[model]` rejects the spellings that
     // are definitely wrong with a directed message; this is the guard that
     // catches the rest — an alias, a fully-qualified path — by name resolution
     // rather than token text, exactly as `#[votable]` does for its aggregate.

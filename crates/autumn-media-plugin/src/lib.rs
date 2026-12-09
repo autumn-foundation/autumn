@@ -61,6 +61,9 @@
 //!
 //! First-party plugin: `autumn-<name>-plugin`.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 pub mod config;
 pub mod encode;
 pub mod error;

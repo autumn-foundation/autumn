@@ -439,7 +439,8 @@ async fn require_returns_the_view_or_forbidden() {
 #[tokio::test]
 async fn is_entitled_requires_the_tenant_scoped_id_directly_under_tenancy() {
     let h = build();
-    let scoped_id = autumn_billing::gate::scope_identity("acme", "7");
+    let scoped_id =
+        autumn_billing::gate::scope_identity(&autumn_web::tenancy::TenantId::new("acme"), "7");
     seed(&h.store, &scoped_id, PRO_PRICE, SubscriptionStatus::Active).await;
     let billing = Billing::from_state(h.client.state()).expect("plugin started");
 

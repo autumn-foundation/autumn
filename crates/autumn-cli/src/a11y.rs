@@ -998,7 +998,16 @@ fn enabled_from(
     let requested: Vec<&str> = own.iter().chain(extra).map(String::as_str).collect();
     // `true`: an optional dependency of any target table counts. With `false`,
     // the edge scan keeps only the edge capsule's targets.
-    crate::edge_scan::enabled_features_with_defaults(manifest, &requested, true, !no_default)
+    crate::edge_scan::enabled_features_with_defaults(
+        manifest,
+        &requested,
+        true,
+        if no_default {
+            crate::edge_scan::DefaultFeatures::Off
+        } else {
+            crate::edge_scan::DefaultFeatures::On
+        },
+    )
 }
 
 /// Tokenize one source string and analyze every `html!` block within it. No
@@ -3466,7 +3475,11 @@ fn analyze_block(nodes: &[Node], file: &str, scan: &mut Scan) {
     let mut label_fors = BTreeSet::new();
     let mut dynamic_label_for = false;
     collect_labels(nodes, &mut label_fors, &mut dynamic_label_for);
-    walk(nodes, file, &label_fors, dynamic_label_for, false, scan);
+    let block = BlockLabels {
+        fors: &label_fors,
+        dynamic_for: dynamic_label_for,
+    };
+    walk(nodes, file, &block, false, scan);
 }
 
 /// Gather every `<label for="…">` literal in the block, and note whether any
@@ -3501,6 +3514,14 @@ fn collect_labels(nodes: &[Node], fors: &mut BTreeSet<String>, dynamic: &mut boo
     }
 }
 
+/// The labels of one `html!` block, the same for every node in it.
+struct BlockLabels<'a> {
+    /// Static `<label for="…">` ids collected across the block.
+    fors: &'a BTreeSet<String>,
+    /// A `<label for=(…)>` with a spliced target exists in the block.
+    dynamic_for: bool,
+}
+
 /// Label-association context threaded through the rule walk.
 struct LabelCtx<'a> {
     /// Static `<label for="…">` ids collected across the block.
@@ -3520,8 +3541,7 @@ struct LabelCtx<'a> {
 fn walk(
     nodes: &[Node],
     file: &str,
-    fors: &BTreeSet<String>,
-    dynamic_for: bool,
+    block: &BlockLabels<'_>,
     in_named_label: bool,
     scan: &mut Scan,
 ) {
@@ -3531,8 +3551,8 @@ fn walk(
         .iter()
         .any(|n| matches!(n, Node::Dynamic { splice: true }));
     let ctx = LabelCtx {
-        fors,
-        dynamic_for,
+        fors: block.fors,
+        dynamic_for: block.dynamic_for,
         sibling_splice,
         in_named_label,
     };
@@ -3547,14 +3567,7 @@ fn walk(
         apply_rules(el, file, &ctx, scan);
         let child_named_label =
             in_named_label || (el.name.eq_ignore_ascii_case("label") && label_provides_name(el));
-        walk(
-            &el.children,
-            file,
-            fors,
-            dynamic_for,
-            child_named_label,
-            scan,
-        );
+        walk(&el.children, file, block, child_named_label, scan);
     }
 }
 

@@ -435,18 +435,13 @@ fn measure_cold_start(
 /// In `--dry-run` mode it prints the cold-start budget table with no build or
 /// server. Otherwise it measures the no-DB `hello` cold start (gated) and,
 /// when `include_db` is set, the database-backed shape (informational).
-// Mirrors the flags of `crate::dev_loop_bench::run` plus `include_db`; a struct would not help
-// the single CLI call site.
-#[allow(clippy::fn_params_excessive_bools)]
 pub fn run_cold_start(
     runs: u32,
-    output: Option<&str>,
-    json: bool,
-    fail_on_regression: bool,
-    dry_run: bool,
+    sink: crate::dev_loop_bench::ReportSink<'_>,
+    mode: crate::dev_loop_bench::BenchMode,
     include_db: bool,
 ) -> i32 {
-    if dry_run {
+    if mode == crate::dev_loop_bench::BenchMode::DryRun {
         print!("{}", format_cold_start_budget_table(include_db));
         return 0;
     }
@@ -489,7 +484,7 @@ pub fn run_cold_start(
 
     let mut report = build_cold_start_report(&hello_samples, &db);
     record_preparation(&mut report, &preparation);
-    emit_report(&report, json, output, fail_on_regression)
+    emit_report(&report, sink)
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -642,21 +637,53 @@ mod tests {
 
     #[test]
     fn run_cold_start_dry_run_returns_zero() {
-        assert_eq!(run_cold_start(1, None, false, false, true, false), 0);
-        assert_eq!(run_cold_start(1, None, true, false, true, true), 0);
+        assert_eq!(
+            run_cold_start(
+                1,
+                crate::dev_loop_bench::ReportSink::default(),
+                crate::dev_loop_bench::BenchMode::DryRun,
+                false
+            ),
+            0
+        );
+        assert_eq!(
+            run_cold_start(
+                1,
+                crate::dev_loop_bench::ReportSink {
+                    format: crate::dev_loop_bench::ReportFormat::Json,
+                    ..crate::dev_loop_bench::ReportSink::default()
+                },
+                crate::dev_loop_bench::BenchMode::DryRun,
+                true
+            ),
+            0
+        );
     }
 
     #[test]
     fn run_cold_start_rejects_zero_runs() {
         // Zero runs would publish an all-zero "passing" report without measuring anything.
-        let exit = run_cold_start(0, None, false, false, false, false);
+        let exit = run_cold_start(
+            0,
+            crate::dev_loop_bench::ReportSink::default(),
+            crate::dev_loop_bench::BenchMode::Measure,
+            false,
+        );
         assert_eq!(exit, 1, "zero runs must be rejected");
     }
 
     #[test]
     fn run_cold_start_dry_run_ignores_zero_runs() {
         // Dry-run never measures, so runs == 0 is harmless there.
-        assert_eq!(run_cold_start(0, None, false, false, true, false), 0);
+        assert_eq!(
+            run_cold_start(
+                0,
+                crate::dev_loop_bench::ReportSink::default(),
+                crate::dev_loop_bench::BenchMode::DryRun,
+                false
+            ),
+            0
+        );
     }
 
     // ── live driver (slow: compiles a fresh project) ──────────────────────

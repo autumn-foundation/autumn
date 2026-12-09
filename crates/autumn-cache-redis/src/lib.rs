@@ -36,6 +36,9 @@
 //! `CacheResponseLayer` uses Autumn's serde-aware cache path internally, so
 //! HTTP response caching is supported with this Redis backend.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 use std::any::Any;
 use std::sync::Arc;
 use std::time::Duration;

@@ -2,7 +2,10 @@
 
 use super::models::AuthDdl;
 
-pub(super) fn auth_route_entries(totp: bool, magic_link: bool) -> Vec<String> {
+pub(super) fn auth_route_entries(features: super::AuthFeatures) -> Vec<String> {
+    let super::AuthFeatures {
+        totp, magic_link, ..
+    } = features;
     let mut entries = vec![
         "routes::auth::signup_form".to_owned(),
         "routes::auth::signup".to_owned(),

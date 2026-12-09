@@ -416,8 +416,8 @@ impl SearchDocument {
 
     /// Set the owning tenant.
     #[must_use]
-    pub fn with_tenant(mut self, tenant_id: impl Into<String>) -> Self {
-        self.tenant_id = Some(tenant_id.into());
+    pub fn with_tenant(mut self, tenant_id: impl Into<crate::tenancy::TenantId>) -> Self {
+        self.tenant_id = Some(tenant_id.into().into_string());
         self
     }
 

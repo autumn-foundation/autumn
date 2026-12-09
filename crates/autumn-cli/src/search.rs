@@ -11,6 +11,7 @@
 //! `SearchPlugin::…` builder call. The standalone CLI links `autumn-web` but
 //! never the user's models, so it cannot see any of them.
 
+use crate::exit::OrExit as _;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -161,8 +162,8 @@ pub fn run(opts: &ReindexOptions<'_>) {
         );
     }
 
-    compile_binary(opts.package, opts.bin);
-    let binary = find_binary(opts.package, opts.bin);
+    compile_binary(opts.package, opts.bin).or_exit();
+    let binary = find_binary(opts.package, opts.bin).or_exit();
 
     let mut command = Command::new(&binary);
     clear_competing_one_shot_env(&mut command);

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use exit::OrExit as _;
 
 /// The workspace MSRV: `rust-version` in the root `Cargo.toml`. Generated
 /// projects pin this toolchain.
@@ -40,6 +41,7 @@ mod doctor;
 mod edge;
 mod edge_bundle;
 mod edge_scan;
+mod exit;
 mod experiments;
 mod export;
 mod flags;
@@ -5846,11 +5848,15 @@ enum GenerateCommands {
 
 fn main() {
     let cli = Cli::parse();
-    run_command(cli.command);
+    if let Err(exit) = run_command(cli.command) {
+        exit.terminate();
+    }
 }
 
+/// Run one command. A failed command returns how the process ends, and
+/// `main` ends it.
 #[allow(clippy::too_many_lines)]
-fn run_command(command: Commands) {
+fn run_command(command: Commands) -> Result<(), exit::Exit> {
     match command {
         Commands::Build {
             debug,
@@ -5860,15 +5866,15 @@ fn run_command(command: Commands) {
             features,
             edge,
             auditable,
-        } => build::run(
-            debug,
+        } => build::run(&build::BuildOptions {
+            profile: build::BuildProfile::from_debug_flag(debug),
             embed,
-            edge,
-            package.as_deref(),
-            bin.as_deref(),
-            features.as_deref(),
+            edge: build::EdgeRequest::from_flag(edge),
+            package: package.as_deref(),
+            bin: bin.as_deref(),
+            features: features.as_deref(),
             auditable,
-        ),
+        }),
         Commands::Dev {
             package,
             show_config,
@@ -5926,11 +5932,11 @@ fn run_command(command: Commands) {
             match &action {
                 Some(MigrateCommands::New { name }) => {
                     migrate::versions::run_new(name);
-                    return;
+                    return Ok(());
                 }
                 Some(MigrateCommands::CheckCollisions) => {
                     migrate::versions::run_check_collisions();
-                    return;
+                    return Ok(());
                 }
                 _ => {}
             }
@@ -6198,7 +6204,7 @@ fn run_command(command: Commands) {
         } => {
             if list_starters {
                 starters::print_list();
-                return;
+                return Ok(());
             }
             let Some(name) = name else {
                 eprintln!(
@@ -6280,7 +6286,15 @@ fn run_command(command: Commands) {
             force,
             scaffold_only,
             repl,
-        } => console::run(&profile, package.as_deref(), force, scaffold_only, repl),
+        } => console::run(
+            &profile,
+            package.as_deref(),
+            console::ConsoleFlags {
+                force,
+                scaffold_only,
+                repl,
+            },
+        ),
         Commands::Seed {
             profile,
             package,
@@ -6406,7 +6420,7 @@ fn run_command(command: Commands) {
             list,
             name.as_deref(),
             &args,
-        ),
+        )?,
         Commands::Retention {
             package,
             bin,
@@ -6524,7 +6538,7 @@ fn run_command(command: Commands) {
                 release: args.release,
             });
         }
-        Commands::Graph(command) => run_graph(command),
+        Commands::Graph(command) => run_graph(command)?,
         Commands::Contracts(ContractsSubcommands::Export {
             out,
             from,
@@ -6696,7 +6710,7 @@ fn run_command(command: Commands) {
                 filter.as_deref(),
                 &method,
                 user_only,
-            ),
+            )?,
         },
         Commands::Release(cmd) => run_release_command(cmd),
         Commands::Deploy(cmd) => run_deploy_command(&cmd),
@@ -7114,51 +7128,27 @@ fn run_command(command: Commands) {
             block_ms,
             load_multiplier,
         } => {
+            let sink = dev_loop_bench::ReportSink {
+                format: dev_loop_bench::ReportFormat::from_json_flag(json),
+                output: output.as_deref(),
+                fail_on_regression,
+            };
+            let mode = dev_loop_bench::BenchMode::from_dry_run_flag(dry_run);
             let exit_code = if overload {
-                overload_driver::run_overload(
-                    ceiling,
-                    block_ms,
-                    load_multiplier,
-                    runs,
-                    output.as_deref(),
-                    json,
-                    fail_on_regression,
-                    dry_run,
-                )
+                overload_driver::run_overload(ceiling, block_ms, load_multiplier, runs, sink, mode)
             } else if scaling {
-                scaling_driver::run_scaling(
-                    &sizes,
-                    runs,
-                    output.as_deref(),
-                    json,
-                    fail_on_regression,
-                    dry_run,
-                    baseline.as_deref(),
-                )
+                scaling_driver::run_scaling(&sizes, runs, sink, mode, baseline.as_deref())
             } else if cold_start {
-                cold_start_driver::run_cold_start(
-                    runs,
-                    output.as_deref(),
-                    json,
-                    fail_on_regression,
-                    dry_run,
-                    include_db,
-                )
+                cold_start_driver::run_cold_start(runs, sink, mode, include_db)
             } else {
-                dev_loop_bench::run(
-                    &example,
-                    runs,
-                    output.as_deref(),
-                    json,
-                    fail_on_regression,
-                    dry_run,
-                )
+                dev_loop_bench::run(&example, runs, sink, mode)
             };
             if exit_code != 0 {
                 std::process::exit(exit_code);
             }
         }
     }
+    Ok(())
 }
 
 fn run_replay_command(
@@ -7221,7 +7211,7 @@ fn run_task_command(
     list: bool,
     name: Option<&str>,
     args: &[String],
-) {
+) -> Result<(), task::TaskError> {
     task::run(&task::TaskOptions {
         package,
         bin,
@@ -7229,7 +7219,7 @@ fn run_task_command(
         list,
         name,
         args,
-    });
+    })
 }
 
 /// Resolve every `autumn new --with` name, exiting before the scaffold runs if
@@ -7347,8 +7337,8 @@ fn run_plugin_check_command(
 }
 
 fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) {
-    routes::compile_binary(package, bin);
-    let binary = routes::find_binary(package, bin);
+    routes::compile_binary(package, bin).or_exit();
+    let binary = routes::find_binary(package, bin).or_exit();
 
     let mut command = std::process::Command::new(&binary);
     command.env(routes::DUMP_ENV, "1");
@@ -7437,11 +7427,10 @@ fn run_routes_command(
     filter: Option<&str>,
     method: &[String],
     user_only: bool,
-) {
-    let fmt = format.parse().unwrap_or_else(|e| {
-        eprintln!("autumn routes: {e}");
-        std::process::exit(1);
-    });
+) -> Result<(), exit::Exit> {
+    let fmt = format
+        .parse()
+        .map_err(|e| exit::Exit::failure(format!("autumn routes: {e}")))?;
     // Positional prefix takes precedence over --filter when both are given.
     let effective_filter = prefix.or(filter);
     routes::run(&routes::RoutesOptions {
@@ -7451,7 +7440,8 @@ fn run_routes_command(
         filter: effective_filter,
         methods: method,
         user_only,
-    });
+    })?;
+    Ok(())
 }
 
 fn run_release_command(cmd: ReleaseCommands) {
@@ -7751,24 +7741,13 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            // Destroy passes `for_revert` for symmetry with the other generators; the mailer
-            // plan no longer branches on it.
-            let cwd = resolve_cwd();
-            let plan = match mode {
-                ApplyMode::Generate => generate::mailer::plan_mailer(
-                    &cwd,
-                    &name,
-                    list_unsubscribe.as_deref(),
-                    no_layout,
-                ),
-                ApplyMode::Destroy => generate::mailer::plan_mailer_ex(
-                    &cwd,
-                    &name,
-                    list_unsubscribe.as_deref(),
-                    no_layout,
-                    true,
-                ),
-            };
+            // Generate and destroy compute the same plan; destroy reverts it.
+            let plan = generate::mailer::plan_mailer(
+                &resolve_cwd(),
+                &name,
+                list_unsubscribe.as_deref(),
+                no_layout,
+            );
             apply_plan(plan, generate::Flags { dry_run, force }, mode);
         }
         GenerateCommands::Policy {
@@ -7959,23 +7938,27 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             // The shared-layout preflight is generate-only: on destroy it would fail
             // cleanup when `pub fn layout` is missing or renamed (#1353).
             let plan = match mode {
-                ApplyMode::Generate => generate::auth::plan_auth_full_ex2(
+                ApplyMode::Generate => generate::auth::plan_auth_full_ex(
                     &resolve_cwd(),
                     &name,
                     &timestamp,
                     &oauth_options,
-                    totp,
-                    passkeys,
-                    magic_link,
+                    generate::auth::AuthFeatures {
+                        totp,
+                        passkeys,
+                        magic_link,
+                    },
                 ),
-                ApplyMode::Destroy => generate::auth::plan_auth_full_ex2_for_revert(
+                ApplyMode::Destroy => generate::auth::plan_auth_full_for_revert(
                     &resolve_cwd(),
                     &name,
                     &timestamp,
                     &oauth_options,
-                    totp,
-                    passkeys,
-                    magic_link,
+                    generate::auth::AuthFeatures {
+                        totp,
+                        passkeys,
+                        magic_link,
+                    },
                 ),
             };
             apply_plan(plan, generate::Flags { dry_run, force }, mode);
@@ -8105,25 +8088,27 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             );
             let (fields, mut options) = match generate::config::merge_config_with_cli(
                 config_entry,
-                &fields,
-                &index,
-                &unique,
-                &validate,
-                &default,
-                &query,
-                soft_delete,
-                api,
-                sharded,
-                shard_key.as_deref(),
-                live,
-                id.as_deref(),
-                live_validation,
-                no_policy,
-                belongs_to.as_deref(),
-                counter_cache,
-                &searchable,
-                i18n,
-                import,
+                &generate::config::ScaffoldCli {
+                    fields: &fields,
+                    indexes: &index,
+                    uniques: &unique,
+                    validations: &validate,
+                    defaults: &default,
+                    queries: &query,
+                    soft_delete,
+                    api,
+                    sharded,
+                    shard_key: shard_key.as_deref(),
+                    live,
+                    id: id.as_deref(),
+                    live_validation,
+                    no_policy,
+                    belongs_to: belongs_to.as_deref(),
+                    counter_cache,
+                    searchable: &searchable,
+                    i18n,
+                    import,
+                },
             ) {
                 Ok(result) => result,
                 Err(e) => {
@@ -8236,7 +8221,7 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
 }
 
 /// Run one `autumn graph` subcommand.
-fn run_graph(command: GraphSubcommands) {
+fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
     let (query, args) = match command {
         GraphSubcommands::Show(args) => (graph::Query::Show, args),
         GraphSubcommands::Touches { name, args } => (graph::Query::Touches(name), args),
@@ -8259,7 +8244,7 @@ fn run_graph(command: GraphSubcommands) {
                     release: args.release,
                 },
             });
-            return;
+            return Ok(());
         }
     };
     let features = routes::CargoFeatures {
@@ -8276,7 +8261,7 @@ fn run_graph(command: GraphSubcommands) {
         check: args.check.as_deref(),
         features,
         release: args.release,
-    });
+    })
 }
 
 /// The value of `result`, or print its error and exit with status 1.
@@ -10782,6 +10767,17 @@ mod tests {
             }
             _ => panic!("expected Routes command"),
         }
+    }
+
+    #[test]
+    fn routes_with_an_unknown_format_returns_exit_1_before_it_builds() {
+        let cli = Cli::try_parse_from(["autumn", "routes", "--format", "yaml"]).unwrap();
+        let exit = run_command(cli.command).expect_err("unknown format");
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some("autumn routes: unknown format 'yaml'; expected 'table', 'json', or 'mermaid'")
+        );
     }
 
     #[test]

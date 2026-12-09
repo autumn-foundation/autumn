@@ -1321,19 +1321,31 @@ pub fn removal_changes_files(outcome: &RemoveOutcome) -> bool {
     }
 }
 
+/// How `plugin remove` ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoveRun {
+    /// It changed the project.
+    Real,
+    /// `--dry-run`: it only reported.
+    DryRun {
+        /// The `--drop-data` half: a plugin already unwired whose tables are
+        /// still there has no file to change, but a real run WOULD change the
+        /// database. "`--dry-run` exits 3 whenever a real run would change
+        /// something" has to mean the database too, or a script reads
+        /// "nothing left to clean up" off a plan that still drops tables.
+        drop_would_run: bool,
+    },
+}
+
 /// The process exit code for a completed `plugin remove` (AC #3).
-///
-/// `drop_would_run` is the `--drop-data` half: a plugin already unwired whose
-/// tables are still there has no file to change, but a real run WOULD change
-/// the database — and "`--dry-run` exits 3 whenever a real run would change
-/// something" has to mean the database too, or a script reads "nothing left to
-/// clean up" off a plan that still drops tables.
 #[must_use]
-pub fn remove_exit_code(outcome: &RemoveOutcome, dry_run: bool, drop_would_run: bool) -> i32 {
+pub fn remove_exit_code(outcome: &RemoveOutcome, run: RemoveRun) -> i32 {
     if matches!(outcome, RemoveOutcome::Manual { .. }) || leaves_a_hand_edit(outcome) {
         return MANUAL_FALLBACK_EXIT_CODE;
     }
-    if dry_run && (removal_changes_files(outcome) || drop_would_run) {
+    if let RemoveRun::DryRun { drop_would_run } = run
+        && (removal_changes_files(outcome) || drop_would_run)
+    {
         return DRY_RUN_PENDING_EXIT_CODE;
     }
     0
@@ -1450,11 +1462,14 @@ pub fn run_remove(opts: &RemoveOptions<'_>) -> i32 {
         }
     }
 
-    remove_exit_code(
-        &outcome,
-        opts.dry_run,
-        matches!(drop_step, DropStep::WouldRun),
-    )
+    let run = if opts.dry_run {
+        RemoveRun::DryRun {
+            drop_would_run: matches!(drop_step, DropStep::WouldRun),
+        }
+    } else {
+        RemoveRun::Real
+    };
+    remove_exit_code(&outcome, run)
 }
 
 /// What the `--drop-data` step resolved to, before anything is applied.
@@ -3091,11 +3106,16 @@ mod tests {
         let outcome = removed(plan_with_one_edit(), vec![Wire::Mount], Vec::new());
         assert!(removal_changes_files(&outcome));
         assert_eq!(
-            remove_exit_code(&outcome, true, false),
+            remove_exit_code(
+                &outcome,
+                RemoveRun::DryRun {
+                    drop_would_run: false
+                }
+            ),
             DRY_RUN_PENDING_EXIT_CODE
         );
         // A real run of the same outcome is an ordinary success.
-        assert_eq!(remove_exit_code(&outcome, false, false), 0);
+        assert_eq!(remove_exit_code(&outcome, RemoveRun::Real), 0);
     }
 
     #[test]
@@ -3104,8 +3124,16 @@ mod tests {
             residue: DataResidue::default(),
         };
         assert!(!removal_changes_files(&outcome));
-        assert_eq!(remove_exit_code(&outcome, true, false), 0);
-        assert_eq!(remove_exit_code(&outcome, false, false), 0);
+        assert_eq!(
+            remove_exit_code(
+                &outcome,
+                RemoveRun::DryRun {
+                    drop_would_run: false
+                }
+            ),
+            0
+        );
+        assert_eq!(remove_exit_code(&outcome, RemoveRun::Real), 0);
     }
 
     /// An outcome whose plan turns out to hold no action is "nothing to do"
@@ -3114,7 +3142,15 @@ mod tests {
     fn a_dry_run_whose_plan_is_empty_exits_zero() {
         let outcome = removed(empty_plan(), Vec::new(), vec![Wire::Mount]);
         assert!(!removal_changes_files(&outcome));
-        assert_eq!(remove_exit_code(&outcome, true, false), 0);
+        assert_eq!(
+            remove_exit_code(
+                &outcome,
+                RemoveRun::DryRun {
+                    drop_would_run: false
+                }
+            ),
+            0
+        );
     }
 
     /// The plugin is already unwired, but `--drop-data` would still drop its
@@ -3131,11 +3167,16 @@ mod tests {
         };
         assert!(!removal_changes_files(&outcome));
         assert_eq!(
-            remove_exit_code(&outcome, true, true),
+            remove_exit_code(
+                &outcome,
+                RemoveRun::DryRun {
+                    drop_would_run: true
+                }
+            ),
             DRY_RUN_PENDING_EXIT_CODE
         );
         // A real run applies it, so it is an ordinary success.
-        assert_eq!(remove_exit_code(&outcome, false, true), 0);
+        assert_eq!(remove_exit_code(&outcome, RemoveRun::Real), 0);
     }
 
     /// The manual fallback is a refusal in both modes: nothing can be changed
@@ -3149,11 +3190,16 @@ mod tests {
             residue: DataResidue::default(),
         };
         assert_eq!(
-            remove_exit_code(&outcome, true, false),
+            remove_exit_code(
+                &outcome,
+                RemoveRun::DryRun {
+                    drop_would_run: false
+                }
+            ),
             MANUAL_FALLBACK_EXIT_CODE
         );
         assert_eq!(
-            remove_exit_code(&outcome, false, false),
+            remove_exit_code(&outcome, RemoveRun::Real),
             MANUAL_FALLBACK_EXIT_CODE
         );
     }

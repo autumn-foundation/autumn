@@ -26,6 +26,7 @@
 //! (issue #1601). A binary that emits no marker — an app built before the
 //! contract existed — skips both rather than failing.
 
+use crate::exit::OrExit as _;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -155,8 +156,8 @@ pub struct PluginCheckOptions<'a> {
 /// Run `autumn plugin-check`.
 pub fn run(opts: &PluginCheckOptions<'_>) {
     eprintln!("\u{1F342} autumn plugin-check\n");
-    compile_binary(opts.package, opts.bin);
-    let binary = find_binary(opts.package, opts.bin);
+    compile_binary(opts.package, opts.bin).or_exit();
+    let binary = find_binary(opts.package, opts.bin).or_exit();
 
     // stderr is piped so the plugin-contract marker can be read off it. Every
     // other line is relayed verbatim afterwards, so the operator still sees the

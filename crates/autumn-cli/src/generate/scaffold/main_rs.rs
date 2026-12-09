@@ -1,109 +1,148 @@
 //! Render the `src/main.rs` route entries and the submit-token exemptions.
 
+/// The routes one scaffolded resource mounts in `src/main.rs`.
+pub(super) enum ResourceRoutes<'a> {
+    /// `--api`: the JSON handlers of the repository.
+    Api {
+        /// `--live`: the SSE stream.
+        live: bool,
+    },
+    /// The HTML routes module.
+    Html(HtmlRoutes<'a>),
+}
+
+/// The optional route families of an HTML resource. Each is gated exactly
+/// like its handler in `render_routes_file`: mounting a handler the module
+/// never emitted fails the generated app's build.
+#[derive(Clone, Copy)]
 #[allow(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    reason = "one parameter per optional route family the scaffold can emit \
-              (live SSE, search, bulk delete, inline validation, state \
-              transitions, rich-text preview); grouping them into a struct would \
-              only move the same list one level out"
+    clippy::struct_excessive_bools,
+    reason = "one independent switch per optional route family, not a state machine"
 )]
+pub(super) struct HtmlRoutes<'a> {
+    /// `--live`: the SSE events route.
+    pub(super) live: bool,
+    /// #1319: full-text search results.
+    pub(super) search: bool,
+    /// #1312: bulk delete.
+    pub(super) bulk_delete: bool,
+    /// #1315: CSV export.
+    pub(super) export_csv: bool,
+    /// #1393: `--import` mounts the CSV upload form and its preview/commit handler.
+    pub(super) import_csv: bool,
+    /// #1332: `--soft-delete` mounts the trash view and its restore/purge controls.
+    pub(super) trash: bool,
+    /// #1358: a `position` field mounts `move_up`/`move_down`.
+    pub(super) reorder: bool,
+    /// #1323: `--belongs-to` mounts the two nested handlers beside the flat seven.
+    pub(super) nested: bool,
+    /// Fields with an inline-validation route.
+    pub(super) validated_field_names: &'a [String],
+    /// State-machine fields, one transition route each.
+    pub(super) sm_field_names: &'a [String],
+    /// `richtext` fields, one preview route each.
+    pub(super) rich_text_field_names: &'a [String],
+}
+
 pub(super) fn main_route_entries(
     plural: &str,
     snake_name: &str,
-    api: bool,
-    live: bool,
-    search: bool,
-    bulk_delete: bool,
-    export_csv: bool,
-    // #1393: `--import` mounts the CSV upload form and its preview/commit handler.
-    import_csv: bool,
-    // #1332: `--soft-delete` (HTML) mounts the trash view and its restore/purge controls.
-    trash: bool,
-    // #1358: a `position` field (HTML) mounts `move_up`/`move_down`.
-    reorder: bool,
-    validated_field_names: &[String],
-    sm_field_names: &[String],
-    rich_text_field_names: &[String],
-    // #1323: `--belongs-to` mounts the two nested handlers beside the flat seven.
-    nested: bool,
+    routes: &ResourceRoutes<'_>,
 ) -> Vec<String> {
-    if api {
-        let mut entries = vec![
-            format!("repositories::{snake_name}::{snake_name}_api_list"),
-            format!("repositories::{snake_name}::{snake_name}_api_get"),
-            format!("repositories::{snake_name}::{snake_name}_api_create"),
-            format!("repositories::{snake_name}::{snake_name}_api_update"),
-            format!("repositories::{snake_name}::{snake_name}_api_delete"),
-        ];
-        if live {
-            entries.push(format!("repositories::{snake_name}::stream"));
-        }
-        entries
-    } else {
-        let mut entries = vec![
-            format!("routes::{plural}::index"),
-            format!("routes::{plural}::show"),
-            format!("routes::{plural}::new_form"),
-            format!("routes::{plural}::create"),
-            format!("routes::{plural}::edit_form"),
-            format!("routes::{plural}::update"),
-            format!("routes::{plural}::destroy"),
-        ];
-        // Each optional route below is gated exactly like its handler in `render_routes_file`:
-        // mounting a handler the module never emitted fails the generated app's build.
-        // #1312: bulk delete, right after the per-row `destroy`.
-        if bulk_delete {
-            entries.push(format!("routes::{plural}::bulk_delete"));
-        }
-        // #1315: CSV export.
-        if export_csv {
-            entries.push(format!("routes::{plural}::export_csv"));
-        }
-        // #1393: CSV import form and handler.
-        if import_csv {
-            entries.push(format!("routes::{plural}::import_form"));
-            entries.push(format!("routes::{plural}::import"));
-        }
-        // #1332: the trash view and its per-row restore/purge controls.
-        if trash {
-            entries.push(format!("routes::{plural}::trash"));
-            entries.push(format!("routes::{plural}::restore"));
-            entries.push(format!("routes::{plural}::purge"));
-        }
-        // #1358: reorder controls.
-        if reorder {
-            entries.push(format!("routes::{plural}::move_up"));
-            entries.push(format!("routes::{plural}::move_down"));
-        }
-        if live {
-            entries.push(format!("routes::{plural}::events"));
-        }
-        // #1319: full-text search results (never set for live variants).
-        if search {
-            entries.push(format!("routes::{plural}::search"));
-        }
-        for field_name in validated_field_names {
-            entries.push(format!("routes::{plural}::validate_{field_name}"));
-        }
-        // #1326: one transition handler per state-machine field, the target of the show page's
-        // `transition_controls` forms.
-        for field_name in sm_field_names {
-            entries.push(format!("routes::{plural}::transition_{field_name}"));
-        }
-        // #1255: one live-preview fragment handler per `richtext` column.
-        for field_name in rich_text_field_names {
-            entries.push(format!("routes::{plural}::preview_{field_name}"));
-        }
-        // #1323: the nested read/create pair.
-        if nested {
-            entries.push(format!("routes::{plural}::nested_index"));
-            entries.push(format!("routes::{plural}::nested_create"));
-        }
-        entries.push(format!("repositories::{snake_name}::{snake_name}_api_list"));
-        entries.push(format!("repositories::{snake_name}::{snake_name}_api_get"));
-        entries
+    match routes {
+        ResourceRoutes::Api { live } => api_route_entries(snake_name, *live),
+        ResourceRoutes::Html(html) => html_route_entries(plural, snake_name, html),
     }
+}
+
+fn api_route_entries(snake_name: &str, live: bool) -> Vec<String> {
+    let mut entries = vec![
+        format!("repositories::{snake_name}::{snake_name}_api_list"),
+        format!("repositories::{snake_name}::{snake_name}_api_get"),
+        format!("repositories::{snake_name}::{snake_name}_api_create"),
+        format!("repositories::{snake_name}::{snake_name}_api_update"),
+        format!("repositories::{snake_name}::{snake_name}_api_delete"),
+    ];
+    if live {
+        entries.push(format!("repositories::{snake_name}::stream"));
+    }
+    entries
+}
+
+fn html_route_entries(plural: &str, snake_name: &str, routes: &HtmlRoutes<'_>) -> Vec<String> {
+    let HtmlRoutes {
+        live,
+        search,
+        bulk_delete,
+        export_csv,
+        import_csv,
+        trash,
+        reorder,
+        nested,
+        validated_field_names,
+        sm_field_names,
+        rich_text_field_names,
+    } = *routes;
+    let mut entries = vec![
+        format!("routes::{plural}::index"),
+        format!("routes::{plural}::show"),
+        format!("routes::{plural}::new_form"),
+        format!("routes::{plural}::create"),
+        format!("routes::{plural}::edit_form"),
+        format!("routes::{plural}::update"),
+        format!("routes::{plural}::destroy"),
+    ];
+    // #1312: bulk delete, right after the per-row `destroy`.
+    if bulk_delete {
+        entries.push(format!("routes::{plural}::bulk_delete"));
+    }
+    // #1315: CSV export.
+    if export_csv {
+        entries.push(format!("routes::{plural}::export_csv"));
+    }
+    // #1393: CSV import form and handler.
+    if import_csv {
+        entries.push(format!("routes::{plural}::import_form"));
+        entries.push(format!("routes::{plural}::import"));
+    }
+    // #1332: the trash view and its per-row restore/purge controls.
+    if trash {
+        entries.push(format!("routes::{plural}::trash"));
+        entries.push(format!("routes::{plural}::restore"));
+        entries.push(format!("routes::{plural}::purge"));
+    }
+    // #1358: reorder controls.
+    if reorder {
+        entries.push(format!("routes::{plural}::move_up"));
+        entries.push(format!("routes::{plural}::move_down"));
+    }
+    if live {
+        entries.push(format!("routes::{plural}::events"));
+    }
+    // #1319: full-text search results (never set for live variants).
+    if search {
+        entries.push(format!("routes::{plural}::search"));
+    }
+    for field_name in validated_field_names {
+        entries.push(format!("routes::{plural}::validate_{field_name}"));
+    }
+    // #1326: one transition handler per state-machine field, the target of the show page's
+    // `transition_controls` forms.
+    for field_name in sm_field_names {
+        entries.push(format!("routes::{plural}::transition_{field_name}"));
+    }
+    // #1255: one live-preview fragment handler per `richtext` column.
+    for field_name in rich_text_field_names {
+        entries.push(format!("routes::{plural}::preview_{field_name}"));
+    }
+    // #1323: the nested read/create pair.
+    if nested {
+        entries.push(format!("routes::{plural}::nested_index"));
+        entries.push(format!("routes::{plural}::nested_create"));
+    }
+    entries.push(format!("repositories::{snake_name}::{snake_name}_api_list"));
+    entries.push(format!("repositories::{snake_name}::{snake_name}_api_get"));
+    entries
 }
 
 /// The submit-token exempt-path prefix for one family of a resource's

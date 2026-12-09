@@ -46,35 +46,16 @@ use super::{GenerateError, ensure_project_root, read_or_empty, timestamp_now};
 ///
 /// # Errors
 /// Project layout and name validation errors surface here.
-pub fn plan_mailer(
-    project_root: &Path,
-    name: &str,
-    list_unsubscribe: Option<&str>,
-    no_layout: bool,
-) -> Result<Plan, GenerateError> {
-    plan_mailer_ex(project_root, name, list_unsubscribe, no_layout, false)
-}
-
-/// Shared implementation of [`plan_mailer`]. The `_for_revert` flag is retained
-/// for `destroy`-path symmetry with the other generators, but the mailer
-/// generator no longer branches on it: the `--list-unsubscribe` suppression
-/// migration is now backend-aware (`SQLite`-dialect DDL under a `SQLite` app,
-/// issue #1927), so there is no generate-only rejection left to suppress on the
-/// revert path.
-///
-/// # Errors
-/// Project layout and name validation errors surface here.
 #[allow(
     clippy::too_many_lines,
     reason = "linear sequence of independent file/revert steps mirroring the files this \
               generator emits; splitting it up would not make any single step clearer"
 )]
-pub fn plan_mailer_ex(
+pub fn plan_mailer(
     project_root: &Path,
     name: &str,
     list_unsubscribe: Option<&str>,
     no_layout: bool,
-    _for_revert: bool,
 ) -> Result<Plan, GenerateError> {
     ensure_project_root(project_root)?;
     validate_resource_name(name)?;
@@ -743,7 +724,7 @@ async fn main() {
     /// the `--list-unsubscribe` variant (issue #1927 made its generate path
     /// `SQLite`-valid too, so this is now symmetric with the generate path).
     #[test]
-    fn plan_mailer_ex_for_revert_not_rejected_on_sqlite_app() {
+    fn plan_mailer_for_revert_not_rejected_on_sqlite_app() {
         let tmp = project_with_main(default_main());
         fs::write(
             tmp.path().join("autumn.toml"),
@@ -751,7 +732,7 @@ async fn main() {
         )
         .unwrap();
         assert!(
-            plan_mailer_ex(tmp.path(), "Welcome", Some("newsletter"), false, true).is_ok(),
+            plan_mailer(tmp.path(), "Welcome", Some("newsletter"), false).is_ok(),
             "destroy mailer must build its revert plan on a SQLite app even for the \
              --list-unsubscribe variant"
         );
