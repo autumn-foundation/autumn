@@ -14,7 +14,6 @@
 //! #1604; the `provenance: "provable"` tag on each classification lets #1627
 //! grow additional dimensions without breaking the schema.
 
-use crate::exit::OrExit as _;
 use std::process::Command;
 
 use autumn_web::route_listing::{
@@ -23,7 +22,9 @@ use autumn_web::route_listing::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::routes;
+use crate::exit::Exit;
+use crate::posture::model::ManifestError;
+use crate::routes::{self, AppBinaryError, RoutesError};
 
 /// Schema version of the emitted manifest. Bumped only on breaking changes to
 /// the document shape.
@@ -810,13 +811,12 @@ pub fn audited_manifest(
     routes: &[AuditRoute],
     security: Option<&SecurityDump>,
     build: BuildConfig,
-) -> Result<Manifest, String> {
+) -> Result<Manifest, ManifestError> {
     let manifest = Manifest {
         build,
         ..build_manifest(routes, security)
     };
-    crate::posture::model::PostureManifest::parse(&manifest_json(&manifest), "the manifest")
-        .map_err(|e| e.to_string())?;
+    crate::posture::model::PostureManifest::parse(&manifest_json(&manifest), "the manifest")?;
     Ok(manifest)
 }
 
@@ -944,8 +944,53 @@ pub fn format_summary(routes: &[AuditRoute]) -> String {
     )
 }
 
+/// Why `autumn routes audit` did not pass.
+#[derive(Debug, thiserror::Error)]
+pub enum AuditError {
+    /// The app could not be built or run, or printed a listing that is not
+    /// JSON.
+    #[error(transparent)]
+    Routes(#[from] RoutesError),
+    /// `routes posture` would refuse the manifest.
+    #[error("\u{2717} {0}")]
+    Manifest(ManifestError),
+    /// The `--manifest` file cannot be written.
+    #[error("\u{2717} Failed to write manifest to {path}: {source}")]
+    WriteManifest {
+        /// The file.
+        path: String,
+        /// Why.
+        source: std::io::Error,
+    },
+    /// A route is unclassified, or the app left routes out of the listing.
+    /// The audit has printed which.
+    #[error("the audit found routes it cannot prove")]
+    Unproven,
+}
+
+impl From<AppBinaryError> for AuditError {
+    fn from(error: AppBinaryError) -> Self {
+        Self::Routes(error.into())
+    }
+}
+
+impl From<AuditError> for Exit {
+    fn from(error: AuditError) -> Self {
+        match error {
+            AuditError::Routes(routes) => routes.into(),
+            AuditError::Unproven => Self::silent(1),
+            other => Self::failure(other.to_string()),
+        }
+    }
+}
+
 /// Run `autumn routes audit`.
-pub fn run(opts: &AuditOptions<'_>) {
+///
+/// # Errors
+///
+/// An [`AuditError`] when the app cannot be built or dumped, the manifest
+/// cannot be written, or a route is not proven.
+pub fn run(opts: &AuditOptions<'_>) -> Result<(), AuditError> {
     eprintln!("\u{1F342} autumn routes audit\n");
     // Name a non-default build, so the reader knows which build the
     // manifest describes.
@@ -954,8 +999,8 @@ pub fn run(opts: &AuditOptions<'_>) {
         build_flags.extend(opts.profile.to_args());
         eprintln!("Building with {}\n", build_flags.join(" "));
     }
-    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &opts.profile).or_exit();
-    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &opts.profile).or_exit();
+    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &opts.profile)?;
+    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &opts.profile)?;
 
     // Stderr is captured to read the omitted-routes and security-config markers, then
     // forwarded below.
@@ -969,10 +1014,10 @@ pub fn run(opts: &AuditOptions<'_>) {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .output()
-        .unwrap_or_else(|e| {
-            eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-            std::process::exit(1);
-        });
+        .map_err(|source| AppBinaryError::Spawn {
+            binary: binary.clone(),
+            source,
+        })?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     // Hide the security-config marker line: it is a JSON blob for us, not the user.
@@ -985,32 +1030,30 @@ pub fn run(opts: &AuditOptions<'_>) {
     let security = parse_security_config(&stderr);
 
     if !output.status.success() {
-        eprintln!(
-            "\u{2717} Binary exited with status {} while dumping routes",
-            output.status
-        );
-        std::process::exit(output.status.code().unwrap_or(1));
+        return Err(AppBinaryError::DumpFailed {
+            status: output.status,
+            what: "routes".to_owned(),
+        }
+        .into());
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let routes: Vec<AuditRoute> = serde_json::from_str(&stdout).unwrap_or_else(|e| {
-        eprintln!("\u{2717} Failed to parse route listing JSON: {e}");
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
-    });
+    let routes: Vec<AuditRoute> =
+        serde_json::from_str(&stdout).map_err(|source| RoutesError::Listing {
+            source,
+            raw: stdout.clone().into_owned(),
+        })?;
 
     let build = BuildConfig::new(&opts.features, &opts.profile);
-    let manifest = audited_manifest(&routes, security.as_ref(), build).unwrap_or_else(|e| {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
-    });
+    let manifest =
+        audited_manifest(&routes, security.as_ref(), build).map_err(AuditError::Manifest)?;
     let json = manifest_json(&manifest);
 
     if let Some(path) = opts.manifest {
-        if let Err(e) = std::fs::write(path, format!("{json}\n")) {
-            eprintln!("\u{2717} Failed to write manifest to {path}: {e}");
-            std::process::exit(1);
-        }
+        std::fs::write(path, format!("{json}\n")).map_err(|source| AuditError::WriteManifest {
+            path: path.to_owned(),
+            source,
+        })?;
         eprintln!("\u{2713} Wrote security manifest \u{2192} {path}");
     }
 
@@ -1036,13 +1079,39 @@ pub fn run(opts: &AuditOptions<'_>) {
         eprint!("\n{}", format_omitted_diagnostic(omitted));
     }
 
-    let failed = omitted > 0 || audit_exit_code(&routes) != 0;
-    std::process::exit(i32::from(failed));
+    if omitted > 0 || audit_exit_code(&routes) != 0 {
+        return Err(AuditError::Unproven);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unproven_audit_exits_1_and_prints_nothing_more() {
+        let exit = Exit::from(AuditError::Unproven);
+        assert_eq!(exit.code(), 1);
+        assert_eq!(exit.message(), None);
+    }
+
+    #[test]
+    fn audit_errors_keep_their_messages() {
+        let write = AuditError::WriteManifest {
+            path: "m.json".to_owned(),
+            source: std::io::Error::other("read-only"),
+        };
+        assert_eq!(
+            Exit::from(write).message(),
+            Some("\u{2717} Failed to write manifest to m.json: read-only")
+        );
+        let spawn = AuditError::from(AppBinaryError::BuildFailed);
+        assert_eq!(
+            Exit::from(spawn).message(),
+            Some("\u{2717} Compilation failed")
+        );
+    }
 
     fn route(method: &str, path: &str, handler: &str, classification: &str) -> AuditRoute {
         AuditRoute {
@@ -2242,7 +2311,8 @@ mod tests {
             route("GET", "/health", "health", "framework"),
         ];
         let err = audited_manifest(&twice, None, BuildConfig::default())
-            .expect_err("a duplicate route must fail the audit");
+            .expect_err("a duplicate route must fail the audit")
+            .to_string();
         assert!(err.contains("more than once"), "{err}");
     }
 

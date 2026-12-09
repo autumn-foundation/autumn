@@ -5874,7 +5874,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
             bin: bin.as_deref(),
             features: features.as_deref(),
             auditable,
-        }),
+        })?,
         Commands::Dev {
             package,
             show_config,
@@ -6536,7 +6536,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 strict: args.strict,
                 features,
                 release: args.release,
-            });
+            })?;
         }
         Commands::Graph(command) => run_graph(command)?,
         Commands::Contracts(ContractsSubcommands::Export {
@@ -6662,7 +6662,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         release: args.release,
                         profile: args.profile,
                     },
-                });
+                })?;
             }
             Some(RoutesSubcommands::Posture(command)) => {
                 let code = match &command {
