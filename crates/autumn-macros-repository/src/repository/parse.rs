@@ -785,7 +785,7 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
 ///
 /// `enabled` is `cfg!(feature = "<feature>")` of this crate. `gate` is the
 /// autumn-web feature that turns it on.
-fn feature_on(
+pub(super) fn feature_on(
     meta: &syn::meta::ParseNestedMeta<'_>,
     enabled: bool,
     key: &str,
