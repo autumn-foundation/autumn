@@ -160,8 +160,7 @@ pub(super) fn fault_injection_exempt_paths(config: &AutumnConfig) -> Vec<String>
     let mut paths = probe_bypass_paths(config);
     paths.extend(crate::actuator::actuator_endpoint_paths(
         &config.actuator.prefix,
-        config.actuator.sensitive,
-        config.actuator.prometheus,
+        crate::actuator::ActuatorExposure::of(&config.actuator),
     ));
     paths
 }
@@ -249,8 +248,7 @@ pub(super) fn build_shadow_layer(
         let mut exempt_paths = probe_bypass_paths(config);
         exempt_paths.extend(crate::actuator::actuator_endpoint_paths(
             &config.actuator.prefix,
-            config.actuator.sensitive,
-            config.actuator.prometheus,
+            crate::actuator::ActuatorExposure::of(&config.actuator),
         ));
 
         let selector = crate::shadow::MirrorSelector::new(

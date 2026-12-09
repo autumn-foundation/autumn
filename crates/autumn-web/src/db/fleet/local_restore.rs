@@ -9,9 +9,9 @@ use super::{
 /// the restore accept more. All options are off by default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LocalRestore {
-    allow_rekey: bool,
+    pub(super) allow_rekey: bool,
     clear_tombstone: bool,
-    apply_migrations: bool,
+    pub(super) apply_migrations: bool,
 }
 
 impl LocalRestore {
@@ -156,13 +156,12 @@ impl DatabaseFleet {
         // The copy does not read the live file, so openers keep working
         // while it runs.
         let (fleet, task_key, task_source) = (self.clone(), key.clone(), source.to_path_buf());
-        let (rekey, migrate) = (opts.allow_rekey, opts.apply_migrations);
+        let task_opts = opts.clone();
         let staged = crate::time::spawn_blocking(move || {
             fleet.stage_restore(
                 &task_key,
                 &task_source,
-                rekey,
-                migrate,
+                &task_opts,
                 epoch.map(crate::lock::FencingToken::get),
             )
         })

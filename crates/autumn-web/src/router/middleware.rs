@@ -257,10 +257,7 @@ pub(super) fn apply_middleware(
         // rebuild a shape production never ran. PostgreSQL only: that is all replay can rebuild.
         #[cfg(all(feature = "db", not(feature = "sqlite")))]
         {
-            capture_settings.db_roles = crate::capsule::observed_db_roles(
-                state.pool().is_some(),
-                state.replica_pool().is_some(),
-            );
+            capture_settings.db_roles = crate::capsule::observed_db_roles(state);
         }
         let probe_state = state.clone();
         crate::capsule::CaptureLayer::new(capture_settings, capture_filter)

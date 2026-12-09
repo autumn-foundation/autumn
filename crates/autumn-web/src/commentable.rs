@@ -1013,7 +1013,15 @@ pub async fn recompute_comment_count(
     // Before the copy: see `add_comment`.
     let soft_deletes = resolve_soft_deletes(spec, soft_delete);
     let Some(counter_column) = spec.counter_column else {
-        probe_parent(conn, spec, parent_id, tenant, soft_deletes, false).await?;
+        probe_parent(
+            conn,
+            spec,
+            parent_id,
+            tenant,
+            soft_deletes,
+            ParentLock::None,
+        )
+        .await?;
         return Ok(0);
     };
 
@@ -1092,7 +1100,15 @@ pub async fn comment_thread(
     assert_unique_discriminators();
     spec.validate()?;
     let soft_deletes = resolve_soft_deletes(spec, soft_delete);
-    probe_parent(conn, spec, parent_id, tenant, soft_deletes, false).await?;
+    probe_parent(
+        conn,
+        spec,
+        parent_id,
+        tenant,
+        soft_deletes,
+        ParentLock::None,
+    )
+    .await?;
 
     // Under read-committed the probe and the read use different snapshots, so
     // `thread_statement` re-checks visibility inside the read: a parent soft-deleted or
@@ -1251,7 +1267,15 @@ pub async fn comment_thread_page(
     assert_unique_discriminators();
     spec.validate()?;
     let soft_deletes = resolve_soft_deletes(spec, soft_delete);
-    probe_parent(conn, spec, parent_id, tenant, soft_deletes, false).await?;
+    probe_parent(
+        conn,
+        spec,
+        parent_id,
+        tenant,
+        soft_deletes,
+        ParentLock::None,
+    )
+    .await?;
     let scope = PageScope {
         spec,
         parent_type,
@@ -1289,7 +1313,15 @@ pub async fn thread_page_containing(
     assert_unique_discriminators();
     spec.validate()?;
     let soft_deletes = resolve_soft_deletes(spec, soft_delete);
-    probe_parent(conn, spec, parent_id, tenant, soft_deletes, false).await?;
+    probe_parent(
+        conn,
+        spec,
+        parent_id,
+        tenant,
+        soft_deletes,
+        ParentLock::None,
+    )
+    .await?;
     let scope = PageScope {
         spec,
         parent_type,
@@ -1850,6 +1882,15 @@ fn parent_visibility(
     }
 }
 
+/// The row lock [`probe_parent`] takes on the parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParentLock {
+    /// A plain read.
+    None,
+    /// `FOR NO KEY UPDATE`: the write paths' first statement.
+    NoKeyUpdate,
+}
+
 /// Probe the parent row, optionally taking the row lock.
 ///
 /// The single point that enforces "this parent exists, is live, and belongs to
@@ -1864,12 +1905,15 @@ async fn probe_parent(
     parent_id: i64,
     tenant: Option<&str>,
     soft_deletes: bool,
-    lock: bool,
+    lock: ParentLock,
 ) -> AutumnResult<()> {
     let parent_table = quote_ident(spec.parent_table);
     let parent_pk = quote_ident(spec.parent_pk);
     let visibility = parent_visibility(spec, 1, 2, soft_deletes, tenant);
-    let lock_clause = if lock { FOR_NO_KEY_UPDATE } else { "" };
+    let lock_clause = match lock {
+        ParentLock::NoKeyUpdate => FOR_NO_KEY_UPDATE,
+        ParentLock::None => "",
+    };
 
     let sql = format!(
         "SELECT {parent_pk} AS id FROM {parent_table} \
@@ -1901,7 +1945,15 @@ async fn lock_parent(
     tenant: Option<&str>,
     soft_deletes: bool,
 ) -> AutumnResult<()> {
-    probe_parent(conn, spec, parent_id, tenant, soft_deletes, true).await
+    probe_parent(
+        conn,
+        spec,
+        parent_id,
+        tenant,
+        soft_deletes,
+        ParentLock::NoKeyUpdate,
+    )
+    .await
 }
 
 /// The depth of `comment_id` within `(parent_type, parent_id)`'s thread, where

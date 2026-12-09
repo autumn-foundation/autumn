@@ -914,13 +914,12 @@ impl DatabaseFleet<SqliteEngine> {
     /// Copy `source` into a staging file beside the database of `key`, then
     /// check and migrate it, for [`restore_from_file`](Self::restore_from_file).
     /// Blocking. A refused source is [`FleetError::Restore`]. Migrations run
-    /// when `migrate` is set or when opens apply them.
+    /// when `opts` applies them or when opens apply them.
     pub(super) fn stage_restore(
         &self,
         key: &FleetDbKey,
         source: &Path,
-        rekey: bool,
-        migrate: bool,
+        opts: &super::LocalRestore,
         epoch: Option<u64>,
     ) -> Result<Staged, FleetError> {
         let (path, name) = (self.path_of(key), key.name());
@@ -928,8 +927,8 @@ impl DatabaseFleet<SqliteEngine> {
         let migrations = &self.inner.engine.migrations;
         let rules = StageRules {
             tag: "restoring",
-            rekey,
-            migrate: migrate || migrations.apply_on_open,
+            rekey: opts.allow_rekey,
+            migrate: opts.apply_migrations || migrations.apply_on_open,
         };
         let invalid = |detail: String| FleetError::Restore {
             name: name.clone(),

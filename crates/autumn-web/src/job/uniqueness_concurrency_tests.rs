@@ -139,7 +139,7 @@ fn registry_records_deduplicated_enqueues() {
     let registry = crate::actuator::JobRegistry::new();
     registry.register("dedup_job");
     registry.record_enqueue("dedup_job");
-    registry.record_deduplicated("dedup_job", true, false);
+    registry.record_deduplicated("dedup_job", crate::actuator::WaitingMark::Ready);
     let snapshot = registry.snapshot();
     let status = &snapshot["dedup_job"];
     assert_eq!(status.queued, 0);

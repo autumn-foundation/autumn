@@ -277,6 +277,39 @@ pub(super) fn now_epoch_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// The per-queue waiting mark a coalesced job pushed when it was enqueued.
+/// See [`JobRegistry::record_deduplicated`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitingMark {
+    /// No mark was pushed, so none is popped.
+    None,
+    /// An immediate enqueue (`record_enqueue`) pushed a ready mark.
+    Ready,
+    /// A delayed enqueue (`record_enqueue_scheduled`) pushed a scheduled mark.
+    Scheduled,
+}
+
+impl WaitingMark {
+    /// The mark an enqueue pushed: scheduled for a delayed one, else ready.
+    #[must_use]
+    pub const fn pushed(scheduled: bool) -> Self {
+        if scheduled {
+            Self::Scheduled
+        } else {
+            Self::Ready
+        }
+    }
+}
+
+/// Where the run that ended was started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunStart {
+    /// This process counted the start in `in_flight`.
+    ThisProcess,
+    /// Another process started it, so `in_flight` never counted it.
+    Elsewhere,
+}
+
 /// Registry of ad-hoc jobs and their runtime status.
 #[derive(Clone)]
 pub struct JobRegistry {
@@ -557,35 +590,34 @@ impl JobRegistry {
     /// Reverses the `record_enqueue` bookkeeping for the coalesced instance
     /// and bumps the deduplication counter.
     ///
-    /// `had_enqueue_mark` says whether this coalesced job previously pushed a
-    /// per-queue waiting mark (via `record_enqueue`/`record_enqueue_scheduled`).
-    /// Only then is a mark popped: retry-dedup paths coalesce a job that already
-    /// left the ready set at start time and never re-recorded an enqueue, so
-    /// popping there would steal a *different* waiting job's mark and under-report
-    /// that queue's depth. Every pop must correspond to a prior push.
+    /// `mark` says which per-queue waiting mark this coalesced job previously
+    /// pushed, if any. Only a pushed mark is popped: retry-dedup paths coalesce a
+    /// job that already left the ready set at start time and never re-recorded an
+    /// enqueue, so popping there would steal a *different* waiting job's mark and
+    /// under-report that queue's depth. Every pop must correspond to a prior push.
     ///
-    /// `was_scheduled` says which category the coalesced enqueue recorded: a
+    /// The removal targets the category the coalesced enqueue recorded: a
     /// delayed enqueue (`record_enqueue_scheduled`, future ready-at) pushed a
-    /// *scheduled* mark, an immediate one (`record_enqueue`) a *ready* mark. The
-    /// removal must target that same category — otherwise a delayed duplicate's
-    /// dedup could pop a co-queued *ready* job's mark, reporting queue depth 0
-    /// while ready work is still waiting (and vice versa). Mirrors the
-    /// category-aware cancel path (`record_cancel`/`record_cancel_scheduled`).
-    /// Ignored when `had_enqueue_mark` is false (no mark is popped).
-    pub fn record_deduplicated(&self, name: &str, had_enqueue_mark: bool, was_scheduled: bool) {
+    /// [`WaitingMark::Scheduled`] mark, an immediate one (`record_enqueue`) a
+    /// [`WaitingMark::Ready`] mark. Otherwise a delayed duplicate's dedup could
+    /// pop a co-queued *ready* job's mark, reporting queue depth 0 while ready
+    /// work is still waiting (and vice versa). Mirrors the category-aware cancel
+    /// path (`record_cancel`/`record_cancel_scheduled`).
+    pub fn record_deduplicated(&self, name: &str, mark: WaitingMark) {
         if let Ok(mut guard) = self.inner.write()
             && let Some(status) = guard.get_mut(name)
         {
             status.queued = status.queued.saturating_sub(1);
             status.total_deduplicated = status.total_deduplicated.saturating_add(1);
         }
-        if !had_enqueue_mark {
-            return;
-        }
         // The coalesced enqueue never runs; drop its waiting mark from the SAME
-        // ready/scheduled category it recorded (prefer_ready = !was_scheduled),
-        // so it cannot steal a co-queued mark from the other category.
-        self.pop_waiting(name, !was_scheduled);
+        // ready/scheduled category it recorded, so it cannot steal a co-queued
+        // mark from the other category.
+        match mark {
+            WaitingMark::None => {}
+            WaitingMark::Ready => self.pop_waiting(name, true),
+            WaitingMark::Scheduled => self.pop_waiting(name, false),
+        }
     }
 
     /// Record that a job is parked waiting on a free concurrency slot.
@@ -1061,7 +1093,7 @@ impl JobRegistry {
 
     /// Record a terminal failure.
     pub fn record_failure(&self, name: &str, error: String, dead_lettered: bool) {
-        self.record_failure_inner(name, error, dead_lettered, true);
+        self.record_failure_inner(name, error, dead_lettered, RunStart::ThisProcess);
     }
 
     /// Count a start again that a newer attempt already balanced. The caller
@@ -1084,14 +1116,20 @@ impl JobRegistry {
         error: String,
         dead_lettered: bool,
     ) {
-        self.record_failure_inner(name, error, dead_lettered, false);
+        self.record_failure_inner(name, error, dead_lettered, RunStart::Elsewhere);
     }
 
-    fn record_failure_inner(&self, name: &str, error: String, dead_lettered: bool, started: bool) {
+    fn record_failure_inner(
+        &self,
+        name: &str,
+        error: String,
+        dead_lettered: bool,
+        start: RunStart,
+    ) {
         if let Ok(mut guard) = self.inner.write()
             && let Some(status) = guard.get_mut(name)
         {
-            if started {
+            if start == RunStart::ThisProcess {
                 status.in_flight = status.in_flight.saturating_sub(1);
             }
             status.total_failures = status.total_failures.saturating_add(1);

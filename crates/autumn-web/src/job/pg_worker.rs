@@ -793,6 +793,18 @@ pub(super) async fn pg_settle_outcome(
     }
 }
 
+/// The database a maintenance loop runs on, which picks its extra duties.
+#[cfg(feature = "postgres")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MaintenanceScope {
+    /// A shard: stale-claim recovery only. The blocked-on-concurrency gauges
+    /// and the tracking rows live on the control database.
+    Shard,
+    /// The control database: also clean up expired tracking rows, and
+    /// refresh the blocked-on-concurrency gauges when `survey_blocked`.
+    Control { survey_blocked: bool },
+}
+
 /// Dedicated maintenance task: runs stale-claim recovery on a fixed interval.
 ///
 /// Spawned once per runtime rather than per-worker so maintenance always runs
@@ -803,10 +815,16 @@ pub(super) async fn pg_maintenance_loop(
     visibility_timeout_ms: u64,
     state: AppState,
     job_admin: JobAdminMemoryBackend,
-    survey_blocked: bool,
-    cleanup_tracking: bool,
+    scope: MaintenanceScope,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
+    let survey_blocked = matches!(
+        scope,
+        MaintenanceScope::Control {
+            survey_blocked: true
+        }
+    );
+    let cleanup_tracking = matches!(scope, MaintenanceScope::Control { .. });
     let mut interval = tokio::time::interval(PG_MAINTENANCE_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut tracking_cleanup_interval = tokio::time::interval(PG_TRACKING_CLEANUP_INTERVAL);

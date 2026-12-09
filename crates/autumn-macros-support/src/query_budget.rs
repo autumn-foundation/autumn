@@ -3862,9 +3862,16 @@ impl Analyzer {
     }
 
     /// The flow of one argument. A closure is a fixed cost: it runs zero or
-    /// more times, or at most once when `runs_once`. Any other argument keeps
-    /// its exits.
-    fn arg_flow(&mut self, arg: &Expr, param: Kind, takes_callback: bool, runs_once: bool) -> Flow {
+    /// more times, or at most once under [`ClosureRuns::AtMostOnce`]. Any
+    /// other argument keeps its exits.
+    fn arg_flow(
+        &mut self,
+        arg: &Expr,
+        param: Kind,
+        takes_callback: bool,
+        runs: ClosureRuns,
+    ) -> Flow {
+        let runs_once = runs == ClosureRuns::AtMostOnce;
         match arg {
             Expr::Closure(_) if runs_once => {
                 Flow::cost(self.callback_arg(arg, param, takes_callback))
@@ -4254,7 +4261,7 @@ impl Analyzer {
             if i == last {
                 self.closure_params.clone_from(&fold_params);
             }
-            let next = self.arg_flow(arg, param, callback, runs_once);
+            let next = self.arg_flow(arg, param, callback, ClosureRuns::at_most_once(runs_once));
             self.closure_params.clear();
             // Only this argument's closure borrows: a named callback never
             // takes the field, so it must not reach a later closure.
@@ -4317,7 +4324,7 @@ impl Analyzer {
             reads.push(self.env.clone());
             let next = if runs_once {
                 self.connection_params = true;
-                self.arg_flow(arg, Kind::Handle, i == last, true)
+                self.arg_flow(arg, Kind::Handle, i == last, ClosureRuns::AtMostOnce)
             } else {
                 self.expr(arg)
             };
@@ -4325,7 +4332,13 @@ impl Analyzer {
         }
         self.keep_reads(reads);
         let cost = flow.fall.clone().unwrap_or(Cost::ZERO);
-        let cost = self.call_cost(call, awaited, name, runs_once, cost);
+        let cost = self.call_cost(
+            call,
+            awaited,
+            name,
+            ClosureRuns::at_most_once(runs_once),
+            cost,
+        );
         flow.with_fall(cost)
     }
 
@@ -4335,7 +4348,7 @@ impl Analyzer {
         call: &ExprCall,
         awaited: bool,
         name: Option<String>,
-        runs_once: bool,
+        runs: ClosureRuns,
         cost: Cost,
     ) -> Cost {
         // `fill(&mut repos, &repo)` or `fill(slot, &repo)`: a `&mut`
@@ -4360,7 +4373,7 @@ impl Analyzer {
         }
         // The connection is the callback's, not an escape into opaque code.
         // An unreadable argument already explains itself.
-        if runs_once || matches!(cost, Cost::Unbounded(_)) {
+        if runs == ClosureRuns::AtMostOnce || matches!(cost, Cost::Unbounded(_)) {
             return cost;
         }
         // An awaited `drop` is a user `async fn` of that name.
@@ -7656,6 +7669,24 @@ fn over_budget_message(limit: u32, actual: u32, ledger: &[String]) -> String {
     )
 }
 
+/// How many times a call runs a closure argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClosureRuns {
+    /// At most once: a transaction, or `Option`/`Result` combinators.
+    AtMostOnce,
+    /// Zero or more times.
+    Repeatedly,
+}
+
+impl ClosureRuns {
+    const fn at_most_once(once: bool) -> Self {
+        if once {
+            Self::AtMostOnce
+        } else {
+            Self::Repeatedly
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use quote::ToTokens as _;

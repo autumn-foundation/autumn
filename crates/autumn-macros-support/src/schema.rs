@@ -1295,12 +1295,14 @@ pub fn emit_schema_fn_body_named(
     // field. Thus `skip_serializing_if` does not make the field optional.
     emit_schema_body(
         fields,
-        all_optional,
         extra_required,
         treat_as_optional,
-        patch_nullable,
         &resolve_name,
-        !raw_field_names,
+        SchemaBodyRules {
+            all_optional,
+            patch_nullable,
+            skip_if_is_optional: !raw_field_names,
+        },
     )
 }
 
@@ -1318,28 +1320,38 @@ pub fn emit_request_schema_fn_body(
         |f: &Field| schema_property_name_for(f, rename_all_rule, SerdeSide::Deserialize);
     emit_schema_body(
         fields,
-        false,
         &[],
         treat_as_optional,
-        false,
         &resolve_name,
-        false,
+        SchemaBodyRules::default(),
     )
 }
 
+/// The switches of [`emit_schema_body`].
+#[derive(Clone, Copy, Debug, Default)]
+struct SchemaBodyRules {
+    /// Every field is optional.
+    all_optional: bool,
+    /// Each of `fields` is a nullable `Patch<T>`.
+    patch_nullable: bool,
+    /// `skip_serializing_if` makes a field optional. Set it for a response
+    /// schema of a struct that keeps the `skip_serializing_if` of the field.
+    skip_if_is_optional: bool,
+}
+
 /// The shared emitter behind the public schema-body functions.
-///
-/// Set `skip_if_is_optional` to `true` for a response schema of a struct that
-/// keeps the `skip_serializing_if` of the field.
 fn emit_schema_body(
     fields: &[&&Field],
-    all_optional: bool,
     extra_required: &[&&Field],
     treat_as_optional: &dyn Fn(&Field) -> bool,
-    patch_nullable: bool,
     resolve_name: &dyn Fn(&Field) -> Option<String>,
-    skip_if_is_optional: bool,
+    rules: SchemaBodyRules,
 ) -> TokenStream {
+    let SchemaBodyRules {
+        all_optional,
+        patch_nullable,
+        skip_if_is_optional,
+    } = rules;
     // Resolve each field's advertised property name once — through the shared
     // serde helpers so the schema honors `#[serde(rename)]` /
     // `#[serde(rename_all)]` and strips raw-ident `r#` prefixes — and reuse the

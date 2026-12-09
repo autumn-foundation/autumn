@@ -1251,19 +1251,26 @@ pub(crate) async fn with_enqueue_tenant<F: std::future::Future>(
     ENQUEUE_TENANT.scope(tenant, fut).await
 }
 
+/// How a background run relates to the cost window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Deferral {
+    /// The run is not deferrable.
+    Fixed,
+    /// The run is deferrable and started without a wait.
+    Prompt,
+    /// The run is deferrable and waited for the cost signal first.
+    Waited,
+}
+
 /// The class of a run when it starts. `None` for a run that is not
 /// deferrable, or that no window held.
-pub(crate) fn shift_class(
-    signal: Option<&CostSignal>,
-    deferrable: bool,
-    waited: bool,
-) -> Option<Shift> {
-    if !deferrable {
+pub(crate) fn shift_class(signal: Option<&CostSignal>, deferral: Deferral) -> Option<Shift> {
+    if deferral == Deferral::Fixed {
         return None;
     }
     if signal.is_some_and(CostSignal::is_high) {
         Some(Shift::InWindow)
-    } else if waited {
+    } else if deferral == Deferral::Waited {
         Some(Shift::Shifted)
     } else {
         None
@@ -1301,7 +1308,16 @@ impl WorkMeter {
             allocated: 0,
             kind,
             tenant: run.tenant,
-            shift: shift_class(signal.as_deref(), is_deferrable(kind, name), run.waited),
+            shift: shift_class(
+                signal.as_deref(),
+                if !is_deferrable(kind, name) {
+                    Deferral::Fixed
+                } else if run.waited {
+                    Deferral::Waited
+                } else {
+                    Deferral::Prompt
+                },
+            ),
         })
     }
 }
@@ -1871,24 +1887,31 @@ mod tests {
     #[test]
     fn shift_class_follows_the_signal_and_the_wait() {
         let signal = CostSignal::new(Some(1.0));
-        assert_eq!(shift_class(Some(&signal), true, true), Some(Shift::Shifted));
-        assert_eq!(shift_class(Some(&signal), true, false), None, "no window");
         assert_eq!(
-            shift_class(Some(&signal), false, true),
+            shift_class(Some(&signal), Deferral::Waited),
+            Some(Shift::Shifted)
+        );
+        assert_eq!(
+            shift_class(Some(&signal), Deferral::Prompt),
+            None,
+            "no window"
+        );
+        assert_eq!(
+            shift_class(Some(&signal), Deferral::Fixed),
             None,
             "not deferrable"
         );
         signal.set(2.0);
         assert_eq!(
-            shift_class(Some(&signal), true, false),
+            shift_class(Some(&signal), Deferral::Prompt),
             Some(Shift::InWindow)
         );
         assert_eq!(
-            shift_class(Some(&signal), true, true),
+            shift_class(Some(&signal), Deferral::Waited),
             Some(Shift::InWindow),
             "the signal rose again before the run"
         );
-        assert_eq!(shift_class(None, true, true), Some(Shift::Shifted));
+        assert_eq!(shift_class(None, Deferral::Waited), Some(Shift::Shifted));
     }
 
     fn sample<'a>(families: &'a [MetricFamily], name: &str) -> &'a MetricFamily {

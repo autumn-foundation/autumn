@@ -793,8 +793,7 @@ pub(crate) fn append_probe_and_actuator_routes(
 
     for path in crate::actuator::actuator_endpoint_paths(
         &config.actuator.prefix,
-        config.actuator.sensitive,
-        config.actuator.prometheus,
+        crate::actuator::ActuatorExposure::of(&config.actuator),
     ) {
         if mutating_paths.contains(path.as_str()) {
             continue;
@@ -2088,8 +2087,7 @@ mod tests {
 
         let runtime_paths = crate::actuator::actuator_endpoint_paths(
             &prefix,
-            config.actuator.sensitive,
-            config.actuator.prometheus,
+            crate::actuator::ActuatorExposure::of(&config.actuator),
         );
         assert!(
             runtime_paths.contains(&replay_path),
