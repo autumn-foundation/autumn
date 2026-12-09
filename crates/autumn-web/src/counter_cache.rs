@@ -1969,10 +1969,19 @@ const RECOMPUTE_BATCH: i64 = 1_000;
 /// sweep.
 pub fn ground_truth_sql(view: &SqlView) -> String {
     let Quoted {
-        child_table,
-        fk_column,
         parent_table,
         parent_pk,
+        ..
+    } = quoted(view);
+    ground_truth_for(view, &format!("{parent_table}.{parent_pk}"))
+}
+
+/// [`ground_truth_sql`] correlated on `parent_key`, the SQL expression that
+/// holds the parent's primary key in the enclosing statement.
+fn ground_truth_for(view: &SqlView, parent_key: &str) -> String {
+    let Quoted {
+        child_table,
+        fk_column,
         ..
     } = quoted(view);
     let live = live_predicate(view, true);
@@ -1981,11 +1990,36 @@ pub fn ground_truth_sql(view: &SqlView) -> String {
     let aggregate = aggregate_expr(view, CHILD_ALIAS);
     format!(
         "(SELECT {aggregate} FROM {child_table} AS {CHILD_ALIAS} \
-          WHERE {CHILD_ALIAS}.{fk_column} = {parent_table}.{parent_pk}{live}{filter}{tenant})"
+          WHERE {CHILD_ALIAS}.{fk_column} = {parent_key}{live}{filter}{tenant})"
     )
 }
 
+/// Alias of the derived table [`recompute_update_sql`] computes the ground
+/// truth in, once per parent id.
+#[cfg(not(feature = "sqlite"))]
+const TRUTH_ALIAS: &str = "__autumn_cc_truth";
+
 /// The `UPDATE` that rebuilds `ids`' maintained values from the source of truth.
+///
+/// A parent is written only when its stored value `IS DISTINCT FROM` the
+/// ground truth, so a sweep over a healthy table writes nothing: under MVCC an
+/// unconditional assignment rewrites every parent row, and the returned count
+/// would be the row count rather than the repair count.
+///
+/// On Postgres the ground truth is computed once per parent, in a derived
+/// table over the id list, and both the comparison and the assignment read
+/// that one value. Written inline in `SET` and in `WHERE`, the correlated
+/// aggregate is two sub-plans, and every parent that needs a repair runs both:
+/// a derivation adopted on a populated table, where most parents drift, read
+/// each parent's children twice. `OFFSET 0` keeps the planner from pulling the
+/// derived table up, which would put the aggregate back in both places. The
+/// outer `IN` list lets the planner fetch the parents with one index scan, as
+/// the inline form does.
+///
+/// A tenant-scoped view keeps the inline form: its ground truth reads the
+/// parent's tenant column, which the id list does not carry. `SQLite` keeps it
+/// too, having no `unnest`; its `BEGIN IMMEDIATE` batches are bounded by the
+/// single writer anyway.
 pub fn recompute_update_sql(view: &SqlView, ids: &str) -> String {
     let Quoted {
         parent_table,
@@ -1993,10 +2027,20 @@ pub fn recompute_update_sql(view: &SqlView, ids: &str) -> String {
         counter_column,
         ..
     } = quoted(view);
+    #[cfg(not(feature = "sqlite"))]
+    if view.tenant_column.is_none() {
+        let ground_truth = ground_truth_for(view, &format!("{TRUTH_ALIAS}.id"));
+        return format!(
+            "UPDATE {parent_table} SET {counter_column} = {TRUTH_ALIAS}.value \
+             FROM (SELECT {TRUTH_ALIAS}.id, {ground_truth} AS value \
+                   FROM unnest(ARRAY[{ids}]::BIGINT[]) AS {TRUTH_ALIAS} (id) OFFSET 0) \
+               AS {TRUTH_ALIAS} \
+             WHERE {parent_table}.{parent_pk} IN ({ids}) \
+               AND {parent_table}.{parent_pk} = {TRUTH_ALIAS}.id \
+               AND {parent_table}.{counter_column} {IS_DISTINCT_FROM} {TRUTH_ALIAS}.value"
+        );
+    }
     let ground_truth = ground_truth_sql(view);
-    // `IS DISTINCT FROM` so a sweep over a healthy table writes nothing: under
-    // MVCC an unconditional assignment rewrites every parent row, and the
-    // returned count would be the row count rather than the repair count.
     format!(
         "UPDATE {parent_table} SET {counter_column} = {ground_truth} \
          WHERE {parent_table}.{parent_pk} IN ({ids}) \
@@ -3129,6 +3173,7 @@ mod tests {
         assert_eq!(sum_expr("x"), "COALESCE(SUM(x), 0)");
     }
 
+    #[cfg(feature = "sqlite")]
     #[test]
     fn a_sum_recompute_assigns_the_summed_contribution() {
         let sum = view(&sum_spec());
@@ -3149,6 +3194,73 @@ mod tests {
                   WHERE __autumn_cc_child.\"post_id\" = \"posts\".\"id\" \
                     AND (__autumn_cc_child.\"published\" = TRUE))"
             )
+        );
+    }
+
+    #[cfg(not(feature = "sqlite"))]
+    #[test]
+    fn a_sum_recompute_assigns_the_summed_contribution() {
+        let sum = view(&sum_spec());
+        assert!(!sum.counts_rows());
+        let score_sum = sum_expr("__autumn_cc_child.\"score\"");
+        assert_eq!(
+            recompute_update_sql(&sum, "1,2"),
+            format!(
+                "UPDATE \"posts\" SET \"visible_score\" = __autumn_cc_truth.value \
+                 FROM (SELECT __autumn_cc_truth.id, \
+                   (SELECT {score_sum} \
+                    FROM \"comments\" AS __autumn_cc_child \
+                    WHERE __autumn_cc_child.\"post_id\" = __autumn_cc_truth.id \
+                      AND (__autumn_cc_child.\"published\" = TRUE)) AS value \
+                   FROM unnest(ARRAY[1,2]::BIGINT[]) AS __autumn_cc_truth (id) OFFSET 0) \
+                   AS __autumn_cc_truth \
+                 WHERE \"posts\".\"id\" IN (1,2) \
+                   AND \"posts\".\"id\" = __autumn_cc_truth.id \
+                   AND \"posts\".\"visible_score\" {IS_DISTINCT_FROM} __autumn_cc_truth.value"
+            )
+        );
+    }
+
+    #[cfg(not(feature = "sqlite"))]
+    #[test]
+    fn a_postgres_recompute_computes_each_ground_truth_once() {
+        // Inline in `SET` and `WHERE`, the correlated aggregate is two
+        // sub-plans and a drifted parent runs both. Computed once in a fenced
+        // derived table, it appears exactly once in the statement.
+        for v in [view(&spec(false)), view(&spec(true)), view(&sum_spec())] {
+            let sql = recompute_update_sql(&v, "4,5,6");
+            assert_eq!(
+                sql.matches("FROM \"comments\" AS __autumn_cc_child")
+                    .count(),
+                1,
+                "{sql}"
+            );
+            assert!(sql.contains("unnest(ARRAY[4,5,6]::BIGINT[])"), "{sql}");
+            assert!(
+                sql.contains("OFFSET 0) AS __autumn_cc_truth"),
+                "the derived table must stay fenced, or the planner pulls the aggregate back into both clauses: {sql}"
+            );
+            assert!(sql.contains("\"posts\".\"id\" IN (4,5,6)"), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_tenant_scoped_recompute_correlates_on_the_parent_row() {
+        // The tenant predicate reads the parent's own tenant column, so the
+        // ground truth stays correlated on the parent row rather than an id.
+        let mut tenanted = spec(false);
+        tenanted.tenant_column = Some("tenant_id");
+        let sql = recompute_update_sql(&view(&tenanted), "1");
+        assert!(!sql.contains("__autumn_cc_truth"), "{sql}");
+        assert!(
+            sql.contains("\"posts\".\"tenant_id\""),
+            "the parent's tenant must reach the ground truth: {sql}"
+        );
+        assert_eq!(
+            sql.matches("FROM \"comments\" AS __autumn_cc_child")
+                .count(),
+            2,
+            "{sql}"
         );
     }
 

@@ -125,14 +125,17 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
 
     // `grant = X`: each generated MCP tool is governed by grant X. The three
     // writes also assert, at compile time, that X allows writing the model.
-    let authority = |route: &str, op_enabled: bool, writes: bool| {
-        governed_route(config, inputs, &prefix, route, op_enabled, writes)
+    let authority = |route: &str, op_enabled: bool, access: RouteAccess| {
+        governed_route(config, inputs, &prefix, route, op_enabled, access)
     };
-    let (list_authority, list_authority_items) = authority("list", mcp_list_op, false);
-    let (get_authority, get_authority_items) = authority("get", mcp_get_op, false);
-    let (create_authority, create_authority_items) = authority("create", mcp_create_op, true);
-    let (update_authority, update_authority_items) = authority("update", mcp_update_op, true);
-    let (delete_authority, delete_authority_items) = authority("delete", mcp_delete_op, true);
+    let (list_authority, list_authority_items) = authority("list", mcp_list_op, RouteAccess::Read);
+    let (get_authority, get_authority_items) = authority("get", mcp_get_op, RouteAccess::Read);
+    let (create_authority, create_authority_items) =
+        authority("create", mcp_create_op, RouteAccess::Write);
+    let (update_authority, update_authority_items) =
+        authority("update", mcp_update_op, RouteAccess::Write);
+    let (delete_authority, delete_authority_items) =
+        authority("delete", mcp_delete_op, RouteAccess::Write);
 
     // #1237: the generated JSON list endpoint paginates by default instead
     // of streaming the whole table via `find_all()`. Offset pagination
@@ -1232,6 +1235,13 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
     }
 }
 
+/// Whether a generated route reads or writes the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RouteAccess {
+    Read,
+    Write,
+}
+
 /// The authority a generated MCP tool carries under `grant = X`, and the items
 /// that define it. Without a grant, or for a route that is not an MCP tool,
 /// the authority is `None` and no item is emitted.
@@ -1241,7 +1251,7 @@ fn governed_route(
     prefix: &str,
     route: &str,
     op_enabled: bool,
-    writes: bool,
+    access: RouteAccess,
 ) -> (TokenStream, TokenStream) {
     let Some(grant) = config.grant.as_ref().filter(|_| op_enabled) else {
         return (quote! { ::core::option::Option::None }, quote! {});
@@ -1251,7 +1261,7 @@ fn governed_route(
     let action = format!("{prefix}_api_{route}");
     let authority = format_ident!("__AUTUMN_AGENT_AUTHORITY_{prefix}_api_{route}");
     let model = quote! { #pg_name::__AUTUMN_MODEL_IDENT };
-    let effects = if writes {
+    let effects = if access == RouteAccess::Write {
         quote! {
             ::autumn_web::agent_authority::Effect {
                 kind: ::autumn_web::agent_authority::EffectKind::Write,

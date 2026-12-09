@@ -137,10 +137,6 @@ impl MaintenanceState {
     }
 
     /// Returns the active [`MaintenanceConfig`], or `None` when off.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal `RwLock` is poisoned (a thread panicked while holding the lock).
     #[must_use]
     pub fn get(&self) -> Option<MaintenanceConfig> {
         if !self.is_active() {
@@ -149,15 +145,11 @@ impl MaintenanceState {
         self.0
             .config
             .read()
-            .expect("maintenance state lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
     /// Enable maintenance mode with the given config.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal `RwLock` is poisoned (a thread panicked while holding the lock).
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the flag is stored with the lock held, so the two never disagree for a reader \
@@ -168,16 +160,12 @@ impl MaintenanceState {
             .0
             .config
             .write()
-            .expect("maintenance state lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *slot = Some(config);
         self.0.active.store(true, Ordering::Release);
     }
 
     /// Disable maintenance mode.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal `RwLock` is poisoned (a thread panicked while holding the lock).
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the flag is stored with the lock held, as in `enable`"
@@ -187,7 +175,7 @@ impl MaintenanceState {
             .0
             .config
             .write()
-            .expect("maintenance state lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *slot = None;
         self.0.active.store(false, Ordering::Release);
     }

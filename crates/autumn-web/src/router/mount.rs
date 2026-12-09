@@ -322,13 +322,9 @@ pub(super) fn mount_actuator_endpoints(
     config: &AutumnConfig,
     mounted_probe_paths: &std::collections::HashSet<String>,
 ) -> Result<axum::Router<AppState>, RouterBuildError> {
-    let actuator_sensitive = config.actuator.sensitive;
-    let actuator_prometheus = config.actuator.prometheus;
-    let actuator_paths = crate::actuator::actuator_endpoint_paths(
-        &config.actuator.prefix,
-        actuator_sensitive,
-        actuator_prometheus,
-    );
+    let exposure = crate::actuator::ActuatorExposure::of(&config.actuator);
+    let actuator_paths =
+        crate::actuator::actuator_endpoint_paths(&config.actuator.prefix, exposure);
     if let Some(path) = actuator_paths
         .iter()
         .find(|path| mounted_probe_paths.contains(path.as_str()))
@@ -341,16 +337,15 @@ pub(super) fn mount_actuator_endpoints(
     }
     router = router.merge(crate::actuator::actuator_router_with_prefix(
         &config.actuator.prefix,
-        actuator_sensitive,
-        actuator_prometheus,
+        exposure,
     ));
     tracing::debug!(
-        sensitive = actuator_sensitive,
-        prometheus = actuator_prometheus,
+        sensitive = exposure.sensitive,
+        prometheus = exposure.prometheus,
         prefix = %config.actuator.prefix,
         "Mounted actuator endpoints"
     );
-    if !actuator_prometheus {
+    if !exposure.prometheus {
         tracing::info!(
             config_key = "actuator.prometheus",
             "Prometheus scrape endpoint is disabled; app metrics recorded through autumn_web::metrics are still collected, and still visible as JSON under the `app` key of the actuator's metrics endpoint — only the Prometheus scrape format is gated. Set actuator.prometheus = true to expose it"

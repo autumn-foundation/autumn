@@ -1,0 +1,86 @@
+NOTICE:  database "ledger_derivation_backfill_200000" does not exist, skipping
+== mode=twice posts=200000 batch=1000 phase=adopt
+Pager usage is off.
+ wal_total | wal_bytes
+-----------+-----------
+ 146 MB    | 153132600
+(1 row)
+
+                                                      stmt                                                      | calls |  rows  | buffers | pct_buf | pct_calls |   hit   | read  | dirtied | temp_w | wal_bytes
+----------------------------------------------------------------------------------------------------------------+-------+--------+---------+---------+-----------+---------+-------+---------+--------+-----------
+ UPDATE "posts" SET "visible_score" = (SELECT COALESCE(SUM(__autumn_cc_child."score"), $1) FROM "comments" AS _ |   196 | 196000 | 7331497 |    44.2 |       9.9 | 7331497 |     0 |    2446 |      0 |  51329394
+ UPDATE "posts" SET "published_comment_count" = (SELECT COUNT(*) FROM "comments" AS __autumn_cc_child WHERE __a |   196 | 194570 | 7205317 |    43.4 |       9.9 | 7162831 | 42486 |    3407 |      0 |  56018057
+ SELECT "id" AS id FROM "posts" WHERE "id" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$ |   392 | 392000 | 1676147 |    10.1 |      19.9 | 1676147 |     0 |    2469 |      0 |  40854537
+ PREPARE next_page(bigint) AS SELECT "id" AS id FROM "posts" WHERE "id" > $1 ORDER BY "id" LIMIT $2             |   392 | 390000 |  372938 |     2.2 |      19.9 |  372938 |     0 |       0 |      0 |    563840
+ PREPARE first_page AS SELECT "id" AS id FROM "posts" ORDER BY "id" LIMIT $1                                    |     2 |   2000 |    1984 |     0.0 |       0.1 |    1984 |     0 |       0 |      0 |      2460
+ UPDATE _autumn_derivations SET checkpoint = $1, backfilled_rows = backfilled_rows + $2, backfill_state = $3, u |   392 |    392 |    1176 |     0.0 |      19.9 |    1176 |     0 |       0 |      0 |     34843
+ PREPARE lock_state(text) AS SELECT definition_hash, backfill_state, checkpoint FROM _autumn_derivations WHERE  |   394 |    394 |     788 |     0.0 |      20.0 |     788 |     0 |       0 |      0 |     22398
+ INSERT INTO _autumn_derivations (name, definition_hash, backfill_state, checkpoint, backfilled_rows, updated_a |     2 |      2 |      21 |     0.0 |       0.1 |      21 |     0 |       3 |      0 |       616
+ PREPARE complete(text, text) AS UPDATE _autumn_derivations SET backfill_state = $3, updated_at = CURRENT_TIMES |     2 |      2 |       6 |     0.0 |       0.1 |       6 |     0 |       0 |      0 |       204
+ SELECT name, definition_hash, backfill_state, checkpoint, backfilled_rows, CAST(updated_at AS TEXT) AS updated |     1 |      2 |       4 |     0.0 |       0.1 |       4 |     0 |       0 |      0 |         0
+ SELECT pg_current_wal_lsn()                                                                                    |     1 |      1 |       0 |     0.0 |       0.1 |       0 |     0 |       0 |      0 |         0
+ SELECT pg_size_pretty(pg_current_wal_lsn() - $1::pg_lsn) AS wal_total, pg_current_wal_lsn() - $2::pg_lsn AS wa |     1 |      1 |       0 |     0.0 |       0.1 |       0 |     0 |       0 |      0 |         0
+(12 rows)
+
+ statements | total_buffers | temp_blks_written | stmt_wal_bytes
+------------+---------------+-------------------+----------------
+       2759 |      16589878 |                 0 |      148826349
+(1 row)
+
+       relname       | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_upd | n_tup_hot_upd | n_dead_tup
+---------------------+----------+--------------+----------+---------------+-----------+---------------+------------
+ _autumn_derivations |      789 |         1578 |        2 |             0 |       394 |           394 |         10
+ comments            |        0 |            0 |   782570 |       7523946 |         0 |             0 |          0
+ posts               |        0 |            0 |   784395 |       1176001 |    390570 |         20298 |     384135
+(3 rows)
+
+       relname       | heap_blks | idx_blks
+---------------------+-----------+----------
+ _autumn_derivations |      1974 |        7
+ comments            |   7831255 |  2347992
+ posts               |   2877675 |  3530962
+(3 rows)
+
+== mode=twice posts=200000 batch=1000 phase=resweep
+Pager usage is off.
+ wal_total | wal_bytes
+-----------+-----------
+ 44 MB     |  46137856
+(1 row)
+
+                                                      stmt                                                      | calls |  rows  | buffers | pct_buf | pct_calls |   hit   | read | dirtied | temp_w | wal_bytes
+----------------------------------------------------------------------------------------------------------------+-------+--------+---------+---------+-----------+---------+------+---------+--------+-----------
+ UPDATE "posts" SET "published_comment_count" = (SELECT COUNT(*) FROM "comments" AS __autumn_cc_child WHERE __a |   196 |      0 | 3146980 |    38.0 |       9.9 | 3146980 |    0 |       0 |      0 |         0
+ UPDATE "posts" SET "visible_score" = (SELECT COALESCE(SUM(__autumn_cc_child."score"), $1) FROM "comments" AS _ |   196 |      0 | 3146980 |    38.0 |       9.9 | 3146980 |    0 |       0 |      0 |         0
+ SELECT "id" AS id FROM "posts" WHERE "id" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$ |   392 | 392000 | 1593483 |    19.2 |      19.9 | 1593483 |    0 |      52 |      0 |  43787983
+ PREPARE next_page(bigint) AS SELECT "id" AS id FROM "posts" WHERE "id" > $1 ORDER BY "id" LIMIT $2             |   392 | 390000 |  399213 |     4.8 |      19.9 |  399213 |    0 |    8024 |      0 |   1339124
+ PREPARE first_page AS SELECT "id" AS id FROM "posts" ORDER BY "id" LIMIT $1                                    |     2 |   2000 |    2050 |     0.0 |       0.1 |    2050 |    0 |      43 |      0 |     16220
+ UPDATE _autumn_derivations SET checkpoint = $1, backfilled_rows = backfilled_rows + $2, backfill_state = $3, u |   392 |    392 |    1176 |     0.0 |      19.9 |    1176 |    0 |       0 |      0 |     34734
+ PREPARE lock_state(text) AS SELECT definition_hash, backfill_state, checkpoint FROM _autumn_derivations WHERE  |   394 |    394 |     788 |     0.0 |      20.0 |     788 |    0 |       0 |      0 |     22406
+ INSERT INTO _autumn_derivations (name, definition_hash, backfill_state, checkpoint, backfilled_rows, updated_a |     2 |      2 |      20 |     0.0 |       0.1 |      20 |    0 |       1 |      0 |      1858
+ PREPARE complete(text, text) AS UPDATE _autumn_derivations SET backfill_state = $3, updated_at = CURRENT_TIMES |     2 |      2 |       6 |     0.0 |       0.1 |       6 |    0 |       0 |      0 |       203
+ SELECT name, definition_hash, backfill_state, checkpoint, backfilled_rows, CAST(updated_at AS TEXT) AS updated |     1 |      2 |       4 |     0.0 |       0.1 |       4 |    0 |       0 |      0 |         0
+ SELECT pg_current_wal_lsn()                                                                                    |     1 |      1 |       0 |     0.0 |       0.1 |       0 |    0 |       0 |      0 |         0
+ SELECT pg_size_pretty(pg_current_wal_lsn() - $1::pg_lsn) AS wal_total, pg_current_wal_lsn() - $2::pg_lsn AS wa |     1 |      1 |       0 |     0.0 |       0.1 |       0 |    0 |       0 |      0 |         0
+(12 rows)
+
+ statements | total_buffers | temp_blks_written | stmt_wal_bytes
+------------+---------------+-------------------+----------------
+       2759 |       8290700 |                 0 |       45202528
+(1 row)
+
+       relname       | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_upd | n_tup_hot_upd | n_dead_tup
+---------------------+----------+--------------+----------+---------------+-----------+---------------+------------
+ _autumn_derivations |      789 |         1578 |        2 |             2 |       396 |           396 |         12
+ comments            |        0 |            0 |   392000 |       3762526 |         0 |             0 |          0
+ posts               |        0 |            0 |   784395 |       1176001 |         0 |             0 |          0
+(3 rows)
+
+       relname       | heap_blks | idx_blks
+---------------------+-----------+----------
+ _autumn_derivations |      1977 |        3
+ comments            |   3916340 |  1176142
+ posts               |    837714 |  2358514
+(3 rows)
+
+== result md5 mode=twice posts=200000: 2ae24c9d54e0278179f495317de3a2b7  -

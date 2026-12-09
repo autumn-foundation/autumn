@@ -37,8 +37,7 @@ impl StartupBarrierState {
             probe_paths: probe_bypass_paths(config),
             actuator_paths: crate::actuator::actuator_endpoint_paths(
                 &config.actuator.prefix,
-                config.actuator.sensitive,
-                config.actuator.prometheus,
+                crate::actuator::ActuatorExposure::of(&config.actuator),
             ),
             actuator_subtree_paths,
         }

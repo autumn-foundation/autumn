@@ -180,9 +180,12 @@ impl Negotiate {
         let html_forbidden = matches!(html_eff, Some((q, _)) if q <= 0.0);
         let json_forbidden = matches!(json_eff, Some((q, _)) if q <= 0.0);
 
-        if html_forbidden && json_forbidden {
-            return Resolution::NotAcceptable;
-        }
+        let forbidden = match (html_forbidden, json_forbidden) {
+            (true, true) => return Resolution::NotAcceptable,
+            (true, false) => Forbidden::Html,
+            (false, true) => Forbidden::Json,
+            (false, false) => Forbidden::Neither,
+        };
 
         let html_pos = html_eff.filter(|&(q, _)| q > 0.0);
         let json_pos = json_eff.filter(|&(q, _)| q > 0.0);
@@ -195,9 +198,7 @@ impl Negotiate {
                     match hidx.cmp(&jidx) {
                         std::cmp::Ordering::Less => Resolution::Html,
                         std::cmp::Ordering::Greater => Resolution::Json,
-                        std::cmp::Ordering::Equal => {
-                            self.default_resolution(html_forbidden, json_forbidden)
-                        }
+                        std::cmp::Ordering::Equal => self.default_resolution(forbidden),
                     }
                 } else if hq > jq {
                     Resolution::Html
@@ -209,19 +210,21 @@ impl Negotiate {
             (Some(_), None) => Resolution::Html,
             (None, Some(_)) => Resolution::Json,
             // Not both forbidden, so at least one is unmentioned: use the default.
-            (None, None) => self.default_resolution(html_forbidden, json_forbidden),
+            (None, None) => self.default_resolution(forbidden),
         }
     }
 
     /// The configured `default` as a [`Resolution`], but never a forbidden
     /// format: if the default itself is forbidden, serve the other side (which
     /// callers guarantee is non-forbidden in every context this is reached).
-    const fn default_resolution(&self, html_forbidden: bool, json_forbidden: bool) -> Resolution {
-        match self.default {
-            Format::Html if html_forbidden => Resolution::Json,
-            Format::Html => Resolution::Html,
-            Format::Json if json_forbidden => Resolution::Html,
-            Format::Json => Resolution::Json,
+    const fn default_resolution(&self, forbidden: Forbidden) -> Resolution {
+        match forbidden {
+            Forbidden::Html => Resolution::Json,
+            Forbidden::Json => Resolution::Html,
+            Forbidden::Neither => match self.default {
+                Format::Html => Resolution::Html,
+                Format::Json => Resolution::Json,
+            },
         }
     }
 
@@ -243,6 +246,14 @@ impl Negotiate {
             json,
         }
     }
+}
+
+/// The one format a client forbade with `q=0`, when it did not forbid both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Forbidden {
+    Neither,
+    Html,
+    Json,
 }
 
 /// A resolved content-negotiation decision for the [`Negotiate`] responder.

@@ -320,6 +320,22 @@ mod telemetry;
 mod tenancy;
 mod tls;
 
+/// Whether this build has the cargo feature a config section needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FeatureBuild {
+    /// The feature is compiled in.
+    Present,
+    /// The feature is compiled out.
+    Absent,
+}
+
+impl FeatureBuild {
+    /// [`Self::Present`] when `present` is true, as from `cfg!(feature = "...")`.
+    pub(crate) const fn present_if(present: bool) -> Self {
+        if present { Self::Present } else { Self::Absent }
+    }
+}
+
 pub use self::backup::{
     BackupConfig, OffsiteBackupConfig, OffsiteS3Config, ReplicationConfig, ReplicationS3Config,
 };

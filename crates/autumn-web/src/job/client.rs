@@ -1059,7 +1059,8 @@ impl JobClient {
     pub(super) fn record_deduplicated_enqueue(&self, name: &str, id: &str, was_scheduled: bool) {
         tracing::debug!(job = %name, job_id = %id, "job enqueue coalesced into existing unique job");
         // Always follows a real `record_enqueue(_scheduled)`, so there is a mark to pop.
-        self.registry.record_deduplicated(name, true, was_scheduled);
+        self.registry
+            .record_deduplicated(name, crate::actuator::WaitingMark::pushed(was_scheduled));
         // Postgres registered `id` before knowing it would coalesce; forget the dead entry
         // so it cannot crowd out a queued job's mapping under the exact-mark cap.
         self.registry.forget_pg_job_mark(id);

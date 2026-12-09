@@ -1129,17 +1129,13 @@ static NAMESPACES: std::sync::RwLock<Option<std::collections::HashMap<String, Na
 /// and the invalidator has already reported success. `#[cached]`-generated code
 /// does this automatically; a hand-written cache that registers here should do
 /// the same, or accept that window.
-///
-/// # Panics
-///
-/// Panics if the internal `RwLock` is poisoned.
 pub fn register_namespace_store(
     namespace: &'static str,
     store: std::sync::Arc<dyn super::Cache>,
 ) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
     let mut guard = NAMESPACES
         .write()
-        .expect("cache namespace store lock poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = guard
         .get_or_insert_with(std::collections::HashMap::new)
         .entry(namespace.to_string())
@@ -1161,10 +1157,6 @@ pub fn register_namespace_store(
 ///
 /// Sample the returned counter **before** the lookup, and insert through
 /// [`with_fill_fence`].
-///
-/// # Panics
-///
-/// Panics if the internal `RwLock` is poisoned.
 #[must_use]
 pub fn namespace_epoch(namespace: &str) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
     // Read first: after the namespace's first use this is the only path taken,
@@ -1172,7 +1164,7 @@ pub fn namespace_epoch(namespace: &str) -> std::sync::Arc<std::sync::atomic::Ato
     {
         let guard = NAMESPACES
             .read()
-            .expect("cache namespace store lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(epoch) = guard
             .as_ref()
             .and_then(|map| map.get(namespace))
@@ -1184,7 +1176,7 @@ pub fn namespace_epoch(namespace: &str) -> std::sync::Arc<std::sync::atomic::Ato
 
     let mut guard = NAMESPACES
         .write()
-        .expect("cache namespace store lock poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = guard
         .get_or_insert_with(std::collections::HashMap::new)
         .entry(namespace.to_string())
@@ -1313,10 +1305,6 @@ pub fn with_fill_fence<R>(
 /// With a backend that has no shared epoch, a fill on another replica that
 /// started before this call can still write a stale value after it. A `true`
 /// is then valid for this process only.
-///
-/// # Panics
-///
-/// Panics if the internal `RwLock` is poisoned.
 #[must_use = "a `false` means stale entries can still be served"]
 pub fn invalidate_namespace(namespace: &str) -> bool {
     // A replay answers from the tape and reaches no store (#2351).
@@ -1595,7 +1583,7 @@ fn bump_and_collect_stores(
 ) -> Vec<std::sync::Arc<dyn super::Cache>> {
     let guard = NAMESPACES
         .read()
-        .expect("cache namespace store lock poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let stores = guard
         .as_ref()
         .and_then(|map| map.get(namespace))

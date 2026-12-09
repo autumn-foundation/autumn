@@ -467,14 +467,8 @@ impl DbBillingStore {
                     };
                     let current_status = SubscriptionStatus::parse(&current.status)
                         .ok_or_else(|| bad_stored("subscription status", &current.status))?;
-                    match guard_subscription(
-                        to_utc(current.last_event_at),
-                        current_status,
-                        upsert.occurred_at,
-                        upsert.status,
-                        upsert.authoritative,
-                        upsert.check_ties,
-                    ) {
+                    match guard_subscription(to_utc(current.last_event_at), current_status, &upsert)
+                    {
                         Guard::Apply => {}
                         Guard::Unchanged => return Ok(Some(Write::Unchanged(current))),
                         Guard::Stale => return Ok(Some(Write::Stale(current))),

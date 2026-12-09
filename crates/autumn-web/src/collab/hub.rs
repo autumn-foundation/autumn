@@ -568,10 +568,6 @@ impl CollabHub {
     ///
     /// Returns [`CollabError::RegistryFull`] when the registry is at
     /// [`CollabLimits::max_documents`] and `key` is not already live.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document registry mutex is poisoned.
     pub fn document(&self, key: &str) -> Result<CollabDoc, CollabError> {
         self.open_with(key, CollabText::new)
     }
@@ -604,10 +600,6 @@ impl CollabHub {
     /// a cause. That is well under the character limit and still past what
     /// [`CollabText`]'s `Deserialize` accepts, so serving it would persist a
     /// row this crate cannot read back.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document registry mutex is poisoned.
     pub fn open_with(
         &self,
         key: &str,
@@ -626,7 +618,7 @@ impl CollabHub {
             .inner
             .docs
             .lock()
-            .expect("collab registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Somebody may have won the race while the seed ran.
         if let Some(state) = docs.get(key).and_then(Weak::upgrade) {
             drop(docs);
@@ -691,15 +683,11 @@ impl CollabHub {
     }
 
     /// The live document for `key`, if one is still held somewhere.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document registry mutex is poisoned.
     fn live(&self, key: &str) -> Option<Arc<Mutex<DocState>>> {
         self.inner
             .docs
             .lock()
-            .expect("collab registry lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(key)
             .and_then(Weak::upgrade)
     }
@@ -726,18 +714,16 @@ impl CollabHub {
     /// The document stays **discoverable** until the returned
     /// [`CollabClose`] is finalized or dropped, which is what makes the
     /// close-then-persist flow safe. See that type for why.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document registry mutex is poisoned.
     pub fn close(&self, key: &str) -> Option<CollabClose> {
         let docs = self
             .inner
             .docs
             .lock()
-            .expect("collab registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let state = docs.get(key).and_then(Weak::upgrade)?;
-        let mut guard = state.lock().expect("collab document lock poisoned");
+        let mut guard = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Refuse while an editor is still here: they hold the same `Arc` and would keep editing
         // a document nobody can find, while the next joiner re-seeds a divergent copy.
         if guard.sessions > 0 {
@@ -766,17 +752,13 @@ impl CollabHub {
     }
 
     /// Keys of every live document, in sorted order.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document registry mutex is poisoned.
     #[must_use]
     pub fn open_keys(&self) -> Vec<String> {
         let mut docs = self
             .inner
             .docs
             .lock()
-            .expect("collab registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         docs.retain(|_, weak| weak.strong_count() > 0);
         let mut keys: Vec<String> = docs.keys().cloned().collect();
         drop(docs);
@@ -870,10 +852,6 @@ impl CollabClose {
     ///     closing = pending.finalize();
     /// }
     /// ```
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document registry mutex is poisoned.
     #[must_use = "a returned guard means the document moved on and still needs persisting"]
     pub fn finalize(self) -> Option<Self> {
         let mut docs = self
@@ -881,13 +859,15 @@ impl CollabClose {
             .inner
             .docs
             .lock()
-            .expect("collab registry lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let live = docs.get(&self.key).and_then(Weak::upgrade)?;
         // A different document now wears this key.
         if !Arc::ptr_eq(&live, &self.state) {
             return None;
         }
-        let mut state = live.lock().expect("collab document lock poisoned");
+        let mut state = live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Occupied: its editor's handler owns persisting it from here.
         if state.sessions > 0 {
             return None;
@@ -970,7 +950,10 @@ impl CollabDoc {
     /// the final state is still worth reading through a handle that outlived
     /// the registry entry, and reading it cannot be lost.
     fn editable(&self) -> Result<std::sync::MutexGuard<'_, DocState>, CollabError> {
-        let state = self.state.lock().expect("collab document lock poisoned");
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.released {
             return Err(CollabError::DocumentReleased {
                 key: self.key.clone(),
@@ -997,20 +980,12 @@ impl CollabDoc {
     }
 
     /// The visible text.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     #[must_use]
     pub fn text(&self) -> String {
         self.with_doc(CollabText::text)
     }
 
     /// A copy of the document — what the app persists.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     #[must_use]
     pub fn document(&self) -> CollabText {
         self.with_doc(Clone::clone)
@@ -1023,10 +998,6 @@ impl CollabDoc {
     }
 
     /// The opening message for a joining editor.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     #[must_use]
     pub fn snapshot(&self) -> CollabServerMessage {
         let (elems, pending) = self.with_doc(|doc| (doc.elements(), doc.pending_ops().to_vec()));
@@ -1055,17 +1026,16 @@ impl CollabDoc {
     /// browser replica compares those as UTF-16 while the server compares
     /// UTF-8 bytes; the two agree on ASCII and can disagree outside the basic
     /// multilingual plane.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     #[must_use = "dropping the session immediately ends the editor's presence lease"]
     pub fn join(&self, actor: impl Into<String>, label: impl Into<String>) -> CollabSession {
         let seat = NEXT_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let actor = seated_actor(&actor.into(), seat);
         let label = label.into();
         {
-            let mut state = self.state.lock().expect("collab document lock poisoned");
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.sessions += 1;
         }
         let presence = self.presence.track(
@@ -1085,10 +1055,6 @@ impl CollabDoc {
     ///
     /// Membership comes from [`Presence`]; the caret comes from the last
     /// `Cursor` message each editor sent.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     #[must_use]
     pub fn participants(&self) -> Vec<CollabParticipant> {
         // Presence first, then the document lock: the two are never held together.
@@ -1128,10 +1094,6 @@ impl CollabDoc {
     /// Returns [`CollabError`] when the message exceeds the hub's limits: an
     /// oversized insert or delete, or a document already at its maximum size.
     /// Nothing is applied and nothing is broadcast.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     pub fn handle(
         &self,
         actor: &str,
@@ -1233,7 +1195,10 @@ impl CollabDoc {
             }
             CollabClientMessage::Cursor { index } => {
                 {
-                    let mut state = self.state.lock().expect("collab document lock poisoned");
+                    let mut state = self
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     set_cursor(&mut state.cursors, actor, index);
                 }
                 self.broadcast_presence();
@@ -1257,10 +1222,6 @@ impl CollabDoc {
     /// [`CollabError::CausalBufferFull`] when it would leave more than
     /// [`MAX_WIRE_PENDING`] operations waiting for a cause. Nothing is
     /// applied either way.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     pub fn apply_remote(&self, ops: &[CollabOp]) -> Result<usize, CollabError> {
         let (accepted, waiting) = {
             let mut state = self.editable()?;
@@ -1314,10 +1275,6 @@ impl CollabDoc {
     /// applied. Refusing here means this replica falls behind whichever one
     /// accepted the batch — see the module docs on deployment: one process
     /// owns a document in this slice.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     pub fn merge_delivered(&self, ops: &[CollabOp]) -> Result<(), CollabError> {
         let mut state = self.editable()?;
         let held = state.doc.element_count() + state.doc.pending_len();
@@ -1374,7 +1331,10 @@ impl CollabDoc {
     }
 
     fn with_doc<T>(&self, f: impl FnOnce(&CollabText) -> T) -> T {
-        let state = self.state.lock().expect("collab document lock poisoned");
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         f(&state.doc)
     }
 
@@ -1475,10 +1435,6 @@ impl CollabSession {
     }
 
     /// The opening message for this editor, naming its own actor id.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal document mutex is poisoned.
     #[must_use]
     pub fn snapshot(&self) -> CollabServerMessage {
         match self.doc.snapshot() {

@@ -175,8 +175,24 @@ enum Admission {
     Refuse,
 }
 
+/// One connection attempt, as the accept loop sees it.
+#[derive(Debug, Clone, Copy)]
+struct Attempt {
+    /// The client's address is already validated.
+    validated: bool,
+    /// The attempt can still take a Retry.
+    may_retry: bool,
+    /// The handshakes in progress.
+    handshaking: usize,
+}
+
 /// Decide for one connection attempt, from the handshakes in progress.
-const fn admission(validated: bool, may_retry: bool, handshaking: usize) -> Admission {
+const fn admission(attempt: Attempt) -> Admission {
+    let Attempt {
+        validated,
+        may_retry,
+        handshaking,
+    } = attempt;
     if handshaking >= MAX_HANDSHAKES {
         Admission::Refuse
     } else if !validated && may_retry && handshaking >= RETRY_ABOVE_HANDSHAKES {
@@ -295,11 +311,11 @@ impl Http3Listener {
                     break;
                 },
             };
-            match admission(
-                incoming.remote_address_validated(),
-                incoming.may_retry(),
-                handshaking.load(Ordering::Acquire),
-            ) {
+            match admission(Attempt {
+                validated: incoming.remote_address_validated(),
+                may_retry: incoming.may_retry(),
+                handshaking: handshaking.load(Ordering::Acquire),
+            }) {
                 Admission::Accept => {}
                 Admission::Retry => {
                     if let Err(e) = incoming.retry() {
@@ -506,22 +522,48 @@ mod tests {
 
     #[test]
     fn admission_retries_unvalidated_clients_only_under_load() {
-        assert_eq!(admission(false, true, 0), Admission::Accept);
         assert_eq!(
-            admission(false, true, RETRY_ABOVE_HANDSHAKES),
+            admission(Attempt {
+                validated: false,
+                may_retry: true,
+                handshaking: 0
+            }),
+            Admission::Accept
+        );
+        assert_eq!(
+            admission(Attempt {
+                validated: false,
+                may_retry: true,
+                handshaking: RETRY_ABOVE_HANDSHAKES
+            }),
             Admission::Retry
         );
         assert_eq!(
-            admission(true, true, RETRY_ABOVE_HANDSHAKES),
+            admission(Attempt {
+                validated: true,
+                may_retry: true,
+                handshaking: RETRY_ABOVE_HANDSHAKES
+            }),
             Admission::Accept,
             "a validated client skips the Retry"
         );
         assert_eq!(
-            admission(false, false, RETRY_ABOVE_HANDSHAKES),
+            admission(Attempt {
+                validated: false,
+                may_retry: false,
+                handshaking: RETRY_ABOVE_HANDSHAKES
+            }),
             Admission::Accept,
             "a client that cannot take a Retry is not sent one"
         );
-        assert_eq!(admission(true, true, MAX_HANDSHAKES), Admission::Refuse);
+        assert_eq!(
+            admission(Attempt {
+                validated: true,
+                may_retry: true,
+                handshaking: MAX_HANDSHAKES
+            }),
+            Admission::Refuse
+        );
     }
 
     #[test]
