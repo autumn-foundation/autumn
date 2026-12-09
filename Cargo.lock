@@ -3482,7 +3482,7 @@ dependencies = [
  "diesel_derives",
  "downcast-rs 2.0.2",
  "itoa",
- "jiff 1.0.3",
+ "jiff 1.1.0",
  "libsqlite3-sys",
  "pq-sys",
  "serde_json",
