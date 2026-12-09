@@ -1,6 +1,6 @@
 ### Changed
 
-- **lock:** a `LeaseLock` waiter that polls a held lease no longer locks the
+- **lock:** [no-plugin] a `LeaseLock` waiter that polls a held lease no longer locks the
   lease row. Each losing poll used to take a row lock through
   `ON CONFLICT DO UPDATE`, which cost one transaction id, one WAL record and
   one WAL flush per poll (4 per second per waiter at the default poll
