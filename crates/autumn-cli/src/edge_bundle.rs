@@ -209,16 +209,7 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
     }
 
     let origin = options.origin.map(origin_base).transpose()?;
-    let mut headers = Vec::new();
-    for raw in options.response_headers {
-        let (name, value) = crate::edge::parse_response_header(raw)
-            .map_err(|err| format!("--response-header: {err}"))?;
-        let value = value
-            .to_str()
-            .map_err(|_| format!("--response-header `{raw}`: the value must be visible ASCII"))?
-            .to_owned();
-        headers.push((name.as_str().to_owned(), value));
-    }
+    let headers = response_headers(options.response_headers)?;
     if !options.probe_path.starts_with('/') {
         return Err(format!(
             "--probe-path `{}` must start with `/`",
@@ -226,18 +217,7 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
         ));
     }
 
-    let shard = match (options.store, options.shard) {
-        (EdgeStore::Kv, Some(_)) => {
-            return Err("--shard needs --store durable-object".to_owned());
-        }
-        (EdgeStore::Kv, None) => None,
-        (EdgeStore::DurableObject, shard) => Some(shard.unwrap_or(EdgeShard::Subdomain)),
-    };
-    let base_domain = match (shard, options.base_domain) {
-        (Some(EdgeShard::Subdomain), Some(raw)) => Some(base_domain(raw)?),
-        (_, Some(_)) => return Err("--base-domain needs --shard subdomain".to_owned()),
-        (_, None) => None,
-    };
+    let (shard, base_domain) = store_options(options)?;
 
     let out = project.join(options.out);
     std::fs::create_dir_all(&out)
@@ -293,6 +273,42 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
             })
         }
     }
+}
+
+/// Parse each `--response-header` into a name and a visible-ASCII value.
+fn response_headers(raw_headers: &[String]) -> Result<Vec<(String, String)>, String> {
+    raw_headers
+        .iter()
+        .map(|raw| {
+            let (name, value) = crate::edge::parse_response_header(raw)
+                .map_err(|err| format!("--response-header: {err}"))?;
+            let value = value
+                .to_str()
+                .map_err(|_| format!("--response-header `{raw}`: the value must be visible ASCII"))?
+                .to_owned();
+            Ok((name.as_str().to_owned(), value))
+        })
+        .collect()
+}
+
+/// The shard rule and the base domain of the store flags. `None` for
+/// Workers KV.
+fn store_options(
+    options: &BundleOptions<'_>,
+) -> Result<(Option<EdgeShard>, Option<String>), String> {
+    let shard = match (options.store, options.shard) {
+        (EdgeStore::Kv, Some(_)) => {
+            return Err("--shard needs --store durable-object".to_owned());
+        }
+        (EdgeStore::Kv, None) => None,
+        (EdgeStore::DurableObject, shard) => Some(shard.unwrap_or(EdgeShard::Subdomain)),
+    };
+    let base_domain = match (shard, options.base_domain) {
+        (Some(EdgeShard::Subdomain), Some(raw)) => Some(base_domain(raw)?),
+        (_, Some(_)) => return Err("--base-domain needs --shard subdomain".to_owned()),
+        (_, None) => None,
+    };
+    Ok((shard, base_domain))
 }
 
 /// The build outputs are regenerated; only the config is the author's.
@@ -458,10 +474,19 @@ fn worker_module(
     )
     .unwrap_or_else(|_| "[]".to_owned());
     let probe_path = serde_json::to_string(probe_path).unwrap_or_else(|_| "\"/\"".to_owned());
+    match store {
+        None => kv_worker_module(&headers, probe, &probe_path),
+        Some((shard, base_domain)) => {
+            store_worker_module(&headers, probe, &probe_path, shard, base_domain)
+        }
+    }
+}
+
+/// The entry for Workers KV. `headers` and `probe_path` are JS literals.
+fn kv_worker_module(headers: &str, probe: bool, probe_path: &str) -> String {
     let host = js::HOST_FILE_NAME;
-    let Some((shard, base_domain)) = store else {
-        return format!(
-            r#"// Written by `autumn edge bundle --target cloudflare` (ADR-0024). Every
+    format!(
+        r#"// Written by `autumn edge bundle --target cloudflare` (ADR-0024). Every
 // bundle rewrites this file: configure the Worker in wrangler.toml.
 //
 // The capsule serves the GET/HEAD requests it can; every other request goes
@@ -492,8 +517,19 @@ export default {{
   }},
 }};
 "#
-        );
-    };
+    )
+}
+
+/// The entry for the Durable Object store. `headers` and `probe_path` are
+/// JS literals.
+fn store_worker_module(
+    headers: &str,
+    probe: bool,
+    probe_path: &str,
+    shard: EdgeShard,
+    base_domain: Option<&str>,
+) -> String {
+    let host = js::HOST_FILE_NAME;
     let shard = match shard {
         EdgeShard::Subdomain => {
             let base = serde_json::to_string(&base_domain).unwrap_or_else(|_| "null".to_owned());
@@ -619,7 +655,7 @@ mod tests {
         }
     }
 
-    fn durable<'a>(origin: Option<&'a str>) -> BundleOptions<'a> {
+    fn durable(origin: Option<&str>) -> BundleOptions<'_> {
         BundleOptions {
             store: EdgeStore::DurableObject,
             ..options(origin, &[])
