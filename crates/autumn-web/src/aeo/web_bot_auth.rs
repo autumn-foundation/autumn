@@ -62,6 +62,9 @@ pub enum WebBotAuthError {
     /// The configured environment variable is not set.
     #[error("Web Bot Auth key variable {0} is not set")]
     MissingKey(String),
+    /// The configured environment variable is set but is not valid Unicode.
+    #[error("Web Bot Auth key variable {0} is not valid Unicode")]
+    KeyNotUnicode(String),
 }
 
 /// An Ed25519 key for Web Bot Auth. `Debug` shows the key id only.
@@ -110,7 +113,13 @@ impl WebBotAuthKey {
         let var = config.private_key_env.as_deref()?;
         Some(
             env.var(var)
-                .map_err(|_| WebBotAuthError::MissingKey(var.to_owned()))
+                // `NotUnicode` holds the raw value, which is the key: keep only its kind.
+                .map_err(|e| match e {
+                    std::env::VarError::NotPresent => WebBotAuthError::MissingKey(var.to_owned()),
+                    std::env::VarError::NotUnicode(_) => {
+                        WebBotAuthError::KeyNotUnicode(var.to_owned())
+                    }
+                })
                 .and_then(|seed| Self::from_seed_b64(&seed)),
         )
     }
@@ -368,6 +377,47 @@ mod tests {
         let vk = VerifyingKey::from_bytes(&x.try_into().unwrap()).unwrap();
         let sig = Signature::from_slice(&STANDARD.decode(sig_b64).unwrap()).unwrap();
         vk.verify(base.as_bytes(), &sig).is_ok()
+    }
+
+    /// An env whose variables all hold bytes that are not Unicode.
+    struct NonUnicodeEnv;
+
+    impl crate::config::Env for NonUnicodeEnv {
+        fn var(&self, _key: &str) -> Result<String, std::env::VarError> {
+            Err(std::env::VarError::NotUnicode(std::ffi::OsString::from(
+                "secret-seed",
+            )))
+        }
+    }
+
+    #[test]
+    fn a_non_unicode_key_variable_is_not_reported_as_unset() {
+        let config = WebBotAuthConfig {
+            private_key_env: Some("BOT_KEY".to_owned()),
+            ..WebBotAuthConfig::default()
+        };
+        let err = WebBotAuthKey::from_config(&config, &NonUnicodeEnv)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err, WebBotAuthError::KeyNotUnicode("BOT_KEY".to_owned()));
+        let text = err.to_string();
+        assert!(text.contains("not valid Unicode"), "{text}");
+        assert!(
+            !text.contains("secret-seed"),
+            "the raw value stays out: {text}"
+        );
+    }
+
+    #[test]
+    fn an_unset_key_variable_is_missing() {
+        let config = WebBotAuthConfig {
+            private_key_env: Some("BOT_KEY".to_owned()),
+            ..WebBotAuthConfig::default()
+        };
+        let err = WebBotAuthKey::from_config(&config, &crate::config::MockEnv::new())
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err, WebBotAuthError::MissingKey("BOT_KEY".to_owned()));
     }
 
     #[test]
