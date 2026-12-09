@@ -98,7 +98,7 @@ async fn repo_write(
     let note = repo
         .save(&NewFleetNote {
             body,
-            tenant_id: Some(tenant.0),
+            tenant_id: Some(tenant.0.into_string()),
         })
         .await?;
     Ok(note.body)

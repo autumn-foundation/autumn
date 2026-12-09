@@ -5051,7 +5051,7 @@ async fn i18n_bundle_layer_is_applied_to_static_route_rendering() {
 #[tokio::test]
 async fn static_get_route_reading_tenant_fails_closed_for_every_tenancy_source() {
     async fn tenant_page(tenant: crate::tenancy::Tenant) -> String {
-        tenant.0
+        tenant.0.into_string()
     }
 
     for source in ["header", "subdomain", "session", "jwt"] {
@@ -5153,7 +5153,7 @@ async fn static_get_route_reading_tenant_fails_closed_for_every_tenancy_source()
 #[tokio::test]
 async fn failed_rebuild_leaves_preexisting_static_file_untouched() {
     async fn tenant_page(tenant: crate::tenancy::Tenant) -> String {
-        tenant.0
+        tenant.0.into_string()
     }
 
     let mut config = AutumnConfig::default();
