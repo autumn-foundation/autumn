@@ -1248,60 +1248,67 @@ pub fn emit_schema_fn_body_full(
     rename_all_rule: Option<&str>,
     treat_as_optional: &dyn Fn(&Field) -> bool,
 ) -> TokenStream {
-    emit_schema_fn_body_named(
+    emit_schema_body(
         fields,
-        all_optional,
         extra_required,
-        rename_all_rule,
         treat_as_optional,
-        false,
-        false,
+        &|f: &Field| schema_property_name(f, rename_all_rule),
+        SchemaBodyRules {
+            all_optional,
+            patch_nullable: false,
+            skip_if_is_optional: true,
+        },
     )
 }
 
-/// As [`emit_schema_fn_body_full`], plus `raw_field_names`: advertise each
-/// property under its bare Rust identifier, ignoring every serde rename.
+/// The `#[model]` companion struct that a schema describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompanionStruct {
+    /// `New*`: plain `T` fields; a field is required unless it is optional.
+    New,
+    /// `Update*`: every field is optional and is a nullable `Patch<T>`.
+    Update,
+}
+
+/// Emit the schema body of a `New*` or `Update*` companion struct.
 ///
-/// Needed for the `New*` / `Update*` companions. Those structs deliberately do
-/// NOT inherit the model's `#[serde(rename_all)]` or field-level
-/// `#[serde(rename)]` — a behaviour pinned by
-/// `crates/autumn-web/tests/integration/form_for_derive.rs` — so a schema built with the
-/// model's rename metadata would advertise `authorName` for a body serde only
-/// accepts as `author_name`, and every generated client's POST would fail with
-/// a missing-field error (issue #802).
+/// Each property is advertised under its bare Rust identifier, ignoring every
+/// serde rename. Those structs deliberately do NOT inherit the model's
+/// `#[serde(rename_all)]` or field-level `#[serde(rename)]` — a behaviour
+/// pinned by `crates/autumn-web/tests/integration/form_for_derive.rs` — so a
+/// schema built with the model's rename metadata would advertise `authorName`
+/// for a body serde only accepts as `author_name`, and every generated
+/// client's POST would fail with a missing-field error (issue #802).
+///
+/// For [`CompanionStruct::Update`], the nullable `Patch<T>` widening applies to
+/// `fields` only. Each of `extra_required` stays required and non-nullable.
 ///
 /// # Panics
 ///
 /// Panics on unnamed (tuple-struct) fields: every field must have an
 /// identifier to advertise.
-pub fn emit_schema_fn_body_named(
+pub fn emit_companion_schema_fn_body(
+    companion: CompanionStruct,
     fields: &[&&Field],
-    all_optional: bool,
     extra_required: &[&&Field],
-    rename_all_rule: Option<&str>,
     treat_as_optional: &dyn Fn(&Field) -> bool,
-    raw_field_names: bool,
-    patch_nullable: bool,
 ) -> TokenStream {
     let resolve_name = |f: &Field| -> Option<String> {
-        if raw_field_names {
-            let raw = f.ident.as_ref()?.to_string();
-            Some(raw.strip_prefix("r#").unwrap_or(&raw).to_owned())
-        } else {
-            schema_property_name(f, rename_all_rule)
-        }
+        let raw = f.ident.as_ref()?.to_string();
+        Some(raw.strip_prefix("r#").unwrap_or(&raw).to_owned())
     };
-    // With raw names, the struct does not copy the serde attributes of the
-    // field. Thus `skip_serializing_if` does not make the field optional.
+    let is_update = companion == CompanionStruct::Update;
+    // The struct does not copy the serde attributes of the field. Thus
+    // `skip_serializing_if` does not make the field optional.
     emit_schema_body(
         fields,
         extra_required,
         treat_as_optional,
         &resolve_name,
         SchemaBodyRules {
-            all_optional,
-            patch_nullable,
-            skip_if_is_optional: !raw_field_names,
+            all_optional: is_update,
+            patch_nullable: is_update,
+            skip_if_is_optional: false,
         },
     )
 }
