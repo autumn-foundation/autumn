@@ -17,6 +17,7 @@ import {
   isShardName,
   PUBLISH_MAX_ENTRIES,
   PUBLISH_MAX_SKEW_SECONDS,
+  PUBLISH_MAX_VALUE_BYTES,
   PUBLISH_SIGNATURE_HEADER,
   PUBLISH_TIMESTAMP_HEADER,
   signPublish,
@@ -217,6 +218,28 @@ test("a publish is refused unless it is signed, fresh and well formed", async ()
     assert.equal(response.status, status, await response.text());
   }
   assert.equal(namespace.objects.size, 0);
+});
+
+test("a value over the row limit is a 400, not a retryable 503", async () => {
+  const namespace = fakeNamespace();
+  const sized = (bytes) => ({
+    shard: "acme",
+    version: 1,
+    entries: [{ key: "big", value_b64: Buffer.alloc(bytes, 7).toString("base64") }],
+  });
+  const over = await handlePublish(await publishRequest(sized(PUBLISH_MAX_VALUE_BYTES + 1)), {
+    secret: SECRET,
+    namespace,
+    now: NOW,
+  });
+  assert.equal(over.status, 400, await over.text());
+  assert.equal(namespace.objects.size, 0);
+  const at = await handlePublish(await publishRequest(sized(PUBLISH_MAX_VALUE_BYTES)), {
+    secret: SECRET,
+    namespace,
+    now: NOW,
+  });
+  assert.equal(at.status, 200, await at.text());
 });
 
 test("with no secret set, publishing is off", async () => {

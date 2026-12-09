@@ -601,7 +601,8 @@ x-autumn-edge-signature: v1=<hex HMAC-SHA256 of "<timestamp>.<body>">
 - An entry older than the stored `version` of its key is skipped. An equal
   version writes again, so a retry is safe. A `null` value deletes the key.
 - The Worker refuses a timestamp more than 300 s off, a bad signature, a body
-  over 32 MiB, more than 1,000 entries and a key over 512 bytes. With no
+  over 32 MiB, more than 1,000 entries, a key over 512 bytes and a value over
+  7 MiB (Cloudflare caps a SQLite row at 8 MB). With no
   `EDGE_PUBLISH_SECRET`, it refuses every publish (404).
 - The answer is `{"written": n, "stale": m}`. A 503 means the store did not
   take the batch: send it again.

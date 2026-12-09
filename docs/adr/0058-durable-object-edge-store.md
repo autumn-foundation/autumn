@@ -101,8 +101,9 @@ flowchart LR
    `x-autumn-edge-signature: v1=<hex>`, the HMAC-SHA256 of
    `<timestamp>.<body>` under the Worker secret `EDGE_PUBLISH_SECRET`. The
    Worker refuses a timestamp more than 300 s from its clock, a bad
-   signature, a body over 32 MiB, more than 1,000 entries, and a key over
-   512 bytes. With no secret set, it refuses every publish. A replay inside
+   signature, a body over 32 MiB, more than 1,000 entries, a key over
+   512 bytes, and a value over 7 MiB (Cloudflare caps a SQLite row at
+   8 MB). With no secret set, it refuses every publish. A replay inside
    the window changes nothing, because of the version rule.
 5. **`autumn edge bundle --store durable-object`** writes the binding and a
    `new_sqlite_classes` migration into a new `wrangler.toml`, and the store

@@ -1029,6 +1029,9 @@ export const PUBLISH_MAX_SKEW_SECONDS = 300;
 export const PUBLISH_MAX_BODY_BYTES = 32 * 1024 * 1024;
 export const PUBLISH_MAX_ENTRIES = 1000;
 export const PUBLISH_MAX_KEY_BYTES = 512;
+/// The largest value. Cloudflare caps a SQLite row at 8 MB, and a larger
+/// value fails the whole batch in the store, where a retry cannot help.
+export const PUBLISH_MAX_VALUE_BYTES = 7 * 1024 * 1024;
 /// The longest shard name. Same rule as the SQLite fleet's tenant ids.
 export const SHARD_MAX_BYTES = 128;
 
@@ -1230,11 +1233,16 @@ export async function verifyPublish(request, secret, now = Math.floor(Date.now()
       continue;
     }
     if (typeof raw !== "string") return publishError(400, `bad \`value_b64\` for \`${name}\`\n`);
+    let value;
     try {
-      out.push({ key: name, value: decodeBase64(raw) });
+      value = decodeBase64(raw);
     } catch {
       return publishError(400, `bad \`value_b64\` for \`${name}\`\n`);
     }
+    if (value.length > PUBLISH_MAX_VALUE_BYTES) {
+      return publishError(400, `the value of \`${name}\` is over ${PUBLISH_MAX_VALUE_BYTES} bytes\n`);
+    }
+    out.push({ key: name, value });
   }
   return { batch: { shard, version, entries: out } };
 }
