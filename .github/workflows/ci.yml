@@ -3120,6 +3120,11 @@ jobs:
             migrate:: tests::routes_with_an_unknown_format \
             | tee "$RUNNER_TEMP/cli-exit-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-cov.log"
+          # The `exit_contract_` tests run the real binary for each failure a
+          # converted command returns to `main`. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- exit_contract_ \
+            | tee "$RUNNER_TEMP/cli-exit-e2e-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-e2e-cov.log"
           # Same gap for `autumn iroh` and the `monitor`/`export` iroh URLs.
           # They compile only with the CLI's `iroh` feature. Check the count.
           cargo llvm-cov --no-report -p autumn-cli --features iroh --bin autumn -- \
