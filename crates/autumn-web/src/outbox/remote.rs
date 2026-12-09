@@ -291,9 +291,16 @@ async fn accept(
     verifier.verifier.precheck(headers, received_at)?;
     let bytes = axum::body::to_bytes(body, verifier.max_body_bytes)
         .await
-        .map_err(|_| {
-            AutumnError::bad_request_msg("inbox body is larger than outbox.inbox.max_body_bytes")
+        .map_err(|error| {
+            if crate::extract::is_body_limit_error(&error) {
+                AutumnError::bad_request_msg(
+                    "inbox body is larger than outbox.inbox.max_body_bytes",
+                )
                 .with_status(http::StatusCode::PAYLOAD_TOO_LARGE)
+            } else {
+                tracing::debug!(error = %error, "outbox.inbox: body read failed");
+                AutumnError::bad_request_msg("inbox body could not be read")
+            }
         })?;
     verifier.verifier.verify(headers, &bytes, received_at)?;
     let envelope: Envelope = serde_json::from_slice(&bytes).map_err(|error| {
