@@ -29,6 +29,9 @@
 //! }
 //! ```
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 use std::sync::Arc;
 use std::time::Duration;
 

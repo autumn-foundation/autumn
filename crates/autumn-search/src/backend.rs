@@ -109,8 +109,8 @@ pub const TENANT_FILTER_KEY: &str = "tenant_id";
 impl SearchFilter {
     /// Restrict to one tenant.
     #[must_use]
-    pub fn tenant(mut self, tenant_id: impl Into<String>) -> Self {
-        self.tenant_id = Some(tenant_id.into());
+    pub fn tenant(mut self, tenant_id: impl Into<autumn_web::tenancy::TenantId>) -> Self {
+        self.tenant_id = Some(tenant_id.into().into_string());
         self
     }
 

@@ -116,14 +116,14 @@ impl CellRouter {
 
     /// The cell that owns `tenant`.
     #[must_use]
-    pub fn for_tenant(&self, tenant: &str) -> &CellSpec {
-        self.for_key(ShardKey::Str(tenant))
+    pub fn for_tenant(&self, tenant: &crate::tenancy::TenantId) -> &CellSpec {
+        self.for_key(ShardKey::Str(tenant.as_str()))
     }
 
     /// The URL in `tenant`'s cell for `path_and_query`. The result always
     /// has a `/` after the base URL, so the input cannot change the host.
     #[must_use]
-    pub fn url_for(&self, tenant: &str, path_and_query: &str) -> String {
+    pub fn url_for(&self, tenant: &crate::tenancy::TenantId, path_and_query: &str) -> String {
         let base = self.for_tenant(tenant).base_url.trim_end_matches('/');
         let path = path_and_query.trim_start_matches('/');
         format!("{base}/{path}")
@@ -196,7 +196,12 @@ mod tests {
         assert_eq!(router.for_slot(SlotId(16383)).name, "b");
         let slot = slot_for_key(ShardKey::Str("acme"));
         let want = if slot.0 < 8192 { "a" } else { "b" };
-        assert_eq!(router.for_tenant("acme").name, want);
+        assert_eq!(
+            router
+                .for_tenant(&crate::tenancy::TenantId::new("acme"))
+                .name,
+            want
+        );
         assert_eq!(router.for_key(ShardKey::Str("acme")).name, want);
     }
 
@@ -212,12 +217,12 @@ mod tests {
     fn url_for_joins_the_base_url_and_the_path() {
         let router = CellRouter::new(vec![cell("a", &[])]).expect("valid");
         assert_eq!(
-            router.url_for("acme", "/orders?x=1"),
+            router.url_for(&crate::tenancy::TenantId::new("acme"), "/orders?x=1"),
             "http://a:3000/orders?x=1"
         );
         // A path without a leading `/` cannot change the host.
         assert_eq!(
-            router.url_for("acme", "@evil.example/x"),
+            router.url_for(&crate::tenancy::TenantId::new("acme"), "@evil.example/x"),
             "http://a:3000/@evil.example/x"
         );
     }

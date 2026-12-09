@@ -45,6 +45,7 @@ use crate::custom_domain::{
 };
 use crate::scheduler::SchedulerCoordinator;
 use crate::task::TaskCoordination;
+use crate::tenancy::TenantId;
 use rustls::crypto::CryptoProvider;
 
 /// The scheduled-task name custom-domain leases and alerts are keyed on.
@@ -401,7 +402,7 @@ impl PruneOnlyCustomDomainPruner {
     /// # Errors
     ///
     /// Propagates the registry store's delete error.
-    pub async fn offboard_tenant(&self, tenant: &str) -> std::io::Result<usize> {
+    pub async fn offboard_tenant(&self, tenant: &TenantId) -> std::io::Result<usize> {
         let hostnames: Vec<String> = self
             .registry
             .list_for_tenant(tenant)
@@ -414,7 +415,7 @@ impl PruneOnlyCustomDomainPruner {
                 continue;
             };
             if self
-                .offboard_guarded(&host, |current| current.tenant == tenant)
+                .offboard_guarded(&host, |current| current.tenant == *tenant)
                 .await?
             {
                 removed += 1;
@@ -588,7 +589,7 @@ impl crate::custom_domain::CustomDomainPruner for PruneOnlyCustomDomainPruner {
 
     fn offboard_tenant_domains<'a>(
         &'a self,
-        tenant: &'a str,
+        tenant: &'a TenantId,
     ) -> futures::future::BoxFuture<'a, std::io::Result<usize>> {
         Box::pin(self.offboard_tenant(tenant))
     }
@@ -1053,7 +1054,8 @@ impl CustomDomainTask {
         // transition. Otherwise an offboarded hostname spends budget and CA rate limit on
         // a certificate `install` discards, and a re-registered one has another tenant's
         // record moved to `Issuing`.
-        match self.registry.record_issuing_for(hostname, tenant).await {
+        let owned = TenantId::from(tenant);
+        match self.registry.record_issuing_for(hostname, &owned).await {
             Ok(true) => {}
             Ok(false) => {
                 tracing::debug!(
@@ -1444,7 +1446,7 @@ impl CustomDomainTask {
     /// # Errors
     ///
     /// Propagates the registry store's delete error.
-    pub async fn offboard_tenant(&self, tenant: &str) -> std::io::Result<usize> {
+    pub async fn offboard_tenant(&self, tenant: &TenantId) -> std::io::Result<usize> {
         self.pruner().offboard_tenant(tenant).await
     }
 
@@ -1550,7 +1552,7 @@ impl crate::custom_domain::CustomDomainPruner for CustomDomainTask {
 
     fn offboard_tenant_domains<'a>(
         &'a self,
-        tenant: &'a str,
+        tenant: &'a TenantId,
     ) -> futures::future::BoxFuture<'a, std::io::Result<usize>> {
         let pruner = self.pruner();
         Box::pin(async move {

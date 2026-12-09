@@ -33,6 +33,7 @@
 //!
 //! See `docs/guide/agent-authority.md`.
 
+use crate::exit::OrExit as _;
 use autumn_web::agent_authority::manifest::{
     ActionRow, AgentAuthorityManifest, UngovernedTool, UnregisteredAuthority, parse_manifest_dump,
 };
@@ -649,10 +650,10 @@ pub fn run(opts: &AgentsManifestOptions<'_>) {
         eprintln!("Building the release profile\n");
     }
     let profile = routes::CargoProfile::from_release(opts.release);
-    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &profile);
-    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &profile);
+    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &profile).or_exit();
+    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &profile).or_exit();
 
-    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the agent-authority manifest");
+    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the agent-authority manifest").or_exit();
     let Some(manifest) = parse_manifest_dump(&stdout) else {
         eprintln!(
             "\u{2717} The app produced no agent-authority manifest. Either it was built against \

@@ -534,14 +534,17 @@ pub fn format_scaling_budget_table() -> String {
 /// return the process exit code. Mirrors `dev_loop_bench::emit_report`.
 pub fn emit_scaling_report(
     report: &ScalingReport,
-    json: bool,
-    output: Option<&str>,
-    fail_on_regression: bool,
+    sink: crate::dev_loop_bench::ReportSink<'_>,
 ) -> i32 {
+    let crate::dev_loop_bench::ReportSink {
+        format,
+        output,
+        fail_on_regression,
+    } = sink;
     let human = format_scaling_human(report);
     let machine = format_scaling_json(report);
 
-    if json {
+    if format == crate::dev_loop_bench::ReportFormat::Json {
         println!("{machine}");
     } else {
         println!("{human}");
@@ -1228,7 +1231,14 @@ mod tests {
         let path = tmp.path().to_str().unwrap().to_string();
         let m = make_measurements(&[1, 100], &[2000, 3000]);
         let r = build_scaling_report(&m, None);
-        let exit = emit_scaling_report(&r, false, Some(&path), false);
+        let exit = emit_scaling_report(
+            &r,
+            crate::dev_loop_bench::ReportSink {
+                format: crate::dev_loop_bench::ReportFormat::Human,
+                output: Some(&path),
+                ..crate::dev_loop_bench::ReportSink::default()
+            },
+        );
         assert_eq!(exit, 0);
         let content = std::fs::read_to_string(&path).expect("report file");
         serde_json::from_str::<serde_json::Value>(&content)
@@ -1241,9 +1251,11 @@ mod tests {
         let r = build_scaling_report(&m, None);
         let exit = emit_scaling_report(
             &r,
-            false,
-            Some("/dev/full/nonexistent/path/report.json"),
-            false,
+            crate::dev_loop_bench::ReportSink {
+                format: crate::dev_loop_bench::ReportFormat::Human,
+                output: Some("/dev/full/nonexistent/path/report.json"),
+                ..crate::dev_loop_bench::ReportSink::default()
+            },
         );
         assert_eq!(exit, 1, "failed output write must return 1");
     }
@@ -1253,7 +1265,14 @@ mod tests {
         let m = make_measurements(&[1, 100], &[2000, 3000]);
         let r = build_scaling_report(&m, None);
         assert!(r.all_passed);
-        let exit = emit_scaling_report(&r, false, None, true);
+        let exit = emit_scaling_report(
+            &r,
+            crate::dev_loop_bench::ReportSink {
+                format: crate::dev_loop_bench::ReportFormat::Human,
+                fail_on_regression: true,
+                ..crate::dev_loop_bench::ReportSink::default()
+            },
+        );
         assert_eq!(
             exit, 0,
             "--fail-on-regression must not trip on a passing report"
@@ -1265,7 +1284,14 @@ mod tests {
         let m = make_measurements(&[1, 100], &[2000, 9000]);
         let r = build_scaling_report(&m, None);
         assert!(!r.all_passed);
-        let exit = emit_scaling_report(&r, false, None, true);
+        let exit = emit_scaling_report(
+            &r,
+            crate::dev_loop_bench::ReportSink {
+                format: crate::dev_loop_bench::ReportFormat::Human,
+                fail_on_regression: true,
+                ..crate::dev_loop_bench::ReportSink::default()
+            },
+        );
         assert_eq!(
             exit, 1,
             "--fail-on-regression must return 1 for a failing report"

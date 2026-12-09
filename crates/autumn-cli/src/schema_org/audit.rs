@@ -266,7 +266,7 @@ fn audit_top(value: &Value, path: &str, ctx: &mut Ctx<'_>, types: &mut Vec<Strin
             let node_path = format!("{path}[\"@graph\"][{i}]");
             if let Value::Object(node_obj) = node {
                 record_types(node_obj, types);
-                audit_node(node_obj, &node_path, ctx, true, false);
+                audit_node(node_obj, &node_path, ctx, NodePlace::Top);
             } else {
                 ctx.push(
                     "missing-type",
@@ -279,7 +279,7 @@ fn audit_top(value: &Value, path: &str, ctx: &mut Ctx<'_>, types: &mut Vec<Strin
         return;
     }
     record_types(object, types);
-    audit_node(object, path, ctx, true, false);
+    audit_node(object, path, ctx, NodePlace::Top);
 }
 
 fn record_types(object: &Map<String, Value>, types: &mut Vec<String>) {
@@ -318,9 +318,18 @@ fn type_names(object: &Map<String, Value>) -> Vec<String> {
     }
 }
 
-/// Check one node. `top` is a top-level or `@graph` node. `nested` is a node
-/// that is the value of a property.
-fn audit_node(object: &Map<String, Value>, path: &str, ctx: &mut Ctx<'_>, top: bool, nested: bool) {
+/// Where a node sits in the JSON-LD document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NodePlace {
+    /// A top-level or `@graph` node.
+    Top,
+    /// The value of a property of another node.
+    Nested,
+}
+
+/// Check one node.
+fn audit_node(object: &Map<String, Value>, path: &str, ctx: &mut Ctx<'_>, place: NodePlace) {
+    let top = place == NodePlace::Top;
     let names = type_names(object);
     if names.is_empty() {
         // A reference to a node elsewhere (`{"@id": …}`) needs no type.
@@ -387,7 +396,7 @@ fn audit_node(object: &Map<String, Value>, path: &str, ctx: &mut Ctx<'_>, top: b
         audit_value(resolved.property, value, &prop_path, ctx);
     }
     for t in &known {
-        check_presence(t, object, path, nested, top, ctx);
+        check_presence(t, object, path, place, ctx);
     }
 }
 
@@ -395,15 +404,14 @@ fn check_presence(
     t: &'static SchemaType,
     object: &Map<String, Value>,
     path: &str,
-    nested: bool,
-    top: bool,
+    place: NodePlace,
     ctx: &mut Ctx<'_>,
 ) {
     let has = |name: &str| object.get(name).is_some_and(|v| !is_empty(v));
     for name in t.required {
         // `itemReviewed` is implied when the review or rating is nested in
         // the item it rates.
-        if nested && *name == "itemReviewed" {
+        if place == NodePlace::Nested && *name == "itemReviewed" {
             continue;
         }
         if !has(name) {
@@ -431,7 +439,7 @@ fn check_presence(
     }
     // Recommendations are for the page's own subject. A nested author or
     // offer is judged by what Google requires of it.
-    for name in t.recommended.iter().filter(|_| top) {
+    for name in t.recommended.iter().filter(|_| place == NodePlace::Top) {
         if !has(name) {
             ctx.push(
                 "missing-recommended",
@@ -501,7 +509,7 @@ fn audit_value(property: &'static vocab::Property, value: &Value, path: &str, ct
                     ),
                 );
             }
-            audit_node(object, path, ctx, false, true);
+            audit_node(object, path, ctx, NodePlace::Nested);
         }
         scalar => {
             if !scalar_fits(property, scalar) {

@@ -236,7 +236,7 @@ fn record_fields(walk: &SchemaDeserializer, fields: &'static [&'static str]) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(
-            walk.path.join("."),
+            walk.path.clone(),
             fields.iter().map(|&s| s.to_owned()).collect(),
         );
 }
@@ -280,21 +280,31 @@ fn probe_any<'de, V: Visitor<'de>>(
     walk: SchemaDeserializer,
     visitor: V,
 ) -> Result<V::Value, Error> {
-    let path = walk.path.join(".");
     let probe = walk
         .any_probe
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .get(&path)
+        .get(&walk.path)
         .copied()
         .unwrap_or(AnyProbe::Str);
     let rejected = walk.rejected.clone();
-    let result = match probe {
+    // The path is kept for a rejection. Only the map and seq probes hand the
+    // walk on, so only they copy it.
+    let (result, path) = match probe {
         // "0" is a string, and it also parses as an integer or a duration.
-        AnyProbe::Str => visitor.visit_str("0"),
+        AnyProbe::Str => (visitor.visit_str("0"), walk.path),
         // An empty map or sequence. The field is a leaf, and the walk goes on.
-        AnyProbe::Map => visitor.visit_map(&mut Entries::fields(&[], walk)),
-        AnyProbe::Seq => visitor.visit_seq(&mut Items::Probe { done: true, walk }),
+        AnyProbe::Map => {
+            let path = walk.path.clone();
+            (visitor.visit_map(&mut Entries::fields(&[], walk)), path)
+        }
+        AnyProbe::Seq => {
+            let path = walk.path.clone();
+            (
+                visitor.visit_seq(&mut Items::Probe { done: true, walk }),
+                path,
+            )
+        }
     };
     if result.is_err() {
         rejected
@@ -557,8 +567,14 @@ impl Entries {
                 let Some(field) = current.take() else {
                     return Err(de::Error::custom("value is missing"));
                 };
-                let mut path = walk.path.clone();
-                path.push(field.to_owned());
+                // One allocation per step: the parent's dotted path plus
+                // this field.
+                let mut path = String::with_capacity(walk.path.len() + 1 + field.len());
+                if !walk.path.is_empty() {
+                    path.push_str(&walk.path);
+                    path.push('.');
+                }
+                path.push_str(field);
                 let walk = SchemaDeserializer {
                     path,
                     ..walk.clone()
@@ -1156,6 +1172,38 @@ sli = "availability"
         // `get_schema_keys` can walk again, so compare one table.
         let full = crate::config::AutumnConfig::get_schema_keys();
         assert_eq!(schema.get("server"), full.get("server"));
+    }
+
+    /// `into_schema` on a handle whose map another walk still shares gives
+    /// a copy, and the last handle takes the same map.
+    #[test]
+    fn into_schema_copies_a_shared_walk_and_takes_the_last_one() {
+        use serde::Deserialize as _;
+        let walk = crate::config::SchemaDeserializer::new();
+        let _ = crate::config::AutumnConfig::deserialize(walk.clone());
+        let kept = walk.clone();
+        let copied = walk.into_schema();
+        let taken = kept.into_schema();
+        assert!(!taken.is_empty());
+        assert_eq!(copied, taken);
+    }
+
+    /// Nested sections are recorded under their dotted path, and the root
+    /// under the empty path.
+    #[test]
+    fn the_walk_records_nested_sections_under_dotted_paths() {
+        let schema = crate::config::AutumnConfig::get_schema_keys();
+        assert!(schema.get("").is_some_and(|f| f.contains("server")));
+        let nested: Vec<&String> = schema.keys().filter(|k| k.contains('.')).collect();
+        assert!(!nested.is_empty(), "{schema:?}");
+        for key in nested {
+            assert!(key.split('.').all(|segment| !segment.is_empty()), "{key}");
+            let (parent, field) = key.rsplit_once('.').expect("dotted");
+            assert!(
+                schema.get(parent).is_some_and(|f| f.contains(field)),
+                "{parent} should list {field}"
+            );
+        }
     }
 
     fn walk() -> super::ConfigDe {

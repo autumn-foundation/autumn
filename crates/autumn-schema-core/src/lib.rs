@@ -26,6 +26,8 @@
 //! neither can drift silently. If you change a mapping here, the parity test
 //! fails until `dsl.rs` agrees (and vice-versa).
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
 #![forbid(unsafe_code)]
 
 use std::fmt;

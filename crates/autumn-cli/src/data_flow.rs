@@ -21,6 +21,7 @@
 //!
 //! See `docs/guide/data-classification.md`.
 
+use crate::exit::OrExit as _;
 use autumn_web::classify::manifest::{DataFlowManifest, parse_manifest_dump};
 
 use crate::routes;
@@ -157,10 +158,10 @@ pub fn run(opts: &DataFlowOptions<'_>) {
         eprintln!("Building the release profile\n");
     }
     let profile = routes::CargoProfile::from_release(opts.release);
-    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &profile);
-    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &profile);
+    routes::compile_binary_with(opts.package, opts.bin, &opts.features, &profile).or_exit();
+    let binary = routes::find_binary_in_profile(opts.package, opts.bin, &profile).or_exit();
 
-    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the data-flow manifest");
+    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the data-flow manifest").or_exit();
     let Some(manifest) = parse_manifest_dump(&stdout) else {
         eprintln!(
             "\u{2717} The app produced no data-flow manifest. Either it was built against an \

@@ -32,7 +32,101 @@ use autumn_web::graph::manifest::{
 };
 use autumn_web::graph::query;
 
-use crate::routes;
+use crate::exit::Exit;
+use crate::routes::{self, AppBinaryError};
+
+/// Why `autumn graph` failed.
+#[derive(Debug, thiserror::Error)]
+pub enum GraphError {
+    /// The app could not be built or run.
+    #[error(transparent)]
+    App(#[from] AppBinaryError),
+    /// The app exited 0 and printed no graph.
+    #[error(
+        "The app produced no architecture graph. Either it was built against an \
+         autumn-web without `autumn graph` support, or it took a different startup path \
+         first \u{2014} `AUTUMN_BUILD_STATIC`, `AUTUMN_DUMP_ROUTES`, \
+         `AUTUMN_DUMP_CACHE_COHERENCE`, `AUTUMN_DUMP_DATA_FLOW` and \
+         `AUTUMN_DUMP_AGENT_AUTHORITY` are all handled before the graph dump and are \
+         cleared for this run, so an app that exits earlier for its own reasons will land \
+         here too."
+    )]
+    NoGraph {
+        /// What the app printed.
+        raw: String,
+    },
+    /// The `--check` file cannot be read.
+    #[error("Failed to read {path}: {source}")]
+    ReadCommitted {
+        /// The file.
+        path: String,
+        /// Why.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The `--check` file is not a graph.
+    #[error("{path} is not an architecture graph: {source}")]
+    NotAGraph {
+        /// The file.
+        path: String,
+        /// The parse error.
+        #[source]
+        source: serde_json::Error,
+    },
+    /// The `--manifest` file cannot be written.
+    #[error("Failed to write the graph to {path}: {source}")]
+    WriteManifest {
+        /// The file.
+        path: String,
+        /// Why.
+        #[source]
+        source: std::io::Error,
+    },
+    /// Nothing in the graph has the queried name.
+    #[error("Nothing in this application answers to {name:?}.")]
+    Unresolved {
+        /// The name.
+        name: String,
+        /// The names a query can use.
+        known: Vec<String>,
+    },
+    /// The graph differs from the `--check` file.
+    #[error(
+        "{drift}\n\nIf the change is intended, re-run with `--manifest {path}` and commit the result."
+    )]
+    Drift {
+        /// The difference, as `format_drift` writes it.
+        drift: String,
+        /// The `--check` file.
+        path: String,
+    },
+}
+
+impl From<GraphError> for Exit {
+    fn from(error: GraphError) -> Self {
+        match error {
+            GraphError::App(app) => app.into(),
+            GraphError::NoGraph { ref raw } => {
+                Self::failure(format!("\u{2717} {error}\nRaw output: {raw}"))
+            }
+            GraphError::Unresolved { ref known, .. } => {
+                let hint = if known.is_empty() {
+                    "This binary declares no `#[model]` or `#[repository]`, so there is nothing \
+                     to query yet."
+                        .to_owned()
+                } else {
+                    format!(
+                        "Known models, tables and repositories: {}",
+                        known.join(", ")
+                    )
+                };
+                Self::failure(format!("\u{2717} {error}\n{hint}"))
+            }
+            GraphError::Drift { .. } => Self::failure(error.to_string()),
+            other => Self::failure(format!("\u{2717} {other}")),
+        }
+    }
+}
 
 /// The env var selecting the app binary's architecture-graph dump mode.
 ///
@@ -405,26 +499,16 @@ pub fn answer_json(graph: &ArchitectureGraph, query: &Query) -> Option<String> {
     serde_json::to_string_pretty(&value).ok()
 }
 
-/// Explain a name nothing answers to, and exit non-zero.
-fn report_unresolved(graph: &ArchitectureGraph, query: &Query) -> ! {
+/// The error for a name nothing answers to.
+fn unresolved(graph: &ArchitectureGraph, query: &Query) -> GraphError {
     let name = match query {
-        Query::Show => unreachable!("`show` always resolves"),
+        Query::Show => "",
         Query::Touches(name) | Query::Impact(name) => name,
     };
-    eprintln!("\u{2717} Nothing in this application answers to {name:?}.");
-    let names = queryable_names(graph);
-    if names.is_empty() {
-        eprintln!(
-            "This binary declares no `#[model]` or `#[repository]`, so there is nothing to \
-             query yet."
-        );
-    } else {
-        eprintln!(
-            "Known models, tables and repositories: {}",
-            names.join(", ")
-        );
+    GraphError::Unresolved {
+        name: name.to_owned(),
+        known: queryable_names(graph),
     }
-    std::process::exit(1);
 }
 
 /// The names a failed query could have meant, for the "did you mean" line.
@@ -469,8 +553,13 @@ pub struct BuildTarget<'a> {
     pub release: bool,
 }
 
-/// Build the app, run it in dump mode and read its graph. Exits on failure.
-pub fn dump(target: &BuildTarget<'_>) -> ArchitectureGraph {
+/// Build the app, run it in dump mode and read its graph.
+///
+/// # Errors
+///
+/// [`GraphError::App`] when the app cannot be built or run, and
+/// [`GraphError::NoGraph`] when it prints no graph.
+pub fn dump(target: &BuildTarget<'_>) -> Result<ArchitectureGraph, GraphError> {
     if !target.features.is_default() {
         eprintln!("Building with {}\n", target.features.to_args().join(" "));
     }
@@ -478,81 +567,75 @@ pub fn dump(target: &BuildTarget<'_>) -> ArchitectureGraph {
         eprintln!("Building the release profile\n");
     }
     let profile = routes::CargoProfile::from_release(target.release);
-    routes::compile_binary_with(target.package, target.bin, &target.features, &profile);
-    let binary = routes::find_binary_in_profile(target.package, target.bin, &profile);
-    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the architecture graph");
-    let Some(graph) = parse_manifest_dump(&stdout) else {
-        eprintln!(
-            "\u{2717} The app produced no architecture graph. Either it was built against an \
-             autumn-web without `autumn graph` support, or it took a different startup path \
-             first \u{2014} `AUTUMN_BUILD_STATIC`, `AUTUMN_DUMP_ROUTES`, \
-             `AUTUMN_DUMP_CACHE_COHERENCE`, `AUTUMN_DUMP_DATA_FLOW` and \
-             `AUTUMN_DUMP_AGENT_AUTHORITY` are all handled before the graph dump and are \
-             cleared for this run, so an app that exits earlier for its own reasons will land \
-             here too."
-        );
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
-    };
-    graph
+    routes::compile_binary_with(target.package, target.bin, &target.features, &profile)?;
+    let binary = routes::find_binary_in_profile(target.package, target.bin, &profile)?;
+    let stdout = routes::run_dump_mode(&binary, DUMP_ENV, "the architecture graph")?;
+    parse_manifest_dump(&stdout).ok_or(GraphError::NoGraph { raw: stdout })
+}
+
+/// Read the `--check` file.
+fn read_committed(path: &str) -> Result<ArchitectureGraph, GraphError> {
+    let text = std::fs::read_to_string(path).map_err(|source| GraphError::ReadCommitted {
+        path: path.to_owned(),
+        source,
+    })?;
+    serde_json::from_str(&text).map_err(|source| GraphError::NotAGraph {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 /// Run `autumn graph`.
-pub fn run(opts: &GraphOptions<'_>) {
+///
+/// # Errors
+///
+/// A [`GraphError`] when the graph cannot be read, the name is unknown, or the
+/// graph differs from the `--check` file.
+pub fn run(opts: &GraphOptions<'_>) -> Result<(), GraphError> {
     eprintln!("\u{1F342} autumn graph\n");
     let graph = dump(&BuildTarget {
         package: opts.package,
         bin: opts.bin,
         features: opts.features.clone(),
         release: opts.release,
-    });
+    })?;
+    report(&graph, opts)
+}
 
+/// Answer the query on `graph`, write `--manifest` and compare with `--check`.
+fn report(graph: &ArchitectureGraph, opts: &GraphOptions<'_>) -> Result<(), GraphError> {
     // Read the committed copy before writing anything, or `--manifest P --check P` would compare
     // against the copy this run just wrote and always pass.
-    let committed = opts.check.map(|path| match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<ArchitectureGraph>(&text) {
-            Ok(g) => g,
-            Err(e) => {
-                eprintln!("\u{2717} {path} is not an architecture graph: {e}");
-                std::process::exit(1);
-            }
-        },
-        Err(e) => {
-            eprintln!("\u{2717} Failed to read {path}: {e}");
-            std::process::exit(1);
-        }
-    });
+    let committed = opts.check.map(read_committed).transpose()?;
 
     if let Some(path) = opts.manifest {
-        if let Err(e) = write_manifest(&graph, std::path::Path::new(path)) {
-            eprintln!("\u{2717} Failed to write the graph to {path}: {e}");
-            std::process::exit(1);
-        }
+        write_manifest(graph, std::path::Path::new(path)).map_err(|source| {
+            GraphError::WriteManifest {
+                path: path.to_owned(),
+                source,
+            }
+        })?;
         eprintln!("\u{2713} Wrote architecture graph \u{2192} {path}");
     }
 
     if opts.json {
-        let Some(json) = answer_json(&graph, &opts.query) else {
-            report_unresolved(&graph, &opts.query);
-        };
+        let json = answer_json(graph, &opts.query).ok_or_else(|| unresolved(graph, &opts.query))?;
         println!("{json}");
     } else {
-        let Some(report) = answer(&graph, &opts.query) else {
-            report_unresolved(&graph, &opts.query);
-        };
+        let report = answer(graph, &opts.query).ok_or_else(|| unresolved(graph, &opts.query))?;
         print!("{report}");
     }
 
     if let (Some(path), Some(committed)) = (opts.check, committed) {
-        if let Some(drift) = format_drift(&committed, &graph) {
-            eprintln!("{drift}");
-            eprintln!(
-                "\nIf the change is intended, re-run with `--manifest {path}` and commit the result."
-            );
-            std::process::exit(1);
+        if let Some(drift) = format_drift(&committed, graph) {
+            return Err(GraphError::Drift {
+                drift,
+                path: path.to_owned(),
+            });
         }
         eprintln!("\u{2713} The architecture graph matches {path}.");
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -872,5 +955,170 @@ mod tests {
         let after = build(&[mounted(false)], 0, ROUTES, MODELS, REPOSITORIES, JOBS);
         let drift = format_drift(&before, &after).expect("dropping #[secured] is drift");
         assert!(drift.contains("auth secured -> none"), "{drift}");
+    }
+
+    #[test]
+    fn an_unknown_name_lists_the_known_ones() {
+        let exit = crate::exit::Exit::from(GraphError::Unresolved {
+            name: "Pst".into(),
+            known: vec!["Post".into(), "posts".into()],
+        });
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some(
+                "\u{2717} Nothing in this application answers to \"Pst\".\n\
+                 Known models, tables and repositories: Post, posts"
+            )
+        );
+    }
+
+    #[test]
+    fn an_unknown_name_in_an_empty_graph_says_there_is_nothing_to_query() {
+        let exit = crate::exit::Exit::from(GraphError::Unresolved {
+            name: "Post".into(),
+            known: Vec::new(),
+        });
+        assert_eq!(
+            exit.message(),
+            Some(
+                "\u{2717} Nothing in this application answers to \"Post\".\n\
+                 This binary declares no `#[model]` or `#[repository]`, so there is nothing \
+                 to query yet."
+            )
+        );
+    }
+
+    #[test]
+    fn drift_prints_the_diff_then_the_hint_with_no_cross() {
+        let exit = crate::exit::Exit::from(GraphError::Drift {
+            drift: "- route GET /a".into(),
+            path: "graph.json".into(),
+        });
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some(
+                "- route GET /a\n\n\
+                 If the change is intended, re-run with `--manifest graph.json` and commit the \
+                 result."
+            )
+        );
+    }
+
+    #[test]
+    fn a_missing_check_file_names_the_path() {
+        let error = read_committed("/nonexistent/graph.json").expect_err("no such file");
+        let exit = crate::exit::Exit::from(error);
+        assert_eq!(exit.code(), 1);
+        assert!(
+            exit.message()
+                .is_some_and(|m| m.starts_with("\u{2717} Failed to read /nonexistent/graph.json: ")),
+            "{exit}"
+        );
+    }
+
+    #[test]
+    fn no_graph_shows_the_raw_output() {
+        let exit = crate::exit::Exit::from(GraphError::NoGraph {
+            raw: "hello\n".into(),
+        });
+        let message = exit.message().expect("message");
+        assert!(message.starts_with("\u{2717} The app produced no architecture graph."));
+        assert!(message.ends_with("here too.\nRaw output: hello\n"));
+    }
+
+    fn opts<'a>(
+        query: Query,
+        json: bool,
+        manifest: Option<&'a str>,
+        check: Option<&'a str>,
+    ) -> GraphOptions<'a> {
+        GraphOptions {
+            query,
+            package: None,
+            bin: None,
+            manifest,
+            json,
+            check,
+            features: routes::CargoFeatures::default(),
+            release: false,
+        }
+    }
+
+    #[test]
+    fn report_writes_the_manifest_and_matches_its_own_check() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("nested/graph.json");
+        let path = path.to_str().expect("utf-8");
+        report(&graph(), &opts(Query::Show, false, Some(path), None)).expect("writes");
+        report(&graph(), &opts(Query::Show, true, None, Some(path))).expect("no drift");
+    }
+
+    #[test]
+    fn report_fails_on_drift_from_the_check_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("graph.json");
+        let empty = build(&[], 0, &[], &[], &[], &[]);
+        std::fs::write(&path, empty.to_json()).expect("write");
+        let error =
+            report(&graph(), &opts(Query::Show, false, None, path.to_str())).expect_err("drift");
+        assert!(matches!(error, GraphError::Drift { .. }), "{error}");
+    }
+
+    #[test]
+    fn report_fails_on_a_check_file_that_is_not_a_graph() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("graph.json");
+        std::fs::write(&path, "not json").expect("write");
+        let error =
+            report(&graph(), &opts(Query::Show, false, None, path.to_str())).expect_err("bad file");
+        assert!(matches!(error, GraphError::NotAGraph { .. }), "{error}");
+        let exit = crate::exit::Exit::from(error);
+        assert!(
+            exit.message()
+                .is_some_and(|m| m.contains("is not an architecture graph"))
+        );
+    }
+
+    #[test]
+    fn report_fails_when_the_manifest_cannot_be_written() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // A file where the parent directory should be.
+        let blocker = dir.path().join("file");
+        std::fs::write(&blocker, "").expect("write");
+        let path = blocker.join("graph.json");
+        let error = report(&graph(), &opts(Query::Show, false, path.to_str(), None))
+            .expect_err("cannot write");
+        assert!(matches!(error, GraphError::WriteManifest { .. }), "{error}");
+    }
+
+    #[test]
+    fn report_fails_on_an_unknown_name_in_both_formats() {
+        for json in [false, true] {
+            let error = report(
+                &graph(),
+                &opts(Query::Impact("Nope".into()), json, None, None),
+            )
+            .expect_err("unknown");
+            assert!(
+                matches!(&error, GraphError::Unresolved { name, known } if name == "Nope" && !known.is_empty()),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn report_answers_a_known_name() {
+        report(
+            &graph(),
+            &opts(Query::Touches("Post".into()), false, None, None),
+        )
+        .expect("known");
+        report(
+            &graph(),
+            &opts(Query::Impact("posts".into()), true, None, None),
+        )
+        .expect("known");
     }
 }

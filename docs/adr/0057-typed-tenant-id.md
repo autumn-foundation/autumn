@@ -73,10 +73,17 @@ same release, so an app migrates once.
    Into<TenantId>)`, `extract_tenant_from_parts*` return `TenantId`, and
    `DisplayTenantId` for `TenantId` and `Option<TenantId>`. The examples and
    the `saas` / `teams` templates follow.
-2. **Framework parameters.** The `&str` / `Option<&str>` tenant parameters
-   in cost, bulkhead, tenant cells, cell router, custom domains, ACME, job
-   tenant lanes, sharding, search, log context and the plugin sandbox take
-   `&TenantId` or `Option<&TenantId>`.
+2. **Framework parameters, cold paths.** A lookup takes `&TenantId`: cell
+   router, custom-domain listing, issuance and removal, ACME offboarding,
+   billing `scope_identity`. An input that the framework stores takes
+   `impl Into<TenantId>`: custom-domain `register`, `RequestCost` (its
+   `tenant` field is `Option<TenantId>`), search filters, log context and the
+   plugin-sandbox services. Callers that pass a `&str` or a `String` there
+   compile unchanged.
+   The per-request lookups (bulkhead, tenant cells, job tenant lanes, the
+   cost table key, the plugin-sandbox key helpers) move in stage 3. Today
+   they borrow the `Option<String>` task-local. A `&TenantId` parameter
+   before stage 3 would copy the id on each request.
 3. **The task-local and the macros.** `CURRENT_TENANT` holds
    `Option<TenantId>`. `#[model]` and `#[repository]` emit `TenantId` for
    the generated `tenant_id` field, and `TenantInsertable` /
