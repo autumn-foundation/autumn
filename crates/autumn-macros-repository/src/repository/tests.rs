@@ -9316,13 +9316,38 @@ fn sqlite_insert_fallback_loops_are_identical() {
     }
 }
 
+/// The refusal runs in every build, so the default build covers it too.
+#[test]
+fn feature_on_refuses_a_key_only_when_its_feature_is_off() {
+    use syn::parse::Parser;
+    let check = |enabled: bool| {
+        syn::meta::parser(|meta| {
+            super::parse::feature_on(&meta, enabled, "api", "repository-api")?;
+            let _: syn::LitStr = meta.value()?.parse()?;
+            Ok(())
+        })
+        .parse2(quote! { api = "/api/posts" })
+    };
+    assert!(check(true).is_ok());
+    let Err(error) = check(false) else {
+        panic!("a key whose feature is off must be refused");
+    };
+    assert_eq!(
+        error.to_string(),
+        super::parse::feature_off_message("api", "repository-api")
+    );
+}
+
 #[cfg(not(feature = "api"))]
 #[test]
 fn api_key_without_the_api_feature_is_a_compile_error() {
     let Err(error) = parse_repo_args(quote! { Post, api = "/api/posts" }) else {
         panic!("the api key must be refused without the api feature");
     };
-    assert_eq!(error.to_string(), super::parse::API_FEATURE_OFF);
+    assert_eq!(
+        error.to_string(),
+        super::parse::feature_off_message("api", "repository-api")
+    );
 }
 
 #[cfg(not(feature = "api"))]
