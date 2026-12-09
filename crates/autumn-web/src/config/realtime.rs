@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 
+use super::FeatureBuild;
 use super::error::ConfigError;
 
 /// Real-time channel backend selection.
@@ -386,8 +387,8 @@ impl ClusterConfig {
         all(feature = "cluster", not(test)),
         allow(dead_code, reason = "boot calls it only without the `cluster` feature")
     )]
-    pub(crate) fn check_feature(enabled: bool, built: bool) -> Result<(), ConfigError> {
-        if enabled && !built {
+    pub(crate) fn check_feature(enabled: bool, build: FeatureBuild) -> Result<(), ConfigError> {
+        if enabled && build == FeatureBuild::Absent {
             return Err(ConfigError::Validation(
                 "cluster.enabled is true, but this build does not have the `cluster` \
                  feature. Turn on the feature, or set cluster.enabled = false"
@@ -910,8 +911,8 @@ impl IrohConfig {
         all(feature = "iroh", not(test)),
         allow(dead_code, reason = "boot calls it only without the `iroh` feature")
     )]
-    pub(crate) fn check_feature(enabled: bool, built: bool) -> Result<(), ConfigError> {
-        if enabled && !built {
+    pub(crate) fn check_feature(enabled: bool, build: FeatureBuild) -> Result<(), ConfigError> {
+        if enabled && build == FeatureBuild::Absent {
             return Err(ConfigError::Validation(
                 "iroh.enabled is true, but this build does not have the `iroh` feature. \
                  Turn on the feature, or set iroh.enabled = false"

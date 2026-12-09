@@ -5866,15 +5866,15 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
             features,
             edge,
             auditable,
-        } => build::run(
-            debug,
+        } => build::run(&build::BuildOptions {
+            profile: build::BuildProfile::from_debug_flag(debug),
             embed,
-            edge,
-            package.as_deref(),
-            bin.as_deref(),
-            features.as_deref(),
+            edge: build::EdgeRequest::from_flag(edge),
+            package: package.as_deref(),
+            bin: bin.as_deref(),
+            features: features.as_deref(),
             auditable,
-        ),
+        }),
         Commands::Dev {
             package,
             show_config,
@@ -6286,7 +6286,15 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
             force,
             scaffold_only,
             repl,
-        } => console::run(&profile, package.as_deref(), force, scaffold_only, repl),
+        } => console::run(
+            &profile,
+            package.as_deref(),
+            console::ConsoleFlags {
+                force,
+                scaffold_only,
+                repl,
+            },
+        ),
         Commands::Seed {
             profile,
             package,
@@ -7120,45 +7128,20 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
             block_ms,
             load_multiplier,
         } => {
+            let sink = dev_loop_bench::ReportSink {
+                format: dev_loop_bench::ReportFormat::from_json_flag(json),
+                output: output.as_deref(),
+                fail_on_regression,
+            };
+            let mode = dev_loop_bench::BenchMode::from_dry_run_flag(dry_run);
             let exit_code = if overload {
-                overload_driver::run_overload(
-                    ceiling,
-                    block_ms,
-                    load_multiplier,
-                    runs,
-                    output.as_deref(),
-                    json,
-                    fail_on_regression,
-                    dry_run,
-                )
+                overload_driver::run_overload(ceiling, block_ms, load_multiplier, runs, sink, mode)
             } else if scaling {
-                scaling_driver::run_scaling(
-                    &sizes,
-                    runs,
-                    output.as_deref(),
-                    json,
-                    fail_on_regression,
-                    dry_run,
-                    baseline.as_deref(),
-                )
+                scaling_driver::run_scaling(&sizes, runs, sink, mode, baseline.as_deref())
             } else if cold_start {
-                cold_start_driver::run_cold_start(
-                    runs,
-                    output.as_deref(),
-                    json,
-                    fail_on_regression,
-                    dry_run,
-                    include_db,
-                )
+                cold_start_driver::run_cold_start(runs, sink, mode, include_db)
             } else {
-                dev_loop_bench::run(
-                    &example,
-                    runs,
-                    output.as_deref(),
-                    json,
-                    fail_on_regression,
-                    dry_run,
-                )
+                dev_loop_bench::run(&example, runs, sink, mode)
             };
             if exit_code != 0 {
                 std::process::exit(exit_code);
@@ -7758,24 +7741,13 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            // Destroy passes `for_revert` for symmetry with the other generators; the mailer
-            // plan no longer branches on it.
-            let cwd = resolve_cwd();
-            let plan = match mode {
-                ApplyMode::Generate => generate::mailer::plan_mailer(
-                    &cwd,
-                    &name,
-                    list_unsubscribe.as_deref(),
-                    no_layout,
-                ),
-                ApplyMode::Destroy => generate::mailer::plan_mailer_ex(
-                    &cwd,
-                    &name,
-                    list_unsubscribe.as_deref(),
-                    no_layout,
-                    true,
-                ),
-            };
+            // Generate and destroy compute the same plan; destroy reverts it.
+            let plan = generate::mailer::plan_mailer(
+                &resolve_cwd(),
+                &name,
+                list_unsubscribe.as_deref(),
+                no_layout,
+            );
             apply_plan(plan, generate::Flags { dry_run, force }, mode);
         }
         GenerateCommands::Policy {
@@ -7966,23 +7938,27 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             // The shared-layout preflight is generate-only: on destroy it would fail
             // cleanup when `pub fn layout` is missing or renamed (#1353).
             let plan = match mode {
-                ApplyMode::Generate => generate::auth::plan_auth_full_ex2(
+                ApplyMode::Generate => generate::auth::plan_auth_full_ex(
                     &resolve_cwd(),
                     &name,
                     &timestamp,
                     &oauth_options,
-                    totp,
-                    passkeys,
-                    magic_link,
+                    generate::auth::AuthFeatures {
+                        totp,
+                        passkeys,
+                        magic_link,
+                    },
                 ),
-                ApplyMode::Destroy => generate::auth::plan_auth_full_ex2_for_revert(
+                ApplyMode::Destroy => generate::auth::plan_auth_full_for_revert(
                     &resolve_cwd(),
                     &name,
                     &timestamp,
                     &oauth_options,
-                    totp,
-                    passkeys,
-                    magic_link,
+                    generate::auth::AuthFeatures {
+                        totp,
+                        passkeys,
+                        magic_link,
+                    },
                 ),
             };
             apply_plan(plan, generate::Flags { dry_run, force }, mode);
@@ -8112,25 +8088,27 @@ fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             );
             let (fields, mut options) = match generate::config::merge_config_with_cli(
                 config_entry,
-                &fields,
-                &index,
-                &unique,
-                &validate,
-                &default,
-                &query,
-                soft_delete,
-                api,
-                sharded,
-                shard_key.as_deref(),
-                live,
-                id.as_deref(),
-                live_validation,
-                no_policy,
-                belongs_to.as_deref(),
-                counter_cache,
-                &searchable,
-                i18n,
-                import,
+                &generate::config::ScaffoldCli {
+                    fields: &fields,
+                    indexes: &index,
+                    uniques: &unique,
+                    validations: &validate,
+                    defaults: &default,
+                    queries: &query,
+                    soft_delete,
+                    api,
+                    sharded,
+                    shard_key: shard_key.as_deref(),
+                    live,
+                    id: id.as_deref(),
+                    live_validation,
+                    no_policy,
+                    belongs_to: belongs_to.as_deref(),
+                    counter_cache,
+                    searchable: &searchable,
+                    i18n,
+                    import,
+                },
             ) {
                 Ok(result) => result,
                 Err(e) => {

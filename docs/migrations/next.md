@@ -154,6 +154,140 @@ TlsConfig {
 
 **Automation:** `manual` — one new field; a codemod cannot tell a literal from a `..` spread it should leave alone.
 
+### Jobs: `record_deduplicated` takes a `WaitingMark`
+
+**Why:** two adjacent `bool`s were easy to swap. The enum names the waiting
+mark that the coalesced enqueue pushed.
+
+**You are affected only if your code calls
+`JobRegistry::record_deduplicated`** (a custom job backend).
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+registry.record_deduplicated("send_email", true, false);
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::actuator::WaitingMark;
+registry.record_deduplicated("send_email", WaitingMark::Ready);
+// `WaitingMark::pushed(was_scheduled)` maps the old flag.
+```
+
+**Automation:** `manual` — `(false, _)` is `WaitingMark::None`, `(true, false)`
+is `Ready`, `(true, true)` is `Scheduled`.
+
+### Capsule: `observed_db_roles` takes the `AppState`
+
+**Why:** the function read two `bool`s that every caller took from the same
+`AppState`.
+
+**You are affected only if your code calls `capsule::observed_db_roles`.**
+It is now built only with the `db` feature and without `sqlite`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let roles = observed_db_roles(state.pool().is_some(), state.replica_pool().is_some());
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let roles = observed_db_roles(&state);
+```
+
+**Automation:** `manual`.
+
+### Agent authority: `webmcp_exposure` takes `WebMcpFlags`
+
+**Why:** three adjacent `bool`s were easy to swap.
+
+**You are affected only if your code calls
+`agent_authority::manifest::webmcp_exposure`.**
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+webmcp_exposure(&input, tool, exclude, expose_all)
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::agent_authority::manifest::WebMcpFlags;
+webmcp_exposure(&input, WebMcpFlags { tool, exclude, expose_all })
+```
+
+**Automation:** `manual`.
+
+### Security: `extract_client_ip` is removed
+
+**Why:** it was deprecated in 0.9.0 for removal in the next breaking release.
+Nothing in the framework used it.
+
+**You are affected only if your code calls
+`security::proxy::extract_client_ip`.**
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let ip = extract_client_ip(&req, true, &proxies, true);
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+// `resolver` is the app's `autumn_web::security::ProxyResolver`.
+let ip = resolver.resolve_client_addr(&req);
+```
+
+**Automation:** `manual`.
+
+### Tenancy: tenant ids are `TenantId`, not `String`
+
+**Why:** a tenant id was a `String` in five shapes, so a call that swapped
+it with another string compiled. `autumn_web::tenancy::TenantId` is a
+newtype over `String`. It serializes as a plain string and maps to a `Text`
+column, so no payload and no column changes. See
+[ADR 0057](../adr/0057-typed-tenant-id.md).
+
+**You are affected if your code reads the `Tenant` extractor's field, or
+the result of `extract_tenant_from_parts` /
+`extract_tenant_from_parts_with_domains`, as a `String`.** `with_tenant`
+still takes a `String` or a `&str`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+async fn handler(Tenant(tenant_id): Tenant) -> String {
+    let org: i64 = tenant_id.parse()?;
+    render(&tenant_id);
+    NewRow { tenant_id, ..row }
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+async fn handler(Tenant(tenant_id): Tenant) -> String {
+    let org: i64 = tenant_id.as_str().parse()?;
+    render(tenant_id.as_str());
+    NewRow { tenant_id: tenant_id.into_string(), ..row }
+}
+```
+
+`col.eq(&tenant_id)` in a Diesel query, `assert_eq!(tenant_id, "acme")` and
+`format!("{tenant_id}")` compile unchanged. A hand-written Diesel struct can
+declare `tenant_id: TenantId` instead of `String`.
+`TenantId::current()` replaces
+`CURRENT_TENANT.try_with(Clone::clone).ok().flatten()`.
+
+**Automation:** `manual` — the compiler names each site, and the fix is
+`.as_str()` or `.into_string()`.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

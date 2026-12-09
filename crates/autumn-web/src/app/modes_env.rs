@@ -13,7 +13,7 @@ use super::ScopedGroup;
 #[cfg(feature = "db")]
 use super::ShardProviderFactory;
 #[cfg(feature = "db")]
-use super::database::resolve_shard_set;
+use super::database::{DirectoryListener, DirectoryRouting, resolve_shard_set};
 
 pub fn is_static_build_mode() -> bool {
     std::env::var("AUTUMN_BUILD_STATIC").as_deref() == Ok("1")
@@ -446,9 +446,11 @@ pub(super) fn agent_authority_route_summary(
     let exposed_by = crate::agent_authority::manifest::mcp_exposure(&input);
     let webmcp_exposed_by = crate::agent_authority::manifest::webmcp_exposure(
         &input,
-        route.api_doc.webmcp_tool,
-        route.api_doc.webmcp_exclude,
-        exposure.webmcp_expose_all,
+        crate::agent_authority::manifest::WebMcpFlags {
+            tool: route.api_doc.webmcp_tool,
+            exclude: route.api_doc.webmcp_exclude,
+            expose_all: exposure.webmcp_expose_all,
+        },
     );
     crate::agent_authority::manifest::RouteSummary {
         method,
@@ -625,15 +627,15 @@ pub(super) async fn verify_database_parts(
     }
     .ok()
     .flatten();
-    let use_directory_router = shard_router.is_none()
-        && (directory_shard_router || config.database.directory_shard_router);
+    let directory_routing =
+        DirectoryRouting::resolve(shard_router.as_ref(), directory_shard_router, config);
     // No invalidation listener: verify opens no connection of its own.
     let shards = resolve_shard_set(
         config,
         shard_router,
         shard_provider,
-        use_directory_router,
-        false,
+        directory_routing,
+        DirectoryListener::Skip,
         topology.as_ref(),
     )
     .await

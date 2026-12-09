@@ -1749,7 +1749,7 @@ async fn a_registry_that_did_not_hydrate_refuses_to_connect_anything() {
 /// reached a handler AND resolved to the right tenant.
 #[autumn_web::get("/whoami")]
 async fn whoami(tenant: autumn_web::tenancy::Tenant) -> String {
-    tenant.0
+    tenant.0.into_string()
 }
 
 /// A production deployment that serves `myapp.com` and its tenant subdomains.

@@ -289,39 +289,89 @@ pub fn read_generate_defaults(config_path: &Path) -> Result<IdType, GenerateErro
     read_generate_id(config_path)?.map_or_else(|| Ok(IdType::default()), |s| IdType::parse(&s))
 }
 
+/// The values `autumn generate scaffold` was given on the command line, for
+/// [`merge_config_with_cli`]. An empty list or a `None` keeps the TOML value.
+#[derive(Debug, Clone, Copy, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one field per independent command-line flag"
+)]
+pub struct ScaffoldCli<'a> {
+    /// The positional `name:type` fields.
+    pub fields: &'a [String],
+    /// `--index`.
+    pub indexes: &'a [String],
+    /// `--unique`.
+    pub uniques: &'a [String],
+    /// `--validate`.
+    pub validations: &'a [String],
+    /// `--default`.
+    pub defaults: &'a [String],
+    /// `--query`.
+    pub queries: &'a [String],
+    /// `--soft-delete`.
+    pub soft_delete: bool,
+    /// `--api`.
+    pub api: bool,
+    /// `--sharded`.
+    pub sharded: bool,
+    /// `--shard-key`.
+    pub shard_key: Option<&'a str>,
+    /// `--live`.
+    pub live: bool,
+    /// `--id`.
+    pub id: Option<&'a str>,
+    /// `--live-validation`.
+    pub live_validation: bool,
+    /// `--no-policy`.
+    pub no_policy: bool,
+    /// `--belongs-to`.
+    pub belongs_to: Option<&'a str>,
+    /// `--counter-cache`.
+    pub counter_cache: bool,
+    /// `--searchable`.
+    pub searchable: &'a [String],
+    /// `--i18n`.
+    pub i18n: bool,
+    /// `--import`.
+    pub import: bool,
+}
+
 /// Merge a TOML config entry with CLI-supplied values.
 ///
 /// For each key, if the caller supplied a non-empty CLI slice that value set
 /// replaces the TOML list; otherwise the TOML list is kept.
 ///
-/// The `cli_id` parameter follows the precedence rule:
+/// The `id` field follows the precedence rule:
 ///   `--id` CLI > `[scaffold.X] id` TOML > `[generate] id` TOML > `BigSerial`.
 ///
 /// # Errors
 /// Returns [`GenerateError::Config`] if any `--id` value is unrecognised.
-#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub fn merge_config_with_cli(
     config: ScaffoldConfigEntry,
-    cli_fields: &[String],
-    cli_indexes: &[String],
-    cli_uniques: &[String],
-    cli_validations: &[String],
-    cli_defaults: &[String],
-    cli_queries: &[String],
-    cli_soft_delete: bool,
-    cli_api: bool,
-    cli_sharded: bool,
-    cli_shard_key: Option<&str>,
-    cli_live: bool,
-    cli_id: Option<&str>,
-    cli_live_validation: bool,
-    cli_no_policy: bool,
-    cli_belongs_to: Option<&str>,
-    cli_counter_cache: bool,
-    cli_searchable: &[String],
-    cli_i18n: bool,
-    cli_import: bool,
+    cli: &ScaffoldCli<'_>,
 ) -> Result<(Vec<String>, ScaffoldOptions), GenerateError> {
+    let ScaffoldCli {
+        fields: cli_fields,
+        indexes: cli_indexes,
+        uniques: cli_uniques,
+        validations: cli_validations,
+        defaults: cli_defaults,
+        queries: cli_queries,
+        soft_delete: cli_soft_delete,
+        api: cli_api,
+        sharded: cli_sharded,
+        shard_key: cli_shard_key,
+        live: cli_live,
+        id: cli_id,
+        live_validation: cli_live_validation,
+        no_policy: cli_no_policy,
+        belongs_to: cli_belongs_to,
+        counter_cache: cli_counter_cache,
+        searchable: cli_searchable,
+        i18n: cli_i18n,
+        import: cli_import,
+    } = *cli;
     let pick = |cli: &[String], toml: Vec<String>| -> Vec<String> {
         if cli.is_empty() { toml } else { cli.to_vec() }
     };
@@ -699,29 +749,7 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     }
 
     fn merge(entry: ScaffoldConfigEntry) -> (Vec<String>, ScaffoldOptions) {
-        merge_config_with_cli(
-            entry,
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
-        )
-        .unwrap()
+        merge_config_with_cli(entry, &ScaffoldCli::default()).unwrap()
     }
 
     #[test]
@@ -738,25 +766,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_fields_override_toml_fields() {
         let (fields, _) = merge_config_with_cli(
             bookmark_entry(),
-            &["title:String".into(), "body:Text".into()],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                fields: &["title:String".into(), "body:Text".into()],
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert_eq!(fields, vec!["title:String", "body:Text"]);
@@ -766,25 +779,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_indexes_override_toml_indexes() {
         let (_, opts) = merge_config_with_cli(
             bookmark_entry(),
-            &[],
-            &["tag".into()],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                indexes: &["tag".into()],
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert_eq!(opts.model.indexes, vec!["tag"]);
@@ -794,25 +792,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_validations_override_toml_validations() {
         let (_, opts) = merge_config_with_cli(
             bookmark_entry(),
-            &[],
-            &[],
-            &[],
-            &["url=email".into()],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                validations: &["url=email".into()],
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert_eq!(opts.model.validations, vec!["url=email"]);
@@ -824,25 +807,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
         entry.defaults = vec!["url=example.com".into()];
         let (_, opts) = merge_config_with_cli(
             entry,
-            &[],
-            &[],
-            &[],
-            &[],
-            &["tag=general".into()],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                defaults: &["tag=general".into()],
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert_eq!(opts.model.defaults, vec!["tag=general"]);
@@ -852,25 +820,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_queries_override_toml_queries() {
         let (_, opts) = merge_config_with_cli(
             bookmark_entry(),
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &["find_by_tag:tag".into()],
-            false,
-            false,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                queries: &["find_by_tag:tag".into()],
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert_eq!(opts.queries, vec!["find_by_tag:tag"]);
@@ -879,29 +832,7 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     #[test]
     fn merge_empty_cli_keeps_empty_toml() {
         let entry = ScaffoldConfigEntry::default();
-        let (fields, opts) = merge_config_with_cli(
-            entry,
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
-        )
-        .unwrap();
+        let (fields, opts) = merge_config_with_cli(entry, &ScaffoldCli::default()).unwrap();
         assert!(fields.is_empty());
         assert!(opts.model.indexes.is_empty());
         assert!(opts.model.validations.is_empty());
@@ -913,25 +844,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_soft_delete_flag_wins() {
         let (_, opts) = merge_config_with_cli(
             bookmark_entry(),
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            true,
-            false,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                soft_delete: true,
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert!(
@@ -980,25 +896,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_api_flag_wins() {
         let (_, opts) = merge_config_with_cli(
             bookmark_entry(),
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            true,
-            false,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                api: true,
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert!(opts.api);
@@ -1032,25 +933,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_sharded_flag_wins() {
         let (_, opts) = merge_config_with_cli(
             bookmark_entry(),
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            true,
-            None,
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                sharded: true,
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert!(
@@ -1076,25 +962,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
         entry.shard_key = Some("tenant_id".into());
         let (_, opts) = merge_config_with_cli(
             entry,
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            Some("user_id"),
-            false,
-            None,
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                shard_key: Some("user_id"),
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert_eq!(
@@ -1143,25 +1014,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_id_uuid_sets_uuid_id_type() {
         let (_, opts) = merge_config_with_cli(
             bookmark_entry(),
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            Some("uuid"),
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                id: Some("uuid"),
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert_eq!(
@@ -1189,25 +1045,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
         entry.id = Some("uuid".into());
         let (_, opts) = merge_config_with_cli(
             entry,
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            Some("bigint"),
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                id: Some("bigint"),
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap();
         assert_eq!(
@@ -1231,25 +1072,10 @@ queries     = ["find_by_tag:tag", "find_by_alive:alive"]
     fn merge_cli_bad_id_returns_error() {
         let err = merge_config_with_cli(
             bookmark_entry(),
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-            false,
-            Some("guid"),
-            false,
-            false,
-            None,
-            false,
-            &[],
-            false,
-            false,
+            &ScaffoldCli {
+                id: Some("guid"),
+                ..ScaffoldCli::default()
+            },
         )
         .unwrap_err();
         let msg = err.to_string();

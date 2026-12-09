@@ -87,14 +87,23 @@ pub fn plan_auth_with_providers(
     providers: &[String],
     totp: bool,
 ) -> Result<Plan, GenerateError> {
-    plan_auth_with_providers_ex(project_root, name, timestamp, providers, totp, false)
+    plan_auth_with_providers_ex(
+        project_root,
+        name,
+        timestamp,
+        providers,
+        AuthFeatures {
+            totp,
+            ..AuthFeatures::default()
+        },
+    )
 }
 
 /// Extended base scaffold that additionally threads the `--magic-link` flag
 /// (issue #1328) through the migration, model, schema, routes, docs, and tests.
 ///
-/// `plan_auth_with_providers` delegates here with `magic_link = false` so all
-/// existing call sites keep their behaviour byte-for-byte.
+/// The base plan reads `totp` and `magic_link`. [`plan_auth_full_ex`] adds
+/// the passkey artifacts.
 ///
 /// # Errors
 /// Same as [`plan_auth`].
@@ -103,23 +112,41 @@ pub fn plan_auth_with_providers_ex(
     name: &str,
     timestamp: &str,
     providers: &[String],
-    totp: bool,
-    magic_link: bool,
+    features: AuthFeatures,
 ) -> Result<Plan, GenerateError> {
     // `autumn destroy auth` skips the generate-only shared-layout preflight by calling
-    // `plan_auth_full_ex2_for_revert` instead.
+    // `plan_auth_full_for_revert` instead.
     plan_auth_with_providers_ex_impl(
         project_root,
         name,
         timestamp,
         providers,
-        totp,
-        magic_link,
-        false,
+        features,
+        PlanPurpose::Generate,
     )
 }
 
-/// Shared implementation of [`plan_auth_with_providers_ex`]. `for_revert`
+/// The optional parts of `autumn generate auth`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AuthFeatures {
+    /// `--totp`: TOTP two-factor login and recovery codes.
+    pub totp: bool,
+    /// `--passkeys`: `WebAuthn` passkeys.
+    pub passkeys: bool,
+    /// `--magic-link`: passwordless email login (issue #1328).
+    pub magic_link: bool,
+}
+
+/// Whether a plan is computed to generate files or to revert them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanPurpose {
+    /// `autumn generate auth`: runs the shared-layout preflight.
+    Generate,
+    /// `autumn destroy auth`: skips that preflight.
+    Revert,
+}
+
+/// Shared implementation of [`plan_auth_with_providers_ex`]. [`PlanPurpose::Revert`]
 /// suppresses the generate-only shared-layout preflight so `autumn destroy
 /// auth` (which recomputes this same plan before [`Plan::revert`]) can remove
 /// generated files even in a project whose shared `pub fn layout` is missing or
@@ -130,10 +157,13 @@ fn plan_auth_with_providers_ex_impl(
     name: &str,
     timestamp: &str,
     providers: &[String],
-    totp: bool,
-    magic_link: bool,
-    for_revert: bool,
+    features: AuthFeatures,
+    purpose: PlanPurpose,
 ) -> Result<Plan, GenerateError> {
+    let AuthFeatures {
+        totp, magic_link, ..
+    } = features;
+    let for_revert = purpose == PlanPurpose::Revert;
     ensure_project_root(project_root)?;
     super::model::validate_resource_name(name)?;
     // `destroy auth` must still remove a resource generated before this check.
@@ -208,11 +238,11 @@ fn plan_auth_with_providers_ex_impl(
         .join(format!("{timestamp}_create_{table}"));
     plan.create(
         mig_dir.join("up.sql"),
-        render_migration_up(backend, &snake_name, &table, totp, magic_link),
+        render_migration_up(backend, &snake_name, &table, features),
     );
     plan.create(
         mig_dir.join("down.sql"),
-        render_migration_down(&snake_name, &table, totp, magic_link),
+        render_migration_down(&snake_name, &table, features),
     );
 
     // ── Model ──────────────────────────────────────────────────────────────
@@ -469,14 +499,7 @@ fn plan_auth_with_providers_ex_impl(
     let routes_dir = project_root.join("src").join("routes");
     plan.create(
         routes_dir.join("auth.rs"),
-        render_routes_file(
-            &pascal_name,
-            &snake_name,
-            &table,
-            providers,
-            totp,
-            magic_link,
-        ),
+        render_routes_file(&pascal_name, &snake_name, &table, providers, features),
     );
     let route_mod_path = routes_dir.join("mod.rs");
     plan.modify(
@@ -509,7 +532,7 @@ fn plan_auth_with_providers_ex_impl(
     let docs_dir = project_root.join("docs").join("guide");
     plan.create(
         docs_dir.join("authentication.md"),
-        render_docs_file(backend, &pascal_name, totp, magic_link),
+        render_docs_file(backend, &pascal_name, features),
     );
     plan.create(docs_dir.join("gdpr-compliance.md"), render_gdpr_docs_file());
     plan.create(
@@ -525,7 +548,7 @@ fn plan_auth_with_providers_ex_impl(
             format!("missing {}", main_path.display()),
         ))
     })?;
-    let entries = auth_route_entries(totp, magic_link);
+    let entries = auth_route_entries(features);
     let updated = update_main_rs(&main_existing, &["models", "routes", "schema"], &entries);
     // Wire the remember-me middleware and startup hook so the app honours the remember cookie it
     // issues (#1397).
@@ -622,10 +645,8 @@ pub fn plan_auth_with_options(
         name,
         timestamp,
         oauth,
-        false,
-        false,
-        false,
-        false,
+        AuthFeatures::default(),
+        PlanPurpose::Generate,
     )
 }
 
@@ -644,21 +665,24 @@ pub fn plan_auth_full(
     oauth: &AuthOAuthOptions,
     totp: bool,
 ) -> Result<Plan, GenerateError> {
-    plan_auth_options_impl(
+    plan_auth_full_ex(
         project_root,
         name,
         timestamp,
         oauth,
-        totp,
-        false,
-        false,
-        false,
+        AuthFeatures {
+            totp,
+            ..AuthFeatures::default()
+        },
     )
 }
 
-/// Compute the file actions for `autumn generate auth [--oauth …] [--totp] [--passkeys]`.
+/// Compute the file actions for
+/// `autumn generate auth [--oauth …] [--totp] [--passkeys] [--magic-link]`.
 ///
-/// Extended version of [`plan_auth_full`] that additionally supports `WebAuthn` passkeys.
+/// Extended version of [`plan_auth_full`] that also supports `WebAuthn`
+/// passkeys and passwordless email magic-link login (issue #1328). Each
+/// feature composes with the others and with `--oauth`.
 ///
 /// # Errors
 /// Same as [`plan_auth`].
@@ -667,54 +691,21 @@ pub fn plan_auth_full_ex(
     name: &str,
     timestamp: &str,
     oauth: &AuthOAuthOptions,
-    totp: bool,
-    passkeys: bool,
+    features: AuthFeatures,
 ) -> Result<Plan, GenerateError> {
     plan_auth_options_impl(
         project_root,
         name,
         timestamp,
         oauth,
-        totp,
-        passkeys,
-        false,
-        false,
-    )
-}
-
-/// Compute the file actions for
-/// `autumn generate auth [--oauth …] [--totp] [--passkeys] [--magic-link]`.
-///
-/// Extended version of [`plan_auth_full_ex`] that additionally supports
-/// passwordless email magic-link login (issue #1328). The magic-link scaffold
-/// is fully composable with `--oauth`, `--totp`, and `--passkeys`.
-///
-/// # Errors
-/// Same as [`plan_auth`].
-pub fn plan_auth_full_ex2(
-    project_root: &Path,
-    name: &str,
-    timestamp: &str,
-    oauth: &AuthOAuthOptions,
-    totp: bool,
-    passkeys: bool,
-    magic_link: bool,
-) -> Result<Plan, GenerateError> {
-    plan_auth_options_impl(
-        project_root,
-        name,
-        timestamp,
-        oauth,
-        totp,
-        passkeys,
-        magic_link,
-        false,
+        features,
+        PlanPurpose::Generate,
     )
 }
 
 /// Compute the file actions for `autumn destroy auth …`.
 ///
-/// Identical to [`plan_auth_full_ex2`] except it recomputes the plan for the
+/// Identical to [`plan_auth_full_ex`] except it recomputes the plan for the
 /// revert path: it skips the generate-only shared-layout preflight so cleanup
 /// still succeeds in a project whose shared `pub fn layout` is missing or
 /// renamed (e.g. one scaffolded by an older CLI). `autumn destroy auth` reverts
@@ -722,56 +713,44 @@ pub fn plan_auth_full_ex2(
 /// before any generated file is removed (issue #1353 follow-up).
 ///
 /// # Errors
-/// Same as [`plan_auth_full_ex2`], minus the shared-layout preflight.
-pub fn plan_auth_full_ex2_for_revert(
+/// Same as [`plan_auth_full_ex`], minus the shared-layout preflight.
+pub fn plan_auth_full_for_revert(
     project_root: &Path,
     name: &str,
     timestamp: &str,
     oauth: &AuthOAuthOptions,
-    totp: bool,
-    passkeys: bool,
-    magic_link: bool,
+    features: AuthFeatures,
 ) -> Result<Plan, GenerateError> {
     plan_auth_options_impl(
         project_root,
         name,
         timestamp,
         oauth,
-        totp,
-        passkeys,
-        magic_link,
-        true,
+        features,
+        PlanPurpose::Revert,
     )
 }
 
 /// Shared implementation: base (optionally TOTP-aware, optionally passkey-aware,
 /// optionally magic-link-aware) scaffold plus, when providers are supplied, the
 /// OAuth artifacts.
-// The flat signature stays: `for_revert` is an internal generate-vs-destroy toggle threaded
-// from the two public wrappers, not worth a one-off options struct.
-#[allow(
-    clippy::too_many_lines,
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools
-)]
+#[allow(clippy::too_many_lines)]
 fn plan_auth_options_impl(
     project_root: &Path,
     name: &str,
     timestamp: &str,
     oauth: &AuthOAuthOptions,
-    totp: bool,
-    passkeys: bool,
-    magic_link: bool,
-    for_revert: bool,
+    features: AuthFeatures,
+    purpose: PlanPurpose,
 ) -> Result<Plan, GenerateError> {
+    let AuthFeatures { totp, passkeys, .. } = features;
     let mut plan = plan_auth_with_providers_ex_impl(
         project_root,
         name,
         timestamp,
         &oauth.providers,
-        totp,
-        magic_link,
-        for_revert,
+        features,
+        purpose,
     )?;
 
     // Same backend detection as the base plan (#1927).
@@ -1112,7 +1091,12 @@ fn find_plan_content_for_path(plan: &Plan, path: &std::path::Path) -> Option<Str
 /// CLI entry point for `autumn generate auth <Name>` (no OAuth providers).
 #[allow(dead_code)]
 pub fn run(name: &str, flags: Flags) {
-    run_with_options(name, flags, &AuthOAuthOptions::default(), false, false);
+    run_with_options(
+        name,
+        flags,
+        &AuthOAuthOptions::default(),
+        AuthFeatures::default(),
+    );
 }
 
 /// CLI entry point for `autumn generate auth <Name> --oauth <providers> [--totp] [--passkeys]`.
@@ -1120,8 +1104,7 @@ pub fn run_with_options(
     name: &str,
     flags: Flags,
     oauth: &AuthOAuthOptions,
-    totp: bool,
-    passkeys: bool,
+    features: AuthFeatures,
 ) {
     let cwd = match std::env::current_dir() {
         Ok(d) => d,
@@ -1131,7 +1114,7 @@ pub fn run_with_options(
         }
     };
     let timestamp = timestamp_now();
-    let plan = plan_auth_full_ex(&cwd, name, &timestamp, oauth, totp, passkeys);
+    let plan = plan_auth_full_ex(&cwd, name, &timestamp, oauth, features);
     match plan.and_then(|p| p.execute(flags)) {
         Ok(()) => {}
         Err(e) => {

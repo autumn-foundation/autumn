@@ -28,13 +28,13 @@ pub(super) struct DatabaseBootstrap {
 
 /// Build the `ShardSet` for a sharded app (or `None` when no `[[database.shards]]`
 /// are configured). Resolves the shard router first: an explicit
-/// `with_shard_router` wins; otherwise `directory_routing_enabled` opts into the
+/// `with_shard_router` wins; otherwise [`DirectoryRouting::Enabled`] opts into the
 /// control-DB directory router (bound to the just-built control primary pool);
 /// otherwise the hash router. The directory flag is documented as having no
 /// effect without shards, so a shardless profile that leaves it enabled must not
 /// fail startup — hence the early `None` return.
 ///
-/// `spawn_directory_listener` gates the directory-router cache-invalidation
+/// `listener` gates the directory-router cache-invalidation
 /// listener: it opens control-DB connections, so it is spawned only at real
 /// runtime, never during a static build (`autumn build`) which must not touch
 /// the database.
@@ -43,8 +43,8 @@ pub(super) async fn resolve_shard_set(
     config: &AutumnConfig,
     shard_router: Option<Arc<dyn crate::sharding::ShardRouter>>,
     shard_provider: Option<ShardProviderFactory>,
-    directory_routing_enabled: bool,
-    spawn_directory_listener: bool,
+    directory_routing: DirectoryRouting,
+    listener: DirectoryListener,
     topology: Option<&crate::db::DatabaseTopology>,
 ) -> Result<Option<crate::sharding::ShardSet>, String> {
     if !config.database.has_shards() {
@@ -52,7 +52,7 @@ pub(super) async fn resolve_shard_set(
     }
     let router: Arc<dyn crate::sharding::ShardRouter> = match shard_router {
         Some(explicit) => explicit,
-        None if directory_routing_enabled => {
+        None if directory_routing == DirectoryRouting::Enabled => {
             let control_primary = topology
                 .map(crate::db::DatabaseTopology::primary)
                 .ok_or_else(|| {
@@ -86,7 +86,7 @@ pub(super) async fn resolve_shard_set(
             );
             // LISTEN/NOTIFY evicts cached tenant→shard mappings fleet-wide when a re-pin commits,
             // rather than after the TTL.
-            if spawn_directory_listener {
+            if listener == DirectoryListener::Spawn {
                 // Prefer the provider-resolved URL: managed Postgres has none in config.
                 if let Some(control_url) = topology
                     .and_then(crate::db::DatabaseTopology::migration_url)
@@ -172,15 +172,13 @@ pub(super) async fn setup_database(
     // database from this list long after boot.
     let migrations = Arc::new(migrations_with_repository_framework_migrations(
         migrations,
-        crate::repository_commit_hooks::has_repository_commit_hook_descriptors(),
-        crate::version_history::has_versioned_repository_descriptors(),
-        crate::derivation::has_derivation_descriptors(),
+        FrameworkTables::registered(),
         hook_queue_migration_mode,
     ));
     // An explicit `with_shard_router` wins in `resolve_shard_set`, so it never uses the directory
     // table; do not migrate it either.
-    let use_directory_router = shard_router.is_none()
-        && (directory_shard_router || config.database.directory_shard_router);
+    let directory_routing =
+        DirectoryRouting::resolve(shard_router.as_ref(), directory_shard_router, config);
     #[cfg(feature = "sqlite")]
     if config.database.fleet.is_some() && shard_router.is_some() {
         tracing::warn!(
@@ -190,13 +188,17 @@ pub(super) async fn setup_database(
     }
     // The directory table is control-plane only, so it stays out of the shared list above, which
     // every shard also applies.
-    let directory_migration_required = directory_migration_is_required(
-        use_directory_router,
-        config.database.has_shards(),
-        hook_queue_migration_mode,
-    );
-    let shard_map_migration_required =
-        shard_map_migration_is_required(config.database.has_shards(), hook_queue_migration_mode);
+    let control_tables = ControlTables {
+        directory: directory_migration_is_required(
+            directory_routing,
+            config.database.has_shards(),
+            hook_queue_migration_mode,
+        ),
+        shard_map: shard_map_migration_is_required(
+            config.database.has_shards(),
+            hook_queue_migration_mode,
+        ),
+    };
     let check_replica_migrations = !migrations.is_empty();
     #[cfg(feature = "sqlite")]
     let custom_pool_provider = pool_provider.is_some();
@@ -224,8 +226,12 @@ pub(super) async fn setup_database(
         config,
         shard_router,
         shard_provider,
-        use_directory_router,
-        runtime_boot,
+        directory_routing,
+        if runtime_boot {
+            DirectoryListener::Spawn
+        } else {
+            DirectoryListener::Skip
+        },
         topology.as_ref(),
     )
     .await
@@ -270,9 +276,7 @@ pub(super) async fn setup_database(
         } else {
             None
         },
-        directory_migration_required
-            || shard_map_migration_required
-            || config.database.has_shards(),
+        control_tables.directory || control_tables.shard_map || config.database.has_shards(),
         &sqlite_guard_shard_urls,
     ) {
         #[cfg(feature = "managed-pg")]
@@ -282,12 +286,11 @@ pub(super) async fn setup_database(
 
     run_startup_migrations(
         config,
-        topology.is_some(),
-        shards.is_some(),
+        topology.as_ref(),
+        shards.as_ref(),
         provider_migration_url,
         Arc::clone(&migrations),
-        directory_migration_required,
-        shard_map_migration_required,
+        control_tables,
     )
     .await;
 
@@ -949,7 +952,7 @@ pub(super) async fn migrate_fleet_or_exit(
 ///
 ///   * a `SQLite` **control** target for which the sharding control migrations
 ///     are required or shards are configured (`control_sharding_required` —
-///     `directory_migration_required || shard_map_migration_required ||
+///     `control_tables.directory || control_tables.shard_map ||
 ///     config.database.has_shards()`); and
 ///   * any `SQLite` **shard** `primary_url`: the shard loop in
 ///     [`run_startup_migrations`] migrates every shard through the Postgres-only
@@ -1009,7 +1012,7 @@ pub(super) fn sqlite_sharding_unsupported_guard(
 /// of a coincidental version match against a migration that was never a
 /// real collision for that app. `shards_configured` (`database.has_shards()`)
 /// is a conservative superset of the precise runtime conditions
-/// `directory_migration_required`/`shard_map_migration_required` gate the
+/// `ControlTables::directory`/`ControlTables::shard_map` gate the
 /// actual apply on (both imply shards are configured; the converse doesn't
 /// hold for e.g. an explicit custom shard router) — deliberately so: BOTH
 /// call sites (`run_startup_migrations` and the `autumn migrate` CLI path,
@@ -1067,21 +1070,16 @@ pub(super) fn migration_sets_for_disambiguation(
 }
 
 #[cfg(feature = "db")]
-#[allow(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    clippy::too_many_lines
-)]
+#[allow(clippy::too_many_lines)]
 pub(super) async fn run_startup_migrations(
     config: &AutumnConfig,
-    control_configured: bool,
-    shards_configured: bool,
+    control: Option<&crate::db::DatabaseTopology>,
+    shards: Option<&crate::sharding::ShardSet>,
     provider_migration_url: Option<String>,
     migrations: Arc<Vec<crate::migrate::RegisteredMigrations>>,
-    directory_migration_required: bool,
-    shard_map_migration_required: bool,
+    control_tables: ControlTables,
 ) {
-    let control_url = if control_configured {
+    let control_url = if control.is_some() {
         // The runtime pool is built from the provider-resolved URL, so migrate that one even when
         // a stale `database.url` is still configured.
         provider_migration_url
@@ -1089,7 +1087,7 @@ pub(super) async fn run_startup_migrations(
     } else {
         None
     };
-    let shard_targets: Vec<(String, String)> = if shards_configured {
+    let shard_targets: Vec<(String, String)> = if shards.is_some() {
         config
             .database
             .shards
@@ -1190,7 +1188,7 @@ pub(super) async fn run_startup_migrations(
                 );
             }
             // Control-plane only: never applied to the shard targets below.
-            if directory_migration_required {
+            if control_tables.directory {
                 crate::migrate::auto_migrate(
                     &url,
                     profile.as_deref(),
@@ -1206,7 +1204,7 @@ pub(super) async fn run_startup_migrations(
             }
             // Also control-plane only, under the same auto-migrate decision as the app's sets
             // (#1903): a report-only boot reports the missing table instead of failing.
-            if shard_map_migration_required {
+            if control_tables.shard_map {
                 crate::migrate::auto_migrate(
                     &url,
                     profile.as_deref(),
@@ -1305,11 +1303,11 @@ pub(super) const DERIVATION_MIGRATION: &str = "20260907101530_create_derivations
 /// suppressed in [`migrations_with_repository_framework_migrations`].
 #[cfg(feature = "db")]
 pub(super) const fn directory_migration_is_required(
-    directory_routing_enabled: bool,
+    directory_routing: DirectoryRouting,
     has_shards: bool,
     mode: RepositoryCommitHookQueueMigrationMode,
 ) -> bool {
-    directory_routing_enabled
+    matches!(directory_routing, DirectoryRouting::Enabled)
         && has_shards
         && matches!(mode, RepositoryCommitHookQueueMigrationMode::Runtime)
 }
@@ -1484,15 +1482,86 @@ pub(super) enum RepositoryCommitHookQueueMigrationMode {
     StaticBuild,
 }
 
+/// The framework tables the app's repositories need, which startup adds to the
+/// migration list. See [`migrations_with_repository_framework_migrations`].
+#[cfg(feature = "db")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct FrameworkTables {
+    /// A repository has commit hooks: the durable hook queue.
+    pub(super) hook_queue: bool,
+    /// A repository is versioned: the version history table.
+    pub(super) version_history: bool,
+    /// A derivation is registered: the derivations table.
+    pub(super) derivations: bool,
+}
+
+#[cfg(feature = "db")]
+impl FrameworkTables {
+    /// The tables the descriptors linked into this binary need.
+    pub(super) fn registered() -> Self {
+        Self {
+            hook_queue: crate::repository_commit_hooks::has_repository_commit_hook_descriptors(),
+            version_history: crate::version_history::has_versioned_repository_descriptors(),
+            derivations: crate::derivation::has_derivation_descriptors(),
+        }
+    }
+}
+
+/// The control-plane tables startup creates.
+#[cfg(feature = "db")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct ControlTables {
+    /// `_autumn_shard_directory`. See [`directory_migration_is_required`].
+    pub(super) directory: bool,
+    /// `_autumn_shard_map`. See [`shard_map_migration_is_required`].
+    pub(super) shard_map: bool,
+}
+
+/// Whether the shard set routes tenants through the control-DB directory.
+#[cfg(feature = "db")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DirectoryRouting {
+    /// The directory router, bound to the control primary pool.
+    Enabled,
+    /// An explicit router, or the hash router.
+    Disabled,
+}
+
+#[cfg(feature = "db")]
+impl DirectoryRouting {
+    /// Directory routing applies when the builder or the config asks for it
+    /// and no explicit `with_shard_router` is set, which always wins.
+    pub(super) const fn resolve(
+        explicit_router: Option<&Arc<dyn crate::sharding::ShardRouter>>,
+        builder_requested: bool,
+        config: &AutumnConfig,
+    ) -> Self {
+        if explicit_router.is_none()
+            && (builder_requested || config.database.directory_shard_router)
+        {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
+/// Whether [`resolve_shard_set`] starts the directory router's cache-invalidation
+/// listener. Only a runtime boot does: the listener opens control-DB connections.
+#[cfg(feature = "db")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DirectoryListener {
+    Spawn,
+    Skip,
+}
+
 #[cfg(feature = "db")]
 pub(super) fn migrations_with_repository_framework_migrations(
     mut migrations: Vec<crate::migrate::RegisteredMigrations>,
-    hook_queue_required: bool,
-    version_history_required: bool,
-    derivations_required: bool,
+    tables: FrameworkTables,
     mode: RepositoryCommitHookQueueMigrationMode,
 ) -> Vec<crate::migrate::RegisteredMigrations> {
-    if hook_queue_required
+    if tables.hook_queue
         && mode == RepositoryCommitHookQueueMigrationMode::Runtime
         && !shard_applied_sets_include(&migrations, REPOSITORY_COMMIT_HOOK_QUEUE_MIGRATION)
     {
@@ -1503,7 +1572,7 @@ pub(super) fn migrations_with_repository_framework_migrations(
             None,
         ));
     }
-    if version_history_required
+    if tables.version_history
         && mode == RepositoryCommitHookQueueMigrationMode::Runtime
         && !shard_applied_sets_include(&migrations, VERSION_HISTORY_MIGRATION)
     {
@@ -1514,7 +1583,7 @@ pub(super) fn migrations_with_repository_framework_migrations(
             None,
         ));
     }
-    if derivations_required
+    if tables.derivations
         && mode == RepositoryCommitHookQueueMigrationMode::Runtime
         && !shard_applied_sets_include(&migrations, DERIVATION_MIGRATION)
     {

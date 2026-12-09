@@ -1477,3 +1477,49 @@ fn undescribable_query_struct_keeps_the_old_single_parameter() {
     );
     assert_eq!(query_params[0].name, "SearchParams");
 }
+
+// ── A `TenantId` field is a string in the spec (ADR 0057) ──
+
+#[derive(serde::Serialize, serde::Deserialize, autumn_web::openapi::OpenApiSchema)]
+pub struct TenantScopedBody {
+    pub tenant_id: autumn_web::tenancy::TenantId,
+}
+
+#[post("/api/tenant-scoped")]
+async fn tenant_scoped_route(Json(_p): Json<TenantScopedBody>) -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({}))
+}
+
+#[test]
+fn a_tenant_id_field_is_a_string_in_the_spec() {
+    let route = __autumn_route_info_tenant_scoped_route().api_doc;
+    let config = OpenApiConfig::new("Demo", "1.0.0");
+    let spec = autumn_web::openapi::generate_spec(&config, &[&route]);
+    let components = spec.components.expect("components");
+    let resolve = |schema: &serde_json::Value| -> serde_json::Value {
+        schema["$ref"].as_str().map_or_else(
+            || schema.clone(),
+            |reference| {
+                let key = reference.trim_start_matches("#/components/schemas/");
+                components
+                    .schemas
+                    .get(key)
+                    .unwrap_or_else(|| panic!("component {key} present"))
+                    .clone()
+            },
+        )
+    };
+    let body = resolve(
+        &spec.paths["/api/tenant-scoped"]
+            .post
+            .as_ref()
+            .unwrap()
+            .request_body
+            .as_ref()
+            .unwrap()
+            .content["application/json"]
+            .schema,
+    );
+    let field = resolve(&body["properties"]["tenant_id"]);
+    assert_eq!(field["type"], "string", "tenant_id schema: {field}");
+}

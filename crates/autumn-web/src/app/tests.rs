@@ -14,13 +14,13 @@ use super::database::run_startup_migrations;
 use super::database::sqlite_sharding_unsupported_guard;
 #[cfg(feature = "db")]
 use super::database::{
-    DERIVATION_MIGRATION, REPOSITORY_COMMIT_HOOK_QUEUE_MIGRATION,
-    RepositoryCommitHookQueueMigrationMode, VERSION_HISTORY_MIGRATION,
-    apply_replica_migration_readiness, check_shard_replica_migration_parity,
-    configure_replica_migration_check, control_is_only_database, control_sets, control_takes,
-    directory_migration_is_required, migration_sets_for_disambiguation,
-    migrations_with_repository_framework_migrations, setup_database,
-    shard_map_migration_is_required, shard_sets,
+    DERIVATION_MIGRATION, DirectoryRouting, FrameworkTables,
+    REPOSITORY_COMMIT_HOOK_QUEUE_MIGRATION, RepositoryCommitHookQueueMigrationMode,
+    VERSION_HISTORY_MIGRATION, apply_replica_migration_readiness,
+    check_shard_replica_migration_parity, configure_replica_migration_check,
+    control_is_only_database, control_sets, control_takes, directory_migration_is_required,
+    migration_sets_for_disambiguation, migrations_with_repository_framework_migrations,
+    setup_database, shard_map_migration_is_required, shard_sets,
 };
 #[cfg(feature = "cluster")]
 use super::lifecycle::cluster_departure_wait;
@@ -3629,9 +3629,11 @@ fn hooked_repository_apps_include_hook_queue_framework_migration() {
             crate::migrate::MigrationScope::Everywhere,
             None,
         )],
-        true,
-        false,
-        false,
+        FrameworkTables {
+            hook_queue: true,
+            version_history: false,
+            derivations: false,
+        },
         RepositoryCommitHookQueueMigrationMode::Runtime,
     );
     let names = migration_names(&migrations);
@@ -3653,9 +3655,11 @@ fn hooked_repository_apps_include_hook_queue_framework_migration() {
 fn runtime_hooked_apps_include_hook_queue_framework_migration_without_app_migrations() {
     let migrations = migrations_with_repository_framework_migrations(
         Vec::new(),
-        true,
-        false,
-        false,
+        FrameworkTables {
+            hook_queue: true,
+            version_history: false,
+            derivations: false,
+        },
         RepositoryCommitHookQueueMigrationMode::Runtime,
     );
     let names = migration_names(&migrations);
@@ -3678,9 +3682,11 @@ fn versioned_repository_apps_include_version_history_framework_migration() {
             crate::migrate::MigrationScope::Everywhere,
             None,
         )],
-        false,
-        true,
-        false,
+        FrameworkTables {
+            hook_queue: false,
+            version_history: true,
+            derivations: false,
+        },
         RepositoryCommitHookQueueMigrationMode::Runtime,
     );
     let names = migration_names(&migrations);
@@ -3702,9 +3708,11 @@ fn versioned_repository_apps_include_version_history_framework_migration() {
 fn runtime_versioned_apps_include_version_history_framework_migration_without_app_migrations() {
     let migrations = migrations_with_repository_framework_migrations(
         Vec::new(),
-        false,
-        true,
-        false,
+        FrameworkTables {
+            hook_queue: false,
+            version_history: true,
+            derivations: false,
+        },
         RepositoryCommitHookQueueMigrationMode::Runtime,
     );
     let names = migration_names(&migrations);
@@ -3720,9 +3728,11 @@ fn runtime_versioned_apps_include_version_history_framework_migration_without_ap
 fn static_builds_do_not_auto_add_hook_queue_when_no_migrations_registered() {
     let migrations = migrations_with_repository_framework_migrations(
         Vec::new(),
-        true,
-        true,
-        true,
+        FrameworkTables {
+            hook_queue: true,
+            version_history: true,
+            derivations: true,
+        },
         RepositoryCommitHookQueueMigrationMode::StaticBuild,
     );
 
@@ -3738,14 +3748,30 @@ fn directory_migration_required_only_at_runtime_with_shards_and_routing() {
     use RepositoryCommitHookQueueMigrationMode::{Runtime, StaticBuild};
 
     // Routing on, shards present, runtime boot.
-    assert!(directory_migration_is_required(true, true, Runtime));
+    assert!(directory_migration_is_required(
+        DirectoryRouting::Enabled,
+        true,
+        Runtime
+    ));
 
     // A static build never creates the table, even with routing and shards.
-    assert!(!directory_migration_is_required(true, true, StaticBuild));
+    assert!(!directory_migration_is_required(
+        DirectoryRouting::Enabled,
+        true,
+        StaticBuild
+    ));
 
     // Routing off, or no shards.
-    assert!(!directory_migration_is_required(false, true, Runtime));
-    assert!(!directory_migration_is_required(true, false, Runtime));
+    assert!(!directory_migration_is_required(
+        DirectoryRouting::Disabled,
+        true,
+        Runtime
+    ));
+    assert!(!directory_migration_is_required(
+        DirectoryRouting::Enabled,
+        false,
+        Runtime
+    ));
 }
 
 #[test]
@@ -3767,9 +3793,11 @@ fn shard_map_migration_required_only_at_runtime_with_shards() {
 fn unhooked_apps_do_not_auto_add_hook_queue_framework_migration() {
     let migrations = migrations_with_repository_framework_migrations(
         Vec::new(),
-        false,
-        false,
-        false,
+        FrameworkTables {
+            hook_queue: false,
+            version_history: false,
+            derivations: false,
+        },
         RepositoryCommitHookQueueMigrationMode::Runtime,
     );
 
@@ -3789,9 +3817,11 @@ fn apps_with_a_derivation_include_the_derivation_state_migration() {
             crate::migrate::MigrationScope::Everywhere,
             None,
         )],
-        false,
-        false,
-        true,
+        FrameworkTables {
+            hook_queue: false,
+            version_history: false,
+            derivations: true,
+        },
         RepositoryCommitHookQueueMigrationMode::Runtime,
     );
     let names = migration_names(&migrations);
@@ -3819,9 +3849,11 @@ fn apps_without_a_derivation_do_not_get_the_state_table() {
             crate::migrate::MigrationScope::Everywhere,
             None,
         )],
-        false,
-        false,
-        false,
+        FrameworkTables {
+            hook_queue: false,
+            version_history: false,
+            derivations: false,
+        },
         RepositoryCommitHookQueueMigrationMode::Runtime,
     );
     assert!(
@@ -3900,9 +3932,11 @@ fn sharded_app_with_full_framework_still_gets_shard_required_sets() {
             crate::migrate::MigrationScope::Everywhere,
             None,
         )],
-        true,
-        true,
-        true,
+        FrameworkTables {
+            hook_queue: true,
+            version_history: true,
+            derivations: true,
+        },
         RepositoryCommitHookQueueMigrationMode::Runtime,
     );
 
@@ -5017,7 +5051,7 @@ async fn i18n_bundle_layer_is_applied_to_static_route_rendering() {
 #[tokio::test]
 async fn static_get_route_reading_tenant_fails_closed_for_every_tenancy_source() {
     async fn tenant_page(tenant: crate::tenancy::Tenant) -> String {
-        tenant.0
+        tenant.0.into_string()
     }
 
     for source in ["header", "subdomain", "session", "jwt"] {
@@ -5119,7 +5153,7 @@ async fn static_get_route_reading_tenant_fails_closed_for_every_tenancy_source()
 #[tokio::test]
 async fn failed_rebuild_leaves_preexisting_static_file_untouched() {
     async fn tenant_page(tenant: crate::tenancy::Tenant) -> String {
-        tenant.0
+        tenant.0.into_string()
     }
 
     let mut config = AutumnConfig::default();

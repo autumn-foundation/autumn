@@ -171,9 +171,11 @@ them against a live server.
 pub(super) fn render_docs_file(
     backend: autumn_web::config::DatabaseBackend,
     pascal_name: &str,
-    totp: bool,
-    magic_link: bool,
+    features: super::AuthFeatures,
 ) -> String {
+    let super::AuthFeatures {
+        totp, magic_link, ..
+    } = features;
     let totp_docs = if totp { TOTP_DOCS_SECTION } else { "" };
     let magic_link_docs = if magic_link {
         MAGIC_LINK_DOCS_SECTION

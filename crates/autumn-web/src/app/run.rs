@@ -1671,7 +1671,10 @@ impl AppBuilder {
             }
         };
         #[cfg(not(feature = "iroh"))]
-        if let Err(error) = crate::config::IrohConfig::check_feature(config.iroh.enabled, false) {
+        if let Err(error) = crate::config::IrohConfig::check_feature(
+            config.iroh.enabled,
+            crate::config::FeatureBuild::Absent,
+        ) {
             tracing::error!(error = %error, "iroh endpoint failed to start");
             #[cfg(feature = "managed-pg")]
             crate::managed_pg::emergency_stop_async().await;
@@ -1685,7 +1688,10 @@ impl AppBuilder {
             crate::cluster::install_from_config(&state, &config.cluster, &cluster_shutdown);
         // Without the `cluster` feature, boot refuses `enabled = true`.
         #[cfg(not(feature = "cluster"))]
-        let installed = crate::config::ClusterConfig::check_feature(config.cluster.enabled, false);
+        let installed = crate::config::ClusterConfig::check_feature(
+            config.cluster.enabled,
+            crate::config::FeatureBuild::Absent,
+        );
         if let Err(error) = installed {
             tracing::error!(error = %error, "cluster installation failed");
             #[cfg(feature = "managed-pg")]

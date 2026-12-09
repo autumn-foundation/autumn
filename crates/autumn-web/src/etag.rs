@@ -147,7 +147,10 @@ impl ETag {
         } else {
             format!("\"{}\"", self.tag)
         };
-        HeaderValue::from_str(&formatted).unwrap_or_else(|_| HeaderValue::from_static(""))
+        // `from_bytes` keeps obs-text (bytes from 0x80) that `from_str`
+        // rejects since `http` 1.6, so a non-ASCII tag still round-trips.
+        HeaderValue::from_bytes(formatted.as_bytes())
+            .unwrap_or_else(|_| HeaderValue::from_static(""))
     }
 
     /// Returns `true` if one raw `If-None-Match` field matches this `ETag`.

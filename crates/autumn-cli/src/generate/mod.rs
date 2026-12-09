@@ -802,16 +802,18 @@ mod tests {
             ("auth", |root| {
                 // Every optional table too: recovery codes, magic-link tokens,
                 // OAuth identities, WebAuthn credentials.
-                crate::generate::auth::plan_auth_full_ex2(
+                crate::generate::auth::plan_auth_full_ex(
                     root,
                     "User",
                     TS,
                     &crate::generate::auth::AuthOAuthOptions {
                         providers: vec!["github".to_owned()],
                     },
-                    true,
-                    true,
-                    true,
+                    crate::generate::auth::AuthFeatures {
+                        totp: true,
+                        passkeys: true,
+                        magic_link: true,
+                    },
                 )
             }),
             ("mailer --list-unsubscribe", |root| {

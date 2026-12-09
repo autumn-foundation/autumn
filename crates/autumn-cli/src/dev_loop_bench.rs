@@ -258,7 +258,15 @@ pub fn check_budget(
     let (diagnosis, next_action) = if passed {
         (String::new(), String::new())
     } else {
-        build_diagnostics(class, &stats, budget, p95_exceeded, max_exceeded)
+        build_diagnostics(
+            class,
+            &stats,
+            budget,
+            Overrun {
+                p95: p95_exceeded,
+                max: max_exceeded,
+            },
+        )
     };
 
     BudgetCheckResult {
@@ -276,13 +284,23 @@ pub fn check_budget(
     }
 }
 
+/// Which limits of a [`LatencyBudget`] a class went over.
+#[derive(Debug, Clone, Copy)]
+struct Overrun {
+    p95: bool,
+    max: bool,
+}
+
 fn build_diagnostics(
     class: ChangeClass,
     stats: &ClassStats,
     budget: &LatencyBudget,
-    p95_exceeded: bool,
-    max_exceeded: bool,
+    overrun: Overrun,
 ) -> (String, String) {
+    let Overrun {
+        p95: p95_exceeded,
+        max: max_exceeded,
+    } = overrun;
     let mut parts = Vec::new();
 
     if p95_exceeded {
@@ -451,20 +469,60 @@ pub fn format_human_summary(report: &FullReport) -> String {
 
 // ── CLI entry point ──────────────────────────────────────────────────────────
 
+/// How a benchmark report is printed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReportFormat {
+    /// A human summary.
+    #[default]
+    Human,
+    /// `--json`: the machine report.
+    Json,
+}
+
+impl ReportFormat {
+    /// The format `--json` selects.
+    #[must_use]
+    pub const fn from_json_flag(json: bool) -> Self {
+        if json { Self::Json } else { Self::Human }
+    }
+}
+
+/// Where a benchmark report goes, and whether a failed budget fails the run.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReportSink<'a> {
+    /// `--json`.
+    pub format: ReportFormat,
+    /// `--output`: also write the machine report to this path.
+    pub output: Option<&'a str>,
+    /// `--fail-on-regression`: exit 1 when the report did not pass.
+    pub fail_on_regression: bool,
+}
+
+/// Whether a benchmark command measures, or only prints its budget table.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BenchMode {
+    /// Run the measurement.
+    #[default]
+    Measure,
+    /// `--dry-run`: print the budget table and exit.
+    DryRun,
+}
+
+impl BenchMode {
+    /// The mode `--dry-run` selects.
+    #[must_use]
+    pub const fn from_dry_run_flag(dry_run: bool) -> Self {
+        if dry_run { Self::DryRun } else { Self::Measure }
+    }
+}
+
 /// Run the dev-loop benchmark command.
 ///
 /// In CI or scheduled runs this drives `autumn dev`, injects file changes,
 /// measures end-to-end latency, and writes the report. In `--dry-run` mode
 /// it prints the budget table and exits without starting any server.
-pub fn run(
-    example: &str,
-    runs: u32,
-    output: Option<&str>,
-    json: bool,
-    fail_on_regression: bool,
-    dry_run: bool,
-) -> i32 {
-    if dry_run {
+pub fn run(example: &str, runs: u32, sink: ReportSink<'_>, mode: BenchMode) -> i32 {
+    if mode == BenchMode::DryRun {
         print_budget_table();
         return 0;
     }
@@ -491,7 +549,7 @@ pub fn run(
         prepare_ms: None,
     };
 
-    emit_report(&report, json, output, fail_on_regression)
+    emit_report(&report, sink)
 }
 
 /// Print a report (human or JSON), optionally write it to `output`, and return the
@@ -501,16 +559,16 @@ pub fn run(
 /// [`crate::cold_start_driver::run_cold_start`] so both emit identically. Returns
 /// non-zero when a requested `--output` write fails (so CI never proceeds with a
 /// missing report) or when `fail_on_regression` is set and the report did not pass.
-pub fn emit_report(
-    report: &FullReport,
-    json: bool,
-    output: Option<&str>,
-    fail_on_regression: bool,
-) -> i32 {
+pub fn emit_report(report: &FullReport, sink: ReportSink<'_>) -> i32 {
+    let ReportSink {
+        format,
+        output,
+        fail_on_regression,
+    } = sink;
     let human = format_human_summary(report);
     let machine = format_json_report(report);
 
-    if json {
+    if format == ReportFormat::Json {
         println!("{machine}");
     } else {
         println!("{human}");
@@ -1331,16 +1389,16 @@ pub fn format_overload_human(report: &OverloadReport) -> String {
 /// Print a report (human or JSON), optionally write it to `output`, and return
 /// the process exit code. Mirrors [`emit_report`] for the warm/cold-start
 /// benchmarks so all three benchmark modes behave identically at the CLI edge.
-pub fn emit_overload_report(
-    report: &OverloadReport,
-    json: bool,
-    output: Option<&str>,
-    fail_on_regression: bool,
-) -> i32 {
+pub fn emit_overload_report(report: &OverloadReport, sink: ReportSink<'_>) -> i32 {
+    let ReportSink {
+        format,
+        output,
+        fail_on_regression,
+    } = sink;
     let human = format_overload_human(report);
     let machine = format_overload_json(report);
 
-    if json {
+    if format == ReportFormat::Json {
         println!("{machine}");
     } else {
         println!("{human}");
@@ -1863,33 +1921,78 @@ mod tests {
 
     #[test]
     fn run_dry_run_returns_zero_and_prints_table() {
-        let exit = run("examples/hello", 5, None, false, false, true);
+        let exit = run(
+            "examples/hello",
+            5,
+            ReportSink {
+                format: ReportFormat::Human,
+                output: None,
+                fail_on_regression: false,
+            },
+            BenchMode::DryRun,
+        );
         assert_eq!(exit, 0);
     }
 
     #[test]
     fn run_hello_example_normal_mode_returns_zero() {
-        let exit = run("examples/hello", 3, None, false, false, false);
+        let exit = run(
+            "examples/hello",
+            3,
+            ReportSink {
+                format: ReportFormat::Human,
+                output: None,
+                fail_on_regression: false,
+            },
+            BenchMode::Measure,
+        );
         assert_eq!(exit, 0);
     }
 
     #[test]
     fn run_json_flag_returns_zero() {
-        let exit = run("examples/hello", 3, None, true, false, false);
+        let exit = run(
+            "examples/hello",
+            3,
+            ReportSink {
+                format: ReportFormat::Json,
+                output: None,
+                fail_on_regression: false,
+            },
+            BenchMode::Measure,
+        );
         assert_eq!(exit, 0);
     }
 
     #[test]
     fn run_todo_example_uses_db_path() {
         // exercises the `contains("todo")` branch in build_placeholder_results
-        let exit = run("examples/todo-app", 3, None, false, false, false);
+        let exit = run(
+            "examples/todo-app",
+            3,
+            ReportSink {
+                format: ReportFormat::Human,
+                output: None,
+                fail_on_regression: false,
+            },
+            BenchMode::Measure,
+        );
         assert_eq!(exit, 0);
     }
 
     #[test]
     fn run_blog_example_uses_db_path() {
         // exercises the `contains("blog")` branch in build_placeholder_results
-        let exit = run("examples/blog", 3, None, false, false, false);
+        let exit = run(
+            "examples/blog",
+            3,
+            ReportSink {
+                format: ReportFormat::Human,
+                output: None,
+                fail_on_regression: false,
+            },
+            BenchMode::Measure,
+        );
         assert_eq!(exit, 0);
     }
 
@@ -1897,7 +2000,16 @@ mod tests {
     fn run_fail_on_regression_with_passing_placeholder_still_zero() {
         // Placeholder results are all-zero ms which always passes the budget,
         // so --fail-on-regression must not trip with the placeholder driver.
-        let exit = run("examples/hello", 3, None, false, true, false);
+        let exit = run(
+            "examples/hello",
+            3,
+            ReportSink {
+                format: ReportFormat::Human,
+                output: None,
+                fail_on_regression: true,
+            },
+            BenchMode::Measure,
+        );
         assert_eq!(exit, 0);
     }
 
@@ -1905,7 +2017,16 @@ mod tests {
     fn run_output_writes_valid_json_to_file() {
         let tmp = tempfile::NamedTempFile::new().expect("tempfile");
         let path = tmp.path().to_str().unwrap().to_string();
-        let exit = run("examples/hello", 3, Some(&path), false, false, false);
+        let exit = run(
+            "examples/hello",
+            3,
+            ReportSink {
+                format: ReportFormat::Human,
+                output: Some(&path),
+                fail_on_regression: false,
+            },
+            BenchMode::Measure,
+        );
         assert_eq!(exit, 0);
         let content = std::fs::read_to_string(&path).expect("report file");
         let json = serde_json::from_str::<serde_json::Value>(&content)
@@ -1924,10 +2045,12 @@ mod tests {
         let exit = run(
             "examples/hello",
             3,
-            Some("/dev/full/nonexistent/path/report.json"),
-            false,
-            false,
-            false,
+            ReportSink {
+                format: ReportFormat::Human,
+                output: Some("/dev/full/nonexistent/path/report.json"),
+                fail_on_regression: false,
+            },
+            BenchMode::Measure,
         );
         assert_eq!(exit, 1);
     }
@@ -2645,7 +2768,17 @@ mod tests {
     #[test]
     fn emit_overload_report_dry_run_style_returns_zero_when_passing() {
         let report = build_overload_report(64, 200, 2, &passing_overload_stats());
-        assert_eq!(emit_overload_report(&report, true, None, true), 0);
+        assert_eq!(
+            emit_overload_report(
+                &report,
+                ReportSink {
+                    format: ReportFormat::Json,
+                    fail_on_regression: true,
+                    ..ReportSink::default()
+                }
+            ),
+            0
+        );
     }
 
     #[test]
@@ -2653,9 +2786,28 @@ mod tests {
         let mut stats = passing_overload_stats();
         stats.admitted_samples_ms = vec![10_000; 5];
         let report = build_overload_report(64, 200, 2, &stats);
-        assert_eq!(emit_overload_report(&report, true, None, true), 1);
+        assert_eq!(
+            emit_overload_report(
+                &report,
+                ReportSink {
+                    format: ReportFormat::Json,
+                    fail_on_regression: true,
+                    ..ReportSink::default()
+                }
+            ),
+            1
+        );
         // Without --fail-on-regression the exit code stays 0 (visibility only).
-        assert_eq!(emit_overload_report(&report, true, None, false), 0);
+        assert_eq!(
+            emit_overload_report(
+                &report,
+                ReportSink {
+                    format: ReportFormat::Json,
+                    ..ReportSink::default()
+                }
+            ),
+            0
+        );
     }
 
     #[test]

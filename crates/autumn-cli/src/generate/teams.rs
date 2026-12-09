@@ -1583,7 +1583,7 @@ pub async fn create_invitation(
         ));
     }
 
-    let org_id: i64 = tenant_id.parse().map_err(|_| {
+    let org_id: i64 = tenant_id.as_str().parse().map_err(|_| {
         AutumnError::internal_server_error_msg("Corrupt organization id in session")
     })?;
     let Some(organization) = org_repo.find_by_id(org_id).await? else {
@@ -1664,7 +1664,7 @@ pub async fn create_invitation(
 
                 diesel::insert_into(invitations::table)
                     .values(&InsertInvitation {
-                        tenant_id,
+                        tenant_id: tenant_id.into_string(),
                         email: insert_email,
                         role: insert_role,
                         token_hash,
@@ -2589,7 +2589,7 @@ pub async fn change_role(
             // already holds, each transaction ends up waiting on a row
             // the other holds, and Postgres aborts one with no retry
             // (Codex review finding).
-            let org_id: i64 = tenant_id.parse().map_err(|_| {
+            let org_id: i64 = tenant_id.as_str().parse().map_err(|_| {
                 AutumnError::internal_server_error_msg("Corrupt organization id in session")
             })?;
             ::autumn_web::maybe_for_update!(organizations::table.find(org_id))
@@ -2694,7 +2694,7 @@ pub async fn remove_member(
             // below — matching `remove_all_memberships_on_conn`'s and
             // `change_role`'s lock order (see `change_role`'s comment for
             // the full deadlock rationale; Codex review finding).
-            let org_id: i64 = tenant_id.parse().map_err(|_| {
+            let org_id: i64 = tenant_id.as_str().parse().map_err(|_| {
                 AutumnError::internal_server_error_msg("Corrupt organization id in session")
             })?;
             ::autumn_web::maybe_for_update!(organizations::table.find(org_id))

@@ -957,6 +957,19 @@ struct Entry<E: FleetEngine> {
 /// count from 1, so such an entry is the first LRU victim.
 const BACKGROUND_SEQ: u64 = 0;
 
+/// What an open of a fleet database may do when its file is missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenKind {
+    /// A request open: restore a missing database from its replica, else
+    /// create it.
+    Create,
+    /// A request open: restore a missing database from its replica, else
+    /// fail with [`FleetError::NotFound`].
+    Existing,
+    /// A background open: no restore, no create, and refused for room.
+    Background,
+}
+
 default_engine! {
 /// A database [`DatabaseFleet::open_background`] returned.
 #[derive(Debug)]
@@ -1833,7 +1846,12 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         create: bool,
     ) -> Result<FleetDatabase<E>, FleetError> {
         // Only a background claim reports no room.
-        self.open_entry(key, create, false)
+        let kind = if create {
+            OpenKind::Create
+        } else {
+            OpenKind::Existing
+        };
+        self.open_entry(key, kind)
             .await?
             .map(|opened| opened.db)
             .ok_or_else(|| FleetError::Unavailable {
@@ -1858,7 +1876,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         &self,
         key: &FleetDbKey,
     ) -> Result<Option<BackgroundOpen<E>>, FleetError> {
-        self.open_entry(key, false, true).await
+        self.open_entry(key, OpenKind::Background).await
     }
 
     /// Close `key` if a background open opened it, nothing else used it since,
@@ -1884,14 +1902,14 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         closing
     }
 
-    /// Open through the key's entry. A `background` open is refused for room
-    /// (`Ok(None)`) and does not mark the entry used.
+    /// Open through the key's entry. A [`OpenKind::Background`] open is
+    /// refused for room (`Ok(None)`) and does not mark the entry used.
     async fn open_entry(
         &self,
         key: &FleetDbKey,
-        create: bool,
-        background: bool,
+        kind: OpenKind,
     ) -> Result<Option<BackgroundOpen<E>>, FleetError> {
+        let background = kind == OpenKind::Background;
         self.check_key(key)?;
         let mut deadline = None;
         // The closes this call started for room, to wait for them.
@@ -1917,8 +1935,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             };
             // No await between the claim and the spawn, so a cancelled caller
             // cannot leave an entry without an opener.
-            let opener =
-                elected.then(|| self.spawn_opener(key, create, !background, epoch, &entry));
+            let opener = elected.then(|| self.spawn_opener(key, kind, epoch, &entry));
             let result = match (entry.cell.get(), opener) {
                 (Some(db), _) => Ok(db.clone()),
                 (None, Some(opener)) => opener.await.unwrap_or_else(|error| {
@@ -1986,8 +2003,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
     fn spawn_opener(
         &self,
         key: &FleetDbKey,
-        create: bool,
-        restore: bool,
+        kind: OpenKind,
         epoch: Option<crate::lock::FencingToken>,
         entry: &Arc<Entry<E>>,
     ) -> tokio::task::JoinHandle<Result<FleetDatabase<E>, FleetError>> {
@@ -1997,11 +2013,7 @@ impl<E: FleetEngine> DatabaseFleet<E> {
             entry: Arc::clone(entry),
         };
         tokio::spawn(async move {
-            match guard
-                .fleet
-                .open_now(guard.key.clone(), create, restore, epoch)
-                .await
-            {
+            match guard.fleet.open_now(guard.key.clone(), kind, epoch).await {
                 Ok(db) => {
                     let _ = guard.entry.cell.set(db.clone());
                     // The caller may be gone; the cap is the opener's to keep.
@@ -2176,14 +2188,12 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         }
     }
 
-    /// `restore`: a missing database may come back from its replica. A
-    /// background open passes `false`, so it never brings back a deleted
-    /// database.
+    /// A request open may bring a missing database back from its replica. A
+    /// background open does not, so it never brings back a deleted database.
     async fn open_now(
         &self,
         key: FleetDbKey,
-        create: bool,
-        restore: bool,
+        kind: OpenKind,
         epoch: Option<crate::lock::FencingToken>,
     ) -> Result<FleetDatabase<E>, FleetError> {
         let path = self.path_of(&key);
@@ -2193,14 +2203,14 @@ impl<E: FleetEngine> DatabaseFleet<E> {
         // logs the warning when the plugin installed no replica.
         self.warn_if_unreplicated(self.inner.ownership.get().is_some());
         let mut existed = self.inner.engine.exists(&path);
-        if !existed && restore {
+        if !existed && kind != OpenKind::Background {
             existed = self.restore_missing(&key, &path).await?;
         }
         if existed && let Some(epoch) = epoch {
             self.check_epoch_stamp(&key, &path, epoch).await?;
         }
         if !existed {
-            if !create {
+            if kind != OpenKind::Create {
                 return Err(FleetError::NotFound { name });
             }
             self.purge_before_create(&key, false).await?;
@@ -4584,6 +4594,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_not_a_database_keeps_its_cause() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("garbage.db");
+        std::fs::write(&path, vec![0x5a_u8; 4096]).unwrap();
+        match exclusive_guard(&path, "garbage") {
+            Err(FleetError::Unavailable { name, detail }) => {
+                assert_eq!(name, "garbage");
+                assert!(detail.contains("not a database"), "{detail}");
+            }
+            Err(other) => panic!("expected Unavailable with the cause, got {other:?}"),
+            Ok(_) => panic!("a file that is not a database opened"),
+        }
+    }
+
+    #[test]
     fn held_access_keeps_other_openers_out() {
         let tmp = tempfile::tempdir().unwrap();
         let path = plain_database(tmp.path());
@@ -6326,7 +6351,7 @@ mod tests {
         let Next::Open(entry, true) = fleet.claim_entry(&key, false).unwrap() else {
             panic!("expected to make the entry");
         };
-        let opener = fleet.spawn_opener(&key, true, true, None, &entry);
+        let opener = fleet.spawn_opener(&key, OpenKind::Create, None, &entry);
         let (taken, held, drain) = fleet.begin_exclusive(&key, true).unwrap().unwrap();
         // The drain is in first: no new opener gets an entry.
         assert!(matches!(

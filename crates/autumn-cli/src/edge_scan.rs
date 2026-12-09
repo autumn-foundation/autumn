@@ -137,8 +137,8 @@ mod target_cfg;
 
 pub use self::attrs::meta_cfg_excludes;
 pub use self::features::{
-    enabled_features_with_defaults, find_governing_workspace, implicit_feature_is_suppressed,
-    resolver_v1_is_in_effect,
+    DefaultFeatures, enabled_features_with_defaults, find_governing_workspace,
+    implicit_feature_is_suppressed, resolver_v1_is_in_effect,
 };
 pub use self::resolve::resolve_edge_scan_with_extra_file;
 #[cfg(test)]
@@ -650,7 +650,7 @@ fn scan_sources_with_features(
 /// Scan a set of in-memory `(file, source)` pairs, treating every feature as
 /// off (so a `#[cfg(feature = "...")]`-gated `#[edge]` function is excluded
 /// unless a `not(...)` around it makes that resolve to true). Most unit tests
-/// in this module — and in `build.rs`'s and `doctor.rs`'s own test modules —
+/// in this module — and in `build.rs`'s and `doctor/`'s own test modules —
 /// drive this directly with inline source strings; a test that exercises
 /// `#[cfg(...)]` evaluation against a specific feature set uses
 /// [`scan_sources_with_features`] instead.

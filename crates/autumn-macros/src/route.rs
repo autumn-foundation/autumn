@@ -67,13 +67,8 @@ pub fn route_macro(
     // errors from the emitted edge companion.
     let edge = crate::edge::detect(&input_fn);
     if let Some(marking) = edge
-        && let Some(err) = reject_ineligible_edge_route(
-            http_method,
-            &input_fn,
-            !interceptors.is_empty(),
-            marking.needs_identity,
-            marking.span,
-        )
+        && let Some(err) =
+            reject_ineligible_edge_route(http_method, &input_fn, !interceptors.is_empty(), marking)
     {
         return err;
     }
@@ -495,9 +490,13 @@ fn reject_ineligible_edge_route(
     http_method: &str,
     input_fn: &syn::ItemFn,
     has_interceptors: bool,
-    needs_identity: bool,
-    span: Span,
+    marking: crate::edge::EdgeMarking,
 ) -> Option<TokenStream> {
+    let crate::edge::EdgeMarking {
+        needs_identity,
+        span,
+        ..
+    } = marking;
     if http_method != "GET" {
         return Some(syn::Error::new(span, EDGE_METHOD_ERROR).to_compile_error());
     }

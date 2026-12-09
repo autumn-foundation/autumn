@@ -24,19 +24,82 @@ use sha2::{Digest, Sha256};
 
 use crate::edge_scan::{EdgeFn, EdgeScan};
 
+/// The cargo profile of an `autumn build`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BuildProfile {
+    /// `--debug`: the `dev` profile.
+    Debug,
+    /// The default: `--release`.
+    #[default]
+    Release,
+}
+
+impl BuildProfile {
+    /// The profile `--debug` selects.
+    #[must_use]
+    pub const fn from_debug_flag(debug: bool) -> Self {
+        if debug { Self::Debug } else { Self::Release }
+    }
+
+    /// `true` for [`Self::Debug`].
+    #[must_use]
+    pub const fn is_debug(self) -> bool {
+        matches!(self, Self::Debug)
+    }
+}
+
+/// Whether `autumn build` was asked for the edge capsule.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EdgeRequest {
+    /// No `--edge`: a release build makes the capsule when there are edge routes.
+    #[default]
+    Auto,
+    /// `--edge`: make the capsule, also in a debug build.
+    Forced,
+}
+
+impl EdgeRequest {
+    /// The request `--edge` selects.
+    #[must_use]
+    pub const fn from_flag(edge: bool) -> Self {
+        if edge { Self::Forced } else { Self::Auto }
+    }
+}
+
+/// The flags of one `autumn build`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BuildOptions<'a> {
+    /// `--debug`.
+    pub profile: BuildProfile,
+    /// `--embed`: bake `static/` and the i18n locales into the binary.
+    pub embed: bool,
+    /// `--edge`.
+    pub edge: EdgeRequest,
+    /// `--package`.
+    pub package: Option<&'a str>,
+    /// `--bin`.
+    pub bin: Option<&'a str>,
+    /// `--features`.
+    pub features: Option<&'a str>,
+    /// `--auditable`: compile through `cargo auditable`.
+    pub auditable: bool,
+}
+
 /// Build the `cargo build` command for the static pipeline.
 ///
 /// Factored out so the flags are unit-testable. With `embed`, the
 /// `autumn-web/embed-assets` feature is enabled so the binary bakes in the
 /// `static/` tree (and its manifest) plus i18n locales.
-fn build_cargo_command(
-    debug: bool,
-    embed: bool,
-    package: Option<&str>,
-    bin: Option<&str>,
-    extra_features: Option<&str>,
-    auditable: bool,
-) -> Command {
+fn build_cargo_command(opts: &BuildOptions<'_>) -> Command {
+    let BuildOptions {
+        profile,
+        embed,
+        package,
+        bin,
+        features: extra_features,
+        auditable,
+        ..
+    } = *opts;
     let mut cargo = Command::new("cargo");
     // `cargo auditable build` embeds the resolved dependency list in the binary (a `.dep-v0`
     // section), so a deployed binary can report its crate versions with no source tree or
@@ -49,7 +112,7 @@ fn build_cargo_command(
         cargo.arg("auditable");
     }
     cargo.arg("build");
-    if !debug {
+    if !profile.is_debug() {
         cargo.arg("--release");
     }
     if let Some(pkg) = package {
@@ -128,9 +191,11 @@ fn static_render_allows_empty(plan: EdgePlan) -> bool {
 /// `--embed` does not change the plan: the capsule follows the embed build.
 pub const fn plan_edge_step(
     has_edge_routes: bool,
-    edge_flag: bool,
-    debug: bool,
+    edge: EdgeRequest,
+    profile: BuildProfile,
 ) -> Result<EdgePlan, &'static str> {
+    let edge_flag = matches!(edge, EdgeRequest::Forced);
+    let debug = profile.is_debug();
     if edge_flag && !has_edge_routes {
         return Err(EDGE_NO_ROUTES_ERROR);
     }
@@ -182,9 +247,9 @@ fn build_edge_cargo_command(package: Option<&str>, features: Option<&str>) -> Co
 ///
 /// `rustc` happily prints the libdir path for *any* known triple whether or not
 /// its standard library is installed, so a successful exit proves nothing on its
-/// own — the directory has to exist. Pure half of [`edge_target_installed`].
-pub const fn edge_target_installed_from_probe(probe_ok: bool, libdir_exists: bool) -> bool {
-    probe_ok && libdir_exists
+/// own — the directory has to exist.
+pub fn edge_target_installed_from_probe(probe_ok: bool, libdir: &Path) -> bool {
+    probe_ok && libdir.is_dir()
 }
 
 /// Grade `rustup target list --installed` output — the fallback probe for
@@ -202,10 +267,7 @@ pub fn edge_target_installed() -> bool {
         .output()
     {
         let libdir = String::from_utf8_lossy(&out.stdout);
-        return edge_target_installed_from_probe(
-            out.status.success(),
-            Path::new(libdir.trim()).is_dir(),
-        );
+        return edge_target_installed_from_probe(out.status.success(), Path::new(libdir.trim()));
     }
     Command::new("rustup")
         .args(["target", "list", "--installed"])
@@ -427,13 +489,16 @@ fn edge_scan_requested_features(features: Option<&str>, embed: bool) -> Vec<&str
 /// feature injection for an `--embed` build. Without it, a sole
 /// `#[cfg(feature = "embed-assets")] #[edge]` handler looks scanned-out and
 /// the embed build makes no capsule for it (Codex review on #2739, round 10).
-fn resolve_project_edge_scan(
-    debug: bool,
-    embed: bool,
-    package: Option<&str>,
-    bin: Option<&str>,
-    features: Option<&str>,
-) -> EdgeScan {
+fn resolve_project_edge_scan(opts: &BuildOptions<'_>) -> EdgeScan {
+    let BuildOptions {
+        profile,
+        embed,
+        package,
+        bin,
+        features,
+        ..
+    } = *opts;
+    let debug = profile.is_debug();
     let cwd = std::env::current_dir().expect("current dir");
     let root = if package.is_none() && bin.is_none() && cwd.join("src").is_dir() {
         cwd
@@ -473,14 +538,8 @@ fn run_cargo_or_exit(mut cargo: Command) {
 ///    fingerprinted tree into the binary.
 ///
 /// `run` builds the edge capsule after this, when the plan asks for it.
-fn build_embedded(
-    debug: bool,
-    profile: &str,
-    package: Option<&str>,
-    bin: Option<&str>,
-    features: Option<&str>,
-    auditable: bool,
-) {
+fn build_embedded(opts: &BuildOptions<'_>, profile: &str) {
+    let (debug, package, bin) = (opts.profile.is_debug(), opts.package, opts.bin);
     // Resolve the selected package's directory so `-p <pkg>` fingerprints that
     // package's `static/` (which `embed_static!` reads via $CARGO_MANIFEST_DIR),
     // not whatever `static/` happens to sit next to the CLI's cwd.
@@ -492,18 +551,20 @@ fn build_embedded(
     eprintln!("Compiling ({profile} profile)...");
     // Phase 1: compile without embed-assets so build scripts populate static/. Extra features
     // are passed here too, or apps wiring ManagedPostgresPoolProvider fail to compile.
-    run_cargo_or_exit(build_cargo_command(
-        debug, false, package, bin, features, auditable,
-    ));
+    run_cargo_or_exit(build_cargo_command(&BuildOptions {
+        embed: false,
+        ..*opts
+    }));
 
     eprintln!("\nFingerprinting static assets for embedding...");
     fingerprint_assets_in(&static_dir);
 
     eprintln!("\nEmbedding assets and locales into the binary...");
     // Phase 3: recompile WITH embed-assets so include_dir! bakes the tree in.
-    run_cargo_or_exit(build_cargo_command(
-        debug, true, package, bin, features, auditable,
-    ));
+    run_cargo_or_exit(build_cargo_command(&BuildOptions {
+        embed: true,
+        ..*opts
+    }));
 
     eprintln!("\n\u{1F342} Build complete! Assets and locales embedded into the binary.");
 }
@@ -566,18 +627,17 @@ fn effective_package<'a>(
 }
 
 /// Run the static build pipeline.
-// Each flag is an independent switch on one pipeline, called from a single match arm, so an
-// options struct would add a type without removing an argument.
-#[allow(clippy::fn_params_excessive_bools)]
-pub fn run(
-    debug: bool,
-    embed: bool,
-    edge: bool,
-    package: Option<&str>,
-    bin: Option<&str>,
-    features: Option<&str>,
-    auditable: bool,
-) {
+pub fn run(opts: &BuildOptions<'_>) {
+    let BuildOptions {
+        profile: build_profile,
+        embed,
+        edge,
+        package,
+        bin,
+        features,
+        ..
+    } = *opts;
+    let debug = build_profile.is_debug();
     eprintln!("\u{1F342} autumn build\n");
 
     // ── Diesel table width ───────────────────────────────────────────────────
@@ -596,13 +656,13 @@ pub fn run(
     // Before any cargo invocation: the scan is pure source reading, so a flag/scan conflict
     // (`--edge` with nothing to compile) is reported in milliseconds, not after a full native
     // build. `run_edge_capsule_build` compiles the capsule later.
-    let edge_scan = resolve_project_edge_scan(debug, embed, package, bin, features);
+    let edge_scan = resolve_project_edge_scan(opts);
     // A warning, not a stop: the scan reads every file under `src/`, also one
     // that no `mod` declares. rustc stops a real case with the macro's error.
     if let Some(warning) = format_unsupported_warning(&edge_scan.unsupported()) {
         eprintln!("{warning}\n");
     }
-    let plan = plan_edge_step(!edge_scan.is_empty(), edge, debug).unwrap_or_else(|error| {
+    let plan = plan_edge_step(!edge_scan.is_empty(), edge, build_profile).unwrap_or_else(|error| {
         eprintln!("\u{2717} {error}");
         std::process::exit(1);
     });
@@ -627,7 +687,7 @@ pub fn run(
     // (which needs `#[static_get]` routes and runtime state), so dynamic-server apps get a
     // single binary without a database or pre-render step.
     if embed {
-        build_embedded(debug, profile, package, bin, features, auditable);
+        build_embedded(opts, profile);
         if plan == EdgePlan::Build {
             let resolved_pkg = find_binary(debug, package, bin).2;
             run_edge_capsule_build(
@@ -640,9 +700,7 @@ pub fn run(
     }
 
     eprintln!("Compiling ({profile} profile)...");
-    run_cargo_or_exit(build_cargo_command(
-        debug, embed, package, bin, features, auditable,
-    ));
+    run_cargo_or_exit(build_cargo_command(opts));
 
     // Resolve the selected package's directory before fingerprinting so that
     // when --bin selects a member of a workspace without -p, we fingerprint
@@ -1057,17 +1115,29 @@ mod tests {
         bin: Option<&str>,
         extra_features: Option<&str>,
     ) -> Vec<String> {
-        build_cargo_command(debug, embed, package, bin, extra_features, false)
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect()
+        build_cargo_command(&BuildOptions {
+            profile: BuildProfile::from_debug_flag(debug),
+            embed,
+            package,
+            bin,
+            features: extra_features,
+            ..BuildOptions::default()
+        })
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
     }
 
     fn cargo_args_auditable(debug: bool, embed: bool, auditable: bool) -> Vec<String> {
-        build_cargo_command(debug, embed, None, None, None, auditable)
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect()
+        build_cargo_command(&BuildOptions {
+            profile: BuildProfile::from_debug_flag(debug),
+            embed,
+            auditable,
+            ..BuildOptions::default()
+        })
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
     }
 
     #[test]
@@ -1257,9 +1327,11 @@ mod tests {
         // `rustc --print target-libdir` prints a path for any *known* triple,
         // installed or not — only the directory's existence proves the std
         // library is there.
-        assert!(edge_target_installed_from_probe(true, true));
-        assert!(!edge_target_installed_from_probe(true, false));
-        assert!(!edge_target_installed_from_probe(false, true));
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(edge_target_installed_from_probe(true, dir.path()));
+        assert!(!edge_target_installed_from_probe(true, &missing));
+        assert!(!edge_target_installed_from_probe(false, dir.path()));
     }
 
     #[test]
@@ -1274,24 +1346,36 @@ mod tests {
 
     #[test]
     fn edge_plan_release_build_with_routes_compiles_capsule() {
-        assert_eq!(plan_edge_step(true, false, false), Ok(EdgePlan::Build));
+        assert_eq!(
+            plan_edge_step(true, EdgeRequest::Auto, BuildProfile::Release),
+            Ok(EdgePlan::Build)
+        );
     }
 
     #[test]
     fn edge_plan_debug_build_skips_with_a_note_unless_flagged() {
-        assert_eq!(plan_edge_step(true, false, true), Ok(EdgePlan::SkipDebug));
-        assert_eq!(plan_edge_step(true, true, true), Ok(EdgePlan::Build));
+        assert_eq!(
+            plan_edge_step(true, EdgeRequest::Auto, BuildProfile::Debug),
+            Ok(EdgePlan::SkipDebug)
+        );
+        assert_eq!(
+            plan_edge_step(true, EdgeRequest::Forced, BuildProfile::Debug),
+            Ok(EdgePlan::Build)
+        );
     }
 
     #[test]
     fn edge_plan_without_routes_skips_silently() {
-        assert_eq!(plan_edge_step(false, false, false), Ok(EdgePlan::Skip));
+        assert_eq!(
+            plan_edge_step(false, EdgeRequest::Auto, BuildProfile::Release),
+            Ok(EdgePlan::Skip)
+        );
     }
 
     #[test]
     fn edge_plan_flag_without_routes_is_an_actionable_error() {
         assert_eq!(
-            plan_edge_step(false, true, false),
+            plan_edge_step(false, EdgeRequest::Forced, BuildProfile::Release),
             Err(EDGE_NO_ROUTES_ERROR)
         );
         assert!(EDGE_NO_ROUTES_ERROR.contains("edge_routes![]"));

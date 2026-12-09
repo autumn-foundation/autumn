@@ -163,11 +163,11 @@ impl InputRequired {
             })
     }
 
-    /// Whether a client that declared these modes can answer each request.
-    pub(super) fn answerable(&self, url: bool, form: bool) -> bool {
+    /// Whether a client that declared `modes` can answer each request.
+    pub(super) fn answerable(&self, modes: ElicitationModes) -> bool {
         self.modes().all(|mode| match mode {
-            "url" => url,
-            _ => form,
+            "url" => modes.url,
+            _ => modes.form,
         })
     }
 
@@ -244,22 +244,28 @@ impl IntoResponse for InputRequired {
 pub struct McpInput {
     responses: Map<String, Value>,
     state: Option<Value>,
-    url: bool,
-    form: bool,
+    modes: ElicitationModes,
+}
+
+/// The elicitation modes a client declared.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ElicitationModes {
+    /// URL elicitation.
+    pub(super) url: bool,
+    /// Form elicitation.
+    pub(super) form: bool,
 }
 
 impl McpInput {
     pub(super) const fn new(
         responses: Map<String, Value>,
         state: Option<Value>,
-        url: bool,
-        form: bool,
+        modes: ElicitationModes,
     ) -> Self {
         Self {
             responses,
             state,
-            url,
-            form,
+            modes,
         }
     }
 
@@ -300,13 +306,13 @@ impl McpInput {
     /// Whether the client declared URL elicitation.
     #[must_use]
     pub const fn supports_url_elicitation(&self) -> bool {
-        self.url
+        self.modes.url
     }
 
     /// Whether the client declared form elicitation.
     #[must_use]
     pub const fn supports_form_elicitation(&self) -> bool {
-        self.form
+        self.modes.form
     }
 }
 

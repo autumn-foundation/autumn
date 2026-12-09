@@ -428,7 +428,7 @@ async fn the_tenant_extractor_on_a_public_path_is_bound() {
 #[get("/open")]
 #[public]
 async fn open_data(tenant: autumn_web::tenancy::Tenant) -> String {
-    tenant.0
+    tenant.0.into_string()
 }
 
 #[post("/login")]
@@ -443,5 +443,5 @@ async fn login(session: Session) -> &'static str {
 #[get("/admin/data")]
 #[secured("admin")]
 async fn admin_data(tenant: autumn_web::tenancy::Tenant) -> String {
-    tenant.0
+    tenant.0.into_string()
 }

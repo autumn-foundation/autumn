@@ -1130,6 +1130,18 @@ where
 
 // ── Layer ─────────────────────────────────────────────────────────────────────
 
+/// What the middleware does on a cache hit with a matching body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplayMode {
+    /// Answer with the stored response. The handler does not run.
+    Stored,
+    /// Pass the stored response to the inner service in the request
+    /// extensions. See [`IdempotencyLayer::replay_through_inner`].
+    ThroughInner,
+    /// Refuse the request. See [`IdempotencyLayer::fail_closed_on_replay`].
+    FailClosed,
+}
+
 /// Tower [`Layer`] that enforces HTTP idempotency semantics per IETF
 /// `draft-ietf-httpapi-idempotency-key-header`.
 ///
@@ -1147,8 +1159,7 @@ pub struct IdempotencyLayer {
     store: Arc<dyn IdempotencyStore>,
     ttl: Duration,
     in_flight_ttl: Duration,
-    replay_through_inner: bool,
-    fail_closed_on_replay: bool,
+    replay: ReplayMode,
     metrics: Option<crate::middleware::MetricsCollector>,
     entropy: Arc<dyn crate::entropy::Entropy>,
 }
@@ -1164,8 +1175,7 @@ impl IdempotencyLayer {
             store,
             ttl,
             in_flight_ttl: DEFAULT_IN_FLIGHT_TTL,
-            replay_through_inner: false,
-            fail_closed_on_replay: false,
+            replay: ReplayMode::Stored,
             metrics: None,
             entropy: Arc::new(crate::entropy::OsEntropy),
         }
@@ -1196,15 +1206,13 @@ impl IdempotencyLayer {
 
     #[must_use]
     pub const fn replay_through_inner(mut self) -> Self {
-        self.replay_through_inner = true;
-        self.fail_closed_on_replay = false;
+        self.replay = ReplayMode::ThroughInner;
         self
     }
 
     #[must_use]
     pub const fn fail_closed_on_replay(mut self) -> Self {
-        self.replay_through_inner = false;
-        self.fail_closed_on_replay = true;
+        self.replay = ReplayMode::FailClosed;
         self
     }
 
@@ -1224,8 +1232,7 @@ impl<S> Layer<S> for IdempotencyLayer {
             store: self.store.clone(),
             ttl: self.ttl,
             in_flight_ttl: self.in_flight_ttl,
-            replay_through_inner: self.replay_through_inner,
-            fail_closed_on_replay: self.fail_closed_on_replay,
+            replay: self.replay,
             metrics: self.metrics.clone(),
             entropy: self.entropy.clone(),
         }
@@ -1241,8 +1248,7 @@ pub struct IdempotencyService<S> {
     store: Arc<dyn IdempotencyStore>,
     ttl: Duration,
     in_flight_ttl: Duration,
-    replay_through_inner: bool,
-    fail_closed_on_replay: bool,
+    replay: ReplayMode,
     metrics: Option<crate::middleware::MetricsCollector>,
     entropy: Arc<dyn crate::entropy::Entropy>,
 }
@@ -1251,8 +1257,7 @@ struct IdempotencyRequestConfig {
     store: Arc<dyn IdempotencyStore>,
     ttl: Duration,
     in_flight_ttl: Duration,
-    replay_through_inner: bool,
-    fail_closed_on_replay: bool,
+    replay: ReplayMode,
     metrics: Option<crate::middleware::MetricsCollector>,
     entropy: Arc<dyn crate::entropy::Entropy>,
 }
@@ -1282,8 +1287,7 @@ where
             store: self.store.clone(),
             ttl: self.ttl,
             in_flight_ttl: self.in_flight_ttl,
-            replay_through_inner: self.replay_through_inner,
-            fail_closed_on_replay: self.fail_closed_on_replay,
+            replay: self.replay,
             metrics: self.metrics.clone(),
             entropy: self.entropy.clone(),
         };
@@ -1302,6 +1306,28 @@ fn request_body_too_large_response() -> Response<Body> {
             "request body too large for idempotency middleware",
         ))
         .unwrap()
+}
+
+#[allow(
+    clippy::unwrap_used,
+    reason = "infallible: response built from static status/body"
+)]
+fn request_body_unreadable_response() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::BAD_REQUEST)
+        .body(Body::from(
+            "request body could not be read by idempotency middleware",
+        ))
+        .unwrap()
+}
+
+/// `413` when the body passed its cap, `400` when the body stream failed.
+fn body_read_failure_response(error: &axum::Error) -> Response<Body> {
+    if crate::extract::is_body_limit_error(error) {
+        return request_body_too_large_response();
+    }
+    tracing::debug!(error = %error, "idempotency: request body read failed");
+    request_body_unreadable_response()
 }
 
 #[allow(
@@ -1757,7 +1783,7 @@ async fn prepare_idempotency_request(
         .map_or(DEFAULT_REQUEST_BODY_LIMIT, |c| c.max_request_size_bytes);
     let body_bytes = axum::body::to_bytes(body, body_limit)
         .await
-        .map_err(|_| request_body_too_large_response())?;
+        .map_err(|error| body_read_failure_response(&error))?;
     let body_hash = compute_body_hash(&body_bytes, content_type);
 
     Ok(PreparedIdempotencyRequest {
@@ -2132,8 +2158,7 @@ where
         store,
         ttl,
         in_flight_ttl,
-        replay_through_inner,
-        fail_closed_on_replay,
+        replay,
         metrics,
         entropy,
     } = config;
@@ -2154,15 +2179,7 @@ where
     // ── Cache hit ──────────────────────────────────────────────────────────
     match lookup_prepared_entry(store.as_ref(), &prepared).await {
         Ok(Some(entry)) => {
-            return replay_cache_hit(
-                &mut inner,
-                entry,
-                prepared,
-                metrics.as_ref(),
-                replay_through_inner,
-                fail_closed_on_replay,
-            )
-            .await;
+            return replay_cache_hit(&mut inner, entry, prepared, metrics.as_ref(), replay).await;
         }
         Ok(None) => {}
         Err(error) => {
@@ -2185,8 +2202,7 @@ where
             store.as_ref(),
             prepared,
             metrics.as_ref(),
-            replay_through_inner,
-            fail_closed_on_replay,
+            replay,
         )
         .await;
     };
@@ -2198,15 +2214,7 @@ where
         Ok(Some(entry)) => {
             lock.release().await;
             release_stale_lock(stale_lock).await;
-            return replay_cache_hit(
-                &mut inner,
-                entry,
-                prepared,
-                metrics.as_ref(),
-                replay_through_inner,
-                fail_closed_on_replay,
-            )
-            .await;
+            return replay_cache_hit(&mut inner, entry, prepared, metrics.as_ref(), replay).await;
         }
         Ok(None) => {}
         Err(error) => {
@@ -2278,8 +2286,7 @@ async fn lock_refused_response<S>(
     store: &dyn IdempotencyStore,
     prepared: PreparedIdempotencyRequest,
     metrics: Option<&crate::middleware::MetricsCollector>,
-    replay_through_inner: bool,
-    fail_closed_on_replay: bool,
+    replay: ReplayMode,
 ) -> Result<Response<Body>, std::convert::Infallible>
 where
     S: Service<Request<Body>, Response = Response<Body>, Error = std::convert::Infallible>
@@ -2288,17 +2295,7 @@ where
     S::Future: Send + 'static,
 {
     match lookup_prepared_entry(store, &prepared).await {
-        Ok(Some(entry)) => {
-            replay_cache_hit(
-                inner,
-                entry,
-                prepared,
-                metrics,
-                replay_through_inner,
-                fail_closed_on_replay,
-            )
-            .await
-        }
+        Ok(Some(entry)) => replay_cache_hit(inner, entry, prepared, metrics, replay).await,
         Ok(None) | Err(_) => Ok(in_flight_conflict(metrics)),
     }
 }
@@ -2504,8 +2501,7 @@ async fn replay_cache_hit<S>(
     entry: IdempotencyEntry,
     prepared: PreparedIdempotencyRequest,
     metrics: Option<&crate::middleware::MetricsCollector>,
-    replay_through_inner: bool,
-    fail_closed_on_replay: bool,
+    replay: ReplayMode,
 ) -> Result<Response<Body>, std::convert::Infallible>
 where
     S: Service<Request<Body>, Response = Response<Body>, Error = std::convert::Infallible>
@@ -2537,7 +2533,7 @@ where
         return Ok(response);
     }
 
-    if fail_closed_on_replay {
+    if replay == ReplayMode::FailClosed {
         tracing::warn!(
             idempotency.key = %idempotency_key,
             "Idempotency cache hit reached a route without an inner replay stop; failing closed"
@@ -2555,17 +2551,17 @@ where
         m.record_idempotency_hit();
     }
 
-    let replay = IdempotencyReplayResponse {
+    let response = IdempotencyReplayResponse {
         record: entry.record,
     };
-    if replay_through_inner {
-        parts.extensions.insert(replay);
+    if replay == ReplayMode::ThroughInner {
+        parts.extensions.insert(response);
         return inner
             .call(Request::from_parts(parts, Body::from(body_bytes)))
             .await;
     }
 
-    Ok(replay.into_response())
+    Ok(response.into_response())
 }
 
 #[allow(
@@ -2613,6 +2609,27 @@ mod tests {
     use std::convert::Infallible;
     use std::sync::Mutex;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn a_body_over_its_cap_is_413_and_a_failed_stream_is_400() {
+        let over = axum::body::to_bytes(Body::from(vec![0_u8; 32]), 8)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            body_read_failure_response(&over).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let stream = futures::stream::iter([Err::<bytes::Bytes, _>(std::io::Error::other(
+            "connection reset",
+        ))]);
+        let broken = axum::body::to_bytes(Body::from_stream(stream), 8)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            body_read_failure_response(&broken).status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 
     /// A late `set` from an owner whose lock another owner took writes
     /// nothing; the holder's own `set` is written.

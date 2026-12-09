@@ -32,6 +32,9 @@
 //!
 //! First-party plugin: `autumn-<name>-plugin`.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 mod auth;
 pub mod experiments;
 pub mod feature_flags;
@@ -350,9 +353,11 @@ impl Plugin for AdminPlugin {
         // router that would false-fail the gate.
         let declared = admin_route_infos(
             &prefix,
-            has_config,
+            AdminSections {
+                config: has_config,
+                impersonation: impersonation.is_some(),
+            },
             require_role.as_deref(),
-            impersonation.is_some(),
         );
 
         let app = match impersonation {
@@ -387,6 +392,15 @@ impl Plugin for AdminPlugin {
     }
 }
 
+/// The optional admin sections a mount serves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AdminSections {
+    /// The runtime config pages.
+    pub(crate) config: bool,
+    /// The impersonation endpoint.
+    pub(crate) impersonation: bool,
+}
+
 /// Generate the route metadata list for this plugin's mounted routes.
 ///
 /// `has_config` must match whether `with_runtime_config` was called; config
@@ -408,9 +422,8 @@ impl Plugin for AdminPlugin {
 /// [`Public`]: autumn_web::route_listing::RouteClassification::Public
 pub(crate) fn admin_route_infos(
     prefix: &str,
-    has_config: bool,
+    sections: AdminSections,
     require_role: Option<&str>,
-    has_impersonation: bool,
 ) -> Vec<RouteInfo> {
     use autumn_web::route_listing::RouteClassification;
 
@@ -426,7 +439,7 @@ pub(crate) fn admin_route_infos(
         ("POST", format!("{prefix}/jobs/{{id}}/discard")),
         ("POST", format!("{prefix}/jobs/{{id}}/cancel")),
     ];
-    if has_config {
+    if sections.config {
         entries.extend([
             ("GET", format!("{prefix}/config")),
             ("POST", format!("{prefix}/config/{{key}}/set")),
@@ -434,7 +447,7 @@ pub(crate) fn admin_route_infos(
             ("GET", format!("{prefix}/config/{{key}}/history")),
         ]);
     }
-    if has_impersonation {
+    if sections.impersonation {
         entries.push(("POST", format!("{prefix}/impersonate")));
     }
     entries.extend([
@@ -455,7 +468,7 @@ pub(crate) fn admin_route_infos(
     // so it is declared separately as `Public` rather than inheriting the admin
     // role — declaring it `Gated` would make the route audit assert a guard
     // that genuinely is not there.
-    let ungated: Vec<(&str, String)> = if has_impersonation {
+    let ungated: Vec<(&str, String)> = if sections.impersonation {
         vec![("POST", format!("{prefix}/impersonate/stop"))]
     } else {
         Vec::new()
@@ -529,13 +542,20 @@ mod conformance_tests {
     }
 
     fn admin_routes_with_config(prefix: &str, has_config: bool) -> Vec<RouteInfo> {
-        super::admin_route_infos(prefix, has_config, Some("admin"), true)
-            .into_iter()
-            .map(|mut r| {
-                r.source = RouteSource::Plugin(PLUGIN_NAME.to_owned());
-                r
-            })
-            .collect()
+        super::admin_route_infos(
+            prefix,
+            super::AdminSections {
+                config: has_config,
+                impersonation: true,
+            },
+            Some("admin"),
+        )
+        .into_iter()
+        .map(|mut r| {
+            r.source = RouteSource::Plugin(PLUGIN_NAME.to_owned());
+            r
+        })
+        .collect()
     }
 
     #[test]
@@ -636,7 +656,14 @@ mod conformance_tests {
     fn admin_plugin_declared_routes_classify_gated_with_role() {
         use autumn_web::route_listing::RouteClassification;
 
-        let routes = super::admin_route_infos("/admin", true, Some("admin"), false);
+        let routes = super::admin_route_infos(
+            "/admin",
+            super::AdminSections {
+                config: true,
+                impersonation: false,
+            },
+            Some("admin"),
+        );
         assert!(!routes.is_empty());
         for r in &routes {
             assert_eq!(
@@ -666,13 +693,27 @@ mod conformance_tests {
     fn impersonation_routes_are_declared_only_when_enabled() {
         use autumn_web::route_listing::RouteClassification;
 
-        let off = super::admin_route_infos("/admin", false, Some("admin"), false);
+        let off = super::admin_route_infos(
+            "/admin",
+            super::AdminSections {
+                config: false,
+                impersonation: false,
+            },
+            Some("admin"),
+        );
         assert!(
             !off.iter().any(|r| r.path.contains("/impersonate")),
             "no impersonation routes without the opt-in"
         );
 
-        let on = super::admin_route_infos("/admin", false, Some("admin"), true);
+        let on = super::admin_route_infos(
+            "/admin",
+            super::AdminSections {
+                config: false,
+                impersonation: true,
+            },
+            Some("admin"),
+        );
         let begin = on
             .iter()
             .find(|r| r.path == "/admin/impersonate")
@@ -701,7 +742,14 @@ mod conformance_tests {
     fn admin_plugin_declared_routes_classify_public_when_role_disabled() {
         use autumn_web::route_listing::RouteClassification;
 
-        let routes = super::admin_route_infos("/admin", true, None, false);
+        let routes = super::admin_route_infos(
+            "/admin",
+            super::AdminSections {
+                config: true,
+                impersonation: false,
+            },
+            None,
+        );
         assert!(!routes.is_empty());
         for r in &routes {
             assert_eq!(

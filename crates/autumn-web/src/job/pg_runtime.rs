@@ -40,11 +40,11 @@ use super::local::warn_pinned_uncovered_queues;
 #[cfg(all(feature = "postgres", not(feature = "sqlite")))]
 use super::pg_admin::PgJobAdminBackend;
 #[cfg(all(feature = "postgres", not(feature = "sqlite")))]
-use super::pg_worker::pg_maintenance_loop;
-#[cfg(all(feature = "postgres", not(feature = "sqlite")))]
 use super::pg_worker::pg_queue_depth_survey_loop;
 #[cfg(all(feature = "postgres", not(feature = "sqlite")))]
 use super::pg_worker::pg_worker_loop;
+#[cfg(all(feature = "postgres", not(feature = "sqlite")))]
+use super::pg_worker::{MaintenanceScope, pg_maintenance_loop};
 #[cfg(all(feature = "postgres", not(feature = "sqlite")))]
 use super::postgres::PgPool;
 #[cfg(all(feature = "db", not(feature = "sqlite")))]
@@ -221,8 +221,7 @@ impl ShardJobWorkers {
                     visibility_timeout_ms,
                     state,
                     job_admin,
-                    false,
-                    false,
+                    MaintenanceScope::Shard,
                     shutdown,
                 )
                 .await;
@@ -423,8 +422,9 @@ pub(super) fn start_postgres_runtime(
                 visibility_timeout_ms,
                 state,
                 job_admin,
-                serialize_claims,
-                true,
+                MaintenanceScope::Control {
+                    survey_blocked: serialize_claims,
+                },
                 shutdown,
             )
             .await;

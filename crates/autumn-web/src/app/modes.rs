@@ -14,7 +14,7 @@ use super::boot::{
 use super::database::apply_pending_or_exit;
 #[cfg(feature = "db")]
 use super::database::{
-    RepositoryCommitHookQueueMigrationMode, apply_replica_migration_readiness,
+    FrameworkTables, RepositoryCommitHookQueueMigrationMode, apply_replica_migration_readiness,
     configure_replica_migration_check, control_is_only_database, control_sets, control_takes,
     migration_sets_for_disambiguation, migrations_with_repository_framework_migrations,
     setup_database, shard_sets,
@@ -1250,9 +1250,7 @@ impl AppBuilder {
         // The same fold as `setup_database`, so the applied set matches a boot.
         let migrations = Arc::new(migrations_with_repository_framework_migrations(
             migrations,
-            crate::repository_commit_hooks::has_repository_commit_hook_descriptors(),
-            crate::version_history::has_versioned_repository_descriptors(),
-            crate::derivation::has_derivation_descriptors(),
+            FrameworkTables::registered(),
             RepositoryCommitHookQueueMigrationMode::Runtime,
         ));
         #[cfg(feature = "sqlite")]

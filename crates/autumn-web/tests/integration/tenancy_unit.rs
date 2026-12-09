@@ -399,7 +399,10 @@ async fn jwt_malformed_bearer_boundary_handling_does_not_panic() {
     config.tenancy.jwt_secret = Some("secret".to_string().into());
 
     let req = Request::builder()
-        .header("Authorization", "aaaaaaé...")
+        .header(
+            "Authorization",
+            axum::http::HeaderValue::from_bytes("aaaaaaé...".as_bytes()).unwrap(),
+        )
         .body(())
         .unwrap();
     let (mut parts, ()) = req.into_parts();

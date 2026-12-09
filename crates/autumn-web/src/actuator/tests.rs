@@ -20,12 +20,12 @@ use super::prometheus::{
     is_valid_metric_name, write_builtin_circuit_breaker_metrics,
 };
 use super::registry::{
-    JobRegistry, PG_MARKS_BY_JOB_ID_CAP, PgMarkTimeline, TaskRegistry, now_epoch_ms,
+    JobRegistry, PG_MARKS_BY_JOB_ID_CAP, PgMarkTimeline, TaskRegistry, WaitingMark, now_epoch_ms,
     ready_at_from_age,
 };
 use super::router::{
-    actuator_endpoint_paths, actuator_mutating_routes, actuator_route_glob, actuator_route_path,
-    actuator_router, actuator_router_with_prefix,
+    ActuatorExposure, actuator_endpoint_paths, actuator_mutating_routes, actuator_route_glob,
+    actuator_route_path, actuator_router, actuator_router_with_prefix,
 };
 
 use super::*;
@@ -984,7 +984,7 @@ fn retry_dedup_without_enqueue_mark_keeps_real_duplicate_waiting() {
     // A retry that failed and coalesced into that duplicate never re-recorded
     // an enqueue mark, so its dedup must NOT pop the real duplicate's waiting
     // mark (doing so would report depth 0 while work is still waiting).
-    registry.record_deduplicated("send_email", false, false);
+    registry.record_deduplicated("send_email", WaitingMark::None);
     assert_eq!(
         registry.queue_snapshot().get("mail").unwrap().depth,
         1,
@@ -995,7 +995,7 @@ fn retry_dedup_without_enqueue_mark_keeps_real_duplicate_waiting() {
     // mark) still nets to zero: its own mark is removed, no leak.
     registry.record_enqueue("send_email");
     assert_eq!(registry.queue_snapshot().get("mail").unwrap().depth, 2);
-    registry.record_deduplicated("send_email", true, false);
+    registry.record_deduplicated("send_email", WaitingMark::Ready);
     assert_eq!(
         registry.queue_snapshot().get("mail").unwrap().depth,
         1,
@@ -1037,7 +1037,7 @@ fn deduplicating_a_scheduled_duplicate_preserves_a_coqueued_ready_mark() {
 
     // The delayed duplicate recorded a scheduled mark (had_enqueue_mark, was_scheduled), so the
     // removal must consume the future mark and leave the ready one.
-    registry.record_deduplicated("nightly_report", true, true);
+    registry.record_deduplicated("nightly_report", WaitingMark::Scheduled);
     let after = registry.queue_snapshot();
     assert_eq!(
         after.get("reports").unwrap().depth,
@@ -1887,7 +1887,14 @@ async fn test_health_hides_circuit_breakers_when_undetailed() {
 
 #[tokio::test]
 async fn actuator_routes_respect_custom_prefix() {
-    let app = actuator_router_with_prefix("/ops", true, true).with_state(test_state());
+    let app = actuator_router_with_prefix(
+        "/ops",
+        ActuatorExposure {
+            sensitive: true,
+            prometheus: true,
+        },
+    )
+    .with_state(test_state());
 
     let prefixed = app
         .clone()
@@ -2248,10 +2255,24 @@ async fn actuator_graph_hidden_in_nonsensitive_mode() {
 #[test]
 fn actuator_graph_path_is_listed_only_in_sensitive_mode() {
     assert!(
-        actuator_endpoint_paths("/actuator", true, true).contains(&"/actuator/graph".to_owned())
+        actuator_endpoint_paths(
+            "/actuator",
+            ActuatorExposure {
+                sensitive: true,
+                prometheus: true
+            }
+        )
+        .contains(&"/actuator/graph".to_owned())
     );
     assert!(
-        !actuator_endpoint_paths("/actuator", false, true).contains(&"/actuator/graph".to_owned()),
+        !actuator_endpoint_paths(
+            "/actuator",
+            ActuatorExposure {
+                sensitive: false,
+                prometheus: true
+            }
+        )
+        .contains(&"/actuator/graph".to_owned()),
         "the listing must match the mounts, or the startup barrier seeds a path \
              that is not served"
     );
@@ -2264,12 +2285,24 @@ fn actuator_derivations_path_is_listed_only_in_sensitive_mode() {
     // a listed path is a route the barrier holds shut. The document names
     // parent and child tables, so it is sensitive-gated like `/graph`.
     assert!(
-        actuator_endpoint_paths("/actuator", true, true)
-            .contains(&"/actuator/derivations".to_owned())
+        actuator_endpoint_paths(
+            "/actuator",
+            ActuatorExposure {
+                sensitive: true,
+                prometheus: true
+            }
+        )
+        .contains(&"/actuator/derivations".to_owned())
     );
     assert!(
-        !actuator_endpoint_paths("/actuator", false, true)
-            .contains(&"/actuator/derivations".to_owned()),
+        !actuator_endpoint_paths(
+            "/actuator",
+            ActuatorExposure {
+                sensitive: false,
+                prometheus: true
+            }
+        )
+        .contains(&"/actuator/derivations".to_owned()),
         "the listing must match the mounts, or the startup barrier seeds a path \
              that is not served"
     );
@@ -3550,7 +3583,14 @@ async fn actuator_prometheus_available_in_nonsensitive_mode() {
 async fn actuator_prometheus_available_when_export_enabled_and_nonsensitive() {
     // Metrics export is decoupled from sensitive: prometheus is reachable while
     // env/configprops/loggers/tasks are not.
-    let app = actuator_router_with_prefix("/actuator", false, true).with_state(test_state());
+    let app = actuator_router_with_prefix(
+        "/actuator",
+        ActuatorExposure {
+            sensitive: false,
+            prometheus: true,
+        },
+    )
+    .with_state(test_state());
     let resp = app
         .clone()
         .oneshot(
@@ -3592,7 +3632,14 @@ async fn actuator_prometheus_available_when_export_enabled_and_nonsensitive() {
 
 #[tokio::test]
 async fn actuator_prometheus_unavailable_when_export_disabled() {
-    let app = actuator_router_with_prefix("/actuator", false, false).with_state(test_state());
+    let app = actuator_router_with_prefix(
+        "/actuator",
+        ActuatorExposure {
+            sensitive: false,
+            prometheus: false,
+        },
+    )
+    .with_state(test_state());
     let resp = app
         .oneshot(
             Request::builder()
@@ -3608,7 +3655,14 @@ async fn actuator_prometheus_unavailable_when_export_disabled() {
 #[tokio::test]
 async fn actuator_prometheus_unavailable_when_export_disabled_even_if_sensitive() {
     // Disabling export wins even when sensitive endpoints are enabled.
-    let app = actuator_router_with_prefix("/actuator", true, false).with_state(test_state());
+    let app = actuator_router_with_prefix(
+        "/actuator",
+        ActuatorExposure {
+            sensitive: true,
+            prometheus: false,
+        },
+    )
+    .with_state(test_state());
     let resp = app
         .oneshot(
             Request::builder()
@@ -3623,13 +3677,25 @@ async fn actuator_prometheus_unavailable_when_export_disabled_even_if_sensitive(
 
 #[test]
 fn actuator_endpoint_paths_respects_prometheus_toggle() {
-    let enabled = actuator_endpoint_paths("/actuator", false, true);
+    let enabled = actuator_endpoint_paths(
+        "/actuator",
+        ActuatorExposure {
+            sensitive: false,
+            prometheus: true,
+        },
+    );
     assert!(
         enabled.iter().any(|p| p == "/actuator/prometheus"),
         "prometheus path should be listed when export is enabled: {enabled:?}"
     );
 
-    let disabled = actuator_endpoint_paths("/actuator", false, false);
+    let disabled = actuator_endpoint_paths(
+        "/actuator",
+        ActuatorExposure {
+            sensitive: false,
+            prometheus: false,
+        },
+    );
     assert!(
         !disabled.iter().any(|p| p == "/actuator/prometheus"),
         "prometheus path should be absent when export is disabled: {disabled:?}"
@@ -4031,7 +4097,13 @@ fn a11y_posture_missing_lang_is_not_compliant() {
 
 #[tokio::test]
 async fn actuator_a11y_endpoint_paths_includes_a11y() {
-    let paths = actuator_endpoint_paths("/actuator", false, true);
+    let paths = actuator_endpoint_paths(
+        "/actuator",
+        ActuatorExposure {
+            sensitive: false,
+            prometheus: true,
+        },
+    );
     assert!(
         paths.iter().any(|p| p == "/actuator/a11y"),
         "a11y path not found in: {paths:?}"
@@ -5377,7 +5449,14 @@ async fn actuator_prometheus_disabled_hides_facade_metrics() {
     let name = unique_name("facade_gated_total");
     crate::metrics::counter(&name).increment(1);
 
-    let app = actuator_router_with_prefix("/actuator", false, false).with_state(test_state());
+    let app = actuator_router_with_prefix(
+        "/actuator",
+        ActuatorExposure {
+            sensitive: false,
+            prometheus: false,
+        },
+    )
+    .with_state(test_state());
     let resp = app
         .oneshot(
             Request::builder()
@@ -5646,8 +5725,26 @@ async fn actuator_capsule_verify_reports_tampering_as_422() {
 fn actuator_capsule_routes_are_listed_only_in_sensitive_mode() {
     for suffix in ["export", "import", "verify"] {
         let path = format!("/actuator/capsules/{suffix}");
-        assert!(actuator_endpoint_paths("/actuator", true, false).contains(&path));
-        assert!(!actuator_endpoint_paths("/actuator", false, false).contains(&path));
+        assert!(
+            actuator_endpoint_paths(
+                "/actuator",
+                ActuatorExposure {
+                    sensitive: true,
+                    prometheus: false
+                }
+            )
+            .contains(&path)
+        );
+        assert!(
+            !actuator_endpoint_paths(
+                "/actuator",
+                ActuatorExposure {
+                    sensitive: false,
+                    prometheus: false
+                }
+            )
+            .contains(&path)
+        );
         assert!(actuator_mutating_routes("/actuator", true).contains(&("POST", path.clone())));
         assert!(!actuator_mutating_routes("/actuator", false).contains(&("POST", path)));
     }

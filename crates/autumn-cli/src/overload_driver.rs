@@ -202,10 +202,13 @@ fn fire_concurrent(
                     }
                     _ => Classification::TransportError,
                 };
-                results.lock().unwrap().push(RequestOutcome {
-                    classification,
-                    elapsed_ms,
-                });
+                results
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(RequestOutcome {
+                        classification,
+                        elapsed_ms,
+                    });
             })
         })
         .collect();
@@ -217,7 +220,7 @@ fn fire_concurrent(
     Arc::try_unwrap(results)
         .expect("all request threads have joined")
         .into_inner()
-        .expect("results mutex should not be poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Sample a process's resident set size in KB, or `None` if unsupported on
@@ -329,7 +332,10 @@ fn measure_one_cycle(
                 match sample_rss_kb(pid) {
                     Some(kb) => {
                         consecutive_misses = 0;
-                        rss_samples.lock().unwrap().push(kb);
+                        rss_samples
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(kb);
                     }
                     None if rss_sampling_supported() => {
                         consecutive_misses += 1;
@@ -366,9 +372,13 @@ fn measure_one_cycle(
             }
         }
     }
-    stats
-        .rss_samples_kb
-        .extend(rss_samples.lock().unwrap().iter().copied());
+    stats.rss_samples_kb.extend(
+        rss_samples
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .copied(),
+    );
 
     process_likely_dead.load(Ordering::Relaxed)
 }
@@ -466,19 +476,15 @@ fn measure_overload(
 /// In `--dry-run` mode it prints the overload budget/methodology table with
 /// no build or server. Otherwise it scaffolds and measures the live overload
 /// benchmark and emits the report.
-// Mirrors the CLI flags one to one; there is a single call site, so a params struct adds nothing.
-#[allow(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
 pub fn run_overload(
     ceiling: usize,
     block_ms: u64,
     load_multiplier: u32,
     runs: u32,
-    output: Option<&str>,
-    json: bool,
-    fail_on_regression: bool,
-    dry_run: bool,
+    sink: crate::dev_loop_bench::ReportSink<'_>,
+    mode: crate::dev_loop_bench::BenchMode,
 ) -> i32 {
-    if dry_run {
+    if mode == crate::dev_loop_bench::BenchMode::DryRun {
         print!("{}", format_overload_budget_table());
         return 0;
     }
@@ -511,7 +517,7 @@ pub fn run_overload(
     };
 
     let report = build_overload_report(ceiling, block_ms, load_multiplier, &stats);
-    emit_overload_report(&report, json, output, fail_on_regression)
+    emit_overload_report(&report, sink)
 }
 
 #[cfg(test)]
@@ -545,19 +551,56 @@ mod tests {
 
     #[test]
     fn run_overload_dry_run_returns_zero() {
-        assert_eq!(run_overload(64, 200, 2, 1, None, false, false, true), 0);
-        assert_eq!(run_overload(64, 200, 2, 1, None, true, false, true), 0);
+        assert_eq!(
+            run_overload(
+                64,
+                200,
+                2,
+                1,
+                crate::dev_loop_bench::ReportSink::default(),
+                crate::dev_loop_bench::BenchMode::DryRun
+            ),
+            0
+        );
+        assert_eq!(
+            run_overload(
+                64,
+                200,
+                2,
+                1,
+                crate::dev_loop_bench::ReportSink {
+                    format: crate::dev_loop_bench::ReportFormat::Json,
+                    ..crate::dev_loop_bench::ReportSink::default()
+                },
+                crate::dev_loop_bench::BenchMode::DryRun
+            ),
+            0
+        );
     }
 
     #[test]
     fn run_overload_rejects_zero_runs() {
-        let exit = run_overload(64, 200, 2, 0, None, false, false, false);
+        let exit = run_overload(
+            64,
+            200,
+            2,
+            0,
+            crate::dev_loop_bench::ReportSink::default(),
+            crate::dev_loop_bench::BenchMode::Measure,
+        );
         assert_eq!(exit, 1, "zero runs must be rejected");
     }
 
     #[test]
     fn run_overload_rejects_zero_ceiling() {
-        let exit = run_overload(0, 200, 2, 1, None, false, false, false);
+        let exit = run_overload(
+            0,
+            200,
+            2,
+            1,
+            crate::dev_loop_bench::ReportSink::default(),
+            crate::dev_loop_bench::BenchMode::Measure,
+        );
         assert_eq!(exit, 1, "zero ceiling must be rejected");
     }
 
@@ -566,14 +609,31 @@ mod tests {
         // A multiplier of 0 offers zero requests, so every run reports
         // shed_count == 0 and silently PASSes the "sheds under overload"
         // check without ever exercising the ceiling.
-        let exit = run_overload(64, 200, 0, 1, None, false, false, false);
+        let exit = run_overload(
+            64,
+            200,
+            0,
+            1,
+            crate::dev_loop_bench::ReportSink::default(),
+            crate::dev_loop_bench::BenchMode::Measure,
+        );
         assert_eq!(exit, 1, "zero load_multiplier must be rejected");
     }
 
     #[test]
     fn run_overload_dry_run_ignores_invalid_params() {
         // Dry-run never measures, so a zero runs/ceiling is harmless there.
-        assert_eq!(run_overload(0, 200, 2, 0, None, false, false, true), 0);
+        assert_eq!(
+            run_overload(
+                0,
+                200,
+                2,
+                0,
+                crate::dev_loop_bench::ReportSink::default(),
+                crate::dev_loop_bench::BenchMode::DryRun
+            ),
+            0
+        );
     }
 
     #[test]

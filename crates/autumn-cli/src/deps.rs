@@ -533,7 +533,7 @@ fn finding_from(fields: &serde_json::Value, waived: &HashSet<String>) -> Option<
         code: code.to_owned(),
         package: package_of(fields, advisory),
         title,
-        severity: grade(advisory, blocking, waived),
+        severity: grade(advisory, Gate::of(blocking, waived)),
         waived,
         blocking,
         id,
@@ -620,7 +620,7 @@ fn package_of(fields: &serde_json::Value, advisory: Option<&serde_json::Value>) 
 /// A waived finding has no consequence to grade, so it is graded by its own
 /// CVSS band or kind. It can therefore read lower than the same finding
 /// unwaived: the number describes the advisory, not the gate.
-fn grade(advisory: Option<&serde_json::Value>, blocking: bool, waived: bool) -> Severity {
+fn grade(advisory: Option<&serde_json::Value>, gate: Gate) -> Severity {
     let base = advisory.map_or(Severity::Low, |advisory| {
         match advisory
             .get("informational")
@@ -633,12 +633,34 @@ fn grade(advisory: Option<&serde_json::Value>, blocking: bool, waived: bool) -> 
             Some(_) => Severity::Low,
         }
     });
-    if waived {
-        base
-    } else if blocking {
-        base.max(Severity::High)
-    } else {
-        base.min(Severity::Medium)
+    match gate {
+        Gate::Waived => base,
+        Gate::Denied => base.max(Severity::High),
+        Gate::Warned => base.min(Severity::Medium),
+    }
+}
+
+/// What the policy does with a finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    /// The policy waives it.
+    Waived,
+    /// The policy denies it: the check fails.
+    Denied,
+    /// The policy warns about it.
+    Warned,
+}
+
+impl Gate {
+    /// A waiver wins over the deny.
+    const fn of(blocking: bool, waived: bool) -> Self {
+        if waived {
+            Self::Waived
+        } else if blocking {
+            Self::Denied
+        } else {
+            Self::Warned
+        }
     }
 }
 

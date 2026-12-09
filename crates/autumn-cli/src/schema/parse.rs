@@ -1486,7 +1486,7 @@ fn build_table(
                             .then(|| ColumnDefault::Sql(COLLABORATIVE_COLUMN_DEFAULT.to_owned()))
                     })
             })
-            .or_else(|| convention_default(&raw.name, &ty, is_pk, raw.attrs.is_default, backend));
+            .or_else(|| convention_default(raw, &ty, is_pk, backend));
 
         // The inferred target is the field name minus `_id`, pluralized.
         match &raw.attrs.reference {
@@ -1591,14 +1591,13 @@ fn build_table(
 /// and is recovered in a later slice. This is a *fallback*: the caller applies it
 /// only when a column has no already-parsed explicit default.
 fn convention_default(
-    name: &str,
+    field: &RawField,
     ty: &ColumnType,
     is_primary_key: bool,
-    is_default: bool,
     backend: Backend,
 ) -> Option<ColumnDefault> {
-    if name == "created_at"
-        && is_default
+    if field.name == "created_at"
+        && field.attrs.is_default
         && matches!(ty, ColumnType::Timestamp | ColumnType::TimestampTz)
     {
         return Some(ColumnDefault::Now);

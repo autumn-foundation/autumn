@@ -1118,12 +1118,6 @@ fn after_commit_panic_message(payload: &(dyn Any + Send)) -> String {
 /// If called **outside** any active transaction, the callback runs immediately
 /// (eager execution) with a `debug`-level log note.
 ///
-/// # Panics
-///
-/// Panics if the internal registry mutex is poisoned (only possible if a
-/// previous thread holding the lock panicked, which should not occur in normal
-/// operation).
-///
 /// # Example
 ///
 /// ```rust,ignore
@@ -1145,7 +1139,9 @@ where
     let mut f_opt = Some(f);
     AFTER_COMMIT_REGISTRY
         .try_with(|registry| {
-            let f = f_opt.take().expect("closure only entered once");
+            let Some(f) = f_opt.take() else {
+                return;
+            };
             // Counted until it runs, or until a rollback drops it.
             #[cfg(feature = "reporting")]
             let pending = crate::capsule::boundary::PendingAfterCommit::register();
@@ -1154,7 +1150,10 @@ where
                 pending.started();
                 Box::pin(f())
             });
-            registry.lock().expect("registry lock").push(boxed);
+            registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(boxed);
         })
         .ok();
     if let Some(f) = f_opt {
@@ -1822,6 +1821,31 @@ static SQLITE_REPLICATION_ACTIVE: std::sync::atomic::AtomicBool =
 
 pub(crate) use crate::config::SqliteTuning;
 
+/// How a pooled `SQLite` connection may write, which picks its pragmas.
+#[cfg_attr(not(feature = "sqlite"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SqliteAccess {
+    /// A read-only target: no writing pragmas.
+    ReadOnly,
+    /// A writable target under continuous replication: only the replicator
+    /// checkpoints.
+    Replicated,
+    /// A writable target without replication.
+    ReadWrite,
+}
+
+impl SqliteAccess {
+    /// The access of a writable target, by whether replication is on.
+    #[cfg_attr(not(feature = "sqlite"), allow(dead_code))]
+    pub(crate) const fn writable(replicating: bool) -> Self {
+        if replicating {
+            Self::Replicated
+        } else {
+            Self::ReadWrite
+        }
+    }
+}
+
 /// The per-connection pragma batch a pooled `SQLite` connection is set up with.
 ///
 /// Pure over its inputs so the decision is unit-testable without a pool, a
@@ -1843,27 +1867,27 @@ pub(crate) use crate::config::SqliteTuning;
 /// * A non-zero [`SqliteTuning`] value adds `mmap_size` or `cache_size` at the
 ///   end, in every variant. Neither writes to the file.
 #[cfg_attr(not(feature = "sqlite"), allow(dead_code))]
-pub(crate) fn sqlite_connection_pragmas(
-    read_only: bool,
-    replicating: bool,
-    tuning: SqliteTuning,
-) -> String {
+pub(crate) fn sqlite_connection_pragmas(access: SqliteAccess, tuning: SqliteTuning) -> String {
     use std::fmt::Write as _;
 
-    let base = if read_only {
-        "PRAGMA busy_timeout = 5000; \
+    let base = match access {
+        SqliteAccess::ReadOnly => {
+            "PRAGMA busy_timeout = 5000; \
          PRAGMA foreign_keys = ON;"
-    } else if replicating {
-        "PRAGMA busy_timeout = 5000; \
+        }
+        SqliteAccess::Replicated => {
+            "PRAGMA busy_timeout = 5000; \
          PRAGMA journal_mode = WAL; \
          PRAGMA wal_autocheckpoint = 0; \
          PRAGMA synchronous = NORMAL; \
          PRAGMA foreign_keys = ON;"
-    } else {
-        "PRAGMA busy_timeout = 5000; \
+        }
+        SqliteAccess::ReadWrite => {
+            "PRAGMA busy_timeout = 5000; \
          PRAGMA journal_mode = WAL; \
          PRAGMA synchronous = NORMAL; \
          PRAGMA foreign_keys = ON;"
+        }
     };
     let mut pragmas = String::from(base);
     // Writing to a `String` cannot fail. Config validation refuses values
@@ -2397,11 +2421,12 @@ fn sqlite_connection_setup(
     use diesel::connection::{Connection as _, SimpleConnection as _};
 
     let mut conn = diesel::SqliteConnection::establish(url)?;
-    let pragmas = sqlite_connection_pragmas(
-        sqlite_target_is_read_only(url),
-        checkpoint_owner.replicating(),
-        tuning,
-    );
+    let access = if sqlite_target_is_read_only(url) {
+        SqliteAccess::ReadOnly
+    } else {
+        SqliteAccess::writable(checkpoint_owner.replicating())
+    };
+    let pragmas = sqlite_connection_pragmas(access, tuning);
     apply_sqlite_pragmas(&mut conn, &pragmas)
         .map_err(diesel::ConnectionError::CouldntSetupConfiguration)?;
     // Full-text search requires FTS5 (#1910); there is no fallback to LIKE. Probe in
@@ -2473,7 +2498,7 @@ fn apply_sqlite_pragmas(
 /// `SQLITE_BUSY` and `SQLITE_LOCKED` both reach diesel as a message; there is no
 /// typed code to match on.
 #[cfg(feature = "sqlite")]
-fn sqlite_error_is_locked(error: &diesel::result::Error) -> bool {
+pub(crate) fn sqlite_error_is_locked(error: &diesel::result::Error) -> bool {
     let message = error.to_string();
     message.contains("database is locked") || message.contains("database table is locked")
 }
@@ -3675,11 +3700,6 @@ impl Db {
     /// - this `Db` is already inside a transaction,
     /// - this `Db` has been poisoned by a previously cancelled/dropped
     ///   transaction future.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal after-commit registry mutex is poisoned (only
-    /// possible if a previous thread holding the lock panicked).
     pub async fn tx<'a, T, E, F>(&'a mut self, f: F) -> Result<T, crate::error::AutumnError>
     where
         T: Send + 'a,
@@ -3731,7 +3751,9 @@ impl Db {
         // so its callbacks are dropped.
         if result.is_ok() {
             let callbacks: Vec<CommitCallback> = {
-                let mut reg = registry.lock().expect("registry lock");
+                let mut reg = registry
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 std::mem::take(&mut *reg)
             };
 
@@ -3798,11 +3820,6 @@ impl Db {
     /// - this `Db` is already inside a transaction,
     /// - this `Db` has been poisoned by a previously cancelled/dropped
     ///   transaction future.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal after-commit registry mutex is poisoned (only
-    /// possible if a previous thread holding the lock panicked).
     pub async fn tx_immediate<'a, T, E, F>(
         &'a mut self,
         f: F,
@@ -3856,7 +3873,9 @@ impl Db {
         // so its callbacks are dropped.
         if result.is_ok() {
             let callbacks: Vec<CommitCallback> = {
-                let mut reg = registry.lock().expect("registry lock");
+                let mut reg = registry
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 std::mem::take(&mut *reg)
             };
 
@@ -3908,11 +3927,6 @@ impl Db {
     /// commit under a read-only contract). A normal read-write transaction is
     /// unaffected. The Postgres path enforces read-only via the transaction
     /// builder and never rejects.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal after-commit registry mutex is poisoned (only
-    /// possible if a previous thread holding the lock panicked).
     #[allow(clippy::too_many_lines)]
     // The Postgres path re-borrows `f` per retry attempt (`&mut f`); the SQLite
     // path consumes it once, so `mut` is unused there.
@@ -4017,7 +4031,9 @@ impl Db {
             match result {
                 Ok(value) => {
                     let callbacks: Vec<CommitCallback> = {
-                        let mut reg = registry.lock().expect("registry lock");
+                        let mut reg = registry
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         std::mem::take(&mut *reg)
                     };
                     if !callbacks.is_empty() {
@@ -4081,7 +4097,9 @@ impl Db {
                     Ok(value) => {
                         // `is_test_tx` returned above, so these callbacks always spawn.
                         let callbacks: Vec<CommitCallback> = {
-                            let mut reg = registry.lock().expect("registry lock");
+                            let mut reg = registry
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             std::mem::take(&mut *reg)
                         };
                         if !callbacks.is_empty() {
@@ -5621,8 +5639,10 @@ mod tests {
     fn replication_adds_the_auto_checkpoint_lock_to_the_pooled_pragmas() {
         // Continuous replication (#1628) needs the replicator to be the only
         // component that ever checkpoints.
-        let plain = super::sqlite_connection_pragmas(false, false, SqliteTuning::OFF);
-        let replicating = super::sqlite_connection_pragmas(false, true, SqliteTuning::OFF);
+        let plain =
+            super::sqlite_connection_pragmas(super::SqliteAccess::ReadWrite, SqliteTuning::OFF);
+        let replicating =
+            super::sqlite_connection_pragmas(super::SqliteAccess::Replicated, SqliteTuning::OFF);
         assert!(!plain.contains("wal_autocheckpoint"));
         assert!(replicating.contains("PRAGMA wal_autocheckpoint = 0"));
         for pragmas in [&plain, &replicating] {
@@ -5633,20 +5653,19 @@ mod tests {
 
         // A read-only target still gets no writing pragmas — including under
         // replication, which cannot apply to a database nothing writes to.
-        for replicating in [false, true] {
-            let read_only = super::sqlite_connection_pragmas(true, replicating, SqliteTuning::OFF);
-            assert!(!read_only.contains("journal_mode"));
-            assert!(!read_only.contains("wal_autocheckpoint"));
-            assert!(read_only.contains("foreign_keys = ON"));
-        }
+        let read_only =
+            super::sqlite_connection_pragmas(super::SqliteAccess::ReadOnly, SqliteTuning::OFF);
+        assert!(!read_only.contains("journal_mode"));
+        assert!(!read_only.contains("wal_autocheckpoint"));
+        assert!(read_only.contains("foreign_keys = ON"));
     }
 
     /// The pragma batch of each variant: default, replicating, read-only.
     fn pragma_variants(tuning: SqliteTuning) -> [String; 3] {
         [
-            super::sqlite_connection_pragmas(false, false, tuning),
-            super::sqlite_connection_pragmas(false, true, tuning),
-            super::sqlite_connection_pragmas(true, false, tuning),
+            super::sqlite_connection_pragmas(super::SqliteAccess::ReadWrite, tuning),
+            super::sqlite_connection_pragmas(super::SqliteAccess::Replicated, tuning),
+            super::sqlite_connection_pragmas(super::SqliteAccess::ReadOnly, tuning),
         ]
     }
 
@@ -5740,8 +5759,11 @@ mod tests {
             mmap_size: 64 * 1024 * 1024,
             cache_size_kib: 4096,
         };
-        conn.batch_execute(&super::sqlite_connection_pragmas(false, false, tuning))
-            .unwrap();
+        conn.batch_execute(&super::sqlite_connection_pragmas(
+            super::SqliteAccess::ReadWrite,
+            tuning,
+        ))
+        .unwrap();
         assert_eq!(
             sqlite_pragma_value(&mut conn, "mmap_size"),
             64 * 1024 * 1024
@@ -5803,8 +5825,11 @@ mod tests {
             cache_size_kib: 0,
         };
         let mut app = diesel::SqliteConnection::establish(&db.display().to_string()).unwrap();
-        app.batch_execute(&super::sqlite_connection_pragmas(false, true, tuning))
-            .unwrap();
+        app.batch_execute(&super::sqlite_connection_pragmas(
+            super::SqliteAccess::Replicated,
+            tuning,
+        ))
+        .unwrap();
         assert_eq!(
             sqlite_pragma_value(&mut app, "mmap_size"),
             256 * 1024 * 1024
@@ -5853,8 +5878,11 @@ mod tests {
         restore::restore(destination.as_ref(), &root, None, &restored).unwrap();
         let mut conn =
             diesel::SqliteConnection::establish(&restored.display().to_string()).unwrap();
-        conn.batch_execute(&super::sqlite_connection_pragmas(false, false, tuning))
-            .unwrap();
+        conn.batch_execute(&super::sqlite_connection_pragmas(
+            super::SqliteAccess::ReadWrite,
+            tuning,
+        ))
+        .unwrap();
         assert_eq!(rows(&mut conn), expected);
     }
 
