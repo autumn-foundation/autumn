@@ -20,6 +20,9 @@
 //! Start with [`Document`] and
 //! [`Catalogue`](fixture::Catalogue).
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 pub mod a11y;
 pub mod assets;
 #[cfg(feature = "maud")]

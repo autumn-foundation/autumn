@@ -21,6 +21,9 @@
 //! `wasm32-unknown-unknown` with `serde` alone. Each invariant has a Verus
 //! model under `verification/devtools_*.rs` and a proptest in this crate.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 pub mod guard;
 pub mod join;
 pub mod protocol;
