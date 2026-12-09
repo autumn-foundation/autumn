@@ -311,18 +311,9 @@ pub fn run_dump_mode(binary: &Path, dump_env: &str, what: &str) -> Result<String
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Run `autumn routes`.
-///
-/// # Errors
-///
-/// A [`RoutesError`] when the app cannot be built or run, or prints a listing
-/// that is not JSON.
-pub fn run(opts: &RoutesOptions<'_>) -> Result<(), RoutesError> {
-    eprintln!("\u{1F342} autumn routes\n");
-    compile_binary(opts.package, opts.bin)?;
-    let binary = find_binary(opts.package, opts.bin)?;
-
-    let mut command = Command::new(&binary);
+/// Run `binary` in the routes dump mode and parse its listing.
+fn dump_routes(binary: &Path) -> Result<Vec<RouteInfo>, RoutesError> {
+    let mut command = Command::new(binary);
     command.env(DUMP_ENV, "1");
     clear_other_dump_modes(&mut command, DUMP_ENV);
     let output = command
@@ -330,7 +321,7 @@ pub fn run(opts: &RoutesOptions<'_>) -> Result<(), RoutesError> {
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|source| AppBinaryError::Spawn {
-            binary: binary.clone(),
+            binary: binary.to_path_buf(),
             source,
         })?;
 
@@ -343,11 +334,25 @@ pub fn run(opts: &RoutesOptions<'_>) -> Result<(), RoutesError> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut routes: Vec<RouteInfo> =
+    let routes: Vec<RouteInfo> =
         serde_json::from_str(&stdout).map_err(|source| RoutesError::Listing {
             source,
             raw: stdout.clone().into_owned(),
         })?;
+    Ok(routes)
+}
+
+/// Run `autumn routes`.
+///
+/// # Errors
+///
+/// A [`RoutesError`] when the app cannot be built or run, or prints a listing
+/// that is not JSON.
+pub fn run(opts: &RoutesOptions<'_>) -> Result<(), RoutesError> {
+    eprintln!("\u{1F342} autumn routes\n");
+    compile_binary(opts.package, opts.bin)?;
+    let binary = find_binary(opts.package, opts.bin)?;
+    let mut routes = dump_routes(&binary)?;
 
     routes = apply_filters(routes, opts.filter, opts.methods, opts.user_only);
     sort_routes(&mut routes);
@@ -631,19 +636,9 @@ pub fn find_resolved_binary_in_profile(
     bin: Option<&str>,
     profile: &CargoProfile,
 ) -> Result<ResolvedBinary, AppBinaryError> {
-    let output = Command::new("cargo")
-        .args(["metadata", "--format-version=1", "--no-deps"])
-        .output()
-        .map_err(AppBinaryError::MetadataSpawn)?;
-
-    if !output.status.success() {
-        return Err(AppBinaryError::MetadataFailed {
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(AppBinaryError::MetadataParse)?;
+    let mut command = Command::new("cargo");
+    command.args(["metadata", "--format-version=1", "--no-deps"]);
+    let metadata = read_metadata(&mut command)?;
     let cwd = std::env::current_dir().map_err(AppBinaryError::CurrentDir)?;
 
     // `prefer_built`: with `build.target`, use the path Cargo reported.
@@ -652,6 +647,17 @@ pub fn find_resolved_binary_in_profile(
         path: crate::built_artifact::prefer_built(resolved.path),
         ..resolved
     })
+}
+
+/// Run a `cargo metadata` command and parse its JSON.
+fn read_metadata(command: &mut Command) -> Result<serde_json::Value, AppBinaryError> {
+    let output = command.output().map_err(AppBinaryError::MetadataSpawn)?;
+    if !output.status.success() {
+        return Err(AppBinaryError::MetadataFailed {
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    serde_json::from_slice(&output.stdout).map_err(AppBinaryError::MetadataParse)
 }
 
 #[cfg(test)]
@@ -904,8 +910,12 @@ pub fn compile_binary_with(
     cargo.args(features.to_args());
     cargo.args(profile.to_args());
 
-    let status =
-        crate::built_artifact::run_build(&mut cargo).map_err(AppBinaryError::BuildSpawn)?;
+    run_cargo_build(&mut cargo)
+}
+
+/// Run a `cargo build` command.
+fn run_cargo_build(cargo: &mut Command) -> Result<(), AppBinaryError> {
+    let status = crate::built_artifact::run_build(cargo).map_err(AppBinaryError::BuildSpawn)?;
     if !status.success() {
         return Err(AppBinaryError::BuildFailed);
     }
@@ -2072,5 +2082,60 @@ mod tests {
         assert!(message.ends_with("\nRaw output: junk"));
         let exit = Exit::from(RoutesError::App(AppBinaryError::BuildFailed));
         assert_eq!(exit.message(), Some("\u{2717} Compilation failed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dump_routes_reports_each_failure() {
+        let error = dump_routes(Path::new("false")).expect_err("exit 1");
+        assert!(
+            matches!(error, RoutesError::App(AppBinaryError::DumpFailed { .. })),
+            "{error}"
+        );
+        let error = dump_routes(Path::new("true")).expect_err("no JSON");
+        assert!(
+            matches!(&error, RoutesError::Listing { raw, .. } if raw.is_empty()),
+            "{error}"
+        );
+        let error = dump_routes(Path::new("/nonexistent/autumn-app")).expect_err("no binary");
+        assert!(
+            matches!(error, RoutesError::App(AppBinaryError::Spawn { .. })),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_metadata_reports_each_failure() {
+        let error = read_metadata(&mut Command::new("false")).expect_err("exit 1");
+        assert!(
+            matches!(error, AppBinaryError::MetadataFailed { .. }),
+            "{error}"
+        );
+        let error = read_metadata(&mut Command::new("true")).expect_err("no JSON");
+        assert!(matches!(error, AppBinaryError::MetadataParse(_)), "{error}");
+        let error = read_metadata(&mut Command::new("/nonexistent/cargo")).expect_err("no cargo");
+        assert!(matches!(error, AppBinaryError::MetadataSpawn(_)), "{error}");
+        let mut echo = Command::new("echo");
+        echo.arg("{}");
+        assert_eq!(
+            read_metadata(&mut echo).expect("JSON"),
+            serde_json::json!({})
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_cargo_build_reports_each_failure() {
+        run_cargo_build(&mut Command::new("true")).expect("exit 0");
+        let error = run_cargo_build(&mut Command::new("false")).expect_err("exit 1");
+        assert!(matches!(error, AppBinaryError::BuildFailed), "{error}");
+        let error = run_cargo_build(&mut Command::new("/nonexistent/cargo")).expect_err("no cargo");
+        assert!(matches!(error, AppBinaryError::BuildSpawn(_)), "{error}");
+        assert!(
+            Exit::from(error)
+                .message()
+                .is_some_and(|m| m.starts_with("\u{2717} Failed to run cargo build: "))
+        );
     }
 }

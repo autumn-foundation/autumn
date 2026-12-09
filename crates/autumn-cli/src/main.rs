@@ -10792,6 +10792,17 @@ mod tests {
     }
 
     #[test]
+    fn routes_with_an_unknown_format_returns_exit_1_before_it_builds() {
+        let cli = Cli::try_parse_from(["autumn", "routes", "--format", "yaml"]).unwrap();
+        let exit = run_command(cli.command).expect_err("unknown format");
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some("autumn routes: unknown format 'yaml'; expected 'table', 'json', or 'mermaid'")
+        );
+    }
+
+    #[test]
     fn parse_routes_format_json() {
         let cli = Cli::try_parse_from(["autumn", "routes", "--format", "json"]).unwrap();
         match cli.command {

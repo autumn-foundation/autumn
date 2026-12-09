@@ -3113,9 +3113,11 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- routes::tests:: \
             | tee "$RUNNER_TEMP/cli-routes-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-routes-cov.log"
-          # Same gap for the typed command errors: `exit::` and the commands
-          # that return them to `main` (`task::`, `graph::`). Check the count.
+          # Same gap for the typed command errors: `exit::`, the commands that
+          # return them (`task::`, `graph::`) and `main`'s exit point. Check the
+          # count.
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: \
+            tests::routes_with_an_unknown_format \
             | tee "$RUNNER_TEMP/cli-exit-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-cov.log"
           # Same gap for `autumn iroh` and the `monitor`/`export` iroh URLs.
