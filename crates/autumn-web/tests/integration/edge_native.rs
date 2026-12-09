@@ -418,9 +418,9 @@ async fn the_origin_gives_an_edge_page_its_own_asset_urls() {
     let page = client.get("/edge/page/ada").send().await;
     assert_eq!(page.status.as_u16(), 200);
     let html = page.text();
-    let htmx = autumn_web::assets::Fingerprinted.url(autumn_ui::scripts::HTMX_JS_PATH);
+    let script = autumn_web::assets::Fingerprinted.url(autumn_ui::scripts::HTMX_JS_PATH);
     assert!(
-        html.contains(&format!(r#"<script src="{htmx}">"#)),
+        html.contains(&format!(r#"<script src="{script}">"#)),
         "{html}"
     );
     assert!(html.contains("<h1>Hello, ada</h1>"), "{html}");
