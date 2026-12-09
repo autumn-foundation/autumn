@@ -1166,8 +1166,24 @@ fn commit_playground(
     fail_io(playground_path, &e);
 }
 
+/// The flags of `autumn console`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConsoleFlags {
+    /// `--force`: regenerate the playground from the template.
+    pub force: bool,
+    /// `--scaffold-only`: write the playground, but do not run it.
+    pub scaffold_only: bool,
+    /// `--repl`: open the interactive REPL, not the one-shot playground.
+    pub repl: bool,
+}
+
 /// Entry point for `autumn console`.
-pub fn run(profile: &str, package: Option<&str>, force: bool, scaffold_only: bool, repl: bool) {
+pub fn run(profile: &str, package: Option<&str>, flags: ConsoleFlags) {
+    let ConsoleFlags {
+        force,
+        scaffold_only,
+        repl,
+    } = flags;
     eprintln!("\u{1F342} autumn console\n");
     eprintln!("  Profile: {profile}");
 

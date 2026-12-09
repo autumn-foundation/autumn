@@ -137,8 +137,8 @@ mod target_cfg;
 
 pub use self::attrs::meta_cfg_excludes;
 pub use self::features::{
-    enabled_features_with_defaults, find_governing_workspace, implicit_feature_is_suppressed,
-    resolver_v1_is_in_effect,
+    DefaultFeatures, enabled_features_with_defaults, find_governing_workspace,
+    implicit_feature_is_suppressed, resolver_v1_is_in_effect,
 };
 pub use self::resolve::resolve_edge_scan_with_extra_file;
 #[cfg(test)]

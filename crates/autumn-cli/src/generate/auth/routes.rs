@@ -18,9 +18,11 @@ pub(super) fn render_routes_file(
     snake_name: &str,
     table: &str,
     providers: &[String],
-    totp: bool,
-    magic_link: bool,
+    features: super::AuthFeatures,
 ) -> String {
+    let super::AuthFeatures {
+        totp, magic_link, ..
+    } = features;
     let sess_table = sessions_table_name(snake_name);
     let rem_table = remember_table_name(snake_name);
     // Passwordless magic-link login (#1328), emitted only under `--magic-link`.

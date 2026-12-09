@@ -20,7 +20,9 @@ use crate::generate::schema_edit::{
 use crate::generate::{GenerateError, ensure_project_root, read_or_empty};
 
 use super::layout::has_shared_layout;
-use super::main_rs::{append_submit_token_exempt_to_toml, main_route_entries};
+use super::main_rs::{
+    HtmlRoutes, ResourceRoutes, append_submit_token_exempt_to_toml, main_route_entries,
+};
 use super::repository::render_repository_file;
 use super::routes::render_routes_file;
 use super::smoke::render_smoke_test;
@@ -1268,28 +1270,33 @@ pub(super) fn plan_scaffold_with_options_impl(
             .map(|f| f.name.clone())
             .collect()
     };
-    let route_entries = main_route_entries(
-        &plural,
-        &snake_name,
-        options_with_key.api,
-        options_with_key.live,
-        search_enabled && !options_with_key.api,
-        bulk_delete_enabled,
-        export_enabled,
-        // On revert, claim these entries even if the flag was not repeated: main.rs still
-        // mounts them, and leaving them after the routes module is gone breaks the build.
-        // Removing an absent entry is a no-op. On generate the gate alone decides.
-        import_enabled || for_revert,
-        trash_enabled || for_revert,
-        reorder_enabled || for_revert,
-        &validated_field_names,
-        &sm_field_names,
-        &rich_text_field_names,
-        // On revert, the on-disk markers claim the nested entries when `--belongs-to` was not
-        // repeated. Only on revert: on generate, `nesting` already folds in the markers, and
-        // stale markers must not mount handlers the fresh module does not emit.
-        nesting.is_some() || (for_revert && !nested_parents.is_empty()),
-    );
+    let routes = if options_with_key.api {
+        ResourceRoutes::Api {
+            live: options_with_key.live,
+        }
+    } else {
+        ResourceRoutes::Html(HtmlRoutes {
+            live: options_with_key.live,
+            search: search_enabled,
+            bulk_delete: bulk_delete_enabled,
+            export_csv: export_enabled,
+            // On revert, claim these entries even if the flag was not repeated: main.rs still
+            // mounts them, and leaving them after the routes module is gone breaks the build.
+            // Removing an absent entry is a no-op. On generate the gate alone decides.
+            import_csv: import_enabled || for_revert,
+            trash: trash_enabled || for_revert,
+            reorder: reorder_enabled || for_revert,
+            // On revert, the on-disk markers claim the nested entries when `--belongs-to` was
+            // not repeated. Only on revert: on generate, `nesting` already folds in the
+            // markers, and stale markers must not mount handlers the fresh module does not
+            // emit.
+            nested: nesting.is_some() || (for_revert && !nested_parents.is_empty()),
+            validated_field_names: &validated_field_names,
+            sm_field_names: &sm_field_names,
+            rich_text_field_names: &rich_text_field_names,
+        })
+    };
+    let route_entries = main_route_entries(&plural, &snake_name, &routes);
     let mut mods = vec!["models", "schema", "repositories"];
     if !options_with_key.api {
         mods.push("routes");
