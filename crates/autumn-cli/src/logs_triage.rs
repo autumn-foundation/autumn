@@ -240,62 +240,120 @@ fn plain(value: &serde_json::Value) -> String {
 }
 
 fn parse_text(line: &str) -> Option<Event> {
-    let mut words = line.split_whitespace();
-    let first = words.next()?;
-    let (timestamp, level) = match Level::parse(first) {
-        Some(level) => (None, level),
+    let line = line.trim_start();
+    let (first, rest) = split_word(line);
+    let (timestamp, level, rest) = match Level::parse(first) {
+        Some(level) => (None, level, rest),
         None if first.starts_with(|c: char| c.is_ascii_digit()) => {
-            (Some(first.to_owned()), Level::parse(words.next()?)?)
+            let (second, rest) = split_word(rest);
+            (Some(first.to_owned()), Level::parse(second)?, rest)
         }
         None => return None,
     };
-    let rest: Vec<&str> = words.collect();
-    // The prefix before the message: spans with fields (`name{k=v …}:`,
-    // perhaps over several words) and `path:` words, which are fieldless
-    // spans or the target.
-    let mut paths: Vec<(usize, &str)> = Vec::new();
-    let mut end = 0;
-    while let Some(&word) = rest.get(end) {
-        if word.contains('{') {
-            while rest.get(end).is_some_and(|word| !word.ends_with("}:")) {
-                end += 1;
-            }
-            end += 1;
-        } else if let Some(path) = target_path(word) {
-            paths.push((end, path));
-            end += 1;
-        } else {
-            break;
-        }
-    }
-    // The target is the last module path (`a::b`) of the prefix, so fieldless
-    // spans before it are skipped; with none, the first `name:` word is.
-    // Words after the target that end in `:` are part of the message.
-    let chosen = paths
-        .iter()
-        .rev()
-        .find(|(_, path)| path.contains("::"))
-        .or_else(|| paths.first());
-    let (target, start) = chosen.map_or_else(
-        || (String::new(), end.min(rest.len())),
-        |&(at, path)| (path.to_owned(), at + 1),
+    let items = prefix_items(rest);
+    // The target is the last module path (`a::b`) of the prefix, so spans
+    // before it are skipped; with none, the first `name:` item is. Items
+    // after the target are part of the message (`error: pool exhausted`).
+    let paths = || items.iter().filter(|item| !item.has_fields);
+    let chosen = paths()
+        .rfind(|item| item.name.contains("::"))
+        .or_else(|| paths().next());
+    let (target, text) = chosen.map_or_else(
+        || {
+            let end = items.last().map_or(0, |item| item.end);
+            (String::new(), &rest[end..])
+        },
+        |item| (item.name.to_owned(), &rest[item.end..]),
     );
     Some(Event {
         level,
         target,
         timestamp,
-        text: rest.get(start..).unwrap_or_default().join(" "),
+        text: text.trim().to_owned(),
     })
 }
 
-/// The path of a `path:` word, when the word is one.
-fn target_path(word: &str) -> Option<&str> {
-    let path = word.strip_suffix(':')?;
-    (!path.is_empty()
-        && path
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == ':'))
-    .then_some(path)
+/// The first whitespace-separated word of `text`, and what follows it.
+fn split_word(text: &str) -> (&str, &str) {
+    let text = text.trim_start();
+    let end = text.find(char::is_whitespace).unwrap_or(text.len());
+    (&text[..end], &text[end..])
+}
+
+/// One `name:` or `name{fields}:` item of the prefix before a message.
+struct PrefixItem<'a> {
+    name: &'a str,
+    /// A span with fields (`request{method=GET}:`), never the target.
+    has_fields: bool,
+    /// The byte offset just past the item's closing `:`.
+    end: usize,
+}
+
+/// The items that open `text`: spans (`request{method=GET uri=/}:`, nested
+/// as `a{x=1}:b{y=2}:` or written with no fields) and the target
+/// (`shop::users:`), in order, up to the first word that is neither.
+fn prefix_items(text: &str) -> Vec<PrefixItem<'_>> {
+    let bytes = text.as_bytes();
+    let mut items = Vec::new();
+    let mut at = 0;
+    loop {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let start = at;
+        // A name: identifier characters joined by `::`.
+        loop {
+            while bytes
+                .get(at)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                at += 1;
+            }
+            if bytes.get(at..at + 2) == Some(b"::")
+                && bytes
+                    .get(at + 2)
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                at += 2;
+            } else {
+                break;
+            }
+        }
+        if at == start {
+            return items;
+        }
+        let name = &text[start..at];
+        let has_fields = bytes.get(at) == Some(&b'{');
+        if has_fields {
+            let mut depth = 0usize;
+            while let Some(&b) = bytes.get(at) {
+                at += 1;
+                match b {
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if depth != 0 {
+                return items;
+            }
+        }
+        // The item ends at a single `:` (not the `::` of a longer path).
+        if bytes.get(at) != Some(&b':') || bytes.get(at + 1) == Some(&b':') {
+            return items;
+        }
+        at += 1;
+        items.push(PrefixItem {
+            name,
+            has_fields,
+            end: at,
+        });
+    }
 }
 
 /// `text` with every word that holds a digit replaced by `<*>`. A word is a

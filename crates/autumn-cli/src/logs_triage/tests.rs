@@ -65,6 +65,24 @@ fn fieldless_spans_before_the_target_are_skipped() {
 }
 
 #[test]
+fn nested_spans_written_without_spaces_are_skipped() {
+    let line = "2026-12-09T10:00:00Z ERROR request{method=GET uri=/}:handler: shop::users: user 42 not found";
+    let event = parse_event(line).expect("a nested-span event");
+    assert_eq!(event.target, "shop::users");
+    assert_eq!(event.text, "user 42 not found");
+
+    let line = "ERROR outer{a=1}:inner{b={2}}: shop::db: pool exhausted";
+    let event = parse_event(line).expect("nested braces");
+    assert_eq!(event.target, "shop::db");
+    assert_eq!(event.text, "pool exhausted");
+
+    // An unclosed span is not a prefix: the line is a message with no target.
+    let event = parse_event("ERROR broken{a=1 boom").expect("event");
+    assert_eq!(event.target, "");
+    assert_eq!(event.text, "broken{a=1 boom");
+}
+
+#[test]
 fn words_ending_in_a_colon_after_the_target_stay_in_the_message() {
     let event = parse_event("ERROR shop::db: error: pool exhausted").expect("event");
     assert_eq!(event.target, "shop::db");
