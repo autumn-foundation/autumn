@@ -2518,7 +2518,7 @@ jobs:
             signup_and_login_failures_redisplay_the_form_with_email_preserved
           # `examples/cms` — the WordPress-parity CMS starter. Same story as
           # `saas` and `teams` above: example apps are not auto-swept, so
-          # without this line its Docker-gated `tests/integration_test.rs`
+          # without this line its Docker-gated `tests/integration_test/`
           # (register -> author -> publish -> moderate, the post state machine,
           # comment-counter arithmetic, capability limits, password protection,
           # permalink-structure changes, revision restore, export/import
