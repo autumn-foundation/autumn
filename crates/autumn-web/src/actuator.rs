@@ -47,12 +47,12 @@ pub(crate) use self::prometheus::{
 };
 pub(crate) use self::registry::PgMarkTimeline;
 pub use self::registry::{
-    JobRegistry, JobStatus, QueueStatus, TaskRegistry, TaskStatus, ready_at_from_age,
+    JobRegistry, JobStatus, QueueStatus, TaskRegistry, TaskStatus, WaitingMark, ready_at_from_age,
 };
 pub use self::router::actuator_router;
 pub(crate) use self::router::{
-    actuator_endpoint_paths, actuator_mutating_routes, actuator_route_glob, actuator_route_path,
-    actuator_router_with_prefix, normalize_actuator_prefix,
+    ActuatorExposure, actuator_endpoint_paths, actuator_mutating_routes, actuator_route_glob,
+    actuator_route_path, actuator_router_with_prefix, normalize_actuator_prefix,
 };
 
 /// Scaffold-level accessibility posture reported by `/actuator/a11y`.

@@ -112,8 +112,7 @@ pub(super) fn collect_framework_get_paths(
         .collect();
     for path in crate::actuator::actuator_endpoint_paths(
         &config.actuator.prefix,
-        config.actuator.sensitive,
-        config.actuator.prometheus,
+        crate::actuator::ActuatorExposure::of(&config.actuator),
     ) {
         if mutating_paths.contains(path.as_str()) {
             continue;

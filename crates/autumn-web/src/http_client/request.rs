@@ -33,8 +33,9 @@ use super::retry_policy::{IDEMPOTENCY_KEY, RetryPolicy, is_retryable_response, r
 #[cfg(feature = "iroh")]
 use super::send::outbound_request;
 use super::send::{
-    AttemptError, ChainRetries, PinnedClients, ThrottleTicket, Transport, admit_throttle,
-    record_call, send_one, serve_sim_host, throttle_accepts, throttle_host, with_caller_headers,
+    AttemptError, ChainRetries, PinnedClients, SendOptions, ThrottleTicket, Transport,
+    admit_throttle, record_call, send_one, serve_sim_host, throttle_accepts, throttle_host,
+    with_caller_headers,
 };
 use super::trace::{
     add_current_request_id, client_attempt_span, inject_trace_context, log_request,
@@ -1446,11 +1447,13 @@ impl RequestBuilder {
             self.body.as_ref(),
             &self.retry_policy,
             &*self.entropy,
-            self.discard_response_body,
+            SendOptions {
+                discard_response_body: self.discard_response_body,
+                suppress_retries: is_half_open,
+                skip_redirect_body: false,
+            },
             None,
-            is_half_open,
             &gate,
-            false,
             None,
             None,
         )
@@ -1526,13 +1529,14 @@ impl RequestBuilder {
                 body.as_ref(),
                 &self.retry_policy,
                 &*self.entropy,
-                self.discard_response_body,
+                SendOptions {
+                    discard_response_body: self.discard_response_body,
+                    suppress_retries: is_half_open,
+                    skip_redirect_body: true,
+                },
                 None,
-                is_half_open,
                 hop_gate,
-                true,
-                chain_retries.as_ref(),
-                // The custom path counts a whole call instead (see
+                chain_retries.as_ref(), // The custom path counts a whole call instead (see
                 // `send_custom_breaker_guarded`).
                 matches!(hop_client, HopClient::Pooled(_))
                     .then_some(self.throttle.as_ref())
@@ -1677,11 +1681,13 @@ impl RequestBuilder {
                 body.as_ref(),
                 &self.retry_policy,
                 &*self.entropy,
-                self.discard_response_body,
+                SendOptions {
+                    discard_response_body: self.discard_response_body,
+                    suppress_retries: is_half_open,
+                    skip_redirect_body: false,
+                },
                 Some(deadline),
-                is_half_open,
                 hop_gate,
-                false,
                 None,
                 None,
             )

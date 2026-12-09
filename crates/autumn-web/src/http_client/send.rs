@@ -418,6 +418,19 @@ pub(super) fn throttle_host(url: &str) -> Option<String> {
     )
 }
 
+/// The switches of one [`send_one`] call.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct SendOptions {
+    /// Drop the response body unread. See
+    /// `RequestBuilder::discard_response_body`.
+    pub(super) discard_response_body: bool,
+    /// Make one attempt only, whatever the retry policy says: a half-open
+    /// circuit-breaker probe.
+    pub(super) suppress_retries: bool,
+    /// Do not read the body of a 3xx that the caller follows.
+    pub(super) skip_redirect_body: bool,
+}
+
 /// Send a single request through `client` (no manual redirect following — the
 /// client's redirect policy governs that) with the same transient-error and
 /// 429/5xx retry behaviour as the shared path, and collect the [`Response`].
@@ -453,7 +466,7 @@ pub(super) fn throttle_host(url: &str) -> Option<String> {
 /// the loop does not sleep. It returns that response as final, as it does
 /// when `max_attempts` runs out.
 ///
-/// `suppress_retries`, when `true`, forces a single attempt regardless of
+/// `options.suppress_retries`, when `true`, forces a single attempt regardless of
 /// `retry_policy` — the same thing [`RequestBuilder::send_inner`]'s own
 /// `suppress_retries` parameter does for the plain (non-custom) breaker path
 /// during a circuit-breaker half-open probe (#2480 review, round 10): a
@@ -479,14 +492,17 @@ pub(super) async fn send_one(
     body: Option<&Bytes>,
     retry_policy: &RetryPolicy,
     entropy: &dyn crate::entropy::Entropy,
-    discard_response_body: bool,
+    options: SendOptions,
     deadline: Option<Instant>,
-    suppress_retries: bool,
     gate: &RetryGate,
-    skip_redirect_body: bool,
     chain: Option<&ChainRetries>,
     throttle: Option<&Arc<crate::admission::AdaptiveThrottle>>,
 ) -> Result<Response, ClientError> {
+    let SendOptions {
+        discard_response_body,
+        suppress_retries,
+        skip_redirect_body,
+    } = options;
     let start = crate::time::ambient_instant();
     let mut last_retry = None;
     let mut max_attempts = if suppress_retries {

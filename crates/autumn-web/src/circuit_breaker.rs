@@ -184,6 +184,15 @@ pub enum CircuitBreakerError<E> {
 /// The number of buckets in a [`SampleWindow`].
 pub(crate) const WINDOW_BUCKETS: usize = 10;
 
+/// How one call ended, as the breaker counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CallOutcome {
+    /// The call failed.
+    pub(crate) failed: bool,
+    /// The call took longer than the slow-call threshold.
+    pub(crate) slow: bool,
+}
+
 /// Call counters for one bucket or for the full window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct WindowCounts {
@@ -259,7 +268,8 @@ impl SampleWindow {
         slot
     }
 
-    pub(crate) fn record(&mut self, now: Instant, failed: bool, slow: bool) {
+    pub(crate) fn record(&mut self, now: Instant, outcome: CallOutcome) {
+        let CallOutcome { failed, slow } = outcome;
         let epoch = self.epoch(now);
         // The clock went back by a full window or more: the old buckets are
         // not in this timeline. A smaller step keeps them; `counts` skips a
@@ -384,7 +394,8 @@ impl CircuitBreakerInner {
     /// `generation` is the generation when the call started. A call from an
     /// older generation only adds to `slow_calls_total`. For example, a call
     /// that started before the breaker opened is not a half-open trial.
-    fn record(&mut self, name: &str, now: Instant, generation: u64, failed: bool, slow: bool) {
+    fn record(&mut self, name: &str, now: Instant, generation: u64, outcome: CallOutcome) {
+        let CallOutcome { failed, slow } = outcome;
         if slow {
             self.slow_calls_total = self.slow_calls_total.saturating_add(1);
         }
@@ -393,7 +404,7 @@ impl CircuitBreakerInner {
         }
         match self.state {
             CircuitState::Closed => {
-                self.window.record(now, failed, slow);
+                self.window.record(now, outcome);
                 let counts = self.window.counts(now);
                 if counts.total < self.config.minimum_sample_count {
                     return;
@@ -581,7 +592,7 @@ impl CircuitBreaker {
         let mut inner = self.lock_inner();
         let now = self.now();
         let slow = inner.config.is_slow(elapsed);
-        inner.record(&self.name, now, generation, failed, slow);
+        inner.record(&self.name, now, generation, CallOutcome { failed, slow });
     }
 
     /// Counts a call that was dropped after `elapsed`, before it finished.
@@ -592,7 +603,12 @@ impl CircuitBreaker {
         // subscriber would abort the process.
         if inner.config.is_slow(elapsed) && !std::thread::panicking() {
             let failed = inner.config.cancelled_call_outcome == CancelledCallOutcome::Failure;
-            inner.record(&self.name, now, generation, failed, true);
+            inner.record(
+                &self.name,
+                now,
+                generation,
+                CallOutcome { failed, slow: true },
+            );
         } else if inner.state == CircuitState::HalfOpen && inner.generation == generation {
             // Count nothing, but free the half-open slot.
             inner.half_open_in_flight = inner.half_open_in_flight.saturating_sub(1);
@@ -1552,7 +1568,13 @@ mod tests {
     fn zero_sample_window_does_not_divide_by_zero() {
         let origin = Instant::now();
         let mut window = SampleWindow::new(Duration::ZERO, origin);
-        window.record(origin, true, false);
+        window.record(
+            origin,
+            CallOutcome {
+                failed: true,
+                slow: false,
+            },
+        );
         assert_eq!(window.counts(origin).total, 1);
         let later = origin + Duration::from_secs(1);
         assert_eq!(window.counts(later).total, 0);
@@ -1562,10 +1584,22 @@ mod tests {
     fn window_skips_buckets_after_a_backward_clock_step() {
         let origin = Instant::now();
         let mut window = SampleWindow::new(Duration::from_secs(10), origin);
-        window.record(origin + Duration::from_secs(50), true, true);
+        window.record(
+            origin + Duration::from_secs(50),
+            CallOutcome {
+                failed: true,
+                slow: true,
+            },
+        );
         assert_eq!(window.counts(origin + Duration::from_secs(1)).total, 0);
         // A step back of a full window or more clears the ring.
-        window.record(origin + Duration::from_secs(1), false, false);
+        window.record(
+            origin + Duration::from_secs(1),
+            CallOutcome {
+                failed: false,
+                slow: false,
+            },
+        );
         assert_eq!(window.counts(origin + Duration::from_secs(50)).total, 0);
         assert_eq!(window.counts(origin + Duration::from_secs(1)).total, 1);
     }
@@ -1575,8 +1609,20 @@ mod tests {
         // Two racing calls record out of time order across a bucket edge.
         let origin = Instant::now();
         let mut window = SampleWindow::new(Duration::from_secs(10), origin);
-        window.record(origin + Duration::from_millis(5_100), true, false);
-        window.record(origin + Duration::from_millis(4_900), true, false);
+        window.record(
+            origin + Duration::from_millis(5_100),
+            CallOutcome {
+                failed: true,
+                slow: false,
+            },
+        );
+        window.record(
+            origin + Duration::from_millis(4_900),
+            CallOutcome {
+                failed: true,
+                slow: false,
+            },
+        );
         let now = origin + Duration::from_millis(5_200);
         assert_eq!(window.counts(now).total, 2);
         assert_eq!(window.counts(now).failed, 2);
@@ -1644,7 +1690,7 @@ mod tests {
                 now += Duration::from_millis(advance_ms);
                 // Some steps only read, so stale buckets are read too.
                 if record {
-                    ring.record(now, failed, slow);
+                    ring.record(now, CallOutcome { failed, slow });
                     reference.samples.push((now, failed, slow));
                 }
 
@@ -1672,7 +1718,13 @@ mod tests {
         let mut window = SampleWindow::new(Duration::from_secs(10), origin);
         // 10 s of calls at 100k calls per second. Bucket width is 1 s.
         for i in 0..1_000_000_u64 {
-            window.record(origin + Duration::from_micros(i * 10), i % 3 == 0, false);
+            window.record(
+                origin + Duration::from_micros(i * 10),
+                CallOutcome {
+                    failed: i % 3 == 0,
+                    slow: false,
+                },
+            );
         }
         assert_eq!(window.buckets.len(), WINDOW_BUCKETS);
         // At t = 9.99999 s, all 10 buckets are in the window.

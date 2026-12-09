@@ -747,8 +747,7 @@ fn is_public_path(path: &str, config: &crate::config::AutumnConfig) -> bool {
         // A root mount: exempt each endpoint path, not the whole root.
         crate::actuator::actuator_endpoint_paths(
             &actuator_prefix,
-            config.actuator.sensitive,
-            config.actuator.prometheus,
+            crate::actuator::ActuatorExposure::of(&config.actuator),
         )
         .iter()
         .any(|p| matches(p))

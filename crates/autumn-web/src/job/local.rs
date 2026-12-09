@@ -1202,7 +1202,7 @@ pub(super) async fn execute_local_job(
                         // popping one would steal the duplicate's and hide its backlog.
                         state
                             .job_registry
-                            .record_deduplicated(&job.name, false, false);
+                            .record_deduplicated(&job.name, crate::actuator::WaitingMark::None);
                         job_admin.record_deduplicated(&job.id);
                         // It never runs again: settle the tracked record now, or it stays
                         // non-terminal until TTL.

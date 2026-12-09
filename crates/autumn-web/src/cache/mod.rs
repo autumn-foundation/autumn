@@ -76,27 +76,21 @@ static GLOBAL_CACHE: RwLock<Option<Arc<dyn Cache>>> = RwLock::new(None);
 /// With the `reporting` feature the backend is wrapped once, so a failure
 /// capsule records its removals and a replay never reaches it. Thus
 /// [`global_cache`] returns the wrapper, not the `Arc` given here.
-///
-/// # Panics
-///
-/// Panics if the internal `RwLock` is poisoned.
 pub fn set_global_cache(cache: Arc<dyn Cache>) {
-    *GLOBAL_CACHE.write().expect("global cache lock poisoned") = Some(with_capsule_seam(cache));
+    *GLOBAL_CACHE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(with_capsule_seam(cache));
 }
 
 /// Return a clone of the process-level shared cache, if one is registered.
 ///
 /// `None` means no global backend has been set and `#[cached]` functions
 /// fall back to their per-function Moka stores.
-///
-/// # Panics
-///
-/// Panics if the internal `RwLock` is poisoned.
 #[must_use]
 pub fn global_cache() -> Option<Arc<dyn Cache>> {
     GLOBAL_CACHE
         .read()
-        .expect("global cache lock poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
 }
 
@@ -258,12 +252,10 @@ impl Cache for ReplayBackend {
 /// Remove the process-level shared cache.
 ///
 /// Primarily useful in tests that need per-test isolation.
-///
-/// # Panics
-///
-/// Panics if the internal `RwLock` is poisoned.
 pub fn clear_global_cache() {
-    *GLOBAL_CACHE.write().expect("global cache lock poisoned") = None;
+    *GLOBAL_CACHE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// A boxed future returned by the async [`Cache`] methods.

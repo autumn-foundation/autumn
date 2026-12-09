@@ -137,12 +137,11 @@ impl InspectorBuffer {
     }
 
     /// Push a new record. If at capacity the oldest record is dropped first.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal mutex is poisoned.
     pub fn push(&self, mut record: RequestRecord) {
-        let mut g = self.inner.lock().expect("inspector buffer lock poisoned");
+        let mut g = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if g.capacity == 0 {
             return;
         }
@@ -155,15 +154,11 @@ impl InspectorBuffer {
     }
 
     /// Snapshot of all records, newest first.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal mutex is poisoned.
     #[must_use]
     pub fn snapshot(&self) -> Vec<RequestRecord> {
         self.inner
             .lock()
-            .expect("inspector buffer lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .records
             .iter()
             .cloned()
@@ -171,15 +166,11 @@ impl InspectorBuffer {
     }
 
     /// Look up a single record by its ID.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal mutex is poisoned.
     #[must_use]
     pub fn get(&self, id: u64) -> Option<RequestRecord> {
         self.inner
             .lock()
-            .expect("inspector buffer lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .records
             .iter()
             .find(|r| r.id == id)
@@ -187,15 +178,11 @@ impl InspectorBuffer {
     }
 
     /// The configured capacity.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal mutex is poisoned.
     #[must_use]
     pub fn capacity(&self) -> usize {
         self.inner
             .lock()
-            .expect("inspector buffer lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .capacity
     }
 }
@@ -279,12 +266,15 @@ impl RequestQueryList {
     pub fn push(&self, record: QueryRecord) {
         self.0
             .lock()
-            .expect("query list lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(record);
     }
 
     pub fn snapshot(&self) -> Vec<QueryRecord> {
-        self.0.lock().expect("query list lock poisoned").clone()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 

@@ -94,7 +94,7 @@ fn every_bench_has_a_manifest_entry() {
 }
 
 /// Statements that run only under `sqlite` never reach the Docker sweep. The
-/// `ledger-sqlite` lane captures the SQLite suites and gates them.
+/// `ledger-sqlite` lane captures the `SQLite` suites and gates them.
 #[test]
 fn sqlite_suites_are_captured_and_gated() {
     let ci = ci();
@@ -119,7 +119,7 @@ fn sqlite_suites_are_captured_and_gated() {
     );
 }
 
-/// The SQLite plan reader has fixed cases. The lint lane runs them.
+/// The `SQLite` plan reader has fixed cases. The lint lane runs them.
 #[test]
 fn ledger_catalog_self_test_runs_in_ci() {
     let lanes = std::fs::read_to_string(workspace_root().join("xtask/src/lanes.rs"))

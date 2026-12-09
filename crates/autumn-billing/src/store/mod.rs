@@ -150,7 +150,7 @@ pub(crate) fn guard(
     }
 }
 
-/// [`guard`] for a subscription write.
+/// [`guard`] for the subscription write `incoming`.
 ///
 /// An authoritative write (see [`SubscriptionUpsert::authoritative`]) replaces
 /// the stored row at the SAME instant. The provider's answer then settles a
@@ -158,18 +158,18 @@ pub(crate) fn guard(
 /// in quantity, price, period end or cancellation. It never leaves a terminal
 /// status, never goes back in time, and does not move the stored instant.
 ///
-/// With `check_ties`, a non-authoritative write at the stored instant with a
+/// With [`SubscriptionUpsert::check_ties`], a non-authoritative write at the stored instant with a
 /// different live status is a [`Guard::Tie`] and not ranked. The check and the
 /// write are one atomic step, so two concurrent writers cannot both miss it.
 #[must_use]
 pub(crate) fn guard_subscription(
     existing_at: Timestamp,
     existing_status: SubscriptionStatus,
-    incoming_at: Timestamp,
-    incoming_status: SubscriptionStatus,
-    authoritative: bool,
-    check_ties: bool,
+    incoming: &SubscriptionUpsert,
 ) -> Guard {
+    let incoming_at = incoming.occurred_at;
+    let incoming_status = incoming.status;
+    let (authoritative, check_ties) = (incoming.authoritative, incoming.check_ties);
     let existing_terminal = existing_status.is_terminal();
     if authoritative && !existing_terminal && incoming_at == existing_at {
         return Guard::Apply;
