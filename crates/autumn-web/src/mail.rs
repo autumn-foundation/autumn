@@ -1390,17 +1390,43 @@ pub fn has_list_unsubscribe_mailers() -> bool {
         .is_some()
 }
 
+/// Whether the app can emit the `List-Unsubscribe` headers its mailers ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnsubscribeSetup {
+    /// No `#[mailer]` declares `list_unsubscribe`.
+    NoListMailers,
+    /// A mailer declares it, and the app configured a destination.
+    Configured,
+    /// A mailer declares it, and the app configured no destination.
+    Missing,
+}
+
+impl UnsubscribeSetup {
+    /// The setup from whether a list mailer exists and whether
+    /// `mail.unsubscribe_base_url` or `mail.unsubscribe_mailto` is set.
+    pub(crate) const fn of(list_mailers: ListMailers, configured: bool) -> Self {
+        match (list_mailers, configured) {
+            (ListMailers::Absent, _) => Self::NoListMailers,
+            (ListMailers::Present, true) => Self::Configured,
+            (ListMailers::Present, false) => Self::Missing,
+        }
+    }
+}
+
+/// Whether this binary has a `#[mailer]` that declares `list_unsubscribe`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListMailers {
+    Present,
+    Absent,
+}
+
 /// Whether production startup must fail closed: a `#[mailer]` declares
 /// `list_unsubscribe` but the app configured no unsubscribe destination.
+/// `guarded` is true only for a production boot that enforces the startup
+/// guards.
 #[must_use]
-#[allow(clippy::fn_params_excessive_bools)]
-pub(crate) const fn unsubscribe_config_fail_closed(
-    enforce: bool,
-    in_production: bool,
-    has_list_mailers: bool,
-    unsubscribe_configured: bool,
-) -> bool {
-    enforce && in_production && has_list_mailers && !unsubscribe_configured
+pub(crate) const fn unsubscribe_config_fail_closed(guarded: bool, setup: UnsubscribeSetup) -> bool {
+    guarded && matches!(setup, UnsubscribeSetup::Missing)
 }
 
 /// Encrypted, short-lived, stateless unsubscribe tokens.
@@ -3917,10 +3943,15 @@ pub(crate) fn install_mailer(
     // boots without one.
     if transport_sends_mail
         && unsubscribe_config_fail_closed(
-            enforce_durable_guard,
-            in_production,
-            has_list_unsubscribe_mailers(),
-            unsubscribe_configured,
+            enforce_durable_guard && in_production,
+            UnsubscribeSetup::of(
+                if has_list_unsubscribe_mailers() {
+                    ListMailers::Present
+                } else {
+                    ListMailers::Absent
+                },
+                unsubscribe_configured,
+            ),
         )
     {
         return Err(AutumnError::service_unavailable_msg(
@@ -6861,15 +6892,17 @@ mod tests {
 
     #[test]
     fn fail_closed_only_in_prod_with_mailers_and_no_config() {
-        assert!(unsubscribe_config_fail_closed(true, true, true, false));
+        let missing = UnsubscribeSetup::of(ListMailers::Present, false);
+        assert_eq!(missing, UnsubscribeSetup::Missing);
+        assert!(unsubscribe_config_fail_closed(true, missing));
         // configured → ok
-        assert!(!unsubscribe_config_fail_closed(true, true, true, true));
+        let configured = UnsubscribeSetup::of(ListMailers::Present, true);
+        assert!(!unsubscribe_config_fail_closed(true, configured));
         // no list mailers → ok
-        assert!(!unsubscribe_config_fail_closed(true, true, false, false));
-        // not production → ok
-        assert!(!unsubscribe_config_fail_closed(true, false, true, false));
-        // not enforced (static build) → ok
-        assert!(!unsubscribe_config_fail_closed(false, true, true, false));
+        let no_mailers = UnsubscribeSetup::of(ListMailers::Absent, false);
+        assert!(!unsubscribe_config_fail_closed(true, no_mailers));
+        // not a guarded production boot (dev, or a static build) → ok
+        assert!(!unsubscribe_config_fail_closed(false, missing));
     }
 
     #[test]

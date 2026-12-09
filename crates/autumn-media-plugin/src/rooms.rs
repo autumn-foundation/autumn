@@ -741,7 +741,10 @@ impl RoomStore for InMemoryRoomStore {
                 participants: HashMap::new(),
             };
             let snapshot = room.snapshot();
-            let mut rooms = self.rooms.write().expect("room store lock poisoned");
+            let mut rooms = self
+                .rooms
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             // Registry capacity backstop: reject once the store is at `max_rooms`
             // rooms (checked under the write lock, so no create can race past it).
             // This guards against unbounded memory growth from a create loop — a
@@ -765,7 +768,10 @@ impl RoomStore for InMemoryRoomStore {
         token_ttl: SignedDuration,
     ) -> RoomStoreFuture<'a, JoinRecord> {
         Box::pin(async move {
-            let mut rooms = self.rooms.write().expect("room store lock poisoned");
+            let mut rooms = self
+                .rooms
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let room = rooms
                 .get_mut(&(namespace.to_owned(), room_id.to_owned()))
                 .ok_or(RoomError::RoomNotFound)?;
@@ -809,7 +815,10 @@ impl RoomStore for InMemoryRoomStore {
         token: &'a str,
     ) -> RoomStoreFuture<'a, ()> {
         Box::pin(async move {
-            let mut rooms = self.rooms.write().expect("room store lock poisoned");
+            let mut rooms = self
+                .rooms
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let key = (namespace.to_owned(), room_id.to_owned());
             let room = rooms.get_mut(&key).ok_or(RoomError::RoomNotFound)?;
             let participant = room
@@ -843,7 +852,10 @@ impl RoomStore for InMemoryRoomStore {
             // participant's `last_seen_at`, so an actively-polling participant is
             // never reclaimed by the idle reaper. Contention is negligible (≤ 6
             // seats per room), so serializing roster reads costs nothing here.
-            let mut rooms = self.rooms.write().expect("room store lock poisoned");
+            let mut rooms = self
+                .rooms
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let room = rooms
                 .get_mut(&(namespace.to_owned(), room_id.to_owned()))
                 .ok_or(RoomError::RoomNotFound)?;
@@ -876,7 +888,10 @@ impl RoomStore for InMemoryRoomStore {
         session_max: SignedDuration,
     ) -> RoomStoreFuture<'a, Timestamp> {
         Box::pin(async move {
-            let mut rooms = self.rooms.write().expect("room store lock poisoned");
+            let mut rooms = self
+                .rooms
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             // Every miss below collapses to `RoomNotFound`: no membership oracle.
             let room = rooms
                 .get_mut(&(namespace.to_owned(), room_id.to_owned()))
@@ -901,7 +916,10 @@ impl RoomStore for InMemoryRoomStore {
     fn reap_stale(&self, now: Timestamp, idle_ttl: SignedDuration) -> ReapFuture<'_> {
         Box::pin(async move {
             let mut stats = ReapStats::default();
-            let mut rooms = self.rooms.write().expect("room store lock poisoned");
+            let mut rooms = self
+                .rooms
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             // `retain` keys strictly on the `(namespace, room_id)` map and mutates
             // each room in place, so state never moves between namespaces —
             // tenant isolation is preserved by construction.

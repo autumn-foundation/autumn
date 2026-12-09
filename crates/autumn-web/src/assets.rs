@@ -696,11 +696,18 @@ static EMBEDDED_ETAG_CACHE: OnceLock<RwLock<HashMap<usize, crate::etag::ETag>>> 
 fn embedded_etag_cached(bytes: &[u8]) -> crate::etag::ETag {
     let key = bytes.as_ptr() as usize;
     let cache = EMBEDDED_ETAG_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-    if let Some(etag) = cache.read().unwrap().get(&key) {
+    if let Some(etag) = cache
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+    {
         return etag.clone();
     }
     let etag = embedded_etag(bytes);
-    cache.write().unwrap().insert(key, etag.clone());
+    cache
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key, etag.clone());
     etag
 }
 

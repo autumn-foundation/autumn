@@ -596,7 +596,7 @@ enum Handle {
     WriteBuilder {
         table: String,
         bounded: bool,
-        insert: bool,
+        verb: WriteVerb,
     },
     /// A parameter typed `impl Trait`, `dyn Trait`, or one of the function's
     /// own generics. It *may* be an effect handle, so every method call on it
@@ -613,6 +613,15 @@ enum Handle {
     /// `repos[i]`, or a verb called on the container itself. Every element is
     /// a candidate subject, so the site is refused rather than guessed.
     Ambiguous,
+}
+
+/// The statement a [`Handle::WriteBuilder`] builds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteVerb {
+    /// An `INSERT`: it has no `WHERE` to scope.
+    Insert,
+    /// An `UPDATE` or a `DELETE`.
+    UpdateOrDelete,
 }
 
 /// How one element of a [`Handle::Container`] is addressed: `.0` / `[1]`
@@ -632,17 +641,17 @@ impl Handle {
                 Self::WriteBuilder {
                     table,
                     bounded: a,
-                    insert,
+                    verb,
                 },
                 Self::WriteBuilder {
                     table: other_table,
                     bounded: b,
-                    insert: other_insert,
+                    verb: other_verb,
                 },
-            ) if table == other_table && insert == other_insert => Self::WriteBuilder {
+            ) if table == other_table && verb == other_verb => Self::WriteBuilder {
                 table,
                 bounded: a && b,
-                insert,
+                verb,
             },
             // Two builders for different tables: which one runs is unknown.
             (Self::WriteBuilder { .. }, Self::WriteBuilder { .. }) => Self::Ambiguous,
@@ -2639,8 +2648,8 @@ impl Analyzer {
             Some(Handle::WriteBuilder {
                 table,
                 bounded,
-                insert,
-            }) => self.write_builder_chain(on_handle, &table, bounded, insert),
+                verb,
+            }) => self.write_builder_chain(on_handle, &table, bounded, verb),
             None => self.unrooted_chain(&methods, root),
         }
     }
@@ -2851,7 +2860,7 @@ impl Analyzer {
         methods: &[&ExprMethodCall],
         table: &str,
         bounded: bool,
-        insert: bool,
+        verb: WriteVerb,
     ) {
         let mut bounded = bounded;
         for method in methods {
@@ -2876,7 +2885,9 @@ impl Analyzer {
             );
             // An INSERT has no `WHERE` to scope; a raw UPDATE or DELETE does,
             // and it carries no repository tenant predicate.
-            if !insert && method.args.iter().any(|a| self.carries_handle(a)) {
+            if verb == WriteVerb::UpdateOrDelete
+                && method.args.iter().any(|a| self.carries_handle(a))
+            {
                 self.record_raw_query(method.span(), &name, table);
             }
         }
@@ -3743,11 +3754,11 @@ impl Analyzer {
                 let name = mc.method.to_string();
                 let inner = self.expr_handle(&mc.receiver)?;
                 if BOUNDING_BUILDERS.contains(&name.as_str()) {
-                    if let Handle::WriteBuilder { table, insert, .. } = inner {
+                    if let Handle::WriteBuilder { table, verb, .. } = inner {
                         return Some(Handle::WriteBuilder {
                             table,
                             bounded: true,
-                            insert,
+                            verb,
                         });
                     }
                     return Some(inner);
@@ -3949,7 +3960,7 @@ impl Analyzer {
             "insert_into" => Some(Handle::WriteBuilder {
                 table,
                 bounded: true,
-                insert: true,
+                verb: WriteVerb::Insert,
             }),
             // `diesel::update(refunds::table.find(id))` — the `WHERE` lives
             // inside the argument, which is the idiomatic spelling (and the
@@ -3959,7 +3970,7 @@ impl Analyzer {
             "update" | "delete" => Some(Handle::WriteBuilder {
                 bounded: aliased_bound || call.args.first().is_some_and(argument_bounds_the_write),
                 table,
-                insert: false,
+                verb: WriteVerb::UpdateOrDelete,
             }),
             _ => None,
         }

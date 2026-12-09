@@ -678,13 +678,13 @@ impl ShardRuntime {
         *self
             .migration_check
             .write()
-            .expect("shard runtime lock poisoned") = Some((primary_url, replica_url));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((primary_url, replica_url));
     }
 
     fn migration_check(&self) -> Option<(String, String)> {
         self.migration_check
             .read()
-            .expect("shard runtime lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
@@ -694,7 +694,7 @@ impl ShardRuntime {
         let mut checked_at = self
             .parity_checked_at
             .lock()
-            .expect("shard runtime lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = crate::time::ambient_instant();
         if checked_at.is_none_or(|at| now.saturating_duration_since(at) >= PARITY_RECHECK_INTERVAL)
         {
@@ -712,7 +712,10 @@ impl ShardRuntime {
 
     fn refresh_detail(&self) {
         if self.replica_ready() {
-            *self.detail.write().expect("shard runtime lock poisoned") = None;
+            *self
+                .detail
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
     }
 
@@ -723,7 +726,10 @@ impl ShardRuntime {
 
     pub(crate) fn mark_replica_connection_unready(&self, detail: impl Into<String>) {
         self.connection_ready.store(false, Ordering::Relaxed);
-        *self.detail.write().expect("shard runtime lock poisoned") = Some(detail.into());
+        *self
+            .detail
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detail.into());
     }
 
     pub(crate) fn mark_replica_migrations_ready(&self) {
@@ -733,13 +739,16 @@ impl ShardRuntime {
 
     pub(crate) fn mark_replica_migrations_unready(&self, detail: impl Into<String>) {
         self.migrations_ready.store(false, Ordering::Relaxed);
-        *self.detail.write().expect("shard runtime lock poisoned") = Some(detail.into());
+        *self
+            .detail
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detail.into());
     }
 
     pub(crate) fn detail(&self) -> Option<String> {
         self.detail
             .read()
-            .expect("shard runtime lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }

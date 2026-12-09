@@ -219,7 +219,7 @@ impl EventRecorder {
     pub(crate) fn record(&self, event_name: &'static str, payload: Value) {
         self.events
             .lock()
-            .expect("event recorder lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(RecordedEvent {
                 event_name,
                 payload,
@@ -227,15 +227,11 @@ impl EventRecorder {
     }
 
     /// Deserialize every recorded publication of event type `E`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the recorder's internal lock is poisoned.
     #[must_use]
     pub fn published<E: Event>(&self) -> Vec<E> {
         self.events
             .lock()
-            .expect("event recorder lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter(|recorded| recorded.event_name == E::NAME)
             .filter_map(|recorded| serde_json::from_value(recorded.payload.clone()).ok())
@@ -243,30 +239,22 @@ impl EventRecorder {
     }
 
     /// How many times event type `E` was published.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the recorder's internal lock is poisoned.
     #[must_use]
     pub fn count<E: Event>(&self) -> usize {
         self.events
             .lock()
-            .expect("event recorder lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter(|recorded| recorded.event_name == E::NAME)
             .count()
     }
 
     /// All recorded events, in publication order.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the recorder's internal lock is poisoned.
     #[must_use]
     pub fn all(&self) -> Vec<RecordedEvent> {
         self.events
             .lock()
-            .expect("event recorder lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }

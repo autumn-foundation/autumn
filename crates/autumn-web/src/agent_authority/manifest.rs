@@ -259,26 +259,31 @@ pub fn mcp_exposure(input: &McpExposureInput<'_>) -> Option<McpExposedBy> {
 
 /// Whether a route is a `WebMCP` tool, and what made it one.
 ///
-/// The [`mcp_exposure`] rule, with the `WebMCP` flags (`webmcp_tool`,
-/// `webmcp_exclude`, the `expose_all_as_webmcp` hatch) in the place of the
+/// The [`mcp_exposure`] rule, with the [`WebMcpFlags`] in the place of the
 /// `mcp` flags of `input`. A stream route is never a `WebMCP` tool. A test
 /// under the `webmcp` feature pins this equal to `webmcp::derive_tools`.
 #[must_use]
-pub fn webmcp_exposure(
-    input: &McpExposureInput<'_>,
-    webmcp_tool: bool,
-    webmcp_exclude: bool,
-    expose_all: bool,
-) -> Option<McpExposedBy> {
+pub fn webmcp_exposure(input: &McpExposureInput<'_>, webmcp: WebMcpFlags) -> Option<McpExposedBy> {
     if input.mcp_stream {
         return None;
     }
     mcp_exposure(&McpExposureInput {
-        mcp_tool: webmcp_tool,
-        mcp_exclude: webmcp_exclude,
-        expose_all,
+        mcp_tool: webmcp.tool,
+        mcp_exclude: webmcp.exclude,
+        expose_all: webmcp.expose_all,
         ..*input
     })
+}
+
+/// The `WebMCP` flags of a route, for [`webmcp_exposure`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WebMcpFlags {
+    /// `#[api_doc(webmcp_tool)]`: the route opts in.
+    pub tool: bool,
+    /// `#[api_doc(webmcp_exclude)]`: the route opts out.
+    pub exclude: bool,
+    /// The app's `expose_all_as_webmcp` hatch.
+    pub expose_all: bool,
 }
 
 /// `GET` and `HEAD` are read-only; everything else mutates.
@@ -2817,29 +2822,80 @@ mod tests {
             expose_all: true,
         };
         assert_eq!(
-            webmcp_exposure(&input, false, false, false),
+            webmcp_exposure(
+                &input,
+                WebMcpFlags {
+                    tool: false,
+                    exclude: false,
+                    expose_all: false
+                }
+            ),
             None,
             "mcp is not webmcp"
         );
         assert_eq!(
-            webmcp_exposure(&input, true, false, false),
+            webmcp_exposure(
+                &input,
+                WebMcpFlags {
+                    tool: true,
+                    exclude: false,
+                    expose_all: false
+                }
+            ),
             Some(McpExposedBy::Attribute)
         );
         assert_eq!(
-            webmcp_exposure(&input, false, false, true),
+            webmcp_exposure(
+                &input,
+                WebMcpFlags {
+                    tool: false,
+                    exclude: false,
+                    expose_all: true
+                }
+            ),
             Some(McpExposedBy::Hatch)
         );
-        assert_eq!(webmcp_exposure(&input, true, true, true), None);
+        assert_eq!(
+            webmcp_exposure(
+                &input,
+                WebMcpFlags {
+                    tool: true,
+                    exclude: true,
+                    expose_all: true
+                }
+            ),
+            None
+        );
         let post = McpExposureInput {
             method: "POST",
             ..input
         };
-        assert_eq!(webmcp_exposure(&post, false, false, true), None);
+        assert_eq!(
+            webmcp_exposure(
+                &post,
+                WebMcpFlags {
+                    tool: false,
+                    exclude: false,
+                    expose_all: true
+                }
+            ),
+            None
+        );
         let stream = McpExposureInput {
             mcp_stream: true,
             ..input
         };
-        assert_eq!(webmcp_exposure(&stream, true, false, false), None);
+        assert_eq!(
+            webmcp_exposure(
+                &stream,
+                WebMcpFlags {
+                    tool: true,
+                    exclude: false,
+                    expose_all: false
+                }
+            ),
+            None
+        );
     }
 
     #[cfg(feature = "webmcp")]
@@ -2880,9 +2936,11 @@ mod tests {
                                 assert_eq!(
                                     webmcp_exposure(
                                         &input,
-                                        webmcp_tool,
-                                        webmcp_exclude,
-                                        expose_all
+                                        WebMcpFlags {
+                                            tool: webmcp_tool,
+                                            exclude: webmcp_exclude,
+                                            expose_all
+                                        }
                                     )
                                     .is_some(),
                                     !crate::webmcp::derive_tools(&[doc], expose_all, None)
