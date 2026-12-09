@@ -3967,6 +3967,11 @@ jobs:
       # workflow file invalid, so every job in this file silently stops running.
       # They are exported from the first step instead.
       CARGO_TARGET_DIR: ${{ github.workspace }}\target
+      # The scaffold builds outside the workspace, so the root
+      # `.cargo/config.toml` pin does not reach it. Unpinned,
+      # `postgresql_embedded`'s build script reads every page of the releases
+      # list and fails when one page is truncated. Keep equal to that pin.
+      POSTGRESQL_VERSION: "=16.4.0"
     steps:
       - uses: actions/checkout@v7
       # Pinned to the exact MSRV, not `@stable` (2026-09-28 finding, 🚦

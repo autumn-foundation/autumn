@@ -246,6 +246,48 @@ let ip = resolver.resolve_client_addr(&req);
 
 **Automation:** `manual`.
 
+### Tenancy: tenant ids are `TenantId`, not `String`
+
+**Why:** a tenant id was a `String` in five shapes, so a call that swapped
+it with another string compiled. `autumn_web::tenancy::TenantId` is a
+newtype over `String`. It serializes as a plain string and maps to a `Text`
+column, so no payload and no column changes. See
+[ADR 0057](../adr/0057-typed-tenant-id.md).
+
+**You are affected if your code reads the `Tenant` extractor's field, or
+the result of `extract_tenant_from_parts` /
+`extract_tenant_from_parts_with_domains`, as a `String`.** `with_tenant`
+still takes a `String` or a `&str`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+async fn handler(Tenant(tenant_id): Tenant) -> String {
+    let org: i64 = tenant_id.parse()?;
+    render(&tenant_id);
+    NewRow { tenant_id, ..row }
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+async fn handler(Tenant(tenant_id): Tenant) -> String {
+    let org: i64 = tenant_id.as_str().parse()?;
+    render(tenant_id.as_str());
+    NewRow { tenant_id: tenant_id.into_string(), ..row }
+}
+```
+
+`col.eq(&tenant_id)` in a Diesel query, `assert_eq!(tenant_id, "acme")` and
+`format!("{tenant_id}")` compile unchanged. A hand-written Diesel struct can
+declare `tenant_id: TenantId` instead of `String`.
+`TenantId::current()` replaces
+`CURRENT_TENANT.try_with(Clone::clone).ok().flatten()`.
+
+**Automation:** `manual` — the compiler names each site, and the fix is
+`.as_str()` or `.into_string()`.
+
 ### Database: `#[repository]` keys need their `repository-*` features
 
 **Why:** three keys of `#[repository]` are now default-on features of
