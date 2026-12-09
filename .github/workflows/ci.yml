@@ -3326,9 +3326,10 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: \
             | tee "$RUNNER_TEMP/cli-slo-check-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-slo-check-cov.log"
-          # Same gap for `autumn logs triage` (`logs_triage::`): the parser,
-          # the grouping, the baseline match and the exit codes. Check the count.
-          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- logs_triage:: \
+          # Same gap for `autumn logs triage` (`logs_triage::`, plus its clap
+          # parse test in main.rs): the parser, the grouping, the baseline
+          # match and the exit codes. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- logs_triage:: parse_logs_triage \
             | tee "$RUNNER_TEMP/cli-logs-triage-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-logs-triage-cov.log"
           # PR #3774: same gap for `routes::run_dump_mode`, which runs through
