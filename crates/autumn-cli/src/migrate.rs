@@ -37,7 +37,6 @@ pub use error::MigrateError;
 use std::path::Path;
 use std::process::Command;
 
-
 use autumn_web::migrate::{
     AppliedUserMigration, EmbeddedMigrations, FRAMEWORK_MIGRATIONS, MigrationError, MigrationResult,
 };
