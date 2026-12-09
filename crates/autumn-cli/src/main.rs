@@ -4433,6 +4433,11 @@ enum LogsCommands {
         /// The most families printed.
         #[arg(long, value_name = "N", default_value_t = 20)]
         top: usize,
+        /// The most distinct templates kept per log. Events past it are
+        /// counted, not grouped, and a baseline comparison is reported as
+        /// incomplete (exit 1).
+        #[arg(long, value_name = "N", default_value_t = logs_triage::DEFAULT_MAX_TEMPLATES)]
+        max_templates: usize,
     },
 }
 
@@ -6202,6 +6207,7 @@ fn run_command(command: Commands) {
             level,
             similarity,
             top,
+            max_templates,
         }) => {
             let code = logs_triage::run(&logs_triage::TriageOptions {
                 log,
@@ -6209,6 +6215,7 @@ fn run_command(command: Commands) {
                 min_level: level,
                 similarity,
                 top,
+                max_templates,
             });
             if code != 0 {
                 std::process::exit(code);
@@ -8722,11 +8729,13 @@ mod tests {
             level,
             similarity,
             top,
+            max_templates,
         }) = cli.command
         else {
             panic!("expected logs triage");
         };
         assert_eq!(log, PathBuf::from("app.log"));
+        assert_eq!(max_templates, logs_triage::DEFAULT_MAX_TEMPLATES);
         assert!(baseline.is_none());
         assert_eq!(level, logs_triage::Level::Warn);
         assert!((similarity - logs_triage::DEFAULT_SIMILARITY).abs() < f64::EPSILON);

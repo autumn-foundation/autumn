@@ -51,6 +51,36 @@ fn a_compact_line_skips_its_spans_to_find_the_target() {
 }
 
 #[test]
+fn fieldless_spans_before_the_target_are_skipped() {
+    let line = "2026-12-09T10:00:00Z ERROR request: checkout: shop::users: user 42 not found";
+    let event = parse_event(line).expect("a full-format event");
+    assert_eq!(event.target, "shop::users");
+    assert_eq!(event.text, "user 42 not found");
+
+    // The same error under another span is the same family.
+    let other = parse_event("2026-12-09T10:00:01Z ERROR job: shop::users: user 7 not found")
+        .expect("event");
+    assert_eq!(other.target, "shop::users");
+    assert_eq!(template(&other.text), template(&event.text));
+}
+
+#[test]
+fn words_ending_in_a_colon_after_the_target_stay_in_the_message() {
+    let event = parse_event("ERROR shop::db: error: pool exhausted").expect("event");
+    assert_eq!(event.target, "shop::db");
+    assert_eq!(event.text, "error: pool exhausted");
+    let event = parse_event("ERROR shop: error: pool exhausted").expect("event");
+    assert_eq!(
+        event.target, "shop",
+        "with no module path the first word is the target"
+    );
+    assert_eq!(event.text, "error: pool exhausted");
+    let event = parse_event("WARN span{a=1}: boom").expect("event");
+    assert_eq!(event.target, "");
+    assert_eq!(event.text, "boom");
+}
+
+#[test]
 fn ansi_colours_are_ignored() {
     let line = "\u{1b}[2m2026-12-09T10:00:00Z\u{1b}[0m \u{1b}[31mERROR\u{1b}[0m \u{1b}[2mshop\u{1b}[0m: boom";
     let event = parse_event(line).expect("a coloured event");
@@ -316,7 +346,15 @@ fn the_report_names_each_family_and_marks_new_ones() {
         .join("\n"),
         Level::Warn,
     );
-    let report = render(&candidate, Some(&[Some(4), None]), "canary.log", 20);
+    let report = render(
+        &candidate,
+        Some(&Baseline {
+            seen: vec![Some(4), None],
+            overflow: 0,
+        }),
+        "canary.log",
+        20,
+    );
     assert!(report.contains("2 families"), "{report}");
     assert!(report.contains("user <*> not found"), "{report}");
     assert!(report.contains("NEW"), "{report}");
@@ -381,6 +419,7 @@ fn run_exits_two_only_when_the_candidate_has_a_new_family() {
         min_level: Level::Warn,
         similarity: DEFAULT_SIMILARITY,
         top: 20,
+        max_templates: DEFAULT_MAX_TEMPLATES,
     };
     assert_eq!(run(&opts(&worse, None)), 0, "no baseline, no verdict");
     assert_eq!(run(&opts(&same, Some(&stable))), 0);
@@ -397,8 +436,78 @@ fn run_refuses_a_similarity_out_of_range_and_two_standard_inputs() {
         min_level: Level::Warn,
         similarity,
         top: 20,
+        max_templates: DEFAULT_MAX_TEMPLATES,
     };
     assert_eq!(run(&opts(1.5, None)), 1);
     assert_eq!(run(&opts(-0.1, None)), 1);
     assert_eq!(run(&opts(DEFAULT_SIMILARITY, Some("-"))), 1);
+}
+
+#[test]
+fn an_overflowing_log_gives_no_baseline_verdict() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let targets = ["a", "b", "c", "d"];
+    let stable = write_log(
+        &dir,
+        "stable.log",
+        &targets[..2]
+            .iter()
+            .map(|t| json("ERROR", &format!("shop::{t}"), "boom", ""))
+            .collect::<Vec<_>>(),
+    );
+    // The canary's new family (shop::d) arrives past a cap of 2 templates.
+    let canary = write_log(
+        &dir,
+        "canary.log",
+        &targets
+            .iter()
+            .map(|t| json("ERROR", &format!("shop::{t}"), "boom", ""))
+            .collect::<Vec<_>>(),
+    );
+    let opts = |log: &Path, baseline: &Path, max_templates: usize| TriageOptions {
+        log: log.to_path_buf(),
+        baseline: Some(baseline.to_path_buf()),
+        min_level: Level::Warn,
+        similarity: DEFAULT_SIMILARITY,
+        top: 20,
+        max_templates,
+    };
+    assert_eq!(
+        run(&opts(&canary, &stable, 2)),
+        1,
+        "candidate overflow is incomplete"
+    );
+    assert_eq!(
+        run(&opts(&stable, &canary, 2)),
+        1,
+        "baseline overflow is incomplete"
+    );
+    assert_eq!(run(&opts(&canary, &stable, 10)), EXIT_NEW_FAMILIES);
+
+    let config = TriageConfig {
+        max_templates: 2,
+        ..TriageConfig::new(Level::Warn)
+    };
+    let candidate = triage(
+        std::fs::File::open(&canary)
+            .map(std::io::BufReader::new)
+            .expect("open"),
+        &config,
+    )
+    .expect("read");
+    let report = render(
+        &candidate,
+        Some(&Baseline {
+            seen: vec![Some(1), Some(1)],
+            overflow: 3,
+        }),
+        "canary.log",
+        20,
+    );
+    assert!(report.contains("Verdict: incomplete"), "{report}");
+    assert!(
+        report.contains("3 baseline events were not grouped"),
+        "{report}"
+    );
+    assert!(!report.contains("no new family"), "{report}");
 }

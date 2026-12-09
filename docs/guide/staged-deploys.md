@@ -448,7 +448,10 @@ counted twice. A family is `NEW` when no baseline family of the same level
 and target overlaps it that much.
 
 The command exits `2` when a baseline is given and the log has a new family,
-`0` otherwise, and `1` when a log cannot be read. Without `--baseline` it is a
+`0` otherwise, and `1` when a log cannot be read. Each log keeps at most
+`--max-templates` (default `10000`) distinct templates; past that, events are
+counted but not grouped, a family may be missing on either side, and a
+baseline comparison reports itself incomplete and exits `1`. Without `--baseline` it is a
 quick read of any log: `kubectl logs deploy/shop | autumn logs triage --log -`.
 `--top` (default `20`) bounds the families printed.
 

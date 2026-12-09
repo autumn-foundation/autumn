@@ -30,16 +30,21 @@
 //! - a text line whose first word is the level, or whose first word is a
 //!   timestamp and second the level (Autumn's pretty format and tracing's
 //!   compact and full formats), with or without ANSI colours. Span prefixes
-//!   (`request{method=GET uri=/}:`) are skipped to find the target.
+//!   (`request{method=GET uri=/}:`, or a fieldless `request:`) are skipped
+//!   to find the target: the last `a::b:` module path of the prefix, else
+//!   its first `name:` word.
 //!
 //! Any other line (the `at …` and `in …` lines under a pretty event, stack
 //! traces, plain output) is not an event and is skipped. Memory holds one
-//! entry per distinct template, at most `DEFAULT_MAX_TEMPLATES`; events of
-//! templates past that are counted and reported, not grouped.
+//! entry per distinct template, at most `--max-templates` (default
+//! `DEFAULT_MAX_TEMPLATES`); events of templates past that are counted and
+//! reported, not grouped.
 //!
 //! Exit codes: `0` the log was triaged (and, with a baseline, holds no new
 //! family), `2` with a baseline, the log holds a family the baseline does
-//! not, `1` an input could not be read or an option is out of range.
+//! not, `1` an input could not be read, an option is out of range, or (with
+//! a baseline) either log had more distinct templates than
+//! `--max-templates`, so the comparison is incomplete.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -184,6 +189,8 @@ pub struct TriageOptions {
     pub similarity: f64,
     /// The most families printed.
     pub top: usize,
+    /// The most distinct templates kept per log.
+    pub max_templates: usize,
 }
 
 /// The event on one line, if it holds one.
@@ -242,34 +249,52 @@ fn parse_text(line: &str) -> Option<Event> {
         }
         None => return None,
     };
-    let mut target = String::new();
-    while let Some(&word) = words.peek() {
+    let rest: Vec<&str> = words.collect();
+    // The prefix before the message: spans with fields (`name{k=v …}:`,
+    // perhaps over several words) and `path:` words, which are fieldless
+    // spans or the target.
+    let mut paths: Vec<(usize, &str)> = Vec::new();
+    let mut end = 0;
+    while let Some(&word) = rest.get(end) {
         if word.contains('{') {
-            // A span, `name{field=value …}:`, perhaps over several words.
-            for word in words.by_ref() {
-                if word.ends_with("}:") {
-                    break;
-                }
+            while rest.get(end).is_some_and(|word| !word.ends_with("}:")) {
+                end += 1;
             }
-        } else if let Some(path) = word.strip_suffix(':')
-            && !path.is_empty()
-            && path
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == ':')
-        {
-            path.clone_into(&mut target);
-            words.next();
-            break;
+            end += 1;
+        } else if let Some(path) = target_path(word) {
+            paths.push((end, path));
+            end += 1;
         } else {
             break;
         }
     }
+    // The target is the last module path (`a::b`) of the prefix, so fieldless
+    // spans before it are skipped; with none, the first `name:` word is.
+    // Words after the target that end in `:` are part of the message.
+    let chosen = paths
+        .iter()
+        .rev()
+        .find(|(_, path)| path.contains("::"))
+        .or_else(|| paths.first());
+    let (target, start) = chosen.map_or((String::new(), end.min(rest.len())), |&(at, path)| {
+        (path.to_owned(), at + 1)
+    });
     Some(Event {
         level,
         target,
         timestamp,
-        text: words.collect::<Vec<_>>().join(" "),
+        text: rest.get(start..).unwrap_or_default().join(" "),
     })
+}
+
+/// The path of a `path:` word, when the word is one.
+fn target_path(word: &str) -> Option<&str> {
+    let path = word.strip_suffix(':')?;
+    (!path.is_empty()
+        && path
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == ':'))
+    .then_some(path)
 }
 
 /// `text` with every word that holds a digit replaced by `<*>`. A word is a
@@ -433,6 +458,31 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
     families
 }
 
+/// The result of matching a log against its baseline.
+#[derive(Debug)]
+pub struct Baseline {
+    /// For each family of the log, the count of the baseline family it
+    /// matches, or `None` when it is new.
+    pub seen: Vec<Option<u64>>,
+    /// Baseline events whose template was past the cap and not grouped.
+    pub overflow: u64,
+}
+
+impl Baseline {
+    /// The families of the log the baseline lacks.
+    #[must_use]
+    pub fn new_families(&self) -> usize {
+        self.seen.iter().filter(|count| count.is_none()).count()
+    }
+}
+
+/// `true` when either log has events that were not grouped, so a family may
+/// be missing on either side and the comparison cannot be trusted.
+#[must_use]
+pub const fn is_incomplete(triage: &Triage, baseline: &Baseline) -> bool {
+    triage.overflow > 0 || baseline.overflow > 0
+}
+
 /// For each family of `candidate`, the count of the baseline family it
 /// matches, or `None` when the baseline has no family of the same level and
 /// target with a template that overlaps one of its templates by at least
@@ -465,12 +515,7 @@ pub fn compare(candidate: &Triage, baseline: &Triage, similarity: f64) -> Vec<Op
 /// [`compare`] when there is a baseline.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
-pub fn render(
-    triage: &Triage,
-    baseline: Option<&[Option<u64>]>,
-    source: &str,
-    top: usize,
-) -> String {
+pub fn render(triage: &Triage, baseline: Option<&Baseline>, source: &str, top: usize) -> String {
     let levels = if triage.min_level >= Level::Error {
         "ERROR".to_owned()
     } else if triage.min_level == Level::Warn {
@@ -509,7 +554,7 @@ pub fn render(
             family.level.as_str(),
             family.count
         );
-        match baseline.and_then(|seen| seen.get(rank)) {
+        match baseline.and_then(|baseline| baseline.seen.get(rank)) {
             Some(None) => out.push_str("  NEW"),
             Some(Some(count)) => {
                 let _ = write!(out, "  baseline {count}");
@@ -542,9 +587,21 @@ pub fn render(
             triage.overflow, triage.max_templates
         );
     }
-    if let Some(seen) = baseline {
-        let new = seen.iter().filter(|count| count.is_none()).count();
-        if new == 0 {
+    if let Some(baseline) = baseline {
+        if baseline.overflow > 0 {
+            let _ = writeln!(
+                out,
+                "{} baseline events were not grouped: the baseline has more than {} distinct templates.",
+                baseline.overflow, triage.max_templates
+            );
+        }
+        let new = baseline.new_families();
+        if is_incomplete(triage, baseline) {
+            out.push_str(
+                "Verdict: incomplete. A log was past --max-templates, so a family may be missing \
+                 on either side; raise --max-templates.\n",
+            );
+        } else if new == 0 {
             out.push_str("Verdict: no new family; every family is in the baseline.\n");
         } else {
             let _ = writeln!(
@@ -599,6 +656,7 @@ pub fn run(opts: &TriageOptions) -> i32 {
     }
     let config = TriageConfig {
         similarity: opts.similarity,
+        max_templates: opts.max_templates,
         ..TriageConfig::new(opts.min_level)
     };
     let (source, candidate) = match read(&opts.log, &config) {
@@ -619,9 +677,14 @@ pub fn run(opts: &TriageOptions) -> i32 {
             return 1;
         }
     };
-    let seen = compare(&candidate, &baseline, opts.similarity);
-    print!("{}", render(&candidate, Some(&seen), &source, opts.top));
-    if seen.iter().any(Option::is_none) {
+    let matched = Baseline {
+        seen: compare(&candidate, &baseline, opts.similarity),
+        overflow: baseline.overflow,
+    };
+    print!("{}", render(&candidate, Some(&matched), &source, opts.top));
+    if is_incomplete(&candidate, &matched) {
+        1
+    } else if matched.new_families() > 0 {
         EXIT_NEW_FAMILIES
     } else {
         0
