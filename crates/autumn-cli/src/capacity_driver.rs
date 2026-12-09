@@ -23,6 +23,7 @@
 //! the last one happened to record. The driver clears both in the child's
 //! environment so every run measures the app, not its own last answer.
 
+use crate::exit::OrExit as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -391,7 +392,8 @@ fn build_binary(
         opts.bin,
         features,
         &crate::routes::CargoProfile::from_release(true),
-    );
+    )
+    .or_exit();
     // The child must start in the package directory: Autumn reads `autumn.toml` from the working
     // directory, not from the workspace root.
     crate::routes::find_resolved_binary_in_profile(
@@ -399,6 +401,7 @@ fn build_binary(
         opts.bin,
         &crate::routes::CargoProfile::from_release(true),
     )
+    .or_exit()
 }
 
 /// Environment every child of a calibration run shares.

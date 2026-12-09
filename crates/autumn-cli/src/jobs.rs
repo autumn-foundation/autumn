@@ -12,6 +12,7 @@
 //! `.jobs(jobs![...])`, so the standalone CLI (which links `autumn-web` but never
 //! the user's job functions) cannot see the `#[job(queue = …)]` set on its own.
 
+use crate::exit::OrExit as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -33,8 +34,8 @@ pub struct ManifestOptions<'a> {
 /// Run `autumn jobs manifest`.
 pub fn run(opts: &ManifestOptions<'_>) {
     eprintln!("\u{1F342} autumn jobs manifest\n");
-    compile_binary(opts.package, opts.bin);
-    let binary = find_binary(opts.package, opts.bin);
+    compile_binary(opts.package, opts.bin).or_exit();
+    let binary = find_binary(opts.package, opts.bin).or_exit();
 
     let mut command = Command::new(&binary);
     command
