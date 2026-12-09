@@ -14,7 +14,7 @@
 //! `Changeset::field_value`, which used to run `serde_json::to_value(&self.data)`
 //! — serializing the *entire* record — on every call, just to read one field
 //! out of it. A 12-field form re-serialized the whole record up to 9 times
-//! per render. See `Changeset::field_value` in `crates/autumn-web/src/form.rs` for the
+//! per render. See `Changeset::field_value` in `crates/autumn-web/src/form/changeset.rs` for the
 //! fix (caches the serialization on the changeset).
 //!
 //! Like the other benches in this crate it is `harness = false` and asserts

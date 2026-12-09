@@ -1458,7 +1458,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             // (see `emit_form_model_impl`), and an unchecked HTML checkbox
             // submits *no* key at all — a hidden `false` sibling is not an
             // option because serde_urlencoded rejects duplicate keys (see
-            // `checkbox_input`'s doc in crates/autumn-web/src/form.rs). Mark the field
+            // `checkbox_input`'s doc in crates/autumn-web/src/form/basic_inputs.rs). Mark the field
             // `#[serde(default)]` so a missing key decodes as `false` instead
             // of failing with "missing field", mirroring the scaffold's
             // `{Model}Form` convention.
