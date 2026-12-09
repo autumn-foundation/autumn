@@ -76,6 +76,12 @@ fn nested_spans_written_without_spaces_are_skipped() {
     assert_eq!(event.target, "shop::db");
     assert_eq!(event.text, "pool exhausted");
 
+    // A brace or an escaped quote inside a quoted field value is not a delimiter.
+    let line = r#"ERROR request{value="}" note="a \"{\" b"}: shop::db: pool exhausted"#;
+    let event = parse_event(line).expect("quoted braces");
+    assert_eq!(event.target, "shop::db");
+    assert_eq!(event.text, "pool exhausted");
+
     // An unclosed span is not a prefix: the line is a message with no target.
     let event = parse_event("ERROR broken{a=1 boom").expect("event");
     assert_eq!(event.target, "");

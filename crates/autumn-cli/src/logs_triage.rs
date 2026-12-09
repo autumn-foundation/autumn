@@ -327,10 +327,15 @@ fn prefix_items(text: &str) -> Vec<PrefixItem<'_>> {
         let name = &text[start..at];
         let has_fields = bytes.get(at) == Some(&b'{');
         if has_fields {
+            // Braces inside a quoted field value (`{v="}"}`) do not count.
             let mut depth = 0usize;
+            let mut quoted = false;
             while let Some(&b) = bytes.get(at) {
                 at += 1;
                 match b {
+                    b'\\' if quoted => at += 1,
+                    b'"' => quoted = !quoted,
+                    _ if quoted => {}
                     b'{' => depth += 1,
                     b'}' => {
                         depth -= 1;
