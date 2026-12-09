@@ -5,8 +5,8 @@ use quote::{format_ident, quote};
 use syn::Ident;
 
 use super::config::RepoConfig;
+use super::crud::cc_transaction_wrap;
 use super::history::vh_insert_ts;
-use super::position::cc_transaction_wrap;
 
 pub(super) struct ReadSurface {
     pub(super) soft_delete_trait_methods: TokenStream,

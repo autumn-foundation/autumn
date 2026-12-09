@@ -288,6 +288,23 @@ declare `tenant_id: TenantId` instead of `String`.
 **Automation:** `manual` — the compiler names each site, and the fix is
 `.as_str()` or `.into_string()`.
 
+### Database: `#[repository]` keys need their `repository-*` features
+
+**Why:** three keys of `#[repository]` are now default-on features of
+`autumn-web`: `api = "/path"` is `repository-api`, `retention(..)` is
+`repository-retention`, and `position(..)` is `repository-position`. An app
+that does not use a key can turn its feature off, and
+`autumn-macros-repository` then compiles without that key's code.
+
+**You are affected only if your `autumn-web` dependency sets
+`default-features = false` and a `#[repository]` uses one of these keys.** A
+default build is unchanged. In an affected build the key is a compile error
+that names its feature. Add the feature of each key you use.
+
+**Before (`{X.Y}`):**
+
+```toml
+autumn-web = { version = "{X.Y.Z}", default-features = false, features = ["db", "postgres"] }
 ### Tenancy: framework lookups take `&TenantId`
 
 **Why:** the second stage of [ADR 0057](../adr/0057-typed-tenant-id.md).
@@ -312,6 +329,11 @@ let id = scope_identity(tenant, &user_id);
 
 **After (`{(X+1).0}`):**
 
+```toml
+autumn-web = { version = "{X.Z.0}", default-features = false, features = ["db", "postgres", "repository-api", "repository-retention", "repository-position"] }
+```
+
+**Automation:** `manual` — a `Cargo.toml` feature list, which `autumn upgrade` does not edit.
 ```rust,ignore
 let url = router.url_for(&TenantId::new("acme"), "/orders");
 let domains = registry.list_for_tenant(&tenant_id); // from the `Tenant` extractor

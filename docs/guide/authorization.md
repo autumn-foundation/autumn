@@ -211,6 +211,10 @@ trait PostRepository {
 }
 ```
 
+The `api` key needs the `repository-api` feature of `autumn-web`. It is on
+by default. A build with `default-features = false` lists it, or the key is a
+compile error.
+
 The generated `GET /api/posts/{id}`, `POST /api/posts`,
 `PUT /api/posts/{id}`, and `DELETE /api/posts/{id}` handlers each call the
 registered `PostPolicy` before persisting; `GET /api/posts` calls the

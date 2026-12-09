@@ -80,6 +80,18 @@ pub const CLIPPY_REPL: &str =
 pub const CLIPPY_CLI_IROH: &str =
     r#"cargo clippy -p autumn-cli --features "iroh" --bin autumn --tests -- -D warnings"#;
 
+/// Clippy over `autumn-macros-repository` without its default `api` feature.
+///
+/// No other lane builds the macro crate without the route emitter, which is
+/// how an app with `repository-api` off compiles it. Its tests run in
+/// [`TEST_MACROS_REPOSITORY_NO_API`].
+pub const CLIPPY_MACROS_REPOSITORY_NO_API: &str =
+    "cargo clippy -p autumn-macros-repository --no-default-features --all-targets -- -D warnings";
+
+/// The macro crate's unit tests without its default `api` feature.
+pub const TEST_MACROS_REPOSITORY_NO_API: &str =
+    "cargo test -p autumn-macros-repository --no-default-features --lib";
+
 /// One command in a lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -287,6 +299,18 @@ pub fn lint() -> Lane {
                 "clippy-cli-iroh",
                 "Clippy (autumn-cli, iroh)",
                 CLIPPY_CLI_IROH,
+            )
+            .in_shard("clippy-gated"),
+            Step::cmd(
+                "clippy-macros-repository-no-api",
+                "Clippy (autumn-macros-repository, no api)",
+                CLIPPY_MACROS_REPOSITORY_NO_API,
+            )
+            .in_shard("clippy-gated"),
+            Step::cmd(
+                "test-macros-repository-no-api",
+                "Tests (autumn-macros-repository, no api)",
+                TEST_MACROS_REPOSITORY_NO_API,
             )
             .in_shard("clippy-gated"),
             Step::cmd(
@@ -686,6 +710,8 @@ mod tests {
             CLIPPY_PLUGIN_SANDBOX,
             CLIPPY_REPL,
             CLIPPY_CLI_IROH,
+            CLIPPY_MACROS_REPOSITORY_NO_API,
+            TEST_MACROS_REPOSITORY_NO_API,
         ] {
             let argv = argv::split(constant).unwrap();
             assert!(

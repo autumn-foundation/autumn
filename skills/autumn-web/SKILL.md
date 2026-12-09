@@ -717,6 +717,11 @@ pub trait PostRepository {}
 allow_unauthorized_repository_api = true # only when intentional
 ```
 
+The `api`, `retention` and `position` keys need autumn-web's
+`repository-api`, `repository-retention` and `repository-position` features.
+Each is on by default. With `default-features = false`, add the feature of
+each key the app uses, or the key is a compile error.
+
 ### Associations and preloading (0.6.0)
 
 Declare `#[belongs_to]` / `#[has_many]` / `#[has_one]` on a `#[model]` for

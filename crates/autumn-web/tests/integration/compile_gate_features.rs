@@ -71,6 +71,9 @@ const ALL_FEATURES: &[&str] = &[
     "plugin-conformance",
     "runtime-config",
     "axum-ws",
+    "repository-api",
+    "repository-retention",
+    "repository-position",
 ];
 
 fn manifest() -> toml::Table {
@@ -148,6 +151,34 @@ fn module_has_cfg(lines: &[&str], module: &str, feature: &str) -> bool {
         .rev()
         .take_while(|l| l.trim_start().starts_with("#["))
         .any(|l| (l.contains("cfg(") || l.contains("cfg_attr(not(")) && l.contains(&gate))
+}
+
+/// Each `repository-<key>` feature gates one key of `#[repository]` in the
+/// macro crate. The dependency keeps its default features off, so the gate is
+/// the only way that key's emitter compiles, and `?` keeps a no-`db` build
+/// from pulling the macro crate in.
+#[test]
+fn each_repository_key_gate_forwards_to_the_macro_crate() {
+    let m = manifest();
+    for key in ["api", "retention", "position"] {
+        assert_eq!(
+            names(&features(&m)[format!("repository-{key}").as_str()]),
+            BTreeSet::from([format!("autumn-macros-repository?/{key}")]),
+            "`repository-{key}` must forward to the macro crate's `{key}`"
+        );
+        assert!(
+            !names(&features(&m)["db"])
+                .iter()
+                .any(|f| f.ends_with(&format!("/{key}"))),
+            "`db` must not turn the `{key}` emitter on by itself"
+        );
+    }
+    let dep = &m["dependencies"]["autumn-macros-repository"];
+    assert_eq!(
+        dep.get("default-features").and_then(toml::Value::as_bool),
+        Some(false),
+        "autumn-macros-repository must keep its default features off"
+    );
 }
 
 /// `error-reporting` is the panic-catch layer. `reporting` adds failure
