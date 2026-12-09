@@ -264,10 +264,6 @@ impl Presence {
     /// `presence:{topic}`. The returned [`PresenceHandle`] keeps the entry
     /// alive; when it is dropped a leave event is broadcast and the entry is
     /// removed.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal presence store mutex is poisoned.
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the lock is held across the publish on purpose: the event must be \
@@ -293,7 +289,10 @@ impl Presence {
         let publish_channel = format!("presence:{topic}");
 
         {
-            let mut inner = self.inner.lock().expect("presence lock poisoned");
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             inner.add(&topic, &key, connection_id, meta);
 
             if let Err(e) = self.channels.publish(&publish_channel, json) {
@@ -321,15 +320,11 @@ impl Presence {
     /// > **Process-Local Only:** In clustered/multi-replica environments (e.g., using Redis
     /// > pub/sub backend), this function returns only the active connections tracked on the
     /// > current local server instance. It does not perform a cluster-wide query.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal presence store mutex is poisoned.
     #[must_use]
     pub fn list(&self, topic: &str) -> Vec<PresenceEntry> {
         self.inner
             .lock()
-            .expect("presence lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .list(topic)
     }
 
@@ -344,7 +339,7 @@ impl Presence {
     fn count(&self, topic: &str) -> usize {
         self.inner
             .lock()
-            .expect("presence lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .get(topic)
             .map_or(0, std::collections::BTreeMap::len)
@@ -356,17 +351,16 @@ impl Presence {
     /// This is called automatically by the background sweep task started during
     /// `AppBuilder::run`. You only need to call it manually in tests or custom
     /// task runners.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal presence store mutex is poisoned.
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the lock is held across the publish on purpose: the event must be \
                   broadcast in the same order the state changed (issue #1936)"
     )]
     pub fn sweep_expired(&self) {
-        let mut inner = self.inner.lock().expect("presence lock poisoned");
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let removed = inner.sweep_expired();
 
         for (topic, key) in removed {
@@ -397,12 +391,11 @@ impl PresenceHandle {
     /// Refresh the heartbeat for this entry, extending its lease by the full TTL.
     ///
     /// Call from your WebSocket ping loop or SSE keep-alive to prevent eviction.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal presence store mutex is poisoned.
     pub fn refresh(&self) {
-        let mut inner = self.inner.lock().expect("presence lock poisoned");
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.refresh(&self.topic, &self.key, self.connection_id);
     }
 
@@ -426,7 +419,10 @@ impl Drop for PresenceHandle {
                   broadcast in the same order the state changed (issue #1936)"
     )]
     fn drop(&mut self) {
-        let mut inner = self.inner.lock().expect("presence lock poisoned");
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key_fully_removed = inner.remove(&self.topic, &self.key, self.connection_id);
 
         // Leave only on the key's last connection: another open tab keeps the user present.

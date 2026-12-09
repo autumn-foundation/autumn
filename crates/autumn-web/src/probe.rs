@@ -305,16 +305,12 @@ impl ProbeState {
     }
 
     /// Configure runtime readiness behavior for a read replica.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn configure_replica_dependency(&self, fallback: crate::config::ReplicaFallback) {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *dependency = ReplicaDependency {
             configured: true,
             fallback,
@@ -414,7 +410,7 @@ impl ProbeState {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.migration_check = Some(ReplicaMigrationCheck {
             primary_url: primary_url.into(),
             replica_url: replica_url.into(),
@@ -422,16 +418,12 @@ impl ProbeState {
     }
 
     /// Mark the configured read replica as reachable.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn mark_replica_connection_ready(&self) {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.connection_ready = true;
         if dependency.migrations_ready {
             dependency.detail = None;
@@ -439,31 +431,23 @@ impl ProbeState {
     }
 
     /// Mark the configured read replica as unreachable.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn mark_replica_connection_unready(&self, detail: impl Into<String>) {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.connection_ready = false;
         dependency.detail = Some(detail.into());
     }
 
     /// Mark the configured read replica's migration state as current.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn mark_replica_migrations_ready(&self) {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.migrations_ready = true;
         if dependency.connection_ready {
             dependency.detail = None;
@@ -476,38 +460,30 @@ impl ProbeState {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.migrations_ready = false;
         dependency.detail = Some(detail.into());
     }
 
     /// Mark the configured read replica as ready.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn mark_replica_ready(&self) {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.connection_ready = true;
         dependency.migrations_ready = true;
         dependency.detail = None;
     }
 
     /// Mark the configured read replica as unavailable or stale.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn mark_replica_unready(&self, detail: impl Into<String>) {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.connection_ready = false;
         dependency.migrations_ready = false;
         dependency.detail = Some(detail.into());
@@ -536,7 +512,7 @@ impl ProbeState {
         let dependency = self
             .replica_dependency
             .read()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Lag alone does not fail readiness: reads then use the primary. A
         // lagging shared replica must not take every pod out of rotation.
         dependency.base_ready()
@@ -548,7 +524,7 @@ impl ProbeState {
         let dependency = self
             .replica_dependency
             .read()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.base_ready() && dependency.lag_ok()
     }
 
@@ -558,7 +534,7 @@ impl ProbeState {
             let dependency = self
                 .replica_dependency
                 .read()
-                .expect("replica dependency lock poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (
                 dependency.base_ready(),
                 dependency.lag_ok(),
@@ -574,29 +550,21 @@ impl ProbeState {
     }
 
     /// Set the replica lag limit. `None` turns lag checks off.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn configure_replica_max_lag(&self, max_lag: Option<std::time::Duration>) {
         self.replica_dependency
             .write()
-            .expect("replica dependency lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .max_lag = max_lag;
     }
 
     /// Record a measured replica lag.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn record_replica_lag(&self, lag: std::time::Duration) {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = tokio::time::Instant::now();
         dependency.lag = Some(lag);
         dependency.lag_at = Some(now);
@@ -606,16 +574,12 @@ impl ProbeState {
 
     /// Record that the replica lag could not be measured. Reads go to the
     /// primary until a measurement succeeds.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     pub fn mark_replica_lag_unknown(&self, detail: impl Into<String>) {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dependency.lag = None;
         dependency.lag_at = None;
         dependency.lag_started = Some(tokio::time::Instant::now());
@@ -634,7 +598,7 @@ impl ProbeState {
         let mut dependency = self
             .replica_dependency
             .write()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if dependency.lag_started.is_some_and(|newer| started < newer) {
             return false;
         }
@@ -656,16 +620,12 @@ impl ProbeState {
     }
 
     /// The last measured replica lag.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     #[must_use]
     pub fn replica_lag(&self) -> Option<std::time::Duration> {
         self.replica_dependency
             .read()
-            .expect("replica dependency lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .lag
     }
 
@@ -674,7 +634,7 @@ impl ProbeState {
     pub(crate) fn replica_lag_ok(&self) -> bool {
         self.replica_dependency
             .read()
-            .expect("replica dependency lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .lag_ok()
     }
 
@@ -683,22 +643,18 @@ impl ProbeState {
     pub(crate) fn replica_max_lag(&self) -> Option<std::time::Duration> {
         self.replica_dependency
             .read()
-            .expect("replica dependency lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .max_lag
     }
 
     /// A snapshot of the replica state. `None` when no replica is configured.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the replica dependency lock is poisoned.
     #[cfg(feature = "db")]
     #[must_use]
     pub fn replica_status(&self) -> Option<ReplicaStatus> {
         let dependency = self
             .replica_dependency
             .read()
-            .expect("replica dependency lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !dependency.configured && dependency.max_lag.is_none() {
             return None;
         }
@@ -721,7 +677,7 @@ impl ProbeState {
     pub(crate) fn replica_configured(&self) -> bool {
         self.replica_dependency
             .read()
-            .expect("replica dependency lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .configured
     }
 
@@ -729,7 +685,7 @@ impl ProbeState {
     pub(crate) fn replica_migration_check(&self) -> Option<ReplicaMigrationCheck> {
         self.replica_dependency
             .read()
-            .expect("replica dependency lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .migration_check
             .clone()
     }
@@ -1204,6 +1160,42 @@ mod tests {
         let (status, Json(response)) = probe_response(&state, ProbeKind::Ready, true);
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(response.status, "degraded");
+    }
+
+    /// Poison `lock`: take its write guard and panic while it is held.
+    fn poison<T>(lock: &RwLock<T>) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = lock
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            panic!("poison the probe lock");
+        }));
+        assert!(lock.is_poisoned());
+    }
+
+    /// A panic while the replica lock is held must not take `/health` down
+    /// with it: the probe that `/health` answers with still reads the state.
+    #[cfg(feature = "db")]
+    #[tokio::test]
+    async fn health_still_answers_after_the_replica_lock_is_poisoned() {
+        let state = TestProbeState::new();
+        state.mark_startup_complete();
+        let probes = state.probes();
+        probes.configure_replica_dependency(crate::config::ReplicaFallback::Primary);
+        probes.mark_replica_ready();
+        poison(&probes.replica_dependency);
+
+        // The test state has no replica pool, so the probe writes the replica
+        // as unready through the poisoned lock, then reads it back.
+        let (status, Json(response)) = readiness_response(&state).await;
+        assert_eq!(status, StatusCode::OK, "reads fall back to the primary");
+        assert_eq!(response.status, "ok");
+        let replica = response.replica.expect("replica reported");
+        assert!(!replica.ready);
+        assert!(probes.replica_dependency.is_poisoned());
+
+        probes.mark_replica_ready();
+        assert!(probes.replica_status().expect("replica status").ready);
     }
 
     #[cfg(feature = "db")]

@@ -1118,12 +1118,6 @@ fn after_commit_panic_message(payload: &(dyn Any + Send)) -> String {
 /// If called **outside** any active transaction, the callback runs immediately
 /// (eager execution) with a `debug`-level log note.
 ///
-/// # Panics
-///
-/// Panics if the internal registry mutex is poisoned (only possible if a
-/// previous thread holding the lock panicked, which should not occur in normal
-/// operation).
-///
 /// # Example
 ///
 /// ```rust,ignore
@@ -1145,7 +1139,9 @@ where
     let mut f_opt = Some(f);
     AFTER_COMMIT_REGISTRY
         .try_with(|registry| {
-            let f = f_opt.take().expect("closure only entered once");
+            let Some(f) = f_opt.take() else {
+                return;
+            };
             // Counted until it runs, or until a rollback drops it.
             #[cfg(feature = "reporting")]
             let pending = crate::capsule::boundary::PendingAfterCommit::register();
@@ -1154,7 +1150,10 @@ where
                 pending.started();
                 Box::pin(f())
             });
-            registry.lock().expect("registry lock").push(boxed);
+            registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(boxed);
         })
         .ok();
     if let Some(f) = f_opt {
@@ -3701,11 +3700,6 @@ impl Db {
     /// - this `Db` is already inside a transaction,
     /// - this `Db` has been poisoned by a previously cancelled/dropped
     ///   transaction future.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal after-commit registry mutex is poisoned (only
-    /// possible if a previous thread holding the lock panicked).
     pub async fn tx<'a, T, E, F>(&'a mut self, f: F) -> Result<T, crate::error::AutumnError>
     where
         T: Send + 'a,
@@ -3757,7 +3751,9 @@ impl Db {
         // so its callbacks are dropped.
         if result.is_ok() {
             let callbacks: Vec<CommitCallback> = {
-                let mut reg = registry.lock().expect("registry lock");
+                let mut reg = registry
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 std::mem::take(&mut *reg)
             };
 
@@ -3824,11 +3820,6 @@ impl Db {
     /// - this `Db` is already inside a transaction,
     /// - this `Db` has been poisoned by a previously cancelled/dropped
     ///   transaction future.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal after-commit registry mutex is poisoned (only
-    /// possible if a previous thread holding the lock panicked).
     pub async fn tx_immediate<'a, T, E, F>(
         &'a mut self,
         f: F,
@@ -3882,7 +3873,9 @@ impl Db {
         // so its callbacks are dropped.
         if result.is_ok() {
             let callbacks: Vec<CommitCallback> = {
-                let mut reg = registry.lock().expect("registry lock");
+                let mut reg = registry
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 std::mem::take(&mut *reg)
             };
 
@@ -3934,11 +3927,6 @@ impl Db {
     /// commit under a read-only contract). A normal read-write transaction is
     /// unaffected. The Postgres path enforces read-only via the transaction
     /// builder and never rejects.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal after-commit registry mutex is poisoned (only
-    /// possible if a previous thread holding the lock panicked).
     #[allow(clippy::too_many_lines)]
     // The Postgres path re-borrows `f` per retry attempt (`&mut f`); the SQLite
     // path consumes it once, so `mut` is unused there.
@@ -4043,7 +4031,9 @@ impl Db {
             match result {
                 Ok(value) => {
                     let callbacks: Vec<CommitCallback> = {
-                        let mut reg = registry.lock().expect("registry lock");
+                        let mut reg = registry
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         std::mem::take(&mut *reg)
                     };
                     if !callbacks.is_empty() {
@@ -4107,7 +4097,9 @@ impl Db {
                     Ok(value) => {
                         // `is_test_tx` returned above, so these callbacks always spawn.
                         let callbacks: Vec<CommitCallback> = {
-                            let mut reg = registry.lock().expect("registry lock");
+                            let mut reg = registry
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             std::mem::take(&mut *reg)
                         };
                         if !callbacks.is_empty() {

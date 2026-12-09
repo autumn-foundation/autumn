@@ -389,7 +389,10 @@ impl RecordingExposureSink {
 
 impl ExposureSink for RecordingExposureSink {
     fn record(&self, exposure: ExposureRecord) {
-        self.records.lock().unwrap().push(exposure);
+        self.records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(exposure);
     }
 }
 
@@ -708,12 +711,21 @@ impl InMemoryExperimentStore {
 
 impl ExperimentStore for InMemoryExperimentStore {
     fn get(&self, name: &str) -> Result<Option<ExperimentConfig>, ExperimentStoreError> {
-        Ok(self.inner.read().unwrap().experiments.get(name).cloned())
+        Ok(self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .experiments
+            .get(name)
+            .cloned())
     }
 
     fn list(&self) -> Result<Vec<ExperimentConfig>, ExperimentStoreError> {
         let mut exps: Vec<ExperimentConfig> = {
-            let inner = self.inner.read().unwrap();
+            let inner = self
+                .inner
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             inner.experiments.values().cloned().collect()
         };
         exps.sort_by(|a, b| a.name.cmp(&b.name));
@@ -723,7 +735,10 @@ impl ExperimentStore for InMemoryExperimentStore {
     fn upsert(&self, config: ExperimentConfig) -> Result<(), ExperimentStoreError> {
         let name = config.name.clone();
         {
-            let mut inner = self.inner.write().unwrap();
+            let mut inner = self
+                .inner
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let active_variants: std::collections::HashSet<String> = inner
                 .assignments
                 .values()
@@ -761,7 +776,10 @@ impl ExperimentStore for InMemoryExperimentStore {
         winner: Option<&str>,
     ) -> Result<(), ExperimentStoreError> {
         {
-            let mut inner = self.inner.write().unwrap();
+            let mut inner = self
+                .inner
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(exp) = inner.experiments.get_mut(name) {
                 exp.state = state;
                 if let Some(w) = winner {
@@ -789,7 +807,10 @@ impl ExperimentStore for InMemoryExperimentStore {
         actor: Option<&str>,
     ) -> Result<(), ExperimentStoreError> {
         {
-            let mut inner = self.inner.write().unwrap();
+            let mut inner = self
+                .inner
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let active_variants: std::collections::HashSet<String> = inner
                 .assignments
                 .values()
@@ -826,7 +847,10 @@ impl ExperimentStore for InMemoryExperimentStore {
         experiment: &str,
         actor: &str,
     ) -> Result<Option<Assignment>, ExperimentStoreError> {
-        let inner = self.inner.read().unwrap();
+        let inner = self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Probe by borrow (see `PairKey`): a lookup copies neither string.
         Ok(inner
             .assignments
@@ -835,7 +859,10 @@ impl ExperimentStore for InMemoryExperimentStore {
     }
 
     fn record_assignment(&self, assignment: Assignment) -> Result<String, ExperimentStoreError> {
-        let mut inner = self.inner.write().unwrap();
+        let mut inner = self
+            .inner
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         if !assignment.is_override
             && let Some(group) = inner
@@ -873,7 +900,10 @@ impl ExperimentStore for InMemoryExperimentStore {
         experiment: &str,
         actor: &str,
     ) -> Result<Option<String>, ExperimentStoreError> {
-        let inner = self.inner.read().unwrap();
+        let inner = self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(inner
             .overrides
             .get(&(experiment, actor) as &dyn PairKey)
@@ -889,7 +919,7 @@ impl ExperimentStore for InMemoryExperimentStore {
         let key = PairKeyOwned(experiment.to_owned(), actor.to_owned());
         self.inner
             .write()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .overrides
             .insert(key, variant.to_owned());
         Ok(())
@@ -901,7 +931,10 @@ impl ExperimentStore for InMemoryExperimentStore {
         group: &str,
         exclude_experiment: &str,
     ) -> Result<bool, ExperimentStoreError> {
-        let inner = self.inner.read().unwrap();
+        let inner = self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (exp_name, config) in &inner.experiments {
             if exp_name == exclude_experiment {
                 continue;
@@ -925,7 +958,10 @@ impl ExperimentStore for InMemoryExperimentStore {
         limit: usize,
     ) -> Result<Vec<ChangeRecord>, ExperimentStoreError> {
         let records = {
-            let inner = self.inner.read().unwrap();
+            let inner = self
+                .inner
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             inner
                 .changes
                 .get(experiment)
@@ -2876,6 +2912,30 @@ mod tests {
 
     fn make_svc() -> ExperimentService {
         ExperimentService::new(Arc::new(InMemoryExperimentStore::new()))
+    }
+
+    #[test]
+    fn in_memory_store_still_works_after_its_lock_is_poisoned() {
+        let store = InMemoryExperimentStore::new();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = store
+                .inner
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            panic!("poison the experiment store lock");
+        }));
+        assert!(store.inner.is_poisoned());
+
+        let config = ExperimentConfig::new(
+            "checkout",
+            vec![
+                VariantConfig::new("control", 50),
+                VariantConfig::new("treatment", 50),
+            ],
+        );
+        store.upsert(config).expect("upsert");
+        assert!(store.get("checkout").expect("get").is_some());
+        assert_eq!(store.list().expect("list").len(), 1);
     }
 
     fn running_config(name: &str) -> ExperimentConfig {

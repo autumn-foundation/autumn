@@ -225,7 +225,7 @@ impl InMemoryOutboundWebhookHandler {
         let mut subs = self
             .subscriptions
             .write()
-            .expect("subscriptions write lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         subs.insert(sub.id.clone(), sub.clone());
         Ok(sub)
     }
@@ -233,7 +233,10 @@ impl InMemoryOutboundWebhookHandler {
     /// Helper to retrieve logged deliveries for testing/dev.
     #[allow(clippy::unused_async)]
     pub async fn get_delivery_logs(&self) -> AutumnResult<Vec<WebhookDeliveryLog>> {
-        let logs = self.logs.read().expect("logs read lock poisoned");
+        let logs = self
+            .logs
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut list: Vec<WebhookDeliveryLog> = logs.values().cloned().collect();
         list.sort_by_key(|l| l.timestamp);
         list.reverse();
@@ -246,7 +249,7 @@ impl InMemoryOutboundWebhookHandler {
         let subs = self
             .subscriptions
             .read()
-            .expect("subscriptions read lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(subs.get(id).cloned())
     }
 }
@@ -259,7 +262,7 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
         let subs = self
             .subscriptions
             .read()
-            .expect("subscriptions read lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let topic = topic.to_owned();
         let list: Vec<WebhookSubscription> = subs
             .values()
@@ -279,7 +282,7 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
         let subs = self
             .subscriptions
             .read()
-            .expect("subscriptions read lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let sub = subs.get(id).cloned();
         Box::pin(async move { Ok(sub) })
     }
@@ -288,7 +291,10 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
         &self,
         log: WebhookDeliveryLog,
     ) -> Pin<Box<dyn Future<Output = AutumnResult<()>> + Send>> {
-        let mut logs = self.logs.write().expect("logs write lock poisoned");
+        let mut logs = self
+            .logs
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if logs
             .get(&log.id)
             .is_some_and(|stored| log_delivery_ignores(stored, &log))
@@ -302,7 +308,7 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
         let mut subs = self
             .subscriptions
             .write()
-            .expect("subscriptions write lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(sub) = subs.get_mut(&log.subscription_id)
             && sub.status == WebhookSubscriptionStatus::Active
         {
@@ -328,7 +334,10 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
         &self,
         log: WebhookDeliveryLog,
     ) -> Pin<Box<dyn Future<Output = AutumnResult<()>> + Send>> {
-        let mut logs = self.logs.write().expect("logs write lock poisoned");
+        let mut logs = self
+            .logs
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         logs.insert(log.id.clone(), log);
         Box::pin(async move { Ok(()) })
     }
@@ -337,7 +346,10 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
         &self,
     ) -> Pin<Box<dyn Future<Output = AutumnResult<Vec<WebhookDeliveryLog>>> + Send>> {
         let list = {
-            let logs = self.logs.read().expect("logs read lock poisoned");
+            let logs = self
+                .logs
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut list: Vec<WebhookDeliveryLog> =
                 logs.values().filter(|l| l.is_dlq).cloned().collect();
             list.sort_by_key(|l| l.timestamp);
@@ -354,7 +366,7 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
         let log = self
             .logs
             .read()
-            .expect("logs read lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
             .cloned();
         Box::pin(async move { Ok(log) })
@@ -368,7 +380,7 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
             let mut subs = self
                 .subscriptions
                 .write()
-                .expect("subscriptions write lock poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(sub) = subs.get_mut(id) {
                 sub.consecutive_failures = 0;
             }
@@ -384,7 +396,7 @@ impl OutboundWebhookHandler for InMemoryOutboundWebhookHandler {
             let mut subs = self
                 .subscriptions
                 .write()
-                .expect("subscriptions write lock poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(sub) = subs.get_mut(id) {
                 sub.consecutive_failures = 0;
                 if sub.status == WebhookSubscriptionStatus::Failed {
