@@ -288,6 +288,38 @@ declare `tenant_id: TenantId` instead of `String`.
 **Automation:** `manual` — the compiler names each site, and the fix is
 `.as_str()` or `.into_string()`.
 
+### Tenancy: framework lookups take `&TenantId`
+
+**Why:** the second stage of [ADR 0057](../adr/0057-typed-tenant-id.md).
+A lookup by tenant takes a `&TenantId`, so a hostname or a user id cannot be
+passed in its place.
+
+**You are affected if you call** `CellRouter::for_tenant` / `url_for`,
+`CustomDomainRegistry::list_for_tenant` / `record_issuing_for` /
+`remove_tenant`, `offboard_tenant`, `CustomDomainPruner::offboard_tenant_domains`,
+or `autumn_billing::gate::scope_identity`, or you read `RequestCost::tenant`.
+`CustomDomainRegistry::register`, `RequestCost::with_tenant`,
+`SearchFilter::tenant`, `set_tenant_id` and the plugin `for_tenant` take
+`impl Into<TenantId>` and need no change.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let url = router.url_for("acme", "/orders");
+let domains = registry.list_for_tenant(&tenant_string);
+let id = scope_identity(tenant, &user_id);
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let url = router.url_for(&TenantId::new("acme"), "/orders");
+let domains = registry.list_for_tenant(&tenant_id); // from the `Tenant` extractor
+let id = scope_identity(&tenant_id, &user_id);
+```
+
+**Automation:** `manual` — the compiler names each call.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

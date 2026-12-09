@@ -1172,8 +1172,8 @@ impl CapabilityServices {
 
     /// The same services, bound to `tenant`.
     #[must_use]
-    pub fn for_tenant(mut self, tenant: impl Into<String>) -> Self {
-        self.tenant = Some(tenant.into());
+    pub fn for_tenant(mut self, tenant: impl Into<crate::tenancy::TenantId>) -> Self {
+        self.tenant = Some(tenant.into().into_string());
         self
     }
 }

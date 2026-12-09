@@ -201,8 +201,8 @@ impl LogContext {
     /// Record the resolved tenant id on this context.
     ///
     /// Also records `tenant_id` on the attached request span (if any).
-    pub fn set_tenant_id(&self, tenant_id: impl Into<String>) {
-        let tenant_id = tenant_id.into();
+    pub fn set_tenant_id(&self, tenant_id: impl Into<crate::tenancy::TenantId>) {
+        let tenant_id = tenant_id.into().into_string();
         self.span
             .record("tenant_id", tracing::field::display(&tenant_id));
         if let Ok(mut guard) = self.inner.write() {
@@ -361,7 +361,7 @@ pub fn set_user_id(user_id: impl Into<String>) {
 ///
 /// Also records `tenant_id` on the request span. No-op when called outside of a
 /// request.
-pub fn set_tenant_id(tenant_id: impl Into<String>) {
+pub fn set_tenant_id(tenant_id: impl Into<crate::tenancy::TenantId>) {
     if let Some(ctx) = current() {
         ctx.set_tenant_id(tenant_id);
     }
