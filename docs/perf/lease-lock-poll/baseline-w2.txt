@@ -1,0 +1,33 @@
+psql:/home/user/autumn/docs/perf/lease-lock-poll/fixture.sql:12: NOTICE:  extension "pg_stat_statements" already exists, skipping
+number of transactions actually processed: 513
+number of failed transactions: 0 (0.000%)
+latency average = 0.809 ms
+tps = 8.568447 (without initial connection time)
+source: trunk-dev 04f1ffa crates/autumn-web/src/lock/lease.rs
+waiters=2 seconds=60
+xids assigned during the run (excluding the two probes): 519
+WAL bytes during the run (whole server): 54600
+  stmt   | calls | rows | buffers | hit  | read | dirtied | temp | wal_records | wal_fpi | wal_bytes | wal_bytes_per_call 
+---------+-------+------+---------+------+------+---------+------+-------------+---------+-----------+--------------------
+ acquire |   513 |    0 |    1561 | 1561 |    0 |       0 |    0 |         513 |       0 |     27702 |               54.0
+ renew   |     6 |    6 |      42 |   42 |    0 |       1 |    0 |           7 |       1 |      4713 |              785.5
+
+      relname       | seq_scan | idx_scan | n_tup_ins | n_tup_upd | n_tup_hot_upd | n_dead_tup | n_live_tup 
+--------------------+----------+----------+-----------+-----------+---------------+------------+------------
+ autumn_lease_locks |        6 |      513 |         0 |         6 |             6 |          5 |          0
+
+ xact_commit | xact_rollback 
+-------------+---------------
+        2965 |             0
+
+      name       |     owner     | generation | row_locked_since_last_write 
+-----------------+---------------+------------+-----------------------------
+ reports.nightly | host-1:4242#1 |        812 | t
+
+ wal_records | wal_fpi | wal_bytes | wal_write | wal_sync 
+-------------+---------+-----------+-----------+----------
+        1044 |       1 |     50283 |       523 |      522
+
+wait-event samples of lease statements (type:event count):
+      4 CPU:-
+      3 IO:WALSync
