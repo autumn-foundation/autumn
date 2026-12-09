@@ -440,7 +440,7 @@ pub fn run(opts: DoctorOptions) {
     if let Some(deploy_cfg) = deploy_cfg {
         // The ambient profile decided `deploy_cfg` and its `[deploy] profile`. The secret and
         // DB values must resolve under that deploy profile, the one the uploaded unit boots
-        // under, as `load_runtime_config` in `deploy.rs` does in its two-phase reload.
+        // under, as `load_runtime_config` in `deploy/runtime_config.rs` does in its two-phase reload.
         let deploy_profile_raw = crate::deploy::trimmed_deploy_profile(&deploy_cfg.profile);
         let deploy_profile_canonical =
             crate::deploy::canonicalize_deploy_profile(&deploy_profile_raw);
@@ -484,7 +484,7 @@ pub fn run(opts: DoctorOptions) {
             |key| deploy_denv.var(key),
             Some(&merged_deploy_toml),
         );
-        // Mirrors `collect_preflight` in `deploy.rs`: a resolved URL or shard, not a bare
+        // Mirrors `collect_preflight` in `deploy/preflight_run.rs`: a resolved URL or shard, not a bare
         // `[database]` table, which a tuning-only `pool_size` would create. `primary_url`
         // already folds in the legacy `url`.
         let deploy_db_configured = deploy_db_topology.primary_url.is_some()

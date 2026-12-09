@@ -53,7 +53,7 @@ use super::exec::{DeployOp, FileContents, ProxyServiceOptions, RemoteCommand, sh
 const KAMAL_PROXY_BIN: &str = "/usr/local/bin/kamal-proxy";
 
 /// Op label [`KamalProxyController::deregister_op`] runs under (issue #2270).
-/// `pub` so the fleet driver (`deploy.rs`) can name this exact step without
+/// `pub` so the fleet driver (`deploy`) can name this exact step without
 /// duplicating the string — a renamed label must fail to compile there too.
 pub const PROXY_DEREGISTER_LABEL: &str = "proxy-deregister";
 
