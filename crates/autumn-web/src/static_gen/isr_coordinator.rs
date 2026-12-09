@@ -162,7 +162,10 @@ impl IsrCoordinator for PostgresIsrCoordinator {
             match try_pg_advisory_lock(&mut conn, lock_key).await {
                 Ok(true) => {
                     // Advisory locks are session-scoped: keep the connection to unlock on it.
-                    self.held.lock().unwrap().insert(lock_key, conn);
+                    self.held
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(lock_key, conn);
                     true
                 }
                 Ok(false) => false,
@@ -178,7 +181,11 @@ impl IsrCoordinator for PostgresIsrCoordinator {
         let lock_key = isr_advisory_lock_key(url_path, window_key);
         Box::pin(async move {
             // Bound outside `let...else` so the mutex guard drops immediately.
-            let maybe_conn = self.held.lock().unwrap().remove(&lock_key);
+            let maybe_conn = self
+                .held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&lock_key);
             let Some(mut conn) = maybe_conn else {
                 tracing::warn!(
                     lock_key,

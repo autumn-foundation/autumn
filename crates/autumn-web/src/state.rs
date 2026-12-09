@@ -64,10 +64,6 @@ impl LateExtensions {
     /// The extension of type `T`, if one is installed now.
     ///
     /// Same lookup as [`AppState::extension`], against the same map.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal extension map lock is poisoned.
     #[must_use]
     pub fn get<T>(&self) -> Option<Arc<T>>
     where
@@ -75,7 +71,7 @@ impl LateExtensions {
     {
         self.0
             .read()
-            .expect("app state extension lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&TypeId::of::<T>())
             .cloned()
             .and_then(|value| Arc::downcast::<T>(value).ok())
@@ -381,17 +377,13 @@ impl AppState {
     ///
     /// Integrations use this to publish typed runtime resources, such as
     /// background-worker handles or dedicated storage pools, after startup.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal extension map mutex is poisoned.
     pub fn insert_extension<T>(&self, value: T)
     where
         T: Any + Send + Sync + 'static,
     {
         self.extensions
             .write()
-            .expect("app state extension lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(TypeId::of::<T>(), Arc::new(value));
     }
 
@@ -402,14 +394,15 @@ impl AppState {
     ///
     /// # Panics
     ///
-    /// Panics if the internal extension map mutex is poisoned.
+    /// Panics if the extension map holds a value of another type under the
+    /// hooks' `TypeId`. The typed insert API cannot store one.
     #[must_use]
     pub fn session_rotation_hooks(&self) -> crate::session::SessionRotationHooks {
         let entry = {
             let mut extensions = self
                 .extensions
                 .write()
-                .expect("app state extension lock poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             Arc::clone(
                 extensions
                     .entry(TypeId::of::<crate::session::SessionRotationHooks>())
@@ -426,10 +419,6 @@ impl AppState {
     ///
     /// The returned [`Arc`] is cloned out of the internal registry so callers
     /// do not hold the state mutex while using the value.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal extension map mutex is poisoned.
     #[must_use]
     pub fn extension<T>(&self) -> Option<Arc<T>>
     where
@@ -437,7 +426,7 @@ impl AppState {
     {
         self.extensions
             .read()
-            .expect("app state extension lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&TypeId::of::<T>())
             .cloned()
             .and_then(|value| Arc::downcast::<T>(value).ok())
@@ -497,10 +486,6 @@ impl AppState {
     /// Fetch the extension of type `T`, inserting `f()`'s result if absent.
     /// Atomic get-or-insert under the write lock: concurrent callers share one
     /// value. Used to lazily register process-wide registries.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal extension map mutex is poisoned.
     pub fn extension_or_insert_with<T>(&self, f: impl FnOnce() -> T) -> Arc<T>
     where
         T: Any + Send + Sync + 'static,
@@ -511,7 +496,7 @@ impl AppState {
         let mut map = self
             .extensions
             .write()
-            .expect("app state extension lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(existing) = map
             .get(&TypeId::of::<T>())
             .cloned()
@@ -667,11 +652,6 @@ impl AppState {
     /// This hands back an owned, independently mutable snapshot, which costs a
     /// deep clone of every config section; on request paths use
     /// [`config_arc`](Self::config_arc) instead.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal extension map mutex is poisoned, inherited from
-    /// [`extension`](Self::extension).
     #[must_use]
     pub fn config(&self) -> crate::config::AutumnConfig {
         (*self.config_arc()).clone()
@@ -690,11 +670,6 @@ impl AppState {
     /// shared default-valued config, so the fallback is free too. That fallback
     /// is never written back into the extension map, so a config installed
     /// afterwards is still observed.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal extension map mutex is poisoned, inherited from
-    /// [`extension`](Self::extension).
     #[must_use]
     pub fn config_arc(&self) -> Arc<crate::config::AutumnConfig> {
         self.extension::<crate::config::AutumnConfig>()

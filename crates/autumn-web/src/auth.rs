@@ -2104,7 +2104,7 @@ impl InMemoryApiTokenStore {
         };
         self.tokens
             .write()
-            .expect("api token store lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(hash, stored);
     }
 
@@ -2114,7 +2114,10 @@ impl InMemoryApiTokenStore {
     fn resolve_used(&self, raw_token: &str) -> Option<VerifiedToken> {
         let hash = hash_api_token(raw_token);
         let now = self.clock.now();
-        let mut guard = self.tokens.write().expect("api token store lock poisoned");
+        let mut guard = self
+            .tokens
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let stored = guard.get_mut(&hash)?;
         if stored.revoked_at.is_some() || stored.expires_at.is_some_and(|exp| exp <= now) {
             return None;
@@ -2158,7 +2161,10 @@ impl ApiTokenStore for InMemoryApiTokenStore {
         Box::pin(async move {
             let hash = hash_api_token(raw_token);
             let now = self.clock.now();
-            let mut guard = self.tokens.write().expect("api token store lock poisoned");
+            let mut guard = self
+                .tokens
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(stored) = guard.get_mut(&hash) {
                 stored.revoked_at.get_or_insert(now);
             }
@@ -2187,7 +2193,10 @@ impl ApiTokenStore for InMemoryApiTokenStore {
     ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Vec<TokenMetadata>>> + Send + 'a>> {
         Box::pin(async move {
             let mut out: Vec<TokenMetadata> = {
-                let guard = self.tokens.read().expect("api token store lock poisoned");
+                let guard = self
+                    .tokens
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 guard
                     .values()
                     .filter(|s| s.principal_id == principal_id)

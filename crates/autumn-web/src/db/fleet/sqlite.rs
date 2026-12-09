@@ -1545,21 +1545,33 @@ pub(super) fn exclusive_guard(
     let in_use = || FleetError::InUseElsewhere {
         name: name.to_owned(),
     };
+    // A busy or locked database is another opener. Any other failure, such
+    // as a disk error or a file that is not a database, keeps its cause.
+    let refused = |e: diesel::result::Error| {
+        if crate::db::sqlite_error_is_locked(&e) {
+            in_use()
+        } else {
+            FleetError::Unavailable {
+                name: name.to_owned(),
+                detail: e.to_string(),
+            }
+        }
+    };
     let mut conn = crate::db::establish_sqlite_migration_connection(&SqliteEngine::url_of(path))
         .map_err(|e| FleetError::Unavailable {
             name: name.to_owned(),
             detail: e.to_string(),
         })?;
     conn.batch_execute("PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE;")
-        .map_err(|_| in_use())?;
+        .map_err(refused)?;
     let mode = diesel::sql_query("PRAGMA journal_mode = DELETE")
         .get_result::<JournalMode>(&mut conn)
-        .map_err(|_| in_use())?;
+        .map_err(refused)?;
     if !mode.journal_mode.eq_ignore_ascii_case("delete") {
         return Err(in_use());
     }
     conn.batch_execute("BEGIN EXCLUSIVE; COMMIT;")
-        .map_err(|_| in_use())?;
+        .map_err(refused)?;
     Ok(Some(conn))
 }
 

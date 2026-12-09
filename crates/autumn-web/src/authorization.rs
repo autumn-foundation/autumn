@@ -563,7 +563,10 @@ impl PolicyRegistry {
         R: Send + Sync + 'static,
         P: Policy<R>,
     {
-        let mut inner = self.inner.write().expect("policy registry lock poisoned");
+        let mut inner = self
+            .inner
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = TypeId::of::<R>();
         assert!(
             !inner.policies.contains_key(&key),
@@ -584,7 +587,10 @@ impl PolicyRegistry {
         R: Send + Sync + 'static,
         S: Scope<R>,
     {
-        let mut inner = self.inner.write().expect("policy registry lock poisoned");
+        let mut inner = self
+            .inner
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = TypeId::of::<R>();
         assert!(
             !inner.scopes.contains_key(&key),
@@ -596,14 +602,12 @@ impl PolicyRegistry {
     }
 
     /// Resolve the registered [`Policy`] for resource `R`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry's internal `RwLock` is poisoned (a
-    /// previous writer panicked while holding the lock).
     #[must_use]
     pub fn policy<R: Send + Sync + 'static>(&self) -> Option<Arc<dyn Policy<R>>> {
-        let inner = self.inner.read().expect("policy registry lock poisoned");
+        let inner = self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         inner
             .policies
             .get(&TypeId::of::<R>())
@@ -611,13 +615,12 @@ impl PolicyRegistry {
     }
 
     /// Resolve the registered [`Scope`] for resource `R`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry's internal `RwLock` is poisoned.
     #[must_use]
     pub fn scope<R: Send + Sync + 'static>(&self) -> Option<Arc<dyn Scope<R>>> {
-        let inner = self.inner.read().expect("policy registry lock poisoned");
+        let inner = self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         inner
             .scopes
             .get(&TypeId::of::<R>())
@@ -625,15 +628,11 @@ impl PolicyRegistry {
     }
 
     /// Returns `true` when a policy is registered for resource `R`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the registry's internal `RwLock` is poisoned.
     #[must_use]
     pub fn has_policy<R: Send + Sync + 'static>(&self) -> bool {
         self.inner
             .read()
-            .expect("policy registry lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .policies
             .contains_key(&TypeId::of::<R>())
     }
@@ -641,7 +640,10 @@ impl PolicyRegistry {
 
 impl std::fmt::Debug for PolicyRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let inner = self.inner.read().expect("policy registry lock poisoned");
+        let inner = self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         f.debug_struct("PolicyRegistry")
             .field("policies", &inner.policies.len())
             .field("scopes", &inner.scopes.len())
@@ -1152,6 +1154,23 @@ mod tests {
         let registry = PolicyRegistry::default();
         registry.register_policy::<Note, _>(AdminOrOwnerPolicy);
         registry.register_policy::<Note, _>(AdminOrOwnerPolicy);
+    }
+
+    /// A rejected double registration panics while it holds the write lock.
+    /// The registry must still answer lookups after that.
+    #[test]
+    fn registry_still_resolves_after_a_registration_panic() {
+        let registry = PolicyRegistry::default();
+        registry.register_policy::<Note, _>(AdminOrOwnerPolicy);
+        let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            registry.register_policy::<Note, _>(AdminOrOwnerPolicy);
+        }));
+        assert!(second.is_err());
+        assert!(registry.inner.is_poisoned());
+
+        assert!(registry.has_policy::<Note>());
+        assert!(registry.policy::<Note>().is_some());
+        assert!(registry.scope::<Note>().is_none());
     }
 
     #[test]

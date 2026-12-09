@@ -57,10 +57,10 @@
 # The last two are read only where the thing being tested is a *key*. A
 # comparison needs a positively key-ish left side rather than merely a
 # not-value-ish one: `window != "pending"` in `job.rs` tests what follows
-# `unique_window =`, and `basis == "deleted_at"` in `repository.rs` tests a
+# `unique_window =`, and `basis == "deleted_at"` in `repository/parse.rs` tests a
 # retention basis. Neither comparand reads as a value, so defaulting the
 # unknown case to "key" admitted both and let `#[job(pending = true)]` pass. The same shape
-# spells out values elsewhere — `repository.rs` matches `"destroy"`,
+# spells out values elsewhere — `repository/parse.rs` matches `"destroy"`,
 # `"delete_all"`, `"nullify"` and `"restrict"` as the spellings accepted after
 # `on_delete =`, inside `parse_repo_args` itself — and reading those arms let
 # `#[repository(Post, delete_all = true)]` pass, while reading none of them
@@ -351,7 +351,8 @@ OWNERS = {
     "public": "public.rs",
     "put": ("route.rs", "parse.rs"),
     "query_budget": "query_budget.rs",
-    "repository": "repository.rs",
+    # `parse_repo_args` holds the whole grammar.
+    "repository": "repository/parse.rs",
     "scheduled": "scheduled.rs",
     "secured": "secured.rs",
     "service": "service.rs",
@@ -391,7 +392,7 @@ KEY_PATTERNS = (
 
 # `x == "…"` names a key only when `x` is one. The same shape compares values:
 # `window != "pending"` in `job.rs` tests what follows `unique_window =`, and
-# `value == "fetch"` / `basis == "deleted_at"` in `repository.rs` do the same
+# `value == "fetch"` / `basis == "deleted_at"` in `repository/parse.rs` do the same
 # for `validate_on_update` and the retention basis. Reading them let
 # `#[job(pending = true)]` and `#[repository(Post, deleted_at = true)]` pass.
 #
@@ -410,7 +411,7 @@ def comparison_keys(text):
 
 # Some grammars dispatch keys through a `match` rather than `is_ident`, so the
 # arms carry real keys — `authorize.rs` does exactly that for `resource` and
-# `from`. But so do *value* grammars: `repository.rs` matches `"destroy"`,
+# `from`. But so do *value* grammars: `repository/parse.rs` matches `"destroy"`,
 # `"delete_all"`, `"nullify"` and `"restrict"` as the spellings accepted after
 # `on_delete =`, and those arms sit in `parse_repo_args` itself, so no
 # callee filter can reach them. Reading every arm made
