@@ -22,6 +22,26 @@ pub enum BundleTarget {
     Cloudflare,
 }
 
+/// Where `needs(kv)` routes read on Cloudflare (ADR-0058).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum EdgeStore {
+    /// A Workers KV namespace bound as `EDGE_KV`.
+    Kv,
+    /// A SQLite-backed Durable Object per shard, bound as `EDGE_STORE`. The
+    /// origin publishes into it through a signed `POST`.
+    DurableObject,
+}
+
+/// Which Durable Object a request reads from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum EdgeShard {
+    /// One object per tenant, named by the request's subdomain, as
+    /// `tenancy.source = "subdomain"` reads it at the origin.
+    Subdomain,
+    /// One object, `default`, for the whole app.
+    Single,
+}
+
 /// Options for `autumn edge bundle`.
 pub struct BundleOptions<'a> {
     pub target: BundleTarget,
@@ -32,6 +52,11 @@ pub struct BundleOptions<'a> {
     pub response_headers: &'a [String],
     pub probe_path: &'a str,
     pub no_probe: bool,
+    pub store: EdgeStore,
+    /// Only with `EdgeStore::DurableObject`. `None` is `Subdomain`.
+    pub shard: Option<EdgeShard>,
+    /// The tenancy base domain for `EdgeShard::Subdomain`.
+    pub base_domain: Option<&'a str>,
 }
 
 /// What a bundle wrote.
@@ -42,8 +67,14 @@ pub struct BundleReport {
     /// `false` when the config file already existed and was kept.
     pub config_written: bool,
     pub config_file: &'static str,
+    /// Whether the config binds the Durable Object store.
+    pub config_has_store: bool,
     pub capsule_bytes: usize,
 }
+
+/// The path the Worker answers publishes on. Same as the JS host's
+/// `EDGE_PUBLISH_PATH`.
+pub const PUBLISH_PATH: &str = "/__autumn/edge/publish";
 
 /// The capsule's file name inside a bundle.
 const CAPSULE_FILE: &str = "edge-capsule.wasm";
@@ -53,6 +84,12 @@ const WORKER_FILE: &str = "worker.mjs";
 const WRANGLER_FILE: &str = "wrangler.toml";
 /// The KV binding name the generated entry reads.
 pub const KV_BINDING: &str = "EDGE_KV";
+/// The Durable Object binding of `--store durable-object`.
+pub const STORE_BINDING: &str = "EDGE_STORE";
+/// The Durable Object class the generated entry exports.
+pub const STORE_CLASS: &str = "AutumnEdgeStore";
+/// The Worker secret that signs publishes.
+pub const PUBLISH_SECRET: &str = "EDGE_PUBLISH_SECRET";
 /// The `[vars]` entry naming the origin.
 pub const ORIGIN_VAR: &str = "ORIGIN_URL";
 /// The `compatibility_date` a new `wrangler.toml` gets. A fixed, past date:
@@ -109,13 +146,35 @@ fn report_text(options: &BundleOptions<'_>, report: &BundleReport) -> String {
             );
         }
     }
-    let _ = writeln!(
-        out,
-        "\nDeploy it:\n  cd {} && npx wrangler deploy\n\
-         Bind a KV namespace as {KV_BINDING} in {WRANGLER_FILE} to give `needs(kv)` routes \
-         their store.",
-        report.out.display()
-    );
+    match options.store {
+        EdgeStore::Kv => {
+            let _ = writeln!(
+                out,
+                "\nDeploy it:\n  cd {} && npx wrangler deploy\n\
+                 Bind a KV namespace as {KV_BINDING} in {WRANGLER_FILE} to give `needs(kv)` \
+                 routes their store.",
+                report.out.display()
+            );
+        }
+        EdgeStore::DurableObject => {
+            let _ = writeln!(
+                out,
+                "\nDeploy it:\n  cd {} && npx wrangler secret put {PUBLISH_SECRET} && npx \
+                 wrangler deploy\n\
+                 The origin publishes with the same secret to https://<worker host>{}.",
+                report.out.display(),
+                PUBLISH_PATH
+            );
+            if !report.config_written && !report.config_has_store {
+                let _ = writeln!(
+                    out,
+                    "  note: the kept {} has no {STORE_BINDING} binding; delete it to have it \
+                     generated again, or add the binding and the migration by hand",
+                    report.config_file
+                );
+            }
+        }
+    }
     out
 }
 
@@ -167,6 +226,19 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
         ));
     }
 
+    let shard = match (options.store, options.shard) {
+        (EdgeStore::Kv, Some(_)) => {
+            return Err("--shard needs --store durable-object".to_owned());
+        }
+        (EdgeStore::Kv, None) => None,
+        (EdgeStore::DurableObject, shard) => Some(shard.unwrap_or(EdgeShard::Subdomain)),
+    };
+    let base_domain = match (shard, options.base_domain) {
+        (Some(EdgeShard::Subdomain), Some(raw)) => Some(base_domain(raw)?),
+        (_, Some(_)) => return Err("--base-domain needs --shard subdomain".to_owned()),
+        (_, None) => None,
+    };
+
     let out = project.join(options.out);
     std::fs::create_dir_all(&out)
         .map_err(|err| format!("cannot create `{}`: {err}", out.display()))?;
@@ -191,13 +263,24 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
                     Some(name) => worker_name(name)?,
                     None => default_worker_name(project),
                 };
-                write(WRANGLER_FILE, wrangler_toml(&name, origin).as_bytes())?;
+                write(
+                    WRANGLER_FILE,
+                    wrangler_toml(&name, origin, options.store).as_bytes(),
+                )?;
             }
+            let config_has_store = std::fs::read_to_string(&config_path)
+                .is_ok_and(|config| config.contains(&format!("\"{STORE_BINDING}\"")));
             write(CAPSULE_FILE, &wasm)?;
             write(js::HOST_FILE_NAME, js::HOST.as_bytes())?;
             write(
                 WORKER_FILE,
-                worker_module(&headers, !options.no_probe, options.probe_path).as_bytes(),
+                worker_module(
+                    &headers,
+                    !options.no_probe,
+                    options.probe_path,
+                    shard.map(|shard| (shard, base_domain.as_deref())),
+                )
+                .as_bytes(),
             )?;
             write(".gitignore", GITIGNORE.as_bytes())?;
             Ok(BundleReport {
@@ -205,6 +288,7 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
                 written: vec![CAPSULE_FILE, js::HOST_FILE_NAME, WORKER_FILE, ".gitignore"],
                 config_written,
                 config_file: WRANGLER_FILE,
+                config_has_store,
                 capsule_bytes: wasm.len(),
             })
         }
@@ -234,6 +318,28 @@ fn origin_base(raw: &str) -> Result<String, String> {
         ));
     }
     Ok(format!("{scheme}{rest}"))
+}
+
+/// A DNS name for `--base-domain`, lowercased, with no leading or trailing
+/// `.`. `Err` names the rule.
+fn base_domain(raw: &str) -> Result<String, String> {
+    let name = raw.trim().trim_matches('.').to_ascii_lowercase();
+    let valid = name.contains('.')
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        });
+    if valid {
+        Ok(name)
+    } else {
+        Err(format!(
+            "--base-domain `{raw}` is not a domain name such as `example.com`"
+        ))
+    }
 }
 
 /// A Worker name: lowercase letters, digits and `-`, at most 63, starting and
@@ -293,8 +399,8 @@ fn toml_string(value: &str) -> String {
     toml::Value::String(value.to_owned()).to_string()
 }
 
-fn wrangler_toml(name: &str, origin: &str) -> String {
-    format!(
+fn wrangler_toml(name: &str, origin: &str, store: EdgeStore) -> String {
+    let head = format!(
         "# Written once by `autumn edge bundle --target cloudflare`; yours to edit.\n\
          # Later bundles rewrite the capsule, the host and worker.mjs, never this file.\n\
          name = {name}\n\
@@ -304,20 +410,46 @@ fn wrangler_toml(name: &str, origin: &str) -> String {
          [vars]\n\
          # Every request the capsule declines is forwarded here, unchanged.\n\
          {ORIGIN_VAR} = {origin}\n\
-         \n\
-         # The `kv` capability. Without a binding, a `needs(kv)` route falls\n\
-         # through to the origin. Create one with\n\
-         #   npx wrangler kv namespace create {KV_BINDING}\n\
-         # and put its id here. The origin publishes into it; the capsule reads.\n\
-         # [[kv_namespaces]]\n\
-         # binding = \"{KV_BINDING}\"\n\
-         # id = \"<namespace id>\"\n",
+         \n",
         name = toml_string(name),
         origin = toml_string(origin),
-    )
+    );
+    let store = match store {
+        EdgeStore::Kv => format!(
+            "# The `kv` capability. Without a binding, a `needs(kv)` route falls\n\
+             # through to the origin. Create one with\n\
+             #   npx wrangler kv namespace create {KV_BINDING}\n\
+             # and put its id here. The origin publishes into it; the capsule reads.\n\
+             # [[kv_namespaces]]\n\
+             # binding = \"{KV_BINDING}\"\n\
+             # id = \"<namespace id>\"\n"
+        ),
+        EdgeStore::DurableObject => format!(
+            "# The `kv` capability: one SQLite-backed Durable Object per shard\n\
+             # (ADR-0058). The origin publishes into it with a signed POST to\n\
+             # {PUBLISH_PATH}; the capsule reads. Set the signing secret with\n\
+             #   npx wrangler secret put {PUBLISH_SECRET}\n\
+             # Without it, the Worker refuses every publish.\n\
+             [[durable_objects.bindings]]\n\
+             name = \"{STORE_BINDING}\"\n\
+             class_name = \"{STORE_CLASS}\"\n\
+             \n\
+             [[migrations]]\n\
+             tag = \"autumn-edge-store-v1\"\n\
+             new_sqlite_classes = [\"{STORE_CLASS}\"]\n"
+        ),
+    };
+    head + &store
 }
 
-fn worker_module(headers: &[(String, String)], probe: bool, probe_path: &str) -> String {
+/// The generated entry. `store` is `None` for Workers KV, else the shard
+/// rule and the tenancy base domain of the Durable Object store.
+fn worker_module(
+    headers: &[(String, String)],
+    probe: bool,
+    probe_path: &str,
+    store: Option<(EdgeShard, Option<&str>)>,
+) -> String {
     let headers = serde_json::to_string(
         &headers
             .iter()
@@ -326,8 +458,10 @@ fn worker_module(headers: &[(String, String)], probe: bool, probe_path: &str) ->
     )
     .unwrap_or_else(|_| "[]".to_owned());
     let probe_path = serde_json::to_string(probe_path).unwrap_or_else(|_| "\"/\"".to_owned());
-    format!(
-        r#"// Written by `autumn edge bundle --target cloudflare` (ADR-0024). Every
+    let host = js::HOST_FILE_NAME;
+    let Some((shard, base_domain)) = store else {
+        return format!(
+            r#"// Written by `autumn edge bundle --target cloudflare` (ADR-0024). Every
 // bundle rewrites this file: configure the Worker in wrangler.toml.
 //
 // The capsule serves the GET/HEAD requests it can; every other request goes
@@ -357,8 +491,91 @@ export default {{
     return gateway.fetch(request);
   }},
 }};
-"#,
-        host = js::HOST_FILE_NAME,
+"#
+        );
+    };
+    let shard = match shard {
+        EdgeShard::Subdomain => {
+            let base = serde_json::to_string(&base_domain).unwrap_or_else(|_| "null".to_owned());
+            format!(
+                "// The tenant of a request, as `tenancy.source = \"subdomain\"` reads it.\n\
+                 const BASE_DOMAIN = {base};\n\
+                 const shardOf = (request) => subdomainShard(new URL(request.url).hostname, BASE_DOMAIN);\n"
+            )
+        }
+        EdgeShard::Single => {
+            "// One store for the whole app.\nconst shardOf = () => \"default\";\n".to_owned()
+        }
+    };
+    format!(
+        r#"// Written by `autumn edge bundle --target cloudflare --store durable-object`
+// (ADR-0024, ADR-0058). Every bundle rewrites this file: configure the
+// Worker in wrangler.toml.
+//
+// The capsule serves the GET/HEAD requests it can; every other request goes
+// to the origin unchanged. `needs(kv)` reads come from the request's shard
+// of the Durable Object store; the origin publishes into it. See
+// docs/guide/edge.md.
+import {{ DurableObject }} from "cloudflare:workers";
+import capsule from "./{CAPSULE_FILE}";
+import {{
+  EDGE_PUBLISH_PATH,
+  EdgeStore,
+  createEdgeGateway,
+  durableObjectKv,
+  handlePublish,
+  subdomainShard,
+}} from "./{host}";
+
+// `--response-header` values, set on every edge response.
+const RESPONSE_HEADERS = {headers};
+
+{shard}
+/// One shard's store. The Worker calls `read` and `publish` over RPC.
+export class {STORE_CLASS} extends DurableObject {{
+  constructor(ctx, env) {{
+    super(ctx, env);
+    this.store = new EdgeStore(ctx.storage);
+  }}
+
+  read(key) {{
+    return this.store.read(key);
+  }}
+
+  publish(batch) {{
+    return this.store.publish(batch);
+  }}
+}}
+
+let gateway = null;
+
+export default {{
+  async fetch(request, env) {{
+    if (new URL(request.url).pathname === EDGE_PUBLISH_PATH) {{
+      return handlePublish(request, {{
+        secret: env.{PUBLISH_SECRET},
+        namespace: env.{STORE_BINDING},
+      }});
+    }}
+    if (!env.{ORIGIN_VAR}) {{
+      return new Response("{ORIGIN_VAR} is not set in wrangler.toml\n", {{ status: 500 }});
+    }}
+    gateway ??= createEdgeGateway({{
+      capsule,
+      origin: env.{ORIGIN_VAR},
+      kvFor: (r) => {{
+        const shard = shardOf(r);
+        return shard && env.{STORE_BINDING} ? durableObjectKv(env.{STORE_BINDING}, shard) : null;
+      }},
+      responseHeaders: RESPONSE_HEADERS,
+      probeOrigin: {probe},
+      probePath: {probe_path},
+      clientIp: (r) => r.headers.get("cf-connecting-ip"),
+    }});
+    return gateway.fetch(request);
+  }},
+}};
+"#
     )
 }
 
@@ -396,6 +613,16 @@ mod tests {
             response_headers: headers,
             probe_path: "/",
             no_probe: false,
+            store: EdgeStore::Kv,
+            shard: None,
+            base_domain: None,
+        }
+    }
+
+    fn durable<'a>(origin: Option<&'a str>) -> BundleOptions<'a> {
+        BundleOptions {
+            store: EdgeStore::DurableObject,
+            ..options(origin, &[])
         }
     }
 
@@ -561,9 +788,119 @@ mod tests {
 
     #[test]
     fn no_probe_turns_the_probe_off() {
-        let worker = worker_module(&[], false, "/health");
+        let worker = worker_module(&[], false, "/health", None);
         assert!(worker.contains("probeOrigin: false"));
         assert!(worker.contains(r#"probePath: "/health""#));
         assert!(worker.contains("const RESPONSE_HEADERS = [];"));
+    }
+
+    #[test]
+    fn a_durable_object_bundle_binds_the_store_and_answers_publishes() {
+        let dir = project(OK_CAPSULE);
+        let mut opts = durable(Some("https://o.example"));
+        opts.base_domain = Some("Example.COM.");
+        let report = bundle(&opts, dir.path()).unwrap();
+        assert!(report.config_has_store);
+        let out = dir.path().join("edge/cloudflare");
+        let config: toml::Table = std::fs::read_to_string(out.join("wrangler.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let binding = &config["durable_objects"]["bindings"][0];
+        assert_eq!(binding["name"].as_str(), Some(STORE_BINDING));
+        assert_eq!(binding["class_name"].as_str(), Some(STORE_CLASS));
+        let migration = &config["migrations"][0];
+        assert_eq!(
+            migration["new_sqlite_classes"][0].as_str(),
+            Some(STORE_CLASS)
+        );
+        assert!(config.get("kv_namespaces").is_none());
+
+        let worker = std::fs::read_to_string(out.join("worker.mjs")).unwrap();
+        assert!(worker.contains(r#"import { DurableObject } from "cloudflare:workers";"#));
+        assert!(worker.contains("export class AutumnEdgeStore extends DurableObject"));
+        assert!(worker.contains("secret: env.EDGE_PUBLISH_SECRET"));
+        assert!(worker.contains(r#"const BASE_DOMAIN = "example.com";"#));
+        assert!(worker.contains("durableObjectKv(env.EDGE_STORE, shard)"));
+        assert!(!worker.contains("env.EDGE_KV"));
+        // Every name the entry imports is one the host exports.
+        for name in [
+            "EDGE_PUBLISH_PATH",
+            "EdgeStore",
+            "createEdgeGateway",
+            "durableObjectKv",
+            "handlePublish",
+            "subdomainShard",
+        ] {
+            assert!(
+                js::HOST.contains(&format!("export const {name} "))
+                    || js::HOST.contains(&format!("export class {name} "))
+                    || js::HOST.contains(&format!("export function {name}("))
+                    || js::HOST.contains(&format!("export async function {name}(")),
+                "the host does not export `{name}`"
+            );
+        }
+        assert!(js::HOST.contains(&format!(
+            "export const EDGE_PUBLISH_PATH = \"{PUBLISH_PATH}\";"
+        )));
+
+        let text = report_text(&opts, &report);
+        assert!(
+            text.contains("wrangler secret put EDGE_PUBLISH_SECRET"),
+            "{text}"
+        );
+        assert!(text.contains(PUBLISH_PATH), "{text}");
+    }
+
+    #[test]
+    fn the_shard_rule_is_written_into_the_entry() {
+        let subdomain = worker_module(&[], true, "/", Some((EdgeShard::Subdomain, None)));
+        assert!(subdomain.contains("const BASE_DOMAIN = null;"));
+        assert!(subdomain.contains("subdomainShard(new URL(request.url).hostname, BASE_DOMAIN)"));
+        let single = worker_module(&[], true, "/", Some((EdgeShard::Single, None)));
+        assert!(single.contains(r#"const shardOf = () => "default";"#));
+        assert!(!single.contains("BASE_DOMAIN"));
+    }
+
+    #[test]
+    fn a_kept_config_without_the_store_is_named() {
+        let dir = project(OK_CAPSULE);
+        bundle(&options(Some("https://o.example"), &[]), dir.path()).unwrap();
+        let opts = durable(None);
+        let report = bundle(&opts, dir.path()).unwrap();
+        assert!(!report.config_written && !report.config_has_store);
+        let text = report_text(&opts, &report);
+        assert!(text.contains("has no EDGE_STORE binding"), "{text}");
+    }
+
+    #[test]
+    fn store_flags_are_checked() {
+        let dir = project(OK_CAPSULE);
+        let mut kv_shard = options(Some("https://o.example"), &[]);
+        kv_shard.shard = Some(EdgeShard::Single);
+        assert!(
+            bundle(&kv_shard, dir.path())
+                .unwrap_err()
+                .contains("--shard needs --store durable-object")
+        );
+        let mut single_base = durable(Some("https://o.example"));
+        single_base.shard = Some(EdgeShard::Single);
+        single_base.base_domain = Some("example.com");
+        assert!(
+            bundle(&single_base, dir.path())
+                .unwrap_err()
+                .contains("--base-domain needs --shard subdomain")
+        );
+        for bad in ["localhost", "", "a..b", "-a.com", "a_b.com", "ex ample.com"] {
+            let mut opts = durable(Some("https://o.example"));
+            opts.base_domain = Some(bad);
+            assert!(
+                bundle(&opts, dir.path())
+                    .unwrap_err()
+                    .contains("is not a domain name"),
+                "{bad}"
+            );
+        }
+        assert!(!dir.path().join("edge/cloudflare").exists());
     }
 }

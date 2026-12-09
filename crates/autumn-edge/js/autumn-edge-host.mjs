@@ -759,6 +759,9 @@ function plain(status, text) {
 ///                    for an origin in the same process
 ///   kv               optional KV source: `(key) => value`, a `Map`, or a
 ///                    Workers KV binding. Provides the `kv` capability.
+///   kvFor            optional `(request) => KV source | null`, called per
+///                    request in place of `kv` (a per-tenant store). `null`
+///                    or a throw means no `kv` capability for that request.
 ///   preload          KV keys to read before the first run
 ///   identity         optional `(request) => claims | null` resolving
 ///                    `{ user_id, roles }` after authoritative verification.
@@ -780,6 +783,7 @@ export class EdgeGateway {
     capsule,
     origin,
     kv = null,
+    kvFor = null,
     preload = [],
     identity = null,
     responseHeaders = [],
@@ -798,6 +802,7 @@ export class EdgeGateway {
     this.capsule = Capsule.load(capsule);
     this.origin = typeof origin === "string" ? origin.replace(/\/+$/, "") : origin;
     this.kv = kv;
+    this.kvFor = kvFor;
     this.preload = preload;
     this.identity = identity;
     this.responseHeaders = responseHeaders.map(([n, v]) => [String(n).toLowerCase(), String(v)]);
@@ -880,10 +885,18 @@ export class EdgeGateway {
       }
     }
 
+    let kv = this.kv;
+    if (this.kvFor) {
+      try {
+        kv = (await this.kvFor(request)) ?? null;
+      } catch {
+        kv = null;
+      }
+    }
     const capsule = await this.capsule;
     const outcome = await capsule.run(
       { method, uri: target, headers: pairs, identity: claims },
-      { kv: this.kv, preload: this.preload },
+      { kv, preload: this.preload },
     );
     if (outcome.kind === "served") {
       const response = intoResponse(outcome.response, method === "HEAD");
@@ -994,4 +1007,254 @@ export async function probeStaticHeaders(origin, path = "/", timeoutMs = PROBE_T
     if (value !== null && value === second.get(name)) out.push([name, value]);
   }
   return out;
+}
+
+// ── the Durable Object store (ADR-0058) ──────────────────────────────
+//
+// A second Cloudflare substrate for `EdgeKv`: one SQLite-backed Durable
+// Object per shard, usually per tenant. The origin publishes into it
+// through a signed `POST`; the capsule only reads. Nothing here imports a
+// vendor module: the generated `worker.mjs` wraps `EdgeStore` in a
+// `DurableObject` class. `storage` is a Durable Object's `ctx.storage`, or
+// any object with the same `sql.exec` and `transactionSync`.
+
+/// The path the generated Worker answers publishes on.
+export const EDGE_PUBLISH_PATH = "/__autumn/edge/publish";
+/// The request headers of a publish: unix seconds, and `v1=<hex>`.
+export const PUBLISH_TIMESTAMP_HEADER = "x-autumn-edge-timestamp";
+export const PUBLISH_SIGNATURE_HEADER = "x-autumn-edge-signature";
+/// How far a publish timestamp may be from the Worker's clock.
+export const PUBLISH_MAX_SKEW_SECONDS = 300;
+/// Limits of one publish.
+export const PUBLISH_MAX_BODY_BYTES = 32 * 1024 * 1024;
+export const PUBLISH_MAX_ENTRIES = 1000;
+export const PUBLISH_MAX_KEY_BYTES = 512;
+/// The longest shard name. Same rule as the SQLite fleet's tenant ids.
+export const SHARD_MAX_BYTES = 128;
+
+const STORE_SCHEMA =
+  "CREATE TABLE IF NOT EXISTS edge_kv " +
+  "(key TEXT PRIMARY KEY, value BLOB, version INTEGER NOT NULL) WITHOUT ROWID";
+const STORE_READ = "SELECT value FROM edge_kv WHERE key = ?";
+// An entry older than the stored one is skipped, so a late publish cannot
+// undo a newer one. An equal version writes again, so a retry is harmless.
+const STORE_UPSERT =
+  "INSERT INTO edge_kv (key, value, version) VALUES (?, ?, ?) " +
+  "ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = excluded.version " +
+  "WHERE excluded.version >= edge_kv.version";
+
+/// Whether `name` is a valid shard: `[a-z0-9_-]`, at most 128 bytes, and
+/// starts with a letter or a digit. The fleet's `TenantDbId` rule, without
+/// the Windows device names, which a shard never becomes a file under.
+export function isShardName(name) {
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    name.length <= SHARD_MAX_BYTES &&
+    /^[a-z0-9][a-z0-9_-]*$/.test(name)
+  );
+}
+
+/// The tenant shard of a request host, as `tenancy.source = "subdomain"`
+/// reads it at the origin: the first label before `baseDomain`, or, with no
+/// `baseDomain`, the first label of a host with three or more labels (or of
+/// `<tenant>.localhost`). `null` when the host names no valid shard.
+export function subdomainShard(host, baseDomain = null) {
+  if (typeof host !== "string") return null;
+  const name = host.split(":")[0].trim().toLowerCase();
+  if (name === "" || /^[0-9.]+$/.test(name) || name.startsWith("[")) return null;
+  let tenant;
+  if (baseDomain) {
+    const base = String(baseDomain).trim().toLowerCase();
+    if (!name.endsWith("." + base)) return null;
+    tenant = name.slice(0, name.length - base.length - 1).split(".")[0];
+  } else {
+    const labels = name.split(".").filter((label) => label !== "");
+    if (labels.length < 2) return null;
+    if (labels.length === 2 && labels[1] !== "localhost") return null;
+    tenant = labels[0];
+  }
+  return isShardName(tenant) ? tenant : null;
+}
+
+/// The store inside one Durable Object.
+export class EdgeStore {
+  constructor(storage) {
+    this.storage = storage;
+    storage.sql.exec(STORE_SCHEMA);
+  }
+
+  /// The value under `key`, or `null`. A deleted key reads as `null`.
+  read(key) {
+    const rows = this.storage.sql.exec(STORE_READ, String(key)).toArray();
+    const value = rows.length === 1 ? rows[0].value : null;
+    return value === null || value === undefined ? null : value;
+  }
+
+  /// Write `entries` (`[{ key, value }]`, `value` bytes or `null` to delete)
+  /// at `version`, all or nothing. Returns `{ written, stale }`.
+  publish({ version, entries }) {
+    if (!Number.isSafeInteger(version) || version < 0) {
+      throw new TypeError("a publish version is a non-negative safe integer");
+    }
+    return this.storage.transactionSync(() => {
+      let written = 0;
+      for (const { key, value } of entries) {
+        const bytes = value === null || value === undefined ? null : toBytes(value);
+        const blob =
+          bytes === null
+            ? null
+            : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        const cursor = this.storage.sql.exec(STORE_UPSERT, String(key), blob, version);
+        cursor.toArray();
+        if (cursor.rowsWritten > 0) written += 1;
+      }
+      return { written, stale: entries.length - written };
+    });
+  }
+}
+
+/// A KV source over the store of `shard` in a Durable Object namespace.
+/// The object class must have a `read(key)` RPC method.
+export function durableObjectKv(namespace, shard) {
+  const stub = namespace.get(namespace.idFromName(shard));
+  return (key) => stub.read(key);
+}
+
+function hexOf(bytes) {
+  let out = "";
+  for (const byte of bytes) out += byte.toString(16).padStart(2, "0");
+  return out;
+}
+
+function bytesOfHex(text) {
+  if (!/^(?:[0-9a-f]{2})+$/.test(text)) return null;
+  const out = new Uint8Array(text.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(text.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function signedMessage(timestamp, body) {
+  const head = encoder.encode(`${timestamp}.`);
+  return concat([head, body], head.length + body.length);
+}
+
+async function hmacKey(secret, usage) {
+  return crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    [usage],
+  );
+}
+
+/// The `x-autumn-edge-signature` value for `body` at `timestamp`:
+/// `v1=` and the hex HMAC-SHA256 of `<timestamp>.<body>` under `secret`.
+export async function signPublish(secret, timestamp, body) {
+  const bytes = typeof body === "string" ? encoder.encode(body) : toBytes(body);
+  const key = await hmacKey(secret, "sign");
+  const mac = await crypto.subtle.sign("HMAC", key, signedMessage(timestamp, bytes));
+  return `v1=${hexOf(new Uint8Array(mac))}`;
+}
+
+function publishError(status, text) {
+  return { error: plain(status, text) };
+}
+
+async function readLimited(request, limit) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return null;
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const parts = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    if (length > limit) {
+      await reader.cancel();
+      return null;
+    }
+    parts.push(value);
+  }
+  return concat(parts, length);
+}
+
+/// Check a publish request and parse its body. Returns `{ batch }` with
+/// `{ shard, version, entries: [{ key, value }] }`, or `{ error }`, a
+/// `Response`. `now` is unix seconds.
+export async function verifyPublish(request, secret, now = Math.floor(Date.now() / 1000)) {
+  if (request.method.toUpperCase() !== "POST") return publishError(405, "use POST\n");
+  if (typeof secret !== "string" || secret === "") {
+    return publishError(404, "publishing is off: set EDGE_PUBLISH_SECRET\n");
+  }
+  const stamp = request.headers.get(PUBLISH_TIMESTAMP_HEADER) || "";
+  const timestamp = /^[0-9]{1,15}$/.test(stamp) ? Number(stamp) : NaN;
+  if (!Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > PUBLISH_MAX_SKEW_SECONDS) {
+    return publishError(401, "bad or stale timestamp\n");
+  }
+  const signature = request.headers.get(PUBLISH_SIGNATURE_HEADER) || "";
+  const mac = signature.startsWith("v1=") ? bytesOfHex(signature.slice(3)) : null;
+  if (!mac || mac.length !== 32) return publishError(401, "bad signature\n");
+  const body = await readLimited(request, PUBLISH_MAX_BODY_BYTES);
+  if (body === null) return publishError(413, "publish body is too large\n");
+  const key = await hmacKey(secret, "verify");
+  // `verify` compares in constant time.
+  if (!(await crypto.subtle.verify("HMAC", key, mac, signedMessage(stamp, body)))) {
+    return publishError(401, "bad signature\n");
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(lossy.decode(body));
+  } catch {
+    return publishError(400, "the body is not JSON\n");
+  }
+  const { shard, version, entries } = parsed ?? {};
+  if (!isShardName(shard)) return publishError(400, "bad `shard`\n");
+  if (!Number.isSafeInteger(version) || version < 0) return publishError(400, "bad `version`\n");
+  if (!Array.isArray(entries) || entries.length > PUBLISH_MAX_ENTRIES) {
+    return publishError(400, `\`entries\` is a list of at most ${PUBLISH_MAX_ENTRIES}\n`);
+  }
+  const out = [];
+  for (const entry of entries) {
+    const name = entry?.key;
+    if (typeof name !== "string" || name === "" || encoder.encode(name).length > PUBLISH_MAX_KEY_BYTES) {
+      return publishError(400, "bad entry `key`\n");
+    }
+    const raw = entry.value_b64;
+    if (raw === null) {
+      out.push({ key: name, value: null });
+      continue;
+    }
+    if (typeof raw !== "string") return publishError(400, `bad \`value_b64\` for \`${name}\`\n`);
+    try {
+      out.push({ key: name, value: decodeBase64(raw) });
+    } catch {
+      return publishError(400, `bad \`value_b64\` for \`${name}\`\n`);
+    }
+  }
+  return { batch: { shard, version, entries: out } };
+}
+
+/// Answer a publish: verify it, then write it into its shard's object
+/// through the `publish` RPC method. `namespace` is the Durable Object
+/// binding. A store failure is a 503, so the publisher retries.
+export async function handlePublish(request, { secret, namespace, now } = {}) {
+  const { batch, error } = await verifyPublish(request, secret, now);
+  if (error) return error;
+  let result;
+  try {
+    const stub = namespace.get(namespace.idFromName(batch.shard));
+    result = await stub.publish({ version: batch.version, entries: batch.entries });
+  } catch (err) {
+    console.warn(`[autumn-edge] publish to shard ${batch.shard} failed: ${messageOf(err)}`);
+    return plain(503, "the store did not take the publish\n");
+  }
+  return new Response(JSON.stringify(result), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 }
