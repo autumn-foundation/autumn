@@ -83,6 +83,24 @@ fn nested_spans_written_without_spaces_are_skipped() {
 }
 
 #[test]
+fn a_dotted_target_matches_its_json_twin() {
+    let text = parse_event(
+        "2026-12-09T10:00:00Z ERROR request: autumn.fault_injection: fault injection is not installed",
+    )
+    .expect("text event");
+    let json = parse_event(&json(
+        "ERROR",
+        "autumn.fault_injection",
+        "fault injection is not installed",
+        "",
+    ))
+    .expect("json event");
+    assert_eq!(text.target, "autumn.fault_injection");
+    assert_eq!(text.target, json.target);
+    assert_eq!(text.text, json.text);
+}
+
+#[test]
 fn words_ending_in_a_colon_after_the_target_stay_in_the_message() {
     let event = parse_event("ERROR shop::db: error: pool exhausted").expect("event");
     assert_eq!(event.target, "shop::db");

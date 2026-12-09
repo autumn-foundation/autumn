@@ -31,7 +31,7 @@
 //!   timestamp and second the level (Autumn's pretty format and tracing's
 //!   compact and full formats), with or without ANSI colours. Span prefixes
 //!   (`request{method=GET uri=/}:`, or a fieldless `request:`) are skipped
-//!   to find the target: the last `a::b:` module path of the prefix, else
+//!   to find the target: the last `a::b:` or `a.b:` path of the prefix, else
 //!   its first `name:` word.
 //!
 //! Any other line (the `at …` and `in …` lines under a pretty event, stack
@@ -251,12 +251,13 @@ fn parse_text(line: &str) -> Option<Event> {
         None => return None,
     };
     let items = prefix_items(rest);
-    // The target is the last module path (`a::b`) of the prefix, so spans
+    // The target is the last module path (`a::b`, or a dotted target such as
+    // `autumn.audit`) of the prefix, so spans
     // before it are skipped; with none, the first `name:` item is. Items
     // after the target are part of the message (`error: pool exhausted`).
     let paths = || items.iter().filter(|item| !item.has_fields);
     let chosen = paths()
-        .rfind(|item| item.name.contains("::"))
+        .rfind(|item| item.name.contains("::") || item.name.contains('.'))
         .or_else(|| paths().next());
     let (target, text) = chosen.map_or_else(
         || {
@@ -291,7 +292,8 @@ struct PrefixItem<'a> {
 
 /// The items that open `text`: spans (`request{method=GET uri=/}:`, nested
 /// as `a{x=1}:b{y=2}:` or written with no fields) and the target
-/// (`shop::users:`), in order, up to the first word that is neither.
+/// (`shop::users:` or `autumn.audit:`), in order, up to the first word that
+/// is neither.
 fn prefix_items(text: &str) -> Vec<PrefixItem<'_>> {
     let bytes = text.as_bytes();
     let mut items = Vec::new();
@@ -305,7 +307,7 @@ fn prefix_items(text: &str) -> Vec<PrefixItem<'_>> {
         loop {
             while bytes
                 .get(at)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
             {
                 at += 1;
             }
