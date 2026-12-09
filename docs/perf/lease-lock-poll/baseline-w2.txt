@@ -1,4 +1,3 @@
-psql:/home/user/autumn/docs/perf/lease-lock-poll/fixture.sql:12: NOTICE:  extension "pg_stat_statements" already exists, skipping
 number of transactions actually processed: 513
 number of failed transactions: 0 (0.000%)
 latency average = 0.809 ms
