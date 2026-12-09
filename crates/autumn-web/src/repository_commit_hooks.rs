@@ -1094,10 +1094,7 @@ fn embed_originating_tenant_in_context(context: String) -> AutumnResult<String> 
 /// so a `tenant_scoped` repo fails closed rather than touching a default scope).
 #[cfg(feature = "sqlite")]
 fn embed_originating_tenant_in_context(context: String) -> AutumnResult<String> {
-    let tenant = crate::tenancy::CURRENT_TENANT
-        .try_with(std::clone::Clone::clone)
-        .ok()
-        .flatten();
+    let tenant = crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string);
     // Fail closed: a blank tenant is not persisted, so a `tenant_scoped` repo in the hook
     // fails rather than resolving to `tenant_id = ''`.
     let tenant = tenant.filter(|value| !value.trim().is_empty());
@@ -2025,7 +2022,7 @@ pub async fn sqlite_drain_ready_repository_commit_hooks(
             Some(tenant) => {
                 crate::tenancy::CURRENT_TENANT
                     .scope(
-                        Some(tenant),
+                        Some(crate::tenancy::TenantId::from(tenant)),
                         run_repository_commit_hook_row_value(&row, context_value),
                     )
                     .await

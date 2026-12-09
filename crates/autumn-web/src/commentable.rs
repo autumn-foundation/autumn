@@ -3194,10 +3194,8 @@ fn request_tenant(spec: &CommentableSpec) -> AutumnResult<Option<String>> {
     if !model_requires_tenant(model, spec.parent_tenant_column.is_some()) {
         return Ok(None);
     }
-    crate::tenancy::CURRENT_TENANT
-        .try_with(Clone::clone)
-        .ok()
-        .flatten()
+    crate::tenancy::TenantId::current()
+        .map(crate::tenancy::TenantId::into_string)
         .map(Some)
         .ok_or_else(|| {
             AutumnError::internal_server_error_msg(

@@ -1215,14 +1215,20 @@ async fn react_through_a_tenant_scoped_repository_cannot_reach_another_tenants_t
     // Seed a reaction on t2's target from inside t2, so the "untouched"
     // assertion below has a non-zero value to be untouched at.
     let seeded = CURRENT_TENANT
-        .scope(Some("t2".to_string()), repo.react(ada, theirs, 1))
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("t2")),
+            repo.react(ada, theirs, 1),
+        )
         .await
         .expect("t2 reacts to its own target");
     assert_eq!(seeded.aggregate, 1);
 
     // Same tenant: an ordinary reaction, unaffected by the new predicate.
     let ok = CURRENT_TENANT
-        .scope(Some("t1".to_string()), repo.react(ada, mine, 1))
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("t1")),
+            repo.react(ada, mine, 1),
+        )
         .await
         .expect("same-tenant react must still succeed");
     assert_eq!(ok.outcome, ReactionOutcome::Inserted);
@@ -1232,7 +1238,10 @@ async fn react_through_a_tenant_scoped_repository_cannot_reach_another_tenants_t
 
     // Cross tenant: t1 guesses t2's target id.
     let err = CURRENT_TENANT
-        .scope(Some("t1".to_string()), repo.react(ada, theirs, -1))
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("t1")),
+            repo.react(ada, theirs, -1),
+        )
         .await
         .expect_err("a foreign-tenant target must not accept reactions");
     assert_eq!(err.status(), StatusCode::NOT_FOUND);
@@ -1276,7 +1285,7 @@ async fn react_across_tenants_still_reaches_a_foreign_tenant_target() {
 
     let reacted = CURRENT_TENANT
         .scope(
-            Some("t1".to_string()),
+            Some(::autumn_web::tenancy::TenantId::new("t1")),
             repo.across_tenants().react(ada, theirs, 1),
         )
         .await
@@ -1289,7 +1298,7 @@ async fn react_across_tenants_still_reaches_a_foreign_tenant_target() {
     assert_eq!(
         CURRENT_TENANT
             .scope(
-                Some("t1".to_string()),
+                Some(::autumn_web::tenancy::TenantId::new("t1")),
                 repo.across_tenants().reaction_of(ada, theirs),
             )
             .await
@@ -1358,14 +1367,20 @@ async fn reaction_of_reports_none_for_a_foreign_tenant_target() {
     let theirs = seed_tenant_target(&mut conn, "t2", "theirs").await;
 
     CURRENT_TENANT
-        .scope(Some("t2".to_string()), repo.react(ada, theirs, -1))
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("t2")),
+            repo.react(ada, theirs, -1),
+        )
         .await
         .expect("t2 reacts to its own target");
 
     // In t2 the reaction is visible …
     assert_eq!(
         CURRENT_TENANT
-            .scope(Some("t2".to_string()), repo.reaction_of(ada, theirs))
+            .scope(
+                Some(::autumn_web::tenancy::TenantId::new("t2")),
+                repo.reaction_of(ada, theirs)
+            )
             .await
             .expect("t2 read"),
         Some(-1)
@@ -1373,7 +1388,10 @@ async fn reaction_of_reports_none_for_a_foreign_tenant_target() {
     // … and from t1 it does not exist.
     assert_eq!(
         CURRENT_TENANT
-            .scope(Some("t1".to_string()), repo.reaction_of(ada, theirs))
+            .scope(
+                Some(::autumn_web::tenancy::TenantId::new("t1")),
+                repo.reaction_of(ada, theirs)
+            )
             .await
             .expect("a foreign-tenant target is not an error, just absent"),
         None

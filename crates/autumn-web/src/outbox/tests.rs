@@ -561,7 +561,7 @@ mod sqlite {
         let outbox = Outbox::new(&fx.state);
         crate::tenancy::CURRENT_TENANT
             .scope(
-                Some("acme".to_owned()),
+                Some(crate::tenancy::TenantId::new("acme")),
                 outbox.enqueue_job(&mut conn, "welcome", &serde_json::json!({ "user": 7 })),
             )
             .await

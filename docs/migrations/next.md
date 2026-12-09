@@ -305,6 +305,16 @@ that names its feature. Add the feature of each key you use.
 
 ```toml
 autumn-web = { version = "{X.Y.Z}", default-features = false, features = ["db", "postgres"] }
+```
+
+**After (`{(X+1).0}`):**
+
+```toml
+autumn-web = { version = "{X.Z.0}", default-features = false, features = ["db", "postgres", "repository-api", "repository-retention", "repository-position"] }
+```
+
+**Automation:** `manual` — a `Cargo.toml` feature list, which `autumn upgrade` does not edit.
+
 ### Tenancy: framework lookups take `&TenantId`
 
 **Why:** the second stage of [ADR 0057](../adr/0057-typed-tenant-id.md).
@@ -329,11 +339,6 @@ let id = scope_identity(tenant, &user_id);
 
 **After (`{(X+1).0}`):**
 
-```toml
-autumn-web = { version = "{X.Z.0}", default-features = false, features = ["db", "postgres", "repository-api", "repository-retention", "repository-position"] }
-```
-
-**Automation:** `manual` — a `Cargo.toml` feature list, which `autumn upgrade` does not edit.
 ```rust,ignore
 let url = router.url_for(&TenantId::new("acme"), "/orders");
 let domains = registry.list_for_tenant(&tenant_id); // from the `Tenant` extractor
@@ -341,6 +346,33 @@ let id = scope_identity(&tenant_id, &user_id);
 ```
 
 **Automation:** `manual` — the compiler names each call.
+
+### Tenancy: `CURRENT_TENANT` holds `Option<TenantId>`
+
+**Why:** the third stage of [ADR 0057](../adr/0057-typed-tenant-id.md). The
+task-local holds the same type as the `Tenant` extractor and
+`TenantId::current()`.
+
+**You are affected if you read or scope** `autumn_web::tenancy::CURRENT_TENANT`
+directly, or build a `TenantPropagatingBody`. Code that uses
+`TenantId::current()`, `with_tenant` or the `Tenant` extractor needs no change.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let tenant: Option<String> = CURRENT_TENANT.try_with(Clone::clone).ok().flatten();
+CURRENT_TENANT.scope(Some("acme".to_owned()), work).await;
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let tenant: Option<TenantId> = TenantId::current();
+with_tenant("acme", work).await;
+```
+
+**Automation:** `manual` — the compiler names each site. Read with
+`TenantId::current()` and scope with `with_tenant`.
 
 ### {Area}: {Short description}
 

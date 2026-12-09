@@ -984,6 +984,12 @@ macro_rules! __if_postgres {
 /// This module is semver-exempt. Do not use it directly.
 #[doc(hidden)]
 pub mod __private {
+    /// The current tenant as a `String`, for generated code that compares it
+    /// with a `String` column.
+    #[must_use]
+    pub fn current_tenant_string() -> Option<String> {
+        crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string)
+    }
     #[cfg(feature = "db")]
     pub use crate::db::is_retryable_txn_error;
     #[cfg(feature = "db")]
