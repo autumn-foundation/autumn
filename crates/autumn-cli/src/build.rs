@@ -520,6 +520,32 @@ fn run_with_timeout(cmd: &mut Command, limit: std::time::Duration) -> std::io::R
 /// run cargo, report the artifact. `run` checks the WASI target first.
 ///
 /// Every failure exits 1 with a message that names the exact next action.
+/// Write the origin's asset map, then build the capsule with it baked in.
+///
+/// The capsule belongs to the package `find_binary` resolved.
+fn build_capsule_with_asset_map(
+    opts: &BuildOptions<'_>,
+    (binary, manifest_dir, resolved_pkg): (&Path, Option<&PathBuf>, Option<&str>),
+    scan: &EdgeScan,
+    features: Option<&str>,
+) {
+    let origin = OriginBinary {
+        binary,
+        debug: opts.profile.is_debug(),
+        package: opts.package,
+        bin: opts.bin,
+        resolved_pkg,
+        manifest_dir,
+    };
+    let asset_map = write_edge_asset_map(&origin);
+    run_edge_capsule_build(
+        scan,
+        origin.package.or(origin.resolved_pkg),
+        features,
+        asset_map.as_deref(),
+    );
+}
+
 fn run_edge_capsule_build(
     scan: &EdgeScan,
     package: Option<&str>,
@@ -813,19 +839,11 @@ pub fn run(opts: &BuildOptions<'_>) {
         build_embedded(opts, profile);
         if plan == EdgePlan::Build {
             let (binary, manifest_dir, resolved_pkg) = find_binary(debug, package, bin);
-            let asset_map = write_edge_asset_map(&OriginBinary {
-                binary: &binary,
-                debug,
-                package,
-                bin,
-                resolved_pkg: resolved_pkg.as_deref(),
-                manifest_dir: manifest_dir.as_ref(),
-            });
-            run_edge_capsule_build(
+            build_capsule_with_asset_map(
+                opts,
+                (&binary, manifest_dir.as_ref(), resolved_pkg.as_deref()),
                 &edge_scan,
-                package.or(resolved_pkg.as_deref()),
                 edge_capsule_features(features, true).as_deref(),
-                asset_map.as_deref(),
             );
         }
         return;
@@ -858,19 +876,11 @@ pub fn run(opts: &BuildOptions<'_>) {
         // Follow find_binary's package resolution even without a selector: the capsule belongs to
         // the member whose sources were scanned. If that member lacks the bin, the missing-target
         // error names it.
-        let asset_map = write_edge_asset_map(&OriginBinary {
-            binary: &binary,
-            debug,
-            package,
-            bin,
-            resolved_pkg: resolved_pkg.as_deref(),
-            manifest_dir: manifest_dir.as_ref(),
-        });
-        run_edge_capsule_build(
+        build_capsule_with_asset_map(
+            opts,
+            (&binary, manifest_dir.as_ref(), resolved_pkg.as_deref()),
             &edge_scan,
-            package.or(resolved_pkg.as_deref()),
             features,
-            asset_map.as_deref(),
         );
     }
 
