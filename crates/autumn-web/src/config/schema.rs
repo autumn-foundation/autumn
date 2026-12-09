@@ -15,7 +15,9 @@ pub(super) enum AnyProbe {
 
 #[derive(Clone)]
 pub struct SchemaDeserializer {
-    pub(super) path: Vec<String>,
+    /// The dotted path of the value being walked (`"server.port"`), the
+    /// form every lookup and record uses. Empty at the root.
+    pub(super) path: String,
     pub(super) schema: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     /// Per-path override for what `deserialize_any` feeds. Absent = `Str`.
     /// A path is escalated (Str→Map→Seq) across walk passes when its visitor
@@ -36,7 +38,7 @@ impl SchemaDeserializer {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            path: Vec::new(),
+            path: String::new(),
             schema: Arc::new(Mutex::new(HashMap::new())),
             any_probe: Arc::new(Mutex::new(HashMap::new())),
             rejected: Arc::new(Mutex::new(Vec::new())),
@@ -45,11 +47,16 @@ impl SchemaDeserializer {
 
     #[must_use]
     pub fn into_schema(self) -> HashMap<String, HashSet<String>> {
-        let lock = self
-            .schema
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        lock.clone()
+        // The last handle takes the map; a walk still sharing it gets a copy.
+        match Arc::try_unwrap(self.schema) {
+            Ok(schema) => schema
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            Err(shared) => shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        }
     }
 }
 

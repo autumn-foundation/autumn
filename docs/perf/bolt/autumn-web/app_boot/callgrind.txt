@@ -4,35 +4,35 @@
 
               Ir   share  function
 
-       7,855,180   45.0%  sha2::sha256::soft::unroll::compress
-         888,823    5.1%  _dl_relocate_object
-         868,835    5.0%  _int_free
-         798,900    4.6%  _int_malloc
-         614,022    3.5%  malloc
-         595,023    3.4%  getenv
-         425,178    2.4%  __memcpy_avx_unaligned_erms
-         375,125    2.1%  free
-         215,979    1.2%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
-         206,663    1.2%  core::ptr::drop_glue
-         206,457    1.2%  <core::hash::sip::Hasher as core::hash::Hasher>::write
-         170,365    1.0%  __strncmp_avx2
-         164,249    0.9%  <alloc::vec::Vec as core::clone::Clone>::clone
-         154,488    0.9%  <alloc::string::String as core::clone::Clone>::clone
-         151,847    0.9%  <hashbrown::map::HashMap>::insert
-         146,734    0.8%  do_lookup_x
-         133,684    0.8%  __GI___tunables_init
-         129,786    0.7%  malloc_consolidate
-         126,928    0.7%  <autumn_web::config::value_de::Entries>::step_value
-         120,953    0.7%  realloc
-         112,999    0.6%  __rustc::__rdl_alloc
-         104,949    0.6%  <(tower::util::either::Either, (tower::util::either::Either, tower::util::either::Either, autumn_web::middleware::metrics::MetricsLayer, tower::util::either::Either, autumn_web::middleware::exception_filter::ExceptionFilterLayer, autumn_web::middleware::error_page_filter::ErrorPageContextLayer, tower::util::either::Either), autumn_web::session::SessionLayer, autumn_web::router::registered_layers::NormalizeBodyLayer, (autumn_web::middleware::request_id::RequestIdLayer, autumn_web::middleware::log_context::LogContextLayer, tower::util::either::Either, tower::util::either::Either, tower::util::either::Either, tower::util::either::Either, autumn_web::reporting::ReportingLayer, tower::util::either::Either, tower::util::either::Either, tower::util::either::Either, autumn_web::security::trusted_proxies::TrustedProxiesLayer), autumn_web::router::registered_layers::ComposedRegisteredLayers, (axum::extension::Extension, axum_core::extract::default_body_limit::DefaultBodyLimit, autumn_web::webhook::WebhookReplayCleanupLayer, autumn_web::middleware::criticality::CriticalityLayer, tower::util::either::Either, autumn_web::middleware::maintenance::MaintenanceLayer, tower::util::either::Either, tower::util::either::Either, autumn_web::middleware::method_override::MethodOverrideRejectionLayer, tower::util::either::Either, tower::util::either::Either, (tower::util::either::Either, tower::util::either::Either), tower::util::either::Either, autumn_web::router::trusted_host::TrustedHostLayer, tower::util::either::Either, (tower::util::either::Either, tower::util::either::Either))) as core::clone::Clone>::clone
-          95,285    0.5%  _int_realloc
-          75,764    0.4%  _dl_lookup_symbol_x
-          73,543    0.4%  __memcmp_avx2_movbe
-          72,948    0.4%  <alloc::raw_vec::RawVecInner>::finish_grow
-          63,315    0.4%  unlink_chunk.isra.0
-          57,207    0.3%  __vfscanf_internal
-          54,925    0.3%  <autumn_web::config::value_de::ConfigDe as serde_core::de::Deserializer>::deserialize_struct
+       7,855,180   50.3%  sha2::sha256::soft::unroll::compress
+         888,498    5.7%  _dl_relocate_object
+         595,023    3.8%  getenv
+         546,889    3.5%  _int_malloc
+         468,112    3.0%  _int_free
+         376,850    2.4%  __memcpy_avx_unaligned_erms
+         366,897    2.4%  malloc
+         215,893    1.4%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
+         209,771    1.3%  free
+         206,466    1.3%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+         170,320    1.1%  __strncmp_avx2
+         163,534    1.0%  core::ptr::drop_glue
+         151,585    1.0%  <hashbrown::map::HashMap>::insert
+         146,734    0.9%  do_lookup_x
+         133,684    0.9%  __GI___tunables_init
+         126,772    0.8%  malloc_consolidate
+         104,949    0.7%  <(tower::util::either::Either, (tower::util::either::Either, tower::util::either::Either, autumn_web::middleware::metrics::MetricsLayer, tower::util::either::Either, autumn_web::middleware::exception_filter::ExceptionFilterLayer, autumn_web::middleware::error_page_filter::ErrorPageContextLayer, tower::util::either::Either), autumn_web::session::SessionLayer, autumn_web::router::registered_layers::NormalizeBodyLayer, (autumn_web::middleware::request_id::RequestIdLayer, autumn_web::middleware::log_context::LogContextLayer, tower::util::either::Either, tower::util::either::Either, tower::util::either::Either, tower::util::either::Either, autumn_web::reporting::ReportingLayer, tower::util::either::Either, tower::util::either::Either, tower::util::either::Either, autumn_web::security::trusted_proxies::TrustedProxiesLayer), autumn_web::router::registered_layers::ComposedRegisteredLayers, (axum::extension::Extension, axum_core::extract::default_body_limit::DefaultBodyLimit, autumn_web::webhook::WebhookReplayCleanupLayer, autumn_web::middleware::criticality::CriticalityLayer, tower::util::either::Either, autumn_web::middleware::maintenance::MaintenanceLayer, tower::util::either::Either, tower::util::either::Either, autumn_web::middleware::method_override::MethodOverrideRejectionLayer, tower::util::either::Either, tower::util::either::Either, (tower::util::either::Either, tower::util::either::Either), tower::util::either::Either, autumn_web::router::trusted_host::TrustedHostLayer, tower::util::either::Either, (tower::util::either::Either, tower::util::either::Either))) as core::clone::Clone>::clone
+         104,543    0.7%  <autumn_web::config::value_de::Entries>::step_value
+          75,764    0.5%  _dl_lookup_symbol_x
+          70,849    0.5%  __memcmp_avx2_movbe
+          65,101    0.4%  __rustc::__rdl_alloc
+          63,297    0.4%  unlink_chunk.isra.0
+          57,879    0.4%  <alloc::string::String as core::clone::Clone>::clone
+          57,207    0.4%  __vfscanf_internal
+          54,925    0.4%  <autumn_web::config::value_de::ConfigDe as serde_core::de::Deserializer>::deserialize_struct
+          48,003    0.3%  core::str::converts::from_utf8
           47,042    0.3%  <hashbrown::raw::RawTable>::reserve_rehash
+          46,132    0.3%  <&str as core::str::pattern::Pattern>::is_contained_in
+          42,712    0.3%  <core::ffi::c_str::CStr>::from_bytes_with_nul
+          41,498    0.3%  serde_json::ser::format_escaped_str
 
-      17,466,402  100.0%  TOTAL
+      15,612,471  100.0%  TOTAL
