@@ -16,7 +16,7 @@ use super::target_cfg::TargetCfgPredicate;
 
 /// [`resolve_edge_scan_with_extra_file`] with no explicitly-requested
 /// features and no extra file. Every real caller now passes its own
-/// requested-features list (`build.rs`'s `--features x`, `doctor.rs`'s
+/// requested-features list (`build.rs`'s `--features x`, `doctor/runner.rs`'s
 /// always-empty `&[]`) and its own resolved capsule bin, so this convenience
 /// wrapper is test-only — like [`scan_sources`], nothing outside a test
 /// build calls it.

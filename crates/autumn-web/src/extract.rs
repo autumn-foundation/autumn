@@ -976,6 +976,23 @@ fn file_too_large_error(max_file_size_bytes: usize) -> crate::AutumnError {
     .with_status(http::StatusCode::PAYLOAD_TOO_LARGE)
 }
 
+/// Whether a body read failed on its size cap.
+///
+/// [`axum::body::to_bytes`] reads through `http_body_util::Limited`. A
+/// `LengthLimitError` in the source chain means the cap was hit. Any other
+/// error is a failure of the body stream, such as a client that closed the
+/// connection, and is not a 413.
+pub(crate) fn is_body_limit_error(error: &axum::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(err) = source {
+        if err.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        source = err.source();
+    }
+    false
+}
+
 pub use axum::extract::State;
 
 #[cfg(all(test, feature = "multipart"))]
@@ -1784,5 +1801,30 @@ impl FromRequestParts<crate::AppState> for ShutdownToken {
         state: &crate::AppState,
     ) -> Result<Self, Self::Rejection> {
         Ok(Self(state.shutdown_token()))
+    }
+}
+
+#[cfg(test)]
+mod body_limit_error_tests {
+    use super::is_body_limit_error;
+    use axum::body::Body;
+
+    #[tokio::test]
+    async fn a_body_over_its_cap_is_a_limit_error() {
+        let err = axum::body::to_bytes(Body::from(vec![0_u8; 32]), 8)
+            .await
+            .unwrap_err();
+        assert!(is_body_limit_error(&err));
+    }
+
+    #[tokio::test]
+    async fn a_failed_body_stream_is_not_a_limit_error() {
+        let stream = futures::stream::iter([Err::<bytes::Bytes, _>(std::io::Error::other(
+            "connection reset",
+        ))]);
+        let err = axum::body::to_bytes(Body::from_stream(stream), 8)
+            .await
+            .unwrap_err();
+        assert!(!is_body_limit_error(&err));
     }
 }

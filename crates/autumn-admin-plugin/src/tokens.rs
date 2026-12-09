@@ -387,10 +387,10 @@ fn parse_scopes(value: Option<&Value>) -> Result<Vec<String>, AdminError> {
             if trimmed.is_empty() {
                 return Ok(Vec::new());
             }
-            let parsed: Vec<String> = serde_json::from_str(trimmed).map_err(|_| {
-                AdminError::Validation(
-                    "'scopes' must be a JSON array of strings, e.g. [\"posts:read\"]".into(),
-                )
+            let parsed: Vec<String> = serde_json::from_str(trimmed).map_err(|e| {
+                AdminError::Validation(format!(
+                    "'scopes' must be a JSON array of strings, e.g. [\"posts:read\"]: {e}"
+                ))
             })?;
             Ok(parsed)
         }
@@ -533,6 +533,11 @@ mod tests {
             vec!["x".to_owned()]
         );
         assert!(parse_scopes(Some(&Value::String("not json".into()))).is_err());
+        let err = parse_scopes(Some(&Value::String("[\"a\", 5]".into()))).unwrap_err();
+        assert!(
+            err.to_string().contains("column"),
+            "the parser's position is kept: {err}"
+        );
         // Non-string, non-array, non-null → error
         assert!(parse_scopes(Some(&Value::Bool(true))).is_err());
     }

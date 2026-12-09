@@ -3292,7 +3292,7 @@ mod tests {
     /// Issue #2495: `routes posture` can postdate the release pinned to this
     /// app's own autumn-web version — but always installing "latest" instead
     /// would run this security gate under a CLI this project's own
-    /// compatibility check (`doctor.rs::check_version_compat`) calls
+    /// compatibility check (`doctor/local_checks.rs::check_version_compat`) calls
     /// incompatible the moment a minor release ships, and the gap would only
     /// ever grow as later, unrelated releases ship. So the verdict job tries
     /// the pinned, compatible CLI first and, only when it lacks the command,
