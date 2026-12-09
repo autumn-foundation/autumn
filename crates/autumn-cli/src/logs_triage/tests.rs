@@ -511,3 +511,66 @@ fn an_overflowing_log_gives_no_baseline_verdict() {
     );
     assert!(!report.contains("no new family"), "{report}");
 }
+
+#[test]
+fn a_rarer_variant_seen_first_widens_the_family_span() {
+    // The rarer template comes first and last, so the family's first and
+    // last lines are the variant's, not its most frequent template's.
+    let log = [
+        "ERROR shop: query failed: connection reset by peer (retrying)",
+        "ERROR shop: query failed: connection reset by peer",
+        "ERROR shop: query failed: connection reset by peer",
+        "ERROR shop: query failed: connection reset by peer",
+        "ERROR shop: query failed: connection reset by peer (retrying)",
+    ]
+    .join("\n");
+    let triage = triage_str(&log, Level::Warn);
+    assert_eq!(triage.families.len(), 1);
+    let family = &triage.families[0];
+    assert_eq!(family.template, "query failed: connection reset by peer");
+    assert_eq!((family.first.line, family.last.line), (1, 5));
+    assert!(family.first.timestamp.is_none());
+    assert_eq!(family.first.to_string(), "line 1");
+
+    let report = render(&triage, None, "app.log", 20);
+    assert!(
+        report.contains("first line 1, last line 5; 2 variants"),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_report_names_its_level_floor_and_handles_bare_lines() {
+    let error_line = format!("ERROR {}", "word ".repeat(60));
+    let log = format!("INFO started\nDEBUG tick\n{error_line}");
+
+    let errors = render(&triage_str("INFO started", Level::Error), None, "a.log", 20);
+    assert!(errors.contains("no ERROR event in 1 lines"), "{errors}");
+
+    let info = render(&triage_str(&log, Level::Info), None, "a.log", 20);
+    assert!(
+        info.contains("2 families in 2 INFO or higher events"),
+        "{info}"
+    );
+    assert!(
+        info.contains("ERROR  -  x1"),
+        "no target prints as -: {info}"
+    );
+
+    let debug = triage_str(&log, Level::Debug);
+    assert_eq!(debug.events, 3);
+    assert!(render(&debug, None, "a.log", 20).contains("DEBUG or higher"));
+    assert_eq!(
+        triage_str("TRACE x", Level::Trace).families[0]
+            .level
+            .as_str(),
+        "TRACE"
+    );
+
+    // An example longer than the display limit is cut with an ellipsis; a
+    // masked template differs from it, so the example is shown.
+    let long_digits = format!("ERROR shop: {}7", "word ".repeat(60));
+    let report = render(&triage_str(&long_digits, Level::Warn), None, "a.log", 20);
+    assert!(report.contains("e.g. word word"), "{report}");
+    assert!(report.contains('…'), "{report}");
+}
