@@ -240,7 +240,7 @@ fn plain(value: &serde_json::Value) -> String {
 }
 
 fn parse_text(line: &str) -> Option<Event> {
-    let mut words = line.split_whitespace().peekable();
+    let mut words = line.split_whitespace();
     let first = words.next()?;
     let (timestamp, level) = match Level::parse(first) {
         Some(level) => (None, level),
@@ -276,9 +276,10 @@ fn parse_text(line: &str) -> Option<Event> {
         .rev()
         .find(|(_, path)| path.contains("::"))
         .or_else(|| paths.first());
-    let (target, start) = chosen.map_or((String::new(), end.min(rest.len())), |&(at, path)| {
-        (path.to_owned(), at + 1)
-    });
+    let (target, start) = chosen.map_or_else(
+        || (String::new(), end.min(rest.len())),
+        |&(at, path)| (path.to_owned(), at + 1),
+    );
     Some(Event {
         level,
         target,
