@@ -4,7 +4,7 @@ verus! {
 
 // The id of one input in a choice group (issue #3405).
 //
-// The runtime is `push_choice_items` in `crates/autumn-web/src/form.rs`. The first
+// The runtime is `push_choice_items` in `crates/autumn-web/src/form/native_inputs.rs`. The first
 // radio, box or segment gets `id="{field}"`, so an error summary link
 // `#{field}` finds the group. Item 1 and up gets `id="{field}-{index}"`. The
 // index is `usize::to_string`: one or more ASCII digits. The other ids of a

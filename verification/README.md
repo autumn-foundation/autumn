@@ -80,7 +80,7 @@ the fencing token makes overlap safe.
 ## Choice item ids
 
 `choice_item_id.rs` models the ids of a radio group, a checkbox group and a
-segmented control (`push_choice_items` in `crates/autumn-web/src/form.rs`, issue #3405).
+segmented control (`push_choice_items` in `crates/autumn-web/src/form/native_inputs.rs`, issue #3405).
 Verify it with:
 
 ```sh
@@ -94,7 +94,7 @@ proptest `choice_item_ids_never_collide` checks the rendered markup.
 
 ## One-time code format
 
-`otp_format.rs` models `OtpFormat` in `crates/autumn-web/src/form.rs` (issue #3412).
+`otp_format.rs` models `OtpFormat` in `crates/autumn-web/src/form/form_for.rs` (issue #3412).
 Verify it with:
 
 ```sh
@@ -110,7 +110,7 @@ separator cells. The proptests `otp_format_stays_in_bounds` and
 ## Select marks
 
 `select_marks.rs` models which `<option>` a select marks `selected`
-(`push_select_options` in `crates/autumn-web/src/form.rs`, issue #3409). Verify it
+(`push_select_options` in `crates/autumn-web/src/form/field_render.rs`, issue #3409). Verify it
 with:
 
 ```sh
@@ -596,7 +596,7 @@ model and its TLA+ spec in the same PR.
 ## Form decode retry
 
 `form_decode.rs` models one step of the retry loop in
-`decode_pairs_dropping_blank_optional_fields` (`crates/autumn-web/src/form.rs`, issue
+`decode_pairs_dropping_blank_optional_fields` (`crates/autumn-web/src/form/decode.rs`, issue
 #3394, ADR 0022). Verify it with:
 
 ```sh
@@ -612,7 +612,7 @@ It proves these properties:
 - A sequence retry removes the blank pairs of one key. Every other pair stays.
 - Each retry makes the input shorter, so the loop stops.
 
-The unit tests and the proptest in `form.rs` check the runtime index choice.
+The unit tests and the proptest in `form/tests.rs` check the runtime index choice.
 
 ## Fleet lake
 

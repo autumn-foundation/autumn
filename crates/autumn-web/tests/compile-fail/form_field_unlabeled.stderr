@@ -5,7 +5,7 @@ error[E0061]: this function takes 4 arguments but 3 arguments were supplied
    |                   ^^^^^^^^^^^^^^^                      -------- argument #3 of type `&str` is missing
    |
 note: function defined here
-  --> src/form.rs
+  --> src/form/text_inputs.rs
    |
    | pub fn text_input_with<T: Serialize>(
    |        ^^^^^^^^^^^^^^^

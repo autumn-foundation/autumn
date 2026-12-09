@@ -18,9 +18,9 @@ use std::path::Path;
 /// - `src/flash.rs` — uses the `.flash` / `.flash-<level>` convention, not
 ///   `autumn-*`, and is served as its own stylesheet (`FLASH_CSS`).
 ///
-/// `src/widgets/` is listed from disk, so it is not named here.
+/// `src/widgets/` and `src/form/` are listed from disk, so they are not named
+/// here.
 const WIDGET_SOURCES: &[&str] = &[
-    "src/form.rs",
     "src/wizard.rs",
     "src/ui/pagination.rs",
     "src/storage/form_helper.rs",
@@ -78,9 +78,40 @@ fn widget_module_path(module: &str) -> String {
         .unwrap_or_else(|| panic!("no widget module `{module}` in {WIDGET_DIRS:?}"))
 }
 
+/// The test files of `src/form/`. They hold fixtures, not render code.
+const FORM_TEST_FILES: &[&str] = &["tests.rs", "custom_control_tests.rs"];
+
+/// `src/form.rs` and every non-test `.rs` file of `src/form/`.
+fn form_source_files() -> Vec<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/form");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+        .map(|entry| entry.expect("dir entry").path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
+        .map(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .expect("file name")
+                .to_owned()
+        })
+        .filter(|name| !FORM_TEST_FILES.contains(&name.as_str()))
+        .map(|name| format!("src/form/{name}"))
+        .collect();
+    files.sort();
+    files.insert(0, "src/form.rs".to_owned());
+    files
+}
+
+/// The fixed list and the form files.
+fn fixed_widget_sources() -> Vec<String> {
+    let mut files = form_source_files();
+    files.extend(WIDGET_SOURCES.iter().map(|s| (*s).to_owned()));
+    files
+}
+
 /// All widget sources: the fixed list plus every widget module.
 fn all_widget_sources() -> Vec<String> {
-    let mut files: Vec<String> = WIDGET_SOURCES.iter().map(|s| (*s).to_owned()).collect();
+    let mut files = fixed_widget_sources();
     files.extend(widget_module_files());
     files
 }
@@ -369,8 +400,8 @@ fn legacy_unprefixed_classes_are_gone() {
     );
 
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for path in WIDGET_SOURCES {
-        let source = std::fs::read_to_string(manifest_dir.join(path)).unwrap();
+    for path in fixed_widget_sources() {
+        let source = std::fs::read_to_string(manifest_dir.join(&path)).unwrap();
         for line in source.lines().take_while(|l| l.trim() != "mod tests {") {
             let code = line.split("//").next().unwrap_or("");
             for (i, _) in code.match_indices("class=\"") {
