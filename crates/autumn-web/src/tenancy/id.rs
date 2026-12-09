@@ -169,11 +169,21 @@ impl PartialEq<TenantId> for String {
 
 impl crate::openapi::OpenApiSchema for TenantId {
     fn schema_name() -> &'static str {
-        "string"
+        "TenantId"
     }
 
     fn schema() -> serde_json::Value {
         serde_json::json!({ "type": "string" })
+    }
+}
+
+// A `#[derive(OpenApiSchema)]` field of this type is a component reference.
+// The spec resolves it through this registration, so the field is a string.
+inventory::submit! {
+    crate::openapi::DerivedSchemaDescriptor {
+        name: "TenantId",
+        identity: crate::openapi::type_name_of::<TenantId>,
+        schema: <TenantId as crate::openapi::OpenApiSchema>::schema,
     }
 }
 
@@ -277,8 +287,13 @@ mod tests {
     #[test]
     fn openapi_schema_is_a_string() {
         use crate::openapi::OpenApiSchema;
-        assert_eq!(TenantId::schema_name(), "string");
+        assert_eq!(TenantId::schema_name(), "TenantId");
         assert_eq!(TenantId::schema(), serde_json::json!({ "type": "string" }));
+        let identity = crate::openapi::type_name_of::<TenantId>();
+        assert_eq!(
+            crate::openapi::registered_derived_schema(identity),
+            Some(serde_json::json!({ "type": "string" }))
+        );
     }
 
     #[test]
