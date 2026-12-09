@@ -6,7 +6,7 @@ use axum::response::IntoResponse;
 use super::multipart::FormFile;
 #[cfg(feature = "multipart")]
 use super::multipart::decode_multipart;
-use super::nul::strip_nul_from_pairs;
+use super::nul_bytes::strip_nul_from_pairs;
 
 /// Decode a form body — URL-encoded always, multipart when that feature is on.
 ///

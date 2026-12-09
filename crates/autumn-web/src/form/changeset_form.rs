@@ -8,7 +8,7 @@ use super::changeset::Changeset;
 use super::decode::decode_form_body;
 use super::into_changeset::IntoChangeset;
 use super::multipart::FormFile;
-use super::nul::{PLUMBING_FIELDS, nul_field_message};
+use super::nul_bytes::{PLUMBING_FIELDS, nul_field_message};
 #[cfg(feature = "maud")]
 use super::rich_text::{
     RichTextLabels, rich_text_area, rich_text_area_htmx, rich_text_area_htmx_with_labels,
@@ -80,7 +80,7 @@ use super::text_inputs::{
 /// ```
 ///
 /// [`from_urlencoded`]: super::decode::from_urlencoded
-/// [`NUL_CHARACTER_FIELD_ERROR`]: super::nul::NUL_CHARACTER_FIELD_ERROR
+/// [`NUL_CHARACTER_FIELD_ERROR`]: super::nul_bytes::NUL_CHARACTER_FIELD_ERROR
 pub struct ChangesetForm<T> {
     /// The validated (or invalid) changeset.
     pub changeset: Changeset<T>,

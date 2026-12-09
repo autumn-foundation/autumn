@@ -150,7 +150,7 @@ impl<T> Changeset<T> {
     /// that only the database can answer, say) back into the form round-trip.
     ///
     /// [`ChangesetForm`]: super::changeset_form::ChangesetForm
-    /// [`NUL_CHARACTER_FIELD_ERROR`]: super::nul::NUL_CHARACTER_FIELD_ERROR
+    /// [`NUL_CHARACTER_FIELD_ERROR`]: super::nul_bytes::NUL_CHARACTER_FIELD_ERROR
     pub fn add_error(&mut self, field: impl Into<String>, message: impl Into<String>) {
         self.errors
             .entry(field.into())

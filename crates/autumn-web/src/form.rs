@@ -192,7 +192,7 @@ mod helpers;
 mod into_changeset;
 mod multipart;
 mod native_inputs;
-mod nul;
+mod nul_bytes;
 mod rich_text;
 mod select;
 mod tags;
@@ -211,11 +211,11 @@ pub(crate) use self::field_render::render_field;
 #[cfg(feature = "nested-form")]
 pub(crate) use self::helpers::validation_errors_to_map;
 #[cfg(feature = "nested-form")]
-pub(crate) use self::nul::is_plumbing_field;
+pub(crate) use self::nul_bytes::is_plumbing_field;
 #[cfg(feature = "nested-form")]
-pub(crate) use self::nul::nul_field_message;
+pub(crate) use self::nul_bytes::nul_field_message;
 #[cfg(feature = "nested-form")]
-pub(crate) use self::nul::strip_nul_from_pairs;
+pub(crate) use self::nul_bytes::strip_nul_from_pairs;
 #[cfg(all(feature = "maud", feature = "nested-form"))]
 pub(crate) use self::tags::form_tag_inner;
 
@@ -257,7 +257,7 @@ pub use self::native_inputs::{
     segmented_control_with, skip_link, switch_input, switch_input_with, time_input,
     time_input_with,
 };
-pub use self::nul::{NUL_CHARACTER_FIELD_ERROR, NUL_CHARACTER_MESSAGE_KEY};
+pub use self::nul_bytes::{NUL_CHARACTER_FIELD_ERROR, NUL_CHARACTER_MESSAGE_KEY};
 #[cfg(feature = "maud")]
 pub use self::rich_text::{
     RichTextLabels, required_rich_text_area, required_rich_text_area_htmx,

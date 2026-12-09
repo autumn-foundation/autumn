@@ -8,7 +8,7 @@ use axum::response::IntoResponse;
 #[cfg(feature = "multipart")]
 use super::decode::decode_pairs_dropping_blank_optional_fields;
 #[cfg(feature = "multipart")]
-use super::nul::strip_nul_from_pairs;
+use super::nul_bytes::strip_nul_from_pairs;
 
 /// Decode a `multipart/form-data` body: text parts into `T`, file parts into
 /// [`FormFile`]s.

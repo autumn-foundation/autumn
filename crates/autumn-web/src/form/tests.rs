@@ -20,7 +20,7 @@ use super::form_for::{FieldControl, FormField, FormModel};
 use super::into_changeset::IntoChangeset;
 #[cfg(feature = "maud")]
 use super::native_inputs::{aria_live_region, skip_link};
-use super::nul::NUL_CHARACTER_FIELD_ERROR;
+use super::nul_bytes::NUL_CHARACTER_FIELD_ERROR;
 #[cfg(feature = "maud")]
 use super::rich_text::{
     RichTextLabels, required_rich_text_area, required_rich_text_area_htmx,
