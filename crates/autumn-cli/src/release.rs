@@ -279,6 +279,27 @@ pub enum ReleaseAction {
     },
 }
 
+/// Where the app's worker role runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Workers {
+    /// The one app service runs every role.
+    InWeb,
+    /// `--split-workers`: a `worker` service or workload apart from `web`.
+    Split,
+}
+
+impl Workers {
+    /// From the `--split-workers` flag.
+    #[must_use]
+    pub const fn from_flag(split_workers: bool) -> Self {
+        if split_workers {
+            Self::Split
+        } else {
+            Self::InWeb
+        }
+    }
+}
+
 pub fn run(action: ReleaseAction) {
     eprintln!("🍂 autumn release\n");
 
@@ -299,7 +320,14 @@ pub fn run(action: ReleaseAction) {
                 std::process::exit(1);
             });
 
-            match init_with_roles(&cwd, &project_name, force, target, split_workers, &roles) {
+            match init_with_roles(
+                &cwd,
+                &project_name,
+                force,
+                target,
+                Workers::from_flag(split_workers),
+                &roles,
+            ) {
                 Ok(files) => {
                     for f in &files {
                         println!("  Created {f}");
@@ -489,9 +517,9 @@ pub fn init(
     project_name: &str,
     force: bool,
     target: Target,
-    split_workers: bool,
+    workers: Workers,
 ) -> Result<Vec<String>, ReleaseError> {
-    init_with_roles(dir, project_name, force, target, split_workers, &[])
+    init_with_roles(dir, project_name, force, target, workers, &[])
 }
 
 /// Write the release files for `target`, with an explicit role list (`--roles`).
@@ -505,10 +533,10 @@ pub fn init_with_roles(
     project_name: &str,
     force: bool,
     target: Target,
-    split_workers: bool,
+    workers: Workers,
     roles: &[String],
 ) -> Result<Vec<String>, ReleaseError> {
-    let files = plan_output(dir, project_name, target, split_workers, roles)?;
+    let files = plan_output(dir, project_name, target, workers, roles)?;
 
     if !force {
         for (name, _) in &files {
@@ -548,7 +576,7 @@ pub fn plan_output(
     dir: &Path,
     project_name: &str,
     target: Target,
-    split_workers: bool,
+    workers: Workers,
     roles: &[String],
 ) -> Result<Vec<(String, String)>, ReleaseError> {
     // Embed assets only when the project defines the `embed-assets` feature. Older apps keep the
@@ -561,7 +589,7 @@ pub fn plan_output(
     }
     let role_set = if matches!(target, Target::Kubernetes | Target::Fly) {
         let presets = crate::release_roles::read_presets(dir).map_err(ReleaseError::Roles)?;
-        crate::release_roles::manifest_roles(&presets, roles, split_workers)
+        crate::release_roles::manifest_roles(&presets, roles, workers == Workers::Split)
             .map_err(ReleaseError::Roles)?
     } else {
         Vec::new()
@@ -575,7 +603,7 @@ pub fn plan_output(
     let mut files: Vec<(String, String)> = planned_files(target)
         .into_iter()
         .map(|(name, template)| {
-            let content = render(template, project_name, embed, split_workers);
+            let content = render(template, project_name, embed, workers);
             let mut content =
                 crate::release_roles::fill_role_blocks(&content, &role_set, project_name);
             // The image runs with this file as its autumn.toml.
@@ -594,7 +622,7 @@ pub fn plan_output(
         for (name, template) in
             crate::release_roles::kustomize_files(&role_set, &k8s_name(project_name))
         {
-            files.push((name, render(&template, project_name, embed, split_workers)));
+            files.push((name, render(&template, project_name, embed, workers)));
         }
     }
     Ok(files)
@@ -725,12 +753,12 @@ condition: service_completed_successfully\n    restart: unless-stopped\n";
 /// jobs backend so enqueues land in the queue the worker process drains.
 const WEB_ROLE_ENV: &str = "\n      AUTUMN_ROLE: web\n      AUTUMN_JOBS__BACKEND: postgres";
 
-fn render(template: &str, project_name: &str, embed: bool, split_workers: bool) -> String {
+fn render(template: &str, project_name: &str, embed: bool, workers: Workers) -> String {
     render_for_cli(
         template,
         project_name,
         embed,
-        split_workers,
+        workers,
         env!("CARGO_PKG_VERSION"),
     )
 }
@@ -742,7 +770,7 @@ fn render_for_cli(
     template: &str,
     project_name: &str,
     embed: bool,
-    split_workers: bool,
+    workers: Workers,
     cli_version: &str,
 ) -> String {
     // `--auditable` is an autumn CLI flag (unlike `cargo auditable build`, which needs only the
@@ -803,7 +831,7 @@ fn render_for_cli(
     };
     // Split-topology placeholders exist only in the docker-compose template. Substitute them
     // before `{{project_name}}` so the worker block's own `{{project_name}}` tokens are replaced.
-    let (worker_service, web_role_env) = if split_workers {
+    let (worker_service, web_role_env) = if workers == Workers::Split {
         (WORKER_SERVICE_BLOCK, WEB_ROLE_ENV)
     } else {
         ("", "")
@@ -958,6 +986,7 @@ fn k8s_name(project_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::Workers::{InWeb, Split};
     use super::*;
     use tempfile::TempDir;
 
@@ -977,7 +1006,7 @@ mod tests {
     fn init_creates_dockerfile() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         assert!(dir.join("Dockerfile").is_file(), "Dockerfile not created");
     }
 
@@ -985,7 +1014,7 @@ mod tests {
     fn init_creates_dockerignore() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         assert!(
             dir.join(".dockerignore").is_file(),
             ".dockerignore not created"
@@ -996,7 +1025,7 @@ mod tests {
     fn init_creates_production_config_example() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         assert!(
             dir.join("autumn.production.toml.example").is_file(),
             "autumn.production.toml.example not created"
@@ -1007,7 +1036,7 @@ mod tests {
     fn init_returns_list_of_created_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        let files = init(&dir, "my-app", false, Target::Default, false).unwrap();
+        let files = init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         assert!(files.contains(&"Dockerfile".to_string()));
         assert!(files.contains(&".dockerignore".to_string()));
         assert!(files.contains(&"autumn.production.toml.example".to_string()));
@@ -1019,7 +1048,7 @@ mod tests {
     fn dockerfile_has_cargo_chef_stages() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("cargo-chef"),
@@ -1039,7 +1068,7 @@ mod tests {
     fn dockerfile_uses_declared_msrv_for_rust_build_image() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         let msrv = crate::MSRV;
 
@@ -1060,7 +1089,7 @@ mod tests {
         // `git.*` as null.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
 
         for arg in [
@@ -1103,7 +1132,7 @@ mod tests {
             include_str!("templates/release/Dockerfile.tmpl"),
             "my-app",
             true,
-            false,
+            InWeb,
             "0.7.0",
         );
         assert!(
@@ -1123,7 +1152,7 @@ mod tests {
             include_str!("templates/release/Dockerfile.tmpl"),
             "my-app",
             true,
-            false,
+            InWeb,
             "0.7.1",
         );
         assert!(
@@ -1141,7 +1170,7 @@ mod tests {
                 include_str!("templates/release/Dockerfile.tmpl"),
                 "my-app",
                 false,
-                false,
+                InWeb,
                 cli_version,
             );
             assert!(
@@ -1178,7 +1207,7 @@ mod tests {
             include_str!("templates/release/Dockerfile.tmpl"),
             "my-app",
             false,
-            false,
+            InWeb,
             "0.7.0",
         );
         assert!(
@@ -1203,7 +1232,7 @@ mod tests {
             include_str!("templates/release/Dockerfile.tmpl"),
             "my-app",
             false,
-            false,
+            InWeb,
             "0.7.1",
         );
         assert!(
@@ -1228,7 +1257,7 @@ mod tests {
                 include_str!("templates/release/Dockerfile.tmpl"),
                 "my-app",
                 false,
-                false,
+                InWeb,
                 cli_version,
             );
             for (n, line) in rendered.lines().enumerate() {
@@ -1254,7 +1283,7 @@ mod tests {
             include_str!("templates/release/Dockerfile.tmpl"),
             "my-app",
             true,
-            false,
+            InWeb,
             "0.7.1",
         );
         assert!(
@@ -1266,7 +1295,7 @@ mod tests {
             include_str!("templates/release/Dockerfile.tmpl"),
             "my-app",
             false,
-            false,
+            InWeb,
             "0.7.1",
         );
         // Scoped to the sbom command: the file legitimately contains
@@ -1307,14 +1336,14 @@ mod tests {
             include_str!("templates/release/gcp-deploy.yml.tmpl"),
             "my-app",
             false,
-            false,
+            InWeb,
             "0.7.1",
         );
         let without = render_for_cli(
             include_str!("templates/release/gcp-deploy.yml.tmpl"),
             "my-app",
             false,
-            false,
+            InWeb,
             "0.7.0",
         );
         assert!(with.contains("actions/attest-sbom"), "{with}");
@@ -1344,7 +1373,7 @@ mod tests {
             include_str!("templates/release/azure-deploy.yml.tmpl"),
         ] {
             for cli_version in ["0.7.1", "0.7.0"] {
-                let rendered = render_for_cli(template, "my-app", false, false, cli_version);
+                let rendered = render_for_cli(template, "my-app", false, InWeb, cli_version);
                 assert!(
                     rendered.contains("Attest the security posture manifest"),
                     "posture attestation missing for CLI {cli_version}:\n{rendered}"
@@ -1381,7 +1410,7 @@ mod tests {
     fn dockerfile_has_three_stages() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         let from_count = content.lines().filter(|l| l.starts_with("FROM ")).count();
         assert!(
@@ -1394,7 +1423,7 @@ mod tests {
     fn dockerfile_copies_production_config_as_runtime_autumn_toml() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("autumn.production.toml.example"),
@@ -1407,7 +1436,7 @@ mod tests {
     fn dockerfile_runtime_uses_debian_slim() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("debian:bookworm-slim"),
@@ -1419,7 +1448,7 @@ mod tests {
     fn dockerfile_runtime_installs_libpq_and_tini() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("libpq"),
@@ -1441,7 +1470,7 @@ mod tests {
         // build must keep working.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("RUN cargo auditable build --release"),
@@ -1467,7 +1496,7 @@ mod tests {
              [features]\nembed-assets = [\"autumn-web/embed-assets\"]\n",
         )
         .unwrap();
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("autumn build --embed"),
@@ -1483,7 +1512,7 @@ mod tests {
     fn dockerfile_copies_migrations() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("migrations"),
@@ -1495,7 +1524,7 @@ mod tests {
     fn dockerfile_defers_migrations_to_one_shot_primary_job() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             !content.contains("auto_migrate_in_production = true"),
@@ -1511,7 +1540,7 @@ mod tests {
     fn dockerfile_installs_autumn_cli_for_migration_jobs() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("cargo install")
@@ -1525,7 +1554,7 @@ mod tests {
     fn dockerfile_installs_diesel_cli_for_migration_jobs() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("cargo install")
@@ -1541,7 +1570,7 @@ mod tests {
     fn dockerfile_has_healthcheck() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("HEALTHCHECK"),
@@ -1583,7 +1612,7 @@ mod tests {
     fn dockerfile_healthcheck_url_is_overridable_for_direct_tls() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         let healthcheck = healthcheck_command(&content);
         assert!(
@@ -1615,7 +1644,7 @@ mod tests {
     fn dockerfile_healthcheck_skips_verification_only_on_explicit_opt_in() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         let healthcheck = healthcheck_command(&content);
 
@@ -1687,7 +1716,7 @@ mod tests {
     fn dockerfile_exposes_port_3000() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("EXPOSE 3000"),
@@ -1699,7 +1728,7 @@ mod tests {
     fn dockerfile_substitutes_project_name() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-blog");
-        init(&dir, "my-blog", false, Target::Default, false).unwrap();
+        init(&dir, "my-blog", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert!(
             content.contains("my-blog"),
@@ -1721,7 +1750,7 @@ mod tests {
     fn dockerignore_excludes_target() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         assert!(
             content.contains("target"),
@@ -1733,7 +1762,7 @@ mod tests {
     fn dockerignore_excludes_git() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         assert!(content.contains(".git"), ".dockerignore must exclude .git");
     }
@@ -1742,7 +1771,7 @@ mod tests {
     fn dockerignore_excludes_node_modules() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         assert!(
             content.contains("node_modules"),
@@ -1754,7 +1783,7 @@ mod tests {
     fn dockerignore_excludes_dist() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         assert!(content.contains("dist"), ".dockerignore must exclude dist/");
     }
@@ -1763,7 +1792,7 @@ mod tests {
     fn dockerignore_excludes_master_key() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         assert!(
             content.contains("/config/master.key") || content.contains("config/master.key"),
@@ -1778,7 +1807,7 @@ mod tests {
         // into the build context.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         for pattern in [".terraform/", "*.tfstate", "terraform.tfvars"] {
             assert!(
@@ -1795,7 +1824,7 @@ mod tests {
     fn production_config_template_documents_signing_secret_env_var() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("autumn.production.toml.example")).unwrap();
         assert!(
             content.contains("AUTUMN_SECURITY__SIGNING_SECRET"),
@@ -1807,7 +1836,7 @@ mod tests {
     fn production_config_template_documents_openssl_rand_command() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("autumn.production.toml.example")).unwrap();
         assert!(
             content.contains("openssl rand -hex 32"),
@@ -1819,7 +1848,7 @@ mod tests {
     fn production_config_template_mentions_signing_secrets_guide() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("autumn.production.toml.example")).unwrap();
         assert!(
             content.contains("signing-secrets.md"),
@@ -1872,7 +1901,7 @@ previous_secrets = []
     fn production_config_has_placeholder_db_url_not_real_credentials() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("autumn.production.toml.example")).unwrap();
         assert!(
             content.contains("DATABASE_URL") || content.contains("url"),
@@ -1895,7 +1924,7 @@ previous_secrets = []
     fn production_config_has_placeholder_for_project_name() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-blog");
-        init(&dir, "my-blog", false, Target::Default, false).unwrap();
+        init(&dir, "my-blog", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("autumn.production.toml.example")).unwrap();
         assert!(
             content.contains("my-blog"),
@@ -1911,7 +1940,7 @@ previous_secrets = []
     fn production_config_documents_port() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("autumn.production.toml.example")).unwrap();
         assert!(
             content.contains("port"),
@@ -1926,7 +1955,7 @@ previous_secrets = []
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join("Dockerfile"), "existing content").unwrap();
-        let err = init(&dir, "my-app", false, Target::Default, false).unwrap_err();
+        let err = init(&dir, "my-app", false, Target::Default, InWeb).unwrap_err();
         assert!(
             matches!(err, ReleaseError::FileExists(_)),
             "expected FileExists, got: {err}"
@@ -1942,7 +1971,7 @@ previous_secrets = []
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join(".dockerignore"), "existing").unwrap();
-        let err = init(&dir, "my-app", false, Target::Default, false).unwrap_err();
+        let err = init(&dir, "my-app", false, Target::Default, InWeb).unwrap_err();
         assert!(matches!(err, ReleaseError::FileExists(_)));
     }
 
@@ -1951,7 +1980,7 @@ previous_secrets = []
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join("Dockerfile"), "old content").unwrap();
-        init(&dir, "my-app", true, Target::Default, false).unwrap();
+        init(&dir, "my-app", true, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("Dockerfile")).unwrap();
         assert_ne!(
             content, "old content",
@@ -1965,7 +1994,7 @@ previous_secrets = []
     fn fly_target_creates_fly_toml() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Fly, false).unwrap();
+        init(&dir, "my-app", false, Target::Fly, InWeb).unwrap();
         assert!(
             dir.join("fly.toml").is_file(),
             "fly.toml must be created for --target=fly"
@@ -1976,7 +2005,7 @@ previous_secrets = []
     fn fly_toml_references_dockerfile() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Fly, false).unwrap();
+        init(&dir, "my-app", false, Target::Fly, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("fly.toml")).unwrap();
         assert!(
             content.contains("Dockerfile"),
@@ -1988,7 +2017,7 @@ previous_secrets = []
     fn fly_toml_has_app_name() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-blog");
-        init(&dir, "my-blog", false, Target::Fly, false).unwrap();
+        init(&dir, "my-blog", false, Target::Fly, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("fly.toml")).unwrap();
         assert!(
             content.contains("my-blog"),
@@ -2004,7 +2033,7 @@ previous_secrets = []
     fn fly_toml_has_liveness_probe() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Fly, false).unwrap();
+        init(&dir, "my-app", false, Target::Fly, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("fly.toml")).unwrap();
         assert!(
             content.contains("path") && content.contains("/live"),
@@ -2016,7 +2045,7 @@ previous_secrets = []
     fn fly_toml_has_readiness_probe() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Fly, false).unwrap();
+        init(&dir, "my-app", false, Target::Fly, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("fly.toml")).unwrap();
         assert!(
             content.contains("path") && content.contains("/ready"),
@@ -2029,7 +2058,7 @@ previous_secrets = []
     fn fly_toml_has_kill_timeout() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Fly, false).unwrap();
+        init(&dir, "my-app", false, Target::Fly, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("fly.toml")).unwrap();
         assert!(
             content.contains("kill_timeout"),
@@ -2046,7 +2075,7 @@ previous_secrets = []
     fn fly_toml_has_metrics_endpoint() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Fly, false).unwrap();
+        init(&dir, "my-app", false, Target::Fly, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("fly.toml")).unwrap();
         assert!(
             content.contains("[metrics]"),
@@ -2066,7 +2095,7 @@ previous_secrets = []
         // The template documents the opt-in pattern so DB users can uncomment it.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Fly, false).unwrap();
+        init(&dir, "my-app", false, Target::Fly, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("fly.toml")).unwrap();
         assert!(
             content.contains("autumn migrate"),
@@ -2083,7 +2112,7 @@ previous_secrets = []
     fn default_target_does_not_create_fly_toml() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         assert!(
             !dir.join("fly.toml").exists(),
             "fly.toml must NOT be created for the default target"
@@ -2096,7 +2125,7 @@ previous_secrets = []
     fn docker_compose_target_creates_docker_compose_yml() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, InWeb).unwrap();
         assert!(
             dir.join("docker-compose.yml").is_file(),
             "docker-compose.yml must be created for --target=docker-compose"
@@ -2107,7 +2136,7 @@ previous_secrets = []
     fn docker_compose_has_app_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
         assert!(
             content.contains("app:"),
@@ -2119,7 +2148,7 @@ previous_secrets = []
     fn docker_compose_has_postgres_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
         assert!(
             content.contains("postgres") || content.contains("db:"),
@@ -2131,7 +2160,7 @@ previous_secrets = []
     fn docker_compose_app_depends_on_db() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
         assert!(
             content.contains("depends_on"),
@@ -2143,7 +2172,7 @@ previous_secrets = []
     fn docker_compose_app_requires_signing_secret_env() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
 
         assert!(
@@ -2158,7 +2187,7 @@ previous_secrets = []
     fn docker_compose_runs_one_shot_migration_before_app() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
 
         assert!(
@@ -2179,7 +2208,7 @@ previous_secrets = []
     fn docker_compose_substitutes_project_name() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-blog");
-        init(&dir, "my-blog", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-blog", false, Target::DockerCompose, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
         assert!(
             content.contains("my-blog"),
@@ -2195,7 +2224,7 @@ previous_secrets = []
     fn default_target_does_not_create_docker_compose() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         assert!(
             !dir.join("docker-compose.yml").exists(),
             "docker-compose.yml must NOT be created for the default target"
@@ -2208,7 +2237,7 @@ previous_secrets = []
     fn azure_target_creates_all_expected_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         for name in [
             "main.tf",
             "variables.tf",
@@ -2232,7 +2261,7 @@ previous_secrets = []
     fn azure_target_returns_nested_workflow_path_in_created_list() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        let files = init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        let files = init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         assert!(
             files
                 .iter()
@@ -2245,7 +2274,7 @@ previous_secrets = []
     fn default_target_does_not_create_azure_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         for name in [
             "main.tf",
             "variables.tf",
@@ -2264,7 +2293,7 @@ previous_secrets = []
     fn main_tf_has_resource_group_and_registry() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("azurerm_resource_group"),
@@ -2280,7 +2309,7 @@ previous_secrets = []
     fn main_tf_has_container_app_environment_and_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("azurerm_container_app_environment"),
@@ -2296,7 +2325,7 @@ previous_secrets = []
     fn main_tf_has_postgres_flexible_server() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("azurerm_postgresql_flexible_server"),
@@ -2310,7 +2339,7 @@ previous_secrets = []
         // `terraform apply` there. Omitting it lets Azure choose.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let server_block = content
             .split("resource \"azurerm_postgresql_flexible_server\" \"this\"")
@@ -2332,7 +2361,7 @@ previous_secrets = []
         // Postgres identifiers are capped at 63 bytes; a valid Cargo package name can be longer.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let db_block = content
             .split("resource \"azurerm_postgresql_flexible_server_database\" \"this\"")
@@ -2364,7 +2393,7 @@ previous_secrets = []
         // which sanitizes to "azure_sys") must not collide, or `terraform apply` fails.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         for reserved in [
             "postgres",
@@ -2395,7 +2424,7 @@ previous_secrets = []
     fn main_tf_has_key_vault_with_database_and_signing_secrets() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("azurerm_key_vault"),
@@ -2417,7 +2446,7 @@ previous_secrets = []
         // boot, so without this the container crash-loops instead of serving.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS"),
@@ -2439,7 +2468,7 @@ previous_secrets = []
         // secrets.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("data.azurerm_client_config.current.object_id"),
@@ -2456,7 +2485,7 @@ previous_secrets = []
         // covers that case; a user-assigned identity is backed by a service principal.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let role_assignment = content
             .split("resource \"azurerm_role_assignment\" \"acr_pull\"")
@@ -2477,7 +2506,7 @@ previous_secrets = []
         // byte_length from the template and check the worst-case name (prefix + "kv" + hex suffix).
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
 
         let substr_bound: usize = content
@@ -2507,7 +2536,7 @@ previous_secrets = []
         // name may contain underscores or uppercase, which those names reject.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
 
         let postgres_block = content
@@ -2543,7 +2572,7 @@ previous_secrets = []
         // apply creates, not a separate `var.database_url` input.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("azurerm_postgresql_flexible_server.this.fqdn"),
@@ -2561,7 +2590,7 @@ previous_secrets = []
         // the database_url secret must share one local so they cannot drift.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
 
         let login_local_line = content
@@ -2603,7 +2632,7 @@ previous_secrets = []
         // `var.app_name` may hold underscores or uppercase.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
 
         for resource in [
@@ -2643,7 +2672,7 @@ previous_secrets = []
         // the ends.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let locals_block = content
             .split("locals {")
@@ -2668,7 +2697,7 @@ previous_secrets = []
         // and past 24 characters "${app_name_safe}-migrate" exceeds 32.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let locals_block = content
             .split("locals {")
@@ -2695,7 +2724,7 @@ previous_secrets = []
         // name, so both base locals fall back to a fixed alphabetic prefix in either case.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let locals_block = content
             .split("locals {")
@@ -2722,7 +2751,7 @@ previous_secrets = []
         // and Redis (63) derive from the same local, so bounding it once covers all three.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let locals_block = content
             .split("locals {")
@@ -2747,7 +2776,7 @@ previous_secrets = []
         // `local.app_name_safe`.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
 
         for resource in [
@@ -2779,7 +2808,7 @@ previous_secrets = []
         // placeholder and ignore later image changes: `terraform apply` must not revert a cutover.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("image  = var.bootstrap_image")
@@ -2804,7 +2833,7 @@ previous_secrets = []
     fn main_tf_has_migration_job() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("azurerm_container_app_job\" \"migrate\""),
@@ -2828,7 +2857,7 @@ previous_secrets = []
     fn azure_cutover_wires_redis_url_when_the_job_has_it() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("azurerm_key_vault_secret\" \"redis_url\""),
@@ -2860,7 +2889,7 @@ previous_secrets = []
         // early.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("urlencode(azurerm_redis_cache.this[0].primary_access_key)"),
@@ -2875,7 +2904,7 @@ previous_secrets = []
         // autumn-cache-redis and register RedisCachePlugin, or the env vars are never read.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let main_tf = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             main_tf.contains("RedisCachePlugin"),
@@ -2894,7 +2923,7 @@ previous_secrets = []
     fn main_tf_has_optional_redis_cache_gated_by_variable() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("azurerm_redis_cache"),
@@ -2910,7 +2939,7 @@ previous_secrets = []
     fn main_tf_never_contains_secret_literals() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -2930,7 +2959,7 @@ previous_secrets = []
     fn main_tf_substitutes_project_name() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-blog");
-        init(&dir, "my-blog", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-blog", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("my-blog"),
@@ -2946,7 +2975,7 @@ previous_secrets = []
     fn variables_tf_declares_expected_inputs() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("variables.tf")).unwrap();
         for var in [
             "variable \"app_name\"",
@@ -2974,7 +3003,7 @@ previous_secrets = []
         // before the ACR has one. Scale it to zero so it never starts with secrets or the identity.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
 
         let variables_tf = fs::read_to_string(dir.join("variables.tf")).unwrap();
         let min_replicas_block = variables_tf
@@ -3004,7 +3033,7 @@ previous_secrets = []
         // it, so external ingress stays disabled until the cutover (#2312).
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
 
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let ingress_block = content
@@ -3059,7 +3088,7 @@ previous_secrets = []
         // a guarantee.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         // A Windows checkout gives main.tf CRLF line endings.
         let content = fs::read_to_string(dir.join("main.tf"))
             .unwrap()
@@ -3107,7 +3136,7 @@ previous_secrets = []
         // Versionless IDs let a Terraform secret rotation reach the app.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         // A Windows checkout gives main.tf CRLF line endings.
         let content = fs::read_to_string(dir.join("main.tf"))
             .unwrap()
@@ -3137,7 +3166,7 @@ previous_secrets = []
     fn azure_target_scaffolds_the_cutover_script() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        let files = init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        let files = init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         assert!(files.iter().any(|f| f == "azure-cutover.sh"));
         let script = fs::read_to_string(dir.join("azure-cutover.sh")).unwrap();
         assert!(script.starts_with("#!/usr/bin/env bash\n"));
@@ -3155,7 +3184,7 @@ previous_secrets = []
         // the image update lands. One merge-PATCH sets all of it at once.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let script = fs::read_to_string(dir.join("azure-cutover.sh")).unwrap();
         for split in [
             "az containerapp identity assign",
@@ -3221,7 +3250,7 @@ previous_secrets = []
     fn azure_cutover_opens_ingress_only_after_the_real_revision_is_provisioned() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let script = fs::read_to_string(dir.join("azure-cutover.sh")).unwrap();
         let patch_at = script
             .find("patch_app \"$PATCH\"")
@@ -3250,7 +3279,7 @@ previous_secrets = []
         // argument is visible in /proc/*/cmdline, so they go through a file.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let script = fs::read_to_string(dir.join("azure-cutover.sh")).unwrap();
         assert!(
             !script.contains("--argjson app_secrets"),
@@ -3272,7 +3301,7 @@ previous_secrets = []
         // revision. It must not keep the identity or the secret refs.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let script = fs::read_to_string(dir.join("azure-cutover.sh")).unwrap();
         let rollback = script
             .split_once("rollback() {")
@@ -3841,7 +3870,7 @@ esac
         }
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let bin = tmp.path().join("bin");
         fs::create_dir_all(&bin).unwrap();
         // STUB_NO_CURL: a host without curl.
@@ -4439,7 +4468,7 @@ esac
         // would come back on the next terraform apply.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let main_tf = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             main_tf.contains("A sidecar in this file must not"),
@@ -5080,7 +5109,7 @@ esac
         // cannot tell which one to deploy. It stops before any change.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let script = fs::read_to_string(dir.join("azure-cutover.sh")).unwrap();
         let check = script
             .find("no container named")
@@ -6900,7 +6929,7 @@ esac
     fn azure_workflow_runs_the_cutover_script_after_migrations() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let workflow = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         let migrate_at = workflow
             .find("az containerapp job start \\")
@@ -6948,7 +6977,7 @@ esac
     fn variables_tf_marks_secret_inputs_sensitive_with_no_default() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("variables.tf")).unwrap();
         assert!(
             content.contains("variable \"database_admin_password\""),
@@ -6976,7 +7005,7 @@ esac
         // creates. As an input, it would need a second, targeted apply.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("variables.tf")).unwrap();
         assert!(
             !content.contains("variable \"database_url\""),
@@ -6989,7 +7018,7 @@ esac
     fn variables_tf_declares_bootstrap_image() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("variables.tf")).unwrap();
         assert!(
             content.contains("variable \"bootstrap_image\""),
@@ -7004,7 +7033,7 @@ esac
         // `az login` CLI auth.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let main_tf = fs::read_to_string(dir.join("main.tf")).unwrap();
         let provider_block = main_tf
             .split("provider \"azurerm\"")
@@ -7037,7 +7066,7 @@ esac
         // can miss them, so a fixed suffix with all 4 guarantees it.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("terraform.tfvars.example")).unwrap();
         assert!(
             content.contains("TF_VAR_database_admin_password=\"$(openssl rand -base64 18)Aa1!\""),
@@ -7051,7 +7080,7 @@ esac
     fn outputs_tf_has_app_fqdn_and_acr_login_server() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         assert!(
             content.contains("output \"app_fqdn\""),
@@ -7083,7 +7112,7 @@ esac
         // goes stale when CI creates a revision. local.app_fqdn feeds that check.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         let app_fqdn_block = content
             .split("output \"app_fqdn\"")
@@ -7106,7 +7135,7 @@ esac
     fn tfvars_example_documents_non_secret_defaults_without_committing_secrets() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-blog");
-        init(&dir, "my-blog", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-blog", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("terraform.tfvars.example")).unwrap();
         assert!(
             content.contains("my-blog"),
@@ -7136,7 +7165,7 @@ esac
     fn azure_workflow_triggers_on_tag_push_and_manual_dispatch() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("tags:"),
@@ -7155,7 +7184,7 @@ esac
         // must say resource-group scope.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         // Only the header: the body's `--resource-group` flags would match too.
         let header = content
@@ -7178,7 +7207,7 @@ esac
     fn azure_workflow_builds_pushes_to_acr_and_deploys() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("docker build") || content.contains("docker/build-push-action"),
@@ -7200,7 +7229,7 @@ esac
         // .git, so without them /actuator/info reports no git provenance.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         for arg in [
             "AUTUMN_BUILD_GIT_SHA",
@@ -7223,7 +7252,7 @@ esac
         // `job update --image` stores the image; a bare `job start` then runs it.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
 
         let migration_step = content
@@ -7270,7 +7299,7 @@ esac
         // it changing the schema after the workflow gave up.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let main_tf = fs::read_to_string(dir.join("main.tf")).unwrap();
         let job_timeout: u64 = main_tf
             .split("replica_timeout_in_seconds = ")
@@ -7306,7 +7335,7 @@ esac
     fn azure_workflow_never_hardcodes_credentials() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("secrets."),
@@ -7323,7 +7352,7 @@ esac
         // that includes a migration.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("az containerapp job start"),
@@ -7351,7 +7380,7 @@ esac
     fn azure_workflow_aborts_deploy_on_migration_failure() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         let migration_step = content
             .split("Run database migrations")
@@ -7377,7 +7406,7 @@ esac
             "My_Test_App",
             false,
             Target::AzureContainerApps,
-            false,
+            InWeb,
         )
         .unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
@@ -7408,7 +7437,7 @@ esac
         // character is mapped, not just "/".
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("tr -c 'A-Za-z0-9_.-' '-'"),
@@ -7427,7 +7456,7 @@ esac
         // a leading "-" (a ref starting with "+"), which `docker build` rejects.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("sed -E 's/^[.-]+//'"),
@@ -7448,7 +7477,7 @@ esac
         // create a revision, leaving the old binary on a migrated schema.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("${GITHUB_SHA:0:12}"),
@@ -7474,7 +7503,7 @@ esac
         // land after the newer one and roll production back.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("concurrency:"),
@@ -7495,7 +7524,7 @@ esac
         // the guard compares run_number, which grows in trigger order.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert!(
             content.contains("actions: read"),
@@ -7544,7 +7573,7 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::create_dir_all(dir.join(".github/workflows")).unwrap();
         fs::write(dir.join(".github/workflows/azure-deploy.yml"), "existing").unwrap();
-        let err = init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap_err();
+        let err = init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap_err();
         assert!(matches!(err, ReleaseError::FileExists(_)));
     }
 
@@ -7552,7 +7581,7 @@ esac
     fn azure_target_adds_terraform_gitignore_entries_when_missing() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".gitignore")).unwrap();
         for line in TERRAFORM_GITIGNORE_ENTRIES {
             assert!(
@@ -7568,7 +7597,7 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join(".gitignore"), "/target\n.env\n").unwrap();
 
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let after_first = fs::read_to_string(dir.join(".gitignore")).unwrap();
         assert!(after_first.contains("/target"), "{after_first}");
         assert!(after_first.contains(".env"), "{after_first}");
@@ -7580,7 +7609,7 @@ esac
         }
 
         // Re-running (e.g. under --force) must not duplicate entries.
-        init(&dir, "my-app", true, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", true, Target::AzureContainerApps, InWeb).unwrap();
         let after_second = fs::read_to_string(dir.join(".gitignore")).unwrap();
         for line in TERRAFORM_GITIGNORE_ENTRIES {
             let count = after_second.lines().filter(|l| l.trim() == *line).count();
@@ -7603,7 +7632,7 @@ esac
         )
         .unwrap();
 
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".gitignore")).unwrap();
 
         // The operator's negation stays...
@@ -7624,7 +7653,7 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join(".gitignore"), "terraform.tfvars\n!*.tfvars\n").unwrap();
 
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".gitignore")).unwrap();
 
         let after_negation = content.find("!*.tfvars").unwrap() + "!*.tfvars".len();
@@ -7644,7 +7673,7 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join(".gitignore"), [0xFF, 0xFE, 0x00, 0xFF]).unwrap();
 
-        let err = init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap_err();
+        let err = init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap_err();
         assert!(
             matches!(err, ReleaseError::Io(_)),
             "an unreadable .gitignore must surface as an I/O error, not be silently \
@@ -7662,7 +7691,7 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join(".gitignore"), [0xFF, 0xFE, 0x00, 0xFF]).unwrap();
 
-        init(&dir, "my-app", false, Target::AzureContainerApps, false).unwrap_err();
+        init(&dir, "my-app", false, Target::AzureContainerApps, InWeb).unwrap_err();
 
         for name in [
             "Dockerfile",
@@ -7687,7 +7716,7 @@ esac
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join(".gitignore"), "/target\n").unwrap();
-        init(&dir, "my-app", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".gitignore")).unwrap();
         assert_eq!(
             content, "/target\n",
@@ -7705,7 +7734,7 @@ esac
             "old content",
         )
         .unwrap();
-        init(&dir, "my-app", true, Target::AzureContainerApps, false).unwrap();
+        init(&dir, "my-app", true, Target::AzureContainerApps, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/azure-deploy.yml")).unwrap();
         assert_ne!(content, "old content");
     }
@@ -7716,7 +7745,7 @@ esac
     fn docker_compose_default_omits_worker_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::DockerCompose, false).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
         assert!(
             !content.contains("worker:"),
@@ -7736,7 +7765,7 @@ esac
     fn docker_compose_split_workers_emits_worker_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::DockerCompose, true).unwrap();
+        init(&dir, "my-app", false, Target::DockerCompose, Split).unwrap();
         let content = fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
 
         assert!(
@@ -7783,8 +7812,8 @@ esac
 
     #[test]
     fn split_workers_only_affects_docker_compose_output() {
-        let default_dockerfile = render(templates::DOCKERFILE, "my-app", false, false);
-        let split_dockerfile = render(templates::DOCKERFILE, "my-app", false, true);
+        let default_dockerfile = render(templates::DOCKERFILE, "my-app", false, InWeb);
+        let split_dockerfile = render(templates::DOCKERFILE, "my-app", false, Split);
         assert_eq!(
             default_dockerfile, split_dockerfile,
             "--split-workers must not change the Dockerfile"
@@ -7866,7 +7895,7 @@ esac
     fn production_config_disables_startup_migrations_by_default() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("autumn.production.toml.example")).unwrap();
         assert!(
             content.contains("auto_migrate_in_production = false"),
@@ -7953,7 +7982,7 @@ esac
     fn aws_app_runner_target_creates_all_expected_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         for name in [
             "main.tf",
             "variables.tf",
@@ -7976,7 +8005,7 @@ esac
         // azure-container-apps and aws-ecs.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        let files = init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        let files = init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         assert!(
             !files.iter().any(|f| f.contains(".github/workflows")),
             "aws-app-runner must not emit a CI workflow: {files:?}"
@@ -7988,7 +8017,7 @@ esac
     fn default_target_does_not_create_aws_app_runner_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         for name in [
             "main.tf",
             "variables.tf",
@@ -8006,7 +8035,7 @@ esac
     fn aws_app_runner_main_tf_has_ecr_and_app_runner_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("aws_ecr_repository"),
@@ -8022,7 +8051,7 @@ esac
     fn aws_app_runner_main_tf_has_vpc_and_vpc_connector() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("resource \"aws_vpc\""),
@@ -8041,7 +8070,7 @@ esac
         // subnets, so without a NAT gateway every non-RDS call hangs or fails.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("aws_nat_gateway"),
@@ -8059,7 +8088,7 @@ esac
     fn aws_app_runner_main_tf_has_rds_postgres() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("resource \"aws_db_instance\""),
@@ -8083,7 +8112,7 @@ esac
         // provisions compute inside the VPC for `autumn migrate`.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         for resource in [
             "resource \"aws_ecs_cluster\" \"migrate\"",
@@ -8117,7 +8146,7 @@ esac
         // the migration task runs with that group, exported as an output.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let outputs = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         for name in [
             "migrate_cluster_name",
@@ -8142,7 +8171,7 @@ esac
     fn aws_app_runner_main_tf_derives_database_url_not_a_variable() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let main_tf = fs::read_to_string(dir.join("main.tf")).unwrap();
         let variables_tf = fs::read_to_string(dir.join("variables.tf")).unwrap();
         assert!(
@@ -8165,7 +8194,7 @@ esac
     fn aws_app_runner_secrets_have_no_default_and_are_sensitive() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("variables.tf")).unwrap();
         for var in ["database_admin_password", "signing_secret"] {
             let block = content
@@ -8190,7 +8219,7 @@ esac
     fn aws_app_runner_no_committed_secret_literals() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         for name in ["main.tf", "variables.tf", "terraform.tfvars.example"] {
             let content = fs::read_to_string(dir.join(name)).unwrap();
             assert!(
@@ -8204,7 +8233,7 @@ esac
     fn aws_app_runner_service_bootstraps_from_public_placeholder_and_ignores_drift() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let service_block = content
             .split("resource \"aws_apprunner_service\" \"this\"")
@@ -8230,7 +8259,7 @@ esac
         // var.instance_cpu/instance_memory changes (#2256).
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let service_block = content
             .split("resource \"aws_apprunner_service\" \"this\"")
@@ -8260,7 +8289,7 @@ esac
         // instance_memory are declared and wired in (#2256).
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
 
         let variables = fs::read_to_string(dir.join("variables.tf")).unwrap();
         assert!(
@@ -8295,7 +8324,7 @@ esac
         // serves "/" on 80. The cutover call sets the real port and path.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("port = \"80\""),
@@ -8320,7 +8349,7 @@ esac
         // later `terraform apply` would otherwise revert it as drift.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let service_block = content
             .split("resource \"aws_apprunner_service\" \"this\"")
@@ -8339,7 +8368,7 @@ esac
     fn aws_app_runner_instance_role_secrets_policy_is_scoped_not_wildcard() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let policy_block = content
             .split("data \"aws_iam_policy_document\" \"apprunner_instance_secrets\"")
@@ -8361,7 +8390,7 @@ esac
     fn aws_app_runner_public_bootstrap_has_no_production_secrets_or_runtime_role() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let service = content
             .split("resource \"aws_apprunner_service\" \"this\"")
@@ -8383,7 +8412,7 @@ esac
     fn aws_app_runner_public_bootstrap_does_not_wait_for_or_access_secrets() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let service_block = content
             .split("resource \"aws_apprunner_service\" \"this\"")
@@ -8398,7 +8427,7 @@ esac
     fn aws_app_runner_names_are_sanitized_for_underscored_uppercase_project_name() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "My_Test_App");
-        init(&dir, "My_Test_App", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "My_Test_App", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("lower(replace(var.app_name"),
@@ -8410,7 +8439,7 @@ esac
     fn aws_app_runner_postgres_database_name_avoids_reserved_names() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         for reserved in ["postgres", "rdsadmin", "template0", "template1"] {
             assert!(
@@ -8424,7 +8453,7 @@ esac
     fn aws_app_runner_target_adds_terraform_gitignore_entries() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".gitignore")).unwrap();
         for line in TERRAFORM_GITIGNORE_ENTRIES {
             assert!(content.lines().any(|l| l.trim() == *line), "{content}");
@@ -8435,7 +8464,7 @@ esac
     fn aws_app_runner_dockerignore_excludes_terraform_state() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         for pattern in [".terraform/", "*.tfstate", "terraform.tfvars"] {
             assert!(content.contains(pattern), "{content}");
@@ -8446,7 +8475,7 @@ esac
     fn aws_app_runner_outputs_tf_declares_expected_outputs_with_no_unsubstituted_placeholders() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         for name in [
             "region",
@@ -8475,7 +8504,7 @@ esac
         // `aws` call targets the region Terraform used.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         assert!(content.contains("value       = var.region"), "{content}");
     }
@@ -8486,7 +8515,7 @@ esac
         // so it re-supplies RuntimeEnvironmentSecrets from these ARNs.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         assert!(
             content.contains("aws_secretsmanager_secret.database_url.arn"),
@@ -8506,8 +8535,8 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join(".gitignore"), "/target\n.env\n").unwrap();
 
-        init(&dir, "my-app", false, Target::AwsAppRunner, false).unwrap();
-        init(&dir, "my-app", true, Target::AwsAppRunner, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsAppRunner, InWeb).unwrap();
+        init(&dir, "my-app", true, Target::AwsAppRunner, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".gitignore")).unwrap();
         assert!(
             content.contains("/target") && content.contains(".env"),
@@ -8525,7 +8554,7 @@ esac
     fn aws_ecs_target_creates_all_expected_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         for name in [
             "main.tf",
             "variables.tf",
@@ -8547,7 +8576,7 @@ esac
     fn aws_ecs_target_returns_nested_workflow_path_in_created_list() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        let files = init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        let files = init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         assert!(
             files
                 .iter()
@@ -8560,7 +8589,7 @@ esac
     fn default_target_does_not_create_aws_ecs_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         for name in [
             "main.tf",
             "variables.tf",
@@ -8579,7 +8608,7 @@ esac
     fn aws_ecs_main_tf_has_vpc_with_public_and_private_subnets_across_two_azs() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(content.contains("resource \"aws_vpc\""), "{content}");
         assert!(
@@ -8602,7 +8631,7 @@ esac
     fn aws_ecs_main_tf_has_alb_with_https_redirect_and_dns_validated_cert() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("resource \"aws_lb\" \"this\""),
@@ -8637,7 +8666,7 @@ esac
         // base plus the longest suffix must fit.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let base_cap_line = content
             .lines()
@@ -8663,7 +8692,7 @@ esac
     fn aws_ecs_main_tf_has_ecs_fargate_cluster_task_and_service_with_circuit_breaker() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("resource \"aws_ecs_cluster\""),
@@ -8697,7 +8726,7 @@ esac
         // first deployment.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let service_block = content
             .split("resource \"aws_ecs_service\" \"this\"")
@@ -8723,7 +8752,7 @@ esac
         // image, ship logs or inject secrets.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let service_block = content
             .split("resource \"aws_ecs_service\" \"this\"")
@@ -8745,7 +8774,7 @@ esac
     fn aws_ecs_task_definitions_bootstrap_from_placeholder_and_ignore_drift() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         for family in ["app", "migrate"] {
             let block = content
@@ -8780,7 +8809,7 @@ esac
     fn aws_ecs_public_app_bootstrap_has_no_secrets_and_deploy_restores_them() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, true).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, Split).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let app = content
             .split("resource \"aws_ecs_task_definition\" \"app\"")
@@ -8801,7 +8830,7 @@ esac
         // carries the app's full secret set, not only the database URL (#2255).
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let migrate = content
             .split("resource \"aws_ecs_task_definition\" \"migrate\"")
@@ -8849,7 +8878,7 @@ esac
         // `terraform apply` would otherwise reset it to var.desired_count.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let service_block = content
             .split("resource \"aws_ecs_service\" \"this\"")
@@ -8869,7 +8898,7 @@ esac
         // overrides nginx's entrypoint to serve it.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let app_block = content
             .split("resource \"aws_ecs_task_definition\" \"app\"")
@@ -8905,7 +8934,7 @@ esac
     fn aws_ecs_main_tf_derives_database_url_not_a_variable() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let main_tf = fs::read_to_string(dir.join("main.tf")).unwrap();
         let variables_tf = fs::read_to_string(dir.join("variables.tf")).unwrap();
         assert!(
@@ -8928,7 +8957,7 @@ esac
         // the apply, so trusted hosts are right on the first apply.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS")
@@ -8941,7 +8970,7 @@ esac
     fn aws_ecs_execution_role_secrets_policy_is_scoped_not_wildcard() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let policy_block = content
             .split("data \"aws_iam_policy_document\" \"execution_secrets\"")
@@ -8965,7 +8994,7 @@ esac
         // role (the running app container's own AWS permissions).
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("resource \"aws_iam_role\" \"execution\""),
@@ -8981,7 +9010,7 @@ esac
     fn aws_ecs_redis_is_off_by_default_and_gated() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let variables_tf = fs::read_to_string(dir.join("variables.tf")).unwrap();
         let main_tf = fs::read_to_string(dir.join("main.tf")).unwrap();
         let redis_var_block = variables_tf
@@ -9009,7 +9038,7 @@ esac
     fn aws_ecs_scale_defaults_match_the_issue() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("variables.tf")).unwrap();
         let defaults = [
             ("desired_count", "2"),
@@ -9035,7 +9064,7 @@ esac
     fn aws_ecs_secrets_have_no_default_and_are_sensitive() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("variables.tf")).unwrap();
         for var in ["database_admin_password", "signing_secret"] {
             let block = content
@@ -9060,7 +9089,7 @@ esac
     fn aws_ecs_no_committed_secret_literals() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         for name in ["main.tf", "variables.tf", "terraform.tfvars.example"] {
             let content = fs::read_to_string(dir.join(name)).unwrap();
             assert!(
@@ -9074,7 +9103,7 @@ esac
     fn aws_ecs_target_adds_terraform_gitignore_entries() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".gitignore")).unwrap();
         for line in TERRAFORM_GITIGNORE_ENTRIES {
             assert!(content.lines().any(|l| l.trim() == *line), "{content}");
@@ -9085,7 +9114,7 @@ esac
     fn aws_ecs_dockerignore_excludes_terraform_state() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         for pattern in [".terraform/", "*.tfstate", "terraform.tfvars"] {
             assert!(content.contains(pattern), "{content}");
@@ -9096,7 +9125,7 @@ esac
     fn aws_ecs_outputs_tf_declares_expected_outputs_with_no_unsubstituted_placeholders() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         for name in [
             "region",
@@ -9130,7 +9159,7 @@ esac
         // variable both come from this output.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         assert!(content.contains("value       = var.region"), "{content}");
     }
@@ -9141,7 +9170,7 @@ esac
         // role ARNs that `terraform output` prints.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let outputs_tf = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         assert!(
             outputs_tf.contains("aws_iam_role.execution.arn"),
@@ -9156,8 +9185,8 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::write(dir.join(".gitignore"), "/target\n.env\n").unwrap();
 
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
-        init(&dir, "my-app", true, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
+        init(&dir, "my-app", true, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".gitignore")).unwrap();
         assert!(
             content.contains("/target") && content.contains(".env"),
@@ -9175,7 +9204,7 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::create_dir_all(dir.join(".github/workflows")).unwrap();
         fs::write(dir.join(".github/workflows/aws-deploy.yml"), "existing").unwrap();
-        let err = init(&dir, "my-app", false, Target::AwsEcs, false).unwrap_err();
+        let err = init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap_err();
         assert!(matches!(err, ReleaseError::FileExists(_)));
     }
 
@@ -9185,7 +9214,7 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::create_dir_all(dir.join(".github/workflows")).unwrap();
         fs::write(dir.join(".github/workflows/aws-deploy.yml"), "old content").unwrap();
-        init(&dir, "my-app", true, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", true, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert_ne!(content, "old content");
     }
@@ -9196,7 +9225,7 @@ esac
     fn aws_workflow_triggers_on_tag_push_and_manual_dispatch() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(
             content.contains("tags:") && content.contains("\"v*\""),
@@ -9209,7 +9238,7 @@ esac
     fn aws_workflow_never_hardcodes_credentials() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(
             content.contains("secrets.AWS_ROLE_ARN"),
@@ -9231,7 +9260,7 @@ esac
         // non-zero. Older CLIs lack "off" too, so output goes to a redirect.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(
             !content.contains("--output none"),
@@ -9243,7 +9272,7 @@ esac
     fn aws_workflow_runs_migrations_before_updating_the_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let migrate_pos = content
             .find("Run database migrations")
@@ -9261,7 +9290,7 @@ esac
     fn aws_workflow_aborts_deploy_on_migration_failure() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let migrate_step = content
             .split("Run database migrations")
@@ -9279,7 +9308,7 @@ esac
     fn aws_workflow_serializes_overlapping_runs() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(content.contains("concurrency:"), "{content}");
         assert!(content.contains("cancel-in-progress: false"), "{content}");
@@ -9289,7 +9318,7 @@ esac
     fn aws_workflow_guards_against_superseded_run_before_migrating() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let guard_pos = content
             .find("Abort if a newer run of this workflow exists")
@@ -9305,7 +9334,7 @@ esac
     fn aws_workflow_image_tag_is_unique_per_execution() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(content.contains("GITHUB_RUN_ID"), "{content}");
         assert!(content.contains("GITHUB_RUN_ATTEMPT"), "{content}");
@@ -9315,7 +9344,7 @@ esac
     fn aws_workflow_sanitizes_ref_name_for_docker_tag() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(
             content.contains("tr -c 'A-Za-z0-9_.-' '-'"),
@@ -9327,7 +9356,7 @@ esac
     fn aws_workflow_image_tag_never_starts_with_invalid_character() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(
             content.contains("sed -E 's/^[.-]+//'"),
@@ -9343,7 +9372,7 @@ esac
         // every run.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let permissions_block = content
             .split("permissions:")
@@ -9363,7 +9392,7 @@ esac
         // action. Without it in the CI role policy the first deploy 403s.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let header = content
             .split("\nname: aws-deploy")
@@ -9387,7 +9416,7 @@ esac
         // comma-split rebuild would mangle it.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(
             content.contains("SUBNETS=$(echo \"$ECS_PRIVATE_SUBNET_IDS\" | jq -c .)"),
@@ -9404,7 +9433,7 @@ esac
     fn aws_workflow_passes_git_provenance_build_args_to_docker() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         for arg in [
             "AUTUMN_BUILD_GIT_SHA",
@@ -9421,7 +9450,7 @@ esac
     fn aws_workflow_registers_new_task_definitions_before_running_or_deploying() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let register_app_pos = content
             .find("register_app")
@@ -9442,7 +9471,7 @@ esac
         // The migrate task's `autumn migrate` command is permanent and stays.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let app_step = content
             .split("Register a new \"app\" task definition revision")
@@ -9472,7 +9501,7 @@ esac
     fn aws_workflow_waits_for_service_stability_after_deploying() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         assert!(
             content.contains("aws ecs wait services-stable"),
@@ -9489,7 +9518,7 @@ esac
         // satisfies it, so the step checks the PRIMARY task definition.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let deploy_step = content
             .split("Deploy new image to the ECS service")
@@ -9516,7 +9545,7 @@ esac
         // group is released.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let migrate_step = content
             .split("Run database migrations")
@@ -9543,7 +9572,7 @@ esac
     fn aws_workflow_documents_stop_task_permission() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::AwsEcs, false).unwrap();
+        init(&dir, "my-app", false, Target::AwsEcs, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/aws-deploy.yml")).unwrap();
         let header = content
             .split("\nname: aws-deploy")
@@ -9593,7 +9622,7 @@ esac
     fn gcp_cloud_run_target_creates_all_expected_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         for name in [
             "main.tf",
             "variables.tf",
@@ -9615,7 +9644,7 @@ esac
     fn gcp_cloud_run_target_returns_nested_workflow_path_in_created_list() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        let files = init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        let files = init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         assert!(
             files
                 .iter()
@@ -9628,7 +9657,7 @@ esac
     fn default_target_does_not_create_gcp_files() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::Default, false).unwrap();
+        init(&dir, "my-app", false, Target::Default, InWeb).unwrap();
         for name in [
             "main.tf",
             "variables.tf",
@@ -9647,7 +9676,7 @@ esac
     fn gcp_main_tf_has_artifact_registry_and_cloud_run_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_artifact_registry_repository"),
@@ -9663,7 +9692,7 @@ esac
     fn gcp_main_tf_has_cloud_sql_with_private_ip_only() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_sql_database_instance"),
@@ -9689,7 +9718,7 @@ esac
     fn gcp_main_tf_has_vpc_access_connector_wired_into_cloud_run() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_vpc_access_connector"),
@@ -9715,7 +9744,7 @@ esac
         // is capped at 9.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains(
@@ -9735,7 +9764,7 @@ esac
         // without depends_on it can race API enablement on a fresh project.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let network_block = content
             .split("resource \"google_compute_network\" \"this\"")
@@ -9756,7 +9785,7 @@ esac
         // suffix needs a base capped at 34.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("redis_name_safe = trim(substr(local.app_name_hyphenated, 0, 34)"),
@@ -9777,7 +9806,7 @@ esac
         // so without depends_on a fresh project fails with SERVICE_DISABLED.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let sa_block = content
             .split("resource \"google_service_account\" \"cloud_run\"")
@@ -9795,7 +9824,7 @@ esac
     fn gcp_main_tf_postgres_database_name_is_length_bounded() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let raw_local_line = content
             .lines()
@@ -9811,7 +9840,7 @@ esac
     fn gcp_main_tf_postgres_database_name_avoids_reserved_names() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         for reserved in ["postgres", "cloudsqladmin", "template0", "template1"] {
             assert!(
@@ -9836,7 +9865,7 @@ esac
     fn gcp_main_tf_has_secret_manager_with_database_and_signing_secrets() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_secret_manager_secret"),
@@ -9860,7 +9889,7 @@ esac
         // rotation a diff.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             !content.contains("version = \"latest\""),
@@ -9888,7 +9917,7 @@ esac
         // version, and roll out a revision, before Cloud SQL accepts the new password.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let secret_version_block = content
             .split("resource \"google_secret_manager_secret_version\" \"database_url\"")
@@ -9911,7 +9940,7 @@ esac
         // read every secret in the project.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_secret_manager_secret_iam_member"),
@@ -9930,7 +9959,7 @@ esac
         // so without it the real deploy crash-loops.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS"),
@@ -9955,7 +9984,7 @@ esac
         // an allUsers invoker grant every browser request gets 403.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_cloud_run_v2_service_iam_member"),
@@ -9971,7 +10000,7 @@ esac
     fn gcp_main_tf_service_account_scoped_to_cloudsql_client_not_broader() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_service_account"),
@@ -9992,7 +10021,7 @@ esac
     fn gcp_main_tf_has_one_shot_migration_job() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_cloud_run_v2_job") && content.contains("\"migrate\""),
@@ -10011,7 +10040,7 @@ esac
         // disallows Redis, even with enable_redis_cache false.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("var.enable_redis_cache ? [\"redis.googleapis.com\"] : []"),
@@ -10026,7 +10055,7 @@ esac
         // one of the two creations with an overlap error.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let psa_block = content
             .split("resource \"google_compute_global_address\" \"private_service_access\"")
@@ -10056,7 +10085,7 @@ esac
     fn gcp_main_tf_redis_is_off_by_default_and_gated() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let main_tf = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             main_tf.contains("google_redis_instance"),
@@ -10085,7 +10114,7 @@ esac
         // paid Memorystore instance sits unused.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("AUTUMN_CACHE__BACKEND"),
@@ -10105,7 +10134,7 @@ esac
         // peering; ip_configuration alone doesn't provision it.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_compute_global_address") && content.contains("VPC_PEERING"),
@@ -10123,7 +10152,7 @@ esac
     fn gcp_main_tf_enables_required_apis() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("google_project_service"),
@@ -10158,7 +10187,7 @@ esac
         // defers the read until the APIs are applied.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let project_data_block = content
             .split("data \"google_project\" \"this\"")
@@ -10180,7 +10209,7 @@ esac
         // never connect. Traffic stays in the private VPC; AUTH-only is used.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         assert!(
             content.contains("transit_encryption_mode = \"DISABLED\""),
@@ -10207,7 +10236,7 @@ esac
     fn gcp_scale_defaults_match_the_issue() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let variables_tf = fs::read_to_string(dir.join("variables.tf")).unwrap();
         for (var_name, expected) in [("min_instances", "1"), ("max_instances", "10")] {
             let default_line = variables_tf
@@ -10235,7 +10264,7 @@ esac
         // max_instances=10, scale-out exhausts it long before max_instances.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let variables_tf = fs::read_to_string(dir.join("variables.tf")).unwrap();
         assert!(
             variables_tf.contains("max_connections") && variables_tf.contains("pool_size"),
@@ -10252,7 +10281,7 @@ esac
         // workloads (#1280).
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("main.tf")).unwrap();
         let resources_block = content
             .split("resources {")
@@ -10277,7 +10306,7 @@ esac
     fn gcp_secrets_have_no_default_and_are_sensitive() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("variables.tf")).unwrap();
         for var_name in ["database_admin_password", "signing_secret"] {
             let block = content
@@ -10300,7 +10329,7 @@ esac
     fn gcp_no_committed_secret_literals() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let tfvars = fs::read_to_string(dir.join("terraform.tfvars.example")).unwrap();
         // The documented placeholder is a commented-out line; only a non-comment
         // assignment would commit a secret.
@@ -10328,7 +10357,7 @@ esac
     fn gcp_target_adds_terraform_gitignore_entries() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let gitignore = fs::read_to_string(dir.join(".gitignore")).unwrap();
         for pattern in [
             ".terraform/",
@@ -10347,7 +10376,7 @@ esac
     fn gcp_dockerignore_excludes_terraform_state() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".dockerignore")).unwrap();
         for pattern in [".terraform/", "*.tfstate", "terraform.tfvars"] {
             assert!(
@@ -10362,7 +10391,7 @@ esac
     fn gcp_outputs_tf_declares_expected_outputs_with_no_unsubstituted_placeholders() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-blog");
-        init(&dir, "my-blog", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-blog", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join("outputs.tf")).unwrap();
         for output in [
             "service_url",
@@ -10393,7 +10422,7 @@ esac
         let dir = make_project(&tmp, "my-app");
         fs::create_dir_all(dir.join(".github/workflows")).unwrap();
         fs::write(dir.join(".github/workflows/gcp-deploy.yml"), "existing").unwrap();
-        let err = init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap_err();
+        let err = init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap_err();
         assert!(matches!(err, ReleaseError::FileExists(_)));
     }
 
@@ -10401,8 +10430,8 @@ esac
     fn gcp_target_gitignore_merge_is_idempotent_on_repeat_init() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
-        init(&dir, "my-app", true, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
+        init(&dir, "my-app", true, Target::GcpCloudRun, InWeb).unwrap();
         let gitignore = fs::read_to_string(dir.join(".gitignore")).unwrap();
         let terraform_dir_count = gitignore
             .lines()
@@ -10420,7 +10449,7 @@ esac
     fn gcp_workflow_triggers_on_tag_push_and_manual_dispatch() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("tags:"),
@@ -10436,7 +10465,7 @@ esac
     fn gcp_workflow_authenticates_via_workload_identity_federation() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("google-github-actions/auth@v2"),
@@ -10459,7 +10488,7 @@ esac
         // project (a shared CI project) would point every command there.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         let auth_step = content
             .split("uses: google-github-actions/auth@v2")
@@ -10480,7 +10509,7 @@ esac
         // needs its credential helper.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         let auth_pos = content
             .find("google-github-actions/auth@v2")
@@ -10507,7 +10536,7 @@ esac
     fn gcp_workflow_builds_pushes_to_artifact_registry_and_deploys() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("docker build"),
@@ -10527,7 +10556,7 @@ esac
     fn gcp_workflow_passes_git_provenance_build_args_to_docker() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         for arg in [
             "AUTUMN_BUILD_GIT_SHA",
@@ -10547,7 +10576,7 @@ esac
     fn gcp_workflow_updates_migration_job_image_before_executing_it() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
 
         let migration_step = content
@@ -10589,7 +10618,7 @@ esac
     fn gcp_workflow_never_hardcodes_credentials() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("secrets."),
@@ -10602,7 +10631,7 @@ esac
     fn gcp_workflow_runs_migrations_before_updating_the_service() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         let migrate_pos = content
             .find("gcloud run jobs execute \"$GCP_MIGRATE_JOB_NAME\"")
@@ -10621,7 +10650,7 @@ esac
     fn gcp_workflow_sanitizes_ref_name_for_docker_tag() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("tr -c 'A-Za-z0-9_.-' '-'"),
@@ -10639,7 +10668,7 @@ esac
     fn gcp_workflow_image_tag_is_unique_per_execution() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("${GITHUB_SHA:0:12}"),
@@ -10655,7 +10684,7 @@ esac
     fn gcp_workflow_serializes_overlapping_runs() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("concurrency:"),
@@ -10673,7 +10702,7 @@ esac
     fn gcp_workflow_guards_against_superseded_run_before_migrating() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("actions: read"),
@@ -10707,7 +10736,7 @@ esac
         // resources, but the variables keep the old names.
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "my-app", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("not a live link to Terraform") && content.contains("manually re-run"),
@@ -10721,7 +10750,7 @@ esac
     fn gcp_workflow_sources_service_name_from_terraform_not_hardcoded() {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "My_Test_App");
-        init(&dir, "My_Test_App", false, Target::GcpCloudRun, false).unwrap();
+        init(&dir, "My_Test_App", false, Target::GcpCloudRun, InWeb).unwrap();
         let content = fs::read_to_string(dir.join(".github/workflows/gcp-deploy.yml")).unwrap();
         assert!(
             content.contains("vars.GCP_SERVICE_NAME"),
@@ -10812,10 +10841,10 @@ esac
     }
 
     /// Render `target` and return each generated file as `(name, content)`.
-    fn render_target(target: Target, split_workers: bool) -> Vec<(String, String)> {
+    fn render_target(target: Target, workers: Workers) -> Vec<(String, String)> {
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my-app");
-        init(&dir, "my-app", false, target, split_workers)
+        init(&dir, "my-app", false, target, workers)
             .unwrap()
             .into_iter()
             .map(|name| {
@@ -10843,7 +10872,7 @@ esac
     #[test]
     fn release_templates_probe_ready_for_traffic_and_live_for_liveness() {
         for target in ALL_TARGETS {
-            let files = render_target(target, false);
+            let files = render_target(target, InWeb);
             for &(file, marker, needle) in probe_expectations(target) {
                 let content = &files
                     .iter()
@@ -10905,11 +10934,11 @@ esac
         // Only the production config may name it, to configure the alias.
         let mut renders: Vec<_> = ALL_TARGETS
             .into_iter()
-            .map(|target| (target, render_target(target, false)))
+            .map(|target| (target, render_target(target, InWeb)))
             .collect();
         renders.push((
             Target::DockerCompose,
-            render_target(Target::DockerCompose, true),
+            render_target(Target::DockerCompose, Split),
         ));
         for (target, files) in renders {
             for (name, content) in files {
@@ -10948,7 +10977,7 @@ esac
 
     #[test]
     fn kubernetes_target_writes_a_helm_chart_and_a_kustomize_base() {
-        let names: Vec<_> = render_target(Target::Kubernetes, false)
+        let names: Vec<_> = render_target(Target::Kubernetes, InWeb)
             .into_iter()
             .map(|(name, _)| name)
             .collect();
@@ -10998,7 +11027,7 @@ esac
         assert_eq!(k8s_name(&"a".repeat(80)).len(), 53);
         let tmp = TempDir::new().unwrap();
         let dir = make_project(&tmp, "my_shop");
-        init(&dir, "my_shop", false, Target::Kubernetes, false).unwrap();
+        init(&dir, "my_shop", false, Target::Kubernetes, InWeb).unwrap();
         let chart = fs::read_to_string(dir.join("deploy/helm/Chart.yaml")).unwrap();
         // Compare whole lines: a Windows checkout gives the templates CRLF.
         assert!(chart.lines().any(|l| l == "name: my-shop"), "{chart}");
@@ -11015,7 +11044,7 @@ esac
     #[test]
     fn kubernetes_output_keeps_no_placeholder() {
         for split in [false, true] {
-            for (name, content) in render_target(Target::Kubernetes, split) {
+            for (name, content) in render_target(Target::Kubernetes, Workers::from_flag(split)) {
                 let mut rest = content.as_str();
                 while let Some(start) = rest.find("{{") {
                     let after = &rest[start + 2..];
@@ -11034,7 +11063,7 @@ esac
 
     #[test]
     fn kubernetes_grace_period_is_longer_than_the_drain_window() {
-        let files = render_target(Target::Kubernetes, false);
+        let files = render_target(Target::Kubernetes, InWeb);
         let deployment = kubernetes_file(&files, KUSTOMIZE_DEPLOYMENT);
         let number_after = |needle: &str| -> u64 {
             let at = deployment
@@ -11076,7 +11105,7 @@ esac
     /// scrapes a pod by its IP.
     #[test]
     fn kubernetes_manifests_set_trusted_hosts_and_trust_the_pod_ip() {
-        let files = render_target(Target::Kubernetes, false);
+        let files = render_target(Target::Kubernetes, InWeb);
         let helpers = kubernetes_file(&files, "deploy/helm/templates/_helpers.tpl");
         assert!(helpers.contains("fail \"set trustedHosts"));
         assert!(helpers.contains("AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS"));
@@ -11097,7 +11126,7 @@ esac
 
     #[test]
     fn kubernetes_manifests_have_a_pod_disruption_budget() {
-        let files = render_target(Target::Kubernetes, false);
+        let files = render_target(Target::Kubernetes, InWeb);
         for name in [
             "deploy/helm/templates/pdb.yaml",
             "deploy/kustomize/components/combined/pdb.yaml",
@@ -11117,7 +11146,7 @@ esac
     /// deploy/slo/helm-values.yaml.
     #[test]
     fn kubernetes_chart_wires_rollout_analysis_to_the_slo_templates() {
-        let files = render_target(Target::Kubernetes, false);
+        let files = render_target(Target::Kubernetes, InWeb);
         let values = kubernetes_file(&files, HELM_VALUES);
         for key in ["templateName:", "maxBurnRate: 14.4", "metricTemplates:"] {
             assert!(values.contains(key), "values.yaml needs analysis {key}");
@@ -11155,7 +11184,7 @@ esac
         }
         let roles: Vec<String> = roles.iter().map(|r| (*r).to_owned()).collect();
         // A Windows checkout gives the templates CRLF line ends.
-        plan_output(&dir, "demo_app", target, split, &roles).map(|files| {
+        plan_output(&dir, "demo_app", target, Workers::from_flag(split), &roles).map(|files| {
             files
                 .into_iter()
                 .map(|(name, content)| (name, content.replace("\r\n", "\n")))
@@ -11310,7 +11339,7 @@ esac
             "demo_app",
             false,
             Target::Kubernetes,
-            false,
+            InWeb,
             &["critical".to_owned()],
         )
         .unwrap_err();

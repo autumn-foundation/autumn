@@ -303,11 +303,11 @@ pub fn run(
 
     let (targets, config_table) = resolve_targets(target, profile, &env);
 
-    let only_database = control_is_only_database(
+    let topology = Topology::of(control_is_only_database(
         |key| autumn_web::config::Env::var(&env, key),
         config_table.as_ref(),
-    );
-    let migrations_dir = resolve_run_migrations_dir(action, &targets, only_database);
+    ));
+    let migrations_dir = resolve_run_migrations_dir(action, &targets, topology);
 
     // The SQLite apply path uses the in-process harness (#2058), so an all-SQLite run must not
     // demand the `diesel` CLI on PATH.
@@ -331,7 +331,7 @@ pub fn run(
             run_all_targets(
                 &targets,
                 &migrations_dir,
-                only_database,
+                topology,
                 with_maintenance,
                 wait,
                 lock_policy,
@@ -580,15 +580,36 @@ where
         && resolve_shard_database_urls_from_sources(env_var, table).is_empty()
 }
 
+/// Whether the control database is the only database of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Topology {
+    /// No shards and no fleet: boot applies every scope to the control
+    /// database.
+    ControlOnly,
+    /// Shards or a fleet hold the shard scope.
+    Sharded,
+}
+
+impl Topology {
+    /// From [`control_is_only_database`].
+    const fn of(control_is_only_database: bool) -> Self {
+        if control_is_only_database {
+            Self::ControlOnly
+        } else {
+            Self::Sharded
+        }
+    }
+}
+
 /// The migration directories of the control database, in apply order, as
 /// boot applies the registered sets: `migrations/`, then
-/// `migrations-control/`. With `only_database`, also `migrations-shards/`.
+/// `migrations-control/`. With [`Topology::ControlOnly`], also `migrations-shards/`.
 /// A directory that does not exist is skipped.
-fn control_migration_dirs(base: &Path, only_database: bool) -> Vec<std::path::PathBuf> {
+fn control_migration_dirs(base: &Path, topology: Topology) -> Vec<std::path::PathBuf> {
     use autumn_web::migrate::MigrationScope;
 
     let mut scopes = vec![MigrationScope::Everywhere, MigrationScope::Control];
-    if only_database {
+    if topology == Topology::ControlOnly {
         scopes.push(MigrationScope::Shards);
     }
     let mut dirs = Vec::new();
@@ -627,10 +648,9 @@ fn existing_scope_dirs(
 fn resolve_run_migrations_dir(
     action: &MigrateAction,
     targets: &[(String, String)],
-    only_database: bool,
+    topology: Topology,
 ) -> String {
-    let run = *action == MigrateAction::Run;
-    if let Some(message) = migrations_dir_problem(Path::new(""), run, targets, only_database) {
+    if let Some(message) = migrations_dir_problem(Path::new(""), action, targets, topology) {
         eprintln!("\u{2717} {message}");
         std::process::exit(1);
     }
@@ -644,16 +664,17 @@ fn resolve_run_migrations_dir(
 /// a scope directory (see [`refuse_scope_dirs_on_postgres`]).
 fn migrations_dir_problem(
     base: &Path,
-    run: bool,
+    action: &MigrateAction,
     targets: &[(String, String)],
-    only_database: bool,
+    topology: Topology,
 ) -> Option<String> {
+    let run = *action == MigrateAction::Run;
     let scoped_stands_in = run && all_targets_sqlite(targets);
     if !migrations_dir_found(base, scoped_stands_in) {
         return Some(migrations_dir_not_found());
     }
     if run {
-        return refuse_scope_dirs_on_postgres(targets, base, only_database).err();
+        return refuse_scope_dirs_on_postgres(targets, base, topology).err();
     }
     None
 }
@@ -681,11 +702,11 @@ fn migrations_dir_not_found() -> String {
 /// directory. The Postgres path reads `migrations/` only: its checksum
 /// check reads one directory. A shard target takes `migrations-shards/`. The
 /// control target takes `migrations-control/`, and `migrations-shards/` with
-/// `only_database`.
+/// [`Topology::ControlOnly`].
 fn refuse_scope_dirs_on_postgres(
     targets: &[(String, String)],
     base: &Path,
-    only_database: bool,
+    topology: Topology,
 ) -> Result<(), String> {
     use autumn_web::migrate::MigrationScope;
 
@@ -698,7 +719,7 @@ fn refuse_scope_dirs_on_postgres(
             scopes.push(MigrationScope::Shards);
         } else {
             scopes.push(MigrationScope::Control);
-            if only_database {
+            if topology == Topology::ControlOnly {
                 scopes.push(MigrationScope::Shards);
             }
         }
@@ -756,7 +777,7 @@ fn safety_check_dirs(base: &Path) -> Vec<std::path::PathBuf> {
 fn run_all_targets(
     targets: &[(String, String)],
     migrations_dir: &str,
-    only_database: bool,
+    topology: Topology,
     with_maintenance: bool,
     wait: std::time::Duration,
     lock_policy: autumn_web::migrate::MigrationLockPolicy,
@@ -767,14 +788,7 @@ fn run_all_targets(
         // Shard targets receive only the shard-required framework migrations, not the full
         // control-plane schema.
         let is_shard = label.starts_with("shard:");
-        if run_single_target(
-            url,
-            migrations_dir,
-            is_shard,
-            only_database,
-            wait,
-            lock_policy,
-        ) {
+        if run_single_target(url, migrations_dir, is_shard, topology, wait, lock_policy) {
             completed.push(label);
             eprintln!();
         } else {
@@ -854,7 +868,7 @@ fn run_single_target(
     database_url: &str,
     migrations_dir: &str,
     is_shard: bool,
-    only_database: bool,
+    topology: Topology,
     wait: std::time::Duration,
     lock_policy: autumn_web::migrate::MigrationLockPolicy,
 ) -> bool {
@@ -863,7 +877,7 @@ fn run_single_target(
     // SQLite (#2058) is single-writer: no advisory lock, no `diesel` subprocess and no
     // checksum table. The unlocked harness applies the migrations directly.
     if is_sqlite_target(database_url) {
-        let dirs = control_migration_dirs(migrations_base(migrations_dir), only_database);
+        let dirs = control_migration_dirs(migrations_base(migrations_dir), topology);
         return run_single_target_sqlite(database_url, &dirs);
     }
 
@@ -1931,15 +1945,35 @@ fn strip_lock_timeout(existing: Option<&str>) -> Option<String> {
     (!kept.is_empty()).then(|| kept.join(" "))
 }
 
+/// The language of the server's messages to the `diesel` session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ServerMessages {
+    /// The role or database setting stays.
+    AsConfigured,
+    /// `lc_messages = 'C'`, so the retry can read the lock-timeout message.
+    English,
+}
+
+impl ServerMessages {
+    /// English when the role may set `lc_messages`.
+    fn for_url(database_url: &str) -> Self {
+        if autumn_web::migrate::can_set_lc_messages(database_url) {
+            Self::English
+        } else {
+            Self::AsConfigured
+        }
+    }
+}
+
 /// The `PGOPTIONS` the `diesel` subprocess gets. When a pending migration is
 /// non-transactional, the session gets `lock_timeout=0`, and any inherited
-/// `lock_timeout` option is removed. `english` adds `lc_messages=C`, so the
+/// `lock_timeout` option is removed. [`ServerMessages::English`] adds `lc_messages=C`, so the
 /// retry can read the lock-timeout message.
 fn child_pgoptions(
     inherited: Option<&str>,
     lock_timeout: std::time::Duration,
     non_transactional_pending: bool,
-    english: bool,
+    messages: ServerMessages,
 ) -> Option<String> {
     let options = if non_transactional_pending {
         diesel_pgoptions(
@@ -1949,7 +1983,7 @@ fn child_pgoptions(
     } else {
         diesel_pgoptions(inherited, lock_timeout)
     };
-    if english {
+    if messages == ServerMessages::English {
         options.map(|options| format!("{options} -c lc_messages=C"))
     } else {
         options
@@ -1970,7 +2004,7 @@ fn run_user_migrations(
 ) -> bool {
     eprintln!("  Running pending migrations...\n");
     // Ask for English server messages only when the role may set them.
-    let english = autumn_web::migrate::can_set_lc_messages(database_url);
+    let messages = ServerMessages::for_url(database_url);
     let non_transactional: std::collections::HashSet<String> =
         non_transactional_versions(dir).into_iter().collect();
     let pending = if non_transactional.is_empty() {
@@ -1986,11 +2020,11 @@ fn run_user_migrations(
                 dir,
                 lock_policy,
                 &migration_batches(&pending, &non_transactional),
-                english,
+                messages,
             )
         }
         // All pending migrations are transactional.
-        Ok(Some(_)) => run_diesel_with_policy(database_url, dir, lock_policy, true, english),
+        Ok(Some(_)) => run_diesel_with_policy(database_url, dir, lock_policy, true, messages),
         // No non-transactional migration exists, or the pending set is
         // unknown: then the timeout stays off when one exists.
         Ok(None) => run_diesel_with_policy(
@@ -1998,7 +2032,7 @@ fn run_user_migrations(
             dir,
             lock_policy,
             non_transactional.is_empty(),
-            english,
+            messages,
         ),
     };
 
@@ -2027,7 +2061,7 @@ fn run_diesel_in_batches(
     dir: &Path,
     lock_policy: autumn_web::migrate::MigrationLockPolicy,
     batches: &[(bool, Vec<String>)],
-    english: bool,
+    messages: ServerMessages,
 ) -> Result<(), MigrationError> {
     for (transactional, versions) in batches {
         if !transactional {
@@ -2047,7 +2081,7 @@ fn run_diesel_in_batches(
             batch_dir.path(),
             lock_policy,
             *transactional,
-            english,
+            messages,
         )?;
     }
     Ok(())
@@ -2060,7 +2094,7 @@ fn run_diesel_with_policy(
     dir: &Path,
     lock_policy: autumn_web::migrate::MigrationLockPolicy,
     transactional: bool,
-    english: bool,
+    messages: ServerMessages,
 ) -> Result<(), MigrationError> {
     // libpq reads `PGOPTIONS` only when the connection string has no
     // `options` parameter. So that value is the operator's base. It moves
@@ -2074,7 +2108,7 @@ fn run_diesel_with_policy(
         inherited.as_deref(),
         lock_policy.lock_timeout,
         !transactional,
-        english,
+        messages,
     );
     // After a pooler fallback, transactional migrations run from a copy that
     // sets the timeout inside each migration's own transaction.
@@ -2127,7 +2161,7 @@ fn run_diesel_with_policy(
                             dir,
                             copy.path(),
                             lock_policy.lock_timeout,
-                            english,
+                            messages,
                             &non_transactional_versions(dir).into_iter().collect(),
                         )
                         .map_err(|e| {
@@ -2157,21 +2191,21 @@ fn run_diesel_with_policy(
 
 /// Copy the migration directories in `src` into `dst`. Each transactional
 /// migration's `up.sql` starts with `SET LOCAL lock_timeout = <ms>;`, which
-/// `diesel` runs inside that migration's transaction. With `english` (the
-/// role may set `lc_messages`), it also sets `lc_messages = 'C'`, so the
+/// `diesel` runs inside that migration's transaction. With
+/// [`ServerMessages::English`], it also sets `lc_messages = 'C'`, so the
 /// retry can read a lock timeout. Versions in `non_transactional` are copied
 /// unchanged.
 fn copy_with_lock_timeout(
     src: &Path,
     dst: &Path,
     lock_timeout: std::time::Duration,
-    english: bool,
+    messages: ServerMessages,
     non_transactional: &std::collections::HashSet<String>,
 ) -> std::io::Result<()> {
     let ms = u64::try_from(lock_timeout.as_millis())
         .unwrap_or(u64::MAX)
         .min(i32::MAX.unsigned_abs().into());
-    let header = if english {
+    let header = if messages == ServerMessages::English {
         format!("SET LOCAL lock_timeout = {ms};\nSET LOCAL lc_messages = 'C';\n")
     } else {
         format!("SET LOCAL lock_timeout = {ms};\n")
@@ -2788,8 +2822,7 @@ fn run_down(
             url,
             dir,
             label.starts_with("shard:"),
-            with_maintenance,
-            &mut maintenance_enabled,
+            with_maintenance.then_some(&mut maintenance_enabled),
             preflighted_plan,
         ) {
             Ok(n) => {
@@ -2943,8 +2976,9 @@ fn reject_divergent_rollback_plans(plans: &[(String, Vec<String>)]) {
 /// preflighting `down.sql` all happen inside the `plan` closure (on the same
 /// connection) so the plan cannot go stale between read and execute (e.g. two
 /// concurrent Postgres `down` runs).
-/// `maintenance_enabled` is shared across targets so maintenance mode is
-/// enabled at most once, the first time any target has work to do.
+/// `maintenance` is `Some` under `--with-maintenance`. Its flag is shared
+/// across targets, so maintenance mode is enabled at most once, the first
+/// time any target has work to do.
 ///
 /// `preflighted_plan` is the version list computed for this target during the
 /// up-front (unlocked) preflight, which the cross-target divergence check
@@ -2958,8 +2992,7 @@ fn run_down_target(
     database_url: &str,
     dir: &Path,
     is_shard: bool,
-    with_maintenance: bool,
-    maintenance_enabled: &mut bool,
+    maintenance: Option<&mut bool>,
     preflighted_plan: &[String],
 ) -> Result<usize, autumn_web::migrate::MigrationError> {
     use autumn_web::migrate::MigrationError;
@@ -2990,9 +3023,11 @@ fn run_down_target(
         // Re-validate under the lock: the `down.sql` files may have changed since preflight.
         check_rollback_plan_revertable(applied, &plan, target_backend(database_url));
 
-        if with_maintenance && !*maintenance_enabled {
+        if let Some(enabled) = maintenance
+            && !*enabled
+        {
             enable_maintenance_for_migrate();
-            *maintenance_enabled = true;
+            *enabled = true;
         }
         eprintln!("  Rolling back {} migration(s)...\n", plan.len());
         Ok(plan)
@@ -3938,7 +3973,7 @@ mod tests {
             std::fs::create_dir(base.join(dir)).unwrap();
         }
         let names = |only: bool| -> Vec<String> {
-            control_migration_dirs(base, only)
+            control_migration_dirs(base, Topology::of(only))
                 .iter()
                 .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
                 .collect()
@@ -3965,20 +4000,23 @@ mod tests {
         let base = tmp.path();
         let postgres = [("control".to_owned(), "postgres://db/app".to_owned())];
         let sqlite = [("control".to_owned(), "sqlite://app.db".to_owned())];
-        refuse_scope_dirs_on_postgres(&postgres, base, true).expect("no scope directory");
+        refuse_scope_dirs_on_postgres(&postgres, base, Topology::ControlOnly)
+            .expect("no scope directory");
 
         std::fs::create_dir(base.join("migrations-shards")).unwrap();
-        let err = refuse_scope_dirs_on_postgres(&postgres, base, true).unwrap_err();
+        let err =
+            refuse_scope_dirs_on_postgres(&postgres, base, Topology::ControlOnly).unwrap_err();
         assert!(err.contains("migrations-shards"), "{err}");
         assert!(err.contains("AUTUMN_MIGRATE=1"), "{err}");
-        refuse_scope_dirs_on_postgres(&sqlite, base, true).expect("SQLite applies them");
-        refuse_scope_dirs_on_postgres(&postgres, base, false)
+        refuse_scope_dirs_on_postgres(&sqlite, base, Topology::ControlOnly)
+            .expect("SQLite applies them");
+        refuse_scope_dirs_on_postgres(&postgres, base, Topology::Sharded)
             .expect("with shards, the control database never takes a Shards set");
         let shard = [("shard:a".to_owned(), "postgres://db/a".to_owned())];
-        assert!(refuse_scope_dirs_on_postgres(&shard, base, false).is_err());
+        assert!(refuse_scope_dirs_on_postgres(&shard, base, Topology::Sharded).is_err());
 
         std::fs::create_dir(base.join("migrations-control")).unwrap();
-        let err = refuse_scope_dirs_on_postgres(&postgres, base, false).unwrap_err();
+        let err = refuse_scope_dirs_on_postgres(&postgres, base, Topology::Sharded).unwrap_err();
         assert!(err.contains("migrations-control/"), "{err}");
         assert!(!err.contains("migrations-shards/"), "{err}");
     }
@@ -3996,21 +4034,48 @@ mod tests {
             problem.is_some_and(|message| message.contains("Migrations directory not found"))
         };
 
-        assert!(not_found(migrations_dir_problem(base, true, &sqlite, true)));
-        std::fs::create_dir(base.join("migrations-shards")).unwrap();
-        assert_eq!(migrations_dir_problem(base, true, &sqlite, true), None);
         assert!(not_found(migrations_dir_problem(
-            base, true, &postgres, true
+            base,
+            &MigrateAction::Run,
+            &sqlite,
+            Topology::ControlOnly
+        )));
+        std::fs::create_dir(base.join("migrations-shards")).unwrap();
+        assert_eq!(
+            migrations_dir_problem(base, &MigrateAction::Run, &sqlite, Topology::ControlOnly),
+            None
+        );
+        assert!(not_found(migrations_dir_problem(
+            base,
+            &MigrateAction::Run,
+            &postgres,
+            Topology::ControlOnly
         )));
         assert!(not_found(migrations_dir_problem(
-            base, false, &sqlite, true
+            base,
+            &MigrateAction::Status,
+            &sqlite,
+            Topology::ControlOnly
         )));
 
         std::fs::create_dir(base.join("migrations")).unwrap();
-        assert_eq!(migrations_dir_problem(base, false, &postgres, true), None);
-        let refused = migrations_dir_problem(base, true, &postgres, true).unwrap();
+        assert_eq!(
+            migrations_dir_problem(
+                base,
+                &MigrateAction::Status,
+                &postgres,
+                Topology::ControlOnly
+            ),
+            None
+        );
+        let refused =
+            migrations_dir_problem(base, &MigrateAction::Run, &postgres, Topology::ControlOnly)
+                .unwrap();
         assert!(refused.contains("AUTUMN_MIGRATE=1"), "{refused}");
-        assert_eq!(migrations_dir_problem(base, true, &postgres, false), None);
+        assert_eq!(
+            migrations_dir_problem(base, &MigrateAction::Run, &postgres, Topology::Sharded),
+            None
+        );
         assert!(migrations_dir_found(base, false));
     }
 
@@ -5655,7 +5720,7 @@ primary_url = "postgres://prod-s0:5432/app"
             src.path(),
             dst.path(),
             std::time::Duration::from_secs(5),
-            false,
+            ServerMessages::AsConfigured,
             &non_transactional,
         )
         .expect("copy");
@@ -5685,7 +5750,7 @@ primary_url = "postgres://prod-s0:5432/app"
             src.path(),
             english.path(),
             std::time::Duration::from_secs(5),
-            true,
+            ServerMessages::English,
             &non_transactional,
         )
         .expect("copy");
@@ -5750,12 +5815,19 @@ primary_url = "postgres://prod-s0:5432/app"
             "postgres://db/app?options=-c%20search_path%3Dtenant%20-c%20lock_timeout%3D100",
         );
         assert_eq!(
-            child_pgoptions(url_options.as_deref(), five, false, true).as_deref(),
+            child_pgoptions(url_options.as_deref(), five, false, ServerMessages::English)
+                .as_deref(),
             Some("-c search_path=tenant -c lock_timeout=100 -c lock_timeout=5000 -c lc_messages=C"),
             "a later -c wins, so the policy timeout applies"
         );
         assert_eq!(
-            child_pgoptions(url_options.as_deref(), five, true, false).as_deref(),
+            child_pgoptions(
+                url_options.as_deref(),
+                five,
+                true,
+                ServerMessages::AsConfigured
+            )
+            .as_deref(),
             Some("-c search_path=tenant -c lock_timeout=0"),
             "a non-transactional run drops the URL's lock_timeout"
         );
@@ -5766,11 +5838,11 @@ primary_url = "postgres://prod-s0:5432/app"
         let five = std::time::Duration::from_secs(5);
         let inherited = Some("-c search_path=app -c lock_timeout=9000");
         assert_eq!(
-            child_pgoptions(inherited, five, true, false).as_deref(),
+            child_pgoptions(inherited, five, true, ServerMessages::AsConfigured).as_deref(),
             Some("-c search_path=app -c lock_timeout=0")
         );
         assert_eq!(
-            child_pgoptions(inherited, five, false, false).as_deref(),
+            child_pgoptions(inherited, five, false, ServerMessages::AsConfigured).as_deref(),
             Some("-c search_path=app -c lock_timeout=9000 -c lock_timeout=5000")
         );
     }
@@ -5779,11 +5851,11 @@ primary_url = "postgres://prod-s0:5432/app"
     fn child_pgoptions_asks_for_english_messages_when_allowed() {
         let five = std::time::Duration::from_secs(5);
         assert_eq!(
-            child_pgoptions(None, five, false, true).as_deref(),
+            child_pgoptions(None, five, false, ServerMessages::English).as_deref(),
             Some("-c lock_timeout=5000 -c lc_messages=C")
         );
         assert_eq!(
-            child_pgoptions(None, five, true, true).as_deref(),
+            child_pgoptions(None, five, true, ServerMessages::English).as_deref(),
             Some("-c lock_timeout=0 -c lc_messages=C")
         );
     }

@@ -49,14 +49,15 @@ fn generated_auth_warns_about_an_older_rand_or_webauthn_pin() {
              rand = \"0.9\"\nwebauthn-rs = \"0.5\"\n",
     )
     .unwrap();
-    let plan = plan_auth_full_ex2(
+    let plan = plan_auth_full_ex(
         tmp.path(),
         "User",
         "20260508000000",
         &AuthOAuthOptions::default(),
-        false,
-        true,
-        false,
+        AuthFeatures {
+            passkeys: true,
+            ..AuthFeatures::default()
+        },
     )
     .unwrap();
     for name in ["'rand'", "'webauthn-rs'"] {
@@ -79,16 +80,16 @@ fn generated_auth_warns_about_an_older_rand_or_webauthn_pin() {
 #[test]
 fn auth_scaffold_has_no_unlabeled_form_controls() {
     let tmp = project_with_main();
-    plan_auth_full_ex2(
+    plan_auth_full_ex(
         tmp.path(),
         "User",
         "20260508000000",
         &AuthOAuthOptions {
             providers: Vec::new(),
         },
-        true, // totp
-        true, // passkeys
-        true, // magic_link
+        AuthFeatures { totp: true, passkeys: // totp
+        true, magic_link: // passkeys
+        true },
     )
     .expect("generate auth must scaffold")
     .execute(Flags::default())
@@ -109,10 +110,38 @@ fn auth_scaffold_has_no_unlabeled_form_controls() {
 #[test]
 fn generated_forms_bind_every_label_and_input() {
     let variants = [
-        render_routes_file("User", "user", "users", &[], false, false),
-        render_routes_file("User", "user", "users", &[], true, false),
-        render_routes_file("User", "user", "users", &[], false, true),
-        render_routes_file("User", "user", "users", &["github".to_owned()], true, true),
+        render_routes_file("User", "user", "users", &[], AuthFeatures::default()),
+        render_routes_file(
+            "User",
+            "user",
+            "users",
+            &[],
+            AuthFeatures {
+                totp: true,
+                ..AuthFeatures::default()
+            },
+        ),
+        render_routes_file(
+            "User",
+            "user",
+            "users",
+            &[],
+            AuthFeatures {
+                magic_link: true,
+                ..AuthFeatures::default()
+            },
+        ),
+        render_routes_file(
+            "User",
+            "user",
+            "users",
+            &["github".to_owned()],
+            AuthFeatures {
+                totp: true,
+                magic_link: true,
+                ..AuthFeatures::default()
+            },
+        ),
     ];
     let mut bound = 0;
     for routes in &variants {
@@ -185,7 +214,17 @@ fn generated_forms_bind_every_label_and_input() {
 #[test]
 fn password_fields_use_the_form_helper() {
     for (totp, magic) in [(false, false), (true, false), (false, true), (true, true)] {
-        let routes = render_routes_file("User", "user", "users", &[], totp, magic);
+        let routes = render_routes_file(
+            "User",
+            "user",
+            "users",
+            &[],
+            AuthFeatures {
+                totp,
+                magic_link: magic,
+                ..AuthFeatures::default()
+            },
+        );
         assert!(
             routes.contains("use autumn_web::form::{FieldOptions, password_input_with};"),
             "missing import"
@@ -253,7 +292,16 @@ fn password_fields_use_the_form_helper() {
 /// code (`a1b2c-3d4e5`), so they keep a text input.
 #[test]
 fn totp_code_fields_use_the_otp_helper() {
-    let routes = render_routes_file("User", "user", "users", &[], true, false);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            ..AuthFeatures::default()
+        },
+    );
     assert!(routes.contains("use autumn_web::form::{OtpFormat, otp_input_with};"));
     let calls = routes
         .matches("(otp_input_with(&Changeset::new(()), \"code\"")
@@ -273,7 +321,7 @@ fn totp_code_fields_use_the_otp_helper() {
     );
     assert!(!verify.contains("otp_input"), "{verify}");
     // Without --totp, nothing imports the OTP helper.
-    let plain = render_routes_file("User", "user", "users", &[], false, false);
+    let plain = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     assert!(!plain.contains("otp_input_with"));
 }
 
@@ -282,7 +330,16 @@ fn totp_code_fields_use_the_otp_helper() {
 /// `aria-describedby`. The placeholder holds no instruction.
 #[test]
 fn totp_code_fields_link_a_visible_hint() {
-    let routes = render_routes_file("User", "user", "users", &[], true, false);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            ..AuthFeatures::default()
+        },
+    );
     let sources = [routes, totp_reauth_field_src()];
     let (mut fields, mut hints) = (0, 0);
     for src in &sources {
@@ -307,7 +364,7 @@ fn totp_code_fields_link_a_visible_hint() {
 /// bound by `for`/`id`. A row id keeps the id unique on the page.
 #[test]
 fn device_label_input_has_a_bound_visible_label() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let rows = routes.find("\"/account/sessions/\"").expect("session rows");
     let at = rows
         + routes[rows..]
@@ -333,7 +390,7 @@ fn device_label_input_has_a_bound_visible_label() {
 /// id, or the next request would miss the row and 401.
 #[test]
 fn require_tracked_session_matches_the_row_owner_while_impersonating() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let start = routes
         .find("pub async fn require_tracked_session")
         .expect("require_tracked_session is generated");
@@ -351,7 +408,7 @@ fn require_tracked_session_matches_the_row_owner_while_impersonating() {
 /// impersonation) do not 401 on the next request.
 #[test]
 fn startup_hook_registers_a_tracked_session_rotation_hook() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let hook_at = routes
         .find("pub async fn remember_me_startup")
         .expect("startup hook is generated");
@@ -393,15 +450,33 @@ fn generated_handlers_read_config_through_the_shared_arc() {
     for (label, routes) in [
         (
             "plain",
-            render_routes_file("User", "user", "users", &[], false, false),
+            render_routes_file("User", "user", "users", &[], AuthFeatures::default()),
         ),
         (
             "totp",
-            render_routes_file("User", "user", "users", &[], true, false),
+            render_routes_file(
+                "User",
+                "user",
+                "users",
+                &[],
+                AuthFeatures {
+                    totp: true,
+                    ..AuthFeatures::default()
+                },
+            ),
         ),
         (
             "magic-link",
-            render_routes_file("User", "user", "users", &[], false, true),
+            render_routes_file(
+                "User",
+                "user",
+                "users",
+                &[],
+                AuthFeatures {
+                    magic_link: true,
+                    ..AuthFeatures::default()
+                },
+            ),
         ),
         (
             "oauth",
@@ -410,8 +485,7 @@ fn generated_handlers_read_config_through_the_shared_arc() {
                 "user",
                 "users",
                 &["github".to_owned()],
-                false,
-                false,
+                AuthFeatures::default(),
             ),
         ),
     ] {
@@ -505,8 +579,24 @@ fn template_shipped_cargo_toml() -> &'static str {
 fn authentication_docs_sql_is_backend_aware() {
     use autumn_web::config::DatabaseBackend;
 
-    let pg = render_docs_file(DatabaseBackend::Postgres, "User", true, true);
-    let sqlite = render_docs_file(DatabaseBackend::Sqlite, "User", true, true);
+    let pg = render_docs_file(
+        DatabaseBackend::Postgres,
+        "User",
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
+    let sqlite = render_docs_file(
+        DatabaseBackend::Sqlite,
+        "User",
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
 
     // Postgres keeps each retrofit block verbatim.
     assert!(
@@ -588,16 +678,16 @@ fn plan_auth_emits_sqlite_ddl_including_sessions() {
     .unwrap();
     // `--totp`/`--magic-link` cover the recovery-code + magic-link-token
     // tables too, so every hand-written auth DDL string is exercised.
-    plan_auth_full_ex2(
+    plan_auth_full_ex(
         tmp.path(),
         "User",
         "20260508000000",
         &AuthOAuthOptions {
             providers: Vec::new(),
         },
-        true,  // totp
-        false, // passkeys
-        true,  // magic_link
+        AuthFeatures { totp: true, passkeys: // totp
+        false, magic_link: // passkeys
+        true },
     )
     .expect("generate auth must scaffold on a SQLite app")
     .execute(Flags::default())
@@ -669,16 +759,16 @@ fn auth_scaffold_rust_files(url: &str) -> Vec<(std::path::PathBuf, String)> {
         format!("[database]\nprimary_url = \"{url}\"\n"),
     )
     .unwrap();
-    plan_auth_full_ex2(
+    plan_auth_full_ex(
         tmp.path(),
         "User",
         "20260508000000",
         &AuthOAuthOptions {
             providers: Vec::new(),
         },
-        true, // totp
-        true, // passkeys
-        true, // magic_link
+        AuthFeatures { totp: true, passkeys: // totp
+        true, magic_link: // passkeys
+        true },
     )
     .expect("generate auth must scaffold")
     .execute(Flags::default())
@@ -808,7 +898,16 @@ fn plan_auth_emits_postgres_ddl_by_default() {
 fn generated_session_pool_uses_runtime_connection_not_pg() {
     // magic-link on/off both emit the remember-me middleware pool sites.
     for magic_link in [false, true] {
-        let routes = render_routes_file("User", "user", "users", &[], false, magic_link);
+        let routes = render_routes_file(
+            "User",
+            "user",
+            "users",
+            &[],
+            AuthFeatures {
+                magic_link,
+                ..AuthFeatures::default()
+            },
+        );
         assert!(
             routes.contains("deadpool::Pool<::autumn_web::RuntimeConnection>"),
             "session pool must be typed against RuntimeConnection (magic_link={magic_link}): {routes}"
@@ -922,14 +1021,12 @@ fn plan_auth_for_revert_not_rejected_on_sqlite_app() {
     };
     // The destroy/revert plan builder must still produce a plan to revert.
     assert!(
-        plan_auth_full_ex2_for_revert(
+        plan_auth_full_for_revert(
             tmp.path(),
             "User",
             "20260508000000",
             &oauth,
-            false,
-            false,
-            false,
+            AuthFeatures::default()
         )
         .is_ok(),
         "destroy auth must build its revert plan on a SQLite app"
@@ -1117,8 +1214,10 @@ fn generate_then_destroy_auth_with_passkeys_round_trips_to_original_project_stat
         "User",
         "20260508000000",
         &AuthOAuthOptions::default(),
-        false,
-        true,
+        AuthFeatures {
+            passkeys: true,
+            ..AuthFeatures::default()
+        },
     )
     .unwrap();
     plan.execute(Flags::default()).unwrap();
@@ -1144,8 +1243,10 @@ fn generate_then_destroy_auth_with_passkeys_round_trips_to_original_project_stat
         "User",
         "20260508000000",
         &AuthOAuthOptions::default(),
-        false,
-        true,
+        AuthFeatures {
+            passkeys: true,
+            ..AuthFeatures::default()
+        },
     )
     .unwrap();
     destroy_plan.revert(Flags::default()).unwrap();
@@ -1181,14 +1282,35 @@ fn generate_then_destroy_auth_with_totp_oauth_and_passkeys_round_trips_to_origin
     let oauth = AuthOAuthOptions {
         providers: vec!["github".to_owned()],
     };
-    let plan = plan_auth_full_ex(tmp.path(), "User", "20260508000000", &oauth, true, true).unwrap();
+    let plan = plan_auth_full_ex(
+        tmp.path(),
+        "User",
+        "20260508000000",
+        &oauth,
+        AuthFeatures {
+            totp: true,
+            passkeys: true,
+            ..AuthFeatures::default()
+        },
+    )
+    .unwrap();
     plan.execute(Flags::default()).unwrap();
     let toml_after_generate = fs::read_to_string(&autumn_toml_path).unwrap();
     assert!(toml_after_generate.contains("[auth.oauth2.github]"));
     assert!(toml_after_generate.contains("[auth.webauthn]"));
 
-    let destroy_plan =
-        plan_auth_full_ex(tmp.path(), "User", "20260508000000", &oauth, true, true).unwrap();
+    let destroy_plan = plan_auth_full_ex(
+        tmp.path(),
+        "User",
+        "20260508000000",
+        &oauth,
+        AuthFeatures {
+            totp: true,
+            passkeys: true,
+            ..AuthFeatures::default()
+        },
+    )
+    .unwrap();
     destroy_plan.revert(Flags::default()).unwrap();
 
     assert!(!tmp.path().join("src/models").exists());
@@ -1207,14 +1329,15 @@ fn generate_then_destroy_auth_with_totp_oauth_and_passkeys_round_trips_to_origin
 
 /// Build a `--magic-link` plan (no oauth/totp/passkeys) over a fresh project.
 fn magic_link_plan(path: &std::path::Path) -> Plan {
-    plan_auth_full_ex2(
+    plan_auth_full_ex(
         path,
         "User",
         "20260508000000",
         &AuthOAuthOptions::default(),
-        false,
-        false,
-        true,
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
     )
     .unwrap()
 }
@@ -1467,7 +1590,17 @@ fn magic_link_verify_body(routes: &str) -> &str {
 fn magic_link_verify_honors_totp_second_factor() {
     // With `--magic-link --totp`, a 2FA-enrolled account is parked and sent to /login/verify,
     // not logged in.
-    let routes = render_routes_file("User", "user", "users", &[], true, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = magic_link_verify_body(&routes);
     assert!(
         body.contains("if user.totp_enabled {"),
@@ -1503,7 +1636,16 @@ fn magic_link_verify_honors_totp_second_factor() {
 fn magic_link_verify_rechecks_account_lock() {
     // #1777: re-check `locked_at` after the token consume and before the session is set, so a
     // link minted before a lockout cannot log in after it.
-    let routes = render_routes_file("User", "user", "users", &[], false, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = magic_link_verify_body(&routes);
     assert!(
         body.contains("let lockout_cfg = &config.auth.lockout;")
@@ -1548,7 +1690,17 @@ fn magic_link_verify_rechecks_account_lock() {
 fn magic_link_verify_rechecks_account_lock_with_totp() {
     // #1777: the `--magic-link --totp` variant runs the same recheck, before the /login/verify
     // early-return, so it gates both paths.
-    let routes = render_routes_file("User", "user", "users", &[], true, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = magic_link_verify_body(&routes);
     assert!(
         body.contains("let lockout_cfg = &config.auth.lockout;")
@@ -1589,7 +1741,17 @@ fn magic_link_verify_locked_account_uses_generic_failure_page() {
     // #1777: a locked account renders the same page as a bad token, so the response is no lock
     // oracle.
     for (totp, label) in [(false, "--magic-link"), (true, "--magic-link --totp")] {
-        let routes = render_routes_file("User", "user", "users", &[], totp, true);
+        let routes = render_routes_file(
+            "User",
+            "user",
+            "users",
+            &[],
+            AuthFeatures {
+                totp,
+                magic_link: true,
+                ..AuthFeatures::default()
+            },
+        );
         let body = magic_link_verify_body(&routes);
         assert!(
             body.contains("Err(_) => return Ok(magic_link_invalid_page().into_response())"),
@@ -1612,7 +1774,16 @@ fn magic_link_verify_locked_account_uses_generic_failure_page() {
 
 #[test]
 fn magic_link_verify_without_totp_logs_in_directly() {
-    let routes = render_routes_file("User", "user", "users", &[], false, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = magic_link_verify_body(&routes);
     assert!(
         !body.contains("totp_enabled"),
@@ -1637,7 +1808,17 @@ fn magic_link_verify_never_stamps_strong_auth_with_or_without_totp() {
     // A magic link proves email possession, not password knowledge, so it never stamps strong
     // auth.
     for totp in [false, true] {
-        let routes = render_routes_file("User", "user", "users", &[], totp, true);
+        let routes = render_routes_file(
+            "User",
+            "user",
+            "users",
+            &[],
+            AuthFeatures {
+                totp,
+                magic_link: true,
+                ..AuthFeatures::default()
+            },
+        );
         let body = magic_link_verify_body(&routes);
         assert!(
             !body.contains("step_up::set_last_strong_auth_at("),
@@ -1651,7 +1832,17 @@ fn magic_link_verify_clears_stale_totp_pending_under_totp() {
     // `rotate_id()` keeps session data, so an abandoned `totp_pending_*` handoff from an
     // earlier /login/verify would survive into the new session. Verify scrubs it, as password
     // login does, before writing the auth keys.
-    let routes = render_routes_file("User", "user", "users", &[], true, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = magic_link_verify_body(&routes);
     for key in [
         "session.remove(\"totp_pending_id\").await;",
@@ -1680,7 +1871,16 @@ fn magic_link_verify_clears_stale_totp_pending_under_totp() {
 #[test]
 fn magic_link_verify_without_totp_omits_pending_cleanup() {
     // Without --totp there is no /login/verify handoff and no pending keys to scrub.
-    let routes = render_routes_file("User", "user", "users", &[], false, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = magic_link_verify_body(&routes);
     assert!(
         !body.contains("totp_pending"),
@@ -1698,7 +1898,17 @@ fn magic_link_verify_clears_reauth_pw_ok_before_parking_and_promoting() {
 
     // Under --totp, drop the marker before the 2FA early-return, which skips the direct-path
     // cleanup.
-    let routes_totp = render_routes_file("User", "user", "users", &[], true, true);
+    let routes_totp = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body_totp = magic_link_verify_body(&routes_totp);
     assert!(
         body_totp.contains(REMOVE),
@@ -1724,7 +1934,16 @@ fn magic_link_verify_clears_reauth_pw_ok_before_parking_and_promoting() {
 
     // Without --totp the direct path drops it too, by a plain string key: that build has no
     // TOTP session-key references.
-    let routes = render_routes_file("User", "user", "users", &[], false, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = magic_link_verify_body(&routes);
     assert!(
         body.contains(REMOVE),
@@ -1745,7 +1964,17 @@ fn two_factor_disable_clears_magic_link_tokens_under_magic_link() {
     // A token issued while TOTP was on is sent to /login/verify by `if user.totp_enabled`. Once
     // 2FA is disabled the same token would log in on one factor, so the disable transaction
     // deletes the user's outstanding magic-link tokens.
-    let routes = render_routes_file("User", "user", "users", &[], true, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let start = routes
         .find("pub async fn two_factor_disable(")
         .expect("disable handler present");
@@ -1774,7 +2003,16 @@ fn two_factor_disable_clears_magic_link_tokens_under_magic_link() {
 #[test]
 fn two_factor_disable_without_magic_link_omits_token_clear() {
     // Without --magic-link the table does not exist, so referencing it would not compile.
-    let routes = render_routes_file("User", "user", "users", &[], true, false);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            ..AuthFeatures::default()
+        },
+    );
     let start = routes
         .find("pub async fn two_factor_disable(")
         .expect("disable handler present");
@@ -1814,7 +2052,17 @@ fn magic_link_config_knobs_are_unsigned_to_reject_negative_values() {
     // negative cooldown would put `cooldown_start` in the future and disable the per-email
     // throttle. The duration math casts them with `as i64`.
     for totp in [false, true] {
-        let routes = render_routes_file("User", "user", "users", &[], totp, true);
+        let routes = render_routes_file(
+            "User",
+            "user",
+            "users",
+            &[],
+            AuthFeatures {
+                totp,
+                magic_link: true,
+                ..AuthFeatures::default()
+            },
+        );
         assert!(
             routes.contains(
                 "autumn_web::time::SignedDuration::from_secs(email_cooldown_secs as i64)"
@@ -2029,14 +2277,16 @@ fn magic_link_composes_with_totp_passkeys_and_oauth() {
     let oauth = AuthOAuthOptions {
         providers: vec!["github".to_owned()],
     };
-    plan_auth_full_ex2(
+    plan_auth_full_ex(
         tmp.path(),
         "User",
         "20260508000000",
         &oauth,
-        true,
-        true,
-        true,
+        AuthFeatures {
+            totp: true,
+            passkeys: true,
+            magic_link: true,
+        },
     )
     .unwrap()
     .execute(Flags::default())
@@ -2634,7 +2884,7 @@ fn routes_file_emits_flash_messages() {
 /// call `crate::layout` with a per-page `current_path` and the flash arg.
 #[test]
 fn auth_views_render_through_shared_layout() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     assert!(
         !routes.contains("fn layout(title: &str, content: Markup)"),
         "the private 2-arg layout stub must be removed: {routes}"
@@ -2670,7 +2920,17 @@ fn auth_views_render_through_shared_layout() {
 /// also render through the shared `crate::layout`, with per-page paths.
 #[test]
 fn auth_totp_and_magic_link_views_render_through_shared_layout() {
-    let routes = render_routes_file("User", "user", "users", &[], true, true);
+    let routes = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     assert!(
         !routes.contains("fn layout(title: &str, content: Markup)"),
         "the private layout stub must be removed under --totp/--magic-link: {routes}"
@@ -2748,14 +3008,12 @@ fn plan_auth_for_revert_succeeds_without_shared_layout() {
     let oauth = AuthOAuthOptions {
         providers: Vec::new(),
     };
-    let plan = plan_auth_full_ex2_for_revert(
+    let plan = plan_auth_full_for_revert(
         tmp.path(),
         "User",
         "20260508000000",
         &oauth,
-        false,
-        false,
-        false,
+        AuthFeatures::default(),
     )
     .expect("destroy auth must build its revert plan without a shared layout");
     assert!(
@@ -2785,7 +3043,13 @@ fn routes_file_rotates_session_on_login() {
 
 #[test]
 fn routes_file_uses_configured_auth_session_key_for_policy_identity() {
-    let routes = render_routes_file("Account", "account", "accounts", &[], false, false);
+    let routes = render_routes_file(
+        "Account",
+        "account",
+        "accounts",
+        &[],
+        AuthFeatures::default(),
+    );
     assert!(
         routes.contains("State(state): State<AppState>"),
         "auth routes must receive AppState: {routes}"
@@ -2899,7 +3163,7 @@ fn handler_body<'a>(routes: &'a str, name: &str) -> &'a str {
 
 #[test]
 fn routes_file_has_change_password_and_email_handlers() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     for needle in [
         "pub async fn change_password_form(",
         "pub async fn change_password(",
@@ -2931,7 +3195,7 @@ fn routes_file_has_change_password_and_email_handlers() {
 
 #[test]
 fn change_password_post_carries_secured_and_step_up() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let pos = routes
         .find("pub async fn change_password(")
         .expect("change_password handler missing");
@@ -2954,7 +3218,7 @@ fn change_password_post_carries_secured_and_step_up() {
 
 #[test]
 fn change_email_post_carries_secured_and_step_up() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let pos = routes
         .find("pub async fn change_email(")
         .expect("change_email handler missing");
@@ -2976,7 +3240,7 @@ fn change_email_post_carries_secured_and_step_up() {
 
 #[test]
 fn change_password_verifies_current_rotates_and_revokes_others() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "change_password");
     assert!(
         body.contains("verify_password("),
@@ -3010,7 +3274,7 @@ fn change_password_verifies_current_rotates_and_revokes_others() {
 
 #[test]
 fn change_password_wrong_current_returns_422_and_no_update() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "change_password");
     let wrong_pos = body
         .find("Current password is incorrect.")
@@ -3030,7 +3294,7 @@ fn change_password_wrong_current_returns_422_and_no_update() {
 
 #[test]
 fn change_password_clears_reset_token() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "change_password");
     // The password write also clears any reset token: reset_password authenticates by the
     // unexpired reset_token_digest alone, so an older reset link could overwrite the new
@@ -3053,7 +3317,16 @@ fn change_password_clears_reset_token() {
 fn change_password_clears_magic_link_tokens_only_when_enabled() {
     // A magic link minted before the password change must not sign in afterwards. The table
     // exists only under --magic-link.
-    let with = render_routes_file("User", "user", "users", &[], false, true);
+    let with = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = handler_body(&with, "change_password");
     assert!(
         body.contains("magic_link_tokens::table.filter(magic_link_tokens::user_id.eq(user_id))"),
@@ -3071,7 +3344,7 @@ fn change_password_clears_magic_link_tokens_only_when_enabled() {
         "magic-link delete belongs inside the same transaction as the other revocations"
     );
 
-    let without = render_routes_file("User", "user", "users", &[], false, false);
+    let without = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body_without = handler_body(&without, "change_password");
     assert!(
         !body_without.contains("magic_link_tokens"),
@@ -3084,7 +3357,16 @@ fn reset_password_clears_magic_link_tokens_only_when_enabled() {
     // reset_password sets a new password and revokes sessions, so like change_password it
     // deletes outstanding magic-link tokens in the same transaction. Otherwise a link minted
     // before the reset stays valid.
-    let with = render_routes_file("User", "user", "users", &[], false, true);
+    let with = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = handler_body(&with, "reset_password");
     assert!(
         body.contains("magic_link_tokens::table.filter(magic_link_tokens::user_id.eq(user_id))"),
@@ -3104,7 +3386,7 @@ fn reset_password_clears_magic_link_tokens_only_when_enabled() {
         "magic-link delete belongs inside the reset transaction with the other revocations"
     );
 
-    let without = render_routes_file("User", "user", "users", &[], false, false);
+    let without = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body_without = handler_body(&without, "reset_password");
     assert!(
         !body_without.contains("magic_link_tokens"),
@@ -3116,7 +3398,17 @@ fn reset_password_clears_magic_link_tokens_only_when_enabled() {
 fn login_verify_reset_commit_clears_magic_link_tokens_only_when_enabled() {
     // For a 2FA account the reset commits in login_verify, which must also delete the
     // magic-link tokens once the commit succeeds (`updated == 1`).
-    let with = render_routes_file("User", "user", "users", &[], true, true);
+    let with = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = handler_body(&with, "login_verify");
     assert!(
         body.contains("magic_link_tokens::table")
@@ -3142,7 +3434,16 @@ fn login_verify_reset_commit_clears_magic_link_tokens_only_when_enabled() {
         "magic-link delete must be guarded on the parked reset committing"
     );
 
-    let without = render_routes_file("User", "user", "users", &[], true, false);
+    let without = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            totp: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body_without = handler_body(&without, "login_verify");
     assert!(
         !body_without.contains("magic_link_tokens"),
@@ -3155,7 +3456,7 @@ fn change_password_gates_other_session_revocation_on_opt_out() {
     // Other-device sign-out honours [auth.sessions].revoke_on_credential_change, like the
     // reset, TOTP and passkey paths. The current session is always rebound and reset tokens are
     // always cleared.
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "change_password");
     assert!(
         body.contains("state.config_arc().auth.sessions.revoke_on_credential_change"),
@@ -3186,7 +3487,7 @@ fn change_password_gates_other_session_revocation_on_opt_out() {
 
 #[test]
 fn change_email_guards_disabled_mail_first_and_stores_pending() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "change_email");
     // Like forgot_password, the disabled-mail guard runs before the session lookup.
     let disabled = body
@@ -3230,7 +3531,7 @@ fn change_email_prechecks_availability_before_sending() {
     // owner and no pending change stored (the confirm would hit the unique index). So the check
     // runs before the send and the persist, and the caller cannot tell a taken address from a
     // free one.
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "change_email");
     let precheck = body
         .find("users::email.eq(&new_email)")
@@ -3253,7 +3554,7 @@ fn change_email_prechecks_availability_before_sending() {
 
 #[test]
 fn confirm_email_change_swaps_address_and_stamps_confirmed() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "confirm_email_change");
     assert!(
         body.contains("pending_email.is_not_null()"),
@@ -3284,7 +3585,7 @@ fn confirm_email_change_swaps_address_and_stamps_confirmed() {
 
 #[test]
 fn confirm_email_change_clears_reset_token() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "confirm_email_change");
     // The address swap also clears any reset token, so a reset link sent to the old mailbox
     // cannot reset the moved account.
@@ -3305,7 +3606,16 @@ fn confirm_email_change_clears_reset_token() {
 #[test]
 fn confirm_email_change_clears_magic_link_tokens_only_when_enabled() {
     // A magic link sent to the old mailbox must not sign in after the address moves.
-    let with = render_routes_file("User", "user", "users", &[], false, true);
+    let with = render_routes_file(
+        "User",
+        "user",
+        "users",
+        &[],
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    );
     let body = handler_body(&with, "confirm_email_change");
     assert!(
         body.contains("magic_link_tokens::table.filter(magic_link_tokens::user_id.eq(user_id))"),
@@ -3323,7 +3633,7 @@ fn confirm_email_change_clears_magic_link_tokens_only_when_enabled() {
         "magic-link delete must follow the address swap in the same transaction"
     );
 
-    let without = render_routes_file("User", "user", "users", &[], false, false);
+    let without = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body_without = handler_body(&without, "confirm_email_change");
     assert!(
         !body_without.contains("magic_link_tokens"),
@@ -3333,7 +3643,7 @@ fn confirm_email_change_clears_magic_link_tokens_only_when_enabled() {
 
 #[test]
 fn account_page_links_to_change_password_and_email() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "account");
     assert!(
         body.contains(r#"href="/account/password""#),
@@ -3347,7 +3657,7 @@ fn account_page_links_to_change_password_and_email() {
 
 #[test]
 fn change_email_confirm_uses_secured_only_on_get_forms() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     for form_fn in ["change_password_form", "change_email_form"] {
         let pos = routes
             .find(&format!("pub async fn {form_fn}("))
@@ -4463,8 +4773,7 @@ fn adoption_migration_docs_include_pending_email() {
     let docs = render_docs_file(
         autumn_web::config::DatabaseBackend::Postgres,
         "User",
-        false,
-        false,
+        AuthFeatures::default(),
     );
     let up_marker = "-- migrations/<timestamp>_add_email_confirmation_to_{table}/up.sql";
     let down_marker = "-- migrations/<timestamp>_add_email_confirmation_to_{table}/down.sql";
@@ -4490,8 +4799,17 @@ fn magic_link_rejects_helper_name_collision() {
     // that name would create the table twice and overwrite the auth model.
     let tmp = project_with_main();
     for name in ["MagicLinkToken", "magic_link_token"] {
-        let err = plan_auth_with_providers_ex(tmp.path(), name, "20260508000000", &[], false, true)
-            .expect_err("magic_link_token collision must be rejected under --magic-link");
+        let err = plan_auth_with_providers_ex(
+            tmp.path(),
+            name,
+            "20260508000000",
+            &[],
+            AuthFeatures {
+                magic_link: true,
+                ..AuthFeatures::default()
+            },
+        )
+        .expect_err("magic_link_token collision must be rejected under --magic-link");
         assert!(
             matches!(err, GenerateError::InvalidName(_, _)),
             "expected InvalidName for {name}, got {err:?}"
@@ -4503,8 +4821,7 @@ fn magic_link_rejects_helper_name_collision() {
             "MagicLinkToken",
             "20260508000000",
             &[],
-            false,
-            false,
+            AuthFeatures::default()
         )
         .is_ok(),
         "magic_link_token name must be allowed without --magic-link"
@@ -4522,15 +4839,30 @@ fn magic_link_rejects_existing_magic_link_tokens_table() {
         "diesel::table! {\n    magic_link_tokens (id) {\n        id -> Int8,\n    }\n}\n",
     )
     .unwrap();
-    let err = plan_auth_with_providers_ex(tmp.path(), "User", "20260508000000", &[], false, true)
-        .expect_err("existing magic_link_tokens table must be rejected under --magic-link");
+    let err = plan_auth_with_providers_ex(
+        tmp.path(),
+        "User",
+        "20260508000000",
+        &[],
+        AuthFeatures {
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    )
+    .expect_err("existing magic_link_tokens table must be rejected under --magic-link");
     assert!(
         matches!(err, GenerateError::InvalidName(_, _)),
         "expected InvalidName, got {err:?}"
     );
     assert!(
-        plan_auth_with_providers_ex(tmp.path(), "User", "20260508000000", &[], false, false)
-            .is_ok(),
+        plan_auth_with_providers_ex(
+            tmp.path(),
+            "User",
+            "20260508000000",
+            &[],
+            AuthFeatures::default()
+        )
+        .is_ok(),
         "existing magic_link_tokens table is irrelevant without --magic-link"
     );
 }
@@ -6068,8 +6400,10 @@ fn passkey_plan(tmp: &std::path::Path) -> Plan {
         "User",
         "20260508000000",
         &AuthOAuthOptions::default(),
-        false,
-        true,
+        AuthFeatures {
+            passkeys: true,
+            ..AuthFeatures::default()
+        },
     )
     .unwrap()
 }
@@ -6292,10 +6626,20 @@ fn passkeys_can_combine_with_oauth_and_totp() {
     let oauth = AuthOAuthOptions {
         providers: vec!["github".to_owned()],
     };
-    plan_auth_full_ex(tmp.path(), "User", "20260508000000", &oauth, true, true)
-        .unwrap()
-        .execute(Flags::default())
-        .unwrap();
+    plan_auth_full_ex(
+        tmp.path(),
+        "User",
+        "20260508000000",
+        &oauth,
+        AuthFeatures {
+            totp: true,
+            passkeys: true,
+            ..AuthFeatures::default()
+        },
+    )
+    .unwrap()
+    .execute(Flags::default())
+    .unwrap();
     assert!(tmp.path().join("src/routes/passkeys.rs").exists());
     assert!(tmp.path().join("src/routes/oauth.rs").exists());
     let routes = fs::read_to_string(tmp.path().join("src/routes/auth.rs")).unwrap();
@@ -6903,7 +7247,7 @@ fn schedule_helper(routes: &str) -> &str {
 /// session and remember chain of the account.
 #[test]
 fn schedule_account_deletion_revokes_all_credentials_in_one_txn() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let helper = schedule_helper(&routes);
     let txn_at = helper
         .find(".transaction::<")
@@ -6926,7 +7270,7 @@ fn schedule_account_deletion_revokes_all_credentials_in_one_txn() {
 /// #3915: the self-service and the admin route both use the helper.
 #[test]
 fn both_deletion_routes_use_schedule_account_deletion() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     for (handler, call) in [
         (
             "delete_account",
@@ -6949,7 +7293,7 @@ fn both_deletion_routes_use_schedule_account_deletion() {
 /// #3915: a wrong confirmation must not sign the user out anywhere.
 #[test]
 fn delete_account_revokes_only_after_confirmation_matches() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "delete_account");
     let confirm_at = body
         .find("form.confirmation.trim() != \"DELETE\"")
@@ -6964,7 +7308,7 @@ fn delete_account_revokes_only_after_confirmation_matches() {
 /// `remember_me` cannot sign the user in again on the next request.
 #[test]
 fn delete_account_clears_remember_cookie() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let body = handler_body(&routes, "delete_account");
     assert!(
         body.contains("append_set_cookie(&mut response, &build_remember_clear_cookie("),
@@ -6980,7 +7324,7 @@ fn delete_account_clears_remember_cookie() {
 /// undo an erasure without the password.
 #[test]
 fn cancel_delete_account_requires_step_up() {
-    let routes = render_routes_file("User", "user", "users", &[], false, false);
+    let routes = render_routes_file("User", "user", "users", &[], AuthFeatures::default());
     let fn_at = routes
         .find("pub async fn cancel_delete_account(")
         .expect("cancel_delete_account missing");

@@ -1009,24 +1009,21 @@ fn build_table(
             },
         );
         let is_pk = primary_key.iter().any(|c| c == &row.column_name);
+        let key = KeyColumn {
+            is_primary_key: is_pk,
+            primary_key,
+            owns_sequence: row.owns_sequence,
+        };
         let mut column = Column::new(row.column_name.clone(), ty.clone());
         column.nullable = row.is_nullable.eq_ignore_ascii_case("YES");
         column.primary_key = is_pk;
         column.unique = unique_columns.contains(row.column_name.as_str());
-        column.default = normalize_default(
-            row.column_default.as_deref(),
-            &ty,
-            is_pk,
-            primary_key,
-            row.owns_sequence,
-        );
+        column.default = normalize_default(row.column_default.as_deref(), &ty, key);
         // Reads the raw default: `normalize_default` strips an owned int8 serial's default.
         column.serial = serial_kind_for(
             row.column_default.as_deref(),
             &ty,
-            is_pk,
-            primary_key,
-            row.owns_sequence,
+            key,
             row.is_identity.eq_ignore_ascii_case("YES"),
         );
         if row.is_identity.eq_ignore_ascii_case("YES") {
@@ -1302,6 +1299,24 @@ fn is_own_pg_type(target: &str, ty: &ColumnType) -> bool {
     false
 }
 
+/// The primary-key facts of one introspected column.
+#[derive(Debug, Clone, Copy)]
+struct KeyColumn<'a> {
+    /// The column is part of the primary key.
+    is_primary_key: bool,
+    /// Every primary-key column of the table.
+    primary_key: &'a [String],
+    /// The column owns the sequence its default allocates from.
+    owns_sequence: bool,
+}
+
+impl KeyColumn<'_> {
+    /// The column is the whole primary key.
+    const fn is_sole_primary_key(&self) -> bool {
+        self.is_primary_key && self.primary_key.len() == 1
+    }
+}
+
 /// Normalize a raw Postgres `column_default` string into a [`ColumnDefault`],
 /// matching what the model IR records so a round-trip diff is empty.
 ///
@@ -1328,9 +1343,7 @@ fn is_own_pg_type(target: &str, ty: &ColumnType) -> bool {
 fn normalize_default(
     raw: Option<&str>,
     ty: &ColumnType,
-    is_primary_key: bool,
-    primary_key: &[String],
-    owns_sequence: bool,
+    key: KeyColumn<'_>,
 ) -> Option<ColumnDefault> {
     let raw = raw?.trim();
     if raw.is_empty() {
@@ -1340,7 +1353,7 @@ fn normalize_default(
     if lowered == "now()" || lowered == "current_timestamp" {
         return Some(ColumnDefault::Now);
     }
-    if normalize_serial_pk_default(&lowered, ty, is_primary_key, primary_key, owns_sequence) {
+    if normalize_serial_pk_default(&lowered, ty, key) {
         return None;
     }
     Some(ColumnDefault::Sql(
@@ -1374,18 +1387,11 @@ fn normalize_default(
 /// KEY` — recreating it as a plain `INTEGER PRIMARY KEY` would silently drop the
 /// sequence. A plain int PK with no default stays default-less and so recreates as a
 /// plain integer PK (no auto-increment).
-fn normalize_serial_pk_default(
-    lowered_default: &str,
-    ty: &ColumnType,
-    is_primary_key: bool,
-    primary_key: &[String],
-    owns_sequence: bool,
-) -> bool {
-    is_primary_key
-        && primary_key.len() == 1
+fn normalize_serial_pk_default(lowered_default: &str, ty: &ColumnType, key: KeyColumn<'_>) -> bool {
+    key.is_sole_primary_key()
         && matches!(ty, ColumnType::Int64)
         && lowered_default.starts_with("nextval(")
-        && owns_sequence
+        && key.owns_sequence
 }
 
 /// The [`SerialKind`] marker for a column: `Some` only for a single-column integer
@@ -1403,22 +1409,19 @@ fn normalize_serial_pk_default(
 fn serial_kind_for(
     raw_default: Option<&str>,
     ty: &ColumnType,
-    is_primary_key: bool,
-    primary_key: &[String],
-    owns_sequence: bool,
+    key: KeyColumn<'_>,
     is_identity: bool,
 ) -> Option<SerialKind> {
     // Not applicable (`None`, compatible in the diff): a non-PK or composite-PK column, an
     // identity column (it has its own marker) or a non-integer type.
-    if !is_primary_key
-        || primary_key.len() != 1
+    if !key.is_sole_primary_key()
         || is_identity
         || !matches!(ty, ColumnType::Int32 | ColumnType::Int64)
     {
         return None;
     }
     // Reads the raw default: `normalize_default` strips an owned int8 serial's default.
-    if owns_sequence
+    if key.owns_sequence
         && raw_default
             .map(|d| d.trim().to_ascii_lowercase())
             .is_some_and(|d| d.starts_with("nextval("))
@@ -2960,14 +2963,24 @@ mod tests {
 
     #[test]
     fn normalize_default_now_variants() {
-        let now = normalize_default(Some("now()"), &ColumnType::Timestamp, false, &[], false);
+        let now = normalize_default(
+            Some("now()"),
+            &ColumnType::Timestamp,
+            KeyColumn {
+                is_primary_key: false,
+                primary_key: &[],
+                owns_sequence: false,
+            },
+        );
         assert_eq!(now, Some(ColumnDefault::Now));
         let ct = normalize_default(
             Some("CURRENT_TIMESTAMP"),
             &ColumnType::TimestampTz,
-            false,
-            &[],
-            false,
+            KeyColumn {
+                is_primary_key: false,
+                primary_key: &[],
+                owns_sequence: false,
+            },
         );
         assert_eq!(ct, Some(ColumnDefault::Now));
     }
@@ -2978,7 +2991,17 @@ mod tests {
     /// empty instead of emitting a no-op `ALTER COLUMN` forever.
     #[test]
     fn normalize_default_strips_redundant_own_type_cast_on_literals() {
-        let norm = |raw: &str, ty: &ColumnType| normalize_default(Some(raw), ty, false, &[], false);
+        let norm = |raw: &str, ty: &ColumnType| {
+            normalize_default(
+                Some(raw),
+                ty,
+                KeyColumn {
+                    is_primary_key: false,
+                    primary_key: &[],
+                    owns_sequence: false,
+                },
+            )
+        };
         assert_eq!(
             norm("'{}'::text", &ColumnType::Text),
             Some(ColumnDefault::Sql("'{}'".to_owned()))
@@ -3019,7 +3042,17 @@ mod tests {
     /// value), or a cast over a non-literal expression.
     #[test]
     fn normalize_default_preserves_load_bearing_casts_verbatim() {
-        let norm = |raw: &str, ty: &ColumnType| normalize_default(Some(raw), ty, false, &[], false);
+        let norm = |raw: &str, ty: &ColumnType| {
+            normalize_default(
+                Some(raw),
+                ty,
+                KeyColumn {
+                    is_primary_key: false,
+                    primary_key: &[],
+                    owns_sequence: false,
+                },
+            )
+        };
         // A cast to a different type than the column's.
         assert_eq!(
             norm("'{}'::integer", &ColumnType::Text),
@@ -3079,8 +3112,15 @@ mod tests {
         for table in &mut baseline {
             for column in &mut table.columns {
                 if column.name == "title" {
-                    column.default =
-                        normalize_default(Some("'{}'::text"), &column.ty, false, &[], false);
+                    column.default = normalize_default(
+                        Some("'{}'::text"),
+                        &column.ty,
+                        KeyColumn {
+                            is_primary_key: false,
+                            primary_key: &[],
+                            owns_sequence: false,
+                        },
+                    );
                 }
             }
         }
@@ -3103,11 +3143,27 @@ mod tests {
     #[test]
     fn normalize_default_null_is_none() {
         assert_eq!(
-            normalize_default(None, &ColumnType::Text, false, &[], false),
+            normalize_default(
+                None,
+                &ColumnType::Text,
+                KeyColumn {
+                    is_primary_key: false,
+                    primary_key: &[],
+                    owns_sequence: false
+                }
+            ),
             None
         );
         assert_eq!(
-            normalize_default(Some("  "), &ColumnType::Text, false, &[], false),
+            normalize_default(
+                Some("  "),
+                &ColumnType::Text,
+                KeyColumn {
+                    is_primary_key: false,
+                    primary_key: &[],
+                    owns_sequence: false
+                }
+            ),
             None
         );
     }
@@ -3118,9 +3174,12 @@ mod tests {
         let d = normalize_default(
             Some("nextval('posts_id_seq'::regclass)"),
             &ColumnType::Int64,
-            true,
-            &pk,
-            true, // owns its sequence — conventional BIGSERIAL
+            // owns its sequence — conventional BIGSERIAL
+            KeyColumn {
+                is_primary_key: true,
+                primary_key: &pk,
+                owns_sequence: true,
+            },
         );
         assert_eq!(
             d, None,
@@ -3136,9 +3195,12 @@ mod tests {
         let d = normalize_default(
             Some("nextval('global_ids'::regclass)"),
             &ColumnType::Int64,
-            true,
-            &pk,
-            false, // does NOT own the sequence — shared/custom
+            // does NOT own the sequence — shared/custom
+            KeyColumn {
+                is_primary_key: true,
+                primary_key: &pk,
+                owns_sequence: false,
+            },
         );
         assert_eq!(
             d,
@@ -3157,9 +3219,12 @@ mod tests {
         let d = normalize_default(
             Some("nextval('counters_id_seq'::regclass)"),
             &ColumnType::Int32,
-            true,
-            &pk,
-            true, // even an owned int4 serial keeps its default (int4 is never stripped)
+            // even an owned int4 serial keeps its default (int4 is never stripped)
+            KeyColumn {
+                is_primary_key: true,
+                primary_key: &pk,
+                owns_sequence: true,
+            },
         );
         assert_eq!(
             d,
@@ -3173,7 +3238,15 @@ mod tests {
     #[test]
     fn normalize_int4_pk_without_default_stays_none() {
         let pk = vec!["id".to_owned()];
-        let d = normalize_default(None, &ColumnType::Int32, true, &pk, false);
+        let d = normalize_default(
+            None,
+            &ColumnType::Int32,
+            KeyColumn {
+                is_primary_key: true,
+                primary_key: &pk,
+                owns_sequence: false,
+            },
+        );
         assert_eq!(d, None, "a plain int4 PK carries no default");
     }
 
@@ -3183,9 +3256,11 @@ mod tests {
         let d = normalize_default(
             Some("nextval('counter_seq'::regclass)"),
             &ColumnType::Int64,
-            false,
-            &[],
-            true,
+            KeyColumn {
+                is_primary_key: false,
+                primary_key: &[],
+                owns_sequence: true,
+            },
         );
         assert!(matches!(d, Some(ColumnDefault::Sql(_))));
     }
@@ -3198,9 +3273,11 @@ mod tests {
             serial_kind_for(
                 Some("nextval('posts_id_seq'::regclass)"),
                 &ColumnType::Int64,
-                true,
-                &pk,
-                true,
+                KeyColumn {
+                    is_primary_key: true,
+                    primary_key: &pk,
+                    owns_sequence: true
+                },
                 false
             ),
             Some(SerialKind::BigSerial)
@@ -3210,16 +3287,27 @@ mod tests {
             serial_kind_for(
                 Some("nextval('counters_id_seq'::regclass)"),
                 &ColumnType::Int32,
-                true,
-                &pk,
-                true,
+                KeyColumn {
+                    is_primary_key: true,
+                    primary_key: &pk,
+                    owns_sequence: true
+                },
                 false
             ),
             Some(SerialKind::Serial)
         );
         // A plain BIGINT PK → `Plain`; `None` is reserved for legacy snapshots.
         assert_eq!(
-            serial_kind_for(None, &ColumnType::Int64, true, &pk, false, false),
+            serial_kind_for(
+                None,
+                &ColumnType::Int64,
+                KeyColumn {
+                    is_primary_key: true,
+                    primary_key: &pk,
+                    owns_sequence: false
+                },
+                false
+            ),
             Some(SerialKind::Plain)
         );
         // A non-owned sequence default is not a serial → `Plain`.
@@ -3227,9 +3315,11 @@ mod tests {
             serial_kind_for(
                 Some("nextval('global_ids'::regclass)"),
                 &ColumnType::Int64,
-                true,
-                &pk,
-                false,
+                KeyColumn {
+                    is_primary_key: true,
+                    primary_key: &pk,
+                    owns_sequence: false
+                },
                 false
             ),
             Some(SerialKind::Plain)
@@ -3239,21 +3329,41 @@ mod tests {
             serial_kind_for(
                 Some("nextval('c_seq'::regclass)"),
                 &ColumnType::Int64,
-                false,
-                &[],
-                true,
+                KeyColumn {
+                    is_primary_key: false,
+                    primary_key: &[],
+                    owns_sequence: true
+                },
                 false
             ),
             None
         );
         // A UUID PK → None (the serial-vs-plain distinction is integer-only).
         assert_eq!(
-            serial_kind_for(None, &ColumnType::Uuid, true, &pk, false, false),
+            serial_kind_for(
+                None,
+                &ColumnType::Uuid,
+                KeyColumn {
+                    is_primary_key: true,
+                    primary_key: &pk,
+                    owns_sequence: false
+                },
+                false
+            ),
             None
         );
         // An identity PK → None; the `identity` marker carries it.
         assert_eq!(
-            serial_kind_for(None, &ColumnType::Int64, true, &pk, false, true),
+            serial_kind_for(
+                None,
+                &ColumnType::Int64,
+                KeyColumn {
+                    is_primary_key: true,
+                    primary_key: &pk,
+                    owns_sequence: false
+                },
+                true
+            ),
             None
         );
     }
@@ -3342,9 +3452,11 @@ mod tests {
         let d = normalize_default(
             Some("gen_random_uuid()"),
             &ColumnType::Uuid,
-            true,
-            &pk,
-            false,
+            KeyColumn {
+                is_primary_key: true,
+                primary_key: &pk,
+                owns_sequence: false,
+            },
         );
         assert_eq!(d, Some(ColumnDefault::Sql("gen_random_uuid()".to_owned())));
     }

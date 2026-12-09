@@ -127,6 +127,15 @@ impl std::fmt::Display for ReplicaError {
     }
 }
 
+/// The two opt-ins of `autumn db replica restore`.
+#[derive(Debug, Clone, Copy)]
+struct RestoreGuards {
+    /// `--force`: restore into a profile the CLI treats as public.
+    force: bool,
+    /// `--overwrite`: replace a file that is already at the destination.
+    overwrite: bool,
+}
+
 /// Entry point dispatched from `main`.
 pub fn run(command: &ReplicaCommand) {
     eprintln!("\u{1F342} autumn db replica\n");
@@ -141,8 +150,10 @@ pub fn run(command: &ReplicaCommand) {
             profile.as_deref(),
             timestamp.as_deref(),
             output.as_ref(),
-            *force,
-            *overwrite,
+            RestoreGuards {
+                force: *force,
+                overwrite: *overwrite,
+            },
         ),
         ReplicaCommand::Status { profile, json } => run_status(profile.as_deref(), *json),
         ReplicaCommand::Verify { profile } => run_verify(profile.as_deref()),
@@ -335,9 +346,9 @@ fn run_restore(
     profile: Option<&str>,
     timestamp: Option<&str>,
     output: Option<&PathBuf>,
-    force: bool,
-    overwrite: bool,
+    guards: RestoreGuards,
 ) -> Result<(), ReplicaError> {
+    let RestoreGuards { force, overwrite } = guards;
     let loaded = load(profile)?;
     let target = parse_timestamp(timestamp)?;
 

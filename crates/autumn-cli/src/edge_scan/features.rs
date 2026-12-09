@@ -442,19 +442,28 @@ pub fn enabled_features_from_manifest_for_resolver(
     requested: &[&str],
     resolver_v1: bool,
 ) -> BTreeSet<String> {
-    enabled_features_with_defaults(manifest, requested, resolver_v1, true)
+    enabled_features_with_defaults(manifest, requested, resolver_v1, DefaultFeatures::On)
 }
 
-/// [`enabled_features_from_manifest_for_resolver`], with `seed_default`
-/// false for `--no-default-features`: the `default` set is then on only when
-/// `requested` names it. Its definition stays, so `--features default`
+/// Whether the build turns on the `default` feature set without being asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultFeatures {
+    /// A plain build: `default` is on.
+    On,
+    /// `--no-default-features`: `default` is on only when asked for by name.
+    Off,
+}
+
+/// [`enabled_features_from_manifest_for_resolver`], with
+/// [`DefaultFeatures::Off`] for `--no-default-features`: the `default` set is
+/// then on only when `requested` names it. Its definition stays, so `--features default`
 /// still turns its members on, as Cargo does.
 #[must_use]
 pub fn enabled_features_with_defaults(
     manifest: &str,
     requested: &[&str],
     resolver_v1: bool,
-    seed_default: bool,
+    defaults: DefaultFeatures,
 ) -> BTreeSet<String> {
     let mut enabled = BTreeSet::new();
     let table = toml::from_str::<toml::Table>(manifest).ok();
@@ -472,7 +481,7 @@ pub fn enabled_features_with_defaults(
         .and_then(|features| features.get("default"))
         .and_then(toml::Value::as_array);
     let mut queue: Vec<String> = Vec::new();
-    if let Some(members) = default_members.filter(|_| seed_default) {
+    if let Some(members) = default_members.filter(|_| defaults == DefaultFeatures::On) {
         queue.push("default".to_owned());
         queue.extend(
             members

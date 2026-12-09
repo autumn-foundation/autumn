@@ -161,17 +161,14 @@ fn measure_scaling(
 /// In `--dry-run` mode prints the budget table without building anything.
 /// Otherwise locates the workspace `autumn-web`, runs the sizing sweep, and
 /// emits a scaling report.
-#[allow(clippy::fn_params_excessive_bools)]
 pub fn run_scaling(
     sizes_csv: &str,
     runs: u32,
-    output: Option<&str>,
-    json: bool,
-    fail_on_regression: bool,
-    dry_run: bool,
+    sink: crate::dev_loop_bench::ReportSink<'_>,
+    mode: crate::dev_loop_bench::BenchMode,
     baseline_path: Option<&str>,
 ) -> i32 {
-    if dry_run {
+    if mode == crate::dev_loop_bench::BenchMode::DryRun {
         return run_scaling_dry_run();
     }
 
@@ -222,7 +219,7 @@ pub fn run_scaling(
         }
     };
     let report = build_scaling_report(&measurements, baseline.as_ref());
-    emit_scaling_report(&report, json, output, fail_on_regression)
+    emit_scaling_report(&report, sink)
 }
 
 #[cfg(test)]
@@ -261,20 +258,38 @@ mod tests {
     #[test]
     fn run_scaling_dry_run_returns_zero() {
         assert_eq!(
-            run_scaling("1,25,50,100", 3, None, false, false, true, None),
+            run_scaling(
+                "1,25,50,100",
+                3,
+                crate::dev_loop_bench::ReportSink::default(),
+                crate::dev_loop_bench::BenchMode::DryRun,
+                None
+            ),
             0
         );
     }
 
     #[test]
     fn run_scaling_rejects_zero_runs() {
-        let exit = run_scaling("1,100", 0, None, false, false, false, None);
+        let exit = run_scaling(
+            "1,100",
+            0,
+            crate::dev_loop_bench::ReportSink::default(),
+            crate::dev_loop_bench::BenchMode::Measure,
+            None,
+        );
         assert_eq!(exit, 1, "zero runs must be rejected");
     }
 
     #[test]
     fn run_scaling_rejects_invalid_sizes() {
-        let exit = run_scaling("abc", 1, None, false, false, false, None);
+        let exit = run_scaling(
+            "abc",
+            1,
+            crate::dev_loop_bench::ReportSink::default(),
+            crate::dev_loop_bench::BenchMode::Measure,
+            None,
+        );
         assert_eq!(exit, 1, "invalid sizes must be rejected");
     }
 

@@ -110,9 +110,11 @@ pub(super) fn render_migration_up(
     backend: autumn_web::config::DatabaseBackend,
     snake_name: &str,
     table: &str,
-    totp: bool,
-    magic_link: bool,
+    features: super::AuthFeatures,
 ) -> String {
+    let super::AuthFeatures {
+        totp, magic_link, ..
+    } = features;
     let d = AuthDdl::for_backend(backend);
     // TOTP columns are inserted after password_digest so the column order
     // matches the generated model struct and `schema.rs` block.
@@ -239,9 +241,11 @@ pub(super) fn render_migration_up(
 pub(super) fn render_migration_down(
     snake_name: &str,
     table: &str,
-    totp: bool,
-    magic_link: bool,
+    features: super::AuthFeatures,
 ) -> String {
+    let super::AuthFeatures {
+        totp, magic_link, ..
+    } = features;
     // Drop the dependent tables first so the FK constraints are satisfied.
     let sess_table = sessions_table_name(snake_name);
     let rem_table = remember_table_name(snake_name);

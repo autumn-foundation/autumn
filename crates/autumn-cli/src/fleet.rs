@@ -195,7 +195,15 @@ mod imp {
                 profile,
                 open,
                 json,
-            } => list(&Target::load(profile.as_deref())?, *open, *json),
+            } => list(
+                &Target::load(profile.as_deref())?,
+                *open,
+                if *json {
+                    ListOutput::Json
+                } else {
+                    ListOutput::Table
+                },
+            ),
             FleetCommand::Migrate {
                 profile,
                 concurrency,
@@ -451,7 +459,14 @@ mod imp {
         (latest, Some(pending))
     }
 
-    fn list(target: &Target, open: bool, json: bool) -> Result<(), String> {
+    /// How `autumn fleet list` prints its rows.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum ListOutput {
+        Table,
+        Json,
+    }
+
+    fn list(target: &Target, open: bool, output: ListOutput) -> Result<(), String> {
         let fleet = target.build(Vec::new())?;
         let rt = runtime()?;
         let keys = rt.block_on(fleet.list()).map_err(|e| e.to_string())?;
@@ -488,7 +503,7 @@ mod imp {
             rows.push(row);
         }
 
-        if json {
+        if output == ListOutput::Json {
             println!("{}", serde_json::Value::Array(rows));
         } else {
             print_table(&rows, open);
