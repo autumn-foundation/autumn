@@ -159,6 +159,71 @@ flowchart LR
 1. Run the capsule inside the tenant's object. The object reads
    `ctx.storage.sql` synchronously, so `Capsule.runSync` needs no replay.
 2. Publish on `CacheEdgeKv` writes, behind an opt-in.
-3. Run the bundle with `--store durable-object` in workerd in the
-   edge-conformance job.
-4. Revisit D1 read replicas and the `needs(sql)` capability.
+3. Revisit D1 read replicas and the `needs(sql)` capability.
+4. Edge identity from the store. See the next section.
+
+## Follow-On: Edge Identity From the Store
+
+ADR-0005 keeps authentication at the host. The host checks the session
+cookie, asks an authoritative store if the session is live, and gives the
+capsule only `EdgeIdentity`. ADR-0005 also says that the store must give
+read-after-write, so that a sign-out takes effect at once. Workers KV does
+not give that. A Durable Object does: each object runs its reads and
+writes in order. So the tenant's object can be the session store for
+`needs(identity)` routes.
+
+Sign-in, sign-up and password changes stay at the origin. The edge only
+reads.
+
+### Records
+
+The origin publishes one record for each live session, in the tenant's
+object, with the publish contract above:
+
+| Key | Value |
+|---|---|
+| `session:<hex SHA-256 of the session id>` | `{"user_id", "roles", "expires_at"}` (JSON, unix seconds) |
+
+- The key holds a hash, not the session id. A copy of the store does not
+  give a credential that works.
+- The value holds only the claims that `EdgeIdentity` carries. No email,
+  no name, no other session data.
+- The version is the session's write counter. A sign-out publishes `null`
+  for the key.
+
+### Worker
+
+The bundle passes an `identity` resolver to `createEdgeGateway`:
+
+1. Read the session cookie (`session.cookie_name`). Split it into
+   `<id>.<hmac hex>`. Check the HMAC with Web Crypto against the current
+   and previous signing keys, as `verified_session_id` does at the origin.
+   The keys are Worker secrets. The capsule never sees them, the cookie or
+   the session id.
+2. Read `session:<hash>` from the request's shard.
+3. Give `{user_id, roles}` when the record exists and `expires_at` is in
+   the future. Else give `null`.
+
+A bad cookie, a missing record or an expired record is an unauthenticated
+miss. A store failure throws. In both cases a `needs(identity)` route falls
+through to the origin (ADR-0005).
+
+### Sign-Out
+
+The origin sends the tombstone before it answers the sign-out request. If
+the publish fails, the origin answers with an error and the session stays
+live at the origin too. So the origin and the edge do not disagree. A short
+`expires_at` (shorter than the cookie's max age) limits the time a lost
+tombstone can matter.
+
+### Work
+
+- `autumn-edge` JS host: `sessionIdentity({ cookieName, keys, store })`,
+  with tests for a bad signature, a previous key, a tombstone, an expired
+  record, a store failure and a cookie from another tenant.
+- `autumn edge bundle`: `--identity session`, which needs
+  `--store durable-object`, and a secret for the signing keys.
+- `autumn-plugin-cloudflare`: publish session records on sign-in, and a
+  tombstone on sign-out and on session expiry.
+- The workerd CI step: sign in at the origin, read a `needs(identity)` page
+  at the edge, sign out, and see the next request fall through.
