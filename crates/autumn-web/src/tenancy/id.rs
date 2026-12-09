@@ -267,6 +267,21 @@ mod tests {
     }
 
     #[test]
+    fn display_tenant_id_reads_the_id_or_default() {
+        use super::super::DisplayTenantId;
+        assert_eq!(TenantId::new("acme").tenant_id_str(), "acme");
+        assert_eq!(Some(TenantId::new("acme")).tenant_id_str(), "acme");
+        assert_eq!(None::<TenantId>.tenant_id_str(), "default");
+    }
+
+    #[test]
+    fn openapi_schema_is_a_string() {
+        use crate::openapi::OpenApiSchema;
+        assert_eq!(TenantId::schema_name(), "string");
+        assert_eq!(TenantId::schema(), serde_json::json!({ "type": "string" }));
+    }
+
+    #[test]
     fn debug_names_the_type() {
         assert_eq!(format!("{:?}", TenantId::new("acme")), "TenantId(\"acme\")");
     }
