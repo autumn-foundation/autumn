@@ -629,3 +629,237 @@ fn the_report_names_its_level_floor_and_handles_bare_lines() {
     assert!(report.contains("e.g. word word"), "{report}");
     assert!(report.contains('…'), "{report}");
 }
+
+// --- panic sites -----------------------------------------------------------
+
+/// The frames an Autumn panic event carries with `RUST_BACKTRACE=1`: the
+/// reporting hook, the panic machinery, the indexing code, then the app.
+fn panic_frames(app_frame: &str) -> String {
+    [
+        "   0: autumn_web::reporting::ensure_panic_hook::{closure#0}::{closure#0}",
+        "   1: std::panicking::panic_with_hook",
+        "   2: std::panicking::panic_handler::{closure#0}",
+        "   3: std::sys::backtrace::__rust_end_short_backtrace::<std::panicking::panic_handler::{closure#0}, !>",
+        "   4: __rustc::rust_begin_unwind",
+        "   5: core::panicking::panic_fmt",
+        "   6: core::panicking::panic_bounds_check",
+        "   7: <usize as core::slice::index::SliceIndex<[T]>>::index",
+        "   8: <alloc::vec::Vec<T, A> as core::ops::index::Index<I>>::index",
+        &format!("   9: {app_frame}"),
+        "             at ./src/main.rs:41:5",
+        "  10: <F as axum::handler::Handler<(M, T1), S>>::call::{closure#0}",
+        "  11: autumn_web::middleware::request_id::RequestIdLayer::call::{closure#0}",
+        "  12: tokio::runtime::task::harness::Harness<T, S>::poll",
+        "  13: std::thread::local::LocalKey<T>::with",
+        "  14: main",
+        "  15: __libc_start_main_impl",
+        "  16: _start",
+    ]
+    .join("\n")
+}
+
+/// The panic event Autumn's log reporter writes, as one JSON line.
+fn panic_json(message: &str, route: &str, backtrace: &str) -> String {
+    let fields = serde_json::json!({
+        "message": format!("handler panic captured: {message}"),
+        "status": "500 Internal Server Error",
+        "method": "GET",
+        "route": route,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "backtrace": backtrace,
+    });
+    serde_json::json!({
+        "timestamp": "2026-12-10T07:18:41.047507Z",
+        "level": "ERROR",
+        "fields": fields,
+        "target": "autumn_web::reporting",
+    })
+    .to_string()
+}
+
+const NO_BACKTRACE: &str = "(set RUST_BACKTRACE=1 to capture)";
+
+#[test]
+fn the_panic_site_is_the_first_frame_past_the_panic_machinery() {
+    assert_eq!(
+        panic_site(&panic_frames("shop::orders::show::{closure#0}")).as_deref(),
+        Some("shop::orders::show::{closure#0}")
+    );
+    // A frame written with its symbol hash names the same site.
+    assert_eq!(
+        panic_site(&panic_frames("shop::orders::show::h0123456789abcdef")).as_deref(),
+        Some("shop::orders::show")
+    );
+    // A panic inside the framework is the framework's site.
+    assert_eq!(
+        panic_site(&panic_frames("autumn_web::form::Form<T>::parse")).as_deref(),
+        Some("autumn_web::form::Form<T>::parse")
+    );
+    // A trait impl on an app type is the app's frame.
+    assert_eq!(
+        panic_site(&panic_frames("<shop::Cart as core::ops::Drop>::drop")).as_deref(),
+        Some("<shop::Cart as core::ops::Drop>::drop")
+    );
+}
+
+#[test]
+fn a_backtrace_with_no_site_past_the_machinery_has_none() {
+    assert_eq!(panic_site(NO_BACKTRACE), None);
+    assert_eq!(panic_site(""), None);
+    // The two frames every Autumn panic shares say nothing about where.
+    assert_eq!(
+        panic_site(
+            "   0: autumn_web::reporting::ensure_panic_hook::{closure#0}::{closure#0}\n   1: std::panicking::panic_with_hook"
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_backtrace_field_leaves_the_text_and_gives_the_site() {
+    let line = panic_json("boom 7", "/e/panic/{n}", &panic_frames("shop::boom"));
+    let event = parse_event(&line).expect("a JSON event");
+    assert_eq!(event.site.as_deref(), Some("shop::boom"));
+    assert!(!event.text.contains("backtrace"), "{}", event.text);
+    assert!(!event.text.contains("panicking"), "{}", event.text);
+    assert!(event.text.starts_with("handler panic captured: boom 7"));
+
+    // The placeholder written without RUST_BACKTRACE leaves the text too, so
+    // the same panic reads the same with the variable set or unset.
+    let unset = parse_event(&panic_json("boom 7", "/e/panic/{n}", NO_BACKTRACE)).expect("event");
+    assert_eq!(unset.site, None);
+    assert_eq!(unset.text, event.text);
+}
+
+#[test]
+fn a_backtrace_field_in_text_formats_leaves_the_text_and_gives_the_site() {
+    let escaped = panic_frames("shop::boom").replace('\n', "\\n");
+    let pretty = format!(
+        r#"  2026-12-10T09:57:54.385429Z ERROR autumn_web::reporting: handler panic captured: boom 7, status: 500 Internal Server Error, method: "GET", route: "/e/{{n}}", backtrace: "{escaped}\n", request_id: "abc-1""#
+    );
+    let compact = format!(
+        r#"2026-12-10T09:57:54.439250Z ERROR autumn_web::reporting: handler panic captured: boom 7 status=500 Internal Server Error method="GET" route="/e/{{n}}" backtrace="{escaped}\n" request_id="abc-1""#
+    );
+    let event = parse_event(&pretty).expect("a pretty event");
+    assert_eq!(event.site.as_deref(), Some("shop::boom"));
+    assert_eq!(
+        event.text,
+        r#"handler panic captured: boom 7, status: 500 Internal Server Error, method: "GET", route: "/e/{n}", request_id: "abc-1""#
+    );
+    let event = parse_event(&compact).expect("a compact event");
+    assert_eq!(event.site.as_deref(), Some("shop::boom"));
+    assert_eq!(
+        event.text,
+        r#"handler panic captured: boom 7 status=500 Internal Server Error method="GET" route="/e/{n}" request_id="abc-1""#
+    );
+
+    // A quote escaped inside the backtrace does not end it.
+    let quoted = r#"ERROR shop: failed backtrace="   0: shop::say::<\"hi\">\n" id=3"#;
+    let event = parse_event(quoted).expect("event");
+    assert_eq!(event.site.as_deref(), Some("shop::say::<\"hi\">"));
+    assert_eq!(event.text, "failed id=3");
+}
+
+#[test]
+fn a_new_panic_is_new_even_when_backtraces_are_captured() {
+    // #3968: two panics share almost every frame, so the frames must not
+    // be words of the template.
+    let two_frames = "   0: autumn_web::reporting::ensure_panic_hook::{closure#0}::{closure#0}\n   1: std::panicking::panic_with_hook";
+    let baseline = triage_str(
+        &panic_json("boom 7", "/e/panic/{n}", two_frames),
+        Level::Warn,
+    );
+    let candidate = triage_str(
+        &panic_json(
+            "index out of bounds: the len is 3 but the index is 7",
+            "/e/oob/{n}",
+            two_frames,
+        ),
+        Level::Warn,
+    );
+    assert_eq!(
+        compare(&candidate, &baseline, DEFAULT_SIMILARITY),
+        vec![None]
+    );
+
+    // With full backtraces, the panic sites tell them apart.
+    let baseline = triage_str(
+        &panic_json(
+            "boom 7",
+            "/e/panic/{n}",
+            &panic_frames("hello::panic::{closure#0}"),
+        ),
+        Level::Warn,
+    );
+    let candidate = triage_str(
+        &panic_json(
+            "index out of bounds: the len is 3 but the index is 7",
+            "/e/oob/{n}",
+            &panic_frames("hello::oob::{closure#0}"),
+        ),
+        Level::Warn,
+    );
+    assert_eq!(
+        compare(&candidate, &baseline, DEFAULT_SIMILARITY),
+        vec![None]
+    );
+}
+
+#[test]
+fn panics_at_different_sites_are_different_families() {
+    let log = [
+        panic_json("boom 7", "/e/{n}", &panic_frames("shop::a")),
+        panic_json("boom 8", "/e/{n}", &panic_frames("shop::a")),
+        panic_json("boom 9", "/e/{n}", &panic_frames("shop::b")),
+    ]
+    .join("\n");
+    let triage = triage_str(&log, Level::Warn);
+    assert_eq!(triage.families.len(), 2, "{:#?}", triage.families);
+    assert_eq!(triage.families[0].count, 2);
+    assert_eq!(triage.families[0].site.as_deref(), Some("shop::a"));
+    assert_eq!(triage.families[1].site.as_deref(), Some("shop::b"));
+}
+
+#[test]
+fn a_panic_matches_its_baseline_with_or_without_a_backtrace() {
+    let candidate = triage_str(
+        &panic_json("boom 7", "/e/{n}", &panic_frames("shop::a")),
+        Level::Warn,
+    );
+    // The stable replica runs without RUST_BACKTRACE: words decide.
+    let unset = triage_str(&panic_json("boom 3", "/e/{n}", NO_BACKTRACE), Level::Warn);
+    assert_eq!(
+        compare(&candidate, &unset, DEFAULT_SIMILARITY),
+        vec![Some(1)]
+    );
+    // Both captured, same site.
+    let same = triage_str(
+        &panic_json("boom 3", "/e/{n}", &panic_frames("shop::a")),
+        Level::Warn,
+    );
+    assert_eq!(
+        compare(&candidate, &same, DEFAULT_SIMILARITY),
+        vec![Some(1)]
+    );
+    // Both captured, another site: the same words panic somewhere new.
+    let elsewhere = triage_str(
+        &panic_json("boom 3", "/e/{n}", &panic_frames("shop::b")),
+        Level::Warn,
+    );
+    assert_eq!(
+        compare(&candidate, &elsewhere, DEFAULT_SIMILARITY),
+        vec![None]
+    );
+}
+
+#[test]
+fn the_report_names_the_panic_site_instead_of_printing_frames() {
+    let triage = triage_str(
+        &panic_json("boom 7", "/e/{n}", &panic_frames("shop::orders::show")),
+        Level::Warn,
+    );
+    let report = render(&triage, None, "canary.log", 20);
+    assert!(report.contains("     at shop::orders::show\n"), "{report}");
+    assert!(!report.contains("panicking"), "{report}");
+    assert!(!report.contains("tokio"), "{report}");
+}
