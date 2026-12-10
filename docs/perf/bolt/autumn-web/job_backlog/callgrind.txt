@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/job_backlog
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+         108,180   60.6%  autumn_web::job::admin::prune_job_admin_history
+          38,475   21.6%  foldhash::hash_bytes_long
+          16,700    9.4%  __memcmp_avx2_movbe
+           3,253    1.8%  _int_malloc
+           1,833    1.0%  __memcpy_avx_unaligned_erms
+           1,233    0.7%  malloc
+             700    0.4%  <autumn_web::actuator::registry::JobRegistry>::pop_waiting
+             413    0.2%  autumn_web::job::admin::first_payload_string
+             412    0.2%  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}
+             363    0.2%  <alloc::string::String as core::clone::Clone>::clone
+             361    0.2%  _int_free
+             353    0.2%  <tokio::runtime::scheduler::current_thread::Context>::enter
+             324    0.2%  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+             266    0.1%  __rustc::__rdl_alloc
+             247    0.1%  <autumn_web::job::admin::JobAdminMemoryBackend>::record_enqueue_due
+             226    0.1%  <hashbrown::map::HashMap>::insert
+             223    0.1%  <hashbrown::raw::RawTable>::reserve_rehash
+             202    0.1%  free
+             184    0.1%  <autumn_web::actuator::registry::JobRegistry>::record_enqueue_at
+             164    0.1%  <hashbrown::map::HashMap>::get_mut
+             154    0.1%  <alloc::string::String as core::fmt::Write>::write_str
+             143    0.1%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+             141    0.1%  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
+             135    0.1%  <alloc::collections::btree::map::BTreeMap>::insert
+             133    0.1%  <autumn_web::job::admin::JobAdminMemoryBackend>::register_delay_canceler
+             120    0.1%  <alloc::collections::btree::map::BTreeMap as core::clone::Clone>::clone::clone_subtree
+             116    0.1%  _int_memalign
+             112    0.1%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+             107    0.1%  alloc::fmt::format::format_inner
+             102    0.1%  <str>::trim_matches
+
+         178,389  100.0%  TOTAL

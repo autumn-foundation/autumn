@@ -1,0 +1,20 @@
+# Bolt profile: autumn-web/job_backlog
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 4,297
+blocks allocated: 28
+peak live bytes (whole run): 7,133,861
+
+         bytes      blocks  site
+
+         1,431           4  <autumn_web::job::admin::JobAdminMemoryBackend>::record_enqueue_due
+         1,153           8  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+           820           9  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}
+           664           4  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
+           135           0  <autumn_web::job::admin::JobAdminMemoryBackend>::register_delay_canceler
+            32           1  <tokio::runtime::scheduler::current_thread::Context>::enter
+            32           0  <autumn_web::actuator::registry::JobRegistry>::record_enqueue_at
+            16           0  <tokio::runtime::builder::Builder>::build_current_thread_runtime_components
+             8           1  autumn_web::job::admin::first_payload_string
+             7           1  autumn_web::job::queues::normalize_queue_name
