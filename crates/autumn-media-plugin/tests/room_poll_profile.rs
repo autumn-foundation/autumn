@@ -51,9 +51,10 @@ use jiff::tz::Offset;
 use jiff::{SignedDuration, Timestamp};
 
 /// The plugin's migrations, applied in order after the tables are dropped.
-const MIGRATIONS: &[&str] = &[include_str!(
-    "../migrations/20260720000000_media_rooms/up.sql"
-)];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/20260720000000_media_rooms/up.sql"),
+    include_str!("../migrations/20261210000000_media_room_participants_drop_last_seen_idx/up.sql"),
+];
 
 /// Default number of live rooms (`LEDGER_ROOMS` overrides it).
 const ROOMS: usize = 2_000;

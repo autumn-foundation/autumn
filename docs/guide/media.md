@@ -262,7 +262,9 @@ Room state lives behind the `RoomStore` trait, selected by
   persisted in two tables (`media_rooms`, `media_room_participants`), so **every
   process sharing the database sees the same rooms** — the correct backend for a
   horizontally-scaled or multi-process deployment. Apply the plugin's
-  `20260720000000_media_rooms` migration in any app that selects it. The tables
+  migrations (`20260720000000_media_rooms`, then
+  `20261210000000_media_room_participants_drop_last_seen_idx`) in any app that
+  selects it. The tables
   are backend-portable (Postgres and SQLite): timestamps are `TIMESTAMP` (never
   `TIMESTAMPTZ`), and every query is written against autumn-web's
   `RuntimeConnection` alias. If `db` is selected without a configured database
