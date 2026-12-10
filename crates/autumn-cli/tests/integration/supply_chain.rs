@@ -39,6 +39,34 @@ fn read_repo_file(rel: &str) -> String {
     content.replace("\r\n", "\n")
 }
 
+/// `release.rs` and every file of `release/`, in path order. The module's
+/// unit tests moved to `release/tests/`.
+fn read_release_source() -> String {
+    let mut files = vec![workspace_root().join("crates/autumn-cli/src/release.rs")];
+    let mut dirs = vec![workspace_root().join("crates/autumn-cli/src/release")];
+    while let Some(dir) = dirs.pop() {
+        for entry in
+            fs::read_dir(&dir).unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+        {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    files[1..].sort();
+    files
+        .iter()
+        .map(|path| {
+            fs::read_to_string(path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
+                .replace("\r\n", "\n")
+        })
+        .collect()
+}
+
 /// Strip comment lines so a content assertion cannot be satisfied by prose.
 ///
 /// Both the Dockerfiles and the workflow YAML in this repo carry long
@@ -249,7 +277,7 @@ fn scaffold_dockerfile_builds_an_auditable_binary() {
 /// the dependency list or the shipped binary is the un-instrumented one.
 #[test]
 fn scaffold_dockerfile_keeps_the_embed_build_auditable_too() {
-    let release_tmpl = read_repo_file("crates/autumn-cli/src/release.rs");
+    let release_tmpl = read_release_source();
     assert!(
         release_tmpl.contains("RUN autumn build --embed --auditable"),
         "the embed build step must pass --auditable"
@@ -352,7 +380,7 @@ fn scaffold_dockerfile_does_not_swallow_supply_chain_failures() {
 /// pushes. Derived from `release.rs`'s own target list rather than hardcoded,
 /// so adding a fourth workflow-emitting target cannot quietly skip this.
 fn workflow_emitting_targets() -> Vec<(String, String)> {
-    let release_rs = read_repo_file("crates/autumn-cli/src/release.rs");
+    let release_rs = read_release_source();
     let mut out = Vec::new();
     for (flag, workflow) in [
         ("aws-ecs", ".github/workflows/aws-deploy.yml"),

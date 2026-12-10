@@ -56,11 +56,16 @@ pub(crate) struct RepoConfig {
     pub(crate) api_path: Option<String>,
     /// Expose the generated CRUD routes as MCP tools (`mcp` / `mcp = "read"`).
     /// `None` = not opted in. Requires `api = "/path"`.
+    #[cfg_attr(not(feature = "api"), allow(dead_code))]
     pub(crate) mcp_expose: Option<McpExpose>,
     /// The `authority_grant!` that governs the generated MCP tools
     /// (`grant = Path`). Requires `mcp`.
+    #[cfg_attr(not(feature = "api"), allow(dead_code))]
     pub(crate) grant: Option<syn::Path>,
+    // `policy` and `scope` only guard the generated `api` routes.
+    #[cfg_attr(not(feature = "api"), allow(dead_code))]
     pub(crate) policy_type: Option<Ident>,
+    #[cfg_attr(not(feature = "api"), allow(dead_code))]
     pub(crate) scope_type: Option<Ident>,
     pub(crate) cursor_key: Option<String>,
     /// Rust type of the `cursor_key` field (e.g. `autumn_web::time::Timestamp`).
@@ -147,6 +152,7 @@ pub(crate) struct RepoConfig {
     /// `retention(...)` declarative data-retention policy (issue #1342).
     /// `None` (the default) emits nothing extra: every existing `#[repository]`
     /// is unaffected — retention is opt-in.
+    #[cfg_attr(not(feature = "retention"), allow(dead_code))]
     pub(crate) retention: Option<RetentionSpec>,
     /// `position` / `position(column = "...", scope = "...")` — ordered-list
     /// support (issue #1358). `None` (the default) emits nothing extra.
@@ -195,6 +201,7 @@ pub(super) struct PositionSpec {
     pub(super) column: String,
     /// The sibling foreign-key column (`i64`) this ordering is scoped to,
     /// when given. `None` means a single sequence over the whole table.
+    #[cfg_attr(not(feature = "position"), allow(dead_code))]
     pub(super) scope: Option<String>,
 }
 
@@ -215,25 +222,10 @@ pub(crate) struct RetentionSpec {
     /// Requires `soft_delete`.
     pub(crate) purge_deleted_after: Option<String>,
     /// Rows deleted per batch. Defaults to
-    /// [`DEFAULT_RETENTION_BATCH_SIZE`] when unset.
+    /// `DEFAULT_RETENTION_BATCH_SIZE` when unset.
     pub(crate) batch_size: Option<u64>,
     /// How often the sweep runs. Defaults to
-    /// [`DEFAULT_RETENTION_SWEEP_INTERVAL`] when unset.
+    /// `DEFAULT_RETENTION_SWEEP_INTERVAL` when unset.
+    #[cfg_attr(not(feature = "retention"), allow(dead_code))]
     pub(crate) every: Option<String>,
 }
-
-/// Default rows-per-batch for a `retention(...)` sweep when `batch_size` is
-/// not given. Small enough that a single `DELETE`/`UPDATE` never holds a long
-/// lock or spikes replication lag; large enough to drain realistic backlogs
-/// in a bounded number of round trips.
-pub(crate) const DEFAULT_RETENTION_BATCH_SIZE: u64 = 500;
-
-/// Default recurring interval for a `retention(...)` sweep when `every` is
-/// not given.
-pub(crate) const DEFAULT_RETENTION_SWEEP_INTERVAL: &str = "1h";
-
-/// Upper bound on batches processed in a single sweep run, regardless of
-/// `batch_size`. Bounds one run's wall-clock time so a huge backlog drains
-/// across multiple scheduled ticks instead of one very long run; the AC's
-/// "per-run cap" (issue #1342).
-pub(crate) const MAX_RETENTION_BATCHES_PER_RUN: u32 = 1000;

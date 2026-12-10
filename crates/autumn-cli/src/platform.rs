@@ -271,7 +271,7 @@ mod tests {
         // `up`/`rollback`/`status`/`maintenance` open an SSH session (the mutating ones
         // stage secrets with Unix file modes), so they are Tier 2. `check` and `plan` run
         // locally, so they are Tier 1 and let a Windows developer validate a deploy
-        // config. `deploy.rs` draws the same line in `reaches_a_remote_host`.
+        // config. `deploy/entry.rs` draws the same line in `reaches_a_remote_host`.
         assert_eq!(
             tier_for("autumn deploy check / plan"),
             Some(SupportTier::Native)

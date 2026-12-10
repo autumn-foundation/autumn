@@ -717,6 +717,11 @@ pub trait PostRepository {}
 allow_unauthorized_repository_api = true # only when intentional
 ```
 
+The `api`, `retention` and `position` keys need autumn-web's
+`repository-api`, `repository-retention` and `repository-position` features.
+Each is on by default. With `default-features = false`, add the feature of
+each key the app uses, or the key is a compile error.
+
 ### Associations and preloading (0.6.0)
 
 Declare `#[belongs_to]` / `#[has_many]` / `#[has_one]` on a `#[model]` for
@@ -3752,6 +3757,12 @@ autumn canary verdict --baseline stable.log --candidate canary.log --rollback
 significance is split over the routes tested), so one slow low-traffic route
 is named instead of averaged away; `--min-requests` (default 30) and
 `--max-routes` (default 256) bound what is tested and kept.
+
+**New errors** — `autumn logs triage --log canary.log --baseline stable.log`
+groups WARN/ERROR events into families (digit-holding words masked, templates
+of one level and target merged at `--similarity`, default 0.7) and exits 2
+when the log has a family the baseline lacks. Without `--baseline` it just
+lists the families by count.
 
 The rollback flag file lives at `tmp/autumn-canary-rollback.json`. A controller
 that cannot exec into the replica can write it directly. The flag is sticky

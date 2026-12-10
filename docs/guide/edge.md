@@ -535,7 +535,7 @@ cd edge/cloudflare && npx wrangler deploy
 | `edge-capsule.wasm` | the capsule `autumn build` made | yes |
 | `autumn-edge-host.mjs` | the JS edge host | yes |
 | `worker.mjs` | the Worker entry: passes `env` to the host | yes |
-| `wrangler.toml` | the Worker config: name, `ORIGIN_URL`, KV binding | **no** — written once, then yours |
+| `wrangler.toml` | the Worker config: name, `ORIGIN_URL`, the KV or Durable Object binding | **no** — written once, then yours |
 
 Commit `wrangler.toml`. The generated `.gitignore` keeps the other three out of
 git.
@@ -553,6 +553,8 @@ the host provides and names any import it cannot link. Flags:
 - `--name NAME`: the Worker name for a new `wrangler.toml`. Defaults to
   `<package>-edge`.
 - `--out DIR`: defaults to `edge/cloudflare`.
+- `--store kv|durable-object`, `--shard subdomain|single`, `--base-domain
+  DOMAIN`: where `needs(kv)` routes read. See below.
 
 **The `kv` capability is a KV namespace bound as `EDGE_KV`.** Without
 the binding a `needs(kv)` route falls through to the origin.
@@ -561,7 +563,54 @@ the binding a `needs(kv)` route falls through to the origin.
 npx wrangler kv namespace create EDGE_KV   # put the id in wrangler.toml
 ```
 
-The origin publishes into the namespace; the capsule only reads.
+Workers KV has no publisher in Autumn. Write keys with `wrangler kv key put`
+or the Cloudflare API; the capsule only reads.
+
+#### A Durable Object store per tenant
+
+`--store durable-object` binds the `kv` capability to a SQLite-backed Durable
+Object instead, one per tenant, and adds a publish route the origin writes
+through (ADR-0058).
+
+```sh
+autumn edge bundle --origin https://origin.example.com \
+  --store durable-object --base-domain example.com
+cd edge/cloudflare
+npx wrangler secret put EDGE_PUBLISH_SECRET
+npx wrangler deploy
+```
+
+- `--shard subdomain` (the default): the tenant is the first label before
+  `--base-domain`, as `tenancy.source = "subdomain"` reads it at the
+  origin. A tenant id follows the fleet's rule: `[a-z0-9_-]`, at most 128
+  bytes. A request with no valid tenant falls through to the origin.
+- `--shard single`: one object, `default`, for an app with no tenants.
+
+The origin publishes with `autumn-plugin-cloudflare`'s `EdgePublisher`, or
+any client that sends this request:
+
+```text
+POST /__autumn/edge/publish
+x-autumn-edge-timestamp: <unix seconds>
+x-autumn-edge-signature: v1=<hex HMAC-SHA256 of "<timestamp>.<body>">
+
+{"shard":"acme","version":42,"entries":[{"key":"greeting","value_b64":"aGk="},{"key":"old","value_b64":null}]}
+```
+
+- A batch is written all or nothing.
+- An entry older than the stored `version` of its key is skipped. An equal
+  version writes again, so a retry is safe. A `null` value deletes the key.
+- The Worker refuses a timestamp more than 300 s off, a bad signature, a body
+  over 32 MiB, more than 1,000 entries, a key over 512 bytes and a value over
+  7 MiB (Cloudflare caps a SQLite row at 8 MB). With no
+  `EDGE_PUBLISH_SECRET`, it refuses every publish (404).
+- The answer is `{"written": n, "stale": m}`. A 503 means the store did not
+  take the batch: send it again.
+
+Choose by the data. An object lives in one location, near its first caller,
+so a far read is slower than Workers KV. Use `kv` for global, read-mostly
+data. Use `durable-object` for data per tenant, or data that must be fresh
+right after a publish.
 
 ### The JS edge host
 
@@ -602,6 +651,7 @@ export default {
 | `capsule` | a `WebAssembly.Module` (a Workers `.wasm` import), bytes, or a promise of either |
 | `origin` | a base URL, or `(request) => Response` for an origin in the same Worker |
 | `kv` | `(key) => value`, a `Map`, or a Workers KV binding; gives `kv` |
+| `kvFor` | `(request) => KV source \| null`, per request in place of `kv`, for example `durableObjectKv(env.EDGE_STORE, tenant)`; `null` or a throw gives no `kv` |
 | `preload` | KV keys to read before the first run |
 | `identity` | `(request) => { user_id, roles } \| null`, after you verify the request; a throw goes to the origin |
 | `responseHeaders` | `[[name, value]]` set on every edge response |

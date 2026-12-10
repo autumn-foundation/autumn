@@ -1515,6 +1515,10 @@ autumn generate scaffold Todo title:String rank:position
   repo.move_down(id).await?;         // one step away from index 0 (no-op at the end)
   ```
 
+  The `position` key needs autumn-web's `repository-position` feature. It
+  is on by default. A build with `default-features = false` lists it, or
+  the key is a compile error.
+
   `move_to` locks every row in the list (ordered by `id` — a fixed lock
   order, so two concurrent moves on the same list serialize against each
   other's first lock rather than deadlock), re-derives the row's current

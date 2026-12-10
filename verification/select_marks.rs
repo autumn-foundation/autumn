@@ -4,7 +4,7 @@ verus! {
 
 // Which `<option>` of a select gets `selected` (issue #3409).
 //
-// The runtime is `push_select_options` in `crates/autumn-web/src/form.rs`. It walks the
+// The runtime is `push_select_options` in `crates/autumn-web/src/form/field_render.rs`. It walks the
 // top-level options, then each `<optgroup>`, in document order. Here an
 // option is its value, and the select is the sequence of all its options in
 // that order. `current` is the set of values to show as chosen: one value
