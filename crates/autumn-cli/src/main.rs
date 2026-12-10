@@ -54,6 +54,7 @@ mod i18n;
 mod iroh;
 mod jobs;
 mod lifecycle;
+mod logs_triage;
 mod maintenance;
 mod migrate;
 mod monitor;
@@ -2669,6 +2670,15 @@ enum Commands {
     #[command(subcommand, verbatim_doc_comment)]
     Canary(CanaryCommands),
 
+    /// Read application logs.
+    ///
+    /// # Examples
+    ///
+    ///   autumn logs triage --log app.log
+    ///   autumn logs triage --log canary.log --baseline stable.log
+    #[command(subcommand, verbatim_doc_comment)]
+    Logs(LogsCommands),
+
     /// Agent-authority tooling — what an agent-operable handler may do (#1691).
     ///
     /// `autumn agents manifest` compiles the application, reads back the
@@ -4383,6 +4393,53 @@ enum CanaryCommands {
         /// `(other routes)` sketch.
         #[arg(long, value_name = "N", default_value_t = 256, requires = "by_route")]
         max_routes: usize,
+    },
+}
+
+/// Subcommands for `autumn logs`.
+#[derive(Subcommand)]
+enum LogsCommands {
+    /// Group the warnings and errors of a log into families, and name the
+    /// ones a baseline log does not have.
+    ///
+    /// Reads Autumn's log (JSON or text, with or without colours), keeps the
+    /// WARN and ERROR events, masks every word that holds a digit (ids,
+    /// UUIDs, durations, addresses) and merges templates of one level and
+    /// target whose words overlap by --similarity. Prints the families by
+    /// count with their share, first and last time seen and an example.
+    /// With --baseline, each family is matched against the baseline's and
+    /// the ones it lacks are marked NEW. Exits 0, or 2 when a baseline is
+    /// given and the log has a new family, or 1 when a log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn logs triage --log app.log
+    ///   kubectl logs deploy/shop | autumn logs triage --log -
+    ///   autumn logs triage --log canary.log --baseline stable.log
+    #[command(verbatim_doc_comment)]
+    Triage {
+        /// The log to triage. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+        /// A log to compare against (the stable replica's, or an earlier
+        /// day's). Families it lacks are NEW, and the command exits 2.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
+        /// The lowest level kept.
+        #[arg(long, value_enum, default_value = "warn")]
+        level: logs_triage::Level,
+        /// How much two templates' word sets must overlap (Jaccard, 0 to 1)
+        /// to be one family.
+        #[arg(long, value_name = "FRACTION", default_value_t = logs_triage::DEFAULT_SIMILARITY)]
+        similarity: f64,
+        /// The most families printed.
+        #[arg(long, value_name = "N", default_value_t = 20)]
+        top: usize,
+        /// The most distinct templates kept per log. Events past it are
+        /// counted, not grouped, and a baseline comparison is reported as
+        /// incomplete (exit 1).
+        #[arg(long, value_name = "N", default_value_t = logs_triage::DEFAULT_MAX_TEMPLATES)]
+        max_templates: usize,
     },
 }
 
@@ -6150,6 +6207,26 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 }
             }
         },
+        Commands::Logs(LogsCommands::Triage {
+            log,
+            baseline,
+            level,
+            similarity,
+            top,
+            max_templates,
+        }) => {
+            let code = logs_triage::run(&logs_triage::TriageOptions {
+                log,
+                baseline,
+                min_level: level,
+                similarity,
+                top,
+                max_templates,
+            });
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         Commands::Monitor {
             url,
             interval,
@@ -8626,6 +8703,60 @@ mod tests {
         };
         assert_eq!(log, PathBuf::from("-"));
         assert!(Cli::try_parse_from(["autumn", "slo", "check"]).is_err());
+    }
+
+    #[test]
+    fn parse_logs_triage_defaults_and_options() {
+        let cli = Cli::try_parse_from(["autumn", "logs", "triage", "--log", "app.log"]).unwrap();
+        let Commands::Logs(LogsCommands::Triage {
+            log,
+            baseline,
+            level,
+            similarity,
+            top,
+            max_templates,
+        }) = cli.command
+        else {
+            panic!("expected logs triage");
+        };
+        assert_eq!(log, PathBuf::from("app.log"));
+        assert_eq!(max_templates, logs_triage::DEFAULT_MAX_TEMPLATES);
+        assert!(baseline.is_none());
+        assert_eq!(level, logs_triage::Level::Warn);
+        assert!((similarity - logs_triage::DEFAULT_SIMILARITY).abs() < f64::EPSILON);
+        assert_eq!(top, 20);
+
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "logs",
+            "triage",
+            "--log",
+            "-",
+            "--baseline",
+            "stable.log",
+            "--level",
+            "error",
+            "--similarity",
+            "0.5",
+            "--top",
+            "3",
+        ])
+        .unwrap();
+        let Commands::Logs(LogsCommands::Triage {
+            baseline,
+            level,
+            similarity,
+            top,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected logs triage");
+        };
+        assert_eq!(baseline, Some(PathBuf::from("stable.log")));
+        assert_eq!(level, logs_triage::Level::Error);
+        assert!((similarity - 0.5).abs() < f64::EPSILON);
+        assert_eq!(top, 3);
+        assert!(Cli::try_parse_from(["autumn", "logs", "triage"]).is_err());
     }
 
     #[test]

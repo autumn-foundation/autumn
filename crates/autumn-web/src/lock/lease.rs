@@ -7,7 +7,8 @@
 //!
 //! | Step    | Statement (guard)                                             |
 //! | ------- | ------------------------------------------------------------- |
-//! | acquire | upsert, `generation + 1`, if free or expired                  |
+//! | acquire | upsert, `generation + 1`, if free or expired; skipped if the  |
+//! |         | snapshot sees a live holder                                   |
 //! | renew   | extend `expires_at`, if same `generation` and not yet expired |
 //! | release | `owner = NULL`, if same `generation`                          |
 //!
@@ -52,9 +53,19 @@ const TABLE: &str = "autumn_lease_locks";
 const CREATE_TABLE: &str =
     include_str!("../../migrations/20261005143012_create_lease_locks/up.sql");
 
+/// The upsert runs only when the statement's snapshot does not see a live
+/// holder. `ON CONFLICT DO UPDATE` locks the conflicting row before it checks
+/// its `WHERE`, so without the `NOT EXISTS` every poll of a held lease took a
+/// row lock: one transaction id, one WAL record and one WAL flush per poll,
+/// and the holder's renew waited behind the pollers. With it, such a poll
+/// inserts nothing and writes nothing. The `ON CONFLICT` guard still decides
+/// every grant, so a snapshot that is out of date can only cost a poll.
 const ACQUIRE: &str = "\
     INSERT INTO autumn_lease_locks AS l (name, owner, generation, expires_at, acquired_at) \
-    VALUES ($1, $2, 1, now() + $3 * interval '1 millisecond', now()) \
+    SELECT $1, $2, 1, now() + $3 * interval '1 millisecond', now() \
+    WHERE NOT EXISTS ( \
+        SELECT 1 FROM autumn_lease_locks h \
+        WHERE h.name = $1 AND h.owner IS NOT NULL AND h.expires_at > now()) \
     ON CONFLICT (name) DO UPDATE \
     SET owner = EXCLUDED.owner, \
         generation = l.generation + 1, \

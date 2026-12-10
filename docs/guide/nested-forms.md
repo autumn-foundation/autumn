@@ -5,7 +5,7 @@ records in a single HTML `<form>`, then decodes, validates, and saves them
 together — the classic "master–detail" edit page (an order with its line items,
 a survey with its questions, a collection with its links). Autumn's
 [`NestedChangesetForm<P, C>`](../../crates/autumn-web/src/nested_form.rs) is the
-`has_many` counterpart of [`ChangesetForm<T>`](../../crates/autumn-web/src/form.rs): one
+`has_many` counterpart of [`ChangesetForm<T>`](../../crates/autumn-web/src/form/changeset_form.rs): one
 extractor decodes the whole submission, runs `validator::Validate` on the parent
 and on every non-empty child row, and — when anything fails — hands the whole
 changeset back so you can re-render the form with each field preserved and its
