@@ -6223,7 +6223,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     max_routes,
                 });
                 if code != 0 {
-                    std::process::exit(code);
+                    return Err(exit::Exit::silent(code));
                 }
             }
         },
@@ -6244,7 +6244,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 max_templates,
             });
             if code != 0 {
-                std::process::exit(code);
+                return Err(exit::Exit::silent(code));
             }
         }
         Commands::Monitor {
@@ -6374,7 +6374,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
         Commands::Slo(SloCommands::Check { log }) => {
             let code = slo::check::run(&log);
             if code != 0 {
-                std::process::exit(code);
+                return Err(exit::Exit::silent(code));
             }
         }
         Commands::Console {

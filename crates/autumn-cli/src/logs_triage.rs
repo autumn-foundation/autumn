@@ -759,17 +759,26 @@ fn shorten(text: &str) -> String {
     short
 }
 
-fn read(path: &Path, config: &TriageConfig) -> Result<(String, Triage), String> {
+/// The name to show for `path`, and its triage.
+fn read(path: &Path, config: &TriageConfig) -> (String, std::io::Result<Triage>) {
     if path == Path::new("-") {
-        let triage = triage(std::io::stdin().lock(), config)
-            .map_err(|e| format!("cannot read standard input: {e}"))?;
-        return Ok(("standard input".to_owned(), triage));
+        return (
+            "standard input".to_owned(),
+            triage(std::io::stdin().lock(), config),
+        );
     }
-    let source = path.display().to_string();
-    let triage = std::fs::File::open(path)
-        .and_then(|file| triage(std::io::BufReader::new(file), config))
-        .map_err(|e| format!("cannot read the log {source}: {e}"))?;
-    Ok((source, triage))
+    let triage =
+        std::fs::File::open(path).and_then(|file| triage(std::io::BufReader::new(file), config));
+    (path.display().to_string(), triage)
+}
+
+/// The error line for a log that could not be read.
+fn read_error(source: &str, e: &std::io::Error) -> String {
+    if source == "standard input" {
+        format!("cannot read standard input: {e}")
+    } else {
+        format!("cannot read the log {source}: {e}")
+    }
 }
 
 /// Runs `autumn logs triage` and returns its exit code.
@@ -792,9 +801,9 @@ pub fn run(opts: &TriageOptions) -> i32 {
         ..TriageConfig::new(opts.min_level)
     };
     let (source, candidate) = match read(&opts.log, &config) {
-        Ok(read) => read,
-        Err(e) => {
-            eprintln!("Error: {e}");
+        (source, Ok(triage)) => (source, triage),
+        (source, Err(e)) => {
+            eprintln!("Error: {}", read_error(&source, &e));
             return 1;
         }
     };
@@ -803,9 +812,9 @@ pub fn run(opts: &TriageOptions) -> i32 {
         return 0;
     };
     let baseline = match read(baseline_path, &config) {
-        Ok((_, baseline)) => baseline,
-        Err(e) => {
-            eprintln!("Error: {e}");
+        (_, Ok(baseline)) => baseline,
+        (source, Err(e)) => {
+            eprintln!("Error: {}", read_error(&source, &e));
             return 1;
         }
     };
