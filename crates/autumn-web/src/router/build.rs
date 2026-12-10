@@ -561,15 +561,6 @@ pub(super) fn build_router_pre_state(
         config,
     )?;
 
-    // The origin half of the `EdgeAssets` seam: an `#[edge]` page links the
-    // asset URLs this process gives. Only the app's own routes take it.
-    #[cfg(feature = "edge")]
-    {
-        router = router.layer(axum::Extension(autumn_edge::ui::EdgeAssets::new(
-            std::sync::Arc::new(crate::assets::Fingerprinted),
-        )));
-    }
-
     let dev_reload_enabled = dev::is_enabled_with_env(&crate::config::OsEnv);
 
     router = mount_framework_routes(router, config, dev_reload_enabled);
@@ -621,6 +612,16 @@ pub(super) fn build_router_pre_state(
         ctx.nest_routers,
         idempotency_layers.as_ref(),
     );
+
+    // The origin half of the `EdgeAssets` seam: an `#[edge]` page links the
+    // asset URLs this process gives. It goes on after every app route is
+    // mounted, so scoped, merged and nested routes get it too.
+    #[cfg(feature = "edge")]
+    {
+        router = router.layer(axum::Extension(autumn_edge::ui::EdgeAssets::new(
+            std::sync::Arc::new(crate::assets::Fingerprinted),
+        )));
+    }
 
     // Gate layers go on last, after the MCP dispatch clone is taken, so a
     // `tools/call` replay never traverses the page-cache gate. Empty in the

@@ -427,6 +427,39 @@ async fn the_origin_gives_an_edge_page_its_own_asset_urls() {
 }
 
 #[tokio::test]
+async fn a_scoped_merged_or_nested_page_gets_the_origin_asset_urls() {
+    let scoped = TestApp::new()
+        .scoped("/s", tower::layer::util::Identity::new(), routes![ui_page])
+        .build();
+    assert_eq!(
+        scoped.get("/s/edge/page/ada").send().await.status.as_u16(),
+        200
+    );
+
+    let raw = || {
+        axum::Router::new().route(
+            "/edge/page/{name}",
+            axum::routing::get(
+                |Path(name): Path<String>, assets: autumn_web::edge::ui::EdgeAssets| async move {
+                    let _ = autumn_ui::AssetUrls::url(&assets, autumn_ui::scripts::HTMX_JS_PATH);
+                    name
+                },
+            ),
+        )
+    };
+    let merged = TestApp::new().merge(raw()).build();
+    assert_eq!(
+        merged.get("/edge/page/ada").send().await.status.as_u16(),
+        200
+    );
+    let nested = TestApp::new().nest("/n", raw()).build();
+    assert_eq!(
+        nested.get("/n/edge/page/ada").send().await.status.as_u16(),
+        200
+    );
+}
+
+#[tokio::test]
 async fn an_edge_page_is_the_same_on_both_lanes_with_the_origin_asset_map() {
     let client = TestApp::new().routes(routes![ui_page]).build();
     let origin = client.get("/edge/page/ada").send().await.text();
