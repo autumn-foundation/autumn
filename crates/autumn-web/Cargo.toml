@@ -623,7 +623,7 @@ csv = { workspace = true, optional = true }
 # small HTML-subset-to-PDF layout using the built-in base-14 fonts, so no
 # system font lookup and no embedded font files are needed at runtime.
 printpdf = { workspace = true, optional = true }
-lettre = { version = "0.11.21", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"], optional = true }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"], optional = true }
 # CSS inliner for HTML email (issue #1254). `default-features = false` drops the
 # optional network (`http`/reqwest) and local-file stylesheet fetchers — Autumn
 # only inlines embedded `<style>` blocks, never remote CSS — keeping the added
