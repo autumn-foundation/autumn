@@ -3,7 +3,7 @@ package = "autumn-web"
 bench = "job_backlog"
 mode = "marginal"
 date = "2026-12-10"
-commit = "acb285239ba0"
+commit = "ec92753050dd"
 rustc = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "4b325722ef72f5309d147fa0676227cfed42548e20532c616d303f41f22ee239"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --mode delay
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 178389
-alloc_bytes = 4297
-alloc_blocks = 28
-peak_live_bytes = 7133861
+instructions = 15286
+alloc_bytes = 4163
+alloc_blocks = 27
+peak_live_bytes = 6959957
 callgrind_n = 2000
 dhat_n = 2000
-instructions_base = 3254866
-instructions_run = 360033087
+instructions_base = 3235806
+instructions_run = 33807407
 alloc_bytes_base = 559819
-alloc_bytes_run = 9154368
-top_function = "autumn_web::job::admin::prune_job_admin_history"
-top_function_share = 60.6
+alloc_bytes_run = 8885952
+top_function = "_int_malloc"
+top_function_share = 19.9

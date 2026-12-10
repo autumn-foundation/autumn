@@ -2,13 +2,13 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 4,297
-blocks allocated: 28
-peak live bytes (whole run): 7,133,861
+bytes allocated: 4,163
+blocks allocated: 27
+peak live bytes (whole run): 6,959,957
 
          bytes      blocks  site
 
-         1,431           4  <autumn_web::job::admin::JobAdminMemoryBackend>::record_enqueue_due
+         1,300           3  <autumn_web::job::admin::JobAdminMemoryBackend>::record_enqueue_due
          1,153           8  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
            820           9  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}
            664           4  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
