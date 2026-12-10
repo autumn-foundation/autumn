@@ -1289,6 +1289,28 @@ mod tests {
     }
 
     #[test]
+    fn registered_plain_urls_lists_each_file_of_each_registered_bundle() {
+        static LISTED: PluginAssets =
+            PluginAssets::from_files("unit-test-listed", &[("a.js", b"a"), ("b.css", b"b")]);
+        register(&LISTED);
+        let urls = registered_plain_urls();
+        assert!(urls.contains(&"/static/_plugins/unit-test-listed/a.js".to_owned()));
+        assert!(urls.contains(&"/static/_plugins/unit-test-listed/b.css".to_owned()));
+    }
+
+    #[test]
+    fn the_asset_map_gives_a_registered_bundle_its_hashed_urls() {
+        static MAPPED: PluginAssets =
+            PluginAssets::from_files("unit-test-mapped", &[("m.js", b"mapped")]);
+        register(&MAPPED);
+        let map = crate::assets::asset_map();
+        assert_eq!(
+            map.get("/static/_plugins/unit-test-mapped/m.js"),
+            Some(MAPPED.url("m.js").as_str())
+        );
+    }
+
+    #[test]
     fn registry_resolves_plugin_paths_after_registration() {
         static REGISTERED: PluginAssets =
             PluginAssets::from_files("unit-test-registry", &[("a.js", b"a")]);

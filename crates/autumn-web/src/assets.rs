@@ -1250,7 +1250,7 @@ mod cache_control_service_tests {
 
 #[cfg(test)]
 mod fingerprinted_tests {
-    use super::{Fingerprinted, asset_url};
+    use super::{Fingerprinted, app_manifest_paths, asset_map, asset_url};
     use autumn_ui::AssetUrls as _;
 
     #[test]
@@ -1272,5 +1272,36 @@ mod fingerprinted_tests {
     #[test]
     fn a_path_outside_static_is_unchanged() {
         assert_eq!(Fingerprinted.url("/_stories/x"), "/_stories/x");
+    }
+
+    /// Each entry is what `asset_url` gives for its path, and no entry maps
+    /// a path to itself.
+    #[test]
+    fn the_asset_map_answers_each_path_as_asset_url_does() {
+        let map = asset_map();
+        for (path, url) in map.iter() {
+            let rel = path.strip_prefix("/static/").expect("a /static/ path");
+            assert_eq!(asset_url(rel), url, "{path}");
+            assert_ne!(path, url, "{path}");
+        }
+    }
+
+    #[cfg(feature = "htmx")]
+    #[test]
+    fn the_asset_map_names_each_framework_script() {
+        let map = asset_map();
+        for asset in crate::htmx::FRAMEWORK_SCRIPTS.iter() {
+            let plain = asset.plain_url();
+            let rel = plain.strip_prefix("/static/").expect("a /static/ path");
+            if asset_url(rel) != plain {
+                assert_eq!(map.get(plain), Some(asset_url(rel).as_str()), "{plain}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_debug_build_without_embedded_assets_reads_no_app_manifest() {
+        #[cfg(all(debug_assertions, not(feature = "embed-assets")))]
+        assert!(app_manifest_paths().is_empty());
     }
 }
