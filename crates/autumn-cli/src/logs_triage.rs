@@ -543,6 +543,11 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
             family.count += tally.count;
             family.variants += 1;
             family.members.push(set);
+            // A family holds at most one known site: once a tally names
+            // one, tallies at any other site start their own family.
+            if family.site.is_none() {
+                family.site = tally.site;
+            }
             if tally.first.line < family.first.line {
                 family.first = tally.first;
             }

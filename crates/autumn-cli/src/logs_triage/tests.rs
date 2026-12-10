@@ -863,3 +863,29 @@ fn the_report_names_the_panic_site_instead_of_printing_frames() {
     assert!(!report.contains("panicking"), "{report}");
     assert!(!report.contains("tokio"), "{report}");
 }
+
+#[test]
+fn a_family_without_a_site_takes_only_one_known_site() {
+    // The most frequent template has no backtrace; it must not let panics at
+    // two known sites share one family.
+    let mut log = vec![panic_json("boom 1", "/e/{n}", NO_BACKTRACE); 3];
+    log.extend(vec![
+        panic_json("boom 2", "/e/{n}", &panic_frames("shop::a"));
+        2
+    ]);
+    log.push(panic_json("boom 3", "/e/{n}", &panic_frames("shop::b")));
+    let candidate = triage_str(&log.join("\n"), Level::Warn);
+    assert_eq!(candidate.families.len(), 2, "{:#?}", candidate.families);
+    assert_eq!(candidate.families[0].count, 5);
+    assert_eq!(candidate.families[0].site.as_deref(), Some("shop::a"));
+    assert_eq!(candidate.families[1].site.as_deref(), Some("shop::b"));
+
+    let baseline = triage_str(
+        &panic_json("boom 9", "/e/{n}", &panic_frames("shop::a")),
+        Level::Warn,
+    );
+    assert_eq!(
+        compare(&candidate, &baseline, DEFAULT_SIMILARITY),
+        vec![Some(1), None]
+    );
+}
