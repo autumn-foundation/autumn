@@ -1425,6 +1425,14 @@ pub enum EdgeCommands {
         /// With `--shard subdomain`: the `tenancy.base_domain` of the app.
         #[arg(long, value_name = "DOMAIN")]
         base_domain: Option<String>,
+        /// With `--store durable-object`: give `needs(identity)` routes the
+        /// session record the origin publishes into the store (ADR-0058).
+        #[arg(long, value_enum)]
+        identity: Option<edge_bundle::EdgeIdentitySource>,
+        /// With `--identity session`: the `session.cookie_name` of the app.
+        /// Defaults to `autumn.sid`.
+        #[arg(long, value_name = "NAME")]
+        session_cookie: Option<String>,
     },
     /// Measure time to first byte at the edge node and at the origin.
     ///
@@ -6431,6 +6439,8 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 store,
                 shard,
                 base_domain,
+                identity,
+                session_cookie,
             } => edge_bundle::run(&edge_bundle::BundleOptions {
                 target,
                 capsule: &capsule,
@@ -6443,6 +6453,8 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 store,
                 shard,
                 base_domain: base_domain.as_deref(),
+                identity,
+                session_cookie: session_cookie.as_deref(),
             }),
             EdgeCommands::Ttfb {
                 edge: edge_url,
@@ -9123,12 +9135,16 @@ mod tests {
                         store,
                         shard,
                         base_domain,
+                        identity,
+                        session_cookie,
                     },
             } => {
                 assert_eq!(target, edge_bundle::BundleTarget::Cloudflare);
                 assert_eq!(store, edge_bundle::EdgeStore::Kv);
                 assert_eq!(shard, None);
                 assert_eq!(base_domain, None);
+                assert_eq!(identity, None);
+                assert_eq!(session_cookie, None);
                 assert_eq!(capsule, "target/wasm32-wasip1/release/edge-capsule.wasm");
                 assert_eq!(origin.as_deref(), Some("https://o.example"));
                 assert_eq!(out, "edge/cloudflare");
@@ -9157,6 +9173,10 @@ mod tests {
             "subdomain",
             "--base-domain",
             "example.com",
+            "--identity",
+            "session",
+            "--session-cookie",
+            "app_sid",
         ])
         .unwrap();
         match cli.command {
@@ -9166,12 +9186,16 @@ mod tests {
                         store,
                         shard,
                         base_domain,
+                        identity,
+                        session_cookie,
                         ..
                     },
             } => {
                 assert_eq!(store, edge_bundle::EdgeStore::DurableObject);
                 assert_eq!(shard, Some(edge_bundle::EdgeShard::Subdomain));
                 assert_eq!(base_domain.as_deref(), Some("example.com"));
+                assert_eq!(identity, Some(edge_bundle::EdgeIdentitySource::Session));
+                assert_eq!(session_cookie.as_deref(), Some("app_sid"));
             }
             _ => panic!("expected edge bundle"),
         }

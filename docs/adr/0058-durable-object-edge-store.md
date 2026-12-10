@@ -194,16 +194,24 @@ object, with the publish contract above:
 
 ### Worker
 
-The bundle passes an `identity` resolver to `createEdgeGateway`:
+`autumn edge bundle --identity session` passes the host's
+`sessionIdentity` resolver to `createEdgeGateway`:
 
-1. Read the session cookie (`session.cookie_name`). Split it into
-   `<id>.<hmac hex>`. Check the HMAC with Web Crypto against the current
-   and previous signing keys, as `verified_session_id` does at the origin.
-   The keys are Worker secrets. The capsule never sees them, the cookie or
-   the session id.
-2. Read `session:<hash>` from the request's shard.
-3. Give `{user_id, roles}` when the record exists and `expires_at` is in
+1. Read the session cookie (`--session-cookie`, default `autumn.sid`).
+   Take the id, the part before the `.` of `<id>.<hmac hex>`.
+2. Read `session:<hex SHA-256 of the id>` from the request's shard.
+3. Give `{user_id, roles}` when the record parses and `expires_at` is in
    the future. Else give `null`.
+
+The Worker does not check the cookie's HMAC, so it holds no signing key.
+The record is the authority: the origin publishes one only for a session
+that it signed, and a session id is a random UUID, so a forged id finds no
+record. A Worker that held the signing key could sign a session cookie,
+CSRF token or any other value that the key signs, for every tenant. The
+check would add nothing that the record does not already give.
+
+The capsule never sees the cookie, the id or the record. Its `needs(kv)`
+reads miss every `session:` key.
 
 A bad cookie, a missing record or an expired record is an unauthenticated
 miss. A store failure throws. In both cases a `needs(identity)` route falls
@@ -219,12 +227,16 @@ tombstone can matter.
 
 ### Work
 
-- `autumn-edge` JS host: `sessionIdentity({ cookieName, keys, store })`,
-  with tests for a bad signature, a previous key, a tombstone, an expired
-  record, a store failure and a cookie from another tenant.
-- `autumn edge bundle`: `--identity session`, which needs
-  `--store durable-object`, and a secret for the signing keys.
-- `autumn-plugin-cloudflare`: publish session records on sign-in, and a
-  tombstone on sign-out and on session expiry.
-- The workerd CI step: sign in at the origin, read a `needs(identity)` page
-  at the edge, sign out, and see the next request fall through.
+- Done: the `autumn-edge` JS host exports `sessionIdentity`,
+  `sessionCookieId`, `sessionKey` and `durableObjectSessions`.
+  `autumn edge bundle` has `--identity session` and `--session-cookie`,
+  and both need `--store durable-object`. Node tests run the resolver on
+  `node:sqlite` from the cookie to the capsule's request frame, with a
+  sign-out tombstone.
+- Next: a workerd CI step, once `examples/edge-greeting` has a
+  `needs(identity)` route. That route needs an origin identity provider
+  too, for the conformance suite.
+- Next: the origin publishes the records. `autumn-web` needs a hook that
+  runs when a session's identity changes and when a session ends. The
+  rotation hooks run for neither. Then `autumn-plugin-cloudflare` publishes
+  through that hook.

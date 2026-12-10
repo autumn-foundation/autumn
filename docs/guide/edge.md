@@ -555,6 +555,9 @@ the host provides and names any import it cannot link. Flags:
 - `--out DIR`: defaults to `edge/cloudflare`.
 - `--store kv|durable-object`, `--shard subdomain|single`, `--base-domain
   DOMAIN`: where `needs(kv)` routes read. See below.
+- `--identity session`, `--session-cookie NAME`: with `--store
+  durable-object`, where `needs(identity)` routes get their claims. See
+  below.
 
 **The `kv` capability is a KV namespace bound as `EDGE_KV`.** Without
 the binding a `needs(kv)` route falls through to the origin.
@@ -607,6 +610,36 @@ x-autumn-edge-signature: v1=<hex HMAC-SHA256 of "<timestamp>.<body>">
 - The answer is `{"written": n, "stale": m}`. A 503 means the store did not
   take the batch: send it again.
 
+#### Identity from the store
+
+`--identity session` gives `needs(identity)` routes the claims of the
+request's session, from a record that the origin publishes into the
+tenant's object (ADR-0005, ADR-0058).
+
+```sh
+autumn edge bundle --origin https://origin.example.com \
+  --store durable-object --base-domain example.com --identity session
+```
+
+- The record key is `session:<hex SHA-256 of the session id>`. Its value
+  is JSON: `{"user_id": "...", "roles": ["..."], "expires_at": <unix
+  seconds>}`. Publish only these claims.
+- The Worker reads the session cookie (`--session-cookie`, default
+  `autumn.sid`, as `session.cookie_name`), takes the id before the `.`, and
+  reads the record from the request's shard.
+- A live record gives the capsule `{user_id, roles}`. No cookie, no
+  record, a bad record or `expires_at` in the past gives no identity, so a
+  `needs(identity)` route falls through to the origin. A store failure
+  also goes to the origin.
+- Sign-out publishes `null` for the key. Publish it before the origin
+  answers the sign-out request.
+- The capsule never sees the cookie, the id or the record. Its `needs(kv)`
+  reads miss every `session:` key. The Worker holds no signing key.
+
+Autumn does not publish session records yet: the origin hook is the next
+step of ADR-0058. Until then, publish them from your sign-in and sign-out
+handlers.
+
 Choose by the data. An object lives in one location, near its first caller,
 so a far read is slower than Workers KV. Use `kv` for global, read-mostly
 data. Use `durable-object` for data per tenant, or data that must be fresh
@@ -653,7 +686,7 @@ export default {
 | `kv` | `(key) => value`, a `Map`, or a Workers KV binding; gives `kv` |
 | `kvFor` | `(request) => KV source \| null`, per request in place of `kv`, for example `durableObjectKv(env.EDGE_STORE, tenant)`; `null` or a throw gives no `kv` |
 | `preload` | KV keys to read before the first run |
-| `identity` | `(request) => { user_id, roles } \| null`, after you verify the request; a throw goes to the origin |
+| `identity` | `(request) => { user_id, roles } \| null`, after you verify the request, for example `sessionIdentity({ cookieName, sessionsFor })`; a throw goes to the origin |
 | `responseHeaders` | `[[name, value]]` set on every edge response |
 | `probeOrigin`, `probePath`, `probeTimeoutMs` | copy the origin's static security headers (URL origin only). Each probe `GET` may take 5 s by default; after a failed probe, edge responses go out without them for 30 s, then the gateway probes again |
 | `clientIp` | `(request) => ip` for `x-forwarded-for` |
