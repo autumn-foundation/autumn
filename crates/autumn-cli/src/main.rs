@@ -6244,7 +6244,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 max_templates,
             });
             if code != 0 {
-                return Err(exit::Exit::silent(code));
+                std::process::exit(code);
             }
         }
         Commands::Monitor {

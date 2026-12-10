@@ -712,34 +712,16 @@ fn shorten(text: &str) -> String {
     short
 }
 
-/// Why a log or a baseline could not be read.
-#[derive(Debug, thiserror::Error)]
-enum ReadError {
-    /// Standard input failed.
-    #[error("cannot read standard input: {0}")]
-    Stdin(std::io::Error),
-    /// The log file failed.
-    #[error("cannot read the log {path}: {error}")]
-    File {
-        /// The path, as given.
-        path: String,
-        /// The I/O failure.
-        error: std::io::Error,
-    },
-}
-
-fn read(path: &Path, config: &TriageConfig) -> Result<(String, Triage), ReadError> {
+fn read(path: &Path, config: &TriageConfig) -> Result<(String, Triage), String> {
     if path == Path::new("-") {
-        let triage = triage(std::io::stdin().lock(), config).map_err(ReadError::Stdin)?;
+        let triage = triage(std::io::stdin().lock(), config)
+            .map_err(|e| format!("cannot read standard input: {e}"))?;
         return Ok(("standard input".to_owned(), triage));
     }
     let source = path.display().to_string();
     let triage = std::fs::File::open(path)
         .and_then(|file| triage(std::io::BufReader::new(file), config))
-        .map_err(|error| ReadError::File {
-            path: source.clone(),
-            error,
-        })?;
+        .map_err(|e| format!("cannot read the log {source}: {e}"))?;
     Ok((source, triage))
 }
 
