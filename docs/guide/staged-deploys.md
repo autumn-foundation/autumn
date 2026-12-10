@@ -410,6 +410,51 @@ bounded memory. The canary log keeps the routes the stable log kept, so
 under `(no route)`. The exit codes and `--rollback` work as above, and the
 rollback reason names the slower routes.
 
+#### Which errors are new?
+
+A canary can be as fast as stable and still fail requests stable never
+failed. `autumn logs triage` groups the warnings and errors of a log into
+families and, with `--baseline`, marks the families the baseline lacks:
+
+```bash
+autumn logs triage --log canary.log --baseline stable.log
+```
+
+```text
+canary.log: 4 families in 430 WARN or ERROR events (4032 lines read)
+
+  1. ERROR  shop::users  x193  (44.9%)  baseline 210
+     user <*> not found
+     e.g. user 58272 not found
+     first 2026-12-09T10:16:54Z (line 15), last 2026-12-09T10:58:55Z (line 4030)
+
+  ...
+
+  4. ERROR  shop::checkout  x32  (7.4%)  NEW
+     template render failed: missing field `tax_total` on Order <*>
+     e.g. template render failed: missing field `tax_total` on Order 881
+     first 2026-12-09T10:08:57Z (line 169), last 2026-12-09T10:31:40Z (line 3834)
+
+Verdict: 1 new family not in the baseline.
+```
+
+It reads Autumn's JSON or text log (colours and span prefixes are skipped)
+and keeps `WARN` and `ERROR` events (`--level error` keeps `ERROR` only).
+Every word that holds a digit becomes `<*>`, so ids, UUIDs, durations and
+addresses fold into one template. Templates of the same level and target
+whose word sets overlap by at least `--similarity` (default `0.7`) are one
+family, so a message with an optional suffix such as ` (retrying)` is not
+counted twice. A family is `NEW` when no baseline family of the same level
+and target overlaps it that much.
+
+The command exits `2` when a baseline is given and the log has a new family,
+`0` otherwise, and `1` when a log cannot be read. Each log keeps at most
+`--max-templates` (default `10000`) distinct templates; past that, events are
+counted but not grouped, a family may be missing on either side, and a
+baseline comparison reports itself incomplete and exits `1`. Without `--baseline` it is a
+quick read of any log: `kubectl logs deploy/shop | autumn logs triage --log -`.
+`--top` (default `20`) bounds the families printed.
+
 ### 5. Roll back cleanly
 
 When the controller decides the canary is unhealthy, it triggers a rollback. The

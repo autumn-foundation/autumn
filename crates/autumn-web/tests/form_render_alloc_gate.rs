@@ -124,7 +124,7 @@ fn scaffolded_form_render_allocations_on_a_12_field_workload() {
     // unconditionally built `format!("{field}-error")` even on the 10 of 12
     // fields with no validation error, where the string is never read: 124
     // blocks / 22,491 bytes per render, 24,800 blocks / 4,498,200 bytes total
-    // for 200 renders. See `crates/autumn-web/src/form.rs`'s helpers for the fix (defers
+    // for 200 renders. See the helpers in `crates/autumn-web/src/form/` for the fix (defers
     // the allocation until `has_errors` is confirmed true). After: **104
     // blocks** / 22,479 bytes per render, 20,800 / 4,495,800 total (-16.1%
     // blocks; bytes barely move — each wasted allocation is a handful of

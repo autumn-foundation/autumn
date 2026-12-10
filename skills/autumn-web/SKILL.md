@@ -3758,6 +3758,12 @@ significance is split over the routes tested), so one slow low-traffic route
 is named instead of averaged away; `--min-requests` (default 30) and
 `--max-routes` (default 256) bound what is tested and kept.
 
+**New errors** — `autumn logs triage --log canary.log --baseline stable.log`
+groups WARN/ERROR events into families (digit-holding words masked, templates
+of one level and target merged at `--similarity`, default 0.7) and exits 2
+when the log has a family the baseline lacks. Without `--baseline` it just
+lists the families by count.
+
 The rollback flag file lives at `tmp/autumn-canary-rollback.json`. A controller
 that cannot exec into the replica can write it directly. The flag is sticky
 across restarts — clear it with `autumn canary promote` once traffic has moved.

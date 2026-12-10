@@ -1,0 +1,31 @@
+number of transactions actually processed: 1871
+number of failed transactions: 0 (0.000%)
+latency average = 0.355 ms
+tps = 31.197093 (without initial connection time)
+source: working tree crates/autumn-web/src/lock/lease.rs
+waiters=8 seconds=60
+xids assigned during the run (excluding the two probes): 6
+WAL bytes during the run (whole server): 5208
+  stmt   | calls | rows | buffers | hit  | read | dirtied | temp | wal_records | wal_fpi | wal_bytes | wal_bytes_per_call 
+---------+-------+------+---------+------+------+---------+------+-------------+---------+-----------+--------------------
+ acquire |  1871 |    0 |    1871 | 1871 |    0 |       0 |    0 |           0 |       0 |         0 |                0.0
+ renew   |     6 |    6 |      42 |   42 |    0 |       1 |    0 |           7 |       1 |      4713 |              785.5
+
+      relname       | seq_scan | idx_scan | n_tup_ins | n_tup_upd | n_tup_hot_upd | n_dead_tup | n_live_tup 
+--------------------+----------+----------+-----------+-----------+---------------+------------+------------
+ autumn_lease_locks |     1877 |        0 |         0 |         6 |             6 |          5 |          0
+
+ xact_commit | xact_rollback 
+-------------+---------------
+        4389 |             0
+
+      name       |     owner     | generation | row_locked_since_last_write 
+-----------------+---------------+------------+-----------------------------
+ reports.nightly | host-1:4242#1 |        812 | f
+
+ wal_records | wal_fpi | wal_bytes | wal_write | wal_sync 
+-------------+---------+-----------+-----------+----------
+          17 |       1 |      5085 |         9 |        9
+
+wait-event samples of lease statements (type:event count):
+      6 CPU:-
