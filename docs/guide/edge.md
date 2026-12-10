@@ -636,9 +636,10 @@ autumn edge bundle --origin https://origin.example.com \
 - The capsule never sees the cookie, the id or the record. Its `needs(kv)`
   reads miss every `session:` key. The Worker holds no signing key.
 
-Autumn does not publish session records yet: the origin hook is the next
-step of ADR-0058. Until then, publish them from your sign-in and sign-out
-handlers.
+To publish the records from the origin, wrap your session store in
+`EdgeSessionStore` from `autumn-plugin-cloudflare`. It publishes a record
+when a session gets a user, and a tombstone at sign-out. See that crate's
+README, "Edge sign-in".
 
 Choose by the data. An object lives in one location, near its first caller,
 so a far read is slower than Workers KV. Use `kv` for global, read-mostly
