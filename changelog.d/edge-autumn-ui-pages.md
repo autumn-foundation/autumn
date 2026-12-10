@@ -4,8 +4,8 @@
   autumn-ui as `autumn_edge::ui`, so an `#[edge]` route renders the same
   document shell, tokens and widgets as the origin. The new `EdgeAssets`
   extractor gives each asset the URL the origin gives: autumn-web installs
-  `Fingerprinted` on each app route, and `autumn build` bakes the origin's
-  asset map (`autumn_web::assets::asset_map`, `AUTUMN_DUMP_ASSET_MAP`) into
+  `Fingerprinted` as the default of every origin route (no per-request
+  cost), and `autumn build` bakes the origin's asset map (`autumn_web::assets::asset_map`, `AUTUMN_DUMP_ASSET_MAP`) into
   the capsule. A capsule with no map falls through to the origin for those
   routes. `autumn_ui::AssetMap` is the shared format.
 - **edge:** an HTML page served by a capsule now carries the `Vary: Accept`

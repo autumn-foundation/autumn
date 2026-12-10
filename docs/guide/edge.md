@@ -254,7 +254,7 @@ the page byte-identical on both lanes:
 
 | Substrate | Behind `EdgeAssets` | Installed by |
 | --- | --- | --- |
-| Origin | `autumn_web::assets::Fingerprinted`: the manifest, the framework scripts, plugin bundles | autumn-web, feature `edge`, on each app route |
+| Origin | `autumn_web::assets::Fingerprinted`: the manifest, the framework scripts, plugin bundles | autumn-web, feature `edge`: the default of every route (`EdgeAssets::install_origin_default`) |
 | Edge | the asset map `autumn build` baked into the capsule | `autumn_edge::serve` |
 
 `autumn build` runs the origin binary with `AUTUMN_DUMP_ASSET_MAP=<path>`. The

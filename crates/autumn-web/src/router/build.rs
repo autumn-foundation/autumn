@@ -614,14 +614,13 @@ pub(super) fn build_router_pre_state(
     );
 
     // The origin half of the `EdgeAssets` seam: an `#[edge]` page links the
-    // asset URLs this process gives. It goes on after every app route is
-    // mounted, so scoped, merged and nested routes get it too.
+    // asset URLs this process gives. A process default, not a layer: every
+    // route gets it (also scoped, merged and nested ones), at no cost per
+    // request.
     #[cfg(feature = "edge")]
-    {
-        router = router.layer(axum::Extension(autumn_edge::ui::EdgeAssets::new(
-            std::sync::Arc::new(crate::assets::Fingerprinted),
-        )));
-    }
+    autumn_edge::ui::EdgeAssets::install_origin_default(autumn_edge::ui::EdgeAssets::new(
+        std::sync::Arc::new(crate::assets::Fingerprinted),
+    ));
 
     // Gate layers go on last, after the MCP dispatch clone is taken, so a
     // `tools/call` replay never traverses the page-cache gate. Empty in the

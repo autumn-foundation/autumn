@@ -37,12 +37,15 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use axum::extract::FromRequestParts;
+use std::any::TypeId;
+
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use http::request::Parts;
 
 pub use autumn_ui::*;
 
+use crate::route::EdgeState;
 use crate::wire::{FALLTHROUGH_SENTINEL, FallthroughReason};
 
 /// The message the rejection renders.
@@ -75,11 +78,25 @@ impl EdgeAssets {
         MAP.get_or_init(|| parse_baked(BAKED)).clone()
     }
 
-    /// The extension value the origin installs.
+    /// The extension value for one router.
     pub fn layer(urls: Arc<dyn AssetUrls + Send + Sync>) -> axum::Extension<Self> {
         axum::Extension(Self::new(urls))
     }
+
+    /// Set the asset URLs of each origin route, once for the process.
+    ///
+    /// autumn-web calls this when it builds the router. A request extension
+    /// costs an allocation per request; this costs none. The first call
+    /// sets the value; a later call changes nothing. The edge lane
+    /// ([`EdgeState`]) never reads it: there the capsule runtime gives the
+    /// assets.
+    pub fn install_origin_default(assets: Self) {
+        let _ = ORIGIN_DEFAULT.set(assets);
+    }
 }
+
+/// The asset URLs of the origin routes. See [`EdgeAssets::install_origin_default`].
+static ORIGIN_DEFAULT: OnceLock<EdgeAssets> = OnceLock::new();
 
 /// `None` for empty text. The build script checked the text, so a parse
 /// error cannot occur; it also gives `None`.
@@ -134,17 +151,20 @@ impl IntoResponse for EdgeAssetsUnavailable {
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for EdgeAssets {
+/// A request extension first. Else, off the edge lane, the origin default.
+impl<S: Send + Sync + 'static> FromRequestParts<S> for EdgeAssets {
     type Rejection = EdgeAssetsUnavailable;
 
     fn from_request_parts(
         parts: &mut Parts,
         _state: &S,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> {
+        let on_edge_lane = TypeId::of::<S>() == TypeId::of::<EdgeState>();
         std::future::ready(
             parts
                 .extensions
                 .get::<Self>()
+                .or_else(|| (!on_edge_lane).then(|| ORIGIN_DEFAULT.get()).flatten())
                 .cloned()
                 .ok_or(EdgeAssetsUnavailable),
         )
@@ -212,8 +232,10 @@ mod tests {
             .expect("request")
             .into_parts()
             .0;
+        // The edge lane state: the origin default, if another test set it,
+        // does not apply.
         let rejection =
-            futures::executor::block_on(EdgeAssets::from_request_parts(&mut parts, &()))
+            futures::executor::block_on(EdgeAssets::from_request_parts(&mut parts, &EdgeState))
                 .map(|_| ())
                 .expect_err("no extension");
         let response = rejection.into_response();
@@ -226,5 +248,28 @@ mod tests {
             Some("missing_capability")
         );
         assert!(rejection.to_string().contains("autumn build"));
+    }
+
+    #[test]
+    fn an_origin_route_uses_the_origin_default_and_the_edge_lane_does_not() {
+        EdgeAssets::install_origin_default(assets());
+        let parts = || {
+            http::Request::builder()
+                .uri("/")
+                .body(())
+                .expect("request")
+                .into_parts()
+                .0
+        };
+        let origin = futures::executor::block_on(EdgeAssets::from_request_parts(&mut parts(), &()))
+            .expect("the origin default");
+        assert_eq!(
+            origin.url("/static/css/autumn.css"),
+            "/static/css/autumn.0123abcd.css"
+        );
+        assert!(
+            futures::executor::block_on(EdgeAssets::from_request_parts(&mut parts(), &EdgeState))
+                .is_err()
+        );
     }
 }
