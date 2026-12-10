@@ -18,10 +18,23 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::Ident;
 
-use crate::repository::{
-    DEFAULT_RETENTION_BATCH_SIZE, DEFAULT_RETENTION_SWEEP_INTERVAL, MAX_RETENTION_BATCHES_PER_RUN,
-    RepoConfig,
-};
+use crate::repository::RepoConfig;
+
+/// Default rows-per-batch for a `retention(...)` sweep when `batch_size` is
+/// not given. Small enough that a single `DELETE`/`UPDATE` never holds a long
+/// lock or spikes replication lag; large enough to drain realistic backlogs
+/// in a bounded number of round trips.
+pub(crate) const DEFAULT_RETENTION_BATCH_SIZE: u64 = 500;
+
+/// Default recurring interval for a `retention(...)` sweep when `every` is
+/// not given.
+pub(crate) const DEFAULT_RETENTION_SWEEP_INTERVAL: &str = "1h";
+
+/// Upper bound on batches processed in a single sweep run, regardless of
+/// `batch_size`. Bounds one run's wall-clock time so a huge backlog drains
+/// across multiple scheduled ticks instead of one very long run; the AC's
+/// "per-run cap" (issue #1342).
+pub(crate) const MAX_RETENTION_BATCHES_PER_RUN: u32 = 1000;
 
 /// What `repository_macro` must hand to the retention emitter.
 pub(crate) struct RetentionInputs<'a> {

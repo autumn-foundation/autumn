@@ -7,10 +7,11 @@ use syn::{DeriveInput, Field, LitStr};
 use crate::commentable::{emit_commentable_items, is_commentable_attr, resolve_commentable};
 use autumn_macros_support::naming::infer_table_name;
 use autumn_macros_support::schema::{
-    SerdeSide, emit_request_schema_fn_body, emit_schema_fn_body_full, emit_schema_fn_body_named,
-    field_has_skip_serializing_if, field_is_collaborative, field_is_translatable, has_attr,
-    has_serde_default, is_option_type, schema_property_name, serde_bare_word,
-    serde_rename_all_rule_for, serde_rename_all_serialize_rule, serde_valued_key, type_name_str,
+    CompanionStruct, SerdeSide, emit_companion_schema_fn_body, emit_request_schema_fn_body,
+    emit_schema_fn_body_full, field_has_skip_serializing_if, field_is_collaborative,
+    field_is_translatable, has_attr, has_serde_default, is_option_type, schema_property_name,
+    serde_bare_word, serde_rename_all_rule_for, serde_rename_all_serialize_rule, serde_valued_key,
+    type_name_str,
 };
 
 use super::args::{parse_attr_args, validate_field_schema_markers, validate_model_renamed_from};
@@ -1458,7 +1459,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             // (see `emit_form_model_impl`), and an unchecked HTML checkbox
             // submits *no* key at all — a hidden `false` sibling is not an
             // option because serde_urlencoded rejects duplicate keys (see
-            // `checkbox_input`'s doc in crates/autumn-web/src/form.rs). Mark the field
+            // `checkbox_input`'s doc in crates/autumn-web/src/form/basic_inputs.rs). Mark the field
             // `#[serde(default)]` so a missing key decodes as `false` instead
             // of failing with "missing field", mirroring the scaffold's
             // `{Model}Form` convention.
@@ -2843,16 +2844,10 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // `#[serde(rename)]` — pinned by `form_for_derive.rs` — so a body is decoded
     // under the bare Rust identifiers. Advertising the model's renamed keys
     // would make every generated POST/PUT fail with a missing-field error.
-    let new_struct_schema_body = emit_schema_fn_body_named(
-        &fields_for_new,
-        false,
-        &[],
-        None,
-        &|f: &Field| !is_option_type(&f.ty) && type_name_str(&f.ty) == "bool",
-        true,
-        // `NewModel` fields are plain `T`, not `Patch<T>` — nothing to widen.
-        false,
-    );
+    let new_struct_schema_body =
+        emit_companion_schema_fn_body(CompanionStruct::New, &fields_for_new, &[], &|f: &Field| {
+            !is_option_type(&f.ty) && type_name_str(&f.ty) == "bool"
+        });
     // A `NewModel` datetime field carries the datetime-local-tolerant
     // deserializer this macro injects itself (`datetime_local_serde_attr`, wired
     // in at the `new_fields` construction above). That adapter accepts BOTH RFC
@@ -2884,7 +2879,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         .iter()
         .filter(|f| datetime_local_serde_attr(&f.ty).is_some())
         .filter_map(|f| {
-            // `raw_field_names: true` above, so the property is the bare ident.
+            // the companion schema above uses raw names, so the property is the bare ident.
             let raw = f.ident.as_ref()?.to_string();
             let name = raw.strip_prefix("r#").unwrap_or(&raw).to_owned();
             Some((name, is_option_type(&f.ty)))
@@ -2942,7 +2937,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // `update_fields` construction above) and stays required and non-nullable.
     let update_struct_schema_body = {
         let extra: &[&&Field] = lock_version_field.as_slice();
-        emit_schema_fn_body_named(&fields_for_new, true, extra, None, &|_| false, true, true)
+        emit_companion_schema_fn_body(CompanionStruct::Update, &fields_for_new, extra, &|_| false)
     };
     // `Decimal` writes a string but reads a string or a number (#3427). The
     // request schemas name both; the read schema is not touched. The helper

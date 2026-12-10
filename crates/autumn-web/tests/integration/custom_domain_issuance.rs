@@ -1641,7 +1641,11 @@ async fn a_tenant_teardown_leaves_a_hostname_another_tenant_took_over() {
 
     let teardown = tokio::spawn({
         let task = Arc::clone(&task);
-        async move { task.offboard_tenant("tenant-a").await.unwrap() }
+        async move {
+            task.offboard_tenant(&autumn_web::tenancy::TenantId::new("tenant-a"))
+                .await
+                .unwrap()
+        }
     });
     reached
         .await
@@ -4105,7 +4109,10 @@ async fn a_successor_is_never_active_with_nothing_durable_after_a_slow_tenant_te
 
     let teardown = tokio::spawn({
         let task = Arc::clone(&task);
-        async move { task.offboard_tenant("tenant-a").await }
+        async move {
+            task.offboard_tenant(&autumn_web::tenancy::TenantId::new("tenant-a"))
+                .await
+        }
     });
     pause.reached().await;
     let successor = tokio::spawn(successor_issues(

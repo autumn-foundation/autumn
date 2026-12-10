@@ -1,6 +1,7 @@
 //! Choose the hooked or plain CRUD emitters.
 
 use proc_macro2::TokenStream;
+use quote::quote;
 use syn::Ident;
 
 use super::config::RepoConfig;
@@ -110,5 +111,28 @@ pub(super) fn emit_crud_bodies(
         emit_crud_bodies_hooked(config, inputs, hooks_ident)
     } else {
         Ok(emit_crud_bodies_plain(config, inputs))
+    }
+}
+
+/// Wrap a counter-cache mutation in `maybe_immediate_transaction`.
+///
+/// `cc_has` is the const that says whether this repository maintains any
+/// counter cache; when it is false the wrapper degrades to a plain call.
+pub(super) fn cc_transaction_wrap(
+    cc_has: &TokenStream,
+    ret_ty: &TokenStream,
+    body: &TokenStream,
+) -> TokenStream {
+    quote! {
+        {
+            #[allow(unused_imports)]
+            use ::autumn_web::reexports::diesel_async::AsyncConnection;
+            #[allow(unused_imports)]
+            use ::autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
+            ::autumn_web::__private::maybe_immediate_transaction::<
+                #ret_ty, ::autumn_web::AutumnError, _,
+            >(&mut *conn, #cc_has, |conn| async move { #body }.scope_boxed())
+            .await
+        }
     }
 }

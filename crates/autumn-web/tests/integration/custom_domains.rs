@@ -423,7 +423,7 @@ async fn a_domain_walks_pending_to_active_and_is_queryable_at_every_step() {
     assert!(active.failure_reason.is_none());
 
     // The app renders per-tenant status.
-    let listed = registry.list_for_tenant("tenant-a");
+    let listed = registry.list_for_tenant(&autumn_web::tenancy::TenantId::new("tenant-a"));
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].hostname, "app.clientco.com");
 }
@@ -868,9 +868,24 @@ async fn offboarding_a_tenant_removes_every_domain_it_owns() {
         .await
         .unwrap();
 
-    assert_eq!(registry.remove_tenant("tenant-a").await.unwrap(), 2);
-    assert!(registry.list_for_tenant("tenant-a").is_empty());
-    assert_eq!(registry.list_for_tenant("tenant-b").len(), 1);
+    assert_eq!(
+        registry
+            .remove_tenant(&autumn_web::tenancy::TenantId::new("tenant-a"))
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(
+        registry
+            .list_for_tenant(&autumn_web::tenancy::TenantId::new("tenant-a"))
+            .is_empty()
+    );
+    assert_eq!(
+        registry
+            .list_for_tenant(&autumn_web::tenancy::TenantId::new("tenant-b"))
+            .len(),
+        1
+    );
 }
 
 // ── AC5: renewal isolation ───────────────────────────────────────────────
@@ -1644,7 +1659,12 @@ async fn a_registry_tenant_teardown_leaves_a_hostname_another_tenant_took_over()
     store.pause_next_delete();
     let teardown = tokio::spawn({
         let registry = Arc::clone(&registry);
-        async move { registry.remove_tenant("tenant-a").await.unwrap() }
+        async move {
+            registry
+                .remove_tenant(&autumn_web::tenancy::TenantId::new("tenant-a"))
+                .await
+                .unwrap()
+        }
     });
     store.reached_pause().await;
 

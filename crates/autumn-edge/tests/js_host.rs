@@ -7,10 +7,11 @@
 //! message comes from the engine), the test compares the reason and the
 //! part each host controls instead.
 //!
-//! The suite also runs the JS host's own `node --test` gateway tests, so
+//! The suite also runs the JS host's own `node --test` gateway and store
+//! tests, so
 //! `cargo test` is the one command for both languages.
 //!
-//! Needs `node` (18+) on `PATH`, or `NODE` naming it. Without one the tests
+//! Needs `node` (22.5+) on `PATH`, or `NODE` naming it. Without one the tests
 //! say so and pass locally; under `CI` they fail, so the lane cannot go
 //! quietly dark.
 #![cfg(feature = "host")]
@@ -38,7 +39,7 @@ fn node() -> Option<String> {
     }
     assert!(
         std::env::var_os("CI").is_none(),
-        "`{binary}` was not found: the JS host suite needs Node 18.15+ in CI"
+        "`{binary}` was not found: the JS host suite needs Node 22.5+ (`node:sqlite`) in CI"
     );
     eprintln!("skipping: `{binary}` is not on PATH (set NODE to run the JS host suite)");
     None
@@ -846,6 +847,7 @@ fn the_js_gateway_suite_passes() {
         .arg("--test")
         .arg("--test-reporter=tap")
         .arg(js_dir().join("test").join("gateway.test.mjs"))
+        .arg(js_dir().join("test").join("store.test.mjs"))
         .output()
         .expect("run node --test");
     let stdout = String::from_utf8_lossy(&output.stdout);

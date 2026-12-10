@@ -31,6 +31,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use autumn_web::session::Session;
+use autumn_web::tenancy::TenantId;
 use autumn_web::time::SignedDuration;
 use autumn_web::{AppState, AutumnError};
 use axum_core_reexport::FromRequestParts;
@@ -455,8 +456,8 @@ async fn user_id_in(session: &Session, state: &AppState) -> Result<String, Billi
 /// resolve a tenant from. Request-handling code goes through
 /// [`session_user_id`], which resolves `tenant` from `CURRENT_TENANT` itself.
 #[must_use]
-pub fn scope_identity(tenant: &str, user_id: impl Into<String>) -> String {
-    encode_tenant_scope(tenant, &user_id.into())
+pub fn scope_identity(tenant: &TenantId, user_id: impl Into<String>) -> String {
+    encode_tenant_scope(tenant.as_str(), &user_id.into())
 }
 
 /// Length-prefix `tenant` so the split point stays unambiguous no matter what
@@ -531,7 +532,7 @@ mod tenant_scope_tests {
     /// `strip_tenant_scope` recovers exactly what `scope_identity` encoded.
     #[test]
     fn round_trips() {
-        let scoped = scope_identity("acme", "7");
+        let scoped = scope_identity(&autumn_web::tenancy::TenantId::new("acme"), "7");
         assert_eq!(strip_tenant_scope(&scoped), "7");
     }
 
@@ -542,8 +543,8 @@ mod tenant_scope_tests {
     /// length-prefixed encoding must tell the two apart.
     #[test]
     fn injective_even_when_a_component_contains_the_marker() {
-        let a = scope_identity("a", "b\u{1}c");
-        let b = scope_identity("a\u{1}b", "c");
+        let a = scope_identity(&autumn_web::tenancy::TenantId::new("a"), "b\u{1}c");
+        let b = scope_identity(&autumn_web::tenancy::TenantId::new("a\u{1}b"), "c");
         assert_ne!(a, b, "distinct (tenant, user_id) pairs must not collide");
         assert_eq!(strip_tenant_scope(&a), "b\u{1}c");
         assert_eq!(strip_tenant_scope(&b), "c");
@@ -553,7 +554,7 @@ mod tenant_scope_tests {
     /// length/tenant delimiter — must not confuse the parse.
     #[test]
     fn tenant_containing_a_colon_still_round_trips() {
-        let scoped = scope_identity("ten:ant", "user:42");
+        let scoped = scope_identity(&autumn_web::tenancy::TenantId::new("ten:ant"), "user:42");
         assert_eq!(strip_tenant_scope(&scoped), "user:42");
     }
 
@@ -586,7 +587,10 @@ mod tenant_scope_tests {
     fn known_limitation_a_bare_id_shaped_like_the_encoding_is_misclassified() {
         let coincidental_bare_id = "\u{1}1:a7";
         assert_eq!(strip_tenant_scope(coincidental_bare_id), "7");
-        assert_eq!(scope_identity("a", "7"), coincidental_bare_id);
+        assert_eq!(
+            scope_identity(&autumn_web::tenancy::TenantId::new("a"), "7"),
+            coincidental_bare_id
+        );
     }
 }
 

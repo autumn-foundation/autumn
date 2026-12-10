@@ -1210,7 +1210,7 @@ pub fn candidate_teardown_ops(
 /// Builds ONLY the app-teardown chain — never the proxy route. The fleet
 /// compensation case (issue #2270) removes the route as its OWN, separate step
 /// after this succeeds; see
-/// [`compensate_teardown`](crate::deploy::compensate_teardown) for why: folding
+/// [`compensate_teardown`](crate::deploy::bake_compensate::compensate_teardown) for why: folding
 /// it in here would let a transport failure on the route step (which carries no
 /// op label at all) masquerade as an ordinary op failure earlier in this chain,
 /// when in truth every op here would already have succeeded.
