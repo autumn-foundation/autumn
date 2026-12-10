@@ -152,7 +152,7 @@ impl FleetPlan {
 /// panicking, because a panic here would abort a CLI process that may already
 /// have cut hosts over. The operator-facing fleet-wide refusals (`SQLite` fleet,
 /// media fleet, TLS fleet) are prologue concerns and live with the driver
-/// (`refuse_sqlite_fleet` and friends in `deploy.rs`), not here: they grade the
+/// (`refuse_sqlite_fleet` and friends in `deploy/fleet_refusals.rs`), not here: they grade the
 /// project's CONFIG, while this grades the plan's internal consistency.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum FleetPlanError {
@@ -293,6 +293,8 @@ pub(crate) fn host_ops<P: ProxyController>(
 ///
 /// Only rendered when more than one host is configured, so single-host `deploy
 /// plan` output stays byte-identical to pre-#1621.
+///
+/// [`super::build_deploy_plan`]: super::plan::build_deploy_plan
 pub(crate) fn fleet_plan_lines(hosts: &[String]) -> Vec<String> {
     let mut lines = Vec::with_capacity(hosts.len() + 5);
     lines.push(String::new());

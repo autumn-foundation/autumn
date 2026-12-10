@@ -201,7 +201,7 @@ pub(super) fn resolve_deploy_doctor_config(
 }
 
 /// Load guard mirroring what `autumn deploy check` does
-/// (`deploy.rs::load_runtime_config`): attempt to load the full runtime
+/// (`deploy/runtime_config.rs::load_runtime_config`): attempt to load the full runtime
 /// [`autumn_web::config::AutumnConfig`] under the DEPLOY profile via the SAME
 /// `AutumnConfig::load_with_env_lenient_unknown_roots` call, using the
 /// profile-forced env overlay (`deploy::deploy_profile_env_overlay`) the caller
@@ -219,7 +219,7 @@ pub(super) fn resolve_deploy_doctor_config(
 ///
 /// Lenient toward unknown top-level roots (#2063): as of the deploy CLI's move
 /// to `AutumnConfig::load_with_env_lenient_unknown_roots`
-/// (`deploy.rs::load_runtime_config`), `autumn deploy check`/`up` accept a
+/// (`deploy/runtime_config.rs::load_runtime_config`), `autumn deploy check`/`up` accept a
 /// plugin-owned top-level root (e.g. `[media]`) as opaque and defer to app boot.
 /// This guard MUST use the SAME lenient loader so `doctor --strict` and `deploy
 /// check` agree: a plugin root that passes `deploy check` no longer FAILS the
