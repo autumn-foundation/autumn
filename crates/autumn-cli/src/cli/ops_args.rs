@@ -1,0 +1,243 @@
+//! Arguments of `maintenance`, `canary`, `logs`, `alert` and `slo`.
+
+use std::path::PathBuf;
+
+use clap::Subcommand;
+
+use crate::{logs_triage, slo};
+
+/// Subcommands for `autumn maintenance`.
+#[derive(Subcommand)]
+pub enum MaintenanceCommands {
+    /// Enable maintenance mode: write the flag file so running replicas return 503.
+    ///
+    /// Exits 0 on success. The running app detects the flag within 500 ms.
+    ///
+    /// # Examples
+    ///
+    ///   autumn maintenance on
+    ///   autumn maintenance on --message "Upgrading database schema"
+    ///   autumn maintenance on --readonly
+    ///   autumn maintenance on --allow-ips 10.0.0.0/8 --bypass-header X-Dev-Bypass:mytoken
+    #[command(verbatim_doc_comment)]
+    On {
+        /// Human-readable message shown to users in the 503 response body.
+        #[arg(long, value_name = "MSG")]
+        message: Option<String>,
+        /// CIDR block or IP address whose requests bypass maintenance.
+        /// Repeatable: `--allow-ips 10.0.0.0/8 --allow-ips 172.16.0.1`
+        #[arg(long, value_name = "CIDR")]
+        allow_ips: Vec<String>,
+        /// Allow GET, HEAD, OPTIONS through while blocking writes.
+        #[arg(long)]
+        readonly: bool,
+        /// Bypass header in NAME:VALUE format.
+        /// Requests carrying this header+value bypass the 503.
+        /// Example: `--bypass-header X-Autumn-Maintenance-Bypass:mytoken`
+        #[arg(long, value_name = "NAME:VALUE")]
+        bypass_header: Option<String>,
+    },
+    /// Disable maintenance mode: remove the flag file so replicas resume normal traffic.
+    ///
+    /// Exits 0 on success (or when maintenance was already off).
+    Off,
+}
+
+/// Subcommands for `autumn canary`.
+#[derive(Subcommand)]
+pub enum CanaryCommands {
+    /// Signal a canary rollback: write the flag file so the canary replica
+    /// drains (/ready → 503) and exits cleanly without a manual SIGTERM.
+    ///
+    /// The running replica detects the flag within ~500 ms.
+    ///
+    /// # Examples
+    ///
+    ///   autumn canary rollback
+    ///   autumn canary rollback --reason "error rate spiked" --by ci-controller
+    #[command(verbatim_doc_comment)]
+    Rollback {
+        /// Human-readable reason recorded in the rollback flag.
+        #[arg(long, value_name = "REASON")]
+        reason: Option<String>,
+        /// Identifier of the actor or controller requesting the rollback.
+        #[arg(long, value_name = "WHO")]
+        by: Option<String>,
+    },
+    /// Promote the canary: clear any pending rollback flag.
+    ///
+    /// Shifting platform traffic to 100% remains a platform action.
+    Promote,
+    /// Report whether a canary rollback is currently pending.
+    Status,
+    /// Decide whether the canary is slower than stable, by its whole latency
+    /// distribution rather than one percentile.
+    ///
+    /// Reads two request logs (one latency per line: a number of
+    /// milliseconds, a JSON access-log line with `duration_ms`, or a text
+    /// access-log line with `duration_ms: ` or `=`), sketches each one in fixed
+    /// memory and runs a one-sided Kolmogorov-Smirnov test. A canary whose
+    /// median doubled under an unchanged p99 fails; a faster canary never
+    /// does. Exits 0 when the canary is not slower, 2 when it is, 1 when a
+    /// log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --significance 0.001 --rollback
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --by-route
+    #[command(verbatim_doc_comment)]
+    Verdict {
+        /// Request log of the stable version.
+        #[arg(long, value_name = "FILE")]
+        baseline: PathBuf,
+        /// Request log of the canary.
+        #[arg(long, value_name = "FILE")]
+        candidate: PathBuf,
+        /// False-alarm rate of the test: the chance that a canary drawn from
+        /// stable's distribution is called slower.
+        #[arg(long, value_name = "ALPHA", default_value_t = 0.01)]
+        significance: f64,
+        /// Relative accuracy of the latency sketches.
+        #[arg(long, value_name = "FRACTION", default_value_t = 0.01)]
+        accuracy: f64,
+        /// When the canary is slower, also write the rollback flag (as
+        /// `autumn canary rollback` does) so the canary replica drains.
+        #[arg(long)]
+        rollback: bool,
+        /// Judge each `METHOD route` of the access log on its own, so a slow
+        /// route that carries little traffic is not hidden by the rest. The
+        /// significance is split over the routes tested (Bonferroni).
+        #[arg(long)]
+        by_route: bool,
+        /// With --by-route, the fewest requests a route needs in each log to
+        /// be tested.
+        #[arg(long, value_name = "N", default_value_t = 30, requires = "by_route")]
+        min_requests: u64,
+        /// With --by-route, the most routes kept apart; the rest share one
+        /// `(other routes)` sketch.
+        #[arg(long, value_name = "N", default_value_t = 256, requires = "by_route")]
+        max_routes: usize,
+    },
+}
+
+/// Subcommands for `autumn logs`.
+#[derive(Subcommand)]
+pub enum LogsCommands {
+    /// Group the warnings and errors of a log into families, and name the
+    /// ones a baseline log does not have.
+    ///
+    /// Reads Autumn's log (JSON or text, with or without colours), keeps the
+    /// WARN and ERROR events, masks every word that holds a digit (ids,
+    /// UUIDs, durations, addresses) and merges templates of one level and
+    /// target whose words overlap by --similarity. Prints the families by
+    /// count with their share, first and last time seen and an example.
+    /// With --baseline, each family is matched against the baseline's and
+    /// the ones it lacks are marked NEW. Exits 0, or 2 when a baseline is
+    /// given and the log has a new family, or 1 when a log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn logs triage --log app.log
+    ///   kubectl logs deploy/shop | autumn logs triage --log -
+    ///   autumn logs triage --log canary.log --baseline stable.log
+    #[command(verbatim_doc_comment)]
+    Triage {
+        /// The log to triage. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+        /// A log to compare against (the stable replica's, or an earlier
+        /// day's). Families it lacks are NEW, and the command exits 2.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
+        /// The lowest level kept.
+        #[arg(long, value_enum, default_value = "warn")]
+        level: logs_triage::Level,
+        /// How much two templates' word sets must overlap (Jaccard, 0 to 1)
+        /// to be one family.
+        #[arg(long, value_name = "FRACTION", default_value_t = logs_triage::DEFAULT_SIMILARITY)]
+        similarity: f64,
+        /// The most families printed.
+        #[arg(long, value_name = "N", default_value_t = 20)]
+        top: usize,
+        /// The most distinct templates kept per log. Events past it are
+        /// counted, not grouped, and a baseline comparison is reported as
+        /// incomplete (exit 1).
+        #[arg(long, value_name = "N", default_value_t = logs_triage::DEFAULT_MAX_TEMPLATES)]
+        max_templates: usize,
+    },
+}
+
+/// Subcommands for `autumn alert`.
+#[derive(Subcommand)]
+pub enum AlertCommands {
+    /// Send a synthetic test alert through each configured delivery channel and
+    /// report per-channel success or an actionable error (issue #1630).
+    ///
+    /// Exercises the outbound-HTTP transports the runtime installs —
+    /// `PagerDuty`, Slack, Discord, and the generic signed webhook — using the
+    /// exact same channel implementations, so a green run proves real wiring
+    /// before an incident. Reads the effective `[alerts]` config (env vars and
+    /// profiles honoured, just like the server).
+    Test {
+        /// Only fire through the named channel (pagerduty, slack, discord,
+        /// webhook). Omit to fire through every configured channel.
+        #[arg(long)]
+        channel: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SloCommands {
+    /// Generate Prometheus rules, a Grafana dashboard and analysis templates.
+    ///
+    /// Reads the `[[slo]]` tables in autumn.toml (issue #3069). The output is
+    /// deterministic, so you can commit it and check it in CI with `--check`.
+    Generate(SloGenerateArgs),
+    /// Grade every SLO against a request log, with no Prometheus.
+    ///
+    /// Reads Autumn's access log (JSON or text, one `request served` event
+    /// per line) and counts the events the generated rules would count. For
+    /// each SLO it prints the good ratio, the share of the error budget the
+    /// log spent, and a verdict; for a latency SLO, also the tightest
+    /// `threshold_ms` the traffic meets. Exit 0 when every SLO is met, 2 when
+    /// one is missed, 1 when the config or the log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn slo check --log access.log
+    ///   kubectl logs deploy/shop | autumn slo check --log -
+    #[command(verbatim_doc_comment)]
+    Check {
+        /// The request log. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+    },
+}
+
+#[derive(clap::Args)]
+pub struct SloGenerateArgs {
+    /// Directory for the generated files.
+    #[arg(long, value_name = "DIR", default_value = slo::DEFAULT_OUT_DIR)]
+    pub out_dir: PathBuf,
+    /// Application name for labels and object names. Default: `[deploy]
+    /// app_name`, then the package name.
+    #[arg(long, value_name = "NAME")]
+    pub app: Option<String>,
+    /// Extra label matchers for every query, for example 'job="shop"'.
+    #[arg(long, value_name = "MATCHERS")]
+    pub selector: Option<String>,
+    /// Prometheus address in the analysis templates.
+    #[arg(long, value_name = "URL", default_value = slo::DEFAULT_PROMETHEUS_URL)]
+    pub prometheus_url: String,
+    /// A label on the `PrometheusRule` object, for a Prometheus
+    /// `ruleSelector`, for example 'release=kube-prometheus-stack'. Repeat it
+    /// for more labels.
+    #[arg(long, value_name = "NAME=VALUE")]
+    pub rule_label: Vec<String>,
+    /// Compare with the files in --out-dir; write nothing. Exit 1 on drift.
+    #[arg(long)]
+    pub check: bool,
+}
