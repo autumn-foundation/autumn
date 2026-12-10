@@ -1118,10 +1118,92 @@ export class EdgeStore {
 }
 
 /// A KV source over the store of `shard` in a Durable Object namespace.
-/// The object class must have a `read(key)` RPC method.
+/// The object class must have a `read(key)` RPC method. A session record
+/// is for the host only, so the capsule cannot read one: such a key is a
+/// miss.
 export function durableObjectKv(namespace, shard) {
   const stub = namespace.get(namespace.idFromName(shard));
+  return (key) => (String(key).startsWith(SESSION_KEY_PREFIX) ? null : stub.read(key));
+}
+
+// ── edge identity from the store (ADR-0058) ─────────────────────────────
+
+/// The key prefix of a session record. The rest of the key is the hex
+/// SHA-256 of the session id, so the store holds no live credential.
+export const SESSION_KEY_PREFIX = "session:";
+/// The session cookie name that `session.cookie_name` sets by default.
+export const SESSION_COOKIE_NAME = "autumn.sid";
+const SESSION_ID = /^[A-Za-z0-9-]{1,128}$/;
+
+/// The session id in the request's session cookie, or `null`. The cookie
+/// is `<id>` or `<id>.<signature>`; only the id is used. A cookie that is
+/// set twice is ambiguous, so it gives `null`.
+export function sessionCookieId(request, cookieName = SESSION_COOKIE_NAME) {
+  const header = request.headers.get("cookie");
+  if (!header) return null;
+  let found = null;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0 || part.slice(0, eq).trim() !== cookieName) continue;
+    if (found !== null) return null;
+    found = part.slice(eq + 1).trim();
+  }
+  if (found === null) return null;
+  const dot = found.indexOf(".");
+  const id = dot < 0 ? found : found.slice(0, dot);
+  return SESSION_ID.test(id) ? id : null;
+}
+
+/// The store key of a session id: `session:<hex SHA-256 of the id>`.
+export async function sessionKey(id) {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(id));
+  return SESSION_KEY_PREFIX + hexOf(new Uint8Array(digest));
+}
+
+/// A session reader over the store of `shard`. Unlike `durableObjectKv`, a
+/// store failure throws, so the gateway sends the request to the origin.
+export function durableObjectSessions(namespace, shard) {
+  const stub = namespace.get(namespace.idFromName(shard));
   return (key) => stub.read(key);
+}
+
+/// An `identity` resolver for `createEdgeGateway` (ADR-0005, ADR-0058).
+///
+///   cookieName   the session cookie (`session.cookie_name`)
+///   sessionsFor  `(request) => (key) => bytes | null`, or `null` when the
+///                request has no store
+///   now          unix seconds; defaults to the clock
+///
+/// It gives `{ user_id, roles }` for a live record, else `null`. A record
+/// is live when it parses and `expires_at` is after `now`. The capsule
+/// gets only these claims: never the cookie, the id or the record.
+export function sessionIdentity({
+  cookieName = SESSION_COOKIE_NAME,
+  sessionsFor,
+  now = () => Math.floor(Date.now() / 1000),
+} = {}) {
+  if (typeof sessionsFor !== "function") {
+    throw new TypeError("sessionIdentity needs `sessionsFor`");
+  }
+  return async (request) => {
+    const id = sessionCookieId(request, cookieName);
+    if (id === null) return null;
+    const read = await sessionsFor(request);
+    if (!read) return null;
+    const value = await read(await sessionKey(id));
+    if (value === null || value === undefined) return null;
+    let record;
+    try {
+      record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(toBytes(value)));
+    } catch {
+      return null;
+    }
+    const { user_id: userId, roles, expires_at: expiresAt } = record ?? {};
+    if (typeof userId !== "string" || userId === "") return null;
+    if (!Array.isArray(roles) || !roles.every((role) => typeof role === "string")) return null;
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= now()) return null;
+    return { user_id: userId, roles: [...roles] };
+  };
 }
 
 function hexOf(bytes) {
