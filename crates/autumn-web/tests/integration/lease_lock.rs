@@ -215,6 +215,61 @@ async fn try_lock_is_exclusive_and_tokens_increase() {
     assert_eq!(t1, FencingToken::try_from(1).expect("token"));
 }
 
+#[derive(diesel::QueryableByName)]
+struct RowXmax {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    xmax: String,
+}
+
+async fn row_xmax(pool: &PgPool, name: &str) -> String {
+    let mut conn = pool.get().await.expect("conn");
+    diesel::sql_query("SELECT xmax::text AS xmax FROM autumn_lease_locks WHERE name = $1")
+        .bind::<diesel::sql_types::Text, _>(name)
+        .get_result::<RowXmax>(&mut conn)
+        .await
+        .expect("xmax")
+        .xmax
+}
+
+/// A poll of a held lease must not lock the row. A row lock costs the
+/// poller a transaction id, a WAL record and a WAL flush, and makes the
+/// holder's renew wait. A lock leaves the poller's xid in `xmax`.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn polling_a_held_lease_does_not_lock_the_row() {
+    let (url, _container) = start_postgres().await;
+    let pool = pool_for(&url);
+    let holder = LeaseLock::new(pool.clone(), "lease-poll")
+        .try_lock()
+        .await
+        .expect("holder")
+        .expect("holder acquires");
+    let before = row_xmax(&pool, "lease-poll").await;
+
+    let waiter = LeaseLock::new(pool.clone(), "lease-poll");
+    for _ in 0..5 {
+        assert!(
+            waiter.try_lock().await.expect("poll").is_none(),
+            "the lease must stay exclusive while held"
+        );
+    }
+    assert_eq!(
+        row_xmax(&pool, "lease-poll").await,
+        before,
+        "a poll of a held lease locked the row"
+    );
+
+    let held_token = holder.fencing_token();
+    holder.release().await.expect("release");
+    let next = waiter
+        .try_lock()
+        .await
+        .expect("poll after release")
+        .expect("a released lease is granted to the next poll");
+    assert_eq!(next.fencing_token().get(), held_token.get() + 1);
+    next.release().await.expect("release next");
+}
+
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn distinct_names_have_independent_generations() {

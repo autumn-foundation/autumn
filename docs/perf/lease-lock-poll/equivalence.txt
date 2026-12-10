@@ -1,0 +1,27 @@
+== base (04f1ffa)
+no row | returned 1 | k owner=b gen=1 live=t expiry_moved=t
+released | returned 8 | k owner=b gen=8 live=t expiry_moved=t
+released, expiry past | returned 8 | k owner=b gen=8 live=t expiry_moved=t
+held, expired | returned 8 | k owner=b gen=8 live=t expiry_moved=t
+held, expires exactly now | returned 8 | k owner=b gen=8 live=t expiry_moved=t
+no rows returned for \gset
+held, live | returned no row | k owner=a gen=7 live=t expiry_moved=f
+no rows returned for \gset
+held, live for 30 s | returned no row | k owner=a gen=7 live=t expiry_moved=t
+other name held, k free | returned 8 | j owner=a gen=3 live=t expiry_moved=t; k owner=b gen=8 live=t expiry_moved=t
+other name held, no k row | returned 1 | j owner=a gen=3 live=t expiry_moved=t; k owner=b gen=1 live=t expiry_moved=t
+generation at bigint max - 1, free | returned 9223372036854775807 | k owner=b gen=9223372036854775807 live=t expiry_moved=t
+== working tree
+no row | returned 1 | k owner=b gen=1 live=t expiry_moved=t
+released | returned 8 | k owner=b gen=8 live=t expiry_moved=t
+released, expiry past | returned 8 | k owner=b gen=8 live=t expiry_moved=t
+held, expired | returned 8 | k owner=b gen=8 live=t expiry_moved=t
+held, expires exactly now | returned 8 | k owner=b gen=8 live=t expiry_moved=t
+no rows returned for \gset
+held, live | returned no row | k owner=a gen=7 live=t expiry_moved=f
+no rows returned for \gset
+held, live for 30 s | returned no row | k owner=a gen=7 live=t expiry_moved=t
+other name held, k free | returned 8 | j owner=a gen=3 live=t expiry_moved=t; k owner=b gen=8 live=t expiry_moved=t
+other name held, no k row | returned 1 | j owner=a gen=3 live=t expiry_moved=t; k owner=b gen=1 live=t expiry_moved=t
+generation at bigint max - 1, free | returned 9223372036854775807 | k owner=b gen=9223372036854775807 live=t expiry_moved=t
+IDENTICAL: 10 cases
