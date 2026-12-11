@@ -37,8 +37,9 @@ use jiff::{RoundMode, SignedDuration, Timestamp, TimestampRound, Unit};
 use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 
-/// Matches `migrations/20260720000000_media_rooms/up.sql` (portable TIMESTAMP
-/// columns, composite keys, cascade + sweep indexes).
+/// Matches `migrations/20260720000000_media_rooms/up.sql` followed by
+/// `migrations/20261210173412_media_room_participants_drop_last_seen_idx`
+/// (portable TIMESTAMP columns, composite keys, cascade, the room sweep index).
 const CREATE_TABLES_SQL: &str = "
     CREATE TABLE IF NOT EXISTS media_rooms (
         namespace         TEXT      NOT NULL,
@@ -60,8 +61,6 @@ const CREATE_TABLES_SQL: &str = "
         FOREIGN KEY (namespace, room_id)
             REFERENCES media_rooms (namespace, room_id) ON DELETE CASCADE
     );
-    CREATE INDEX IF NOT EXISTS media_room_participants_last_seen_idx
-        ON media_room_participants (last_seen_at);
     CREATE INDEX IF NOT EXISTS media_rooms_created_at_idx
         ON media_rooms (created_at);
 ";
