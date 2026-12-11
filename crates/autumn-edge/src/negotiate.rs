@@ -49,6 +49,8 @@ pub fn negotiable_page(status: u16, headers: &[(String, String)]) -> bool {
 }
 
 /// `true` for `text/html` with no charset, or with a UTF-8 or US-ASCII one.
+/// The labels are the ones the origin's Markdown conversion accepts
+/// (`aeo::negotiate`), so the edge declines the same pages.
 fn utf8_html(content_type: &str) -> bool {
     let mut parts = content_type.split(';');
     let html = parts
@@ -62,9 +64,17 @@ fn utf8_html(content_type: &str) -> bool {
             return true;
         }
         let value = value.trim().trim_matches('"');
-        ["utf-8", "utf8", "us-ascii", "ascii"]
-            .iter()
-            .any(|known| value.eq_ignore_ascii_case(known))
+        [
+            "utf-8",
+            "utf8",
+            "unicode-1-1-utf-8",
+            "us-ascii",
+            "ascii",
+            "iso646-us",
+            "ansi_x3.4-1968",
+        ]
+        .iter()
+        .any(|known| value.eq_ignore_ascii_case(known))
     })
 }
 
@@ -126,6 +136,9 @@ mod tests {
             "text/html; charset=utf-8",
             "Text/HTML;charset=\"UTF-8\"",
             "text/html; charset=us-ascii",
+            "text/html; charset=unicode-1-1-utf-8",
+            "text/html; charset=ISO646-US",
+            "text/html; charset=ansi_x3.4-1968",
         ] {
             assert!(
                 negotiable_page(200, &owned(&[("content-type", ty)])),
