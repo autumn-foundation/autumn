@@ -109,10 +109,10 @@ out of the capsule:
 
 ```toml
 [dependencies]
-autumn-edge = "0.11"
+autumn-edge = "0.12"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-autumn-web = { version = "0.11", features = ["edge"] }
+autumn-web = { version = "0.12", features = ["edge"] }
 ```
 
 ### What an edge handler may use
@@ -223,7 +223,7 @@ document shell, design tokens and widgets as the origin:
 
 ```toml
 [dependencies]
-autumn-edge = { version = "0.11", features = ["ui"] }
+autumn-edge = { version = "0.12", features = ["ui"] }
 maud = "0.27"   # `html!` names the maud crate; no feature needed
 ```
 
@@ -266,7 +266,7 @@ A capsule built without a map (a plain `cargo build`) installs no
 `EdgeAssets`. A route that takes it falls through to the origin. It never
 links a URL the origin would not link. A widget family behind an autumn-ui
 feature (`widgets-charts`, …) needs that feature: add
-`autumn-ui = { version = "0.11", features = ["widgets-charts"] }`.
+`autumn-ui = { version = "0.12", features = ["widgets-charts"] }`.
 
 ### Theme and CSRF on an edge page
 

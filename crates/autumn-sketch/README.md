@@ -25,5 +25,5 @@ The crate is std only, with no dependencies, and does not depend on
 
 ```toml
 [dependencies]
-autumn-sketch = "0.11"
+autumn-sketch = "0.12"
 ```

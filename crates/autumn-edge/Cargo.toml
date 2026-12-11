@@ -24,7 +24,7 @@ categories = ["web-programming", "wasm"]
 # crate's database codegen now lives in the separate `autumn-macros-model` /
 # `autumn-macros-repository` crates, which this crate never depends on — so
 # there is no feature-unification hazard from this edge at all (issue #2309).
-autumn-macros = { version = "0.11.0", path = "../autumn-macros", default-features = false }
+autumn-macros = { version = "0.12.0", path = "../autumn-macros", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 # Not pinned in `[workspace.dependencies]`; matches the `base64 = "0.22"` line
 # already used by `autumn`, `autumn-cli`, and `examples/todo-app`.
@@ -36,7 +36,7 @@ serde_json = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 # Feature `ui`: autumn-ui markup, tokens and widgets for edge pages. It
 # depends on maud only, so it compiles for `wasm32-wasip1`.
-autumn-ui = { version = "0.11.0", path = "../autumn-ui", default-features = false, features = ["maud"], optional = true }
+autumn-ui = { version = "0.12.0", path = "../autumn-ui", default-features = false, features = ["maud"], optional = true }
 # Pure-Rust WASM interpreter for the reference host behind the `host` feature.
 # Not pinned in `[workspace.dependencies]` because nothing else in the workspace
 # links it and the dependency is native-only (never compiled for wasm).
@@ -72,7 +72,7 @@ wat = "1"
 
 [build-dependencies]
 # The build script checks a baked asset map with the parser the capsule uses.
-autumn-ui = { version = "0.11.0", path = "../autumn-ui", default-features = false }
+autumn-ui = { version = "0.12.0", path = "../autumn-ui", default-features = false }
 
 [features]
 default = []

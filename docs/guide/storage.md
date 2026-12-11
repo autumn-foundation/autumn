@@ -30,8 +30,8 @@ Enable the `storage` feature on `autumn-web` (for the Local backend and the
 
 ```toml
 [dependencies]
-autumn-web       = { version = "0.11", features = ["storage", "multipart"] }
-autumn-storage-s3 = "0.11"   # only needed when storage.backend = "s3"
+autumn-web       = { version = "0.12", features = ["storage", "multipart"] }
+autumn-storage-s3 = "0.12"   # only needed when storage.backend = "s3"
 ```
 
 The framework gives you a working `Local` backend in `dev` out of the
@@ -214,8 +214,8 @@ Add `autumn-storage-s3` to your `Cargo.toml` and wire it up in `main`:
 
 ```toml
 [dependencies]
-autumn-web        = { version = "0.11", features = ["storage", "multipart"] }
-autumn-storage-s3 = "0.11"
+autumn-web        = { version = "0.12", features = ["storage", "multipart"] }
+autumn-storage-s3 = "0.12"
 ```
 
 ```rust,ignore
