@@ -19,6 +19,7 @@
 
 pub use autumn_macros::{edge, edge_routes, get};
 pub use axum::extract::{Path, Query};
+pub use axum::response::Html;
 // `http` is not a direct dependency of an app that depends only on
 // `autumn-edge`, so a handler returning `(StatusCode, …)` or a hand-written
 // `EdgeRoute` (whose `method` is an `http::Method`) has no way to name these
@@ -29,3 +30,5 @@ pub use crate::extract::EdgeCache;
 pub use crate::identity::{EdgeIdentity, EdgeRole, EdgeUserId};
 pub use crate::kv::EdgeKv;
 pub use crate::route::{EdgeCapability, EdgeRoute};
+#[cfg(feature = "ui")]
+pub use crate::ui::EdgeAssets;

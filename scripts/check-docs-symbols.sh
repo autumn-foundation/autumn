@@ -989,7 +989,13 @@ class Surface:
             r = self._resolve_target(crate, mp, target)
             if is_glob:
                 if r and r[0] == 'mod':
+                    # A submodule the glob brings in stays a module of the
+                    # glob's target, not of this module. `pub use autumn_ui::*`
+                    # makes `autumn_edge::ui::widgets` the module
+                    # `autumn_ui::widgets`.
                     for n, k in self.names_of(r[1], r[2], depth + 1).items():
+                        if k == 'mod':
+                            k = ('modref', r[1].ident, r[2] + (n,))
                         out.setdefault(n, k)
                 elif r and r[0] == 'opaque':
                     out.setdefault('*OPAQUE*', 'opaque')
@@ -1744,7 +1750,10 @@ macro_rules! declassify { () => {} }
         _write(tmp, 'fake/src/storage/migrations.rs',
                '#[macro_export]\nmacro_rules! add_blob_column { () => {} }\n'
                'pub use add_blob_column;\n')
-        _write(tmp, 'fake_edge/src/lib.rs', 'pub struct CapsuleRequest;\n')
+        _write(tmp, 'fake_edge/src/lib.rs', 'pub struct CapsuleRequest;\n'
+               'pub mod ui;\n')
+        # A glob of another crate: its submodules stay that crate's modules.
+        _write(tmp, 'fake_edge/src/ui.rs', 'pub use fake_sibling::*;\n')
         _write(tmp, 'fake_macros/src/lib.rs',
                '#[proc_macro_attribute]\npub fn get(a: TokenStream) -> TokenStream { a }\n'
                '#[proc_macro_attribute]\npub fn edge(a: TokenStream) -> TokenStream { a }\n'
@@ -1789,6 +1798,10 @@ macro_rules! declassify { () => {} }
         check('`pub use <crate-root macro>;` makes the module path real',
               s.resolve('storage::migrations::add_blob_column'), 'ok')
         check('glob re-export target', s.resolve('prelude::AutumnError'), 'ok')
+        check('a module through a glob of another crate',
+              s.resolve('edge::ui::plugin::Thing'), 'ok')
+        check('a missing item through a glob of another crate',
+              s.resolve('edge::ui::plugin::Nope'), 'dead:edge::ui::plugin::Nope')
         check('outside-the-workspace re-export is opaque',
               s.resolve('PreEscaped'), 'opaque')
         check('opaque module stays opaque at depth',
