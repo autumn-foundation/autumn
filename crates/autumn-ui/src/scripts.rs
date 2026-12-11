@@ -67,9 +67,10 @@ pub const THEME_JS_PATH: &str = "/static/js/autumn-theme.js";
 /// A page that cannot read the CSRF cookie renders each token slot empty
 /// and marks it `data-autumn-csrf`: a hidden input
 /// (`csrf::csrf_input_from_origin`) and the `csrf-token` meta tag.
-/// The script reads the token from [`crate::csrf::CSRF_PATH`] once and fills
-/// each slot. A plain form submit or a writing htmx request waits for the
-/// answer. `Document::csrf_from_origin` links it with `defer`.
+/// The script reads the token from [`crate::csrf::CSRF_PATH`] once, after
+/// the page's load event, and fills each slot. Until then a cookie-less
+/// subresource answer can still replace the CSRF cookie. A plain form submit
+/// or a writing htmx request waits for the answer. `Document::csrf_from_origin` links it with `defer`.
 pub const CSRF_JS: &str = include_str!("../vendor/autumn-csrf.js");
 
 /// Served path of [`CSRF_JS`].
@@ -179,6 +180,9 @@ mod tests {
         assert!(CSRF_JS.contains(&format!("\"{}\"", crate::csrf::CSRF_PATH)));
         assert!(CSRF_JS.contains(&format!("\"[{}]\"", crate::csrf::CSRF_SLOT_ATTR)));
         assert!(CSRF_JS.contains("cache: \"no-store\""));
+        // The ask waits for the load event, so no late subresource answer
+        // replaces the cookie of the token it got.
+        assert!(CSRF_JS.contains(r#"addEventListener("load""#));
         assert!(!CSRF_JS.contains("innerHTML"));
         assert!(!CSRF_JS.contains("eval("));
     }

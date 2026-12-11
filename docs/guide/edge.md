@@ -293,7 +293,9 @@ Document::new("Hello", body)
   sets `data-theme` on `<html>` before the first paint. A `data-theme` the
   page already has stays.
 - **CSRF.** The token slots render empty, with the `data-autumn-csrf` mark.
-  `autumn-csrf.js` asks the origin once, at `GET /_autumn/csrf`, and fills
+  `autumn-csrf.js` asks the origin once, at `GET /_autumn/csrf`, after the
+  page's load event (until then a subresource answer can still replace a
+  new visitor's CSRF cookie), and fills
   each slot with the token, the field name and the header name. The answer
   is `no-store`. A form submit or a writing htmx request that starts before
   the answer waits for it. An `hx-confirm` question still shows.

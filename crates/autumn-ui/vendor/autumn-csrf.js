@@ -4,6 +4,11 @@
 // <meta name="csrf-token">. This script asks the origin for the token once,
 // at GET /_autumn/csrf, and fills each slot. A form or an htmx request that
 // starts before the answer waits for it. Load it with defer.
+//
+// The ask waits for the page's load event. Until the browser has the CSRF
+// cookie, each origin answer (a stylesheet, an image) sets a new one. An
+// answer that arrives after the ask would replace the cookie of the token
+// this script holds. After load, every request sends the cookie.
 (function () {
   var PATH = "/_autumn/csrf";
   var MARK = "[data-autumn-csrf]";
@@ -28,13 +33,23 @@
     });
   }
 
+  function loaded() {
+    if (document.readyState === "complete") return Promise.resolve();
+    return new Promise(function (resolve) {
+      window.addEventListener("load", function () { resolve(); }, { once: true });
+    });
+  }
+
   function load() {
     if (!pending) {
-      pending = fetch(PATH, {
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { Accept: "application/json" }
-      })
+      pending = loaded()
+        .then(function () {
+          return fetch(PATH, {
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { Accept: "application/json" }
+          });
+        })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (body) { if (valid(body)) info = body; })
         .catch(function () {})
