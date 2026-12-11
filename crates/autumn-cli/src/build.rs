@@ -2211,12 +2211,18 @@ mod tests {
         run_cargo(cmd).expect("cargo build --help");
     }
 
+    // `false` is a Unix command.
+    #[cfg(unix)]
     #[test]
-    fn run_cargo_fails_on_a_failed_or_missing_cargo() {
+    fn run_cargo_fails_on_a_failed_cargo() {
         assert!(matches!(
             run_cargo(Command::new("false")),
             Err(AppBinaryError::BuildFailed)
         ));
+    }
+
+    #[test]
+    fn run_cargo_fails_on_a_missing_cargo() {
         assert!(matches!(
             run_cargo(Command::new("/nonexistent/cargo")),
             Err(AppBinaryError::BuildSpawn(_))
