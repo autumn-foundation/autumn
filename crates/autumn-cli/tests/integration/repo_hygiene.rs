@@ -988,8 +988,10 @@ fn trybuild_shards_run_from_the_workspace_nextest_archive() {
     let host = xtask_host_source(&root);
     assert!(
         build.contains("run: cargo xtask nextest archive --trybuild")
-            && host.contains(".args([\"nextest\", \"archive\", \"--workspace\"])")
-            && host.contains(".then_some([\"--test\", \"integration_tests\"])")
+            && host.contains("[\"nextest\", \"archive\", \"--workspace\"]")
+            && host.contains(
+                "if only_integration {\n        args.extend([\"--test\", \"integration_tests\"]"
+            )
             && host.contains("pack(TRYBUILD_ARCHIVE, true)"),
         "`test-build` must archive a workspace build of `integration_tests` only"
     );
@@ -1236,7 +1238,8 @@ fn test_shards_partition_the_workspace_nextest_archive() {
 
     let host = xtask_host_source(&root);
     assert!(
-        host.contains(".args([\"nextest\", \"archive\", \"--workspace\"])")
+        host.contains("[\"nextest\", \"archive\", \"--workspace\"]")
+            && host.contains(".args(archive_args(&file, only_integration))")
             && host.contains("pack(WORKSPACE_ARCHIVE, false)?;"),
         "`cargo xtask nextest archive` must archive every workspace test binary"
     );
