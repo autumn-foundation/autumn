@@ -167,41 +167,10 @@ fn error_page_layout(ctx: &ErrorContext, content: &Markup) -> Markup {
 /// Minimal inline CSS fallback so error pages look reasonable even without
 /// Tailwind CSS loaded. Provides the essential layout and dark mode styling.
 ///
-/// Built at compile time by concatenating the shared [`crate::ui::tokens::TOKENS_CSS`]
-/// block with a small set of layout rules. The tokens carry the dark scheme.
-const FALLBACK_STYLES: &str = autumn_ui::concat_const!(
-    "<style>",
-    crate::ui::tokens::TOKENS_CSS,
-    "
-body {
-    font-family: var(--font-family);
-    margin: 0;
-    min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    background: var(--bg);
-    color: var(--text);
-}
-.text-center { text-align: center; }
-code {
-    padding: 0.125rem 0.5rem;
-    border-radius: 0.25rem;
-    font-size: 0.875rem;
-    font-family: ui-monospace, monospace;
-}
-a {
-    display: inline-block;
-    padding: 0.5rem 1rem;
-    font-size: 0.875rem;
-    border-radius: 0.375rem;
-    text-decoration: none;
-    transition: opacity 0.15s;
-}
-a:hover { opacity: 0.8; }
-</style>"
-);
+/// The CSS is [`autumn_ui::error_page::ERROR_PAGE_CSS`]: the shared tokens and
+/// a small layout. The tokens carry the dark scheme.
+const FALLBACK_STYLES: &str =
+    autumn_ui::concat_const!("<style>", autumn_ui::error_page::ERROR_PAGE_CSS, "</style>");
 
 #[cfg(test)]
 mod tests {

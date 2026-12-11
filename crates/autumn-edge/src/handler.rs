@@ -196,6 +196,10 @@ impl sealed::LeafSealed for crate::extract::EdgeCache {}
 impl sealed::LeafSealed for crate::identity::EdgeIdentity {}
 impl EdgeLeaf for crate::extract::EdgeCache {}
 impl EdgeLeaf for crate::identity::EdgeIdentity {}
+#[cfg(feature = "ui")]
+impl sealed::LeafSealed for crate::ui::EdgeAssets {}
+#[cfg(feature = "ui")]
+impl EdgeLeaf for crate::ui::EdgeAssets {}
 
 // axum implements `FromRequestParts<S> for ()` directly (see
 // `axum_core::extract::tuple`), so a handler can explicitly take a unit

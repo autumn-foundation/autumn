@@ -81,6 +81,14 @@ impl JobAdminStatus {
             Self::Deduplicated => "deduplicated",
         }
     }
+
+    /// `true` while the job can still run: the history limit never evicts it.
+    const fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Enqueued | Self::Scheduled | Self::Running | Self::Retrying
+        )
+    }
 }
 
 /// A job row exposed to the admin dashboard.
@@ -325,7 +333,12 @@ impl JobAdminStoredRecord {
 #[derive(Debug)]
 pub(super) struct JobAdminMemoryInner {
     pub(super) records: HashMap<String, JobAdminStoredRecord, foldhash::fast::RandomState>,
-    order: VecDeque<String>,
+    /// Ids of records that left an active status, oldest first: the eviction
+    /// order once `records` is over `history_limit`. Active records are not
+    /// in it, so a large backlog of queued or delayed jobs costs pruning
+    /// nothing. An id whose record became active again is dropped when it
+    /// reaches the front, and pushed again when it finishes.
+    finished: VecDeque<String>,
     history_limit: usize,
     /// Cancellation tokens for in-flight local delayed timers, keyed by job id.
     /// When a Scheduled local job is canceled via the admin API, the token is
@@ -364,7 +377,7 @@ impl JobAdminMemoryBackend {
         Self {
             inner: Arc::new(RwLock::new(JobAdminMemoryInner {
                 records: HashMap::default(),
-                order: VecDeque::new(),
+                finished: VecDeque::new(),
                 history_limit: history_limit.max(1),
                 delay_cancelers: HashMap::default(),
                 #[cfg(any(feature = "db", feature = "redis"))]
@@ -405,7 +418,6 @@ impl JobAdminMemoryBackend {
             JobAdminStatus::Enqueued
         };
         if let Ok(mut inner) = self.inner.write() {
-            inner.order.push_back(id.clone());
             inner.records.insert(
                 id.clone(),
                 JobAdminStoredRecord {
@@ -560,9 +572,13 @@ impl JobAdminMemoryBackend {
             return;
         };
 
+        let was_active = record.status.is_active();
         record.status = JobAdminStatus::Completed;
         record.finished_at = Some(self.clock.now());
         record.last_error = None;
+        if was_active {
+            inner.finished.push_back(id.to_owned());
+        }
         prune_job_admin_history(&mut inner);
     }
 
@@ -674,9 +690,13 @@ impl JobAdminMemoryBackend {
             return;
         };
 
+        let was_active = record.status.is_active();
         record.status = JobAdminStatus::Failed;
         record.finished_at = Some(self.clock.now());
         record.last_error = Some(error);
+        if was_active {
+            inner.finished.push_back(id.to_owned());
+        }
         prune_job_admin_history(&mut inner);
     }
 
@@ -688,8 +708,12 @@ impl JobAdminMemoryBackend {
             return;
         };
 
+        let was_active = record.status.is_active();
         record.status = JobAdminStatus::Canceled;
         record.finished_at = Some(self.clock.now());
+        if was_active {
+            inner.finished.push_back(id.to_owned());
+        }
     }
 
     pub(super) fn record_deduplicated(&self, id: &str) {
@@ -700,8 +724,12 @@ impl JobAdminMemoryBackend {
             return;
         };
 
+        let was_active = record.status.is_active();
         record.status = JobAdminStatus::Deduplicated;
         record.finished_at = Some(self.clock.now());
+        if was_active {
+            inner.finished.push_back(id.to_owned());
+        }
         prune_job_admin_history(&mut inner);
     }
 
@@ -799,6 +827,7 @@ impl JobAdminMemoryBackend {
         record.status = JobAdminStatus::Canceled;
         record.scheduled_for = None;
         record.finished_at = Some(self.clock.now());
+        inner.finished.push_back(id.to_owned());
         let canceler = inner.delay_cancelers.remove(id);
         drop(inner);
         // Fire outside the lock so the timer task can release the unique lock without
@@ -1009,25 +1038,20 @@ pub(super) fn format_job_admin_time(time: Timestamp) -> String {
     crate::time::compat::rfc3339_opts(time, crate::time::compat::Digits::Secs, true)
 }
 
+/// Evict the oldest finished records until the store is back within its
+/// history limit. Active records are never evicted, so a backlog larger than
+/// the limit keeps every active record and no finished one. Each call costs
+/// one queue pop per record evicted, whatever the size of the backlog.
 pub(super) fn prune_job_admin_history(inner: &mut JobAdminMemoryInner) {
-    let mut scanned = 0;
-    while inner.order.len() > inner.history_limit && scanned < inner.order.len() {
-        let Some(id) = inner.order.pop_front() else {
+    while inner.records.len() > inner.history_limit {
+        let Some(id) = inner.finished.pop_front() else {
             break;
         };
-        let is_active = inner.records.get(&id).is_some_and(|record| {
-            matches!(
-                record.status,
-                JobAdminStatus::Enqueued
-                    | JobAdminStatus::Scheduled
-                    | JobAdminStatus::Running
-                    | JobAdminStatus::Retrying
-            )
-        });
-        if is_active {
-            inner.order.push_back(id);
-            scanned = scanned.saturating_add(1);
-        } else {
+        if inner
+            .records
+            .get(&id)
+            .is_some_and(|record| !record.status.is_active())
+        {
             inner.records.remove(&id);
         }
     }

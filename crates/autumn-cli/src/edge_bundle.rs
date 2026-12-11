@@ -81,6 +81,20 @@ pub enum BundleError {
     /// `--base-domain` without `--shard subdomain`.
     #[error("--base-domain needs --shard subdomain")]
     BaseDomainNeedsShard,
+    /// `--identity` without `--store durable-object`.
+    #[error("--identity needs --store durable-object")]
+    IdentityNeedsStore,
+    /// `--session-cookie` without `--identity session`.
+    #[error("--session-cookie needs --identity session")]
+    SessionCookieNeedsIdentity,
+    /// `--session-cookie` is not a cookie name.
+    #[error(
+        "--session-cookie `{raw}` is not a cookie name: use letters, digits and `.`, `_` or `-`"
+    )]
+    SessionCookie {
+        /// The flag value.
+        raw: String,
+    },
     /// `--base-domain` is not a DNS name.
     #[error("--base-domain `{raw}` is not a domain name such as `example.com`")]
     BaseDomain {
@@ -146,6 +160,17 @@ pub enum EdgeShard {
     Single,
 }
 
+/// Where the generated Worker gets a request's `EdgeIdentity` (ADR-0005).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum EdgeIdentitySource {
+    /// The session record that the origin publishes into the request's
+    /// shard of the Durable Object store, found by the session cookie.
+    Session,
+}
+
+/// The session cookie name that `session.cookie_name` sets by default.
+pub const DEFAULT_SESSION_COOKIE: &str = "autumn.sid";
+
 /// Options for `autumn edge bundle`.
 pub struct BundleOptions<'a> {
     pub target: BundleTarget,
@@ -161,6 +186,11 @@ pub struct BundleOptions<'a> {
     pub shard: Option<EdgeShard>,
     /// The tenancy base domain for `EdgeShard::Subdomain`.
     pub base_domain: Option<&'a str>,
+    /// Only with `EdgeStore::DurableObject`.
+    pub identity: Option<EdgeIdentitySource>,
+    /// The session cookie for `EdgeIdentitySource::Session`. `None` is
+    /// [`DEFAULT_SESSION_COOKIE`].
+    pub session_cookie: Option<&'a str>,
 }
 
 /// What a bundle wrote.
@@ -316,7 +346,7 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
         });
     }
 
-    let (shard, base_domain) = store_options(options)?;
+    let store = store_options(options)?;
 
     let out = project.join(options.out);
     std::fs::create_dir_all(&out).map_err(|source| BundleError::CreateDir {
@@ -359,7 +389,7 @@ pub fn bundle(options: &BundleOptions<'_>, project: &Path) -> Result<BundleRepor
                     &headers,
                     !options.no_probe,
                     options.probe_path,
-                    shard.map(|shard| (shard, base_domain.as_deref())),
+                    store.as_ref(),
                 )
                 .as_bytes(),
             )?;
@@ -392,11 +422,16 @@ fn response_headers(raw_headers: &[String]) -> Result<Vec<(String, String)>, Bun
         .collect()
 }
 
-/// The shard rule and the base domain of the store flags. `None` for
-/// Workers KV.
-fn store_options(
-    options: &BundleOptions<'_>,
-) -> Result<(Option<EdgeShard>, Option<String>), BundleError> {
+/// The Durable Object store flags, checked. `None` for Workers KV.
+struct StoreWorker {
+    shard: EdgeShard,
+    /// The tenancy base domain for `EdgeShard::Subdomain`.
+    base_domain: Option<String>,
+    /// The session cookie when the Worker reads identity from the store.
+    session_cookie: Option<String>,
+}
+
+fn store_options(options: &BundleOptions<'_>) -> Result<Option<StoreWorker>, BundleError> {
     let shard = match (options.store, options.shard) {
         (EdgeStore::Kv, Some(_)) => {
             return Err(BundleError::ShardNeedsStore);
@@ -409,7 +444,35 @@ fn store_options(
         (_, Some(_)) => return Err(BundleError::BaseDomainNeedsShard),
         (_, None) => None,
     };
-    Ok((shard, base_domain))
+    let session_cookie = match (shard, options.identity, options.session_cookie) {
+        (None, Some(_), _) => return Err(BundleError::IdentityNeedsStore),
+        (_, None, Some(_)) => return Err(BundleError::SessionCookieNeedsIdentity),
+        (_, None, None) => None,
+        (Some(_), Some(EdgeIdentitySource::Session), raw) => {
+            Some(cookie_name(raw.unwrap_or(DEFAULT_SESSION_COOKIE))?)
+        }
+    };
+    Ok(shard.map(|shard| StoreWorker {
+        shard,
+        base_domain,
+        session_cookie,
+    }))
+}
+
+/// A cookie name: letters, digits, `.`, `_` and `-`, at most 64.
+fn cookie_name(raw: &str) -> Result<String, BundleError> {
+    let valid = !raw.is_empty()
+        && raw.len() <= 64
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if valid {
+        Ok(raw.to_owned())
+    } else {
+        Err(BundleError::SessionCookie {
+            raw: raw.to_owned(),
+        })
+    }
 }
 
 /// The build outputs are regenerated; only the config is the author's.
@@ -566,7 +629,7 @@ fn worker_module(
     headers: &[(String, String)],
     probe: bool,
     probe_path: &str,
-    store: Option<(EdgeShard, Option<&str>)>,
+    store: Option<&StoreWorker>,
 ) -> String {
     let headers = serde_json::to_string(
         &headers
@@ -576,12 +639,10 @@ fn worker_module(
     )
     .unwrap_or_else(|_| "[]".to_owned());
     let probe_path = serde_json::to_string(probe_path).unwrap_or_else(|_| "\"/\"".to_owned());
-    match store {
-        None => kv_worker_module(&headers, probe, &probe_path),
-        Some((shard, base_domain)) => {
-            store_worker_module(&headers, probe, &probe_path, shard, base_domain)
-        }
-    }
+    store.map_or_else(
+        || kv_worker_module(&headers, probe, &probe_path),
+        |store| store_worker_module(&headers, probe, &probe_path, store),
+    )
 }
 
 /// The entry for Workers KV. `headers` and `probe_path` are JS literals.
@@ -628,13 +689,23 @@ fn store_worker_module(
     headers: &str,
     probe: bool,
     probe_path: &str,
-    shard: EdgeShard,
-    base_domain: Option<&str>,
+    store: &StoreWorker,
 ) -> String {
     let host = js::HOST_FILE_NAME;
-    let shard = match shard {
+    let identity = store.session_cookie.as_deref().map_or_else(String::new, |cookie| {
+        let cookie = serde_json::to_string(cookie).unwrap_or_else(|_| "null".to_owned());
+        format!(
+            "      // The session record the origin publishes for the session cookie.\n      \
+             identity: sessionIdentity({{\n        cookieName: {cookie},\n        \
+             sessionsFor: (r) => {{\n          const shard = shardOf(r);\n          \
+             return shard && env.{STORE_BINDING} ? durableObjectSessions(env.{STORE_BINDING}, shard) : null;\n        \
+             }},\n      }}),\n"
+        )
+    });
+    let shard = match store.shard {
         EdgeShard::Subdomain => {
-            let base = serde_json::to_string(&base_domain).unwrap_or_else(|_| "null".to_owned());
+            let base =
+                serde_json::to_string(&store.base_domain).unwrap_or_else(|_| "null".to_owned());
             format!(
                 "// The tenant of a request, as `tenancy.source = \"subdomain\"` reads it.\n\
                  const BASE_DOMAIN = {base};\n\
@@ -661,7 +732,9 @@ import {{
   EdgeStore,
   createEdgeGateway,
   durableObjectKv,
+  durableObjectSessions,
   handlePublish,
+  sessionIdentity,
   subdomainShard,
 }} from "./{host}";
 
@@ -705,7 +778,7 @@ export default {{
         const shard = shardOf(r);
         return shard && env.{STORE_BINDING} ? durableObjectKv(env.{STORE_BINDING}, shard) : null;
       }},
-      responseHeaders: RESPONSE_HEADERS,
+{identity}      responseHeaders: RESPONSE_HEADERS,
       probeOrigin: {probe},
       probePath: {probe_path},
       clientIp: (r) => r.headers.get("cf-connecting-ip"),
@@ -754,6 +827,8 @@ mod tests {
             store: EdgeStore::Kv,
             shard: None,
             base_domain: None,
+            identity: None,
+            session_cookie: None,
         }
     }
 
@@ -1002,12 +1077,72 @@ mod tests {
 
     #[test]
     fn the_shard_rule_is_written_into_the_entry() {
-        let subdomain = worker_module(&[], true, "/", Some((EdgeShard::Subdomain, None)));
+        let worker = |shard| StoreWorker {
+            shard,
+            base_domain: None,
+            session_cookie: None,
+        };
+        let subdomain = worker_module(&[], true, "/", Some(&worker(EdgeShard::Subdomain)));
         assert!(subdomain.contains("const BASE_DOMAIN = null;"));
         assert!(subdomain.contains("subdomainShard(new URL(request.url).hostname, BASE_DOMAIN)"));
-        let single = worker_module(&[], true, "/", Some((EdgeShard::Single, None)));
+        let single = worker_module(&[], true, "/", Some(&worker(EdgeShard::Single)));
         assert!(single.contains(r#"const shardOf = () => "default";"#));
         assert!(!single.contains("BASE_DOMAIN"));
+        assert!(!single.contains("identity:"), "no identity unless asked");
+    }
+
+    #[test]
+    fn identity_session_reads_the_session_record_for_the_cookie() {
+        let dir = project(OK_CAPSULE);
+        let mut opts = durable(Some("https://o.example"));
+        opts.identity = Some(EdgeIdentitySource::Session);
+        bundle(&opts, dir.path()).unwrap();
+        let worker =
+            std::fs::read_to_string(dir.path().join("edge/cloudflare/worker.mjs")).unwrap();
+        assert!(worker.contains(r#"cookieName: "autumn.sid","#), "{worker}");
+        assert!(
+            worker.contains("durableObjectSessions(env.EDGE_STORE, shard)"),
+            "{worker}"
+        );
+
+        opts.session_cookie = Some("app_sid");
+        bundle(&opts, dir.path()).unwrap();
+        let worker =
+            std::fs::read_to_string(dir.path().join("edge/cloudflare/worker.mjs")).unwrap();
+        assert!(worker.contains(r#"cookieName: "app_sid","#), "{worker}");
+    }
+
+    #[test]
+    fn identity_flags_are_checked() {
+        let dir = project(OK_CAPSULE);
+        let mut kv_identity = options(Some("https://o.example"), &[]);
+        kv_identity.identity = Some(EdgeIdentitySource::Session);
+        assert!(
+            bundle(&kv_identity, dir.path())
+                .unwrap_err()
+                .to_string()
+                .contains("--identity needs --store durable-object")
+        );
+        let mut cookie_only = durable(Some("https://o.example"));
+        cookie_only.session_cookie = Some("sid");
+        assert!(
+            bundle(&cookie_only, dir.path())
+                .unwrap_err()
+                .to_string()
+                .contains("--session-cookie needs --identity session")
+        );
+        for bad in ["", "a b", "a;b", "a=b", "\"q\""] {
+            let mut opts = durable(Some("https://o.example"));
+            opts.identity = Some(EdgeIdentitySource::Session);
+            opts.session_cookie = Some(bad);
+            assert!(
+                bundle(&opts, dir.path())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("is not a cookie name"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

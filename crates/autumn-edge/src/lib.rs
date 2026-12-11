@@ -88,12 +88,16 @@ pub mod extract;
 pub mod handler;
 pub mod identity;
 pub mod kv;
+pub mod negotiate;
 pub mod paths;
 pub mod prelude;
 pub mod reexports;
 pub mod route;
 pub mod router;
 pub mod runtime;
+#[cfg(feature = "ui")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ui")))]
+pub mod ui;
 pub mod wire;
 
 #[cfg(feature = "host")]
@@ -135,6 +139,8 @@ pub use identity::{EdgeIdentity, EdgeIdentityRequired, EdgeRole, EdgeUserId};
 pub use kv::{EdgeKv, EmptyEdgeKv, InMemoryEdgeKv};
 pub use route::{EdgeCapability, EdgeRoute, EdgeState};
 pub use router::{CapabilityProbe, build_edge_router};
+#[cfg(feature = "ui")]
+pub use runtime::serve_io_with_assets;
 pub use runtime::{serve, serve_io, strip_request_credentials};
 pub use wire::{
     ALLOWED_REQUEST_HEADERS, EdgeOutcome, EdgeRequest, EdgeResponse, FALLTHROUGH_SENTINEL,

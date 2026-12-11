@@ -31,6 +31,8 @@ pub mod csrf;
 #[cfg(feature = "maud")]
 pub mod document;
 #[cfg(feature = "maud")]
+pub mod error_page;
+#[cfg(feature = "maud")]
 pub mod fixture;
 #[cfg(feature = "maud")]
 pub mod links;
@@ -42,7 +44,7 @@ pub mod tokens;
 pub mod widgets;
 pub mod widgets_css;
 
-pub use assets::{AssetUrls, Unhashed};
+pub use assets::{AssetMap, AssetUrls, Unhashed};
 #[cfg(feature = "maud")]
 pub use document::Document;
 

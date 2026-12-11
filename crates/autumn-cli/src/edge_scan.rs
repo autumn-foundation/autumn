@@ -303,7 +303,7 @@ pub enum EdgeUnsupported {
 /// How to fix an [`EdgeUnsupported`] route. Shared by doctor and `autumn build`.
 pub const EDGE_UNSUPPORTED_HINT: &str = "Remove #[edge] from the route, or use only what the \
      edge provides: GET, needs(kv) or needs(identity), and the Path, Query, HeaderMap, \
-     EdgeCache and EdgeIdentity extractors. See docs/guide/edge.md.";
+     EdgeCache, EdgeIdentity and EdgeAssets extractors. See docs/guide/edge.md.";
 
 /// One line per route: `name @ file:line: reason; reason`.
 #[must_use]

@@ -52,11 +52,12 @@ use autumn_edge::conformance::{
 };
 use autumn_edge::gateway::{EdgeGateway, Lane};
 use autumn_edge::host::EdgeArtifact;
+use autumn_edge::ui::EdgeAssets;
 use autumn_edge::wire::{
     EdgeOutcome, EdgeRequest, EdgeResponse, FallthroughReason, GuestFrame, HostFrame, from_line,
     to_line,
 };
-use autumn_edge::{EdgeCapability, EdgeKv, serve_io};
+use autumn_edge::{EdgeCapability, EdgeKv, serve_io_with_assets};
 
 /// The capsule target. One string, so a typo cannot make the suite silently
 /// test the host build.
@@ -82,6 +83,22 @@ const CORPUS: &[ConformanceCase] = &[
         headers: &[("accept", "text/plain")],
         provided_capabilities: &[],
         expect: Expectation::Served,
+    },
+    ConformanceCase {
+        name: "an autumn-ui page links the origin's asset URLs on both lanes",
+        method: "GET",
+        uri: "/page/ada",
+        headers: &[("accept", "text/html")],
+        provided_capabilities: &[],
+        expect: Expectation::Served,
+    },
+    ConformanceCase {
+        name: "a Markdown request for an HTML page goes to the origin, which negotiates it",
+        method: "GET",
+        uri: "/page/ada",
+        headers: &[("accept", "text/markdown")],
+        provided_capabilities: &[],
+        expect: Expectation::Fallthrough(FallthroughReason::CapsuleError),
     },
     ConformanceCase {
         name: "credentials are stripped before the capsule sees them",
@@ -255,6 +272,8 @@ fn origin_status_for_fallthrough(uri: &str) -> u16 {
         // status matches the "kv hit" case above: the same URI, the same
         // answer, reached by a different route.
         uri if uri.starts_with("/note/") => 200,
+        // The Markdown copy of the autumn-ui page.
+        uri if uri.starts_with("/page/") => 200,
         // Trailing slash and unknown path: the origin's own 404 is the
         // canonical answer, and the edge declining is what lets the request
         // reach it.
@@ -294,6 +313,12 @@ fn build_capsule() -> Vec<u8> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let target_dir = workspace_target_directory(&manifest_dir).join("edge-conformance");
 
+    // The asset map `autumn build` would ask the origin binary for. This
+    // process runs the same origin, so it gives the same map.
+    std::fs::create_dir_all(&target_dir).expect("create the capsule target dir");
+    let asset_map = target_dir.join("edge-asset-map.txt");
+    std::fs::write(&asset_map, origin_asset_map().to_text()).expect("write the asset map");
+
     let status = Command::new(env!("CARGO"))
         .args([
             "build",
@@ -305,6 +330,7 @@ fn build_capsule() -> Vec<u8> {
         ])
         .current_dir(&manifest_dir)
         .env("CARGO_TARGET_DIR", &target_dir)
+        .env("AUTUMN_EDGE_ASSET_MAP", &asset_map)
         .status()
         .expect("cargo is on PATH");
 
@@ -319,6 +345,11 @@ fn build_capsule() -> Vec<u8> {
         .join("release")
         .join(format!("{CAPSULE_BIN}.wasm"));
     std::fs::read(&artifact).unwrap_or_else(|err| panic!("reading {}: {err}", artifact.display()))
+}
+
+/// The origin's asset map, as `autumn build` bakes it into the capsule.
+fn origin_asset_map() -> autumn_edge::ui::AssetMap {
+    autumn_web::assets::asset_map()
 }
 
 /// The workspace's `target/`, straight from cargo rather than guessed at from a
@@ -462,8 +493,9 @@ fn run_native(
         outcome: Arc::clone(&outcome),
     };
 
-    serve_io(
+    serve_io_with_assets(
         edge_greeting::handlers::edge_routes(),
+        Some(EdgeAssets::new(Arc::new(origin_asset_map()))),
         BufReader::new(HostToGuest(wire)),
         writer,
     )
