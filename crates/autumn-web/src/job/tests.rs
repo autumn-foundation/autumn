@@ -9313,9 +9313,15 @@ mod pg {
             } else {
                 "NULL"
             };
+            // `telemetry-otlp` adds the two trace-context binds after `$10`.
+            let trace = if cfg!(feature = "telemetry-otlp") {
+                "NULL, NULL, "
+            } else {
+                ""
+            };
             let plan = diesel::sql_query(format!(
                 "EXPLAIN (COSTS OFF) EXECUTE {}('probe', 'digest', '{{}}', 3, 10, 'k', NULL, \
-                 {ttl}, NULL, NULL, NULL, 'default', NULL)",
+                 {ttl}, NULL, NULL, {trace}NULL, 'default', NULL)",
                 insert.name
             ))
             .load::<Line>(&mut *conn)
