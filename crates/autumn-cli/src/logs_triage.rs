@@ -759,26 +759,32 @@ fn shorten(text: &str) -> String {
     short
 }
 
-/// The name to show for `path`, and its triage.
-fn read(path: &Path, config: &TriageConfig) -> (String, std::io::Result<Triage>) {
-    if path == Path::new("-") {
-        return (
-            "standard input".to_owned(),
-            triage(std::io::stdin().lock(), config),
-        );
-    }
-    let triage =
-        std::fs::File::open(path).and_then(|file| triage(std::io::BufReader::new(file), config));
-    (path.display().to_string(), triage)
+/// A log or baseline that could not be read.
+#[derive(Debug, thiserror::Error)]
+enum ReadError {
+    #[error("cannot read standard input: {0}")]
+    Stdin(#[source] std::io::Error),
+    #[error("cannot read the log {source_name}: {error}")]
+    File {
+        source_name: String,
+        #[source]
+        error: std::io::Error,
+    },
 }
 
-/// The error line for a log that could not be read.
-fn read_error(source: &str, e: &std::io::Error) -> String {
-    if source == "standard input" {
-        format!("cannot read standard input: {e}")
-    } else {
-        format!("cannot read the log {source}: {e}")
+fn read(path: &Path, config: &TriageConfig) -> Result<(String, Triage), ReadError> {
+    if path == Path::new("-") {
+        let triage = triage(std::io::stdin().lock(), config).map_err(ReadError::Stdin)?;
+        return Ok(("standard input".to_owned(), triage));
     }
+    let source = path.display().to_string();
+    let triage = std::fs::File::open(path)
+        .and_then(|file| triage(std::io::BufReader::new(file), config))
+        .map_err(|error| ReadError::File {
+            source_name: source.clone(),
+            error,
+        })?;
+    Ok((source, triage))
 }
 
 /// Runs `autumn logs triage` and returns its exit code.
@@ -801,9 +807,9 @@ pub fn run(opts: &TriageOptions) -> i32 {
         ..TriageConfig::new(opts.min_level)
     };
     let (source, candidate) = match read(&opts.log, &config) {
-        (source, Ok(triage)) => (source, triage),
-        (source, Err(e)) => {
-            eprintln!("Error: {}", read_error(&source, &e));
+        Ok(read) => read,
+        Err(e) => {
+            eprintln!("Error: {e}");
             return 1;
         }
     };
@@ -812,9 +818,9 @@ pub fn run(opts: &TriageOptions) -> i32 {
         return 0;
     };
     let baseline = match read(baseline_path, &config) {
-        (_, Ok(baseline)) => baseline,
-        (source, Err(e)) => {
-            eprintln!("Error: {}", read_error(&source, &e));
+        Ok((_, baseline)) => baseline,
+        Err(e) => {
+            eprintln!("Error: {e}");
             return 1;
         }
     };

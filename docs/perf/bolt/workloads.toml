@@ -96,6 +96,14 @@ mode = "whole"
 
 [[workload]]
 package = "autumn-web"
+bench = "job_backlog"
+mode = "marginal"
+args = ["--mode", "delayed", "--jobs", "{n}"]
+callgrind_n = 2000
+dhat_n = 2000
+
+[[workload]]
+package = "autumn-web"
 bench = "job_dispatch"
 mode = "marginal"
 args = ["--iterations", "{n}"]
