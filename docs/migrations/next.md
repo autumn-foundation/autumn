@@ -88,7 +88,7 @@ care about.
 task-local holds the same type as the `Tenant` extractor and
 `TenantId::current()`.
 
-**You are affected if you read or scope** `autumn_web::tenancy::CURRENT_TENANT`
+**You are affected if you read or scope** the `tenancy::CURRENT_TENANT` task-local
 directly, or build a `TenantPropagatingBody`. Code that uses
 `TenantId::current()`, `with_tenant` or the `Tenant` extractor needs no change.
 
