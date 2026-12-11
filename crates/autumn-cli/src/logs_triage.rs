@@ -712,30 +712,32 @@ fn shorten(text: &str) -> String {
     short
 }
 
-/// A log that could not be read.
+/// A log or baseline that could not be read.
 #[derive(Debug, thiserror::Error)]
-#[error("cannot read {what}: {source}")]
-struct ReadError {
-    what: String,
-    source: std::io::Error,
+enum ReadError {
+    #[error("cannot read standard input: {0}")]
+    Stdin(#[source] std::io::Error),
+    #[error("cannot read the log {source_name}: {error}")]
+    File {
+        source_name: String,
+        #[source]
+        error: std::io::Error,
+    },
 }
 
 fn read(path: &Path, config: &TriageConfig) -> Result<(String, Triage), ReadError> {
     if path == Path::new("-") {
-        let triage = triage(std::io::stdin().lock(), config).map_err(|source| ReadError {
-            what: "standard input".to_owned(),
-            source,
-        })?;
+        let triage = triage(std::io::stdin().lock(), config).map_err(ReadError::Stdin)?;
         return Ok(("standard input".to_owned(), triage));
     }
-    let name = path.display().to_string();
+    let source = path.display().to_string();
     let triage = std::fs::File::open(path)
         .and_then(|file| triage(std::io::BufReader::new(file), config))
-        .map_err(|source| ReadError {
-            what: format!("the log {name}"),
-            source,
+        .map_err(|error| ReadError::File {
+            source_name: source.clone(),
+            error,
         })?;
-    Ok((name, triage))
+    Ok((source, triage))
 }
 
 /// Runs `autumn logs triage` and returns its exit code.

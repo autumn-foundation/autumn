@@ -781,6 +781,13 @@ harness = false
 name = "job_dispatch"
 harness = false
 
+# Job backlog workload for profilers: enqueues a burst of jobs, or a batch of
+# delayed jobs, that the local workers have not drained yet, so the per-job
+# cost can be read at several backlog sizes. See the file header.
+[[bench]]
+name = "job_backlog"
+harness = false
+
 # Outbound webhook transport workload for profilers: POSTs webhook-shaped
 # requests to an in-process receiver through the pinned send a delivery makes,
 # or through the pooled send as a reference. See the file header.
