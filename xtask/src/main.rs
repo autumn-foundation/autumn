@@ -12,6 +12,7 @@ mod host;
 mod lanes;
 #[cfg(test)]
 mod plugin_spawns;
+mod release;
 mod runner;
 mod scripts;
 
@@ -103,6 +104,9 @@ enum Command {
     /// Build the nextest archives that the CI test shards run from.
     #[command(subcommand)]
     Nextest(host::NextestStep),
+    /// Pack a CLI archive of `cli-release.yml` with its checksum.
+    #[command(subcommand)]
+    Release(release::ReleaseStep),
 }
 
 #[derive(Debug, Args)]
@@ -180,6 +184,7 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::PrePush { options } => run_lane(root, &lanes::pre_push(), &options, out),
         Command::Runner(step) => host::runner(step),
         Command::Nextest(step) => host::nextest(step),
+        Command::Release(step) => release::release(step),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
             let name = name.trim_start_matches("check-");

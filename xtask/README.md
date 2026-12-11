@@ -50,10 +50,14 @@ A workflow step with logic is a command here, not a `run: |` script.
 | --- | --- | --- |
 | `cargo xtask runner free-disk [--light]` | [`src/host.rs`](src/host.rs) | every heavy job. Linux and macOS. It refuses to run outside CI. `--light` keeps the tool cache and the Docker images. |
 | `cargo xtask nextest archive [--trybuild]` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-build` and `test-archive` |
+| `cargo xtask release package --target <triple>` | [`src/release.rs`](src/release.rs) | `cli-release.yml`: one archive and its checksum for each target |
 
 A job that compiles nothing keeps its steps in YAML: the `test` and
 `trybuild` shards run from an archive, and the gate jobs only read `needs`.
 A `cargo xtask` call there would add a compile to each of them.
+
+`release.yml` keeps its steps in YAML too. It runs from `workflow_run` with
+`contents: write`, and it checks out no code by design.
 
 ## Docs gates
 
