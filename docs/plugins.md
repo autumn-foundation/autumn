@@ -78,7 +78,7 @@ database is its own business, and it happens later:
 
 | Plugin | Database footprint | When it appears |
 |---|---|---|
-| `autumn-media-plugin` | `media_rooms`, `media_room_participants` | its `migrations/20260720000000_media_rooms` — **you** apply it, and only if you set `[media] room_store_backend = "db"` |
+| `autumn-media-plugin` | `media_rooms`, `media_room_participants` | its `migrations/20260720000000_media_rooms` and `migrations/20261210173412_media_room_participants_drop_last_seen_idx` — **you** apply them, and only if you set `[media] room_store_backend = "db"` |
 | `autumn-search` | `autumn_search_documents`, `autumn_search_deletes` | created at runtime by the Postgres engine (`CREATE TABLE IF NOT EXISTS`) the first time it starts |
 | `autumn-admin-plugin` | none of its own | reads framework-owned tables that `autumn-web`'s own migrations create |
 | `autumn-billing` | `billing_customers`, `billing_subscriptions`, `billing_invoices`, `billing_events`, `billing_dunning` | its `migrations/20260910203829_billing_mirror`, registered through `plugin_migrations` so the app's normal migration run applies it |
@@ -109,7 +109,7 @@ That is also the path to follow when you would rather wire a plugin yourself:
 ```toml
 # Cargo.toml
 [dependencies]
-autumn-admin-plugin = "0.11.0"
+autumn-admin-plugin = "0.12.0"
 ```
 
 ```rust,ignore
@@ -141,10 +141,10 @@ Each listing records:
 
 ```text
 Listed in the Autumn plugin index:
-  autumn-admin-plugin  0.11.0  Out-of-the-box admin panel plugin for autumn-web applications
-      first-party · full trust: native code · stable API · plugin-check pass on autumn-web 0.11.0
+  autumn-admin-plugin  0.12.0  Out-of-the-box admin panel plugin for autumn-web applications
+      first-party · full trust: native code · stable API · plugin-check pass on autumn-web 0.12.0
   autumn-plugin-feed   0.3.0  Live feeds  [EXPERIMENTAL API]
-      community · full trust: native code · experimental API: … · plugin-check pass on autumn-web 0.11.0
+      community · full trust: native code · experimental API: … · plugin-check pass on autumn-web 0.12.0
 
 Unlisted (not in the plugin index, not verified):
   autumn-plugin-other  0.1.0  Something  [unlisted: not verified]
@@ -263,6 +263,7 @@ there:
 The database was not touched. autumn-media-plugin owns the following, and it is
 all still there:
   migration  20260720000000_media_rooms
+  migration  20261210173412_media_room_participants_drop_last_seen_idx
   table      media_room_participants
   table      media_rooms
 ```
@@ -631,7 +632,7 @@ impl Plugin for MyPlugin {
         Some(
             PluginContract::new(env!("CARGO_PKG_NAME"))
                 .plugin_version(env!("CARGO_PKG_VERSION"))
-                .autumn_web("0.11"),
+                .autumn_web("0.12"),
         )
     }
 
@@ -688,8 +689,8 @@ application startup, before anything binds — and **panics** on a range that
 excludes the framework in the build:
 
 ```text
-plugin `autumn-plugin-example 0.6.2` supports autumn-web 0.6, but this application builds against autumn-web 0.11.0.
-  → upgrade the plugin to a release built for autumn-web 0.11.0 (`cargo update -p autumn-plugin-example`), or
+plugin `autumn-plugin-example 0.6.2` supports autumn-web 0.6, but this application builds against autumn-web 0.12.0.
+  → upgrade the plugin to a release built for autumn-web 0.12.0 (`cargo update -p autumn-plugin-example`), or
   → pin the framework the plugin supports: autumn-web = "0.6"
   → or, to boot anyway while you sort it out, set AUTUMN_PLUGIN_CONTRACT=warn
 ```
@@ -721,7 +722,7 @@ If your plugin uses an API declared `experimental` above, say so:
 
 ```rust,ignore
 PluginContract::new(env!("CARGO_PKG_NAME"))
-    .autumn_web("0.11")
+    .autumn_web("0.12")
     .uses_experimental("AppBuilder::with_edge_kv")
 ```
 

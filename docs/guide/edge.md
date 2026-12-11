@@ -109,10 +109,10 @@ out of the capsule:
 
 ```toml
 [dependencies]
-autumn-edge = "0.11"
+autumn-edge = "0.12"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-autumn-web = { version = "0.11", features = ["edge"] }
+autumn-web = { version = "0.12", features = ["edge"] }
 ```
 
 ### What an edge handler may use
@@ -223,7 +223,7 @@ document shell, design tokens and widgets as the origin:
 
 ```toml
 [dependencies]
-autumn-edge = { version = "0.11", features = ["ui"] }
+autumn-edge = { version = "0.12", features = ["ui"] }
 maud = "0.27"   # `html!` names the maud crate; no feature needed
 ```
 
@@ -266,7 +266,7 @@ A capsule built without a map (a plain `cargo build`) installs no
 `EdgeAssets`. A route that takes it falls through to the origin. It never
 links a URL the origin would not link. A widget family behind an autumn-ui
 feature (`widgets-charts`, …) needs that feature: add
-`autumn-ui = { version = "0.11", features = ["widgets-charts"] }`.
+`autumn-ui = { version = "0.12", features = ["widgets-charts"] }`.
 
 ### Theme and CSRF on an edge page
 
@@ -741,9 +741,10 @@ autumn edge bundle --origin https://origin.example.com \
 - The capsule never sees the cookie, the id or the record. Its `needs(kv)`
   reads miss every `session:` key. The Worker holds no signing key.
 
-Autumn does not publish session records yet: the origin hook is the next
-step of ADR-0058. Until then, publish them from your sign-in and sign-out
-handlers.
+To publish the records from the origin, wrap your session store in
+`EdgeSessionStore` from `autumn-plugin-cloudflare`. It publishes a record
+when a session gets a user, and a tombstone at sign-out. See that crate's
+README, "Edge sign-in".
 
 Choose by the data. An object lives in one location, near its first caller,
 so a far read is slower than Workers KV. Use `kv` for global, read-mostly

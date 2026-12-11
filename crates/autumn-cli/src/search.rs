@@ -11,6 +11,10 @@
 //! `SearchPlugin::…` builder call. The standalone CLI links `autumn-web` but
 //! never the user's models, so it cannot see any of them.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::exit::OrExit as _;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Command, Stdio};

@@ -15,6 +15,10 @@
 //! autumn config history <key>           # show the change history for a key
 //! ```
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use autumn_web::config::{AutumnConfig, Env, OsEnv};
 
 use crate::pg::{self, ResultExt as _};

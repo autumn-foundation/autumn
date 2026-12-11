@@ -1,0 +1,78 @@
+LEDGER rooms=500 rounds=10 members=1450 roster=14500 heartbeat=2900 create=100 join=200 leave=100 reaped_rooms=0 reaped_seats=0
+LEDGER lsn_start=0/1E988808 lsn_end=0/1ECAC3D8
+WAL bytes during the run (LSN delta, whole server): 3292112
+Pager usage is off.
+== statements by buffers (shared hit + read) ==
+ calls | buffers | pct_buf | pct_calls | buf_per_call | dirtied | wal_records | wal_fpi | wal_bytes | temp_w |                                                                         query                                                                          
+-------+---------+---------+-----------+--------------+---------+-------------+---------+-----------+--------+--------------------------------------------------------------------------------------------------------------------------------------------------------
+ 14050 |   84551 |    39.3 |      27.7 |         6.02 |      20 |       17281 |      24 |   1368089 |      0 | UPDATE "media_room_participants" SET "last_seen_at" = $1 WHERE ((("media_room_participants"."namespace" = $2) AND ("media_room_participants"."room_id"
+ 14671 |   52718 |    24.5 |      28.9 |         3.59 |      35 |        5402 |      20 |    502610 |      0 | SELECT "media_room_participants"."namespace", "media_room_participants"."room_id", "media_room_participants"."participant_id", "media_room_participant
+ 14700 |   44102 |    20.5 |      28.9 |         3.00 |       0 |          15 |       0 |      1085 |      0 | SELECT "media_rooms"."namespace", "media_rooms"."room_id", "media_rooms"."max_participants", "media_rooms"."created_at" FROM "media_rooms" WHERE (("me
+  2770 |   16643 |     7.7 |       5.5 |         6.01 |       0 |        3329 |       0 |    259078 |      0 | UPDATE "media_room_participants" SET "last_seen_at" = $1, "token_expires_at" = $2 WHERE ((("media_room_participants"."namespace" = $3) AND ("media_roo
+  2900 |    8591 |     4.0 |       5.7 |         2.96 |       0 |         816 |       0 |     54312 |      0 | SELECT "media_room_participants"."token", "media_room_participants"."joined_at" FROM "media_room_participants" WHERE ((("media_room_participants"."nam
+   300 |    1938 |     0.9 |       0.6 |         6.46 |       9 |         389 |       6 |     68010 |      0 | UPDATE "media_rooms" SET "max_participants" = "media_rooms"."max_participants" WHERE (("media_rooms"."namespace" = $1) AND ("media_rooms"."room_id" = 
+   200 |    1769 |     0.8 |       0.4 |         8.85 |       7 |         613 |       8 |    130404 |      0 | INSERT INTO "media_room_participants" ("namespace", "room_id", "participant_id", "display_name", "token", "joined_at", "token_expires_at", "last_seen_
+   300 |     867 |     0.4 |       0.6 |         2.89 |       0 |          13 |       0 |       907 |      0 | SELECT COUNT(*) FROM "media_room_participants" WHERE (("media_room_participants"."namespace" = $1) AND ("media_room_participants"."room_id" = $2))
+   200 |     814 |     0.4 |       0.4 |         4.07 |       0 |         200 |       0 |     10800 |      0 | SELECT $3 FROM ONLY "public"."media_rooms" x WHERE "namespace" OPERATOR(pg_catalog.=) $1 AND "room_id" OPERATOR(pg_catalog.=) $2 FOR KEY SHARE OF x
+   100 |     750 |     0.3 |       0.2 |         7.50 |       0 |          93 |       0 |      5485 |      0 | SELECT COUNT(*) FROM "media_rooms"
+   200 |     607 |     0.3 |       0.4 |         3.04 |       0 |           2 |       0 |       122 |      0 | SELECT "media_rooms"."room_id" FROM "media_rooms" WHERE (("media_rooms"."namespace" = $1) AND ("media_rooms"."room_id" = $2)) LIMIT $3
+   200 |     600 |     0.3 |       0.4 |         3.00 |       0 |          50 |       0 |      3086 |      0 | SELECT "media_room_participants"."token" FROM "media_room_participants" WHERE ((("media_room_participants"."namespace" = $1) AND ("media_room_particip
+   100 |     409 |     0.2 |       0.2 |         4.09 |       7 |         300 |       5 |     55067 |      0 | INSERT INTO "media_rooms" ("namespace", "room_id", "max_participants", "created_at") VALUES ($1, $2, $3, $4)
+   100 |     400 |     0.2 |       0.2 |         4.00 |       0 |         100 |       0 |      5400 |      0 | DELETE FROM "media_room_participants" WHERE ((("media_room_participants"."namespace" = $1) AND ("media_room_participants"."room_id" = $2)) AND ("media
+     6 |      69 |     0.0 |       0.0 |        11.50 |       0 |           6 |       0 |       324 |      0 | DELETE FROM "media_rooms" WHERE (("media_rooms"."namespace" = $1) AND ("media_rooms"."room_id" = $2))
+     1 |      42 |     0.0 |       0.0 |        42.00 |       0 |           8 |       0 |       634 |      0 | DELETE FROM "media_room_participants" WHERE ("media_room_participants"."last_seen_at" < $1)
+     6 |      18 |     0.0 |       0.0 |         3.00 |       0 |           0 |       0 |         0 |      0 | DELETE FROM ONLY "public"."media_room_participants" WHERE $1 OPERATOR(pg_catalog.=) "namespace" AND $2 OPERATOR(pg_catalog.=) "room_id"
+     1 |       1 |     0.0 |       0.0 |         1.00 |       0 |           0 |       0 |         0 |      0 | DELETE FROM "media_rooms" WHERE ((("media_rooms"."created_at" < $1) AND ("media_rooms"."max_participants" < $2)) AND NOT (EXISTS (SELECT "media_room_p
+     1 |       1 |     0.0 |       0.0 |         1.00 |       0 |           0 |       0 |         0 |      0 | UPDATE "media_rooms" SET "max_participants" = ("media_rooms"."max_participants" * $1) WHERE (("media_rooms"."created_at" < $2) AND ("media_rooms"."max
+     1 |       1 |     0.0 |       0.0 |         1.00 |       0 |           0 |       0 |         0 |      0 | UPDATE "media_rooms" SET "max_participants" = ("media_rooms"."max_participants" * $1) WHERE ((("media_rooms"."created_at" < $2) AND ("media_rooms"."ma
+(20 rows)
+
+== totals over the room statements ==
+ calls | buffers | dirtied | wal_records | wal_fpi | wal_bytes | temp_w 
+-------+---------+---------+-------------+---------+-----------+--------
+ 50807 |  214891 |      78 |       28617 |      63 |   2465413 |      0
+(1 row)
+
+== statements by WAL bytes ==
+ calls | wal_bytes | pct_wal |                                                     query                                                      
+-------+-----------+---------+----------------------------------------------------------------------------------------------------------------
+ 14050 |   1368089 |    55.5 | UPDATE "media_room_participants" SET "last_seen_at" = $1 WHERE ((("media_room_participants"."namespace" = $2) 
+ 14671 |    502610 |    20.4 | SELECT "media_room_participants"."namespace", "media_room_participants"."room_id", "media_room_participants"."
+  2770 |    259078 |    10.5 | UPDATE "media_room_participants" SET "last_seen_at" = $1, "token_expires_at" = $2 WHERE ((("media_room_partici
+   200 |    130404 |     5.3 | INSERT INTO "media_room_participants" ("namespace", "room_id", "participant_id", "display_name", "token", "joi
+   300 |     68010 |     2.8 | UPDATE "media_rooms" SET "max_participants" = "media_rooms"."max_participants" WHERE (("media_rooms"."namespac
+   100 |     55067 |     2.2 | INSERT INTO "media_rooms" ("namespace", "room_id", "max_participants", "created_at") VALUES ($1, $2, $3, $4)
+  2900 |     54312 |     2.2 | SELECT "media_room_participants"."token", "media_room_participants"."joined_at" FROM "media_room_participants"
+   200 |     10800 |     0.4 | SELECT $3 FROM ONLY "public"."media_rooms" x WHERE "namespace" OPERATOR(pg_catalog.=) $1 AND "room_id" OPERATO
+   100 |      5485 |     0.2 | SELECT COUNT(*) FROM "media_rooms"
+   100 |      5400 |     0.2 | DELETE FROM "media_room_participants" WHERE ((("media_room_participants"."namespace" = $1) AND ("media_room_pa
+(10 rows)
+
+== tables ==
+         relname         | seq_scan | seq_tup_read | idx_scan | n_tup_ins | n_tup_upd | n_tup_hot_upd | n_tup_del | n_live_tup | n_dead_tup 
+-------------------------+----------+--------------+----------+-----------+-----------+---------------+-----------+------------+------------
+ media_room_participants |        3 |         1550 |    34997 |      1650 |     16820 |         16762 |       100 |       1550 |        421
+ media_rooms             |      102 |        54644 |    16859 |       600 |       300 |           279 |         6 |        594 |        117
+(2 rows)
+
+== indexes ==
+         relname         |         indexrelname         | idx_scan | idx_tup_read | bytes  
+-------------------------+------------------------------+----------+--------------+--------
+ media_room_participants | media_room_participants_pkey |    34997 |        70701 | 163840
+ media_rooms             | media_rooms_created_at_idx   |        3 |            0 |  16384
+ media_rooms             | media_rooms_pkey             |    16856 |        16889 |  57344
+(3 rows)
+
+== heap/index blocks (pg_statio) ==
+         relname         | heap_blks | idx_blks | heap_bytes 
+-------------------------+-----------+----------+------------
+ media_room_participants |     97620 |    73502 |     344064
+ media_rooms             |     20874 |    35449 |      73728
+(2 rows)
+
+== WAL (pg_stat_wal, whole server) ==
+ wal_records | wal_fpi | wal_bytes | wal_sync 
+-------------+---------+-----------+----------
+       51093 |     108 |   3933680 |    14235
+(1 row)
+

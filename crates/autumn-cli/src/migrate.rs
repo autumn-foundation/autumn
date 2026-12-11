@@ -28,6 +28,10 @@
 //! 4. `database.primary_url` in `autumn.toml`
 //! 5. `database.url` in `autumn.toml`
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 pub mod safety;
 pub mod versions;
 

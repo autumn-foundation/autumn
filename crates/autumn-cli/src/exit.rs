@@ -69,6 +69,7 @@ impl Exit {
     ///
     /// `main` calls this. Until a caller returns `Result`, it calls this
     /// through [`OrExit::or_exit`].
+    #[allow(clippy::exit)]
     pub fn terminate(self) -> ! {
         if let Some(message) = self.message() {
             eprintln!("{message}");
@@ -90,8 +91,7 @@ impl std::error::Error for Exit {}
 
 /// Ends the process on `Err`, for a caller that does not return `Result` yet.
 ///
-/// The `cli_exit_ratchet` test counts each call. The count goes down as each
-/// caller starts to return its error.
+/// Each call is a caller still to convert: it should return its error.
 pub trait OrExit<T> {
     /// The `Ok` value, or the end of the process.
     fn or_exit(self) -> T;

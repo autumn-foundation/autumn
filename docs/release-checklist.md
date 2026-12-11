@@ -116,7 +116,7 @@ gh attestation verify autumn-x86_64-unknown-linux-musl.tar.gz \
 Run the gate locally before tagging:
 
 ```bash
-RELEASE_TAG=v0.11.0 ./scripts/check-sbom.sh
+RELEASE_TAG=v0.12.0 ./scripts/check-sbom.sh
 ```
 
 ### Dependency advisories
@@ -306,7 +306,7 @@ are actually there. It is therefore a **post-publish, pre-announce** gate:
 - [ ] After `cargo publish` completes for the release candidate, trigger the
   `Quickstart Gate` workflow manually (Actions → Quickstart Gate → *Run
   workflow*) with the `cli-version` input set to the candidate version
-  (e.g. `0.11.0`), or via the CLI:
+  (e.g. `0.12.0`), or via the CLI:
 
   ```bash
   gh workflow run quickstart-gate.yml -f cli-version=X.Y.Z
@@ -526,8 +526,8 @@ Before pushing the release tag:
    ```
 8. **Tag and push:**
    ```bash
-   git tag v0.11.0
-   git push origin v0.11.0
+   git tag v0.12.0
+   git push origin v0.12.0
    ```
    The `publish-gate` workflow runs automatically. The `release` workflow runs
    only after `publish-gate` succeeds.
@@ -544,7 +544,9 @@ Before pushing the release tag:
    cargo publish -p autumn-macros-model
    cargo publish -p autumn-macros-repository
    cargo publish -p autumn-schema-core
+   cargo publish -p autumn-devtools-core
    cargo publish -p autumn-sketch
+   cargo publish -p autumn-ui
    cargo publish -p autumn-edge
    cargo publish -p autumn-web
    cargo publish -p autumn-cli

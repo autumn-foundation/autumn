@@ -33,6 +33,10 @@
 //!
 //! See `docs/guide/agent-authority.md`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::exit::OrExit as _;
 use autumn_web::agent_authority::manifest::{
     ActionRow, AgentAuthorityManifest, UngovernedTool, UnregisteredAuthority, parse_manifest_dump,

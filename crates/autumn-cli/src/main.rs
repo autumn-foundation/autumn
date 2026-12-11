@@ -1,3 +1,8 @@
+// A command returns its error to `main`, which is the one place that ends
+// the process. A module that still calls `process::exit` allows this lint at
+// its top, and a function here that still does allows it on itself.
+#![deny(clippy::exit)]
+
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -4381,6 +4386,8 @@ enum CanaryCommands {
     ///       --significance 0.001 --rollback
     ///   autumn canary verdict --baseline stable.log --candidate canary.log \
     ///       --by-route
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --errors
     #[command(verbatim_doc_comment)]
     Verdict {
         /// Request log of the stable version.
@@ -4413,6 +4420,12 @@ enum CanaryCommands {
         /// `(other routes)` sketch.
         #[arg(long, value_name = "N", default_value_t = 256, requires = "by_route")]
         max_routes: usize,
+        /// Also fail when the canary answers 5xx more often than stable (a
+        /// one-sided Fisher exact test on the `status` fields). A canary that
+        /// fails fast looks faster, so latency alone passes it. The
+        /// significance is split over the two tests.
+        #[arg(long, conflicts_with = "by_route")]
+        errors: bool,
     },
 }
 
@@ -5933,6 +5946,7 @@ fn main() {
 /// Run one command. A failed command returns how the process ends, and
 /// `main` ends it.
 #[allow(clippy::too_many_lines)]
+#[allow(clippy::exit)]
 fn run_command(command: Commands) -> Result<(), exit::Exit> {
     match command {
         Commands::Build {
@@ -6210,6 +6224,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 by_route,
                 min_requests,
                 max_routes,
+                errors,
             } => {
                 let code = canary_verdict::run(&canary_verdict::VerdictOptions {
                     baseline: &baseline,
@@ -6221,9 +6236,10 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     by_route,
                     min_requests,
                     max_routes,
+                    errors,
                 });
                 if code != 0 {
-                    std::process::exit(code);
+                    return Err(exit::Exit::silent(code));
                 }
             }
         },
@@ -6374,7 +6390,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
         Commands::Slo(SloCommands::Check { log }) => {
             let code = slo::check::run(&log);
             if code != 0 {
-                std::process::exit(code);
+                return Err(exit::Exit::silent(code));
             }
         }
         Commands::Console {
@@ -7344,6 +7360,7 @@ fn run_task_command(
 /// before the write, and the compatibility answer comes from
 /// `plugin::wire_scaffold_plugins` reading the starter's real manifest
 /// afterwards.
+#[allow(clippy::exit)]
 fn resolve_scaffold_plugins(
     names: &[String],
     scaffold_autumn_web: Option<&str>,
@@ -7384,6 +7401,7 @@ fn resolve_scaffold_plugins(
 }
 
 /// Wire the preflighted plugins into the project `autumn new` just created.
+#[allow(clippy::exit)]
 fn wire_scaffold_plugins_into(project_name: &str, plugins: &[plugin::ScaffoldPlugin]) {
     if plugins.is_empty() {
         return;
@@ -7399,6 +7417,7 @@ fn wire_scaffold_plugins_into(project_name: &str, plugins: &[plugin::ScaffoldPlu
     }
 }
 
+#[allow(clippy::exit)]
 fn run_plugin_check_command(
     package: Option<&str>,
     bin: Option<&str>,
@@ -7443,6 +7462,7 @@ fn run_plugin_check_command(
     });
 }
 
+#[allow(clippy::exit)]
 fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) {
     routes::compile_binary(package, bin).or_exit();
     let binary = routes::find_binary(package, bin).or_exit();
@@ -7551,6 +7571,7 @@ fn run_routes_command(
     Ok(())
 }
 
+#[allow(clippy::exit)]
 fn run_release_command(cmd: ReleaseCommands) {
     match cmd {
         ReleaseCommands::Init {
@@ -7581,6 +7602,7 @@ fn run_release_command(cmd: ReleaseCommands) {
 /// beside it in [`deploy::DeployOptions`] (issue #1621, §3.1), so adding a flag
 /// never ripples through the action enum or its call sites. Every construction here
 /// spreads `..Default::default()` for the same reason.
+#[allow(clippy::exit)]
 fn run_deploy_command(cmd: &DeployCommands) {
     let (action, options) = match cmd {
         DeployCommands::Check => (
@@ -7673,6 +7695,7 @@ enum ApplyMode {
 }
 
 /// Resolve the current working directory, or print an error and exit(1).
+#[allow(clippy::exit)]
 fn resolve_cwd() -> std::path::PathBuf {
     std::env::current_dir().unwrap_or_else(|e| {
         eprintln!("Error: cannot determine current directory: {e}");
@@ -7683,6 +7706,7 @@ fn resolve_cwd() -> std::path::PathBuf {
 /// Execute or revert `plan` depending on `mode`, printing `Error: ...` and
 /// exiting non-zero on failure — the shared tail every `generate`/`destroy`
 /// subcommand arm ends with.
+#[allow(clippy::exit)]
 fn apply_plan(
     plan: Result<generate::emit::Plan, generate::GenerateError>,
     flags: generate::Flags,
@@ -7718,6 +7742,7 @@ fn run_plan(
               plan-then-apply dispatch — splitting the match itself would not make any \
               single arm clearer"
 )]
+#[allow(clippy::exit)]
 fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
     match cmd {
         GenerateCommands::Model {
@@ -8372,6 +8397,7 @@ fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
 }
 
 /// The value of `result`, or print its error and exit with status 1.
+#[allow(clippy::exit)]
 fn or_exit<T>(result: Result<T, String>) -> T {
     result.unwrap_or_else(|err| {
         eprintln!("error: {err}");
@@ -8733,6 +8759,30 @@ mod tests {
         };
         assert_eq!(log, PathBuf::from("-"));
         assert!(Cli::try_parse_from(["autumn", "slo", "check"]).is_err());
+    }
+
+    #[test]
+    fn parse_canary_verdict_errors_flag() {
+        let base = [
+            "autumn",
+            "canary",
+            "verdict",
+            "--baseline",
+            "stable.log",
+            "--candidate",
+            "canary.log",
+        ];
+        let errors_of = |cli: Cli| {
+            let Commands::Canary(CanaryCommands::Verdict { errors, .. }) = cli.command else {
+                panic!("expected canary verdict");
+            };
+            errors
+        };
+        assert!(!errors_of(Cli::try_parse_from(base).unwrap()));
+        let with = base.iter().copied().chain(["--errors"]);
+        assert!(errors_of(Cli::try_parse_from(with).unwrap()));
+        let both = base.iter().copied().chain(["--errors", "--by-route"]);
+        assert!(Cli::try_parse_from(both).is_err());
     }
 
     #[test]

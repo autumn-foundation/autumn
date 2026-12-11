@@ -7,6 +7,10 @@
 //! live-reload state, and rebuilds and restarts it on each save. `--ui` runs
 //! only the preview. `--with-ui` runs the app and the preview side by side.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

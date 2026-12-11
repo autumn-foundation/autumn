@@ -3,7 +3,6 @@ mod admin_generator_bulk_delete_profile;
 mod api_scaffold;
 mod binary_lookup_build_target;
 mod build_script_target_dir;
-mod cli_exit_ratchet;
 mod cloud_native_scaffold;
 mod console;
 mod contracts_avro;

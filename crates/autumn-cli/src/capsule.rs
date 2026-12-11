@@ -11,6 +11,10 @@
 //! (`capsule_support.rs`) is scaffolded once and then left alone, because only
 //! the developer knows which routes the capsule's request needs.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

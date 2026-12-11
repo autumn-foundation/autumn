@@ -2,6 +2,10 @@
 //!
 //! Generates a complete Autumn project directory from embedded templates.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;

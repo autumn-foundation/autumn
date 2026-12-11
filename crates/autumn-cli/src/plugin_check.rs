@@ -26,6 +26,10 @@
 //! (issue #1601). A binary that emits no marker — an app built before the
 //! contract existed — skips both rather than failing.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::exit::OrExit as _;
 use std::process::Command;
 

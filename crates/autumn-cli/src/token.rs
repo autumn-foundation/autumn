@@ -5,6 +5,10 @@
 //! is resolved from `autumn.toml` or environment variables using the same
 //! logic as `autumn migrate`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use hex::encode as hex_encode;
 use jiff::SignedDuration;
 use jiff::civil;

@@ -54,6 +54,10 @@
 //!   when the app opts in with `[framework] purge`.
 //! - **Credential-safe.** No error or report ever embeds a resolved URL.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

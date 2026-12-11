@@ -12,7 +12,7 @@ keywords = ["web", "search", "vector", "embeddings", "axum"]
 categories = ["web-programming", "database"]
 
 [dependencies]
-autumn-web = { version = "0.11.0", path = "../autumn-web" }
+autumn-web = { version = "0.12.0", path = "../autumn-web" }
 # Diesel is used ONLY by the Postgres `SearchBackend` and the Postgres
 # `DocumentSource`. Backend selection (postgres / sqlite) is inherited from
 # autumn-web's `db` feature via cargo feature unification — this crate never

@@ -14,6 +14,10 @@
 //! autumn maintenance off
 //! ```
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::{Path, PathBuf};
 
 use autumn_web::maintenance::{MAINTENANCE_FLAG_FILE, MaintenanceConfig, MaintenanceState};

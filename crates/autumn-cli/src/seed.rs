@@ -12,6 +12,10 @@
 //! environment variable, matching how the rest of the framework resolves
 //! configuration profiles.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
