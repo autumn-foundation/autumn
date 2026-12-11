@@ -4,35 +4,35 @@
 
               Ir   share  function
 
-          16,887    7.9%  __memcpy_avx_unaligned_erms
-          11,923    5.6%  _int_free
-          10,463    4.9%  _int_malloc
-           8,173    3.8%  malloc
-           6,007    2.8%  free
-           5,281    2.5%  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
-           3,876    1.8%  <tokio_postgres::connection::Connection>::poll_message
-           3,792    1.8%  core::ptr::drop_glue
-           2,776    1.3%  <deadpool::managed::pool::Pool>::get::{closure#0}
-           2,672    1.3%  <std::sys::pal::unix::time::Timespec>::sub_timespec
-           2,506    1.2%  <futures_channel::mpsc::UnboundedReceiver>::next_message
-           2,504    1.2%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
-           2,388    1.1%  <tokio::runtime::io::registration::Registration>::poll_ready
-           2,351    1.1%  core::str::converts::from_utf8
-           2,308    1.1%  core::slice::memchr::memchr_aligned
-           2,165    1.0%  <alloc::raw_vec::RawVecInner>::finish_grow
-           2,030    1.0%  malloc_consolidate
-           1,949    0.9%  tokio_postgres::query::encode_bind
-           1,879    0.9%  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
-           1,870    0.9%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
-           1,817    0.9%  <tokio::runtime::time::wheel::Wheel>::next_expiration
-           1,749    0.8%  <postgres_protocol::message::backend::Message>::parse
-           1,695    0.8%  <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::fold
-           1,677    0.8%  __rustc::__rdl_alloc
-           1,650    0.8%  <tokio::io::poll_evented::PollEvented>::poll_read
-           1,594    0.7%  <tokio_postgres::client::Responses>::poll_next
-           1,583    0.7%  <bytes::bytes_mut::BytesMut>::split_to
-           1,569    0.7%  _int_free_merge_chunk
-           1,462    0.7%  <tokio::runtime::time::Driver>::park_internal
-           1,434    0.7%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+          13,714    9.7%  __memcpy_avx_unaligned_erms
+          10,671    7.6%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+           7,402    5.3%  _int_free
+           6,196    4.4%  _int_malloc
+           5,328    3.8%  malloc
+           3,833    2.7%  free
+           2,775    2.0%  <deadpool::managed::pool::Pool>::get::{closure#0}
+           2,367    1.7%  core::ptr::drop_glue
+           2,331    1.7%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+           2,136    1.5%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
+           1,922    1.4%  tokio_postgres::query::encode_bind
+           1,695    1.2%  <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::fold
+           1,554    1.1%  <alloc::raw_vec::RawVecInner>::finish_grow
+           1,457    1.0%  __memcmp_avx2_movbe
+           1,356    1.0%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           1,310    0.9%  <tokio_postgres::connection::Connection>::poll_message
+           1,240    0.9%  <diesel_async::pg::row::PgRow as diesel::row::RowIndex>::idx
+           1,147    0.8%  malloc_consolidate
+           1,133    0.8%  <diesel::query_builder::bind_collector::RawBytesBindCollector as diesel::query_builder::bind_collector::BindCollector>::push_bound_value
+           1,112    0.8%  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+           1,100    0.8%  __rustc::__rdl_alloc
+           1,005    0.7%  autumn_web::job::pg_worker::pg_execute_job::{closure#0}
+           1,003    0.7%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+             926    0.7%  job_pg_drain::enqueue_then_drain::{closure#0}
+             925    0.7%  _int_free_merge_chunk
+             917    0.7%  <diesel_async::pg::serialize::ToSqlHelper as postgres_types::ToSql>::to_sql_checked
+             890    0.6%  core::str::converts::from_utf8
+             842    0.6%  postgres_protocol::write_nullable
+             839    0.6%  <futures_channel::mpsc::UnboundedReceiver>::next_message
+             832    0.6%  <postgres_protocol::message::backend::Message>::parse
 
-         212,609  100.0%  TOTAL
+         140,701  100.0%  TOTAL

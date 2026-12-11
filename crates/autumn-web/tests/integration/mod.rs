@@ -345,6 +345,8 @@ mod path_helpers;
 mod payload_version_integration;
 #[cfg(feature = "pdf")]
 mod pdf;
+#[cfg(all(feature = "db", not(feature = "sqlite")))]
+mod pg_job_statement_cache;
 #[cfg(feature = "db")]
 mod pg_tls;
 mod plugin_assets;

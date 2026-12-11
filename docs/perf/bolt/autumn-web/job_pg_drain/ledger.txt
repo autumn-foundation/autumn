@@ -10,8 +10,8 @@ temp blocks written per iteration: 0.00
 
    calls     rows   buffers  statement
 
-    1.00     1.00     15.28  UPDATE autumn_jobs SET status = $4, started_at = NOW(), claimed_by = $1, claimed_at = NOW(), pending_unique_key = CASE WHEN unique_window = $5 THEN unique_key ELSE $6 END, unique_key = CASE WHEN uniqu
-    1.00     1.00     11.43  UPDATE autumn_jobs SET status = $3, finished_at = NOW(), claimed_by = $4, claimed_at = $5, last_error = $6 WHERE id = $1 AND claimed_by = $2 AND status = $7
+    1.00     1.00     15.29  UPDATE autumn_jobs SET status = $4, started_at = NOW(), claimed_by = $1, claimed_at = NOW(), pending_unique_key = CASE WHEN unique_window = $5 THEN unique_key ELSE $6 END, unique_key = CASE WHEN uniqu
+    1.00     1.00     11.42  UPDATE autumn_jobs SET status = $3, finished_at = NOW(), claimed_by = $4, claimed_at = $5, last_error = $6 WHERE id = $1 AND claimed_by = $2 AND status = $7
     1.00     1.00      8.54  INSERT INTO autumn_jobs (id, name, queue, payload, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, unique_key, unique_window, concurrency_key, concurrency_limit) SELECT $1, $2,
     0.01     0.01      0.94  SELECT queue, name, COUNT(*) AS count, CAST(EXTRACT($1 FROM (NOW() - MIN(run_at))) * $2 AS BIGINT) AS oldest_wait_ms FROM autumn_jobs WHERE status = $3 AND run_at <= NOW() GROUP BY queue, name
-    0.01     0.00      0.01  UPDATE autumn_jobs SET status = CASE WHEN attempt < max_attempts THEN $3::TEXT ELSE $4::TEXT END, attempt = CASE WHEN attempt < max_attempts THEN attempt + $5 ELSE attempt END, run_at = CASE WHEN atte
+    0.01     0.00      0.02  UPDATE autumn_jobs SET status = CASE WHEN attempt < max_attempts THEN $3::TEXT ELSE $4::TEXT END, attempt = CASE WHEN attempt < max_attempts THEN attempt + $5 ELSE attempt END, run_at = CASE WHEN atte

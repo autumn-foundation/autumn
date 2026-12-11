@@ -645,9 +645,12 @@ pub(super) async fn pg_insert_job(
     .bind::<diesel::sql_types::Text, _>(queue.clone())
     .bind::<diesel::sql_types::Nullable<diesel::sql_types::BigInt>, _>(run_at_delay_ms);
 
-    let inserted = query.execute(conn).await.map_err(|e| {
-        AutumnError::internal_server_error_msg(format!("pg job enqueue failed: {e}"))
-    })?;
+    let inserted = crate::db::cached_sql::cached(query)
+        .execute(conn)
+        .await
+        .map_err(|e| {
+            AutumnError::internal_server_error_msg(format!("pg job enqueue failed: {e}"))
+        })?;
     if inserted == 0 && has_unique_key {
         return Ok(EnqueueOutcome::Deduplicated);
     }
@@ -1141,27 +1144,33 @@ pub(super) async fn pg_claim_next_job_except(
         if serialize_claims {
             let worker_id = worker_id.to_owned();
             conn.transaction::<Option<PgJobRow>, diesel::result::Error, _>(async move |conn| {
-                diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
-                    .bind::<diesel::sql_types::BigInt, _>(PG_CLAIM_ADVISORY_LOCK_KEY)
-                    .execute(conn)
-                    .await?;
-                diesel::sql_query(sql)
-                    .bind::<diesel::sql_types::Text, _>(worker_id)
-                    .bind::<diesel::sql_types::Text, _>(only_queue)
-                    .bind::<Names, _>(deferred)
-                    .get_result::<PgJobRow>(conn)
-                    .await
-                    .optional()
+                crate::db::cached_sql::cached(
+                    diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
+                        .bind::<diesel::sql_types::BigInt, _>(PG_CLAIM_ADVISORY_LOCK_KEY),
+                )
+                .execute(conn)
+                .await?;
+                crate::db::cached_sql::cached(
+                    diesel::sql_query(sql)
+                        .bind::<diesel::sql_types::Text, _>(worker_id)
+                        .bind::<diesel::sql_types::Text, _>(only_queue)
+                        .bind::<Names, _>(deferred),
+                )
+                .get_result::<PgJobRow>(conn)
+                .await
+                .optional()
             })
             .await
         } else {
-            diesel::sql_query(sql)
-                .bind::<diesel::sql_types::Text, _>(worker_id)
-                .bind::<diesel::sql_types::Text, _>(only_queue)
-                .bind::<Names, _>(deferred)
-                .get_result::<PgJobRow>(&mut *conn)
-                .await
-                .optional()
+            crate::db::cached_sql::cached(
+                diesel::sql_query(sql)
+                    .bind::<diesel::sql_types::Text, _>(worker_id)
+                    .bind::<diesel::sql_types::Text, _>(only_queue)
+                    .bind::<Names, _>(deferred),
+            )
+            .get_result::<PgJobRow>(&mut *conn)
+            .await
+            .optional()
         }
     } else {
         let sql = pg_claim_sql();
@@ -1170,27 +1179,33 @@ pub(super) async fn pg_claim_next_job_except(
         if serialize_claims {
             let worker_id = worker_id.to_owned();
             conn.transaction::<Option<PgJobRow>, diesel::result::Error, _>(async move |conn| {
-                diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
-                    .bind::<diesel::sql_types::BigInt, _>(PG_CLAIM_ADVISORY_LOCK_KEY)
-                    .execute(conn)
-                    .await?;
-                diesel::sql_query(sql)
-                    .bind::<diesel::sql_types::Text, _>(worker_id)
-                    .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(queue_order)
-                    .bind::<Names, _>(deferred)
-                    .get_result::<PgJobRow>(conn)
-                    .await
-                    .optional()
+                crate::db::cached_sql::cached(
+                    diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
+                        .bind::<diesel::sql_types::BigInt, _>(PG_CLAIM_ADVISORY_LOCK_KEY),
+                )
+                .execute(conn)
+                .await?;
+                crate::db::cached_sql::cached(
+                    diesel::sql_query(sql)
+                        .bind::<diesel::sql_types::Text, _>(worker_id)
+                        .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(queue_order)
+                        .bind::<Names, _>(deferred),
+                )
+                .get_result::<PgJobRow>(conn)
+                .await
+                .optional()
             })
             .await
         } else {
-            diesel::sql_query(sql)
-                .bind::<diesel::sql_types::Text, _>(worker_id)
-                .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(queue_order)
-                .bind::<Names, _>(deferred)
-                .get_result::<PgJobRow>(&mut *conn)
-                .await
-                .optional()
+            crate::db::cached_sql::cached(
+                diesel::sql_query(sql)
+                    .bind::<diesel::sql_types::Text, _>(worker_id)
+                    .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(queue_order)
+                    .bind::<Names, _>(deferred),
+            )
+            .get_result::<PgJobRow>(&mut *conn)
+            .await
+            .optional()
         }
     };
     claimed.unwrap_or_else(|e| {
