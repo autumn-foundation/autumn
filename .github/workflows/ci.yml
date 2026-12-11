@@ -3330,7 +3330,7 @@ jobs:
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-assets-cov.log"
           # Same gap for `autumn canary verdict` (`canary_verdict::`): the log
           # parser, the verdict and the exit codes. Check the count.
-          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: \
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: parse_canary_verdict \
             | tee "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           # Same gap for `autumn slo check` (`slo::check::`): the log grader,

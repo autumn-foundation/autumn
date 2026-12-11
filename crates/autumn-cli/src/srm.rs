@@ -401,7 +401,7 @@ fn regularized_gamma_q(a: f64, x: f64) -> f64 {
 
 /// `ln Γ(x)` for `x > 0`, by the Lanczos approximation (g = 7, n = 9),
 /// accurate to about 15 significant digits.
-fn ln_gamma(x: f64) -> f64 {
+pub fn ln_gamma(x: f64) -> f64 {
     const G: f64 = 7.0;
     const COEF: [f64; 9] = [
         0.999_999_999_999_809_9,
