@@ -86,6 +86,16 @@ jobs:
           # `refs/tags/` stops a branch with the same name from winning.
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
+      # The packaging tool comes from the commit that runs this workflow, not
+      # from the tag. An older tag predates `cargo xtask release`, and a
+      # manual rebuild of that tag must still package.
+      - name: Checkout the packaging tool
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tooling
+          persist-credentials: false
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@1.99.0
         with:
@@ -109,7 +119,9 @@ jobs:
       # (Git Bash on windows-latest has no `zip`; see #2005). Each archive
       # gets a checksum in the `sha256sum` format, `<hash>  <file>`.
       - name: Package the archive + checksum
-        run: cargo xtask release package --target ${{ matrix.target }}
+        run: >-
+          cargo run --quiet --manifest-path .release-tooling/xtask/Cargo.toml --
+          release package --target ${{ matrix.target }} --root .
 
       # Glob covers both the Linux/macOS `.tar.gz(.sha256)` and Windows `.zip(.sha256)` assets.
       - name: Upload workflow artifact

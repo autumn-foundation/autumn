@@ -31,6 +31,10 @@ pub enum ReleaseStep {
         /// The Rust target triple of the build.
         #[arg(long)]
         target: String,
+        /// The checkout that holds the build, when it is not this one. A
+        /// rebuild of an older tag runs this tool from a second checkout.
+        #[arg(long)]
+        root: Option<PathBuf>,
     },
 }
 
@@ -40,7 +44,13 @@ pub const LICENSES: [&str; 2] = ["LICENSE-MIT", "LICENSE-APACHE"];
 /// Runs one step of `cargo xtask release`.
 pub fn release(step: ReleaseStep) -> Result<ExitCode> {
     match step {
-        ReleaseStep::Package { target } => package(repo_root(), &target)?,
+        ReleaseStep::Package { target, root } => {
+            let root = match root {
+                Some(root) => std::path::absolute(root)?,
+                None => repo_root().to_path_buf(),
+            };
+            package(&root, &target)?;
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -122,6 +132,9 @@ fn package(root: &Path, target: &str) -> Result<()> {
 }
 
 /// The SHA-256 of `file`, from the tool that the runner has.
+///
+/// macOS has `shasum` and no `sha256sum`. A probe that cannot spawn
+/// `sha256sum` counts as a miss, so the `shasum` branch runs.
 fn sha256(file: &Path) -> Result<String> {
     let output = if cfg!(windows) {
         let script = format!(
@@ -131,7 +144,12 @@ fn sha256(file: &Path) -> Result<String> {
         sh::cmd("pwsh")
             .args(["-NoProfile", "-Command", &script])
             .output()?
-    } else if sh::cmd("sha256sum").arg("--version").quiet().success()? {
+    } else if sh::cmd("sha256sum")
+        .arg("--version")
+        .quiet()
+        .success()
+        .unwrap_or(false)
+    {
         sh::cmd("sha256sum").arg(file).output()?
     } else {
         sh::cmd("shasum").args(["-a", "256"]).arg(file).output()?
