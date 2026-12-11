@@ -8280,7 +8280,7 @@ def self_test():
     # masked before this pattern ever reads them.
     # …and the receiver must be an ENVIRONMENT one, derived from the tree and
     # SCOPED to the file that declares it: a binding name is file-local, while
-    # a type name is not. `inner` is a field of a wrapper in `deploy.rs`, so it
+    # a type name is not. `inner` is a field of a wrapper in `deploy/runtime_config.rs`, so it
     # is an accessor there and an ordinary method name in `config/load.rs`. `off` is
     # bound only inside a test module, so it is derived nowhere — which costs
     # nothing, since the calls using it are test code and already masked.
@@ -8293,7 +8293,7 @@ def self_test():
           bool(real_acc.search('env::var("AUTUMN_X")')),
           bool(real_acc.search('env.var("AUTUMN_X")')),
           bool(real_acc.search('OsEnv.var("AUTUMN_X")')),
-          bool(_acc_for('crates/autumn-cli/src/deploy.rs')
+          bool(_acc_for('crates/autumn-cli/src/deploy/runtime_config.rs')
                .search('self.inner.var("AUTUMN_X")')),
           bool(real_acc.search('self.inner.var("AUTUMN_X")'))),
          (False, False, False, False, True, False, True, True, True, False))

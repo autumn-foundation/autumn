@@ -1413,6 +1413,26 @@ pub enum EdgeCommands {
         /// Do not read the origin's static headers.
         #[arg(long)]
         no_probe: bool,
+        /// Where `needs(kv)` routes read: a Workers KV namespace, or a
+        /// SQLite-backed Durable Object per shard that the origin publishes
+        /// into (ADR-0058).
+        #[arg(long, value_enum, default_value = "kv")]
+        store: edge_bundle::EdgeStore,
+        /// With `--store durable-object`: one object per subdomain tenant
+        /// (the default), or one for the whole app.
+        #[arg(long, value_enum)]
+        shard: Option<edge_bundle::EdgeShard>,
+        /// With `--shard subdomain`: the `tenancy.base_domain` of the app.
+        #[arg(long, value_name = "DOMAIN")]
+        base_domain: Option<String>,
+        /// With `--store durable-object`: give `needs(identity)` routes the
+        /// session record the origin publishes into the store (ADR-0058).
+        #[arg(long, value_enum)]
+        identity: Option<edge_bundle::EdgeIdentitySource>,
+        /// With `--identity session`: the `session.cookie_name` of the app.
+        /// Defaults to `autumn.sid`.
+        #[arg(long, value_name = "NAME")]
+        session_cookie: Option<String>,
     },
     /// Measure time to first byte at the edge node and at the origin.
     ///
@@ -6224,7 +6244,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 max_templates,
             });
             if code != 0 {
-                std::process::exit(code);
+                return Err(exit::Exit::silent(code));
             }
         }
         Commands::Monitor {
@@ -6416,6 +6436,11 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 response_headers,
                 probe_path,
                 no_probe,
+                store,
+                shard,
+                base_domain,
+                identity,
+                session_cookie,
             } => edge_bundle::run(&edge_bundle::BundleOptions {
                 target,
                 capsule: &capsule,
@@ -6425,6 +6450,11 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 response_headers: &response_headers,
                 probe_path: &probe_path,
                 no_probe,
+                store,
+                shard,
+                base_domain: base_domain.as_deref(),
+                identity,
+                session_cookie: session_cookie.as_deref(),
             }),
             EdgeCommands::Ttfb {
                 edge: edge_url,
@@ -9102,9 +9132,19 @@ mod tests {
                         response_headers,
                         probe_path,
                         no_probe,
+                        store,
+                        shard,
+                        base_domain,
+                        identity,
+                        session_cookie,
                     },
             } => {
                 assert_eq!(target, edge_bundle::BundleTarget::Cloudflare);
+                assert_eq!(store, edge_bundle::EdgeStore::Kv);
+                assert_eq!(shard, None);
+                assert_eq!(base_domain, None);
+                assert_eq!(identity, None);
+                assert_eq!(session_cookie, None);
                 assert_eq!(capsule, "target/wasm32-wasip1/release/edge-capsule.wasm");
                 assert_eq!(origin.as_deref(), Some("https://o.example"));
                 assert_eq!(out, "edge/cloudflare");
@@ -9118,6 +9158,50 @@ mod tests {
         assert!(
             Cli::try_parse_from(["autumn", "edge", "bundle", "--target", "lambda"]).is_err(),
             "an unknown target is a usage error"
+        );
+    }
+
+    #[test]
+    fn parse_edge_bundle_durable_object_store() {
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "edge",
+            "bundle",
+            "--store",
+            "durable-object",
+            "--shard",
+            "subdomain",
+            "--base-domain",
+            "example.com",
+            "--identity",
+            "session",
+            "--session-cookie",
+            "app_sid",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Edge {
+                command:
+                    EdgeCommands::Bundle {
+                        store,
+                        shard,
+                        base_domain,
+                        identity,
+                        session_cookie,
+                        ..
+                    },
+            } => {
+                assert_eq!(store, edge_bundle::EdgeStore::DurableObject);
+                assert_eq!(shard, Some(edge_bundle::EdgeShard::Subdomain));
+                assert_eq!(base_domain.as_deref(), Some("example.com"));
+                assert_eq!(identity, Some(edge_bundle::EdgeIdentitySource::Session));
+                assert_eq!(session_cookie.as_deref(), Some("app_sid"));
+            }
+            _ => panic!("expected edge bundle"),
+        }
+        assert!(
+            Cli::try_parse_from(["autumn", "edge", "bundle", "--store", "d1"]).is_err(),
+            "an unknown store is a usage error"
         );
     }
 

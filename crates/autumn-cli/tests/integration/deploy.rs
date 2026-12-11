@@ -393,7 +393,7 @@ fn doctor_ignores_tuning_only_deploy_database_table() {
     // Regression: a tuning-only `[database]` (no url/shards/migrations) must pass
     // deploy_database_url, matching `deploy check` (Codex P2 on 5a12eb3); mere
     // `[database]` table presence wrongly failed. doctor now derives
-    // db-configured from resolved URL/shard presence (like `deploy.rs`
+    // db-configured from resolved URL/shard presence (like `deploy/preflight_run.rs`
     // `collect_preflight`), so a `[database]` carrying only tuning keys
     // (`pool_size`) with no writable URL and no migrations dir is treated as
     // DB-free and PASSES.

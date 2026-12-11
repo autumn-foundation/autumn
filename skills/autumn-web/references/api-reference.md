@@ -1928,6 +1928,8 @@ An `#[edge]` GET route also compiles into a `wasm32-wasip1` capsule
 
 | Item | Purpose |
 | --- | --- |
+| `autumn_edge::ui` (feature `ui`) | autumn-ui at the edge: `Document`, tokens, widgets; compiles for wasm. Add `maud = "0.27"` for `html!`; return `Html(doc.render(&assets).into_string())` |
+| `ui::EdgeAssets` extractor | The origin's asset URLs on both lanes: origin = `assets::Fingerprinted` (autumn-web `edge`), capsule = the map `autumn build` bakes in (`assets::asset_map()`, `AUTUMN_DUMP_ASSET_MAP` → `AUTUMN_EDGE_ASSET_MAP`). No map: the route falls through |
 | `gateway::EdgeGateway::new(artifact, origin)` (feature `host`) | Reference host: runs the capsule in front of any origin `tower::Service`. A decline forwards the original request; the origin's response returns unchanged |
 | `.with_kv(kv)` / `.with_response_headers(headers)` | Provide the `kv` capability; set the origin's static security headers (and a static CSP) on edge responses |
 | `gateway::Lane` | In the response extensions: `Edge`, `Fallthrough(reason)`, `OriginOnly` |
@@ -1939,7 +1941,10 @@ An `#[edge]` GET route also compiles into a `wasm32-wasip1` capsule
 | `autumn edge serve --origin URL` | CLI edge node; `--capsule`, `--listen`, `--kv FILE`, `--probe-path`, `--no-probe`, `--response-header`, `--trusted-proxy`, `--quiet`; stops on Ctrl-C or SIGTERM |
 | `autumn edge ttfb --edge URL --origin URL --path P` | CLI probe; exit 0 pass, 1 divergence or reduction < `--min-reduction` (50), 2 error; `--divergence-only` |
 | `autumn edge bundle --target cloudflare --origin URL` | Writes `edge/cloudflare/`: capsule, JS host, `worker.mjs` (rewritten each run) and `wrangler.toml` (written once); `--response-header`, `--probe-path`, `--no-probe`, `--name`, `--out`, `--capsule`. Deploy with `wrangler deploy` |
-| `js::HOST` / `js/autumn-edge-host.mjs` | Web-standard JS host: `Capsule` (same WASI surface as `host`), `createEdgeGateway({ capsule, origin, kv, identity, responseHeaders, probeOrigin, clientIp, onLane })`; async KV by replay-on-miss (ADR-0024) |
+| `autumn edge bundle --store durable-object [--shard subdomain\|single] [--base-domain D]` | `needs(kv)` reads come from one SQLite-backed Durable Object per subdomain tenant (or one per app); the Worker takes signed `POST /__autumn/edge/publish` batches from the origin. Set `EDGE_PUBLISH_SECRET` with `wrangler secret put` (ADR-0058) |
+| `autumn edge bundle --store durable-object --identity session [--session-cookie NAME]` | `needs(identity)` routes get `{user_id, roles}` from the `session:<hex SHA-256 of id>` record the origin publishes into the tenant's object; no live record falls through to the origin; the capsule never sees the cookie (ADR-0058) |
+| `js::HOST` / `js/autumn-edge-host.mjs` | Web-standard JS host: `Capsule` (same WASI surface as `host`), `createEdgeGateway({ capsule, origin, kv, kvFor, identity, responseHeaders, probeOrigin, clientIp, onLane })`; async KV by replay-on-miss (ADR-0024). Durable Object store: `EdgeStore`, `handlePublish`, `signPublish`, `durableObjectKv`, `subdomainShard` (ADR-0058). Identity from the store: `sessionIdentity({ cookieName, sessionsFor })`, `durableObjectSessions`, `sessionCookieId`, `sessionKey` |
+| Edge publish contract | Body `{ shard, version, entries: [{ key, value_b64 }] }` (`null` deletes); headers `x-autumn-edge-timestamp` (unix s) and `x-autumn-edge-signature: v1=<hex HMAC-SHA256 of "<ts>.<body>">`. All or nothing; an older version per key is skipped, an equal one rewrites. Origin client: `autumn-plugin-cloudflare`'s `EdgePublisher` |
 | `paths![…]` / `paths::PathExt::with_query` | Typed path helpers of `#[edge]` routes; compile for wasm; same bytes as `autumn_web::paths` |
 | `autumn build --embed` | Embedded native binary, then the capsule (with `embed-assets`) |
 | `conformance::compare_capsule(origin, capsule)` | Raw capsule vs origin; excuses `VOLATILE_HEADERS`, `SECURITY_HEADERS` and `CORS_HEADERS` only |

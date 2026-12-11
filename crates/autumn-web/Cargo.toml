@@ -364,14 +364,16 @@ acme-pebble = ["acme", "test-support"]
 # re-export of the `autumn-edge` crate, the `CacheEdgeKv` adapter that projects
 # the app's `Cache` onto the `EdgeKv` seam, and `AppBuilder::with_edge_kv`, which
 # installs the `EdgeCache` extension app-wide so an `#[edge]` handler serves
-# identically from the origin binary and from the wasm capsule.
+# identically from the origin binary and from the wasm capsule. It also turns
+# on `autumn-edge/ui` and puts `EdgeAssets` on each app route, so an `#[edge]`
+# page links the asset URLs this process gives.
 #
 # Additive and host-only: autumn-web is never compiled for wasm32 (the capsule
 # links `autumn-edge` alone), so this feature adds no target-conditional
 # dependency and changes nothing about the default build. The `#[edge]` /
 # `edge_routes!` macros are re-exported unconditionally — a route can be *marked*
 # without this feature; the feature is what wires the seam at the origin.
-edge = ["dep:autumn-edge"]
+edge = ["dep:autumn-edge", "autumn-edge/ui"]
 # Capability-sandboxed WASM plugins (issue #1609). Loads a third-party plugin as
 # a portable `.autumn-plugin` artifact — a manifest plus a `wasm32-wasip1`
 # module — and serves HTTP requests from it under the manifest's declared
@@ -777,6 +779,13 @@ harness = false
 # runtime, so the per-job enqueue -> dispatch -> settle cost is attributable.
 [[bench]]
 name = "job_dispatch"
+harness = false
+
+# Job backlog workload for profilers: enqueues a burst of jobs, or a batch of
+# delayed jobs, that the local workers have not drained yet, so the per-job
+# cost can be read at several backlog sizes. See the file header.
+[[bench]]
+name = "job_backlog"
 harness = false
 
 # Outbound webhook transport workload for profilers: POSTs webhook-shaped

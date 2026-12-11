@@ -12,7 +12,10 @@ default-run = "edge-greeting"
 # ends up inside the capsule. `autumn-edge` compiles for both the host target
 # and `wasm32-wasip1`; it re-exports the `#[get]` / `#[edge]` / `edge_routes![]`
 # macros so `src/handlers.rs` never has to name `autumn-web` at all.
-autumn-edge = { path = "../../crates/autumn-edge" }
+# `ui` adds autumn-ui (maud only) and `EdgeAssets`, for `/page/{name}`.
+autumn-edge = { path = "../../crates/autumn-edge", features = ["ui"] }
+# `html!` names the `maud` crate. No `axum` feature: `Html` sends the text.
+maud = "0.27"
 
 # The origin binary — everything a real app has — is NEVER compiled for wasm.
 # Declaring `autumn-web` under a `cfg(not(target_arch = "wasm32"))` target
@@ -29,7 +32,7 @@ autumn-web = { path = "../../crates/autumn-web", features = ["edge"] }
 # conformance suite. It is additive and native-only: `cargo build --target
 # wasm32-wasip1` never builds dev-dependencies, so no capsule ever links its
 # own interpreter or an HTTP stack.
-autumn-edge = { path = "../../crates/autumn-edge", features = ["node"] }
+autumn-edge = { path = "../../crates/autumn-edge", features = ["node", "ui"] }
 # The gateway tier drives the origin `Router` as a plain `tower::Service`.
 axum = { workspace = true }
 http = { workspace = true }

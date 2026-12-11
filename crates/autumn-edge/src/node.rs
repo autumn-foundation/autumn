@@ -189,8 +189,9 @@ async fn forward(client: &reqwest::Client, base: &str, request: Request<Body>) -
         .path_and_query()
         .map_or("/", http::uri::PathAndQuery::as_str)
         .to_owned();
+    let html = wants_html(&parts.headers);
     if !is_safe_path(&path) {
-        return bad_request();
+        return bad_request(html);
     }
     let upgrade = upgrade_protocol(&parts.headers);
     let client_upgrade = upgrade
@@ -209,11 +210,13 @@ async fn forward(client: &reqwest::Client, base: &str, request: Request<Body>) -
         outgoing = outgoing.body(reqwest::Body::wrap(SyncBody(Mutex::new(body))));
     }
     let Ok(answer) = outgoing.send().await else {
-        return bad_gateway();
+        return bad_gateway(html);
     };
     if answer.status() == StatusCode::SWITCHING_PROTOCOLS {
-        return client_upgrade
-            .map_or_else(bad_gateway, |client_upgrade| tunnel(answer, client_upgrade));
+        return client_upgrade.map_or_else(
+            || bad_gateway(html),
+            |client_upgrade| tunnel(answer, client_upgrade),
+        );
     }
     let answer: Response<reqwest::Body> = answer.into();
     let (mut parts, body) = answer.into_parts();
@@ -466,13 +469,60 @@ fn plain_response(status: StatusCode, body: &'static str) -> Response<Body> {
     response
 }
 
-fn bad_request() -> Response<Body> {
-    plain_response(StatusCode::BAD_REQUEST, "Bad Request: unsafe path\n")
+/// An error the node makes itself: a page for a browser, else plain text.
+///
+/// A request that names `text/html` in `accept` gets the autumn-ui error
+/// page. Each other request gets `plain`.
+fn node_error(status: StatusCode, wants_html: bool, plain: &'static str) -> Response<Body> {
+    if !wants_html {
+        return plain_response(status, plain);
+    }
+    let reason = status.canonical_reason().unwrap_or("Error");
+    let message = plain
+        .split_once(": ")
+        .map_or(plain, |(_, message)| message)
+        .trim_end();
+    let page = crate::ui::error_page::error_page(status.as_u16(), reason, message);
+    let mut response = Response::new(Body::from(page.into_string()));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    response
 }
 
-fn bad_gateway() -> Response<Body> {
-    plain_response(
+/// True when `accept` names `text/html` with a quality above zero.
+fn wants_html(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(http::header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|range| {
+            let mut parts = range.split(';');
+            let media = parts.next().unwrap_or("").trim();
+            media.eq_ignore_ascii_case("text/html")
+                && parts.all(|param| {
+                    let (name, value) = param.split_once('=').unwrap_or((param, ""));
+                    !name.trim().eq_ignore_ascii_case("q")
+                        || value.trim().parse::<f32>().map_or(true, |q| q > 0.0)
+                })
+        })
+}
+
+fn bad_request(wants_html: bool) -> Response<Body> {
+    node_error(
+        StatusCode::BAD_REQUEST,
+        wants_html,
+        "Bad Request: unsafe path\n",
+    )
+}
+
+fn bad_gateway(wants_html: bool) -> Response<Body> {
+    node_error(
         StatusCode::BAD_GATEWAY,
+        wants_html,
         "Bad Gateway: the origin did not answer\n",
     )
 }
@@ -637,17 +687,19 @@ where
             .map_or("", http::uri::PathAndQuery::as_str);
         // The origin client cannot send the asterisk form (`OPTIONS *`).
         let asterisk = target == "*";
+        let html = wants_html(request.headers());
         let safe = is_safe_path(target);
         // An upgrade never runs the capsule, so it does not wait for a slot.
         let runs_capsule = matches!(method.as_str(), "GET" | "HEAD") && upgrade.is_none();
         Box::pin(async move {
             let response = if asterisk {
-                plain_response(
+                node_error(
                     StatusCode::NOT_IMPLEMENTED,
+                    html,
                     "Not Implemented: the edge node does not forward `OPTIONS *`\n",
                 )
             } else if !safe {
-                bad_request()
+                bad_request(html)
             } else if runs_capsule {
                 // A closed semaphore cannot happen: the node never closes it.
                 let permit = capsules.acquire_owned().await.ok();
@@ -658,8 +710,9 @@ where
                 .await;
                 match answer {
                     Ok(origin_or_edge) => origin_or_edge.await,
-                    Err(_) => plain_response(
+                    Err(_) => node_error(
                         StatusCode::INTERNAL_SERVER_ERROR,
+                        html,
                         "Internal Server Error: the edge node failed\n",
                     ),
                 }
