@@ -41,11 +41,13 @@ autumn-ui = { version = "0.12.0", path = "../autumn-ui", default-features = fals
 # Not pinned in `[workspace.dependencies]` because nothing else in the workspace
 # links it and the dependency is native-only (never compiled for wasm).
 # Licensed MIT OR Apache-2.0, matching the workspace policy.
-# Held at 0.40: wasmi 2.0.0 crashes on Windows (STATUS_ACCESS_VIOLATION in the
-# host tests) when it and its caller are built at different optimization
-# levels, and its default tail-call dispatch lets a failing `memory.grow` loop
-# overflow the host stack. Raise it when an upstream release fixes both.
-wasmi = { version = "0.40", optional = true }
+# wasmi 2's default tail-call dispatch crashed on Windows
+# (STATUS_ACCESS_VIOLATION) when wasmi and its caller had different
+# optimization levels, and let a failing `memory.grow` loop overflow the host
+# stack. `portable-dispatch` uses the loop dispatch instead. Default features
+# are off so `memory64` stays out: a 64-bit memory must not compile. `validate`
+# must stay on: the modules are untrusted.
+wasmi = { version = "2.0.5", optional = true, default-features = false, features = ["std", "validate", "portable-dispatch"] }
 # The edge node (feature `node`, native only). The HTTP server and the origin
 # client. Same reqwest line as `autumn-cli`. `http-body` (already in the graph
 # through axum) lets the node send a request body to the origin without a
