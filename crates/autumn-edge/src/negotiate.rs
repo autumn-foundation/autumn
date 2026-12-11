@@ -49,10 +49,10 @@ pub fn negotiable_page(status: u16, headers: &[(String, String)]) -> bool {
 }
 
 /// `true` for `text/html` with no charset, or with a UTF-8 or US-ASCII one.
-/// The labels are the ones the origin's Markdown conversion accepts
-/// (`aeo::negotiate`), so the edge declines the same pages.
+/// The labels and the quote-aware split are the ones the origin's Markdown
+/// conversion uses (`aeo::negotiate`), so the edge declines the same pages.
 fn utf8_html(content_type: &str) -> bool {
-    let mut parts = content_type.split(';');
+    let mut parts = split_unquoted(content_type, ';').into_iter();
     let html = parts
         .next()
         .is_some_and(|m| m.trim().eq_ignore_ascii_case("text/html"));
@@ -78,20 +78,41 @@ fn utf8_html(content_type: &str) -> bool {
     })
 }
 
-/// Apply the origin's negotiation to an edge answer. `true` when the edge
-/// must decline it: a page, and a request that names Markdown. Otherwise a
-/// page or a `304` gets `Vary: Accept`.
+/// Split `s` at each `sep` that is not inside a quoted string.
+fn split_unquoted(s: &str, sep: char) -> Vec<&str> {
+    let mut items = Vec::new();
+    let (mut start, mut quoted, mut escaped) = (0, false, false);
+    for (i, c) in s.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            c if c == sep && !quoted => {
+                items.extend(s.get(start..i));
+                start = i.saturating_add(c.len_utf8());
+            }
+            _ => {}
+        }
+    }
+    items.extend(s.get(start..));
+    items
+}
+
+/// Apply the origin's negotiation to an edge answer.
+///
+/// `true` when the edge must decline it: a page or a `304`, and a request
+/// that names Markdown. The origin checks a Markdown request's validators
+/// against the Markdown copy, so an HTML `304` is not its answer. Otherwise
+/// a page or a `304` gets `Vary: Accept`.
 pub fn must_decline(
     status: u16,
     wants_markdown: bool,
     headers: &mut Vec<(String, String)>,
 ) -> bool {
-    if negotiable_page(status, headers) {
+    if status == 304 || negotiable_page(status, headers) {
         if wants_markdown {
             return true;
         }
-        add_vary_accept(headers);
-    } else if status == 304 {
         add_vary_accept(headers);
     }
     false
@@ -139,6 +160,8 @@ mod tests {
             "text/html; charset=unicode-1-1-utf-8",
             "text/html; charset=ISO646-US",
             "text/html; charset=ansi_x3.4-1968",
+            "text/html; profile=\"a;charset=latin1\"",
+            "text/html; profile=\"a\\\";charset=latin1\"; charset=utf-8",
         ] {
             assert!(
                 negotiable_page(200, &owned(&[("content-type", ty)])),
@@ -183,8 +206,9 @@ mod tests {
         assert!(!must_decline(200, false, &mut served));
         assert!(served.contains(&("vary".to_owned(), "Accept".to_owned())));
 
+        assert!(must_decline(304, true, &mut Vec::new()));
         let mut not_modified = Vec::new();
-        assert!(!must_decline(304, true, &mut not_modified));
+        assert!(!must_decline(304, false, &mut not_modified));
         assert_eq!(not_modified, owned(&[("vary", "Accept")]));
 
         let mut text = owned(&[("content-type", "text/plain")]);

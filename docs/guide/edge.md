@@ -270,10 +270,10 @@ feature (`widgets-charts`, …) needs that feature: add
 
 The origin answers `Accept: text/markdown` on an HTML page with a Markdown
 copy (`[aeo] markdown`, on by default), and varies each page on `Accept`. The
-capsule does not convert. So for a `200` UTF-8 HTML answer, a request whose
-`Accept` names `text/markdown` falls through (`capsule_error`) and the origin
-negotiates it. Every other page answer, and each `304`, gets `Vary: Accept`
-as at the origin. With `[aeo] markdown = false` the edge still adds the
+capsule does not convert. So for a `200` UTF-8 HTML answer or a `304`, a
+request whose `Accept` names `text/markdown` falls through (`capsule_error`)
+and the origin negotiates it. Every other page answer, and each `304`, gets
+`Vary: Accept` as at the origin. With `[aeo] markdown = false` the edge still adds the
 header; that costs cache hits, not correctness.
 
 ## Failure is a fallthrough
