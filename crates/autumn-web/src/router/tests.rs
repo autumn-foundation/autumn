@@ -2837,6 +2837,28 @@ async fn enabled_without_registry_shows_empty_state() {
     );
 }
 
+/// The theme and CSRF fill scripts serve at their plain and hashed paths in
+/// every build, also one without the `htmx` feature: `Document` links them
+/// on a page with no htmx.
+#[tokio::test]
+async fn the_theme_and_csrf_scripts_serve_without_the_htmx_feature() {
+    for path in [
+        autumn_ui::scripts::THEME_JS_PATH,
+        autumn_ui::scripts::CSRF_JS_PATH,
+    ] {
+        let rel = path.strip_prefix("/static/").unwrap();
+        for url in [path.to_owned(), crate::assets::asset_url(rel)] {
+            let app = build_router(Vec::new(), &AutumnConfig::default(), test_state());
+            let response = app
+                .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{url}");
+        }
+        assert_ne!(crate::assets::asset_url(rel), path);
+    }
+}
+
 /// With CSRF on, the built router answers the token route through the real
 /// CSRF layer: the token in the body is the one the new cookie holds, and the
 /// answer is never stored. With CSRF off, the route is not mounted.

@@ -12,7 +12,6 @@ use tower::layer::util::Identity as IdempotencyLayer;
 use super::error::RouterBuildError;
 #[cfg(feature = "flash")]
 use super::framework_assets::flash_css_handler;
-#[cfg(feature = "htmx")]
 use super::framework_assets::framework_scripts_router;
 #[cfg(feature = "maud")]
 use super::framework_assets::widgets_css_handler;
@@ -110,10 +109,11 @@ pub(super) fn mount_framework_routes(
 ) -> axum::Router<AppState> {
     // Framework scripts, each at a plain and a content-hashed path. The later
     // `AssetCacheControlLayer` caches hashed paths `immutable`; plain paths revalidate.
-    #[cfg(feature = "htmx")]
+    // The htmx scripts are in the bundle only with the `htmx` feature.
     {
         // A vendored htmx (`autumn assets add htmx@…`) is left out of `framework_scripts` so
         // ServeDir serves the pinned file: explicit routes beat `nest_service`.
+        #[cfg(feature = "htmx")]
         if crate::assets::htmx_is_vendored() {
             tracing::debug!(
                 path = crate::htmx::HTMX_JS_PATH,
@@ -121,7 +121,7 @@ pub(super) fn mount_framework_routes(
             );
         }
         router = router.merge(framework_scripts_router());
-        for asset in crate::htmx::framework_scripts() {
+        for asset in crate::framework_scripts::framework_scripts() {
             tracing::debug!(
                 method = "GET",
                 path = asset.plain_url(),

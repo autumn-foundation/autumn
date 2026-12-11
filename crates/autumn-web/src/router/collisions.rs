@@ -119,11 +119,10 @@ pub(super) fn collect_framework_get_paths(
         }
         claimed.insert(path);
     }
-    #[cfg(feature = "htmx")]
     {
         // `framework_scripts` omits htmx when it is vendored via `autumn assets`,
         // since ServeDir serves the file then.
-        for asset in crate::htmx::framework_scripts() {
+        for asset in crate::framework_scripts::framework_scripts() {
             claimed.insert(asset.plain_url().to_owned());
             claimed.insert(asset.url().to_owned());
         }

@@ -243,7 +243,6 @@ impl PluginAssets {
 
     /// The framework's own scripts, mounted at `/static/` so they keep their
     /// historical paths (`/static/js/htmx.min.js`).
-    #[cfg_attr(not(feature = "htmx"), allow(dead_code))]
     pub(crate) const fn framework(files: &'static [(&'static str, &'static [u8])]) -> Self {
         Self {
             namespace: "autumn",

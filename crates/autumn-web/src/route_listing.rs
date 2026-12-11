@@ -832,13 +832,12 @@ pub(crate) fn append_framework_routes_with_env(
     // mount, so the manifest matches what runtime serves.
     append_probe_and_actuator_routes(infos, config);
 
-    #[cfg(feature = "htmx")]
-    for asset in crate::htmx::framework_scripts() {
+    for asset in crate::framework_scripts::framework_scripts() {
         let handler = match asset.plain_url() {
-            crate::htmx::HTMX_JS_PATH => "htmx",
-            crate::htmx::HTMX_CSRF_JS_PATH => "htmx_csrf",
-            crate::htmx::IDIOMORPH_JS_PATH => "idiomorph",
-            crate::htmx::HTMX_SSE_JS_PATH => "htmx_sse",
+            autumn_ui::scripts::HTMX_JS_PATH => "htmx",
+            autumn_ui::scripts::HTMX_CSRF_JS_PATH => "htmx_csrf",
+            autumn_ui::scripts::IDIOMORPH_JS_PATH => "idiomorph",
+            autumn_ui::scripts::HTMX_SSE_JS_PATH => "htmx_sse",
             autumn_ui::scripts::THEME_JS_PATH => "autumn_theme",
             autumn_ui::scripts::CSRF_JS_PATH => "autumn_csrf",
             #[cfg(feature = "webmcp")]
@@ -2129,7 +2128,6 @@ mod tests {
         let mut infos = Vec::new();
         append_framework_routes(&mut infos, &config);
         assert!(!infos.iter().any(|i| i.path == path), "{infos:?}");
-        #[cfg(feature = "htmx")]
         for (script, name) in [
             (autumn_ui::scripts::THEME_JS_PATH, "autumn_theme"),
             (autumn_ui::scripts::CSRF_JS_PATH, "autumn_csrf"),
