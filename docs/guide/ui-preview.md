@@ -96,7 +96,7 @@ fixture builds the view model by hand.
 ```toml
 # ui/Cargo.toml
 [dependencies]
-autumn-ui = { version = "0.11", features = ["preview"] }
+autumn-ui = { version = "0.12", features = ["preview"] }
 maud = "0.27"
 ```
 

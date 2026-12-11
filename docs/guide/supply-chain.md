@@ -317,7 +317,7 @@ Run the same gate yourself against any checkout:
 
 ```bash
 ./scripts/check-sbom.sh                     # against the working tree
-RELEASE_TAG=v0.11.0 ./scripts/check-sbom.sh  # also enforce tag agreement
+RELEASE_TAG=v0.12.0 ./scripts/check-sbom.sh  # also enforce tag agreement
 ```
 
 **Downloads during an image build are checksum-verified.** Every artifact the
