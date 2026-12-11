@@ -46,3 +46,17 @@ them at the same paths. Each file has LF line ends on every OS
 - It polls `/__autumn/live-reload`. Keep it free of `innerHTML`, `cssText`
   and `style` attributes: `live_reload_client_polls_the_state_path_safely`
   checks this.
+
+## Theme script
+
+- **File:** `autumn-theme.js`. Autumn's own code.
+- **Served at:** `/static/js/autumn-theme.js` and its content-hashed path.
+- A blocking `<head>` script. It reads the `autumn.theme` cookie as
+  `Theme::from_cookie_headers` does and sets `data-theme` on `<html>`.
+
+## CSRF fill script
+
+- **File:** `autumn-csrf.js`. Autumn's own code.
+- **Served at:** `/static/js/autumn-csrf.js` and its content-hashed path.
+- It reads the token from `GET /_autumn/csrf` and fills each
+  `[data-autumn-csrf]` slot. It writes no markup.

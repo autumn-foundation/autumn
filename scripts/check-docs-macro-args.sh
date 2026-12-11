@@ -350,7 +350,7 @@ OWNERS = {
     "post": ("route.rs", "parse.rs"),
     "public": "public.rs",
     "put": ("route.rs", "parse.rs"),
-    "query_budget": "query_budget.rs",
+    "query_budget": "query_budget/attrs.rs",
     # `parse_repo_args` holds the whole grammar.
     "repository": "repository/parse.rs",
     "scheduled": "scheduled.rs",

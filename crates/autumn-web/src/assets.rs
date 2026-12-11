@@ -376,9 +376,8 @@ pub const DUMP_ASSET_MAP_ENV: &str = "AUTUMN_DUMP_ASSET_MAP";
 #[must_use]
 pub fn asset_map() -> autumn_ui::AssetMap {
     let mut served: Vec<String> = plugin::registered_plain_urls();
-    #[cfg(feature = "htmx")]
     served.extend(
-        crate::htmx::FRAMEWORK_SCRIPTS
+        crate::framework_scripts::FRAMEWORK_SCRIPTS
             .iter()
             .map(|asset| asset.plain_url().to_owned()),
     );
@@ -502,8 +501,7 @@ fn compiled_asset_url(path: &str) -> Option<String> {
     if let Some(url) = plugin::resolve_registered_url(path) {
         return Some(url);
     }
-    #[cfg(feature = "htmx")]
-    if let Some(asset) = crate::htmx::framework_script(path) {
+    if let Some(asset) = crate::framework_scripts::framework_script(path) {
         return Some(asset.url().to_owned());
     }
     None
@@ -515,8 +513,7 @@ fn is_compiled_fingerprint(rel_path: &str) -> bool {
     if plugin::is_registered_fingerprint(rel_path) {
         return true;
     }
-    #[cfg(feature = "htmx")]
-    if crate::htmx::is_framework_script_fingerprint(rel_path) {
+    if crate::framework_scripts::is_framework_script_fingerprint(rel_path) {
         return true;
     }
     false
@@ -1290,7 +1287,7 @@ mod fingerprinted_tests {
     #[test]
     fn the_asset_map_names_each_framework_script() {
         let map = asset_map();
-        for asset in crate::htmx::FRAMEWORK_SCRIPTS.iter() {
+        for asset in crate::framework_scripts::FRAMEWORK_SCRIPTS.iter() {
             let plain = asset.plain_url();
             let rel = plain.strip_prefix("/static/").expect("a /static/ path");
             if asset_url(rel) != plain {
