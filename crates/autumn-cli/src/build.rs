@@ -169,6 +169,19 @@ pub enum EdgePlan {
     Build,
 }
 
+/// The variable autumn-edge's build script reads: the path of the asset map
+/// to bake into the capsule.
+pub const EDGE_ASSET_MAP_ENV: &str = "AUTUMN_EDGE_ASSET_MAP";
+
+/// The variable that makes the app binary write its asset map to a path and
+/// exit. Read by `autumn_web::assets::DUMP_ASSET_MAP_ENV`.
+const DUMP_ASSET_MAP_ENV: &str = "AUTUMN_DUMP_ASSET_MAP";
+
+/// How long the app binary has to write its asset map. An app built on an
+/// autumn-web that does not know the variable starts its server instead; the
+/// build stops it after this time.
+const ASSET_MAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The env var selecting the app binary's static-build mode. The first mode
 /// `AppBuilder::run` checks, so no other mode ever needs to clear it before
 /// setting its own.
@@ -230,8 +243,20 @@ fn edge_capsule_features(features: Option<&str>, embed: bool) -> Option<String> 
 /// `features` is the same set the native build received: a feature-gated edge
 /// route must be compiled into both lanes or the capsule would silently lack
 /// (or fail to compile) a route the origin serves.
-fn build_edge_cargo_command(package: Option<&str>, features: Option<&str>) -> Command {
+///
+/// `asset_map` is the file [`write_edge_asset_map`] wrote. autumn-edge's
+/// build script bakes it into the capsule. Without one, the variable is
+/// removed, so a value from the caller's shell cannot bake in a stale map.
+fn build_edge_cargo_command(
+    package: Option<&str>,
+    features: Option<&str>,
+    asset_map: Option<&Path>,
+) -> Command {
     let mut cargo = Command::new("cargo");
+    match asset_map {
+        Some(path) => cargo.env(EDGE_ASSET_MAP_ENV, path),
+        None => cargo.env_remove(EDGE_ASSET_MAP_ENV),
+    };
     cargo.arg("build");
     cargo.args(["--target", EDGE_TARGET]);
     cargo.arg("--release");
@@ -454,6 +479,130 @@ fn current_dir() -> Result<PathBuf, BuildError> {
     std::env::current_dir().map_err(|e| AppBinaryError::CurrentDir(e).into())
 }
 
+/// The built app binary and how the static renderer would run it.
+struct OriginBinary<'a> {
+    binary: &'a Path,
+    debug: bool,
+    package: Option<&'a str>,
+    bin: Option<&'a str>,
+    resolved_pkg: Option<&'a str>,
+    manifest_dir: Option<&'a PathBuf>,
+}
+
+/// Ask the app binary for its asset map and write it under `target/`.
+///
+/// The capsule bakes the map in, so an `EdgeAssets` page links the same URLs
+/// on both lanes. If the app cannot give the map, this prints a warning and
+/// returns `None`: the capsule then has no map, and those pages fall through
+/// to the origin. Only a failed `cargo metadata` is an error.
+fn write_edge_asset_map(origin: &OriginBinary<'_>) -> Result<Option<PathBuf>, BuildError> {
+    let metadata = read_cargo_metadata()?;
+    Ok(asset_map_in(&metadata, origin))
+}
+
+/// [`write_edge_asset_map`] after `cargo metadata` has run.
+fn asset_map_in(metadata: &serde_json::Value, origin: &OriginBinary<'_>) -> Option<PathBuf> {
+    let target = metadata["target_directory"].as_str()?;
+    let path = Path::new(target).join("autumn").join("edge-asset-map.txt");
+    if let Some(dir) = path.parent()
+        && let Err(err) = std::fs::create_dir_all(dir)
+    {
+        eprintln!("warning: cannot create {}: {err}", dir.display());
+        return None;
+    }
+    let _ = std::fs::remove_file(&path);
+
+    let mut cmd = Command::new(origin.binary);
+    cmd.env(DUMP_ASSET_MAP_ENV, &path);
+    cmd.env_remove(BUILD_STATIC_ENV);
+    cmd.stdout(std::process::Stdio::null());
+    apply_renderer_env(
+        &mut cmd,
+        origin.debug,
+        origin.package,
+        origin.bin,
+        origin.resolved_pkg,
+        origin.manifest_dir,
+    );
+    match run_with_timeout(&mut cmd, ASSET_MAP_TIMEOUT) {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!(
+                "warning: {} did not write its asset map; edge pages that link assets fall \
+                 through to the origin",
+                origin.binary.display()
+            );
+            return None;
+        }
+        Err(err) => {
+            eprintln!("warning: cannot run {}: {err}", origin.binary.display());
+            return None;
+        }
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    if asset_map_is_valid(&text) {
+        Some(path)
+    } else {
+        eprintln!(
+            "warning: {} is not an asset map; edge pages that link assets fall through to the \
+             origin",
+            path.display()
+        );
+        None
+    }
+}
+
+/// `true` when `text` is an asset map. The capsule's build script checks it
+/// again and stops the build on a bad map.
+fn asset_map_is_valid(text: &str) -> bool {
+    autumn_ui::assets::AssetMap::parse(text).is_ok()
+}
+
+/// Run `cmd` and wait at most `limit`. `Ok(true)` when it exits with
+/// success; `Ok(false)` when it fails or runs past `limit` (it is then
+/// stopped).
+fn run_with_timeout(cmd: &mut Command, limit: std::time::Duration) -> std::io::Result<bool> {
+    let mut child = cmd.spawn()?;
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.success());
+        }
+        if start.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Write the origin's asset map, then build the capsule with it baked in.
+///
+/// The capsule belongs to the package `find_binary` resolved.
+fn build_capsule_with_asset_map(
+    opts: &BuildOptions<'_>,
+    (binary, manifest_dir, resolved_pkg): (&Path, Option<&PathBuf>, Option<&str>),
+    scan: &EdgeScan,
+    features: Option<&str>,
+) -> Result<(), BuildError> {
+    let origin = OriginBinary {
+        binary,
+        debug: opts.profile.is_debug(),
+        package: opts.package,
+        bin: opts.bin,
+        resolved_pkg,
+        manifest_dir,
+    };
+    let asset_map = write_edge_asset_map(&origin)?;
+    run_edge_capsule_build(
+        scan,
+        origin.package.or(origin.resolved_pkg),
+        features,
+        asset_map.as_deref(),
+    )
+}
+
 /// Compile the edge capsule: validate registrations, resolve the bin target,
 /// run cargo, report the artifact. `run` checks the WASI target first.
 ///
@@ -462,6 +611,7 @@ fn run_edge_capsule_build(
     scan: &EdgeScan,
     package: Option<&str>,
     features: Option<&str>,
+    asset_map: Option<&Path>,
 ) -> Result<(), BuildError> {
     let served: Vec<&str> = scan
         .registered_fns()
@@ -489,6 +639,7 @@ fn run_edge_capsule_build(
     run_cargo(build_edge_cargo_command(
         package.or(Some(capsule.package.as_str())),
         features,
+        asset_map,
     ))?;
 
     let size = std::fs::metadata(&capsule.artifact).ok().map(|m| m.len());
@@ -748,10 +899,11 @@ pub fn run(opts: &BuildOptions<'_>) -> Result<(), BuildError> {
     if embed {
         build_embedded(opts, profile)?;
         if plan == EdgePlan::Build {
-            let resolved_pkg = find_binary(debug, package, bin)?.2;
-            run_edge_capsule_build(
+            let (binary, manifest_dir, resolved_pkg) = find_binary(debug, package, bin)?;
+            build_capsule_with_asset_map(
+                opts,
+                (&binary, manifest_dir.as_ref(), resolved_pkg.as_deref()),
                 &edge_scan,
-                package.or(resolved_pkg.as_deref()),
                 edge_capsule_features(features, true).as_deref(),
             )?;
         }
@@ -785,7 +937,12 @@ pub fn run(opts: &BuildOptions<'_>) -> Result<(), BuildError> {
         // Follow find_binary's package resolution even without a selector: the capsule belongs to
         // the member whose sources were scanned. If that member lacks the bin, the missing-target
         // error names it.
-        run_edge_capsule_build(&edge_scan, package.or(resolved_pkg.as_deref()), features)?;
+        build_capsule_with_asset_map(
+            opts,
+            (&binary, manifest_dir.as_ref(), resolved_pkg.as_deref()),
+            &edge_scan,
+            features,
+        )?;
     }
 
     eprintln!("\nRunning static renderer...\n");
@@ -1246,7 +1403,7 @@ mod tests {
     fn edge_cargo_command_forwards_the_native_builds_features() {
         // A feature-gated edge route must be compiled into both lanes: the
         // capsule build receives exactly the feature set the native build got.
-        let cmd = build_edge_cargo_command(Some("blog"), Some("blog/extra-routes"));
+        let cmd = build_edge_cargo_command(Some("blog"), Some("blog/extra-routes"), None);
         let args: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1261,8 +1418,64 @@ mod tests {
     }
 
     #[test]
+    fn edge_cargo_command_passes_the_asset_map_or_clears_it() {
+        let path = Path::new("/tmp/target/autumn/edge-asset-map.txt");
+        let with = build_edge_cargo_command(None, None, Some(path));
+        let envs: Vec<_> = with.get_envs().collect();
+        assert!(
+            envs.contains(&(
+                std::ffi::OsStr::new(EDGE_ASSET_MAP_ENV),
+                Some(path.as_os_str())
+            )),
+            "{envs:?}"
+        );
+
+        let without = build_edge_cargo_command(None, None, None);
+        let envs: Vec<_> = without.get_envs().collect();
+        assert!(
+            envs.contains(&(std::ffi::OsStr::new(EDGE_ASSET_MAP_ENV), None)),
+            "a shell value must not reach the capsule build: {envs:?}"
+        );
+    }
+
+    #[test]
+    fn an_asset_map_starts_with_its_header() {
+        assert!(asset_map_is_valid("autumn-asset-map 1\n"));
+        assert!(asset_map_is_valid(
+            "autumn-asset-map 1\r\n/static/a.css\t/static/a.1.css\r\n"
+        ));
+        assert!(!asset_map_is_valid(""));
+        assert!(!asset_map_is_valid("Listening on 0.0.0.0:3000\n"));
+        assert!(!asset_map_is_valid("autumn-asset-map 1\nno-tab\n"));
+    }
+
+    #[test]
+    fn a_process_that_exits_reports_its_status() {
+        let mut ok = Command::new("cargo");
+        ok.arg("--version").stdout(std::process::Stdio::null());
+        assert!(run_with_timeout(&mut ok, std::time::Duration::from_secs(60)).unwrap());
+
+        let mut failed = Command::new("cargo");
+        failed
+            .arg("no-such-subcommand-for-this-test")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        assert!(!run_with_timeout(&mut failed, std::time::Duration::from_secs(60)).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_past_its_limit_is_stopped() {
+        let mut server = Command::new("sleep");
+        server.arg("30");
+        let start = std::time::Instant::now();
+        assert!(!run_with_timeout(&mut server, std::time::Duration::from_millis(200)).unwrap());
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
     fn edge_cargo_command_omits_features_when_none_were_requested() {
-        let cmd = build_edge_cargo_command(None, None);
+        let cmd = build_edge_cargo_command(None, None, None);
         let args: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1340,7 +1553,7 @@ mod tests {
     // ── Edge capsule (issue #1790) ───────────────────────────────────────────
 
     fn edge_cargo_args(package: Option<&str>) -> Vec<String> {
-        build_edge_cargo_command(package, None)
+        build_edge_cargo_command(package, None, None)
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect()

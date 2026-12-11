@@ -9,8 +9,10 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
+  Capsule,
   createEdgeGateway,
   durableObjectKv,
+  durableObjectSessions,
   EDGE_PUBLISH_PATH,
   EdgeStore,
   handlePublish,
@@ -19,6 +21,10 @@ import {
   PUBLISH_MAX_SKEW_SECONDS,
   PUBLISH_MAX_VALUE_BYTES,
   PUBLISH_SIGNATURE_HEADER,
+  SESSION_KEY_PREFIX,
+  sessionCookieId,
+  sessionIdentity,
+  sessionKey,
   PUBLISH_TIMESTAMP_HEADER,
   signPublish,
   subdomainShard,
@@ -286,4 +292,154 @@ test("kvFor picks a KV source per request; null or a throw is no kv", async () =
     ["acme", "k"],
     ["globex", "k"],
   ]);
+});
+
+// ── edge identity from the store ─────────────────────────────────────
+
+const SID = "0b7c8a52-3f1e-4c1d-9a55-7d2b9e6f1a10";
+const withCookie = (cookie) =>
+  new Request("https://acme.example.com/", cookie === null ? {} : { headers: { cookie } });
+
+test("the session cookie id is the part before the signature", () => {
+  assert.equal(sessionCookieId(withCookie(`autumn.sid=${SID}.deadbeef`)), SID);
+  assert.equal(sessionCookieId(withCookie(`a=b; autumn.sid=${SID}; c=d`)), SID);
+  assert.equal(sessionCookieId(withCookie(`sid=${SID}`), "sid"), SID);
+  assert.equal(sessionCookieId(withCookie(null)), null);
+  assert.equal(sessionCookieId(withCookie("other=1")), null);
+  assert.equal(sessionCookieId(withCookie("autumn.sid=")), null);
+  assert.equal(sessionCookieId(withCookie("autumn.sid=a/b")), null);
+  assert.equal(sessionCookieId(withCookie(`autumn.sid=${"a".repeat(129)}`)), null);
+  // Two cookies of the same name are ambiguous.
+  assert.equal(sessionCookieId(withCookie(`autumn.sid=${SID}; autumn.sid=other`)), null);
+});
+
+test("a session key is the hex SHA-256 of the id", async () => {
+  assert.equal(
+    await sessionKey("abc"),
+    `${SESSION_KEY_PREFIX}ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`,
+  );
+});
+
+async function sessionStore(records) {
+  const namespace = fakeNamespace();
+  const stub = namespace.get(namespace.idFromName("acme"));
+  const entries = [];
+  for (const [id, record] of Object.entries(records)) {
+    entries.push({
+      key: await sessionKey(id),
+      value: record === null ? null : JSON.stringify(record),
+    });
+  }
+  await stub.publish({ version: 1, entries });
+  return namespace;
+}
+
+const resolver = (namespace, now = NOW) =>
+  sessionIdentity({
+    sessionsFor: (request) =>
+      new URL(request.url).hostname.startsWith("acme.")
+        ? durableObjectSessions(namespace, "acme")
+        : null,
+    now: () => now,
+  });
+
+test("a live session record gives only the user id and the roles", async () => {
+  const namespace = await sessionStore({
+    [SID]: { user_id: "user-7", roles: ["reader"], expires_at: NOW + 60, email: "x@example.com" },
+  });
+  const identity = resolver(namespace);
+  assert.deepEqual(await identity(withCookie(`autumn.sid=${SID}.sig`)), {
+    user_id: "user-7",
+    roles: ["reader"],
+  });
+  // A request for another tenant reads another store, so the cookie misses.
+  const globex = new Request("https://globex.example.com/", {
+    headers: { cookie: `autumn.sid=${SID}` },
+  });
+  assert.equal(await identity(globex), null);
+});
+
+test("an absent, expired, malformed or deleted record is no identity", async () => {
+  const ids = ["a1", "a2", "a3", "a4", "a5", "a6"];
+  const namespace = await sessionStore({
+    a1: { user_id: "u", roles: [], expires_at: NOW },
+    a2: { user_id: "", roles: [], expires_at: NOW + 60 },
+    a3: { user_id: "u", roles: [1], expires_at: NOW + 60 },
+    a4: { user_id: "u", roles: [], expires_at: "later" },
+    a5: null,
+  });
+  await namespace.get(namespace.idFromName("acme")).publish({
+    version: 1,
+    entries: [{ key: await sessionKey("a6"), value: "not json" }],
+  });
+  const identity = resolver(namespace);
+  for (const id of [...ids, "missing"]) {
+    assert.equal(await identity(withCookie(`autumn.sid=${id}`)), null, id);
+  }
+  assert.equal(await identity(withCookie(null)), null);
+});
+
+test("a sign-out tombstone ends the session at the edge", async () => {
+  const namespace = await sessionStore({
+    [SID]: { user_id: "user-7", roles: [], expires_at: NOW + 60 },
+  });
+  const identity = resolver(namespace);
+  assert.notEqual(await identity(withCookie(`autumn.sid=${SID}`)), null);
+  await namespace
+    .get(namespace.idFromName("acme"))
+    .publish({ version: 2, entries: [{ key: await sessionKey(SID), value: null }] });
+  assert.equal(await identity(withCookie(`autumn.sid=${SID}`)), null);
+});
+
+test("a store failure throws, so the gateway goes to the origin", async () => {
+  const identity = sessionIdentity({
+    sessionsFor: () => async () => {
+      throw new Error("store down");
+    },
+    now: () => NOW,
+  });
+  await assert.rejects(identity(withCookie(`autumn.sid=${SID}`)), /store down/);
+  assert.throws(() => sessionIdentity({}), TypeError);
+});
+
+test("the capsule's kv cannot read a session record", async () => {
+  const namespace = await sessionStore({
+    [SID]: { user_id: "user-7", roles: [], expires_at: NOW + 60 },
+  });
+  const kv = durableObjectKv(namespace, "acme");
+  assert.equal(await kv(await sessionKey(SID)), null);
+});
+
+test("the gateway gives the capsule the claims of the cookie's live session", async () => {
+  const namespace = await sessionStore({
+    [SID]: { user_id: "user-7", roles: ["reader"], expires_at: NOW + 60 },
+  });
+  const served = JSON.stringify({ op: "response", status: 200, headers: [], body_b64: "" }) + "\n";
+  const frames = [];
+  const original = Capsule.prototype.run;
+  Capsule.prototype.run = function (request, options) {
+    frames.push(request);
+    return original.call(this, request, options);
+  };
+  try {
+    const gateway = createEdgeGateway({
+      capsule: respond([served]),
+      origin: () => assert.fail("not asked"),
+      identity: resolver(namespace),
+    });
+    const request = () => withCookie(`theme=dark; autumn.sid=${SID}.sig`);
+    await gateway.handle(request());
+    await namespace
+      .get(namespace.idFromName("acme"))
+      .publish({ version: 2, entries: [{ key: await sessionKey(SID), value: null }] });
+    await gateway.handle(request());
+  } finally {
+    Capsule.prototype.run = original;
+  }
+  assert.deepEqual(frames[0].identity, { user_id: "user-7", roles: ["reader"] });
+  assert.equal(frames[1].identity, null);
+  for (const frame of frames) {
+    const names = frame.headers.map(([name]) => name.toLowerCase());
+    assert.ok(!names.includes("cookie"), "the capsule never sees the cookie");
+  }
 });
