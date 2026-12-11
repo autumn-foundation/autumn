@@ -236,7 +236,10 @@ tombstone can matter.
 - Next: a workerd CI step, once `examples/edge-greeting` has a
   `needs(identity)` route. That route needs an origin identity provider
   too, for the conformance suite.
-- Next: the origin publishes the records. `autumn-web` needs a hook that
-  runs when a session's identity changes and when a session ends. The
-  rotation hooks run for neither. Then `autumn-plugin-cloudflare` publishes
-  through that hook.
+- Done: the origin publishes the records. `autumn-plugin-cloudflare`
+  wraps the app's `SessionStore` in `EdgeSessionStore` (its ADR 0003). A
+  save with a user publishes the record. A save without one, and a destroy,
+  publish a tombstone. A failed tombstone fails the sign-out. No
+  `autumn-web` hook is needed: the store sees each change. The session
+  layer runs outside tenancy, so the store reads the tenant from session
+  data.
