@@ -916,6 +916,14 @@ fn ci_job<'a>(ci: &'a str, name: &str) -> &'a str {
     &body[..end]
 }
 
+/// The source of `cargo xtask runner` and `cargo xtask nextest`, with LF
+/// line ends.
+fn xtask_host_source(root: &std::path::Path) -> String {
+    std::fs::read_to_string(root.join("xtask/src/host.rs"))
+        .expect("read xtask/src/host.rs")
+        .replace("\r\n", "\n")
+}
+
 /// `deploy_e2e` builds its own image on top of the sweep's images. This filled
 /// the runner disk (#2547). It must run in its own job on a fresh disk. The
 /// aggregate gate must wait for that job.
@@ -937,7 +945,7 @@ fn deploy_e2e_runs_in_its_own_ci_job_on_a_fresh_disk() {
         "`test-docker-deploy` must run the deploy_e2e suite"
     );
     assert!(
-        job.contains("Free disk space") && job.contains("df -h"),
+        job.contains("Free disk space") && job.contains("run: cargo xtask runner free-disk"),
         "`test-docker-deploy` must reclaim disk and report it"
     );
     assert!(
@@ -977,8 +985,12 @@ fn trybuild_shards_run_from_the_workspace_nextest_archive() {
         .replace("\r\n", "\n");
 
     let build = ci_job(&ci, "test-build");
+    let host = xtask_host_source(&root);
     assert!(
-        build.contains("cargo nextest archive --workspace --test integration_tests"),
+        build.contains("run: cargo xtask nextest archive --trybuild")
+            && host.contains(".args([\"nextest\", \"archive\", \"--workspace\"])")
+            && host.contains(".then_some([\"--test\", \"integration_tests\"])")
+            && host.contains("pack(TRYBUILD_ARCHIVE, true)"),
         "`test-build` must archive a workspace build of `integration_tests` only"
     );
     assert!(
@@ -1222,10 +1234,16 @@ fn test_shards_partition_the_workspace_nextest_archive() {
         "`test` must need both archive jobs"
     );
 
+    let host = xtask_host_source(&root);
+    assert!(
+        host.contains(".args([\"nextest\", \"archive\", \"--workspace\"])")
+            && host.contains("pack(WORKSPACE_ARCHIVE, false)?;"),
+        "`cargo xtask nextest archive` must archive every workspace test binary"
+    );
     for name in ["test-build", "test-archive"] {
         let build = ci_job(&ci, name);
         assert!(
-            build.contains("cargo nextest archive --workspace \\\n"),
+            build.contains("run: cargo xtask nextest archive"),
             "`{name}` must archive every workspace test binary"
         );
         assert!(
@@ -1237,25 +1255,23 @@ fn test_shards_partition_the_workspace_nextest_archive() {
         ci_job(&ci, "test-archive").contains("os: [macos-15-intel, windows-latest]"),
         "`test-archive` must build macOS (on the 14 GB Intel image) and Windows"
     );
-    // The `integration_tests` rustc needs about 13.5 GB: it must compile alone.
+    // The `integration_tests` rustc needs about 13.5 GB: it must compile
+    // alone on macOS. The same rustc on the 16 GB Linux runner: beside other
+    // compiles the host reclaims the runner (exit 143) during the build. So
+    // `cargo xtask nextest archive` builds it first on every OS but Windows.
     assert!(
-        ci_job(&ci, "test-archive").contains(
-            "if [ \"${RUNNER_OS}\" = \"macOS\" ]; then\n            cargo test --workspace --no-run --test integration_tests\n"
-        ),
-        "`test-archive` must build `integration_tests` alone on macOS"
+        host.contains("\"test\",\n    \"--workspace\",\n    \"--no-run\",\n    \"--test\",\n    \"integration_tests\",\n];"),
+        "`INTEGRATION_ALONE` must build `integration_tests` alone"
     );
-    // The same rustc on the 16 GB Linux runner: beside other compiles the
-    // host reclaims the runner (exit 143) during the build.
-    let linux_build = ci_job(&ci, "test-build");
-    let alone = linux_build
-        .find("cargo test --workspace --no-run --test integration_tests\n")
-        .expect("`test-build` must build `integration_tests` alone first");
-    let archive = linux_build
-        .find("cargo nextest archive --workspace \\\n")
-        .expect("`test-build` must archive every workspace test binary");
+    let alone = host
+        .find("if !cfg!(windows) {\n        sh::cargo().args(INTEGRATION_ALONE)")
+        .expect("`cargo xtask nextest archive` must build `integration_tests` alone first");
+    let archive = host
+        .find("pack(WORKSPACE_ARCHIVE, false)?;")
+        .expect("`cargo xtask nextest archive` must archive every workspace test binary");
     assert!(
         alone < archive,
-        "`test-build` must build `integration_tests` before the workspace archive"
+        "`cargo xtask nextest archive` must build `integration_tests` before the workspace archive"
     );
     // A cold macOS build fills the disk, and the runner is lost with no log.
     assert!(

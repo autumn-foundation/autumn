@@ -12,6 +12,8 @@ cargo xtask ci lint --shard gates     # one of the CI jobs it is split into
 cargo xtask check docs-links          # a docs gate ported to Rust
 cargo xtask check msrv                # scripts/check-msrv.sh
 cargo xtask script update-changelog   # any script under scripts/
+cargo xtask runner free-disk          # CI only: free the runner disk
+cargo xtask nextest archive           # the test archives the CI shards run from
 ```
 
 ## Lanes
@@ -39,6 +41,19 @@ Options for both:
 
 Under GitHub Actions each step's log is a collapsible group, a failed step is
 an error annotation, and a summary table goes to the job summary.
+
+## CI host steps
+
+A workflow step with logic is a command here, not a `run: |` script.
+
+| Command | Source | Used by |
+| --- | --- | --- |
+| `cargo xtask runner free-disk [--light]` | [`src/host.rs`](src/host.rs) | every heavy job. Linux and macOS. It refuses to run outside CI. `--light` keeps the tool cache and the Docker images. |
+| `cargo xtask nextest archive [--trybuild]` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-build` and `test-archive` |
+
+A job that compiles nothing keeps its steps in YAML: the `test` and
+`trybuild` shards run from an archive, and the gate jobs only read `needs`.
+A `cargo xtask` call there would add a compile to each of them.
 
 ## Docs gates
 
