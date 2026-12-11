@@ -65,8 +65,8 @@ every public surface that names a tenant.
 
 ### Staging
 
-The change lands in stages. Each stage is one PR, and all of them ship in the
-same release, so an app migrates once.
+The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
+0.12.0. Stages 3 and 4 ship together in the next release.
 
 1. **The type and the request edge** (this ADR's PR). `TenantId`, the
    `Tenant` extractor (`Tenant(pub TenantId)`), `with_tenant(impl

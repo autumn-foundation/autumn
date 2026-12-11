@@ -350,6 +350,8 @@ fn framework_file(path: &str) -> Option<Response> {
         scripts::HTMX_SSE_JS_PATH => (JS, scripts::HTMX_SSE_JS),
         scripts::IDIOMORPH_JS_PATH => (JS, scripts::IDIOMORPH_JS),
         scripts::HTMX_CSRF_JS_PATH => (JS, scripts::HTMX_CSRF_JS.as_bytes()),
+        scripts::THEME_JS_PATH => (JS, scripts::THEME_JS.as_bytes()),
+        scripts::CSRF_JS_PATH => (JS, scripts::CSRF_JS.as_bytes()),
         LIVE_RELOAD_SCRIPT_PATH => (JS, scripts::LIVE_RELOAD_JS.as_bytes()),
         WIDGETS_CSS_PATH => ("text/css; charset=utf-8", WIDGETS_CSS_ALL.as_bytes()),
         _ => return None,
@@ -492,6 +494,20 @@ mod tests {
         )));
         let bare = page(maud::PreEscaped("<p>x</p>".to_owned()));
         assert!(bare.text().ends_with("defer></script>"));
+    }
+
+    #[test]
+    fn the_preview_serves_the_theme_and_csrf_scripts() {
+        for (path, body) in [
+            (scripts::THEME_JS_PATH, scripts::THEME_JS),
+            (scripts::CSRF_JS_PATH, scripts::CSRF_JS),
+        ] {
+            assert_eq!(
+                framework_file(path).map(|r| r.body.len()),
+                Some(body.len()),
+                "{path}"
+            );
+        }
     }
 
     #[test]

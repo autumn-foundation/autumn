@@ -132,6 +132,9 @@ pub mod fleet_sweeper;
 pub mod fleet_tombstones;
 pub mod pooler;
 
+#[cfg(feature = "postgres")]
+pub(crate) mod cached_sql;
+
 /// Diesel's prelude for async code. Use it in place of `diesel::prelude::*`.
 ///
 /// `diesel::prelude::*` also imports the blocking `RunQueryDsl` and

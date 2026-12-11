@@ -10858,7 +10858,7 @@ fn malformed_deploy_profile_override_fails_deploy_config_load_check() {
 }
 
 /// Codex review (P2, #2067): the deploy CLI now loads config leniently toward
-/// unknown top-level roots (`deploy.rs::load_runtime_config` uses
+/// unknown top-level roots (`deploy/runtime_config.rs::load_runtime_config` uses
 /// `AutumnConfig::load_with_env_lenient_unknown_roots`), so `autumn deploy
 /// check`/`up` accept a plugin-owned root like `[media]` under `strict_config`
 /// and defer to app boot. `deploy_profile_config_load_check` must mirror that

@@ -24,7 +24,7 @@ categories = ["web-programming", "wasm"]
 # crate's database codegen now lives in the separate `autumn-macros-model` /
 # `autumn-macros-repository` crates, which this crate never depends on — so
 # there is no feature-unification hazard from this edge at all (issue #2309).
-autumn-macros = { version = "0.11.0", path = "../autumn-macros", default-features = false }
+autumn-macros = { version = "0.12.0", path = "../autumn-macros", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 # Not pinned in `[workspace.dependencies]`; matches the `base64 = "0.22"` line
 # already used by `autumn`, `autumn-cli`, and `examples/todo-app`.
@@ -34,6 +34,9 @@ http = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tower = { workspace = true, features = ["util"] }
+# Feature `ui`: autumn-ui markup, tokens and widgets for edge pages. It
+# depends on maud only, so it compiles for `wasm32-wasip1`.
+autumn-ui = { version = "0.12.0", path = "../autumn-ui", default-features = false, features = ["maud"], optional = true }
 # Pure-Rust WASM interpreter for the reference host behind the `host` feature.
 # Not pinned in `[workspace.dependencies]` because nothing else in the workspace
 # links it and the dependency is native-only (never compiled for wasm).
@@ -57,6 +60,9 @@ tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+# The `ui` doctests write markup with `html!`. Already in the graph through
+# autumn-ui.
+maud = "0.27"
 # Compiles hand-written adversarial WAT guests for the WASI-deny probes
 # (`tests/host_wasi_deny_probes.rs`) at test time, pure Rust — no
 # `wasm32-wasip1` toolchain needed to run them. Same purpose, same crate
@@ -64,15 +70,22 @@ serde_json = { workspace = true }
 # `plugin_sandbox` escape suite.
 wat = "1"
 
+[build-dependencies]
+# The build script checks a baked asset map with the parser the capsule uses.
+autumn-ui = { version = "0.12.0", path = "../autumn-ui", default-features = false }
+
 [features]
 default = []
+# autumn-ui at the edge: `autumn_edge::ui`, the `EdgeAssets` extractor, and
+# the asset map `autumn build` bakes into the capsule.
+ui = ["dep:autumn-ui"]
 # Native-only reference host. NEVER enable this for a `wasm32-*` target: it is
 # the harness that *runs* capsules, not part of a capsule.
 host = ["dep:wasmi"]
 # Native-only edge node: an HTTP server that runs a capsule and sends each
 # fallthrough to a remote origin. `autumn edge serve` uses it. NEVER enable
 # this for a `wasm32-*` target.
-node = ["host", "dep:http-body", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:reqwest", "axum/tokio", "axum/http1"]
+node = ["host", "ui", "dep:http-body", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:reqwest", "axum/tokio", "axum/http1"]
 
 [package.metadata.docs.rs]
 all-features = true

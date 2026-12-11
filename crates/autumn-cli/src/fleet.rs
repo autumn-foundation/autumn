@@ -101,26 +101,138 @@ pub enum FleetCommand {
     },
 }
 
-/// Entry point dispatched from `main`. Exits non-zero on failure.
-pub fn run(command: &FleetCommand) {
-    eprintln!("\u{1F342} autumn fleet\n");
-    if let Err(e) = imp::run(command) {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
+/// Why an `autumn fleet` command stopped. Every kind exits 1, and `main`
+/// prints it after `✗`.
+#[derive(Debug, thiserror::Error)]
+pub enum FleetCliError {
+    /// This CLI is the Postgres build.
+    #[cfg(not(feature = "sqlite"))]
+    #[error(
+        "`autumn fleet` needs the SQLite build of the CLI.\n  Install it with \
+         `cargo install autumn-cli --no-default-features --features sqlite`, or \
+         build it with `cargo build -p autumn-cli --no-default-features --features sqlite`."
+    )]
+    NeedsSqliteBuild,
+    /// A check stopped the command. The text says why and what to do.
+    #[cfg(feature = "sqlite")]
+    #[error("{0}")]
+    Refused(String),
+    /// A file, a directory or a stream failed. `context` names it.
+    #[cfg(feature = "sqlite")]
+    #[error("{context}: {source}")]
+    Io {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// The fleet failed.
+    #[cfg(feature = "sqlite")]
+    #[error(transparent)]
+    Fleet(#[from] autumn_web::db::fleet::FleetError),
+    /// The fleet failed after the command started. `hint` is the line printed
+    /// under the error.
+    #[cfg(feature = "sqlite")]
+    #[error("{source}\n  {hint}")]
+    FleetHint {
+        #[source]
+        source: autumn_web::db::fleet::FleetError,
+        hint: String,
+    },
+    /// The lake failed.
+    #[cfg(feature = "sqlite")]
+    #[error(transparent)]
+    Lake(#[from] autumn_web::db::fleet_lake::LakeError),
+    /// `[replication]` or its destination failed.
+    #[cfg(feature = "sqlite")]
+    #[error("{0}")]
+    Replica(#[from] crate::db::replica::ReplicaError),
+    /// A fleet key or a `replica_key` template was refused.
+    #[cfg(feature = "sqlite")]
+    #[error(transparent)]
+    Layout(#[from] autumn_web::fleet_layout::FleetLayoutError),
+    /// Another step failed. The text is its error.
+    #[cfg(feature = "sqlite")]
+    #[error("{0}")]
+    Failed(String),
+}
+
+#[cfg(feature = "sqlite")]
+impl FleetCliError {
+    /// An I/O error, with what was being done.
+    fn io(context: impl Into<String>) -> impl FnOnce(std::io::Error) -> Self {
+        let context = context.into();
+        move |source| Self::Io { context, source }
     }
+
+    /// Another error, by its text.
+    fn failed(error: impl std::fmt::Display) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+impl From<FleetCliError> for crate::exit::Exit {
+    fn from(error: FleetCliError) -> Self {
+        Self::failure(format!("\u{2717} {error}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FleetCliError;
+    use crate::exit::Exit;
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_refusal_exits_1_after_a_cross() {
+        let exit = Exit::from(FleetCliError::Refused("Delete stopped.".to_owned()));
+        assert_eq!(exit.code(), 1);
+        assert_eq!(exit.message(), Some("\u{2717} Delete stopped."));
+    }
+
+    #[cfg(not(feature = "sqlite"))]
+    #[test]
+    fn the_postgres_build_exits_1_after_a_cross() {
+        let exit = Exit::from(FleetCliError::NeedsSqliteBuild);
+        assert_eq!(exit.code(), 1);
+        assert!(
+            exit.message()
+                .is_some_and(|m| m.starts_with("\u{2717} `autumn fleet` needs"))
+        );
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn an_io_error_names_what_was_being_done() {
+        let error =
+            FleetCliError::io("could not write out.csv")(std::io::Error::other("disk full"));
+        assert_eq!(error.to_string(), "could not write out.csv: disk full");
+        assert!(std::error::Error::source(&error).is_some());
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_failed_step_prints_its_text() {
+        let error = FleetCliError::Failed("the fleet already replicates".to_owned());
+        assert_eq!(error.to_string(), "the fleet already replicates");
+    }
+}
+
+/// Entry point dispatched from `main`.
+///
+/// # Errors
+///
+/// Returns why the command stopped.
+pub fn run(command: &FleetCommand) -> Result<(), FleetCliError> {
+    eprintln!("\u{1F342} autumn fleet\n");
+    imp::run(command)
 }
 
 #[cfg(not(feature = "sqlite"))]
 mod imp {
-    use super::FleetCommand;
+    use super::{FleetCliError, FleetCommand};
 
-    pub fn run(_: &FleetCommand) -> Result<(), String> {
-        Err(
-            "`autumn fleet` needs the SQLite build of the CLI.\n  Install it with \
-             `cargo install autumn-cli --no-default-features --features sqlite`, or \
-             build it with `cargo build -p autumn-cli --no-default-features --features sqlite`."
-                .to_owned(),
-        )
+    pub const fn run(_: &FleetCommand) -> Result<(), FleetCliError> {
+        Err(FleetCliError::NeedsSqliteBuild)
     }
 
     #[cfg(test)]
@@ -133,7 +245,7 @@ mod imp {
                 json: false,
             })
             .unwrap_err();
-            assert!(err.contains("--features sqlite"), "{err}");
+            assert!(err.to_string().contains("--features sqlite"), "{err}");
         }
     }
 }
@@ -157,6 +269,7 @@ mod imp {
     use autumn_web::replication::ReplicationSettings;
     use autumn_web::time::compat;
 
+    use super::FleetCliError::{self, Refused};
     use super::FleetCommand;
     use crate::db::replica;
 
@@ -167,7 +280,7 @@ mod imp {
     /// The migration sets of a fleet database, read from disk: each
     /// directory of [`FLEET_SCOPES`] that exists, in that order. One of them
     /// must exist.
-    fn fleet_sources() -> Result<Vec<diesel_migrations::FileBasedMigrations>, String> {
+    fn fleet_sources() -> Result<Vec<diesel_migrations::FileBasedMigrations>, FleetCliError> {
         let mut sources = Vec::new();
         for scope in FLEET_SCOPES {
             let dir = Path::new(scope.directory());
@@ -175,21 +288,22 @@ mod imp {
                 continue;
             }
             sources.push(
-                diesel_migrations::FileBasedMigrations::from_path(dir)
-                    .map_err(|e| format!("could not read {}/: {e}", dir.display()))?,
+                diesel_migrations::FileBasedMigrations::from_path(dir).map_err(|e| {
+                    FleetCliError::Failed(format!("could not read {}/: {e}", dir.display()))
+                })?,
             );
         }
         if sources.is_empty() {
-            return Err(format!(
+            return Err(Refused(format!(
                 "Migrations directory not found: {}/\n  Run this command from the app \
                  directory.",
                 MigrationScope::Everywhere.directory()
-            ));
+            )));
         }
         Ok(sources)
     }
 
-    pub fn run(command: &FleetCommand) -> Result<(), String> {
+    pub fn run(command: &FleetCommand) -> Result<(), FleetCliError> {
         match command {
             FleetCommand::List {
                 profile,
@@ -292,25 +406,27 @@ mod imp {
     }
 
     impl Target {
-        fn load(profile: Option<&str>) -> Result<Self, String> {
+        fn load(profile: Option<&str>) -> Result<Self, FleetCliError> {
             let (profile, config) = replica::load_app_config(profile).map_err(|e| match e {
                 // The shared loader labels its errors for `[replication]`.
                 replica::ReplicaError::Config { detail } => {
-                    format!("Invalid configuration: {detail}")
+                    Refused(format!("Invalid configuration: {detail}"))
                 }
-                other => other.to_string(),
+                other => other.into(),
             })?;
             let fleet = config.database.fleet.clone().ok_or_else(|| {
-                "No [database.fleet] section is configured.\n  Add one to autumn.toml, or \
+                let text =
+                    "No [database.fleet] section is configured.\n  Add one to autumn.toml, or \
                  set AUTUMN_DATABASE__FLEET__MODE and AUTUMN_DATABASE__FLEET__ROOT."
-                    .to_owned()
+                        .to_owned();
+                Refused(text)
             })?;
             // The checks boot makes: a file-backed SQLite control database,
             // no `[[database.shards]]` beside the fleet, and the rest.
             config
                 .database
                 .validate()
-                .map_err(|e| format!("Invalid [database] configuration: {e}"))?;
+                .map_err(|e| Refused(format!("Invalid [database] configuration: {e}")))?;
             Ok(Self {
                 profile,
                 config,
@@ -320,16 +436,16 @@ mod imp {
 
         /// Refuse a root that does not exist. The fleet builder creates the
         /// root, so a wrong working directory gives an empty fleet.
-        fn require_root(&self) -> Result<(), String> {
+        fn require_root(&self) -> Result<(), FleetCliError> {
             let root = Path::new(&self.fleet.root);
             if root.is_dir() {
                 return Ok(());
             }
-            Err(format!(
+            Err(Refused(format!(
                 "database.fleet.root {} does not exist.\n  Run this command from the app \
                  directory. For a new volume, create the directory first.",
                 root.display()
-            ))
+            )))
         }
 
         /// The fleet, with `migrations` and the framework sets when
@@ -337,7 +453,7 @@ mod imp {
         fn build(
             &self,
             migrations: Vec<diesel_migrations::FileBasedMigrations>,
-        ) -> Result<DatabaseFleet, String> {
+        ) -> Result<DatabaseFleet, FleetCliError> {
             self.require_root()?;
             let mut builder = DatabaseFleet::builder(self.fleet.clone())
                 .connect_timeout_secs(self.config.database.connect_timeout_secs)
@@ -352,7 +468,7 @@ mod imp {
                     .framework_migrations()
                     .refuse_unknown_migrations(true);
             }
-            let fleet = builder.build().map_err(|e| e.to_string())?;
+            let fleet = builder.build()?;
             // The check boot makes: a key must not reach the control database.
             let control: Vec<&str> = self
                 .config
@@ -360,7 +476,9 @@ mod imp {
                 .effective_primary_url()
                 .into_iter()
                 .collect();
-            fleet.check_control_outside_root(&control)?;
+            fleet
+                .check_control_outside_root(&control)
+                .map_err(Refused)?;
             Ok(fleet)
         }
 
@@ -369,16 +487,16 @@ mod imp {
         }
     }
 
-    fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    fn runtime() -> Result<tokio::runtime::Runtime, FleetCliError> {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
-            .map_err(|e| format!("could not start the async runtime: {e}"))
+            .map_err(FleetCliError::io("could not start the async runtime"))
     }
 
     /// Parse a database name as `autumn fleet list` prints it. `tenant/<id>`
     /// and `slot/<n>` are also accepted.
-    fn parse_key(fleet: &DatabaseFleet, raw: &str) -> Result<FleetDbKey, String> {
+    fn parse_key(fleet: &DatabaseFleet, raw: &str) -> Result<FleetDbKey, FleetCliError> {
         let raw = raw.trim();
         let name = ["tenant", "slot"]
             .iter()
@@ -389,10 +507,10 @@ mod imp {
             })
             .unwrap_or_else(|| raw.to_owned());
         fleet.key_for_name(&name).map_err(|e| {
-            format!(
+            Refused(format!(
                 "{raw:?} is not a database name of this fleet: {e}\n  Write tenant:<id> or \
                  slot:<nnnnn>, as `autumn fleet list` prints it."
-            )
+            ))
         })
     }
 
@@ -466,10 +584,10 @@ mod imp {
         Json,
     }
 
-    fn list(target: &Target, open: bool, output: ListOutput) -> Result<(), String> {
+    fn list(target: &Target, open: bool, output: ListOutput) -> Result<(), FleetCliError> {
         let fleet = target.build(Vec::new())?;
         let rt = runtime()?;
-        let keys = rt.block_on(fleet.list()).map_err(|e| e.to_string())?;
+        let keys = rt.block_on(fleet.list())?;
         eprintln!("  \u{2139} root: {}", fleet.root().display());
         let app = if open { app_view(target) } else { None };
 
@@ -509,10 +627,10 @@ mod imp {
             print_table(&rows, open);
         }
         if failed > 0 {
-            return Err(format!(
+            return Err(Refused(format!(
                 "{failed} of {} database(s) could not be read.",
                 keys.len()
-            ));
+            )));
         }
         eprintln!("\n\u{2713} {} database(s).", keys.len());
         Ok(())
@@ -556,7 +674,11 @@ mod imp {
         }
     }
 
-    fn migrate(target: &Target, concurrency: usize, key: Option<&str>) -> Result<(), String> {
+    fn migrate(
+        target: &Target,
+        concurrency: usize,
+        key: Option<&str>,
+    ) -> Result<(), FleetCliError> {
         target.require_root()?;
         let fleet = target.build(fleet_sources()?)?;
         // A shared version gets a substitute that depends on every set the app
@@ -564,17 +686,17 @@ mod imp {
         // other versions than boot does.
         let remapped = fleet.remapped_migrations();
         if !remapped.is_empty() {
-            return Err(format!(
+            return Err(Refused(format!(
                 "These migrations share a version with another migration: {}.\n  \
                  `autumn fleet migrate` cannot record them as boot does. Run the app once \
                  with AUTUMN_MIGRATE=1 instead.",
                 remapped.join(", ")
-            ));
+            )));
         }
         let rt = runtime()?;
         let keys = match key {
             Some(raw) => vec![parse_key(&fleet, raw)?],
-            None => rt.block_on(fleet.list()).map_err(|e| e.to_string())?,
+            None => rt.block_on(fleet.list())?,
         };
         let keys = refuse_unknown_versions(&rt, &fleet, keys)?;
         if target.replicated() {
@@ -586,9 +708,9 @@ mod imp {
 
         if let Some(raw) = key {
             let [key] = keys.as_slice() else {
-                return Err(format!("{raw} does not exist."));
+                return Err(Refused(format!("{raw} does not exist.")));
             };
-            let applied = rt.block_on(fleet.migrate(key)).map_err(|e| e.to_string())?;
+            let applied = rt.block_on(fleet.migrate(key))?;
             eprintln!("\u{2713} {key}: {applied} migration(s) applied.");
             return Ok(());
         }
@@ -600,13 +722,13 @@ mod imp {
             eprintln!("  \u{2717} {key}: {error}");
         }
         if !report.failed.is_empty() {
-            return Err(format!(
+            return Err(Refused(format!(
                 "{} of {} database(s) failed. {} migration(s) applied to the other \
                  databases.",
                 report.failed.len(),
                 report.databases,
                 report.applied
-            ));
+            )));
         }
         eprintln!(
             "\u{2713} {} database(s), {} migration(s) applied.",
@@ -624,7 +746,7 @@ mod imp {
         rt: &tokio::runtime::Runtime,
         fleet: &DatabaseFleet,
         keys: Vec<FleetDbKey>,
-    ) -> Result<Vec<FleetDbKey>, String> {
+    ) -> Result<Vec<FleetDbKey>, FleetCliError> {
         let known = fleet.known_migration_versions();
         let mut checked = Vec::with_capacity(keys.len());
         let mut found = Vec::new();
@@ -634,7 +756,11 @@ mod imp {
                 // Deleted since the list: not migrated, so never recreated.
                 Err(FleetError::NotFound { .. }) => continue,
                 // Unchecked means unsafe: the check must not be skipped.
-                Err(e) => return Err(format!("could not check {key} before the migration: {e}")),
+                Err(e) => {
+                    return Err(Refused(format!(
+                        "could not check {key} before the migration: {e}"
+                    )));
+                }
             };
             let unknown: Vec<String> = info
                 .applied_migrations
@@ -649,24 +775,24 @@ mod imp {
         if found.is_empty() {
             return Ok(checked);
         }
-        Err(format!(
+        Err(Refused(format!(
             "These databases record migrations that are not in {}/, {}/ or the framework \
              sets:\n  {}\n  A plugin set probably applied them. Run the app once with \
              AUTUMN_MIGRATE=1 instead.",
             MigrationScope::Everywhere.directory(),
             MigrationScope::Shards.directory(),
             found.join("\n  ")
-        ))
+        )))
     }
 
-    fn backup(target: &Target, key: &str, dest: &Path) -> Result<(), String> {
+    fn backup(target: &Target, key: &str, dest: &Path) -> Result<(), FleetCliError> {
         let fleet = target.build(Vec::new())?;
         let key = parse_key(&fleet, key)?;
         let taken = || {
-            format!(
+            Refused(format!(
                 "{} already exists.\n  Choose a new path: a backup never replaces a file.",
                 dest.display()
-            )
+            ))
         };
         // `symlink_metadata`: a dangling symlink is taken too.
         if dest.symlink_metadata().is_ok() {
@@ -689,12 +815,11 @@ mod imp {
             let dir = refuse_unsafe_path(parent)?;
             let name = dest
                 .file_name()
-                .ok_or_else(|| format!("{} does not name a file.", dest.display()))?;
+                .ok_or_else(|| Refused(format!("{} does not name a file.", dest.display())))?;
             let dest = dir.join(name);
             (dir, dest)
         };
-        let staging =
-            replica::create_private_dir(&parent, "fleet-backup").map_err(|e| e.to_string())?;
+        let staging = replica::create_private_dir(&parent, "fleet-backup")?;
         let staged = staging.join("backup.db");
         let rt = runtime()?;
         let copied = rt.block_on(async {
@@ -702,20 +827,20 @@ mod imp {
             fleet.close_all().await;
             result
         });
-        let published = copied.map_err(|e| e.to_string()).and_then(|()| {
+        let published = copied.map_err(FleetCliError::from).and_then(|()| {
             // A default ACL on `dest`'s directory overrides the umask. `0600`
             // also sets the ACL mask, which stops each inherited entry.
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
                 std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))
-                    .map_err(|e| format!("could not protect the copy: {e}"))?;
+                    .map_err(FleetCliError::io("could not protect the copy"))?;
             }
             std::fs::hard_link(&staged, &dest).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::AlreadyExists {
                     taken()
                 } else {
-                    format!("could not write {}: {e}", dest.display())
+                    FleetCliError::io(format!("could not write {}", dest.display()))(e)
                 }
             })
         });
@@ -737,69 +862,73 @@ mod imp {
     /// OpenSSH's for its own files. Returns the checked path, symlinks
     /// resolved.
     #[cfg(unix)]
-    fn refuse_unsafe_path(dir: &Path) -> Result<PathBuf, String> {
+    fn refuse_unsafe_path(dir: &Path) -> Result<PathBuf, FleetCliError> {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         let me = nix::unistd::geteuid().as_raw();
-        let canonical = std::fs::canonicalize(dir)
-            .map_err(|e| format!("could not read {}: {e}", dir.display()))?;
+        let canonical = std::fs::canonicalize(dir).map_err(FleetCliError::io(format!(
+            "could not read {}",
+            dir.display()
+        )))?;
         for ancestor in canonical.ancestors() {
-            let meta = std::fs::metadata(ancestor)
-                .map_err(|e| format!("could not read {}: {e}", ancestor.display()))?;
+            let meta = std::fs::metadata(ancestor).map_err(FleetCliError::io(format!(
+                "could not read {}",
+                ancestor.display()
+            )))?;
             let mode = meta.permissions().mode();
             let owned = meta.uid() == 0 || meta.uid() == me;
             let shared = mode & 0o022 != 0 && mode & 0o1000 == 0;
             if !owned || shared {
-                return Err(format!(
+                return Err(Refused(format!(
                     "{} is writable by other users, or belongs to another user.\n  Keep \
                      backups under directories that only you (or root) can change.",
                     ancestor.display()
-                ));
+                )));
             }
         }
         Ok(canonical)
     }
 
-    fn import(target: &Target, key: &str, source: &Path) -> Result<(), String> {
+    fn import(target: &Target, key: &str, source: &Path) -> Result<(), FleetCliError> {
         // The copy must carry the epoch of the host that owns the slot. This
         // process holds no lease, so the app's next open could replace the
         // copy from the replica.
         if target.fleet.ownership.is_some() {
-            return Err(
+            return Err(Refused(
                 "Import stopped: [database.fleet.ownership] is on, and this command holds no \
                  slot lease.\n  Call `DatabaseFleet::import` in the app that owns the slot."
                     .to_owned(),
-            );
+            ));
         }
         if !source.is_file() {
-            return Err(format!("{} is not a file.", source.display()));
+            return Err(Refused(format!("{} is not a file.", source.display())));
         }
         target.require_root()?;
         let fleet = target.build(fleet_sources()?)?;
         let remapped = fleet.remapped_migrations();
         if !remapped.is_empty() {
-            return Err(format!(
+            return Err(Refused(format!(
                 "These migrations share a version with another migration: {}.\n  \
                  `autumn fleet import` cannot record them as boot does. Use \
                  `DatabaseFleet::import` in the app instead.",
                 remapped.join(", ")
-            ));
+            )));
         }
         let key = parse_key(&fleet, key)?;
         let path = fleet.path_of(&key);
         // With replication on, the import purges a deleted key's tombstone
         // and old replica first, so the retry task cannot purge the new one.
         if target.replicated() {
-            let purge = |error: String| {
-                format!(
+            let purge = |error: FleetCliError| {
+                Refused(format!(
                     "Import stopped: with [replication] on, an import first purges the \
                      replica of a deleted database, and it cannot reach it.\n  {error}"
-                )
+                ))
             };
             let loaded = validated_replication(target).map_err(purge)?;
             let replication = replication_for(target, &loaded).map_err(purge)?;
             fleet
                 .install_replication(replication)
-                .map_err(|_| "the fleet already replicates".to_owned())?;
+                .map_err(|_| FleetCliError::Failed("the fleet already replicates".to_owned()))?;
         }
         // Publish only: an open would start a replicator in this process.
         let rt = runtime()?;
@@ -809,16 +938,21 @@ mod imp {
             result
         });
         imported.map_err(|e| match e {
-            FleetError::AlreadyExists { .. } => format!(
+            FleetError::AlreadyExists { .. } => Refused(format!(
                 "{key} already has a database at {}.\n  An import never replaces a file. \
                  Run `autumn fleet delete {key} --force` first.",
                 path.display()
-            ),
-            FleetError::Migration { .. } => format!(
-                "{e}\n  If the copy records a plugin migration, call \
-                 `DatabaseFleet::import` in the app instead."
-            ),
-            other => format!("{other}\n  Nothing was imported."),
+            )),
+            FleetError::Migration { .. } => FleetCliError::FleetHint {
+                source: e,
+                hint: "If the copy records a plugin migration, call `DatabaseFleet::import` \
+                       in the app instead."
+                    .to_owned(),
+            },
+            other => FleetCliError::FleetHint {
+                source: other,
+                hint: "Nothing was imported.".to_owned(),
+            },
         })?;
         eprintln!(
             "\u{2713} Imported {} as {key} ({}).",
@@ -828,39 +962,42 @@ mod imp {
         Ok(())
     }
 
-    fn delete(target: &Target, key: &str, force: bool) -> Result<(), String> {
+    fn delete(target: &Target, key: &str, force: bool) -> Result<(), FleetCliError> {
         let fleet = target.build(Vec::new())?;
         let key = parse_key(&fleet, key)?;
         let path = fleet.path_of(&key);
         if !force {
-            return Err(format!(
+            return Err(Refused(format!(
                 "Delete stopped: this removes {} and its data ({} profile).\n  Run again \
                  with --force. To keep a copy, run `autumn fleet backup` first.",
                 path.display(),
                 target.profile
-            ));
+            )));
         }
         // With replication on, the replica goes too (issue #3235).
         let replication = if target.replicated() {
-            let purge = |error: String| {
-                format!(
+            let purge = |error: FleetCliError| {
+                Refused(format!(
                     "Delete stopped: with [replication] on, a delete also removes the replica, \
                      and it cannot reach it.\n  {error}"
-                )
+                ))
             };
             let loaded = validated_replication(target).map_err(purge)?;
             let replication = replication_for(target, &loaded).map_err(purge)?;
             fleet
                 .install_replication(Arc::clone(&replication))
-                .map_err(|_| "the fleet already replicates".to_owned())?;
+                .map_err(|_| FleetCliError::Failed("the fleet already replicates".to_owned()))?;
             Some(replication)
         } else {
             None
         };
         let rt = runtime()?;
-        let deleted = rt.block_on(fleet.delete(&key)).map_err(|e| e.to_string())?;
+        let deleted = rt.block_on(fleet.delete(&key))?;
         if !deleted {
-            return Err(format!("{key} does not exist at {}.", path.display()));
+            return Err(Refused(format!(
+                "{key} does not exist at {}.",
+                path.display()
+            )));
         }
         eprintln!("\u{2713} Deleted {key} ({}).", path.display());
         let Some(tombstones) = replication.as_ref().and_then(|r| r.tombstones()) else {
@@ -892,9 +1029,8 @@ mod imp {
 
     /// `[replication]` as `delete` and `restore` read it. It must name
     /// exactly one destination, whether replication is on or not.
-    fn validated_replication(target: &Target) -> Result<replica::Loaded, String> {
-        let loaded = replica::Loaded::new(target.profile.clone(), target.config.clone())
-            .map_err(|e| e.to_string())?;
+    fn validated_replication(target: &Target) -> Result<replica::Loaded, FleetCliError> {
+        let loaded = replica::Loaded::new(target.profile.clone(), target.config.clone())?;
         // The check boot makes, and one more: a restore must not guess
         // between two destinations, whether replication is on or not.
         let mut errors = loaded.replication.validation_errors();
@@ -912,10 +1048,10 @@ mod imp {
             );
         }
         if !errors.is_empty() {
-            return Err(format!(
+            return Err(Refused(format!(
                 "Invalid [replication] configuration: {}",
                 errors.join("; ")
-            ));
+            )));
         }
         Ok(loaded)
     }
@@ -926,8 +1062,8 @@ mod imp {
     fn replication_for(
         target: &Target,
         loaded: &replica::Loaded,
-    ) -> Result<Arc<FleetReplication>, String> {
-        let destination = loaded.destination().map_err(|e| e.to_string())?;
+    ) -> Result<Arc<FleetReplication>, FleetCliError> {
+        let destination = loaded.destination()?;
         let settings = ReplicationSettings {
             database_path: PathBuf::new(),
             root: loaded.root(),
@@ -947,8 +1083,12 @@ mod imp {
         };
         let clock: Arc<dyn autumn_web::time::ClockSource> = Arc::new(autumn_web::time::SystemClock);
         let control = autumn_web::db::create_pool(&target.config.database)
-            .map_err(|e| format!("could not open the control database: {e}"))?
-            .ok_or_else(|| "no control database is configured ([database] url)".to_owned())?;
+            .map_err(|e| {
+                FleetCliError::failed(format_args!("could not open the control database: {e}"))
+            })?
+            .ok_or_else(|| {
+                Refused("no control database is configured ([database] url)".to_owned())
+            })?;
         let replication = FleetReplication::new(
             destination,
             settings,
@@ -959,20 +1099,18 @@ mod imp {
         .with_tombstones(Arc::new(FleetTombstones::new(control, clock)))
         .with_retention_after_delete(target.fleet.replica_retention_after_delete);
         let replication = match replica_key(target)? {
-            Some(template) => replication
-                .with_replica_key(template)
-                .map_err(|e| e.to_string())?,
+            Some(template) => replication.with_replica_key(template)?,
             None => replication,
         };
         Ok(Arc::new(replication))
     }
 
     /// The `[database.fleet] replica_key` of `target`, parsed.
-    fn replica_key(target: &Target) -> Result<Option<ReplicaKeyTemplate>, String> {
+    fn replica_key(target: &Target) -> Result<Option<ReplicaKeyTemplate>, FleetCliError> {
         target
             .fleet
             .replica_key_template()
-            .map_err(|e| e.to_string())
+            .map_err(FleetCliError::failed)
     }
 
     fn restore(
@@ -980,43 +1118,40 @@ mod imp {
         key: &str,
         timestamp: Option<&str>,
         force: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), FleetCliError> {
         // Every check that can refuse runs before the fleet is built.
         if !force {
-            return Err(format!(
+            return Err(Refused(format!(
                 "Restore stopped: this replaces the database file of {key} with its replica \
                  ({} profile).\n  Run again with --force.",
                 target.profile
-            ));
+            )));
         }
-        let at = replica::parse_timestamp(timestamp).map_err(|e| e.to_string())?;
+        let at = replica::parse_timestamp(timestamp)?;
         let loaded = validated_replication(target)?;
         let fleet = target.build(Vec::new())?;
         let key = parse_key(&fleet, key)?;
         // The restore also drops the tombstone of a deleted database.
         let replication = replication_for(target, &loaded)?;
         let prefix = replication.replica_root_of(&key);
-        eprintln!(
-            "  \u{2139} source: {}",
-            loaded.destination().map_err(|e| e.to_string())?.describe()
-        );
+        eprintln!("  \u{2139} source: {}", loaded.destination()?.describe());
         eprintln!("  \u{2139} prefix: {prefix}");
         fleet
             .install_replication(replication)
-            .map_err(|_| "the fleet already replicates".to_owned())?;
+            .map_err(|_| FleetCliError::Failed("the fleet already replicates".to_owned()))?;
 
         let outcome = runtime()?
             .block_on(fleet.restore(&key, at))
             .map_err(|e| match e {
                 FleetError::NotFound { .. } => {
-                    format!("{key} has no replica under {prefix}.")
+                    Refused(format!("{key} has no replica under {prefix}."))
                 }
                 // Windows: another process made the file during the restore.
-                FleetError::AlreadyExists { .. } => format!(
+                FleetError::AlreadyExists { .. } => Refused(format!(
                     "Another process created {key} during the restore. Nothing was \
                      replaced. Stop the app, then run again."
-                ),
-                other => other.to_string(),
+                )),
+                other => other.into(),
             })?;
         eprintln!("  \u{2713} integrity verified.");
         eprintln!(
@@ -1039,51 +1174,51 @@ mod imp {
         source: &Path,
         opts: LocalRestore,
         force: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), FleetCliError> {
         if !force {
-            return Err(format!(
+            return Err(Refused(format!(
                 "Restore stopped: this replaces the database file of {key} with {} ({} \
                  profile).\n  Run again with --force.",
                 source.display(),
                 target.profile
-            ));
+            )));
         }
         // The copy must carry the epoch of the host that owns the slot.
         if target.fleet.ownership.is_some() {
-            return Err(
+            return Err(Refused(
                 "Restore stopped: [database.fleet.ownership] is on, and this command holds no \
                  slot lease.\n  Call `DatabaseFleet::restore_from_file` in the app that owns \
                  the slot."
                     .to_owned(),
-            );
+            ));
         }
         let source = checked_source(source)?;
         target.require_root()?;
         let fleet = target.build(fleet_sources()?)?;
         let remapped = fleet.remapped_migrations();
         if !remapped.is_empty() {
-            return Err(format!(
+            return Err(Refused(format!(
                 "These migrations share a version with another migration: {}.\n  \
                  `autumn fleet restore --from` cannot record them as boot does. Use \
                  `DatabaseFleet::restore_from_file` in the app instead.",
                 remapped.join(", ")
-            ));
+            )));
         }
         let key = parse_key(&fleet, key)?;
         // With replication on, the restore ships a new base snapshot, and
         // reads the tombstone of a deleted key.
         if target.replicated() {
-            let needs = |error: String| {
-                format!(
+            let needs = |error: FleetCliError| {
+                Refused(format!(
                     "Restore stopped: with [replication] on, a restore ships the restored \
                      database and reads its tombstone, and it cannot reach them.\n  {error}"
-                )
+                ))
             };
             let loaded = validated_replication(target).map_err(needs)?;
             let replication = replication_for(target, &loaded).map_err(needs)?;
             fleet
                 .install_replication(replication)
-                .map_err(|_| "the fleet already replicates".to_owned())?;
+                .map_err(|_| FleetCliError::Failed("the fleet already replicates".to_owned()))?;
         }
         let restored = runtime()?.block_on(async {
             let result = fleet.restore_from_file(&key, &source, opts).await;
@@ -1091,21 +1226,7 @@ mod imp {
             fleet.close_all().await;
             result
         });
-        let outcome = restored.map_err(|e| match &e {
-            FleetError::Restore { detail, .. } if detail.contains("is a copy of") => format!(
-                "{e}\n  Nothing was restored. To restore it as {key}, run again with \
-                 --allow-rekey."
-            ),
-            FleetError::Restore { detail, .. } if detail.contains("clear_tombstone") => format!(
-                "{key} was deleted, and its tombstone keeps the replica for undo.\n  Nothing \
-                 was restored. Run again with --clear-tombstone: this purges the old replica."
-            ),
-            FleetError::Migration { .. } => format!(
-                "{e}\n  Nothing was restored. If the file records a plugin migration, call \
-                 `DatabaseFleet::restore_from_file` in the app instead."
-            ),
-            _ => format!("{e}\n  Nothing was restored."),
-        })?;
+        let outcome = restored.map_err(|e| restore_file_error(e, &key))?;
         eprintln!(
             "\u{2713} Restored {key} from {} ({}).",
             source.display(),
@@ -1144,16 +1265,48 @@ mod imp {
         Ok(())
     }
 
+    /// The error of `fleet restore --from`, with what to do next.
+    fn restore_file_error(e: FleetError, key: &FleetDbKey) -> FleetCliError {
+        match &e {
+            FleetError::Restore { detail, .. } if detail.contains("is a copy of") => {
+                FleetCliError::FleetHint {
+                    source: e,
+                    hint: format!(
+                        "Nothing was restored. To restore it as {key}, run again with \
+                     --allow-rekey."
+                    ),
+                }
+            }
+            FleetError::Restore { detail, .. } if detail.contains("clear_tombstone") => {
+                Refused(format!(
+                    "{key} was deleted, and its tombstone keeps the replica for undo.\n  \
+                 Nothing was restored. Run again with --clear-tombstone: this purges the \
+                 old replica."
+                ))
+            }
+            FleetError::Migration { .. } => FleetCliError::FleetHint {
+                source: e,
+                hint: "Nothing was restored. If the file records a plugin migration, call \
+                   `DatabaseFleet::restore_from_file` in the app instead."
+                    .to_owned(),
+            },
+            _ => FleetCliError::FleetHint {
+                source: e,
+                hint: "Nothing was restored.".to_owned(),
+            },
+        }
+    }
+
     /// The `--from` file, checked. It must be a regular file, not a symlink.
     /// On Unix it must belong to root or to this user, and every directory on
     /// the way must pass [`refuse_unsafe_path`]: another user must not swap
     /// the file under the restore. Returns the checked path.
-    fn checked_source(source: &Path) -> Result<PathBuf, String> {
+    fn checked_source(source: &Path) -> Result<PathBuf, FleetCliError> {
         let not_a_file = || {
-            format!(
+            Refused(format!(
                 "Restore stopped: {} is not a file.\n  Nothing was restored.",
                 source.display()
-            )
+            ))
         };
         let meta = source.symlink_metadata().map_err(|_| not_a_file())?;
         if !meta.file_type().is_file() {
@@ -1164,11 +1317,11 @@ mod imp {
             use std::os::unix::fs::MetadataExt as _;
             let me = nix::unistd::geteuid().as_raw();
             if meta.uid() != 0 && meta.uid() != me {
-                return Err(format!(
+                return Err(Refused(format!(
                     "Restore stopped: {} belongs to another user.\n  Restore only a file \
                      that you (or root) own.",
                     source.display()
-                ));
+                )));
             }
             let parent = source
                 .parent()
@@ -1200,17 +1353,19 @@ mod imp {
     /// `fleet lake`: restore the live tenants from `[replication]` into a
     /// scratch lake, run one query, and write CSV. It never builds the fleet,
     /// so the fleet root need not exist.
-    fn lake(target: &Target, args: &LakeArgs<'_>) -> Result<(), String> {
+    fn lake(target: &Target, args: &LakeArgs<'_>) -> Result<(), FleetCliError> {
         let sql = if args.sql == Path::new("-") {
             std::io::read_to_string(std::io::stdin())
-                .map_err(|e| format!("could not read the SQL from stdin: {e}"))?
+                .map_err(FleetCliError::io("could not read the SQL from stdin"))?
         } else {
-            std::fs::read_to_string(args.sql)
-                .map_err(|e| format!("could not read {}: {e}", args.sql.display()))?
+            std::fs::read_to_string(args.sql).map_err(FleetCliError::io(format!(
+                "could not read {}",
+                args.sql.display()
+            )))?
         };
-        let at = replica::parse_timestamp(args.timestamp).map_err(|e| e.to_string())?;
+        let at = replica::parse_timestamp(args.timestamp)?;
         let loaded = validated_replication(target)?;
-        let destination = loaded.destination().map_err(|e| e.to_string())?;
+        let destination = loaded.destination()?;
         eprintln!("  \u{2139} source: {}", destination.describe());
         let listing = autumn_web::fleet_layout::replica_listing(
             &loaded.root(),
@@ -1244,22 +1399,24 @@ mod imp {
         destination: Arc<dyn autumn_web::replication::ReplicaDestination>,
         base: String,
         out: Option<(&Path, std::fs::File)>,
-    ) -> Result<(), String> {
+    ) -> Result<(), FleetCliError> {
         let mut lake = FleetLake::new(destination, base)
             .outside_root(&target.fleet.root)
             .with_workers(args.concurrency);
         if let Some(template) = replica_key(target)? {
-            lake = lake.with_replica_key(template).map_err(|e| e.to_string())?;
+            lake = lake.with_replica_key(template)?;
         }
         if args.markers_only {
             eprintln!("  \u{26a0} --markers-only: deleted tenants come from the markers only");
             lake = lake.markers_only();
         } else {
             let tombstones = control_tombstones(target)?.ok_or_else(|| {
-                "This host has no control database, so the lake cannot read the tombstone \
+                let text =
+                    "This host has no control database, so the lake cannot read the tombstone \
                  rows of deleted tenants.\n  Run where the control database is, or pass \
                  --markers-only to use the markers in object storage only."
-                    .to_owned()
+                        .to_owned();
+                Refused(text)
             })?;
             lake = lake.with_tombstones(tombstones);
         }
@@ -1276,21 +1433,20 @@ mod imp {
             lake = lake.with_scratch_dir(scratch);
         }
 
-        let snapshot = runtime()?
-            .block_on(lake.materialize())
-            .map_err(|e| e.to_string())?;
+        let snapshot = runtime()?.block_on(lake.materialize())?;
         report_load(&snapshot);
         if let Some(keep) = args.keep {
-            snapshot.persist(keep).map_err(|e| e.to_string())?;
+            snapshot.persist(keep)?;
             eprintln!("  \u{2139} lake kept at {}", keep.display());
         }
         let rows = match out {
             Some((path, file)) => {
                 let mut writer = std::io::BufWriter::new(file);
                 let rows = write_csv(&snapshot, sql, &mut writer)?;
-                writer
-                    .flush()
-                    .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+                writer.flush().map_err(FleetCliError::io(format!(
+                    "could not write {}",
+                    path.display()
+                )))?;
                 rows
             }
             None => {
@@ -1299,7 +1455,7 @@ mod imp {
                 let rows = write_csv(&snapshot, sql, &mut writer)?;
                 writer
                     .flush()
-                    .map_err(|e| format!("could not write stdout: {e}"))?;
+                    .map_err(FleetCliError::io("could not write stdout"))?;
                 rows
             }
         };
@@ -1308,9 +1464,12 @@ mod imp {
     }
 
     /// Refuse a `--keep` path that exists or is under the fleet root.
-    fn refuse_keep(keep: &Path, root: &str) -> Result<(), String> {
+    fn refuse_keep(keep: &Path, root: &str) -> Result<(), FleetCliError> {
         if keep.exists() {
-            return Err(format!("--keep {} already exists.", keep.display()));
+            return Err(Refused(format!(
+                "--keep {} already exists.",
+                keep.display()
+            )));
         }
         let parent = match keep.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -1318,22 +1477,22 @@ mod imp {
         };
         let parent = parent
             .canonicalize()
-            .map_err(|e| format!("--keep {}: {e}", keep.display()))?;
+            .map_err(FleetCliError::io(format!("--keep {}", keep.display())))?;
         if let Ok(root) = Path::new(root).canonicalize()
             && parent.starts_with(&root)
         {
-            return Err(format!(
+            return Err(Refused(format!(
                 "--keep {} is under the fleet root {}.",
                 keep.display(),
                 root.display()
-            ));
+            )));
         }
         Ok(())
     }
 
     /// The tombstone rows of the control database, when it is on this host.
     /// A missing file is not created.
-    fn control_tombstones(target: &Target) -> Result<Option<Arc<FleetTombstones>>, String> {
+    fn control_tombstones(target: &Target) -> Result<Option<Arc<FleetTombstones>>, FleetCliError> {
         let Some(url) = target.config.database.effective_primary_url() else {
             return Ok(None);
         };
@@ -1341,14 +1500,18 @@ mod imp {
             return Ok(None);
         }
         let control = autumn_web::db::create_pool(&target.config.database)
-            .map_err(|e| format!("could not open the control database: {e}"))?
-            .ok_or_else(|| "no control database is configured ([database] url)".to_owned())?;
+            .map_err(|e| {
+                FleetCliError::failed(format_args!("could not open the control database: {e}"))
+            })?
+            .ok_or_else(|| {
+                Refused("no control database is configured ([database] url)".to_owned())
+            })?;
         let clock: Arc<dyn autumn_web::time::ClockSource> = Arc::new(autumn_web::time::SystemClock);
         Ok(Some(Arc::new(FleetTombstones::new(control, clock))))
     }
 
     /// Create `path` for writing, owner-only on unix. Never replace a file.
-    fn create_private(path: &Path) -> Result<std::fs::File, String> {
+    fn create_private(path: &Path) -> Result<std::fs::File, FleetCliError> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -1356,9 +1519,10 @@ mod imp {
             use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
-        options
-            .open(path)
-            .map_err(|e| format!("could not create {}: {e}", path.display()))
+        options.open(path).map_err(FleetCliError::io(format!(
+            "could not create {}",
+            path.display()
+        )))
     }
 
     /// Write the result of `sql` as CSV. Returns the number of rows.
@@ -1366,34 +1530,32 @@ mod imp {
         snapshot: &LakeSnapshot,
         sql: &str,
         writer: &mut impl std::io::Write,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, FleetCliError> {
         let mut failed: Option<std::io::Error> = None;
         let mut header = false;
-        let rows = snapshot
-            .for_each_row(sql, |columns, row| {
-                let mut line = String::new();
-                if !header {
-                    header = true;
-                    line = csv_line(columns.iter().map(|c| csv_field(c)));
+        let rows = snapshot.for_each_row(sql, |columns, row| {
+            let mut line = String::new();
+            if !header {
+                header = true;
+                line = csv_line(columns.iter().map(|c| csv_field(c)));
+            }
+            line.push_str(&csv_line(row.iter().map(csv_value)));
+            match writer.write_all(line.as_bytes()) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(e) => {
+                    failed = Some(e);
+                    ControlFlow::Break(())
                 }
-                line.push_str(&csv_line(row.iter().map(csv_value)));
-                match writer.write_all(line.as_bytes()) {
-                    Ok(()) => ControlFlow::Continue(()),
-                    Err(e) => {
-                        failed = Some(e);
-                        ControlFlow::Break(())
-                    }
-                }
-            })
-            .map_err(|e| e.to_string())?;
+            }
+        })?;
         if let Some(e) = failed {
-            return Err(format!("could not write the CSV: {e}"));
+            return Err(FleetCliError::io("could not write the CSV")(e));
         }
         if !header {
-            let columns = snapshot.columns(sql).map_err(|e| e.to_string())?;
+            let columns = snapshot.columns(sql)?;
             writer
                 .write_all(csv_line(columns.iter().map(|c| csv_field(c))).as_bytes())
-                .map_err(|e| format!("could not write the CSV: {e}"))?;
+                .map_err(FleetCliError::io("could not write the CSV"))?;
         }
         Ok(rows)
     }
@@ -1548,7 +1710,10 @@ mod imp {
                 "tenantx/a",
             ] {
                 let err = parse_key(&tenants, raw).unwrap_err();
-                assert!(err.contains("not a database name"), "{raw}: {err}");
+                assert!(
+                    err.to_string().contains("not a database name"),
+                    "{raw}: {err}"
+                );
             }
             let (_tmp, slots) = fleet(FleetMode::Slot);
             assert!(parse_key(&slots, "slot:16384").is_err());

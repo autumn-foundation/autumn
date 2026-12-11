@@ -2191,6 +2191,18 @@ jobs:
           )
           grep -qE 'test result: ok\. 2 passed' "${RUNNER_TEMP}/pg-admin-retry-key.log" \
             || { echo "::error::the pg admin-retry key tests did not all run — the ci.yml filters no longer match"; exit 1; }
+          # The cached job statements (`db::cached_sql`) on every claim and
+          # settle path are `--lib`: they drive the crate-private claim, renew
+          # and nack functions. Named by full path, with a pass count.
+          (
+            set -o pipefail
+            cargo test -p autumn-web --features "test-support,offline-sync,ws,mail,redis,i18n" --lib -- \
+              --ignored --test-threads=1 \
+              job::tests::pg::pg_cached_statements_cover_every_claim_and_settle_path \
+              | tee "${RUNNER_TEMP}/pg-cached-statements.log"
+          )
+          grep -qE 'test result: ok\. 1 passed' "${RUNNER_TEMP}/pg-cached-statements.log" \
+            || { echo "::error::the pg cached-statement test did not run — the ci.yml filter no longer matches"; exit 1; }
           # The migration lock_timeout + retry suite (#3057) is `--lib`: it
           # drives the migrator's private retry policy. Named by full path,
           # with a pass count, for the same reason as the suites above.
@@ -3003,6 +3015,16 @@ jobs:
             --test integration_tests -- --ignored framework_retention_pg:: \
             | tee "$RUNNER_TEMP/retention-pg-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/retention-pg-cov.log"
+          cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
+            --test integration_tests -- --ignored pg_job_statement_cache:: \
+            | tee "$RUNNER_TEMP/pg-job-statement-cache-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/pg-job-statement-cache-cov.log"
+          cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
+            --lib -- --ignored --test-threads=1 \
+            job::tests::pg::pg_cached_statements_cover_every_claim_and_settle_path \
+            job::tests::pg::pg_enqueue_claim_ack_roundtrip \
+            | tee "$RUNNER_TEMP/pg-job-cached-lib-cov.log"
+          grep -Eq "test result: ok\. 2 passed" "$RUNNER_TEMP/pg-job-cached-lib-cov.log"
           # Issue #3325: the paged comment read, its page lookup and the
           # router's page paths run only in these Docker tests of the
           # consolidated binary. A filter that matches nothing exits 0, so
@@ -3120,6 +3142,11 @@ jobs:
             tests::routes_with_an_unknown_format \
             | tee "$RUNNER_TEMP/cli-exit-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-cov.log"
+          # The `exit_contract_` tests run the real binary for each failure a
+          # converted command returns to `main`. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- exit_contract_ \
+            | tee "$RUNNER_TEMP/cli-exit-e2e-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-e2e-cov.log"
           # Same gap for `autumn iroh` and the `monitor`/`export` iroh URLs.
           # They compile only with the CLI's `iroh` feature. Check the count.
           cargo llvm-cov --no-report -p autumn-cli --features iroh --bin autumn -- \
@@ -3217,7 +3244,7 @@ jobs:
           # Issue #3232: same gap for `autumn fleet` (its clap shape and the
           # Postgres-build stub) and the `db::replica` config loader it shares.
           # Check the count.
-          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- fleet::imp::tests \
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- fleet::imp::tests fleet::tests:: \
             tests::fleet_subcommands db::replica:: \
             | tee "$RUNNER_TEMP/cli-fleet-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-fleet-cov.log"
@@ -3325,7 +3352,7 @@ jobs:
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-assets-cov.log"
           # Same gap for `autumn canary verdict` (`canary_verdict::`): the log
           # parser, the verdict and the exit codes. Check the count.
-          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: \
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: parse_canary_verdict \
             | tee "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           # Same gap for `autumn slo check` (`slo::check::`): the log grader,
@@ -3333,6 +3360,12 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: \
             | tee "$RUNNER_TEMP/cli-slo-check-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-slo-check-cov.log"
+          # Same gap for `autumn logs triage` (`logs_triage::`, plus its clap
+          # parse test in main.rs): the parser, the grouping, the baseline
+          # match and the exit codes. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- logs_triage:: parse_logs_triage \
+            | tee "$RUNNER_TEMP/cli-logs-triage-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-logs-triage-cov.log"
           # PR #3774: same gap for `routes::run_dump_mode`, which runs through
           # the `cli_tests` binary (it spawns the real `autumn` binary, which no
           # other lane instruments). Check the count.
@@ -3908,6 +3941,61 @@ jobs:
           check /feedback 200 '' origin -X POST -d msg=hi
           curl -s -D - -o /dev/null http://127.0.0.1:8788/greet/ada | grep -qi '^x-frame-options: DENY' \
             || { echo "::error::the probed security headers are missing at the edge"; exit 1; }
+      - name: autumn edge bundle --store durable-object runs in workerd
+        # ADR-0058: one SQLite-backed Durable Object per subdomain tenant. A
+        # signed publish lands in its tenant's object and the capsule reads it
+        # there; a bad signature is refused, an older version is skipped,
+        # another tenant misses, and a host with no tenant goes to the origin.
+        working-directory: examples/edge-greeting
+        run: |
+          wait_for() {
+            for _ in $(seq 1 120); do curl -sf -o /dev/null "$1" && return 0; sleep 1; done
+            echo "::error::$1 did not answer"; return 1
+          }
+          curl -sf -o /dev/null http://127.0.0.1:3000/greet/ci || {
+            ../../target/debug/edge-greeting &
+            wait_for http://127.0.0.1:3000/greet/ci
+          }
+          out="$RUNNER_TEMP/edge-bundle-do"
+          ../../target/debug/autumn edge bundle \
+            --capsule ../../target/wasm32-wasip1/release/edge-capsule.wasm \
+            --origin http://127.0.0.1:3000 --out "$out" --store durable-object
+          cd "$out"
+          secret=ci-publish-secret
+          printf 'EDGE_PUBLISH_SECRET=%s\n' "$secret" > .dev.vars
+          npx --yes wrangler@4.152.0 dev --port 8789 --ip 127.0.0.1 > wrangler.log 2>&1 &
+          wait_for http://127.0.0.1:8789/greet/ci
+          fail() { cat wrangler.log; cat publish.txt 2>/dev/null; echo "::error::$1"; exit 1; }
+          body() { # version, value
+            printf '{"shard":"acme","version":%s,"entries":[{"key":"greeting","value_b64":"%s"}]}' \
+              "$1" "$(printf '%s' "$2" | base64)"
+          }
+          publish() { # body, secret; prints the status
+            ts=$(date +%s)
+            sig=$(printf '%s.%s' "$ts" "$1" | openssl dgst -sha256 -hmac "$2" -hex | sed 's/^.* //')
+            curl -s -o publish.txt -w '%{http_code}' -X POST \
+              -H "x-autumn-edge-timestamp: $ts" -H "x-autumn-edge-signature: v1=$sig" \
+              --data-binary "$1" http://127.0.0.1:8789/__autumn/edge/publish
+          }
+          note() { # host; the body of GET /note/greeting, and `origin` or `edge`
+            headers=$(curl -s -D - -o page.txt -H "Host: $1:8789" http://127.0.0.1:8789/note/greeting)
+            lane=edge; printf '%s' "$headers" | grep -qi '^x-request-id:' && lane=origin
+            printf '%s %s' "$lane" "$(cat page.txt)"
+          }
+          [ "$(publish "$(body 2 'acme note')" wrong-secret)" = 401 ] || fail "a bad signature was taken"
+          [ "$(publish "$(body 2 'acme note')" "$secret")" = 200 ] || fail "a signed publish was refused"
+          grep -q '"written":1' publish.txt || fail "the publish wrote nothing"
+          [ "$(publish "$(body 1 'older')" "$secret")" = 200 ] || fail "an older publish was refused"
+          grep -q '"stale":1' publish.txt || fail "an older publish was not skipped"
+          case "$(note acme.localhost)" in
+            "edge greeting: acme note") ;; *) fail "acme: $(note acme.localhost)" ;;
+          esac
+          case "$(note globex.localhost)" in
+            "edge greeting: (not cached at this replica)") ;; *) fail "globex: $(note globex.localhost)" ;;
+          esac
+          case "$(note localhost)" in
+            origin*) ;; *) fail "no tenant: $(note localhost)" ;;
+          esac
 
   sqlite-fleet-windows:
     name: SQLite fleet (windows-latest)

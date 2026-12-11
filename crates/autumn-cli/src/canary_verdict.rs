@@ -23,8 +23,13 @@
 //! streamed, so memory stays at the size of the two sketches whatever the
 //! length of the logs.
 //!
-//! Exit codes: `0` the canary is not slower, `2` it is slower than chance
-//! allows at the chosen significance, `1` an input could not be read.
+//! With `--errors` the lines' `status` fields are counted too, and the canary
+//! also fails when it answers `5xx` more often than stable ([`errors`]): a
+//! canary that fails fast looks faster, not slower.
+//!
+//! Exit codes: `0` the canary is not slower (and, with `--errors`, fails no
+//! more requests), `2` it is slower or fails more than chance allows at the
+//! chosen significance, `1` an input could not be read.
 
 use std::fmt::{self, Write as _};
 use std::io::BufRead;
@@ -33,9 +38,11 @@ use std::path::Path;
 use autumn_sketch::drift::{self, Drift};
 use autumn_sketch::quantiles::DdSketch;
 
+pub mod errors;
 pub mod routes;
 
-/// The exit code for a canary that is significantly slower.
+/// The exit code for a canary that is significantly slower, or fails
+/// significantly more requests.
 pub const EXIT_SLOWER: i32 = 2;
 
 /// Options for `autumn canary verdict`.
@@ -58,6 +65,9 @@ pub struct VerdictOptions<'a> {
     /// With `by_route`, the most routes kept apart before the rest share one
     /// sketch.
     pub max_routes: usize,
+    /// Also test the canary's server error rate against stable's
+    /// ([`errors`]). The significance is split over the two tests.
+    pub errors: bool,
 }
 
 /// The latencies read from one log.
@@ -66,6 +76,10 @@ pub struct Samples {
     pub sketch: DdSketch,
     /// Lines that held no latency (not blank, not a comment).
     pub unreadable: u64,
+    /// Requests whose line also carried a `status`.
+    pub with_status: u64,
+    /// Of those, the ones whose status was a server error (`5xx`).
+    pub server_errors: u64,
 }
 
 /// The outcome of comparing two logs.
@@ -75,6 +89,8 @@ pub struct Verdict {
     pub candidate: Samples,
     pub drift: Drift,
     pub significance: f64,
+    /// The server error test, when asked for.
+    pub errors: Option<errors::ErrorTest>,
 }
 
 impl Verdict {
@@ -90,6 +106,18 @@ impl Verdict {
     pub fn critical(&self) -> f64 {
         self.drift.one_sided_critical_distance(self.significance)
     }
+
+    /// Whether the canary fails more requests than chance allows.
+    #[must_use]
+    pub fn has_more_errors(&self) -> bool {
+        self.errors.is_some_and(|test| test.has_more_errors())
+    }
+
+    /// Whether the canary should be rolled back.
+    #[must_use]
+    pub fn fails(&self) -> bool {
+        self.is_slower() || self.has_more_errors()
+    }
 }
 
 /// Why a verdict could not be reached.
@@ -102,6 +130,8 @@ pub enum VerdictError {
     },
     /// A log held no latency at all.
     Empty { which: &'static str },
+    /// `--errors` was asked for and a log held no request with a status.
+    NoStatus { which: &'static str },
 }
 
 impl fmt::Display for VerdictError {
@@ -112,6 +142,11 @@ impl fmt::Display for VerdictError {
                 f,
                 "the {which} log holds no latency (expected a number, a JSON line \
                  with `duration_ms`, or a `duration_ms: ` / `duration_ms=` pair per line)"
+            ),
+            Self::NoStatus { which } => write!(
+                f,
+                "the {which} log holds no request with a `status` field, so --errors \
+                 cannot count its server errors (point it at the access log)"
             ),
         }
     }
@@ -127,6 +162,8 @@ impl std::error::Error for VerdictError {}
 pub fn read_samples(reader: impl BufRead, accuracy: f64) -> std::io::Result<Samples> {
     let mut sketch = DdSketch::new(accuracy);
     let mut unreadable = 0u64;
+    let mut with_status = 0u64;
+    let mut server_errors = 0u64;
     for line in reader.lines() {
         let line = line?;
         let trimmed = line.trim();
@@ -137,11 +174,43 @@ pub fn read_samples(reader: impl BufRead, accuracy: f64) -> std::io::Result<Samp
             continue;
         }
         match latency_ms(trimmed) {
-            Some(ms) if ms.is_finite() && ms >= 0.0 => sketch.observe(ms),
+            Some(ms) if ms.is_finite() && ms >= 0.0 => {
+                sketch.observe(ms);
+                if let Some(status) = status_code(trimmed) {
+                    with_status = with_status.saturating_add(1);
+                    if errors::is_server_error(status) {
+                        server_errors = server_errors.saturating_add(1);
+                    }
+                }
+            }
             _ => unreadable = unreadable.saturating_add(1),
         }
     }
-    Ok(Samples { sketch, unreadable })
+    Ok(Samples {
+        sketch,
+        unreadable,
+        with_status,
+        server_errors,
+    })
+}
+
+/// The HTTP status on one access-log line: a JSON `status` (number or
+/// string, top level or under `fields`), or a text `status=` / `status: `.
+pub fn status_code(line: &str) -> Option<u16> {
+    if line.starts_with('{') {
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        let status = value
+            .get("status")
+            .or_else(|| value.get("fields")?.get("status"))?;
+        let status = status.as_u64().or_else(|| status.as_str()?.parse().ok())?;
+        return u16::try_from(status).ok();
+    }
+    let plain = if line.contains('\u{1b}') {
+        std::borrow::Cow::Owned(strip_ansi(line))
+    } else {
+        std::borrow::Cow::Borrowed(line)
+    };
+    routes::text_field(&plain, "status")?.parse().ok()
 }
 
 /// The `at <file>:<line>` and `in <span>` lines the pretty format writes
@@ -243,7 +312,34 @@ pub fn judge(
         candidate,
         drift,
         significance,
+        errors: None,
     })
+}
+
+/// Compares two sets of samples by latency and by server errors, each test
+/// at half of `significance` so the pair keeps its false-alarm rate.
+///
+/// # Errors
+///
+/// [`VerdictError::Empty`] when either side has no latency,
+/// [`VerdictError::NoStatus`] when either side has no status.
+pub fn judge_with_errors(
+    baseline: Samples,
+    candidate: Samples,
+    significance: f64,
+) -> Result<Verdict, VerdictError> {
+    let half = significance / 2.0;
+    let mut verdict = judge(baseline, candidate, half)?;
+    for (which, samples) in [
+        ("baseline", &verdict.baseline),
+        ("candidate", &verdict.candidate),
+    ] {
+        if samples.with_status == 0 {
+            return Err(VerdictError::NoStatus { which });
+        }
+    }
+    verdict.errors = errors::ErrorTest::compare(&verdict.baseline, &verdict.candidate, half);
+    Ok(verdict)
 }
 
 /// The human report of a verdict.
@@ -293,7 +389,26 @@ pub fn render(verdict: &Verdict) -> String {
         verdict.significance
     );
     let _ = writeln!(out, "   Speedup  {:.3}", verdict.drift.speedup());
+    if let Some(test) = &verdict.errors {
+        out.push_str(&test.render());
+        let _ = writeln!(
+            out,
+            "   (each test at significance {}, {} overall)",
+            verdict.significance,
+            verdict.significance * 2.0
+        );
+    }
     let _ = writeln!(out);
+    if let Some(test) = verdict.errors.filter(errors::ErrorTest::has_more_errors) {
+        let (stable, canary) = test.rates();
+        let _ = writeln!(
+            out,
+            "   \u{274C} MORE ERRORS: {:.2}% of the canary's requests were 5xx, \
+             against {:.2}% of stable's. Roll back.",
+            canary * 100.0,
+            stable * 100.0
+        );
+    }
     if verdict.is_slower() {
         let _ = writeln!(
             out,
@@ -305,6 +420,12 @@ pub fn render(verdict: &Verdict) -> String {
         let _ = writeln!(
             out,
             "   \u{2705} NOT SLOWER: the canary's latencies are within chance of stable's."
+        );
+    }
+    if verdict.errors.is_some() && !verdict.has_more_errors() {
+        let _ = writeln!(
+            out,
+            "   \u{2705} NO MORE ERRORS: the canary's 5xx rate is within chance of stable's."
         );
     }
     out
@@ -332,7 +453,11 @@ pub fn run(opts: &VerdictOptions<'_>) -> i32 {
     }
     let verdict = read_file(opts.baseline, "baseline", opts.accuracy).and_then(|baseline| {
         let candidate = read_file(opts.candidate, "candidate", opts.accuracy)?;
-        judge(baseline, candidate, opts.significance)
+        if opts.errors {
+            judge_with_errors(baseline, candidate, opts.significance)
+        } else {
+            judge(baseline, candidate, opts.significance)
+        }
     });
     let verdict = match verdict {
         Ok(verdict) => verdict,
@@ -342,17 +467,12 @@ pub fn run(opts: &VerdictOptions<'_>) -> i32 {
         }
     };
     eprint!("{}", render(&verdict));
-    if !verdict.is_slower() {
+    if !verdict.fails() {
         return 0;
     }
     if opts.rollback {
         eprintln!();
-        let reason = format!(
-            "autumn canary verdict: slowdown {:.3} > {:.3} at significance {}",
-            verdict.drift.slowdown(),
-            verdict.critical(),
-            verdict.significance
-        );
+        let reason = rollback_reason(&verdict);
         crate::canary::run_rollback(&crate::canary::RollbackOptions {
             reason: Some(&reason),
             requested_by: Some("autumn canary verdict"),
@@ -360,6 +480,30 @@ pub fn run(opts: &VerdictOptions<'_>) -> i32 {
         });
     }
     EXIT_SLOWER
+}
+
+/// The reason written into the rollback flag: every test that failed.
+fn rollback_reason(verdict: &Verdict) -> String {
+    let mut reasons = Vec::new();
+    if verdict.is_slower() {
+        reasons.push(format!(
+            "slowdown {:.3} > {:.3} at significance {}",
+            verdict.drift.slowdown(),
+            verdict.critical(),
+            verdict.significance
+        ));
+    }
+    if let Some(test) = verdict.errors.filter(errors::ErrorTest::has_more_errors) {
+        let (stable, canary) = test.rates();
+        reasons.push(format!(
+            "5xx rate {:.2}% vs stable {:.2}% (p {:.1e} < {})",
+            canary * 100.0,
+            stable * 100.0,
+            test.p_value,
+            test.significance
+        ));
+    }
+    format!("autumn canary verdict: {}", reasons.join("; "))
 }
 
 #[cfg(test)]
@@ -508,6 +652,7 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             by_route: false,
             min_requests: 30,
             max_routes: 64,
+            errors: false,
         };
         assert_eq!(run(&opts), EXIT_SLOWER);
         let signal = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
@@ -526,6 +671,197 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
         assert!(!flag.exists());
     }
 
+    fn access_log(requests: u32, error_every: Option<u32>, ms: impl Fn(u32) -> f64) -> String {
+        (0..requests).fold(String::new(), |mut out, i| {
+            let status = match error_every {
+                Some(every) if i % every == 0 => 500,
+                _ => 200,
+            };
+            let _ = writeln!(
+                out,
+                r#"{{"level":"INFO","fields":{{"message":"request served","method":"GET","route":"/","status":{status},"duration_ms":{}}}}}"#,
+                ms(i)
+            );
+            out
+        })
+    }
+
+    #[test]
+    fn reads_the_status_in_every_log_format() {
+        for (line, status) in [
+            (r#"{"fields":{"status":503,"duration_ms":1}}"#, Some(503)),
+            (r#"{"status":"404","duration_ms":1}"#, Some(404)),
+            (
+                "INFO request served method=GET status=200 duration_ms=3",
+                Some(200),
+            ),
+            (
+                "request served, method: GET, status: 502, duration_ms: 12.5",
+                Some(502),
+            ),
+            (
+                "\u{1b}[2mstatus\u{1b}[0m=500 \u{1b}[2mduration_ms\u{1b}[0m=1",
+                Some(500),
+            ),
+            ("12.5", None),
+            (r#"{"duration_ms":1}"#, None),
+            (r#"{"status":70000,"duration_ms":1}"#, None),
+            ("http_status=500 duration_ms=1", None),
+        ] {
+            assert_eq!(status_code(line), status, "{line}");
+        }
+        let s = samples(&access_log(100, Some(10), |_| 5.0));
+        assert_eq!((s.with_status, s.server_errors), (100, 10));
+        // A line without a latency is not a request, whatever its status.
+        let s = samples("{\"status\":500}\n12.5\n");
+        assert_eq!((s.with_status, s.server_errors, s.unreadable), (0, 0, 1));
+    }
+
+    #[test]
+    fn a_canary_that_fails_fast_passes_latency_and_fails_errors() {
+        let stable = || samples(&access_log(2_000, Some(1_000), |i| f64::from(i % 100 + 10)));
+        // A tenth of the canary's requests are 500s answered at once.
+        let canary = || {
+            samples(&access_log(500, Some(10), |i| {
+                if i % 10 == 0 {
+                    0.5
+                } else {
+                    f64::from(i % 100 + 10)
+                }
+            }))
+        };
+        let latency_only = judge(stable(), canary(), 0.01).unwrap();
+        assert!(!latency_only.fails(), "{}", render(&latency_only));
+        assert!(latency_only.errors.is_none());
+
+        let verdict = judge_with_errors(stable(), canary(), 0.01).unwrap();
+        assert!(!verdict.is_slower());
+        assert!(verdict.has_more_errors());
+        assert!(verdict.fails());
+        assert!((verdict.significance - 0.005).abs() < f64::EPSILON);
+        let text = render(&verdict);
+        assert!(
+            text.contains(
+                "MORE ERRORS: 10.00% of the canary's requests were 5xx, against 0.10% of stable's"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("NOT SLOWER"), "{text}");
+        assert!(
+            text.contains("each test at significance 0.005, 0.01 overall"),
+            "{text}"
+        );
+        assert!(
+            rollback_reason(&verdict)
+                .starts_with("autumn canary verdict: 5xx rate 10.00% vs stable 0.10%")
+        );
+    }
+
+    #[test]
+    fn the_same_error_rate_is_not_more_errors() {
+        let verdict = judge_with_errors(
+            samples(&access_log(2_000, Some(100), |i| f64::from(i % 50))),
+            samples(&access_log(500, Some(100), |i| f64::from(i % 50))),
+            0.01,
+        )
+        .unwrap();
+        assert!(!verdict.fails());
+        assert!(render(&verdict).contains("NO MORE ERRORS"));
+    }
+
+    #[test]
+    fn slower_and_failing_names_both_in_the_rollback_reason() {
+        let verdict = judge_with_errors(
+            samples(&access_log(1_000, None, |i| f64::from(i % 100 + 1))),
+            samples(&access_log(1_000, Some(5), |i| {
+                f64::from(i % 100 + 1) * 3.0
+            })),
+            0.01,
+        )
+        .unwrap();
+        assert!(verdict.is_slower() && verdict.has_more_errors());
+        let reason = rollback_reason(&verdict);
+        assert!(
+            reason.contains("slowdown") && reason.contains("; 5xx rate"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn errors_need_a_status_on_both_sides() {
+        let err = judge_with_errors(
+            samples("1\n2\n"),
+            samples(&access_log(10, None, |_| 1.0)),
+            0.01,
+        )
+        .unwrap_err();
+        assert!(matches!(err, VerdictError::NoStatus { which: "baseline" }));
+        let err = judge_with_errors(
+            samples(&access_log(10, None, |_| 1.0)),
+            samples("1\n2\n"),
+            0.01,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("candidate log holds no request with a `status`"),
+            "{err}"
+        );
+        let err = judge_with_errors(samples(""), samples("1\n"), 0.01).unwrap_err();
+        assert!(matches!(err, VerdictError::Empty { which: "baseline" }));
+    }
+
+    #[test]
+    fn run_with_errors_exits_two_and_writes_the_rollback_flag() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stable = tmp.path().join("stable.log");
+        let canary = tmp.path().join("canary.log");
+        let flag = tmp.path().join("rollback.json");
+        std::fs::write(
+            &stable,
+            access_log(1_000, None, |i| f64::from(i % 100 + 10)),
+        )
+        .unwrap();
+        std::fs::write(
+            &canary,
+            access_log(1_000, Some(4), |i| f64::from(i % 100 + 10)),
+        )
+        .unwrap();
+        let opts = VerdictOptions {
+            baseline: &stable,
+            candidate: &canary,
+            significance: 0.01,
+            accuracy: 0.01,
+            rollback: true,
+            flag_file: Some(&flag),
+            by_route: false,
+            min_requests: 30,
+            max_routes: 64,
+            errors: true,
+        };
+        assert_eq!(run(&opts), EXIT_SLOWER);
+        let reason = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
+            .unwrap()
+            .unwrap()
+            .reason
+            .unwrap();
+        assert!(reason.contains("5xx rate 25.00%"), "{reason}");
+
+        // Without --errors the same logs pass, and a log without statuses
+        // under --errors cannot be judged.
+        std::fs::remove_file(&flag).unwrap();
+        assert_eq!(
+            run(&VerdictOptions {
+                errors: false,
+                ..opts
+            }),
+            0
+        );
+        assert!(!flag.exists());
+        std::fs::write(&stable, "10\n20\n").unwrap();
+        assert_eq!(run(&opts), 1);
+    }
+
     #[test]
     fn run_exits_one_on_a_missing_log() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -540,6 +876,7 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             by_route: false,
             min_requests: 30,
             max_routes: 64,
+            errors: false,
         };
         assert_eq!(run(&opts), 1);
     }

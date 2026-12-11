@@ -5713,6 +5713,259 @@ async fn job_admin_history_limit_evicts_finished_jobs_keeping_active() {
     assert_eq!(snapshot.enqueued.records[0].id, active_id);
 }
 
+fn job_admin_record_ids(backend: &JobAdminMemoryBackend) -> std::collections::BTreeSet<String> {
+    backend
+        .inner
+        .read()
+        .expect("job admin lock")
+        .records
+        .keys()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn job_admin_history_limit_keeps_an_active_backlog_larger_than_the_limit() {
+    let backend = JobAdminMemoryBackend::new_for_test(3);
+    let done = backend.record_enqueue_for_test("done", serde_json::json!({}), 1, 1);
+    backend.record_start_for_test(&done, 1);
+    let backlog: Vec<String> = (0..5)
+        .map(|n| backend.record_enqueue_for_test("queued", serde_json::json!({ "n": n }), 1, 3))
+        .collect();
+    backend.record_success_for_test(&done);
+
+    let query = JobAdminQuery {
+        per_page: 100,
+        ..JobAdminQuery::default()
+    };
+    let snapshot = backend.snapshot_sync(&query);
+    assert_eq!(snapshot.enqueued.total, 5, "every queued job survives");
+    assert_eq!(snapshot.completed.total, 0, "the finished job is evicted");
+
+    // Once the backlog drains, the store keeps the newest finished jobs up to the limit.
+    for id in &backlog {
+        backend.record_start_for_test(id, 1);
+        backend.record_success_for_test(id);
+    }
+    assert_eq!(
+        job_admin_record_ids(&backend),
+        backlog[2..].iter().cloned().collect(),
+        "the three jobs that finished last are kept"
+    );
+}
+
+#[test]
+fn job_admin_history_limit_evicts_the_job_that_finished_first() {
+    let backend = JobAdminMemoryBackend::new_for_test(3);
+    let ids: Vec<String> = (0..3)
+        .map(|n| backend.record_enqueue_for_test("work", serde_json::json!({ "n": n }), 1, 1))
+        .collect();
+    for id in &ids {
+        backend.record_start_for_test(id, 1);
+    }
+    backend.record_success_for_test(&ids[2]);
+    backend.record_success_for_test(&ids[0]);
+    backend.record_success_for_test(&ids[1]);
+
+    let next = backend.record_enqueue_for_test("work", serde_json::json!({ "n": 3 }), 1, 1);
+    assert_eq!(
+        job_admin_record_ids(&backend),
+        [ids[0].clone(), ids[1].clone(), next].into_iter().collect(),
+        "the job that finished first is the one evicted"
+    );
+}
+
+#[test]
+fn job_admin_history_limit_evicts_canceled_failed_and_deduplicated_jobs() {
+    let backend = JobAdminMemoryBackend::new_for_test(1);
+    let canceled = backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 1);
+    backend.cancel_enqueued(&canceled).expect("cancel");
+    let failed = backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 1);
+    assert!(
+        !job_admin_record_ids(&backend).contains(&canceled),
+        "an operator-canceled job is evictable"
+    );
+    backend.record_start_for_test(&failed, 1);
+    backend.record_failure_for_test(&failed, "boom");
+    let deduplicated = backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 1);
+    assert!(
+        !job_admin_record_ids(&backend).contains(&failed),
+        "a failed job is evictable"
+    );
+    backend.record_deduplicated(&deduplicated);
+    let runtime_canceled = backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 1);
+    assert!(
+        !job_admin_record_ids(&backend).contains(&deduplicated),
+        "a deduplicated job is evictable"
+    );
+    backend.record_cancelled(&runtime_canceled);
+    let last = backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 1);
+    assert_eq!(
+        job_admin_record_ids(&backend),
+        std::iter::once(last).collect(),
+        "a job canceled at runtime is evictable"
+    );
+}
+
+#[test]
+fn job_admin_history_limit_keeps_a_finished_job_that_was_requeued() {
+    let backend = JobAdminMemoryBackend::new_for_test(1);
+    let requeued = backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 3);
+    backend.record_start_for_test(&requeued, 1);
+    backend.record_success_for_test(&requeued);
+    let _ = backend.record_requeued(&requeued, 2);
+
+    let other = backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 3);
+    assert_eq!(
+        job_admin_record_ids(&backend),
+        [requeued.clone(), other.clone()].into_iter().collect(),
+        "a requeued job is active again and must not be evicted"
+    );
+
+    backend.record_start_for_test(&requeued, 2);
+    backend.record_success_for_test(&requeued);
+    assert_eq!(
+        job_admin_record_ids(&backend),
+        std::iter::once(other).collect(),
+        "once it finishes again it is evictable again"
+    );
+}
+
+#[derive(Debug, Clone, Copy)]
+enum JobAdminHistoryOp {
+    Enqueue,
+    Start(usize),
+    Succeed(usize),
+    Fail(usize),
+    Cancel(usize),
+    Requeue(usize),
+}
+
+fn job_admin_history_op() -> impl proptest::strategy::Strategy<Value = JobAdminHistoryOp> {
+    use proptest::prelude::*;
+    prop_oneof![
+        3 => Just(JobAdminHistoryOp::Enqueue),
+        2 => any::<usize>().prop_map(JobAdminHistoryOp::Start),
+        2 => any::<usize>().prop_map(JobAdminHistoryOp::Succeed),
+        1 => any::<usize>().prop_map(JobAdminHistoryOp::Fail),
+        1 => any::<usize>().prop_map(JobAdminHistoryOp::Cancel),
+        1 => any::<usize>().prop_map(JobAdminHistoryOp::Requeue),
+    ]
+}
+
+proptest::proptest! {
+    /// After any sequence of lifecycle events, each prune leaves the store
+    /// within its limit unless every record in it is active, and no active job
+    /// is ever evicted.
+    #[test]
+    fn job_admin_history_limit_bounds_finished_records_and_keeps_active_ones(
+        limit in 1_usize..6,
+        ops in proptest::collection::vec(job_admin_history_op(), 0..80),
+    ) {
+        let backend = JobAdminMemoryBackend::new_for_test(limit);
+        let mut ids: Vec<String> = Vec::new();
+        for op in ops {
+            let pick = |k: usize| (!ids.is_empty()).then(|| ids[k % ids.len()].clone());
+            let before: std::collections::HashMap<String, JobAdminStatus> = backend
+                .inner
+                .read()
+                .expect("job admin lock")
+                .records
+                .iter()
+                .map(|(id, record)| (id.clone(), record.status))
+                .collect();
+            let target = match op {
+                JobAdminHistoryOp::Enqueue => None,
+                JobAdminHistoryOp::Start(k)
+                | JobAdminHistoryOp::Succeed(k)
+                | JobAdminHistoryOp::Fail(k)
+                | JobAdminHistoryOp::Cancel(k)
+                | JobAdminHistoryOp::Requeue(k) => pick(k),
+            };
+            match op {
+                JobAdminHistoryOp::Enqueue => {
+                    ids.push(backend.record_enqueue_for_test("work", serde_json::json!({}), 1, 3));
+                }
+                JobAdminHistoryOp::Start(k) => {
+                    if let Some(id) = pick(k) {
+                        let attempt = backend
+                            .inner
+                            .read()
+                            .expect("job admin lock")
+                            .records
+                            .get(&id)
+                            .map_or(1, |record| record.attempt);
+                        backend.record_start_for_test(&id, attempt);
+                    }
+                }
+                JobAdminHistoryOp::Succeed(k) => {
+                    if let Some(id) = pick(k) {
+                        backend.record_success_for_test(&id);
+                    }
+                }
+                JobAdminHistoryOp::Fail(k) => {
+                    if let Some(id) = pick(k) {
+                        backend.record_failure_for_test(&id, "boom");
+                    }
+                }
+                JobAdminHistoryOp::Cancel(k) => {
+                    if let Some(id) = pick(k) {
+                        let _ = backend.cancel_enqueued(&id);
+                    }
+                }
+                JobAdminHistoryOp::Requeue(k) => {
+                    if let Some(id) = pick(k) {
+                        let attempt = backend
+                            .inner
+                            .read()
+                            .expect("job admin lock")
+                            .records
+                            .get(&id)
+                            .map_or(1, |record| record.attempt);
+                        backend.record_requeued(&id, attempt + 1);
+                    }
+                }
+            }
+
+            let is_active = |status: JobAdminStatus| {
+                matches!(
+                    status,
+                    JobAdminStatus::Enqueued
+                        | JobAdminStatus::Scheduled
+                        | JobAdminStatus::Running
+                        | JobAdminStatus::Retrying
+                )
+            };
+            let inner = backend.inner.read().expect("job admin lock");
+            for (id, status) in &before {
+                // The op's own target may finish and be evicted in the same call.
+                proptest::prop_assert!(
+                    inner.records.contains_key(id)
+                        || !is_active(*status)
+                        || target.as_ref() == Some(id),
+                    "active job {id} ({status:?}) was evicted"
+                );
+            }
+            let all_active = inner.records.values().all(|record| is_active(record.status));
+            // Enqueue, success and failure prune; a cancel waits for the next one.
+            let prunes = matches!(
+                op,
+                JobAdminHistoryOp::Enqueue
+                    | JobAdminHistoryOp::Succeed(_)
+                    | JobAdminHistoryOp::Fail(_)
+            );
+            proptest::prop_assert!(
+                !prunes || inner.records.len() <= limit || all_active,
+                "{} records over a limit of {limit} with a finished one left",
+                inner.records.len()
+            );
+            drop(inner);
+            // Every id still in `ids` that is gone was finished when evicted.
+            ids.retain(|id| backend.inner.read().expect("job admin lock").records.contains_key(id));
+        }
+    }
+}
+
 #[tokio::test]
 async fn job_admin_snapshot_pagination_second_page() {
     let backend = JobAdminMemoryBackend::new_for_test(100);
@@ -9478,6 +9731,123 @@ mod pg {
         .await
         .unwrap();
         (keys.unique_key, keys.pending_unique_key)
+    }
+
+    /// Every claim and settle statement the worker caches (`db::cached_sql`)
+    /// runs against a real table with the cache on: single- and multi-queue
+    /// claims with and without the advisory lock, a deferred-name claim, lease
+    /// renewal, a retry and a final-attempt nack, and the panic dead-letter.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_cached_statements_cover_every_claim_and_settle_path() {
+        use testcontainers::runners::AsyncRunner as _;
+        use testcontainers_modules::postgres::Postgres;
+
+        async fn enqueue(pool: &PgPool, name: &str, queue: &str, max_attempts: u32) -> String {
+            let id = uuid::Uuid::new_v4().to_string();
+            pg_enqueue_job(
+                pool,
+                id.clone(),
+                name,
+                queue,
+                serde_json::json!({}),
+                max_attempts,
+                0,
+                &ResolvedJobConstraints::default(),
+            )
+            .await
+            .expect("enqueue");
+            id
+        }
+
+        let container = Postgres::default().start().await.unwrap();
+        let port = container.get_host_port_ipv4(5432).await.unwrap();
+        let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+        let pool = pg_test_pool(&url);
+        pg_run_migration(&pool).await;
+
+        let one = |q: &str| vec![q.to_owned()];
+        let both = vec!["critical".to_owned(), "default".to_owned()];
+
+        // Twice each, so the second run of every claim text is a cache hit.
+        for serialize in [false, true, false, true] {
+            let id = enqueue(&pool, "single", "default", 3).await;
+            let row = pg_claim_next_job_except(&pool, "w", serialize, &one("default"), &[])
+                .await
+                .expect("single-queue claim");
+            assert_eq!(row.id, id);
+            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+
+            let id = enqueue(&pool, "kept", "default", 3).await;
+            let row = pg_claim_next_job_except(
+                &pool,
+                "w",
+                serialize,
+                &one("default"),
+                &["parked".to_owned()],
+            )
+            .await
+            .expect("deferred claim");
+            assert_eq!(row.id, id);
+            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+
+            let id = enqueue(&pool, "multi", "default", 3).await;
+            let row = pg_claim_next_job_except(&pool, "w", serialize, &both, &[])
+                .await
+                .expect("multi-queue claim");
+            assert_eq!(row.id, id);
+            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+        }
+
+        // Lease renewal, then a retry, then the final-attempt dead-letter.
+        let id = enqueue(&pool, "flaky", "default", 2).await;
+        let row = pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+            .await
+            .expect("claim flaky");
+        assert!(matches!(
+            crate::job::pg_worker::pg_renew_claim(&pool, &id, "w").await,
+            crate::job::execution::LeaseRenewal::Renewed
+        ));
+        assert!(matches!(
+            crate::job::pg_worker::pg_renew_claim(&pool, &id, "other").await,
+            crate::job::execution::LeaseRenewal::Lost
+        ));
+        assert!(
+            pg_nack_failure(&pool, &id, "w", "boom", &row, None, 0)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            pg_fetch_by_id(&pool, &id).await.unwrap().status,
+            PG_STATUS_ENQUEUED
+        );
+        let row = pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+            .await
+            .expect("claim the retry");
+        assert_eq!(row.attempt, 2);
+        assert!(
+            pg_nack_failure(&pool, &id, "w", "boom again", &row, None, 0)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            pg_fetch_by_id(&pool, &id).await.unwrap().status,
+            PG_STATUS_FAILED
+        );
+
+        // A panic dead-letters on its first attempt.
+        let id = enqueue(&pool, "panics", "default", 3).await;
+        pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+            .await
+            .expect("claim panics");
+        assert!(
+            crate::job::pg_worker::pg_ack_dead_letter(&pool, &id, "w", "panicked")
+                .await
+                .unwrap()
+        );
+        let dead = pg_fetch_by_id(&pool, &id).await.unwrap();
+        assert_eq!(dead.status, PG_STATUS_FAILED);
+        assert_eq!(dead.last_error.as_deref(), Some("panicked"));
     }
 
     async fn pg_fetch_by_id(pool: &PgPool, id: &str) -> Option<PgJobRow> {

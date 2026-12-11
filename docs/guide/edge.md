@@ -109,10 +109,10 @@ out of the capsule:
 
 ```toml
 [dependencies]
-autumn-edge = "0.11"
+autumn-edge = "0.12"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-autumn-web = { version = "0.11", features = ["edge"] }
+autumn-web = { version = "0.12", features = ["edge"] }
 ```
 
 ### What an edge handler may use
@@ -121,7 +121,7 @@ autumn-web = { version = "0.11", features = ["edge"] }
 | --- | --- |
 | `Path`, `Query`, `HeaderMap` | sessions, auth, CSRF, flash, step-up |
 | `EdgeCache` (a mediated KV read) | a database, a repository, writes of any kind |
-| any pure rendering, including maud markup you pass through | `Clock`, `Rng`, outbound HTTP, the filesystem |
+| any pure rendering: autumn-ui pages and widgets (feature `ui`), or your own maud markup | `Clock`, `Rng`, outbound HTTP, the filesystem |
 
 This is enforced by the type system, not by review. An edge handler must be an
 `axum` handler over the unit `EdgeState`, so an extractor that needs real
@@ -214,6 +214,104 @@ framework writes through, so caching bytes under a key *is* publishing them.
 cannot mediate never executes a single line of handler code — it falls through
 instead. Half-executing a handler and then discovering it needs a KV is how you
 get a duplicated side effect.
+
+## Pages with autumn-ui
+
+autumn-ui depends on maud only, so it compiles for `wasm32-wasip1`. Turn on
+the `ui` feature of `autumn-edge` and an `#[edge]` route renders the same
+document shell, design tokens and widgets as the origin:
+
+```toml
+[dependencies]
+autumn-edge = { version = "0.12", features = ["ui"] }
+maud = "0.27"   # `html!` names the maud crate; no feature needed
+```
+
+```rust
+use autumn_edge::prelude::*;
+use autumn_edge::ui::Document;
+use autumn_edge::ui::widgets::{AlertVariant, alert};
+
+#[get("/page/{name}")]
+#[edge]
+pub async fn page(Path(name): Path<String>, assets: EdgeAssets) -> Html<String> {
+    let body = maud::html! {
+        h1 { "Hello, " (name) }
+        (alert(AlertVariant::Info, maud::html! { "Served at the edge." }))
+    };
+    Html(
+        Document::new("Hello", body)
+            .stylesheet("/static/css/autumn.css")
+            .script(autumn_edge::ui::scripts::HTMX_JS_PATH)
+            .render(&assets)
+            .into_string(),
+    )
+}
+```
+
+`EdgeAssets` gives each asset the URL the origin gives it. That is what keeps
+the page byte-identical on both lanes:
+
+| Substrate | Behind `EdgeAssets` | Installed by |
+| --- | --- | --- |
+| Origin | `autumn_web::assets::Fingerprinted`: the manifest, the framework scripts, plugin bundles | autumn-web, feature `edge`: the default of every route (`EdgeAssets::install_origin_default`) |
+| Edge | the asset map `autumn build` baked into the capsule | `autumn_edge::serve` |
+
+`autumn build` runs the origin binary with `AUTUMN_DUMP_ASSET_MAP=<path>`. The
+binary writes every path it hashes, with its URL, and exits. The capsule
+build gets the file as `AUTUMN_EDGE_ASSET_MAP`, and autumn-edge's build script
+bakes it in. Capsule and origin come from one build, so the URLs match.
+
+A capsule built without a map (a plain `cargo build`) installs no
+`EdgeAssets`. A route that takes it falls through to the origin. It never
+links a URL the origin would not link. A widget family behind an autumn-ui
+feature (`widgets-charts`, …) needs that feature: add
+`autumn-ui = { version = "0.12", features = ["widgets-charts"] }`.
+
+### Theme and CSRF on an edge page
+
+The capsule gets no `Cookie` header, so it cannot read the `autumn.theme`
+cookie or the CSRF token. The browser fills both in:
+
+```rust
+use autumn_edge::ui::csrf::csrf_input_from_origin;
+
+let body = maud::html! {
+    form method="post" action="/feedback" {
+        (csrf_input_from_origin())   // first in the form
+        textarea name="note" {}
+        button { "Send" }
+    }
+};
+Document::new("Hello", body)
+    .theme_from_cookie()   // blocking `autumn-theme.js`, first in <head>
+    .csrf_from_origin()    // empty csrf-token meta + deferred `autumn-csrf.js`
+    .render(&assets);
+```
+
+- **Theme.** `autumn-theme.js` reads `autumn.theme` as the server does and
+  sets `data-theme` on `<html>` before the first paint. A `data-theme` the
+  page already has stays.
+- **CSRF.** The token slots render empty, with the `data-autumn-csrf` mark.
+  `autumn-csrf.js` asks the origin once, at `GET /_autumn/csrf`, after the
+  page's load event (until then a subresource answer can still replace a
+  new visitor's CSRF cookie), and fills
+  each slot with the token, the field name and the header name. The answer
+  is `no-store`. A form submit or a writing htmx request that starts before
+  the answer waits for it. An `hx-confirm` question still shows.
+- The origin mounts `/_autumn/csrf` when `security.csrf.enabled` is on. The
+  CSRF layer runs first: it sets the cookie when there is none, so the token
+  always matches the cookie. With CSRF off the route is not there, the
+  script fills nothing, and nothing checks the form.
+- The write itself goes to the origin, as every write does.
+
+The origin answers `Accept: text/markdown` on an HTML page with a Markdown
+copy (`[aeo] markdown`, on by default), and varies each page on `Accept`. The
+capsule does not convert. So for a `200` UTF-8 HTML answer or a `304`, a
+request whose `Accept` names `text/markdown` falls through (`capsule_error`)
+and the origin negotiates it. Every other page answer, and each `304`, gets
+`Vary: Accept` as at the origin. With `[aeo] markdown = false` the edge still adds the
+header; that costs cache hits, not correctness.
 
 ## Failure is a fallthrough
 
@@ -399,7 +497,8 @@ web-standard). The conformance suite runs both and requires the same outcome.
   that is not on the list must not get to the capsule.
 - **No session, no auth, no CSRF, no database.** Not "discouraged": absent from
   the dependency graph. A route that needs any of them cannot compile as an
-  `#[edge]` route.
+  `#[edge]` route. A form on an edge page gets its CSRF token in the browser,
+  from the origin (see [Theme and CSRF on an edge page](#theme-and-csrf-on-an-edge-page)).
 - **No ambient authority.** A capsule imports only what the dialogue needs. The
   reference host provides `fd_read`/`fd_write` (stdio), `environ_*`,
   `random_get`, `proc_exit` and a few inert calls — and no `path_open`, no
@@ -473,6 +572,12 @@ on that feature is in both lanes. The app must declare that feature. Keep
 native-only dependencies out of it, or the capsule build fails. The capsule
 does not compile `autumn-web`, so `autumn-web/embed-assets` does nothing there.
 
+Before the capsule compiles, `autumn build` asks the origin binary for its
+asset map and bakes it into the capsule (see
+[Pages with autumn-ui](#pages-with-autumn-ui)). If the binary does not write
+one in 60 seconds, the build warns and goes on; `EdgeAssets` routes then fall
+through to the origin.
+
 A build that makes a capsule checks for the `wasm32-wasip1` target before any
 compile. If the target is missing, the build stops with the `rustup` hint. A
 Docker builder image for an app with `#[edge]` routes needs
@@ -535,7 +640,7 @@ cd edge/cloudflare && npx wrangler deploy
 | `edge-capsule.wasm` | the capsule `autumn build` made | yes |
 | `autumn-edge-host.mjs` | the JS edge host | yes |
 | `worker.mjs` | the Worker entry: passes `env` to the host | yes |
-| `wrangler.toml` | the Worker config: name, `ORIGIN_URL`, KV binding | **no** — written once, then yours |
+| `wrangler.toml` | the Worker config: name, `ORIGIN_URL`, the KV or Durable Object binding | **no** — written once, then yours |
 
 Commit `wrangler.toml`. The generated `.gitignore` keeps the other three out of
 git.
@@ -553,6 +658,11 @@ the host provides and names any import it cannot link. Flags:
 - `--name NAME`: the Worker name for a new `wrangler.toml`. Defaults to
   `<package>-edge`.
 - `--out DIR`: defaults to `edge/cloudflare`.
+- `--store kv|durable-object`, `--shard subdomain|single`, `--base-domain
+  DOMAIN`: where `needs(kv)` routes read. See below.
+- `--identity session`, `--session-cookie NAME`: with `--store
+  durable-object`, where `needs(identity)` routes get their claims. See
+  below.
 
 **The `kv` capability is a KV namespace bound as `EDGE_KV`.** Without
 the binding a `needs(kv)` route falls through to the origin.
@@ -561,7 +671,85 @@ the binding a `needs(kv)` route falls through to the origin.
 npx wrangler kv namespace create EDGE_KV   # put the id in wrangler.toml
 ```
 
-The origin publishes into the namespace; the capsule only reads.
+Workers KV has no publisher in Autumn. Write keys with `wrangler kv key put`
+or the Cloudflare API; the capsule only reads.
+
+#### A Durable Object store per tenant
+
+`--store durable-object` binds the `kv` capability to a SQLite-backed Durable
+Object instead, one per tenant, and adds a publish route the origin writes
+through (ADR-0058).
+
+```sh
+autumn edge bundle --origin https://origin.example.com \
+  --store durable-object --base-domain example.com
+cd edge/cloudflare
+npx wrangler secret put EDGE_PUBLISH_SECRET
+npx wrangler deploy
+```
+
+- `--shard subdomain` (the default): the tenant is the first label before
+  `--base-domain`, as `tenancy.source = "subdomain"` reads it at the
+  origin. A tenant id follows the fleet's rule: `[a-z0-9_-]`, at most 128
+  bytes. A request with no valid tenant falls through to the origin.
+- `--shard single`: one object, `default`, for an app with no tenants.
+
+The origin publishes with `autumn-plugin-cloudflare`'s `EdgePublisher`, or
+any client that sends this request:
+
+```text
+POST /__autumn/edge/publish
+x-autumn-edge-timestamp: <unix seconds>
+x-autumn-edge-signature: v1=<hex HMAC-SHA256 of "<timestamp>.<body>">
+
+{"shard":"acme","version":42,"entries":[{"key":"greeting","value_b64":"aGk="},{"key":"old","value_b64":null}]}
+```
+
+- A batch is written all or nothing.
+- An entry older than the stored `version` of its key is skipped. An equal
+  version writes again, so a retry is safe. A `null` value deletes the key.
+- The Worker refuses a timestamp more than 300 s off, a bad signature, a body
+  over 32 MiB, more than 1,000 entries, a key over 512 bytes and a value over
+  7 MiB (Cloudflare caps a SQLite row at 8 MB). With no
+  `EDGE_PUBLISH_SECRET`, it refuses every publish (404).
+- The answer is `{"written": n, "stale": m}`. A 503 means the store did not
+  take the batch: send it again.
+
+#### Identity from the store
+
+`--identity session` gives `needs(identity)` routes the claims of the
+request's session, from a record that the origin publishes into the
+tenant's object (ADR-0005, ADR-0058).
+
+```sh
+autumn edge bundle --origin https://origin.example.com \
+  --store durable-object --base-domain example.com --identity session
+```
+
+- The record key is `session:<hex SHA-256 of the session id>`. Its value
+  is JSON: `{"user_id": "...", "roles": ["..."], "expires_at": <unix
+  seconds>}`. Publish only these claims.
+- The Worker reads the session cookie (`--session-cookie`, default
+  `autumn.sid`, as `session.cookie_name`), takes the id before the `.`, and
+  reads the record from the request's shard.
+- A live record gives the capsule `{user_id, roles}`. No cookie, no
+  record, a bad record or `expires_at` in the past gives no identity, so a
+  `needs(identity)` route falls through to the origin. A store failure
+  also goes to the origin.
+- Sign-out publishes `null` for the key. Publish it before the origin
+  answers the sign-out request.
+- The capsule never sees the cookie, the id or the record. Its `needs(kv)`
+  reads miss every `session:` key. The Worker holds no signing key.
+
+To publish the records from the origin, wrap your session store in
+`EdgeSessionStore` from `autumn-plugin-cloudflare`. It publishes a record
+when a session gets a user, and a tombstone at sign-out. See that crate's
+README, "Edge sign-in".
+
+Choose by the data. An object lives in one location, near its first caller,
+so a far read is slower than Workers KV. Use `kv` for global, read-mostly
+data. Use `durable-object` for data per tenant, or data that must be fresh
+right after a publish.
 
 ### The JS edge host
 
@@ -602,8 +790,9 @@ export default {
 | `capsule` | a `WebAssembly.Module` (a Workers `.wasm` import), bytes, or a promise of either |
 | `origin` | a base URL, or `(request) => Response` for an origin in the same Worker |
 | `kv` | `(key) => value`, a `Map`, or a Workers KV binding; gives `kv` |
+| `kvFor` | `(request) => KV source \| null`, per request in place of `kv`, for example `durableObjectKv(env.EDGE_STORE, tenant)`; `null` or a throw gives no `kv` |
 | `preload` | KV keys to read before the first run |
-| `identity` | `(request) => { user_id, roles } \| null`, after you verify the request; a throw goes to the origin |
+| `identity` | `(request) => { user_id, roles } \| null`, after you verify the request, for example `sessionIdentity({ cookieName, sessionsFor })`; a throw goes to the origin |
 | `responseHeaders` | `[[name, value]]` set on every edge response |
 | `probeOrigin`, `probePath`, `probeTimeoutMs` | copy the origin's static security headers (URL origin only). Each probe `GET` may take 5 s by default; after a failed probe, edge responses go out without them for 30 s, then the gateway probes again |
 | `clientIp` | `(request) => ip` for `x-forwarded-for` |
@@ -778,6 +967,9 @@ Rules:
   wait.
 - An origin that does not connect in 10 s, or stops sending for 60 s,
   gives a `502` (or a cut body).
+- An error the node makes itself (`400`, `500`, `501`, `502`) is the
+  autumn-ui error page when the request's `Accept` names `text/html`, and
+  plain text otherwise. The page has its CSS inline and loads no asset.
 - Without `--kv`, a `needs(kv)` route goes to the origin.
 - It stops on Ctrl-C or SIGTERM. Open requests then have 10 s to finish.
 

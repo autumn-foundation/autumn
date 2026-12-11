@@ -54,6 +54,7 @@ mod i18n;
 mod iroh;
 mod jobs;
 mod lifecycle;
+mod logs_triage;
 mod maintenance;
 mod migrate;
 mod monitor;
@@ -1412,6 +1413,26 @@ pub enum EdgeCommands {
         /// Do not read the origin's static headers.
         #[arg(long)]
         no_probe: bool,
+        /// Where `needs(kv)` routes read: a Workers KV namespace, or a
+        /// SQLite-backed Durable Object per shard that the origin publishes
+        /// into (ADR-0058).
+        #[arg(long, value_enum, default_value = "kv")]
+        store: edge_bundle::EdgeStore,
+        /// With `--store durable-object`: one object per subdomain tenant
+        /// (the default), or one for the whole app.
+        #[arg(long, value_enum)]
+        shard: Option<edge_bundle::EdgeShard>,
+        /// With `--shard subdomain`: the `tenancy.base_domain` of the app.
+        #[arg(long, value_name = "DOMAIN")]
+        base_domain: Option<String>,
+        /// With `--store durable-object`: give `needs(identity)` routes the
+        /// session record the origin publishes into the store (ADR-0058).
+        #[arg(long, value_enum)]
+        identity: Option<edge_bundle::EdgeIdentitySource>,
+        /// With `--identity session`: the `session.cookie_name` of the app.
+        /// Defaults to `autumn.sid`.
+        #[arg(long, value_name = "NAME")]
+        session_cookie: Option<String>,
     },
     /// Measure time to first byte at the edge node and at the origin.
     ///
@@ -2668,6 +2689,15 @@ enum Commands {
     ///   autumn canary status
     #[command(subcommand, verbatim_doc_comment)]
     Canary(CanaryCommands),
+
+    /// Read application logs.
+    ///
+    /// # Examples
+    ///
+    ///   autumn logs triage --log app.log
+    ///   autumn logs triage --log canary.log --baseline stable.log
+    #[command(subcommand, verbatim_doc_comment)]
+    Logs(LogsCommands),
 
     /// Agent-authority tooling — what an agent-operable handler may do (#1691).
     ///
@@ -4351,6 +4381,8 @@ enum CanaryCommands {
     ///       --significance 0.001 --rollback
     ///   autumn canary verdict --baseline stable.log --candidate canary.log \
     ///       --by-route
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --errors
     #[command(verbatim_doc_comment)]
     Verdict {
         /// Request log of the stable version.
@@ -4383,6 +4415,59 @@ enum CanaryCommands {
         /// `(other routes)` sketch.
         #[arg(long, value_name = "N", default_value_t = 256, requires = "by_route")]
         max_routes: usize,
+        /// Also fail when the canary answers 5xx more often than stable (a
+        /// one-sided Fisher exact test on the `status` fields). A canary that
+        /// fails fast looks faster, so latency alone passes it. The
+        /// significance is split over the two tests.
+        #[arg(long, conflicts_with = "by_route")]
+        errors: bool,
+    },
+}
+
+/// Subcommands for `autumn logs`.
+#[derive(Subcommand)]
+enum LogsCommands {
+    /// Group the warnings and errors of a log into families, and name the
+    /// ones a baseline log does not have.
+    ///
+    /// Reads Autumn's log (JSON or text, with or without colours), keeps the
+    /// WARN and ERROR events, masks every word that holds a digit (ids,
+    /// UUIDs, durations, addresses) and merges templates of one level and
+    /// target whose words overlap by --similarity. Prints the families by
+    /// count with their share, first and last time seen and an example.
+    /// With --baseline, each family is matched against the baseline's and
+    /// the ones it lacks are marked NEW. Exits 0, or 2 when a baseline is
+    /// given and the log has a new family, or 1 when a log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn logs triage --log app.log
+    ///   kubectl logs deploy/shop | autumn logs triage --log -
+    ///   autumn logs triage --log canary.log --baseline stable.log
+    #[command(verbatim_doc_comment)]
+    Triage {
+        /// The log to triage. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+        /// A log to compare against (the stable replica's, or an earlier
+        /// day's). Families it lacks are NEW, and the command exits 2.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
+        /// The lowest level kept.
+        #[arg(long, value_enum, default_value = "warn")]
+        level: logs_triage::Level,
+        /// How much two templates' word sets must overlap (Jaccard, 0 to 1)
+        /// to be one family.
+        #[arg(long, value_name = "FRACTION", default_value_t = logs_triage::DEFAULT_SIMILARITY)]
+        similarity: f64,
+        /// The most families printed.
+        #[arg(long, value_name = "N", default_value_t = 20)]
+        top: usize,
+        /// The most distinct templates kept per log. Events past it are
+        /// counted, not grouped, and a baseline comparison is reported as
+        /// incomplete (exit 1).
+        #[arg(long, value_name = "N", default_value_t = logs_triage::DEFAULT_MAX_TEMPLATES)]
+        max_templates: usize,
     },
 }
 
@@ -6067,7 +6152,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
             }
         },
         Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args),
-        Commands::Fleet(cmd) => fleet::run(&cmd.into_command()),
+        Commands::Fleet(cmd) => fleet::run(&cmd.into_command())?,
         Commands::Shard(cmd) => match cmd.command {
             ShardSubcommand::MoveSlot {
                 from,
@@ -6133,6 +6218,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 by_route,
                 min_requests,
                 max_routes,
+                errors,
             } => {
                 let code = canary_verdict::run(&canary_verdict::VerdictOptions {
                     baseline: &baseline,
@@ -6144,12 +6230,33 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     by_route,
                     min_requests,
                     max_routes,
+                    errors,
                 });
                 if code != 0 {
                     std::process::exit(code);
                 }
             }
         },
+        Commands::Logs(LogsCommands::Triage {
+            log,
+            baseline,
+            level,
+            similarity,
+            top,
+            max_templates,
+        }) => {
+            let code = logs_triage::run(&logs_triage::TriageOptions {
+                log,
+                baseline,
+                min_level: level,
+                similarity,
+                top,
+                max_templates,
+            });
+            if code != 0 {
+                return Err(exit::Exit::silent(code));
+            }
+        }
         Commands::Monitor {
             url,
             interval,
@@ -6339,6 +6446,11 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 response_headers,
                 probe_path,
                 no_probe,
+                store,
+                shard,
+                base_domain,
+                identity,
+                session_cookie,
             } => edge_bundle::run(&edge_bundle::BundleOptions {
                 target,
                 capsule: &capsule,
@@ -6348,6 +6460,11 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 response_headers: &response_headers,
                 probe_path: &probe_path,
                 no_probe,
+                store,
+                shard,
+                base_domain: base_domain.as_deref(),
+                identity,
+                session_cookie: session_cookie.as_deref(),
             }),
             EdgeCommands::Ttfb {
                 edge: edge_url,
@@ -8629,6 +8746,84 @@ mod tests {
     }
 
     #[test]
+    fn parse_canary_verdict_errors_flag() {
+        let base = [
+            "autumn",
+            "canary",
+            "verdict",
+            "--baseline",
+            "stable.log",
+            "--candidate",
+            "canary.log",
+        ];
+        let errors_of = |cli: Cli| {
+            let Commands::Canary(CanaryCommands::Verdict { errors, .. }) = cli.command else {
+                panic!("expected canary verdict");
+            };
+            errors
+        };
+        assert!(!errors_of(Cli::try_parse_from(base).unwrap()));
+        let with = base.iter().copied().chain(["--errors"]);
+        assert!(errors_of(Cli::try_parse_from(with).unwrap()));
+        let both = base.iter().copied().chain(["--errors", "--by-route"]);
+        assert!(Cli::try_parse_from(both).is_err());
+    }
+
+    #[test]
+    fn parse_logs_triage_defaults_and_options() {
+        let cli = Cli::try_parse_from(["autumn", "logs", "triage", "--log", "app.log"]).unwrap();
+        let Commands::Logs(LogsCommands::Triage {
+            log,
+            baseline,
+            level,
+            similarity,
+            top,
+            max_templates,
+        }) = cli.command
+        else {
+            panic!("expected logs triage");
+        };
+        assert_eq!(log, PathBuf::from("app.log"));
+        assert_eq!(max_templates, logs_triage::DEFAULT_MAX_TEMPLATES);
+        assert!(baseline.is_none());
+        assert_eq!(level, logs_triage::Level::Warn);
+        assert!((similarity - logs_triage::DEFAULT_SIMILARITY).abs() < f64::EPSILON);
+        assert_eq!(top, 20);
+
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "logs",
+            "triage",
+            "--log",
+            "-",
+            "--baseline",
+            "stable.log",
+            "--level",
+            "error",
+            "--similarity",
+            "0.5",
+            "--top",
+            "3",
+        ])
+        .unwrap();
+        let Commands::Logs(LogsCommands::Triage {
+            baseline,
+            level,
+            similarity,
+            top,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected logs triage");
+        };
+        assert_eq!(baseline, Some(PathBuf::from("stable.log")));
+        assert_eq!(level, logs_triage::Level::Error);
+        assert!((similarity - 0.5).abs() < f64::EPSILON);
+        assert_eq!(top, 3);
+        assert!(Cli::try_parse_from(["autumn", "logs", "triage"]).is_err());
+    }
+
+    #[test]
     fn parse_sbom_defaults_to_stdout() {
         let cli = Cli::try_parse_from(["autumn", "sbom"]).unwrap();
         let Commands::Sbom {
@@ -8971,9 +9166,19 @@ mod tests {
                         response_headers,
                         probe_path,
                         no_probe,
+                        store,
+                        shard,
+                        base_domain,
+                        identity,
+                        session_cookie,
                     },
             } => {
                 assert_eq!(target, edge_bundle::BundleTarget::Cloudflare);
+                assert_eq!(store, edge_bundle::EdgeStore::Kv);
+                assert_eq!(shard, None);
+                assert_eq!(base_domain, None);
+                assert_eq!(identity, None);
+                assert_eq!(session_cookie, None);
                 assert_eq!(capsule, "target/wasm32-wasip1/release/edge-capsule.wasm");
                 assert_eq!(origin.as_deref(), Some("https://o.example"));
                 assert_eq!(out, "edge/cloudflare");
@@ -8987,6 +9192,50 @@ mod tests {
         assert!(
             Cli::try_parse_from(["autumn", "edge", "bundle", "--target", "lambda"]).is_err(),
             "an unknown target is a usage error"
+        );
+    }
+
+    #[test]
+    fn parse_edge_bundle_durable_object_store() {
+        let cli = Cli::try_parse_from([
+            "autumn",
+            "edge",
+            "bundle",
+            "--store",
+            "durable-object",
+            "--shard",
+            "subdomain",
+            "--base-domain",
+            "example.com",
+            "--identity",
+            "session",
+            "--session-cookie",
+            "app_sid",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Edge {
+                command:
+                    EdgeCommands::Bundle {
+                        store,
+                        shard,
+                        base_domain,
+                        identity,
+                        session_cookie,
+                        ..
+                    },
+            } => {
+                assert_eq!(store, edge_bundle::EdgeStore::DurableObject);
+                assert_eq!(shard, Some(edge_bundle::EdgeShard::Subdomain));
+                assert_eq!(base_domain.as_deref(), Some("example.com"));
+                assert_eq!(identity, Some(edge_bundle::EdgeIdentitySource::Session));
+                assert_eq!(session_cookie.as_deref(), Some("app_sid"));
+            }
+            _ => panic!("expected edge bundle"),
+        }
+        assert!(
+            Cli::try_parse_from(["autumn", "edge", "bundle", "--store", "d1"]).is_err(),
+            "an unknown store is a usage error"
         );
     }
 

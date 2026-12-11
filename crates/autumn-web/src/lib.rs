@@ -585,6 +585,7 @@ pub mod __concurrency_models {
 
 #[cfg(feature = "flash")]
 pub mod flash;
+pub(crate) mod framework_scripts;
 #[cfg(feature = "htmx")]
 pub mod htmx;
 /// Declarative live-broadcast trait for `#[repository(Model, broadcasts = "topic")]`.

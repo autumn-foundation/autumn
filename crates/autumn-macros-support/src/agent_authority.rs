@@ -6017,16 +6017,22 @@ mod tests {
     /// `expr_attrs`, `expr_attrs_mut`, `item_attrs_mut`,
     /// `immediately_invoked_closure`, `call_path_name`, `tokens_contain_await`,
     /// `StripAnnotations`'s `VisitMut` impl, and
-    /// `EXECUTORS` are a deliberate copy of `query_budget.rs`, modulo
+    /// `EXECUTORS` are a deliberate copy of the `query_budget` module, modulo
     /// comments (see the comment above `expr_attrs` in this file, and its
-    /// mirror in `query_budget.rs`) — everything else nearby has since
+    /// mirror in `query_budget/helpers.rs`) — everything else nearby has since
     /// diverged on purpose and is *not* covered here. This test enforces that
     /// promise: it fails the build the moment either copy's *code* drifts,
     /// instead of relying on a maintainer noticing.
     #[test]
     fn shared_helpers_match_query_budget() {
         let this = include_str!("agent_authority.rs");
-        let sibling = include_str!("query_budget.rs");
+        let sibling = [
+            include_str!("query_budget/surface.rs"),
+            include_str!("query_budget/helpers.rs"),
+            include_str!("query_budget/strip.rs"),
+        ]
+        .concat();
+        let sibling = sibling.as_str();
 
         let braced_items = [
             "fn expr_attrs(expr: &Expr) -> &[Attribute] {",

@@ -4,7 +4,7 @@ description: >
   Use when building, debugging, documenting, or upgrading Rust web applications
   with autumn-web, autumn-cli, or first-party Autumn crates; also use for
   Autumn route/model/repository/job/webhook/admin macros, AppBuilder setup,
-  Maud + htmx server-rendered UI, Diesel async Postgres, and Autumn 0.11.x
+  Maud + htmx server-rendered UI, Diesel async Postgres, and Autumn 0.12.x
   migration or release work.
 ---
 
@@ -12,21 +12,22 @@ description: >
 
 **Repository**: https://github.com/autumn-foundation/autumn
 **Branch**: `trunk-dev`
-**Latest release**: 0.11.0 | **Edition**: 2024 | **MSRV**: 1.97.0
+**Latest release**: 0.12.0 | **Edition**: 2024 | **MSRV**: 1.97.0
 
 **Version identity trip wire**: the workspace on `trunk-dev` is versioned
-0.11.0, and `v0.11.0` is the current release line — `autumn-web = "0.11"`,
-`cargo install autumn-cli --version 0.11.0`. Features below carry the release
-they arrived in — **(0.11.0)** is **absent from 0.10.x and earlier**,
+0.12.0, and `v0.12.0` is the current release line — `autumn-web = "0.12"`,
+`cargo install autumn-cli --version 0.12.0`. Features below carry the release
+they arrived in — **(0.12.0)** is **absent from 0.11.x and earlier**,
+**(0.11.0)** is absent from 0.10.x and earlier,
 **(0.10.0)** is absent from 0.9.x and earlier,
 **(0.9.0)** is absent from 0.8.x and earlier, **(0.8.0)** is absent from 0.7.x
 and earlier, **(0.7.0)** is absent from 0.6.x and earlier, and **(0.6.0)** is
 absent from 0.5.x: if an app pins an older line, check
 [`CHANGELOG.md`](../../CHANGELOG.md) before using them. Unmarked features
-predate 0.6.0. An app moving up from 0.10.x follows
-[`docs/migrations/0.11.0.md`](../../docs/migrations/0.11.0.md); one moving up
-from 0.9.x follows [`docs/migrations/0.10.0.md`](../../docs/migrations/0.10.0.md)
-and then the 0.11.0 guide. 0.11.0 needs Rust 1.97.0. Run `autumn upgrade`
+predate 0.6.0. An app moving up from 0.11.x follows
+[`docs/migrations/0.12.0.md`](../../docs/migrations/0.12.0.md); one moving up
+from 0.10.x follows [`docs/migrations/0.11.0.md`](../../docs/migrations/0.11.0.md)
+and then the 0.12.0 guide. 0.12.0 needs Rust 1.97.0. Run `autumn upgrade`
 first.
 
 autumn-web is a Spring Boot-style web framework for Rust, built on Axum. It
@@ -46,7 +47,7 @@ when their details matter:
   exists and nothing that does not.
 - `references/api-reference.md` - release-line API map, proc macros,
   feature flags, AppBuilder methods, config env names, and dependency versions.
-- `references/examples.md` - official 0.11.0 example patterns for minimal apps,
+- `references/examples.md` - official 0.12.0 example patterns for minimal apps,
   CRUD, production-ish jobs, Redis channels, S3 storage plugins, and signed
   webhooks. Use this before generating full app code.
 - `docs/guide/accessibility.md` - accessible-by-construction UI. Prefer the
@@ -241,7 +242,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-autumn-web = { version = "0.11", features = ["db", "htmx", "maud"] }
+autumn-web = { version = "0.12", features = ["db", "htmx", "maud"] }
 diesel = { version = "2", features = ["postgres"] }
 diesel-async = { version = "0.10", features = ["postgres"] }
 diesel_migrations = "2"
@@ -269,7 +270,7 @@ hand-derived `Queryable` field takes
 
 For a reddit-clone-style app with live feeds, file uploads, and blob variants:
 ```toml
-autumn-web = { version = "0.11", features = [
+autumn-web = { version = "0.12", features = [
     "mail",       # transactional email + mailer previews
     "ws",         # WebSocket routes, SSE, broadcast channels
     "presence",   # Presence extractor for online-user tracking
@@ -309,8 +310,8 @@ Defaults: `maud`, `htmx`, `tailwind`, `db`, `cache-moka`.
 | `offline-sync` | Offline-first local `SQLite` store plus a background sync engine |
 | `collab` | `#[collaborative]` text fields merged by an in-tree CRDT, with live sessions over the channel/presence seams — see [collaboration](../../docs/guide/collaboration.md) |
 
-For S3 storage add `autumn-storage-s3 = "0.11"`; `storage-s3` is no longer an
-`autumn-web` feature. For a shared Redis cache add `autumn-cache-redis = "0.11"`.
+For S3 storage add `autumn-storage-s3 = "0.12"`; `storage-s3` is no longer an
+`autumn-web` feature. For a shared Redis cache add `autumn-cache-redis = "0.12"`.
 For keyword + vector search with lifecycle-synced indexes add `autumn-search`.
 
 ## main.rs pattern
@@ -1768,7 +1769,7 @@ this is *provider-reported* failure.
   the store and `with_mail_suppression_store` above are not:
 
   ```toml
-  autumn-web = { version = "0.11", features = ["mail", "inbound-mail"] }
+  autumn-web = { version = "0.12", features = ["mail", "inbound-mail"] }
   ```
 
   ```rust
@@ -2105,7 +2106,7 @@ fn contract(&self) -> Option<PluginContract> {
     Some(
         PluginContract::new(env!("CARGO_PKG_NAME"))
             .plugin_version(env!("CARGO_PKG_VERSION"))
-            .autumn_web("0.11")           // Cargo requirement: "0.11", ">=0.10, <0.12", "=0.11.1"
+            .autumn_web("0.12")           // Cargo requirement: "0.11", ">=0.10, <0.12", "=0.11.1"
             .uses_experimental("AppBuilder::with_edge_kv"),  // only if you actually do
     )
 }
@@ -2235,8 +2236,8 @@ reports leftovers as `plugin_residue` — see the doctor skill.
 For local or pluggable file storage:
 
 ```toml
-autumn-web = { version = "0.11", features = ["storage", "multipart"] }
-autumn-storage-s3 = "0.11" # when storage.backend = "s3"
+autumn-web = { version = "0.12", features = ["storage", "multipart"] }
+autumn-storage-s3 = "0.12" # when storage.backend = "s3"
 ```
 
 ```rust
@@ -2249,7 +2250,7 @@ autumn_web::app().with_blob_store(store).run().await;
 For keyword **and** vector search with an index that stays in sync:
 
 ```toml
-autumn-search = "0.11"
+autumn-search = "0.12"
 ```
 
 ```rust
@@ -2290,8 +2291,8 @@ let hits = search.similar::<Article>("how do I add auth?", 5).await?; // k-NN
 For shared Redis cache:
 
 ```toml
-autumn-web = { version = "0.11", features = ["redis"] }
-autumn-cache-redis = "0.11"
+autumn-web = { version = "0.12", features = ["redis"] }
+autumn-cache-redis = "0.12"
 ```
 
 ```rust
@@ -2941,7 +2942,7 @@ Published 0.5.0 behavior:
 ### Stream sketches — the `autumn-sketch` crate (unreleased)
 
 The fixed-memory sketches below live in their own crate, not in
-`autumn-web`. Add `autumn-sketch = "0.11"` to the app's `[dependencies]`; it is
+`autumn-web`. Add `autumn-sketch = "0.12"` to the app's `[dependencies]`; it is
 std only, with no dependencies of its own. Each sketch has a shared form
 behind a mutex (put it in an `Arc` and record from every handler), and
 sketches of one shape merge, so per-replica sketches add up to the fleet's
@@ -3017,7 +3018,9 @@ A canary gate asks one direction only: `drift.is_significant_slowdown(0.01)`
 is the one-sided test on `slowdown()`, which a faster candidate never fails
 (`speedup()` is the other side). From two request logs, the CLI runs it:
 `autumn canary verdict --baseline stable.log --candidate canary.log` exits 2
-when the canary is slower.
+when the canary is slower. Add `--errors` to also exit 2 when the canary
+answers `5xx` more often (a one-sided Fisher exact test on the access log's
+`status` fields): a canary that fails fast is never slower.
 
 ### A fair sample of a stream — `reservoir` (unreleased)
 
@@ -3130,7 +3133,7 @@ in a `--release` binary with the cargo env unset at runtime. Sample payload:
 ```json
 {
   "app":     { "name": "my_app", "version": "1.4.2" },
-  "autumn":  { "version": "0.11.0", "profile": "prod" },
+  "autumn":  { "version": "0.12.0", "profile": "prod" },
   "runtime": { "uptime": "3h 12m" },
   "build": {
     "version": "1.4.2",
@@ -3758,6 +3761,12 @@ significance is split over the routes tested), so one slow low-traffic route
 is named instead of averaged away; `--min-requests` (default 30) and
 `--max-routes` (default 256) bound what is tested and kept.
 
+**New errors** — `autumn logs triage --log canary.log --baseline stable.log`
+groups WARN/ERROR events into families (digit-holding words masked, templates
+of one level and target merged at `--similarity`, default 0.7) and exits 2
+when the log has a family the baseline lacks. Without `--baseline` it just
+lists the families by count.
+
 The rollback flag file lives at `tmp/autumn-canary-rollback.json`. A controller
 that cannot exec into the replica can write it directly. The flag is sticky
 across restarts — clear it with `autumn canary promote` once traffic has moved.
@@ -4065,7 +4074,7 @@ Guide: `docs/guide/sandboxed-plugins.md`. Trust model: `docs/plugins.md`.
 ## CLI
 
 ```bash
-cargo install autumn-cli --version 0.11.0
+cargo install autumn-cli --version 0.12.0
 
 autumn new my-app
 autumn setup
@@ -4148,7 +4157,7 @@ autumn migrate new add_widget_archived_at   # collision-free migration dir: pref
 autumn migrate check-collisions             # CI gate: fails if this branch's migration version collides with the default branch, another pushed branch, or the framework's own migrations
 autumn sbom                      # CycloneDX 1.5 SBOM for this source tree, to stdout (deterministic: no timestamp, content-derived serialNumber) (0.8.0, issue #1615)
 autumn sbom --output sbom.cdx.json --locked        # write it; --locked fails when Cargo.lock disagrees with the manifests
-autumn sbom --verify sbom.cdx.json --expect-version 0.11.0   # regenerate + compare component-by-component, and pin the root version; exit 1 with a named diff on drift
+autumn sbom --verify sbom.cdx.json --expect-version 0.12.0   # regenerate + compare component-by-component, and pin the root version; exit 1 with a named diff on drift
 autumn sbom --binary /usr/local/bin/my-app         # crate versions compiled INTO a binary (cargo-auditable `.dep-v0`; ELF/Mach-O/PE) — no source tree, no lockfile
 autumn build --auditable         # compile through `cargo auditable` so the binary carries its own dependency list (the generated release Dockerfile passes this) (0.8.0, issue #1615)
 autumn upgrade                   # preview BOTH halves as per-file diffs, writing nothing: each release's mechanical app-code migrations (renames), and drift between the project's framework-owned files and this release's scaffold (#1629, #1593)
@@ -5034,7 +5043,7 @@ Full API: `skills/autumn-web/references/api-reference.md`; guide:
 ## 0.7.0 release traps
 
 - `AUTUMN_SECURITY__SIGNING_SECRET` is required in `prod` / `production`.
-- Use `autumn-storage-s3 = "0.11"` and `autumn-cache-redis = "0.11"`; these
+- Use `autumn-storage-s3 = "0.12"` and `autumn-cache-redis = "0.12"`; these
   are companion crates, not `autumn-web` feature names.
 - Repository-generated APIs require a policy in production unless
   `security.allow_unauthorized_repository_api = true` is explicit.

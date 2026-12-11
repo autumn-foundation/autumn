@@ -32,7 +32,7 @@ async fn main() {
 Enable the feature in your `Cargo.toml`:
 
 ```toml
-autumn-web = { version = "0.11", features = ["ws"] }
+autumn-web = { version = "0.12", features = ["ws"] }
 ```
 
 ## The two-function pattern

@@ -96,7 +96,7 @@ fixture builds the view model by hand.
 ```toml
 # ui/Cargo.toml
 [dependencies]
-autumn-ui = { version = "0.11", features = ["preview"] }
+autumn-ui = { version = "0.12", features = ["preview"] }
 maud = "0.27"
 ```
 
@@ -208,7 +208,7 @@ in `examples/todo-app`.
 | --- | --- |
 | `/` | The fixture index. |
 | `/_autumn/ui/fixtures/{id}` | One fixture as a whole page. A fragment is shown in the catalogue's shell. |
-| `/static/js/htmx.min.js`, `sse.js`, `idiomorph.min.js`, `autumn-htmx-csrf.js` | The same bytes autumn-web serves at these paths. |
+| `/static/js/htmx.min.js`, `sse.js`, `idiomorph.min.js`, `autumn-htmx-csrf.js`, `autumn-theme.js`, `autumn-csrf.js` | The same bytes autumn-web serves at these paths. The preview has no `/_autumn/csrf`, so `autumn-csrf.js` fills nothing there. |
 | `/static/css/autumn-widgets.css` | The design tokens and the rules of every widget family, the same rules autumn-web serves. |
 | `/static/...` | The directory given to `static_dir`, custom JavaScript included. A file there wins over a framework file at the same path. |
 | `/static/_plugins/{namespace}/...` | The directory given to `plugin_assets`, where autumn-web mounts that plugin's bundle. |
