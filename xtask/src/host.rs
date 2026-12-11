@@ -166,6 +166,34 @@ pub fn expand(entry: &str, home: Option<&Path>, tool_cache: Option<&Path>) -> Op
     Some(PathBuf::from(entry))
 }
 
+/// The `Xcode*.app` bundles in `apps` other than `selected`. A symlink is
+/// skipped: it points at a bundle that the list holds already.
+pub fn unselected_xcodes(apps: &Path, selected: Option<&Path>) -> Result<Vec<PathBuf>> {
+    let mut doomed = Vec::new();
+    for entry in std::fs::read_dir(apps).with_context(|| format!("reading {}", apps.display()))? {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let app = path.extension().is_some_and(|ext| ext == "app");
+        if !(name.starts_with("Xcode") && app) || path.is_symlink() {
+            continue;
+        }
+        if path.canonicalize().ok().as_deref() == selected {
+            continue;
+        }
+        doomed.push(path);
+    }
+    doomed.sort();
+    Ok(doomed)
+}
+
+/// The entries of [`MACOS_UNUSED`] that resolve on this host.
+pub fn macos_trees(home: Option<&Path>, tool_cache: Option<&Path>) -> Vec<PathBuf> {
+    MACOS_UNUSED
+        .iter()
+        .filter_map(|e| expand(e, home, tool_cache))
+        .collect()
+}
+
 /// Frees the macOS runner disk.
 ///
 /// A cold build of every workspace test, and the restored cache, fill the
@@ -193,26 +221,10 @@ fn free_disk_macos() -> Result<()> {
                 .canonicalize()
                 .ok()
         });
-    let mut doomed: Vec<PathBuf> = Vec::new();
-    for entry in std::fs::read_dir("/Applications").context("reading /Applications")? {
-        let path = entry?.path();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let app = path.extension().is_some_and(|ext| ext == "app");
-        if !(name.starts_with("Xcode") && app) || path.is_symlink() {
-            continue;
-        }
-        if path.canonicalize().ok() == selected {
-            continue;
-        }
-        doomed.push(path);
-    }
+    let mut doomed = unselected_xcodes(Path::new("/Applications"), selected.as_deref())?;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let tool_cache = std::env::var_os("RUNNER_TOOL_CACHE").map(PathBuf::from);
-    doomed.extend(
-        MACOS_UNUSED
-            .iter()
-            .filter_map(|e| expand(e, home.as_deref(), tool_cache.as_deref())),
-    );
+    doomed.extend(macos_trees(home.as_deref(), tool_cache.as_deref()));
     // One `rm` per tree, side by side: each Xcode alone takes minutes.
     let children: Vec<_> = doomed
         .iter()
@@ -237,6 +249,21 @@ pub fn nextest(step: NextestStep) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The `cargo` arguments that pack the tests into `file`. With
+/// `only_integration`, the archive holds `integration_tests` alone.
+pub fn archive_args(file: &Path, only_integration: bool) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = ["nextest", "archive", "--workspace"]
+        .iter()
+        .map(Into::into)
+        .collect();
+    if only_integration {
+        args.extend(["--test", "integration_tests"].iter().map(Into::into));
+    }
+    args.push("--archive-file".into());
+    args.push(file.into());
+    args
+}
+
 fn archive(trybuild: bool) -> Result<()> {
     let temp = PathBuf::from(std::env::var_os("RUNNER_TEMP").context("RUNNER_TEMP is unset")?);
     let root = repo_root();
@@ -249,15 +276,7 @@ fn archive(trybuild: bool) -> Result<()> {
             std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
         sh::cargo()
-            .args(["nextest", "archive", "--workspace"])
-            .args(
-                only_integration
-                    .then_some(["--test", "integration_tests"])
-                    .into_iter()
-                    .flatten(),
-            )
-            .arg("--archive-file")
-            .arg(&file)
+            .args(archive_args(&file, only_integration))
             .dir(root)
             .echo()
             .run()?;
@@ -304,6 +323,68 @@ mod tests {
         assert!(!LINUX_LIGHT.contains(&"/opt/hostedtoolcache"));
         assert!(LINUX_UNUSED.contains(&"/opt/hostedtoolcache"));
         assert!(LINUX_LIGHT.iter().all(|p| p.starts_with('/')));
+    }
+
+    #[test]
+    fn only_the_unselected_xcode_bundles_go() {
+        let apps = smop::fs::temp_dir().unwrap();
+        for name in ["Xcode_15.app", "Xcode_16.app", "Safari.app", "Xcode-notes"] {
+            std::fs::create_dir(apps.path().join(name)).unwrap();
+        }
+        let selected = apps.path().join("Xcode_16.app").canonicalize().unwrap();
+        let doomed = unselected_xcodes(apps.path(), Some(&selected)).unwrap();
+        assert_eq!(doomed, [apps.path().join("Xcode_15.app")]);
+        let all = unselected_xcodes(apps.path(), None).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(unselected_xcodes(&apps.path().join("missing"), None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_xcode_is_not_removed_twice() {
+        let apps = smop::fs::temp_dir().unwrap();
+        std::fs::create_dir(apps.path().join("Xcode_16.app")).unwrap();
+        std::os::unix::fs::symlink(
+            apps.path().join("Xcode_16.app"),
+            apps.path().join("Xcode.app"),
+        )
+        .unwrap();
+        let doomed = unselected_xcodes(apps.path(), None).unwrap();
+        assert_eq!(doomed, [apps.path().join("Xcode_16.app")]);
+    }
+
+    #[test]
+    fn the_macos_trees_skip_an_unset_variable() {
+        let home = Path::new("/Users/runner");
+        let all = macos_trees(Some(home), Some(Path::new("/cache")));
+        assert_eq!(all.len(), MACOS_UNUSED.len());
+        assert!(all.contains(&PathBuf::from("/Users/runner/.dotnet")));
+        let none = macos_trees(None, None);
+        assert!(none.iter().all(|p| p.is_absolute()));
+        assert_eq!(none.len(), MACOS_UNUSED.len() - 4);
+    }
+
+    #[test]
+    fn the_trybuild_archive_holds_integration_tests_alone() {
+        let file = Path::new("/tmp/a.tar.zst");
+        let all = archive_args(file, false);
+        assert_eq!(
+            all,
+            [
+                "nextest",
+                "archive",
+                "--workspace",
+                "--archive-file",
+                "/tmp/a.tar.zst"
+            ]
+            .map(std::ffi::OsString::from)
+        );
+        let one = archive_args(file, true);
+        assert_eq!(&one[3..5], ["--test", "integration_tests"]);
+        assert_eq!(
+            one.last().map(std::ffi::OsString::as_os_str),
+            Some(file.as_os_str())
+        );
     }
 
     #[test]

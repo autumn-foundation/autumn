@@ -185,6 +185,49 @@ mod tests {
         );
     }
 
+    /// Packs a fake build in a temporary checkout, as the release step does,
+    /// then checks the archive against its checksum file.
+    #[cfg(unix)]
+    #[test]
+    fn package_writes_a_tarball_and_a_checksum_that_verifies() {
+        let root = smop::fs::temp_dir().unwrap();
+        let target = "x86_64-unknown-linux-musl";
+        let bin = root.path().join(binary_path(target));
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, b"binary").unwrap();
+        std::fs::write(root.path().join("LICENSE-MIT"), b"mit").unwrap();
+        release(ReleaseStep::Package {
+            target: target.to_owned(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .unwrap();
+        let asset = asset_name(target);
+        let listing = sh::cmd("tar")
+            .arg("-tzf")
+            .arg(root.path().join(&asset))
+            .quiet()
+            .output()
+            .unwrap();
+        assert!(listing.contains("./autumn"), "{listing}");
+        assert!(listing.contains("./LICENSE-MIT"), "{listing}");
+        assert!(!listing.contains("LICENSE-APACHE"), "{listing}");
+        let sums = std::fs::read_to_string(root.path().join(format!("{asset}.sha256"))).unwrap();
+        assert!(sums.ends_with(&format!("  {asset}\n")), "{sums}");
+        let hash = sha256(&root.path().join(&asset)).unwrap();
+        assert!(sums.starts_with(&hash), "{sums} vs {hash}");
+    }
+
+    #[test]
+    fn package_fails_without_the_built_binary() {
+        let root = smop::fs::temp_dir().unwrap();
+        let err = release(ReleaseStep::Package {
+            target: "x86_64-apple-darwin".to_owned(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("copying"), "{err:#}");
+    }
+
     #[test]
     fn the_checksum_line_has_the_sha256sum_format() {
         let hash = "AB".repeat(32);
