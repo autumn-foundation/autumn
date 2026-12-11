@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Result equivalence of the per-window enqueue texts against the single
 # CASE text they replace. Runs equivalence_cases.sql on an empty autumn_jobs
-# (../job-unique-enqueue/schema.sql) with the SQL of BEFORE_RS (default: the
-# parent commit's postgres.rs) and of the working tree, each under
+# (../job-unique-enqueue/schema.sql) with the SQL of BEFORE_RS (a postgres.rs
+# with the single CASE text, e.g. from `git show <baseline commit>:...`) and
+# of the working tree, each under
 # force_custom_plan and auto (generic after the warm-up). Then compares the
 # run.sh end state at each size given in SIZES.
-# Usage: [BEFORE_RS=<file>] [SIZES="100000 1000000"] equivalence.sh
+# Usage: BEFORE_RS=<file> [SIZES="100000 1000000"] equivalence.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BASE="$HERE/../job-unique-enqueue"
-ROOT="$(cd "$HERE/../../.." && pwd)"
 WORK="$(mktemp -d)"
-BEFORE_RS="${BEFORE_RS:-$WORK/before.rs}"
-[ -f "$BEFORE_RS" ] || git -C "$ROOT" show HEAD~1:crates/autumn-web/src/job/postgres.rs > "$BEFORE_RS"
+BEFORE_RS="${BEFORE_RS:?set BEFORE_RS to a postgres.rs with the single CASE text}"
 mkdir -p "$WORK/before" "$WORK/after"
 python3 "$BASE/extract_sql.py" "$WORK/before" "$BEFORE_RS"
 python3 "$BASE/extract_sql.py" "$WORK/after"

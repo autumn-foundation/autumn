@@ -1,0 +1,109 @@
+NOTICE:  database "ledger_jobenqueue_pc_cases" does not exist, skipping
+psql:schema.sql:2: NOTICE:  table "autumn_jobs" does not exist, skipping
+--- edge cases, before, plan_cache_mode=force_custom_plan
+               case_name                | inserted |                                  dedup_scan                                  
+----------------------------------------+----------+------------------------------------------------------------------------------
+ ttl: finished in window                |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: finished before window            |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: enqueued_at = now() - ttl         |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: 1us inside the boundary           |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: same key, other name              |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: key only in pending_unique_key    |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: in flight, enqueued before window |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: failed in window                  |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: running-window row in window      |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: in flight in window               |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: key differs in case               |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: empty key                         |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: ttl 0                             |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ running: finished only                 |        1 | Index Only Scan using idx_autumn_jobs_unique_inflight on autumn_jobs dup
+ running: in flight                     |        0 | Index Only Scan using idx_autumn_jobs_unique_inflight on autumn_jobs dup
+ plain: no key                          |        1 | (no dedup scan)
+
+                                                                                                                                 ?column?                                                                                                                                 
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ rows after: 9, inserted ids: eq-plain: no key eq-running: finished only eq-ttl: empty key eq-ttl: enqueued_at = now() - ttl eq-ttl: finished before window eq-ttl: key differs in case eq-ttl: key only in pending_unique_key eq-ttl: same key, other name eq-ttl: ttl 0
+
+psql:schema.sql:2: NOTICE:  table "autumn_jobs" does not exist, skipping
+--- edge cases, before, plan_cache_mode=auto
+               case_name                | inserted |                               dedup_scan                                
+----------------------------------------+----------+-------------------------------------------------------------------------
+ ttl: finished in window                |        0 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: finished before window            |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: enqueued_at = now() - ttl         |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: 1us inside the boundary           |        0 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: same key, other name              |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: key only in pending_unique_key    |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: in flight, enqueued before window |        0 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: failed in window                  |        0 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: running-window row in window      |        0 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: in flight in window               |        0 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: key differs in case               |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: empty key                         |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: ttl 0                             |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ running: finished only                 |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ running: in flight                     |        0 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ plain: no key                          |        1 | Index Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+
+                                                                                                                                 ?column?                                                                                                                                 
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ rows after: 9, inserted ids: eq-plain: no key eq-running: finished only eq-ttl: empty key eq-ttl: enqueued_at = now() - ttl eq-ttl: finished before window eq-ttl: key differs in case eq-ttl: key only in pending_unique_key eq-ttl: same key, other name eq-ttl: ttl 0
+
+psql:schema.sql:2: NOTICE:  table "autumn_jobs" does not exist, skipping
+--- edge cases, after, plan_cache_mode=force_custom_plan
+               case_name                | inserted |                                  dedup_scan                                  
+----------------------------------------+----------+------------------------------------------------------------------------------
+ ttl: finished in window                |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: finished before window            |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: enqueued_at = now() - ttl         |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: 1us inside the boundary           |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: same key, other name              |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: key only in pending_unique_key    |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: in flight, enqueued before window |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: failed in window                  |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: running-window row in window      |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: in flight in window               |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: key differs in case               |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: empty key                         |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: ttl 0                             |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ running: finished only                 |        1 | Index Only Scan using idx_autumn_jobs_unique_inflight on autumn_jobs dup
+ running: in flight                     |        0 | Index Only Scan using idx_autumn_jobs_unique_inflight on autumn_jobs dup
+ plain: no key                          |        1 | (no dedup scan)
+
+                                                                                                                                 ?column?                                                                                                                                 
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ rows after: 9, inserted ids: eq-plain: no key eq-running: finished only eq-ttl: empty key eq-ttl: enqueued_at = now() - ttl eq-ttl: finished before window eq-ttl: key differs in case eq-ttl: key only in pending_unique_key eq-ttl: same key, other name eq-ttl: ttl 0
+
+psql:schema.sql:2: NOTICE:  table "autumn_jobs" does not exist, skipping
+--- edge cases, after, plan_cache_mode=auto
+               case_name                | inserted |                                  dedup_scan                                  
+----------------------------------------+----------+------------------------------------------------------------------------------
+ ttl: finished in window                |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: finished before window            |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: enqueued_at = now() - ttl         |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: 1us inside the boundary           |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: same key, other name              |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: key only in pending_unique_key    |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: in flight, enqueued before window |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: failed in window                  |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: running-window row in window      |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: in flight in window               |        0 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: key differs in case               |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: empty key                         |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ ttl: ttl 0                             |        1 | Index Only Scan using idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup
+ running: finished only                 |        1 | Index Only Scan using idx_autumn_jobs_unique_inflight on autumn_jobs dup
+ running: in flight                     |        0 | Index Only Scan using idx_autumn_jobs_unique_inflight on autumn_jobs dup
+ plain: no key                          |        1 | Index Only Scan using idx_autumn_jobs_unique_inflight on autumn_jobs dup
+
+                                                                                                                                 ?column?                                                                                                                                 
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ rows after: 9, inserted ids: eq-plain: no key eq-running: finished only eq-ttl: empty key eq-ttl: enqueued_at = now() - ttl eq-ttl: finished before window eq-ttl: key differs in case eq-ttl: key only in pending_unique_key eq-ttl: same key, other name eq-ttl: ttl 0
+
+--- (case, inserted) and rows after, before-auto vs before-force_custom_plan identical: yes
+--- (case, inserted) and rows after, after-force_custom_plan vs before-force_custom_plan identical: yes
+--- (case, inserted) and rows after, after-auto vs before-force_custom_plan identical: yes
+--- run.sh workload at 3000000 rows: end-state md5, before (cached) vs after (cached)
+inserted by the workload: 1107
+end-state md5 (id, name, queue, status, keys): 42903e4789d6034d7f6edc7897ef7ba2
+inserted by the workload: 1107
+end-state md5 (id, name, queue, status, keys): 42903e4789d6034d7f6edc7897ef7ba2
