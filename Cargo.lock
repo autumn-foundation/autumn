@@ -781,6 +781,7 @@ name = "autumn-edge"
 version = "0.11.0"
 dependencies = [
  "autumn-macros",
+ "autumn-ui",
  "axum",
  "base64 0.23.1",
  "futures",
@@ -788,6 +789,7 @@ dependencies = [
  "http-body",
  "hyper",
  "hyper-util",
+ "maud",
  "reqwest",
  "serde",
  "serde_json",
@@ -3767,6 +3769,7 @@ dependencies = [
  "autumn-web",
  "axum",
  "http",
+ "maud",
  "reqwest",
  "serde_json",
  "tokio",

@@ -4381,6 +4381,8 @@ enum CanaryCommands {
     ///       --significance 0.001 --rollback
     ///   autumn canary verdict --baseline stable.log --candidate canary.log \
     ///       --by-route
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --errors
     #[command(verbatim_doc_comment)]
     Verdict {
         /// Request log of the stable version.
@@ -4413,6 +4415,12 @@ enum CanaryCommands {
         /// `(other routes)` sketch.
         #[arg(long, value_name = "N", default_value_t = 256, requires = "by_route")]
         max_routes: usize,
+        /// Also fail when the canary answers 5xx more often than stable (a
+        /// one-sided Fisher exact test on the `status` fields). A canary that
+        /// fails fast looks faster, so latency alone passes it. The
+        /// significance is split over the two tests.
+        #[arg(long, conflicts_with = "by_route")]
+        errors: bool,
     },
 }
 
@@ -6144,7 +6152,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
             }
         },
         Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args),
-        Commands::Fleet(cmd) => fleet::run(&cmd.into_command()),
+        Commands::Fleet(cmd) => fleet::run(&cmd.into_command())?,
         Commands::Shard(cmd) => match cmd.command {
             ShardSubcommand::MoveSlot {
                 from,
@@ -6210,6 +6218,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 by_route,
                 min_requests,
                 max_routes,
+                errors,
             } => {
                 let code = canary_verdict::run(&canary_verdict::VerdictOptions {
                     baseline: &baseline,
@@ -6221,6 +6230,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     by_route,
                     min_requests,
                     max_routes,
+                    errors,
                 });
                 if code != 0 {
                     return Err(exit::Exit::silent(code));
@@ -8733,6 +8743,30 @@ mod tests {
         };
         assert_eq!(log, PathBuf::from("-"));
         assert!(Cli::try_parse_from(["autumn", "slo", "check"]).is_err());
+    }
+
+    #[test]
+    fn parse_canary_verdict_errors_flag() {
+        let base = [
+            "autumn",
+            "canary",
+            "verdict",
+            "--baseline",
+            "stable.log",
+            "--candidate",
+            "canary.log",
+        ];
+        let errors_of = |cli: Cli| {
+            let Commands::Canary(CanaryCommands::Verdict { errors, .. }) = cli.command else {
+                panic!("expected canary verdict");
+            };
+            errors
+        };
+        assert!(!errors_of(Cli::try_parse_from(base).unwrap()));
+        let with = base.iter().copied().chain(["--errors"]);
+        assert!(errors_of(Cli::try_parse_from(with).unwrap()));
+        let both = base.iter().copied().chain(["--errors", "--by-route"]);
+        assert!(Cli::try_parse_from(both).is_err());
     }
 
     #[test]

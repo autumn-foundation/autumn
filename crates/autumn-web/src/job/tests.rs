@@ -9733,6 +9733,123 @@ mod pg {
         (keys.unique_key, keys.pending_unique_key)
     }
 
+    /// Every claim and settle statement the worker caches (`db::cached_sql`)
+    /// runs against a real table with the cache on: single- and multi-queue
+    /// claims with and without the advisory lock, a deferred-name claim, lease
+    /// renewal, a retry and a final-attempt nack, and the panic dead-letter.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_cached_statements_cover_every_claim_and_settle_path() {
+        use testcontainers::runners::AsyncRunner as _;
+        use testcontainers_modules::postgres::Postgres;
+
+        async fn enqueue(pool: &PgPool, name: &str, queue: &str, max_attempts: u32) -> String {
+            let id = uuid::Uuid::new_v4().to_string();
+            pg_enqueue_job(
+                pool,
+                id.clone(),
+                name,
+                queue,
+                serde_json::json!({}),
+                max_attempts,
+                0,
+                &ResolvedJobConstraints::default(),
+            )
+            .await
+            .expect("enqueue");
+            id
+        }
+
+        let container = Postgres::default().start().await.unwrap();
+        let port = container.get_host_port_ipv4(5432).await.unwrap();
+        let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+        let pool = pg_test_pool(&url);
+        pg_run_migration(&pool).await;
+
+        let one = |q: &str| vec![q.to_owned()];
+        let both = vec!["critical".to_owned(), "default".to_owned()];
+
+        // Twice each, so the second run of every claim text is a cache hit.
+        for serialize in [false, true, false, true] {
+            let id = enqueue(&pool, "single", "default", 3).await;
+            let row = pg_claim_next_job_except(&pool, "w", serialize, &one("default"), &[])
+                .await
+                .expect("single-queue claim");
+            assert_eq!(row.id, id);
+            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+
+            let id = enqueue(&pool, "kept", "default", 3).await;
+            let row = pg_claim_next_job_except(
+                &pool,
+                "w",
+                serialize,
+                &one("default"),
+                &["parked".to_owned()],
+            )
+            .await
+            .expect("deferred claim");
+            assert_eq!(row.id, id);
+            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+
+            let id = enqueue(&pool, "multi", "default", 3).await;
+            let row = pg_claim_next_job_except(&pool, "w", serialize, &both, &[])
+                .await
+                .expect("multi-queue claim");
+            assert_eq!(row.id, id);
+            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+        }
+
+        // Lease renewal, then a retry, then the final-attempt dead-letter.
+        let id = enqueue(&pool, "flaky", "default", 2).await;
+        let row = pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+            .await
+            .expect("claim flaky");
+        assert!(matches!(
+            crate::job::pg_worker::pg_renew_claim(&pool, &id, "w").await,
+            crate::job::execution::LeaseRenewal::Renewed
+        ));
+        assert!(matches!(
+            crate::job::pg_worker::pg_renew_claim(&pool, &id, "other").await,
+            crate::job::execution::LeaseRenewal::Lost
+        ));
+        assert!(
+            pg_nack_failure(&pool, &id, "w", "boom", &row, None, 0)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            pg_fetch_by_id(&pool, &id).await.unwrap().status,
+            PG_STATUS_ENQUEUED
+        );
+        let row = pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+            .await
+            .expect("claim the retry");
+        assert_eq!(row.attempt, 2);
+        assert!(
+            pg_nack_failure(&pool, &id, "w", "boom again", &row, None, 0)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            pg_fetch_by_id(&pool, &id).await.unwrap().status,
+            PG_STATUS_FAILED
+        );
+
+        // A panic dead-letters on its first attempt.
+        let id = enqueue(&pool, "panics", "default", 3).await;
+        pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+            .await
+            .expect("claim panics");
+        assert!(
+            crate::job::pg_worker::pg_ack_dead_letter(&pool, &id, "w", "panicked")
+                .await
+                .unwrap()
+        );
+        let dead = pg_fetch_by_id(&pool, &id).await.unwrap();
+        assert_eq!(dead.status, PG_STATUS_FAILED);
+        assert_eq!(dead.last_error.as_deref(), Some("panicked"));
+    }
+
     async fn pg_fetch_by_id(pool: &PgPool, id: &str) -> Option<PgJobRow> {
         use diesel::OptionalExtension as _;
         let mut conn = pool.get().await.unwrap();

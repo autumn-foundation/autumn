@@ -361,6 +361,76 @@ impl autumn_ui::AssetUrls for Fingerprinted {
     }
 }
 
+/// Set by `autumn build` to a file path: the app writes [`asset_map`] there
+/// and exits. The edge capsule bakes that file in.
+pub const DUMP_ASSET_MAP_ENV: &str = "AUTUMN_DUMP_ASSET_MAP";
+
+/// Every served asset path this process gives a URL other than its bare path,
+/// with that URL, as [`Fingerprinted`] gives it.
+///
+/// It reads the app's manifest (in release builds, or the embedded one), the
+/// framework scripts and each registered plugin bundle. A path that is not in
+/// the map keeps its bare path, as [`asset_url`] gives it. So an
+/// [`autumn_ui::AssetMap`] built from this answers each path as this process
+/// does.
+#[must_use]
+pub fn asset_map() -> autumn_ui::AssetMap {
+    let mut served: Vec<String> = plugin::registered_plain_urls();
+    served.extend(
+        crate::framework_scripts::FRAMEWORK_SCRIPTS
+            .iter()
+            .map(|asset| asset.plain_url().to_owned()),
+    );
+    served.extend(
+        app_manifest_paths()
+            .into_iter()
+            .map(|rel| format!("/static/{rel}")),
+    );
+
+    let mut map = autumn_ui::AssetMap::new();
+    for path in served {
+        let Some(rel) = path.strip_prefix("/static/") else {
+            continue;
+        };
+        let url = asset_url(rel);
+        if url != path {
+            // A path with a tab or a line end cannot be in a map. Such a
+            // path keeps its bare URL on the edge, and the route that links
+            // it shows a divergence in conformance.
+            let _ = map.insert(path, url);
+        }
+    }
+    map
+}
+
+/// The logical paths of the app's own manifest, when this build reads one.
+// A debug build without `embed-assets` reads no manifest, so the body is
+// const there and not in the other builds.
+#[allow(clippy::missing_const_for_fn)]
+fn app_manifest_paths() -> Vec<String> {
+    #[cfg(feature = "embed-assets")]
+    {
+        if embedded_static_dir().is_some() {
+            return EMBEDDED_MANIFEST
+                .get()
+                .and_then(Option::as_ref)
+                .map(|m| m.files.keys().cloned().collect())
+                .unwrap_or_default();
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        load_manifest()
+            .as_ref()
+            .map(|m| m.files.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+    #[cfg(debug_assertions)]
+    {
+        Vec::new()
+    }
+}
+
 /// [`asset_url`] for a file in the app's own `static/` tree: the manifest
 /// lookup alone, without the compiled-asset lookup.
 fn app_asset_url(path: &str) -> String {
@@ -431,8 +501,7 @@ fn compiled_asset_url(path: &str) -> Option<String> {
     if let Some(url) = plugin::resolve_registered_url(path) {
         return Some(url);
     }
-    #[cfg(feature = "htmx")]
-    if let Some(asset) = crate::htmx::framework_script(path) {
+    if let Some(asset) = crate::framework_scripts::framework_script(path) {
         return Some(asset.url().to_owned());
     }
     None
@@ -444,8 +513,7 @@ fn is_compiled_fingerprint(rel_path: &str) -> bool {
     if plugin::is_registered_fingerprint(rel_path) {
         return true;
     }
-    #[cfg(feature = "htmx")]
-    if crate::htmx::is_framework_script_fingerprint(rel_path) {
+    if crate::framework_scripts::is_framework_script_fingerprint(rel_path) {
         return true;
     }
     false
@@ -1179,7 +1247,7 @@ mod cache_control_service_tests {
 
 #[cfg(test)]
 mod fingerprinted_tests {
-    use super::{Fingerprinted, asset_url};
+    use super::{Fingerprinted, app_manifest_paths, asset_map, asset_url};
     use autumn_ui::AssetUrls as _;
 
     #[test]
@@ -1201,5 +1269,36 @@ mod fingerprinted_tests {
     #[test]
     fn a_path_outside_static_is_unchanged() {
         assert_eq!(Fingerprinted.url("/_stories/x"), "/_stories/x");
+    }
+
+    /// Each entry is what `asset_url` gives for its path, and no entry maps
+    /// a path to itself.
+    #[test]
+    fn the_asset_map_answers_each_path_as_asset_url_does() {
+        let map = asset_map();
+        for (path, url) in map.iter() {
+            let rel = path.strip_prefix("/static/").expect("a /static/ path");
+            assert_eq!(asset_url(rel), url, "{path}");
+            assert_ne!(path, url, "{path}");
+        }
+    }
+
+    #[cfg(feature = "htmx")]
+    #[test]
+    fn the_asset_map_names_each_framework_script() {
+        let map = asset_map();
+        for asset in crate::framework_scripts::FRAMEWORK_SCRIPTS.iter() {
+            let plain = asset.plain_url();
+            let rel = plain.strip_prefix("/static/").expect("a /static/ path");
+            if asset_url(rel) != plain {
+                assert_eq!(map.get(plain), Some(asset_url(rel).as_str()), "{plain}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_debug_build_without_embedded_assets_reads_no_app_manifest() {
+        #[cfg(all(debug_assertions, not(feature = "embed-assets")))]
+        assert!(app_manifest_paths().is_empty());
     }
 }

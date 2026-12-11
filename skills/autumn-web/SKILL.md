@@ -3017,7 +3017,9 @@ A canary gate asks one direction only: `drift.is_significant_slowdown(0.01)`
 is the one-sided test on `slowdown()`, which a faster candidate never fails
 (`speedup()` is the other side). From two request logs, the CLI runs it:
 `autumn canary verdict --baseline stable.log --candidate canary.log` exits 2
-when the canary is slower.
+when the canary is slower. Add `--errors` to also exit 2 when the canary
+answers `5xx` more often (a one-sided Fisher exact test on the access log's
+`status` fields): a canary that fails fast is never slower.
 
 ### A fair sample of a stream — `reservoir` (unreleased)
 

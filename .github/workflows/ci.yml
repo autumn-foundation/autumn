@@ -2191,6 +2191,18 @@ jobs:
           )
           grep -qE 'test result: ok\. 2 passed' "${RUNNER_TEMP}/pg-admin-retry-key.log" \
             || { echo "::error::the pg admin-retry key tests did not all run — the ci.yml filters no longer match"; exit 1; }
+          # The cached job statements (`db::cached_sql`) on every claim and
+          # settle path are `--lib`: they drive the crate-private claim, renew
+          # and nack functions. Named by full path, with a pass count.
+          (
+            set -o pipefail
+            cargo test -p autumn-web --features "test-support,offline-sync,ws,mail,redis,i18n" --lib -- \
+              --ignored --test-threads=1 \
+              job::tests::pg::pg_cached_statements_cover_every_claim_and_settle_path \
+              | tee "${RUNNER_TEMP}/pg-cached-statements.log"
+          )
+          grep -qE 'test result: ok\. 1 passed' "${RUNNER_TEMP}/pg-cached-statements.log" \
+            || { echo "::error::the pg cached-statement test did not run — the ci.yml filter no longer matches"; exit 1; }
           # The migration lock_timeout + retry suite (#3057) is `--lib`: it
           # drives the migrator's private retry policy. Named by full path,
           # with a pass count, for the same reason as the suites above.
@@ -3003,6 +3015,16 @@ jobs:
             --test integration_tests -- --ignored framework_retention_pg:: \
             | tee "$RUNNER_TEMP/retention-pg-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/retention-pg-cov.log"
+          cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
+            --test integration_tests -- --ignored pg_job_statement_cache:: \
+            | tee "$RUNNER_TEMP/pg-job-statement-cache-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/pg-job-statement-cache-cov.log"
+          cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" \
+            --lib -- --ignored --test-threads=1 \
+            job::tests::pg::pg_cached_statements_cover_every_claim_and_settle_path \
+            job::tests::pg::pg_enqueue_claim_ack_roundtrip \
+            | tee "$RUNNER_TEMP/pg-job-cached-lib-cov.log"
+          grep -Eq "test result: ok\. 2 passed" "$RUNNER_TEMP/pg-job-cached-lib-cov.log"
           # Issue #3325: the paged comment read, its page lookup and the
           # router's page paths run only in these Docker tests of the
           # consolidated binary. A filter that matches nothing exits 0, so
@@ -3120,6 +3142,11 @@ jobs:
             tests::routes_with_an_unknown_format \
             | tee "$RUNNER_TEMP/cli-exit-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-cov.log"
+          # The `exit_contract_` tests run the real binary for each failure a
+          # converted command returns to `main`. Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- exit_contract_ \
+            | tee "$RUNNER_TEMP/cli-exit-e2e-cov.log"
+          grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-e2e-cov.log"
           # Same gap for `autumn iroh` and the `monitor`/`export` iroh URLs.
           # They compile only with the CLI's `iroh` feature. Check the count.
           cargo llvm-cov --no-report -p autumn-cli --features iroh --bin autumn -- \
@@ -3217,7 +3244,7 @@ jobs:
           # Issue #3232: same gap for `autumn fleet` (its clap shape and the
           # Postgres-build stub) and the `db::replica` config loader it shares.
           # Check the count.
-          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- fleet::imp::tests \
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- fleet::imp::tests fleet::tests:: \
             tests::fleet_subcommands db::replica:: \
             | tee "$RUNNER_TEMP/cli-fleet-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-fleet-cov.log"
@@ -3325,7 +3352,7 @@ jobs:
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-assets-cov.log"
           # Same gap for `autumn canary verdict` (`canary_verdict::`): the log
           # parser, the verdict and the exit codes. Check the count.
-          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: \
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: parse_canary_verdict \
             | tee "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           # Same gap for `autumn slo check` (`slo::check::`): the log grader,

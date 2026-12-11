@@ -832,13 +832,14 @@ pub(crate) fn append_framework_routes_with_env(
     // mount, so the manifest matches what runtime serves.
     append_probe_and_actuator_routes(infos, config);
 
-    #[cfg(feature = "htmx")]
-    for asset in crate::htmx::framework_scripts() {
+    for asset in crate::framework_scripts::framework_scripts() {
         let handler = match asset.plain_url() {
-            crate::htmx::HTMX_JS_PATH => "htmx",
-            crate::htmx::HTMX_CSRF_JS_PATH => "htmx_csrf",
-            crate::htmx::IDIOMORPH_JS_PATH => "idiomorph",
-            crate::htmx::HTMX_SSE_JS_PATH => "htmx_sse",
+            autumn_ui::scripts::HTMX_JS_PATH => "htmx",
+            autumn_ui::scripts::HTMX_CSRF_JS_PATH => "htmx_csrf",
+            autumn_ui::scripts::IDIOMORPH_JS_PATH => "idiomorph",
+            autumn_ui::scripts::HTMX_SSE_JS_PATH => "htmx_sse",
+            autumn_ui::scripts::THEME_JS_PATH => "autumn_theme",
+            autumn_ui::scripts::CSRF_JS_PATH => "autumn_csrf",
             #[cfg(feature = "webmcp")]
             crate::webmcp::SHIM_PATH => "webmcp",
             _ => "autumn_widgets",
@@ -932,6 +933,13 @@ pub(crate) fn append_framework_routes_with_env(
         {
             infos.push(RouteInfo::framework_get(path, handler));
         }
+    }
+
+    if config.security.csrf.enabled {
+        infos.push(RouteInfo::framework_get(
+            crate::security::csrf_route::CSRF_PATH.to_owned(),
+            "csrf_token",
+        ));
     }
 
     #[cfg(feature = "job-tracking")]
@@ -2108,6 +2116,37 @@ mod tests {
                 .iter()
                 .any(|i| i.method == "POST" && i.path == replay_path),
             "listing must contain POST {replay_path}: {infos:?}"
+        );
+    }
+
+    /// The CSRF token route is listed when CSRF is on, the same gate as its
+    /// mount, and the two scripts edge pages load are listed by name.
+    #[test]
+    fn framework_routes_include_the_csrf_token_route_when_csrf_is_on() {
+        let path = crate::security::csrf_route::CSRF_PATH;
+        let mut config = AutumnConfig::default();
+        let mut infos = Vec::new();
+        append_framework_routes(&mut infos, &config);
+        assert!(!infos.iter().any(|i| i.path == path), "{infos:?}");
+        for (script, name) in [
+            (autumn_ui::scripts::THEME_JS_PATH, "autumn_theme"),
+            (autumn_ui::scripts::CSRF_JS_PATH, "autumn_csrf"),
+        ] {
+            assert!(
+                infos.iter().any(|i| i.path == script && i.handler == name),
+                "{script}: {infos:?}"
+            );
+        }
+
+        config.security.csrf.enabled = true;
+        let mut infos = Vec::new();
+        append_framework_routes(&mut infos, &config);
+        assert!(
+            infos.iter().any(|i| i.method == "GET"
+                && i.path == path
+                && i.handler == "csrf_token"
+                && i.classification == RouteClassification::Framework),
+            "{infos:?}"
         );
     }
 

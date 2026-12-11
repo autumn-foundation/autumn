@@ -12,7 +12,6 @@ use tower::layer::util::Identity as IdempotencyLayer;
 use super::error::RouterBuildError;
 #[cfg(feature = "flash")]
 use super::framework_assets::flash_css_handler;
-#[cfg(feature = "htmx")]
 use super::framework_assets::framework_scripts_router;
 #[cfg(feature = "maud")]
 use super::framework_assets::widgets_css_handler;
@@ -102,22 +101,19 @@ pub(super) fn group_and_mount_routes(
     router
 }
 
-#[cfg_attr(not(feature = "mail"), allow(unused_variables))]
 #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub(super) fn mount_framework_routes(
     mut router: axum::Router<AppState>,
     config: &AutumnConfig,
     dev_reload_enabled: bool,
 ) -> axum::Router<AppState> {
-    #[cfg(not(feature = "mail"))]
-    let _ = config;
-
     // Framework scripts, each at a plain and a content-hashed path. The later
     // `AssetCacheControlLayer` caches hashed paths `immutable`; plain paths revalidate.
-    #[cfg(feature = "htmx")]
+    // The htmx scripts are in the bundle only with the `htmx` feature.
     {
         // A vendored htmx (`autumn assets add htmx@…`) is left out of `framework_scripts` so
         // ServeDir serves the pinned file: explicit routes beat `nest_service`.
+        #[cfg(feature = "htmx")]
         if crate::assets::htmx_is_vendored() {
             tracing::debug!(
                 path = crate::htmx::HTMX_JS_PATH,
@@ -125,7 +121,7 @@ pub(super) fn mount_framework_routes(
             );
         }
         router = router.merge(framework_scripts_router());
-        for asset in crate::htmx::framework_scripts() {
+        for asset in crate::framework_scripts::framework_scripts() {
             tracing::debug!(
                 method = "GET",
                 path = asset.plain_url(),
@@ -224,6 +220,15 @@ pub(super) fn mount_framework_routes(
         tracing::debug!(
             path = crate::outbox::INBOX_PATH,
             "Mounted the outbox inbox endpoint"
+        );
+    }
+
+    // The CSRF token for a page that has none, such as an edge page.
+    if config.security.csrf.enabled {
+        router = router.merge(crate::security::csrf_route::router());
+        tracing::debug!(
+            path = crate::security::csrf_route::CSRF_PATH,
+            "Mounted the CSRF token endpoint"
         );
     }
 

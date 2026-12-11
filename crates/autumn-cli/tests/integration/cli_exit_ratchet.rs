@@ -9,11 +9,11 @@
 use std::path::{Path, PathBuf};
 
 /// `process::exit(` outside `src/exit.rs`.
-const PROCESS_EXIT_CEILING: usize = 267;
+const PROCESS_EXIT_CEILING: usize = 266;
 /// `.or_exit()` calls: callers that still end the process on an error.
 const OR_EXIT_CEILING: usize = 31;
 /// `Result<_, String>` types.
-const STRING_RESULT_CEILING: usize = 356;
+const STRING_RESULT_CEILING: usize = 329;
 
 fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
