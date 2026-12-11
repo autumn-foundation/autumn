@@ -129,6 +129,11 @@ pub(crate) static FRAMEWORK_SCRIPTS: crate::assets::PluginAssets =
         ("js/autumn-widgets.js", AUTUMN_WIDGETS_JS),
         ("js/autumn-htmx-csrf.js", HTMX_CSRF_JS.as_bytes()),
         ("js/idiomorph.min.js", IDIOMORPH_JS),
+        (
+            "js/autumn-theme.js",
+            autumn_ui::scripts::THEME_JS.as_bytes(),
+        ),
+        ("js/autumn-csrf.js", autumn_ui::scripts::CSRF_JS.as_bytes()),
         #[cfg(feature = "webmcp")]
         ("js/autumn-webmcp.js", crate::webmcp::SHIM_JS.as_bytes()),
     ]);

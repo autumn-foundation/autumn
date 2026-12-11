@@ -85,10 +85,10 @@ async fn fingerprinted_paths_are_immutable_and_resolved_by_asset_url() {
         assert_eq!(&body[..], asset.bytes());
     }
     // The `webmcp` feature adds the WebMCP shim (#2619).
-    let expected = 5 + usize::from(cfg!(feature = "webmcp"));
+    let expected = 7 + usize::from(cfg!(feature = "webmcp"));
     assert_eq!(
         seen, expected,
-        "htmx, sse, idiomorph, csrf helper, widgets (+ webmcp)"
+        "htmx, sse, idiomorph, csrf helper, widgets, theme, csrf fill (+ webmcp)"
     );
 }
 

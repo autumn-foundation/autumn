@@ -24,6 +24,17 @@
           "provenance": "provable"
         },
         {
+          "path": "/_autumn/csrf",
+          "method": "GET",
+          "name": "csrf_token",
+          "classification": "framework",
+          "roles": [],
+          "scopes": [],
+          "policy": false,
+          "source": "framework",
+          "provenance": "provable"
+        },
+        {
           "path": "/_autumn/jobs/{token}",
           "method": "GET",
           "name": "job_status",
@@ -178,6 +189,28 @@
           "provenance": "provable"
         },
         {
+          "path": "/static/js/autumn-csrf.98505dc7.js",
+          "method": "GET",
+          "name": "autumn_csrf",
+          "classification": "framework",
+          "roles": [],
+          "scopes": [],
+          "policy": false,
+          "source": "framework",
+          "provenance": "provable"
+        },
+        {
+          "path": "/static/js/autumn-csrf.js",
+          "method": "GET",
+          "name": "autumn_csrf",
+          "classification": "framework",
+          "roles": [],
+          "scopes": [],
+          "policy": false,
+          "source": "framework",
+          "provenance": "provable"
+        },
+        {
           "path": "/static/js/autumn-htmx-csrf.ba2cd05f.js",
           "method": "GET",
           "name": "htmx_csrf",
@@ -192,6 +225,28 @@
           "path": "/static/js/autumn-htmx-csrf.js",
           "method": "GET",
           "name": "htmx_csrf",
+          "classification": "framework",
+          "roles": [],
+          "scopes": [],
+          "policy": false,
+          "source": "framework",
+          "provenance": "provable"
+        },
+        {
+          "path": "/static/js/autumn-theme.94efecd9.js",
+          "method": "GET",
+          "name": "autumn_theme",
+          "classification": "framework",
+          "roles": [],
+          "scopes": [],
+          "policy": false,
+          "source": "framework",
+          "provenance": "provable"
+        },
+        {
+          "path": "/static/js/autumn-theme.js",
+          "method": "GET",
+          "name": "autumn_theme",
           "classification": "framework",
           "roles": [],
           "scopes": [],
@@ -365,6 +420,11 @@
           "mtls_required": false
         },
         {
+          "path": "/_autumn/csrf",
+          "method": "GET",
+          "mtls_required": false
+        },
+        {
           "path": "/_autumn/jobs/{token}",
           "method": "GET",
           "mtls_required": false
@@ -435,12 +495,32 @@
           "mtls_required": false
         },
         {
+          "path": "/static/js/autumn-csrf.98505dc7.js",
+          "method": "GET",
+          "mtls_required": false
+        },
+        {
+          "path": "/static/js/autumn-csrf.js",
+          "method": "GET",
+          "mtls_required": false
+        },
+        {
           "path": "/static/js/autumn-htmx-csrf.ba2cd05f.js",
           "method": "GET",
           "mtls_required": false
         },
         {
           "path": "/static/js/autumn-htmx-csrf.js",
+          "method": "GET",
+          "mtls_required": false
+        },
+        {
+          "path": "/static/js/autumn-theme.94efecd9.js",
+          "method": "GET",
+          "mtls_required": false
+        },
+        {
+          "path": "/static/js/autumn-theme.js",
           "method": "GET",
           "mtls_required": false
         },

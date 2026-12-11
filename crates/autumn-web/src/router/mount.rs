@@ -102,16 +102,12 @@ pub(super) fn group_and_mount_routes(
     router
 }
 
-#[cfg_attr(not(feature = "mail"), allow(unused_variables))]
 #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub(super) fn mount_framework_routes(
     mut router: axum::Router<AppState>,
     config: &AutumnConfig,
     dev_reload_enabled: bool,
 ) -> axum::Router<AppState> {
-    #[cfg(not(feature = "mail"))]
-    let _ = config;
-
     // Framework scripts, each at a plain and a content-hashed path. The later
     // `AssetCacheControlLayer` caches hashed paths `immutable`; plain paths revalidate.
     #[cfg(feature = "htmx")]
@@ -224,6 +220,15 @@ pub(super) fn mount_framework_routes(
         tracing::debug!(
             path = crate::outbox::INBOX_PATH,
             "Mounted the outbox inbox endpoint"
+        );
+    }
+
+    // The CSRF token for a page that has none, such as an edge page.
+    if config.security.csrf.enabled {
+        router = router.merge(crate::security::csrf_route::router());
+        tracing::debug!(
+            path = crate::security::csrf_route::CSRF_PATH,
+            "Mounted the CSRF token endpoint"
         );
     }
 

@@ -2837,6 +2837,42 @@ async fn enabled_without_registry_shows_empty_state() {
     );
 }
 
+/// With CSRF on, the built router answers the token route through the real
+/// CSRF layer: the token in the body is the one the new cookie holds, and the
+/// answer is never stored. With CSRF off, the route is not mounted.
+#[tokio::test]
+async fn the_csrf_token_route_answers_the_cookie_token_only_when_csrf_is_on() {
+    let path = crate::security::csrf_route::CSRF_PATH;
+    let request = || Request::builder().uri(path).body(Body::empty()).unwrap();
+
+    let off = build_router(Vec::new(), &AutumnConfig::default(), test_state());
+    assert_eq!(
+        off.oneshot(request()).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let mut config = AutumnConfig::default();
+    config.security.csrf.enabled = true;
+    let on = build_router(Vec::new(), &config, test_state());
+    let response = on.oneshot(request()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[http::header::CACHE_CONTROL], "no-store");
+    let cookie = response
+        .headers()
+        .get_all(http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(&format!("{}=", config.security.csrf.cookie_name)))
+        .expect("the CSRF cookie")
+        .to_owned();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = body["token"].as_str().unwrap();
+    assert!(cookie.contains(&format!("={token};")), "{cookie}");
+}
+
 #[tokio::test]
 async fn apply_csrf_middleware_blocks_without_token_when_enabled() {
     let mut config = AutumnConfig::default();
