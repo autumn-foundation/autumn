@@ -9281,17 +9281,11 @@ mod pg {
         assert_eq!(outside, EnqueueOutcome::Queued);
     }
 
-    /// The enqueue INSERT is a cached statement, so Postgres may plan it once
-    /// for every bind. Each uniqueness window's generic plan must still probe
-    /// its own index: the in-flight windows `idx_autumn_jobs_unique_inflight`
-    /// (in-flight rows only), the TTL window `idx_autumn_jobs_unique_key_enqueued`.
-    /// A `CASE` on the TTL bind cannot fold in a generic plan, so one shared
-    /// text sent every in-flight check through the key's finished history.
-    #[tokio::test]
-    #[ignore = "requires Docker (testcontainers)"]
-    async fn pg_enqueue_generic_plan_probes_each_windows_index() {
-        use diesel_async::SimpleAsyncConnection as _;
-
+    /// `EXPLAIN` of each cached enqueue INSERT on `conn`, with `true` for the
+    /// in-flight-window text and `false` for the TTL-window one.
+    async fn pg_cached_insert_generic_plans(
+        conn: &mut diesel_async::AsyncPgConnection,
+    ) -> Vec<(bool, String)> {
         #[derive(diesel::QueryableByName)]
         struct Prepared {
             #[diesel(sql_type = diesel::sql_types::Text)]
@@ -9304,6 +9298,48 @@ mod pg {
             #[diesel(sql_type = diesel::sql_types::Text, column_name = "QUERY PLAN")]
             line: String,
         }
+
+        let inserts = diesel::sql_query(
+            "SELECT name, statement FROM pg_prepared_statements \
+             WHERE statement LIKE 'INSERT INTO autumn_jobs%' ORDER BY name",
+        )
+        .load::<Prepared>(&mut *conn)
+        .await
+        .unwrap();
+        let mut plans = Vec::new();
+        for insert in &inserts {
+            let ttl = if insert.statement.contains("enqueued_at > NOW()") {
+                "3600000"
+            } else {
+                "NULL"
+            };
+            let plan = diesel::sql_query(format!(
+                "EXPLAIN (COSTS OFF) EXECUTE {}('probe', 'digest', '{{}}', 3, 10, 'k', NULL, \
+                 {ttl}, NULL, NULL, NULL, 'default', NULL)",
+                insert.name
+            ))
+            .load::<Line>(&mut *conn)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|l| l.line)
+            .collect::<Vec<_>>()
+            .join("\n");
+            plans.push((ttl == "NULL", plan));
+        }
+        plans
+    }
+
+    /// The enqueue INSERT is a cached statement, so Postgres may plan it once
+    /// for every bind. Each uniqueness window's generic plan must still probe
+    /// its own index: the in-flight windows `idx_autumn_jobs_unique_inflight`
+    /// (in-flight rows only), the TTL window `idx_autumn_jobs_unique_key_enqueued`.
+    /// A `CASE` on the TTL bind cannot fold in a generic plan, so one shared
+    /// text sent every in-flight check through the key's finished history.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_enqueue_generic_plan_probes_each_windows_index() {
+        use diesel_async::SimpleAsyncConnection as _;
 
         let (url, _container) = pg_claim_test_url().await;
         let pool = pg_test_pool(&url);
@@ -9351,34 +9387,7 @@ mod pg {
             assert_eq!(outcome, EnqueueOutcome::Queued, "{id}");
         }
 
-        let inserts = diesel::sql_query(
-            "SELECT name, statement FROM pg_prepared_statements \
-             WHERE statement LIKE 'INSERT INTO autumn_jobs%' ORDER BY name",
-        )
-        .load::<Prepared>(&mut *conn)
-        .await
-        .unwrap();
-        let mut plans = Vec::new();
-        for insert in &inserts {
-            let ttl = if insert.statement.contains("enqueued_at > NOW()") {
-                "3600000"
-            } else {
-                "NULL"
-            };
-            let plan = diesel::sql_query(format!(
-                "EXPLAIN (COSTS OFF) EXECUTE {}('probe', 'digest', '{{}}', 3, 10, 'k', NULL, \
-                 {ttl}, NULL, NULL, NULL, 'default', NULL)",
-                insert.name
-            ))
-            .load::<Line>(&mut *conn)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|l| l.line)
-            .collect::<Vec<_>>()
-            .join("\n");
-            plans.push((ttl == "NULL", plan));
-        }
+        let plans = pg_cached_insert_generic_plans(&mut conn).await;
         conn.batch_execute("DEALLOCATE ALL; RESET plan_cache_mode; RESET enable_seqscan")
             .await
             .unwrap();
