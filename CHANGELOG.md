@@ -62,6 +62,13 @@ For a narrative tour of this release, see the
   without `..` needs `key_exchange: KeyExchange::Hybrid`
   ([migration guide](docs/migrations/0.12.0.md#tls-tlsconfig-has-key_exchange)).
 
+- **Breaking:** `AutumnConfig` has a new field `iroh`, `ServerConfig` has
+  `http3`, `ClusterConfig` has `transport` and `accept_any_iroh_peer`, and
+  `DevConfig` has `devtools`, `devtools_sql_params`, `devtools_allowed_hosts`
+  and `devtools_extension_ids`. A struct literal without `..` adds
+  `..Default::default()`
+  ([migration guide](docs/migrations/0.12.0.md#config-four-more-config-structs-have-new-fields)).
+
 - **Breaking:** `DatabaseFleetConfig` has a new field `replica_key`. Add
   `replica_key: None` to a struct literal
   ([migration guide](docs/migrations/0.12.0.md#fleet-databasefleetconfig-has-replica_key)).

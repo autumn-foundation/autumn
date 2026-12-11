@@ -1272,6 +1272,14 @@ pub static APP_MIGRATIONS: &[AppMigration] = &[
         guide: "docs/migrations/0.12.0.md#fleet-databasefleetconfig-has-replica_key",
         rewrite: Rewrite::GuideOnly,
     },
+    AppMigration {
+        id: "0.12.0-config-new-fields",
+        version: "0.12.0",
+        title: "Config: four more config structs have new fields",
+        confidence: Confidence::Manual,
+        guide: "docs/migrations/0.12.0.md#config-four-more-config-structs-have-new-fields",
+        rewrite: Rewrite::GuideOnly,
+    },
 ];
 
 /// The full registry.
