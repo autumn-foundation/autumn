@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 /// `process::exit(` outside `src/exit.rs`.
-const PROCESS_EXIT_CEILING: usize = 268;
+const PROCESS_EXIT_CEILING: usize = 266;
 /// `.or_exit()` calls: callers that still end the process on an error.
 const OR_EXIT_CEILING: usize = 31;
 /// `Result<_, String>` types.
