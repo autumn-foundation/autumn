@@ -3723,6 +3723,43 @@ async fn try_build_router_rejects_openapi_path_on_job_status_endpoint() {
     ));
 }
 
+#[cfg(feature = "openapi")]
+#[tokio::test]
+async fn try_build_router_rejects_openapi_path_on_the_csrf_token_endpoint() {
+    // With CSRF on, the token endpoint is merged before the late OpenAPI router, so the
+    // preflight must reserve it.
+    let mut config = AutumnConfig::default();
+    config.security.csrf.enabled = true;
+    let path = crate::security::csrf_route::CSRF_PATH;
+    let openapi = crate::openapi::OpenApiConfig::new("Demo", "1.0.0").openapi_json_path(path);
+    let ctx = RouterContext {
+        exception_filters: Vec::new(),
+        scoped_groups: Vec::new(),
+        merge_routers: Vec::new(),
+        nest_routers: Vec::new(),
+        declared_routes: Vec::new(),
+        custom_layers: Vec::new(),
+        static_gate_layers: Vec::new(),
+        #[cfg(feature = "maud")]
+        error_page_renderer: None,
+        session_store: None,
+        openapi: Some(openapi),
+        #[cfg(feature = "mcp")]
+        mcp: None,
+        #[cfg(feature = "webmcp")]
+        webmcp: None,
+    };
+    let err = super::try_build_router_inner(Vec::new(), &config, test_state(), ctx)
+        .expect_err("the CSRF token endpoint path should be reserved");
+    assert!(matches!(
+        err,
+        RouterBuildError::OpenApiPathCollision {
+            field: "openapi_json_path",
+            path: ref collided,
+        } if collided == path
+    ));
+}
+
 #[cfg(all(feature = "openapi", feature = "maud"))]
 #[tokio::test]
 async fn try_build_router_rejects_openapi_path_on_story_gallery() {

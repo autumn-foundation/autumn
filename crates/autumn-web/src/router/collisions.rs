@@ -173,6 +173,9 @@ pub(super) fn collect_framework_get_paths(
     if config.jobs.tracking.route_enabled {
         claimed.insert(crate::job_tracking::JOB_STATUS_ROUTE_PATH.to_owned());
     }
+    if config.security.csrf.enabled {
+        claimed.insert(crate::security::csrf_route::CSRF_PATH.to_owned());
+    }
     claimed
 }
 
