@@ -1,7 +1,7 @@
 ### Performance
 
 - **media:** a new `autumn-media-plugin` migration,
-  `20261210000000_media_room_participants_drop_last_seen_idx`, drops the
+  `20261210173412_media_room_participants_drop_last_seen_idx`, drops the
   `last_seen_at` index on `media_room_participants`. With the index gone, the
   `last_seen_at` refresh on every roster poll and heartbeat is a HOT update.
   On a 2,000-room `DbRoomStore` poll workload, statement buffers drop 38%,

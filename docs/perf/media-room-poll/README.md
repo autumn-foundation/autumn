@@ -17,7 +17,7 @@ wrote a new heap tuple, a new entry in the primary key and a new entry in the
 `last_seen_at` index, and left a dead tuple that only VACUUM reclaims. The
 index serves one statement, the reaper's idle sweep, once a minute.
 
-Migration `20261210000000_media_room_participants_drop_last_seen_idx` drops
+Migration `20261210173412_media_room_participants_drop_last_seen_idx` drops
 the index. The refresh is then a HOT update: it stays on its heap page, and
 page pruning reclaims the old version.
 

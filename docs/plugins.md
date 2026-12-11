@@ -78,7 +78,7 @@ database is its own business, and it happens later:
 
 | Plugin | Database footprint | When it appears |
 |---|---|---|
-| `autumn-media-plugin` | `media_rooms`, `media_room_participants` | its `migrations/20260720000000_media_rooms` and `migrations/20261210000000_media_room_participants_drop_last_seen_idx` — **you** apply them, and only if you set `[media] room_store_backend = "db"` |
+| `autumn-media-plugin` | `media_rooms`, `media_room_participants` | its `migrations/20260720000000_media_rooms` and `migrations/20261210173412_media_room_participants_drop_last_seen_idx` — **you** apply them, and only if you set `[media] room_store_backend = "db"` |
 | `autumn-search` | `autumn_search_documents`, `autumn_search_deletes` | created at runtime by the Postgres engine (`CREATE TABLE IF NOT EXISTS`) the first time it starts |
 | `autumn-admin-plugin` | none of its own | reads framework-owned tables that `autumn-web`'s own migrations create |
 | `autumn-billing` | `billing_customers`, `billing_subscriptions`, `billing_invoices`, `billing_events`, `billing_dunning` | its `migrations/20260910203829_billing_mirror`, registered through `plugin_migrations` so the app's normal migration run applies it |
@@ -263,7 +263,7 @@ there:
 The database was not touched. autumn-media-plugin owns the following, and it is
 all still there:
   migration  20260720000000_media_rooms
-  migration  20261210000000_media_room_participants_drop_last_seen_idx
+  migration  20261210173412_media_room_participants_drop_last_seen_idx
   table      media_room_participants
   table      media_rooms
 ```

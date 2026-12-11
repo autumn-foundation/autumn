@@ -163,7 +163,7 @@ pub const FIRST_PARTY: &[CatalogEntry] = &[
         // apps that set `[media] room_store_backend = "db"`.
         migrations: &[
             "20260720000000_media_rooms",
-            "20261210000000_media_room_participants_drop_last_seen_idx",
+            "20261210173412_media_room_participants_drop_last_seen_idx",
         ],
         // Drop order mirrors the migration's `down.sql`: participants
         // reference their room.

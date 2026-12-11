@@ -38,7 +38,7 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 
 /// Matches `migrations/20260720000000_media_rooms/up.sql` followed by
-/// `migrations/20261210000000_media_room_participants_drop_last_seen_idx`
+/// `migrations/20261210173412_media_room_participants_drop_last_seen_idx`
 /// (portable TIMESTAMP columns, composite keys, cascade, the room sweep index).
 const CREATE_TABLES_SQL: &str = "
     CREATE TABLE IF NOT EXISTS media_rooms (
