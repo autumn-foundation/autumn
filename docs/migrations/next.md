@@ -131,9 +131,13 @@ Everything here is addressed to someone maintaining an `autumn-plugin-*` /
 - **New stable surface:** {additive APIs plugin authors can now rely on — or
   "none". These are not breaking; they are why a plugin author reads this
   section for the good news too.}
-- **Declared range to move to:** `autumn-web {X.Z}` — update
-  `Plugin::contract`'s `.autumn_web("…")` and re-run
-  `autumn plugin-check --plugin-name <your-plugin>`.
+- **Declared range to move to:** each release, bump the literal in
+  `Plugin::contract`'s `.autumn_web("…")` to the new series (or write it with
+  `lockstep_range(env!("CARGO_PKG_VERSION"))` if the plugin releases in
+  lockstep with the framework) and re-run
+  `autumn plugin-check --plugin-name <your-plugin>`. The examples in the
+  `Plugin::contract` and `plugin_contract` rustdoc now name `"0.12"`, the
+  series 0.12.0 opened; copy the shape, not the literal.
 
 ## Compiler error cheat sheet
 
