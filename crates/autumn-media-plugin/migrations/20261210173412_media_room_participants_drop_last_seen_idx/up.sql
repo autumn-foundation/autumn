@@ -1,0 +1,12 @@
+-- Let the roster poll and the heartbeat refresh `last_seen_at` as HOT updates.
+--
+-- Every roster poll and every heartbeat writes `last_seen_at`. While that
+-- column is indexed, no such write can be a heap-only (HOT) update: each one
+-- writes a new heap tuple plus an entry in the primary key and in this index,
+-- and leaves a dead tuple that only VACUUM reclaims. Without the index, the
+-- write stays on its heap page and page pruning reclaims the old version.
+--
+-- The index served one statement: the reaper's idle-participant sweep, once a
+-- minute. That sweep now reads the table, which holds at most six seats per
+-- room. See docs/perf/media-room-poll/README.md for the measurement.
+DROP INDEX IF EXISTS media_room_participants_last_seen_idx;
