@@ -104,6 +104,18 @@ dhat_n = 2000
 
 [[workload]]
 package = "autumn-web"
+bench = "job_pg_drain"
+mode = "marginal"
+args = ["--jobs", "{n}"]
+callgrind_n = 500
+dhat_n = 200
+# Needs a TLS-free Postgres. The runner passes BOLT_PG_URL through as
+# DATABASE_URL. The bench drops and recreates autumn_jobs there.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+ledger = "postgres"
+
+[[workload]]
+package = "autumn-web"
 bench = "job_dispatch"
 mode = "marginal"
 args = ["--iterations", "{n}"]
