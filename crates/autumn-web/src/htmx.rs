@@ -118,53 +118,6 @@ pub const IDIOMORPH_JS_PATH: &str = autumn_ui::scripts::IDIOMORPH_JS_PATH;
 /// JavaScript under Autumn's default `script-src 'self'` policy.
 pub const HTMX_CSRF_JS: &str = autumn_ui::scripts::HTMX_CSRF_JS;
 
-/// The framework's own scripts as a fingerprinted bundle mounted at
-/// `/static/`, so each keeps its historical plain path and also gets a
-/// content-hashed one. Logical paths are relative to `/static/`.
-#[cfg(feature = "htmx")]
-pub(crate) static FRAMEWORK_SCRIPTS: crate::assets::PluginAssets =
-    crate::assets::PluginAssets::framework(&[
-        ("js/htmx.min.js", HTMX_JS),
-        ("js/sse.js", HTMX_SSE_JS),
-        ("js/autumn-widgets.js", AUTUMN_WIDGETS_JS),
-        ("js/autumn-htmx-csrf.js", HTMX_CSRF_JS.as_bytes()),
-        ("js/idiomorph.min.js", IDIOMORPH_JS),
-        #[cfg(feature = "webmcp")]
-        ("js/autumn-webmcp.js", crate::webmcp::SHIM_JS.as_bytes()),
-    ]);
-
-/// `true` when the framework serves `logical_path` itself. htmx is the one
-/// exception: once an app pins its own copy with `autumn assets add htmx@…`,
-/// `ServeDir` serves that file and the built-in one steps aside.
-#[cfg(feature = "htmx")]
-fn framework_serves(logical_path: &str) -> bool {
-    logical_path != "js/htmx.min.js" || !crate::assets::htmx_is_vendored()
-}
-
-/// The framework script at `logical_path` (relative to `/static/`), when the
-/// framework is serving it.
-#[cfg(feature = "htmx")]
-pub(crate) fn framework_script(logical_path: &str) -> Option<&'static crate::assets::PluginAsset> {
-    FRAMEWORK_SCRIPTS
-        .get(logical_path)
-        .filter(|asset| framework_serves(asset.logical_path()))
-}
-
-/// Every framework script the framework is serving.
-#[cfg(feature = "htmx")]
-pub(crate) fn framework_scripts() -> impl Iterator<Item = &'static crate::assets::PluginAsset> {
-    FRAMEWORK_SCRIPTS
-        .iter()
-        .filter(|asset| framework_serves(asset.logical_path()))
-}
-
-/// `true` when `rel_path` (relative to `/static/`) is the fingerprinted path
-/// of a framework script the framework is serving.
-#[cfg(feature = "htmx")]
-pub(crate) fn is_framework_script_fingerprint(rel_path: &str) -> bool {
-    framework_scripts().any(|asset| asset.url().strip_prefix("/static/") == Some(rel_path))
-}
-
 /// htmx version string for diagnostics and cache busting.
 ///
 /// Corresponds to the version of the embedded htmx JS file.

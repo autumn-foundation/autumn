@@ -1,16 +1,18 @@
 //! Framework scripts and the precompressed CSS handlers.
 
-#[cfg(feature = "htmx")]
 use crate::state::AppState;
 /// With `idempotency` off no layer is ever built, so `Identity` stands in.
 #[cfg(not(feature = "idempotency"))]
 use tower::layer::util::Identity as IdempotencyLayer;
 
 /// Router for the framework's own scripts: each served script at its plain
-/// path and its content-hashed path. See [`crate::htmx::FRAMEWORK_SCRIPTS`].
-#[cfg(feature = "htmx")]
+/// path and its content-hashed path. See [`crate::framework_scripts::FRAMEWORK_SCRIPTS`].
 pub(super) fn framework_scripts_router() -> axum::Router<AppState> {
-    crate::assets::plugin::routes_for(crate::htmx::framework_scripts(), "/static", "/static")
+    crate::assets::plugin::routes_for(
+        crate::framework_scripts::framework_scripts(),
+        "/static",
+        "/static",
+    )
 }
 
 /// Gzip/brotli encodings of a compile-time-constant CSS body, computed once

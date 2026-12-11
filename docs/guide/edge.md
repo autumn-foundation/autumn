@@ -268,6 +268,43 @@ links a URL the origin would not link. A widget family behind an autumn-ui
 feature (`widgets-charts`, …) needs that feature: add
 `autumn-ui = { version = "0.11", features = ["widgets-charts"] }`.
 
+### Theme and CSRF on an edge page
+
+The capsule gets no `Cookie` header, so it cannot read the `autumn.theme`
+cookie or the CSRF token. The browser fills both in:
+
+```rust
+use autumn_edge::ui::csrf::csrf_input_from_origin;
+
+let body = maud::html! {
+    form method="post" action="/feedback" {
+        (csrf_input_from_origin())   // first in the form
+        textarea name="note" {}
+        button { "Send" }
+    }
+};
+Document::new("Hello", body)
+    .theme_from_cookie()   // blocking `autumn-theme.js`, first in <head>
+    .csrf_from_origin()    // empty csrf-token meta + deferred `autumn-csrf.js`
+    .render(&assets);
+```
+
+- **Theme.** `autumn-theme.js` reads `autumn.theme` as the server does and
+  sets `data-theme` on `<html>` before the first paint. A `data-theme` the
+  page already has stays.
+- **CSRF.** The token slots render empty, with the `data-autumn-csrf` mark.
+  `autumn-csrf.js` asks the origin once, at `GET /_autumn/csrf`, after the
+  page's load event (until then a subresource answer can still replace a
+  new visitor's CSRF cookie), and fills
+  each slot with the token, the field name and the header name. The answer
+  is `no-store`. A form submit or a writing htmx request that starts before
+  the answer waits for it. An `hx-confirm` question still shows.
+- The origin mounts `/_autumn/csrf` when `security.csrf.enabled` is on. The
+  CSRF layer runs first: it sets the cookie when there is none, so the token
+  always matches the cookie. With CSRF off the route is not there, the
+  script fills nothing, and nothing checks the form.
+- The write itself goes to the origin, as every write does.
+
 The origin answers `Accept: text/markdown` on an HTML page with a Markdown
 copy (`[aeo] markdown`, on by default), and varies each page on `Accept`. The
 capsule does not convert. So for a `200` UTF-8 HTML answer or a `304`, a
@@ -460,7 +497,8 @@ web-standard). The conformance suite runs both and requires the same outcome.
   that is not on the list must not get to the capsule.
 - **No session, no auth, no CSRF, no database.** Not "discouraged": absent from
   the dependency graph. A route that needs any of them cannot compile as an
-  `#[edge]` route.
+  `#[edge]` route. A form on an edge page gets its CSRF token in the browser,
+  from the origin (see [Theme and CSRF on an edge page](#theme-and-csrf-on-an-edge-page)).
 - **No ambient authority.** A capsule imports only what the dialogue needs. The
   reference host provides `fd_read`/`fd_write` (stdio), `environ_*`,
   `random_get`, `proc_exit` and a few inert calls — and no `path_open`, no
