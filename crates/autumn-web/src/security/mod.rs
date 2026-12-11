@@ -141,6 +141,7 @@ pub(crate) mod body_prefix;
 pub mod captcha;
 pub(crate) mod config;
 pub(crate) mod csrf;
+pub(crate) mod csrf_route;
 pub(crate) mod headers;
 pub(crate) mod multipart_scan;
 pub(crate) mod path;

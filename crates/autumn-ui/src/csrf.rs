@@ -10,6 +10,38 @@
 /// The default name of the hidden CSRF form field.
 pub const DEFAULT_CSRF_FIELD: &str = "_csrf";
 
+/// Path of autumn-web's CSRF token route. `GET` answers
+/// `{"token", "field", "header"}` with `Cache-Control: no-store`, and `404`
+/// when CSRF is off. [`crate::scripts::CSRF_JS`] reads it.
+pub const CSRF_PATH: &str = "/_autumn/csrf";
+
+/// The attribute that marks a token slot for [`crate::scripts::CSRF_JS`].
+pub const CSRF_SLOT_ATTR: &str = "data-autumn-csrf";
+
+/// A hidden CSRF input that [`crate::scripts::CSRF_JS`] fills from the
+/// origin.
+///
+/// Use it in a form on a page that has no request token, such as an edge
+/// route. It renders an empty `_csrf` input with the `data-autumn-csrf`
+/// mark; the script sets the name the server checks and the token. The page
+/// links the script with [`crate::Document::csrf_from_origin`]. Put it first
+/// in the form: the server reads the token from the start of the body.
+///
+/// ```rust
+/// let html = autumn_ui::csrf::csrf_input_from_origin().into_string();
+/// assert_eq!(
+///     html,
+///     r#"<input type="hidden" name="_csrf" value="" data-autumn-csrf>"#
+/// );
+/// ```
+#[cfg(feature = "maud")]
+#[must_use]
+pub fn csrf_input_from_origin() -> maud::Markup {
+    maud::html! {
+        input type="hidden" name=(DEFAULT_CSRF_FIELD) value="" data-autumn-csrf;
+    }
+}
+
 /// The name of the CSRF form field the server checks.
 ///
 /// A form writes its hidden CSRF input under this name. With the `axum`
@@ -137,6 +169,14 @@ mod tests {
     fn the_default_field_is_csrf() {
         assert_eq!(CsrfFormField::default().0, DEFAULT_CSRF_FIELD);
         assert_eq!(DEFAULT_CSRF_FIELD, "_csrf");
+    }
+
+    #[cfg(feature = "maud")]
+    #[test]
+    fn the_input_from_origin_carries_the_slot_mark() {
+        let html = super::csrf_input_from_origin().into_string();
+        assert!(html.contains(&format!(" {}>", super::CSRF_SLOT_ATTR)));
+        assert!(html.contains(&format!(r#"name="{DEFAULT_CSRF_FIELD}""#)));
     }
 
     #[test]

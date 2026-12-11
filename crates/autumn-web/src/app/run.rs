@@ -135,6 +135,22 @@ impl AppBuilder {
             return;
         }
 
+        // AUTUMN_DUMP_ASSET_MAP=<path> (`autumn build`): write the asset URL
+        // map that the edge capsule bakes in.
+        if let Some(path) = std::env::var_os(crate::assets::DUMP_ASSET_MAP_ENV) {
+            #[cfg(feature = "embed-assets")]
+            register_embedded_static_dir(self.embedded_static);
+            let text = crate::assets::asset_map().to_text();
+            if let Err(err) = std::fs::write(&path, text) {
+                eprintln!(
+                    "autumn: cannot write the asset map to {}: {err}",
+                    std::path::Path::new(&path).display()
+                );
+                std::process::exit(1);
+            }
+            return;
+        }
+
         // AUTUMN_DUMP_ROUTES=1 (`autumn routes`): print the route listing JSON.
         if is_dump_routes_mode() {
             self.run_dump_routes_mode().await;

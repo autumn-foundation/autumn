@@ -1928,6 +1928,10 @@ An `#[edge]` GET route also compiles into a `wasm32-wasip1` capsule
 
 | Item | Purpose |
 | --- | --- |
+| `autumn_edge::ui` (feature `ui`) | autumn-ui at the edge: `Document`, tokens, widgets; compiles for wasm. Add `maud = "0.27"` for `html!`; return `Html(doc.render(&assets).into_string())` |
+| `ui::EdgeAssets` extractor | The origin's asset URLs on both lanes: origin = `assets::Fingerprinted` (autumn-web `edge`), capsule = the map `autumn build` bakes in (`assets::asset_map()`, `AUTUMN_DUMP_ASSET_MAP` → `AUTUMN_EDGE_ASSET_MAP`). No map: the route falls through |
+| `ui::Document::theme_from_cookie()` | Blocking `autumn-theme.js` first in `<head>`: applies the `autumn.theme` cookie before paint (the capsule sees no cookie). Keeps a `data-theme` the page set |
+| `ui::Document::csrf_from_origin()` + `ui::csrf::csrf_input_from_origin()` | Empty token slots marked `data-autumn-csrf`; deferred `autumn-csrf.js` fills them from `GET /_autumn/csrf` (`no-store`, mounted when `security.csrf.enabled`). Submits and writing htmx requests wait for the token |
 | `gateway::EdgeGateway::new(artifact, origin)` (feature `host`) | Reference host: runs the capsule in front of any origin `tower::Service`. A decline forwards the original request; the origin's response returns unchanged |
 | `.with_kv(kv)` / `.with_response_headers(headers)` | Provide the `kv` capability; set the origin's static security headers (and a static CSP) on edge responses |
 | `gateway::Lane` | In the response extensions: `Edge`, `Fallthrough(reason)`, `OriginOnly` |

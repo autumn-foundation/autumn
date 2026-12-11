@@ -67,7 +67,7 @@ async fn plain_paths_revalidate_with_a_weak_etag() {
 #[tokio::test]
 async fn fingerprinted_paths_are_immutable_and_resolved_by_asset_url() {
     let mut seen = 0;
-    for asset in crate::htmx::framework_scripts() {
+    for asset in crate::framework_scripts::framework_scripts() {
         seen += 1;
         assert_eq!(
             crate::assets::asset_url(asset.logical_path()),
@@ -85,10 +85,13 @@ async fn fingerprinted_paths_are_immutable_and_resolved_by_asset_url() {
         assert_eq!(&body[..], asset.bytes());
     }
     // The `webmcp` feature adds the WebMCP shim (#2619).
-    let expected = 5 + usize::from(cfg!(feature = "webmcp"));
+    // Five htmx scripts, then the theme and CSRF fill scripts, which serve
+    // without htmx.
+    let expected =
+        2 + 5 * usize::from(cfg!(feature = "htmx")) + usize::from(cfg!(feature = "webmcp"));
     assert_eq!(
         seen, expected,
-        "htmx, sse, idiomorph, csrf helper, widgets (+ webmcp)"
+        "htmx, sse, idiomorph, csrf helper, widgets, theme, csrf fill (+ webmcp)"
     );
 }
 

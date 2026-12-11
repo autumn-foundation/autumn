@@ -2837,6 +2837,64 @@ async fn enabled_without_registry_shows_empty_state() {
     );
 }
 
+/// The theme and CSRF fill scripts serve at their plain and hashed paths in
+/// every build, also one without the `htmx` feature: `Document` links them
+/// on a page with no htmx.
+#[tokio::test]
+async fn the_theme_and_csrf_scripts_serve_without_the_htmx_feature() {
+    for path in [
+        autumn_ui::scripts::THEME_JS_PATH,
+        autumn_ui::scripts::CSRF_JS_PATH,
+    ] {
+        let rel = path.strip_prefix("/static/").unwrap();
+        for url in [path.to_owned(), crate::assets::asset_url(rel)] {
+            let app = build_router(Vec::new(), &AutumnConfig::default(), test_state());
+            let response = app
+                .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{url}");
+        }
+        assert_ne!(crate::assets::asset_url(rel), path);
+    }
+}
+
+/// With CSRF on, the built router answers the token route through the real
+/// CSRF layer: the token in the body is the one the new cookie holds, and the
+/// answer is never stored. With CSRF off, the route is not mounted.
+#[tokio::test]
+async fn the_csrf_token_route_answers_the_cookie_token_only_when_csrf_is_on() {
+    let path = crate::security::csrf_route::CSRF_PATH;
+    let request = || Request::builder().uri(path).body(Body::empty()).unwrap();
+
+    let off = build_router(Vec::new(), &AutumnConfig::default(), test_state());
+    assert_eq!(
+        off.oneshot(request()).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let mut config = AutumnConfig::default();
+    config.security.csrf.enabled = true;
+    let on = build_router(Vec::new(), &config, test_state());
+    let response = on.oneshot(request()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[http::header::CACHE_CONTROL], "no-store");
+    let cookie = response
+        .headers()
+        .get_all(http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(&format!("{}=", config.security.csrf.cookie_name)))
+        .expect("the CSRF cookie")
+        .to_owned();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = body["token"].as_str().unwrap();
+    assert!(cookie.contains(&format!("={token};")), "{cookie}");
+}
+
 #[tokio::test]
 async fn apply_csrf_middleware_blocks_without_token_when_enabled() {
     let mut config = AutumnConfig::default();
@@ -3662,6 +3720,43 @@ async fn try_build_router_rejects_openapi_path_on_job_status_endpoint() {
             field: "openapi_json_path",
             ref path,
         } if path == crate::job_tracking::JOB_STATUS_ROUTE_PATH
+    ));
+}
+
+#[cfg(feature = "openapi")]
+#[tokio::test]
+async fn try_build_router_rejects_openapi_path_on_the_csrf_token_endpoint() {
+    // With CSRF on, the token endpoint is merged before the late OpenAPI router, so the
+    // preflight must reserve it.
+    let mut config = AutumnConfig::default();
+    config.security.csrf.enabled = true;
+    let path = crate::security::csrf_route::CSRF_PATH;
+    let openapi = crate::openapi::OpenApiConfig::new("Demo", "1.0.0").openapi_json_path(path);
+    let ctx = RouterContext {
+        exception_filters: Vec::new(),
+        scoped_groups: Vec::new(),
+        merge_routers: Vec::new(),
+        nest_routers: Vec::new(),
+        declared_routes: Vec::new(),
+        custom_layers: Vec::new(),
+        static_gate_layers: Vec::new(),
+        #[cfg(feature = "maud")]
+        error_page_renderer: None,
+        session_store: None,
+        openapi: Some(openapi),
+        #[cfg(feature = "mcp")]
+        mcp: None,
+        #[cfg(feature = "webmcp")]
+        webmcp: None,
+    };
+    let err = super::try_build_router_inner(Vec::new(), &config, test_state(), ctx)
+        .expect_err("the CSRF token endpoint path should be reserved");
+    assert!(matches!(
+        err,
+        RouterBuildError::OpenApiPathCollision {
+            field: "openapi_json_path",
+            path: ref collided,
+        } if collided == path
     ));
 }
 

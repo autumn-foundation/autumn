@@ -6144,7 +6144,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
             }
         },
         Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args),
-        Commands::Fleet(cmd) => fleet::run(&cmd.into_command()),
+        Commands::Fleet(cmd) => fleet::run(&cmd.into_command())?,
         Commands::Shard(cmd) => match cmd.command {
             ShardSubcommand::MoveSlot {
                 from,
@@ -6244,7 +6244,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 max_templates,
             });
             if code != 0 {
-                std::process::exit(code);
+                return Err(exit::Exit::silent(code));
             }
         }
         Commands::Monitor {

@@ -24,6 +24,7 @@ pub fn routes() -> Vec<autumn_web::Route> {
         crate::handlers::whoami,
         crate::handlers::link,
         crate::handlers::boom,
+        crate::handlers::page,
         feedback,
     ]
 }
