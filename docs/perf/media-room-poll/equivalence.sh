@@ -42,7 +42,7 @@ SELECT * FROM media_room_participants ORDER BY namespace, room_id, participant_i
 SQL
 }
 run with ""
-run without "\\i $mig/20261210000000_media_room_participants_drop_last_seen_idx/up.sql"
+run without "\\i $mig/20261210173412_media_room_participants_drop_last_seen_idx/up.sql"
 for part in deleted left; do
   rows_with=$(grep -c '|' "/tmp/equiv-with-$part.txt" || true)
   if diff <(grep '|' "/tmp/equiv-with-$part.txt") <(grep '|' "/tmp/equiv-without-$part.txt") >/dev/null; then
