@@ -410,6 +410,44 @@ bounded memory. The canary log keeps the routes the stable log kept, so
 under `(no route)`. The exit codes and `--rollback` work as above, and the
 rollback reason names the slower routes.
 
+#### Did the canary fail more requests?
+
+A canary that answers `500` at once is not slower. Its failed requests finish
+*sooner* than stable's, so the latency test passes it. `--errors` also counts
+the `status` field of every access-log line and fails the canary when it
+answers `5xx` more often than stable:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --errors
+```
+
+```text
+🍂 Canary verdict
+                requests        p50        p90        p99
+   stable          20000     33.5ms     55.2ms     83.9ms
+   canary           1000     33.5ms     56.3ms     83.9ms
+
+   Slowdown 0.015  (chance allows 0.053 at significance 0.005)
+   Speedup  0.028
+   5xx      stable 39/20000 (0.19%)  canary 18/1000 (1.80%)
+            p = 7.3e-11  (more errors when p < 0.005)
+   (each test at significance 0.005, 0.01 overall)
+
+   ❌ MORE ERRORS: 1.80% of the canary's requests were 5xx, against 0.19% of stable's. Roll back.
+   ✅ NOT SLOWER: the canary's latencies are within chance of stable's.
+```
+
+The same logs without `--errors` exit `0`. The error test is a one-sided
+Fisher exact test: the chance, if both versions failed at one shared rate,
+that the canary would hold this many of the errors. It is exact at every
+size, so one `500` among a thousand canary requests is within chance and
+eighteen are not, and a canary that fails *less* never fails it. Each test runs at half of
+`--significance`, so the chance of a false alarm from either stays at
+`--significance`. Both logs need a `status` field on their lines; bare
+numbers have none, and the command exits `1`. The exit codes are as above
+(`2` when either test fails), and `--rollback` names every test that failed.
+`--errors` cannot be combined with `--by-route` yet.
+
 #### Which errors are new?
 
 A canary can be as fast as stable and still fail requests stable never
