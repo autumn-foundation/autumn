@@ -4,7 +4,10 @@ telemetry-otlp, and pg_evict_expired_unique_key) as pgbench-ready SQL files.
 
 Usage: extract_sql.py OUT_DIR [JOB_RS]
 Writes OUT_DIR/insert.sql and OUT_DIR/evict.sql, with the $n placeholders
-the store binds, unchanged.
+the store binds, unchanged. A source that ships one INSERT text per window
+(DEDUP_GUARD_INFLIGHT, DEDUP_GUARD_TTL) gives insert.sql the plain and
+in-flight-window text and insert_ttl.sql the TTL-window one; an older
+source (one DEDUP_GUARD with a CASE on $8) writes insert.sql only.
 """
 import re
 import sys
@@ -35,15 +38,23 @@ def literal_after(text: str, marker: str) -> str:
 
 fn = src[src.index("async fn pg_insert_job("):]
 fn = fn[: fn.index("\n}\n")]
-guard = literal_after(fn, 'const DEDUP_GUARD: &str = "')
 conflict = literal_after(fn, 'const UNIQUE_CONFLICT: &str = "')
 tmpl = literal_after(fn, '#[cfg(not(feature = "telemetry-otlp"))]\n    let query = diesel::sql_query(format!(\n        "')
-insert = tmpl.replace("{DEDUP_GUARD}", guard).replace("{UNIQUE_CONFLICT}", conflict)
-assert "{" not in insert, insert
+inserts = {}
+if "const DEDUP_GUARD_TTL" in fn:
+    for out_name, const in (("insert.sql", "DEDUP_GUARD_INFLIGHT"), ("insert_ttl.sql", "DEDUP_GUARD_TTL")):
+        guard = literal_after(fn, f'const {const}: &str = "')
+        inserts[out_name] = tmpl.replace("{dedup_guard}", guard).replace("{UNIQUE_CONFLICT}", conflict)
+else:
+    guard = literal_after(fn, 'const DEDUP_GUARD: &str = "')
+    inserts["insert.sql"] = tmpl.replace("{DEDUP_GUARD}", guard).replace("{UNIQUE_CONFLICT}", conflict)
+for text in inserts.values():
+    assert "{" not in text, text
 
 ev = src[src.index("async fn pg_evict_expired_unique_key("):]
 evict = literal_after(ev, 'diesel::sql_query(\n        "')
 
 out.mkdir(parents=True, exist_ok=True)
-(out / "insert.sql").write_text(insert + "\n")
+for out_name, text in inserts.items():
+    (out / out_name).write_text(text + "\n")
 (out / "evict.sql").write_text(evict + "\n")
