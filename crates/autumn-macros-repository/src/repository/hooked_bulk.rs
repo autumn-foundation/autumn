@@ -1232,7 +1232,7 @@ pub(super) fn emit_hooked_mutate_many(
                 };
 
                 let topic_expr = if config.tenant_scoped {
-                    quote! { ::std::format!("tenant:{}:{}", ::autumn_web::tenancy::DisplayTenantId::tenant_id_str(&__record_ref.tenant_id), #base_topic_expr) }
+                    quote! { ::autumn_web::tenancy::scoped_topic(&__record_ref.tenant_id, #base_topic_expr) }
                 } else {
                     base_topic_expr
                 };
