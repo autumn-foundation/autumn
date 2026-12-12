@@ -58,6 +58,9 @@ pub struct TtHooked {
     pub tenant_id: TenantId,
 }
 
+// Only the generated repository names this type, and no test here builds
+// that repository: the test checks that the hooked code compiles.
+#[allow(dead_code)]
 #[derive(Clone, Default)]
 pub struct TtHooks;
 
@@ -129,8 +132,6 @@ pub trait TtOptionalRepository {}
 
 #[test]
 fn a_typed_tenant_field_round_trips_through_serde() {
-    // The hooks type exists for the hooked repository above.
-    let _hooks = TtHooks;
     let row = TtHooked {
         id: 1,
         body: "b".to_owned(),
