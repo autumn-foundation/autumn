@@ -104,7 +104,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             }
             serve::run(lifecycle, &opts);
         }
-        Commands::Schema { action } => schema::run(action),
+        Commands::Schema { action } => schema::run(action)?,
         Commands::Migrate {
             action,
             with_maintenance,
