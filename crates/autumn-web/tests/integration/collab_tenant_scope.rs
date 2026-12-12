@@ -101,7 +101,9 @@ async fn connect_as(addr: SocketAddr, tenant: &str, note: i64) -> Socket {
         .expect("client request");
     request.headers_mut().insert(
         "host",
-        format!("{tenant}.example.test").parse().expect("host header"),
+        format!("{tenant}.example.test")
+            .parse()
+            .expect("host header"),
     );
     let (stream, response) = tokio_tungstenite::connect_async(request)
         .await
