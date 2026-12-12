@@ -1,0 +1,114 @@
+=== fixture: hist=1000000, N=2000, plan_cache_mode=auto
+rows 1023840, heap blocks 36906
+=== pg_stat_statements (workload)
+ calls | buffers |  hit   |  read  | rows | temp_blks_written | wal_bytes | pct_buffers | pct_calls |        stmt         
+-------+---------+--------+--------+------+-------------------+-----------+-------------+-----------+---------------------
+  2000 | 1191954 | 938951 | 253003 | 1122 |                 0 |  10610471 |       100.0 |      90.7 | insert, shared text
+   204 |     570 |    537 |     33 |    0 |                 0 |         0 |         0.0 |       9.3 | evict (ttl)
+(2 rows)
+
+ calls | buffers | temp_blks_written | wal_bytes 
+-------+---------+-------------------+-----------
+  2204 | 1192524 |                 0 |  10610471
+(1 row)
+
+   relname   | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_ins | n_tup_upd 
+-------------+----------+--------------+----------+---------------+-----------+-----------
+ autumn_jobs |        0 |            0 |     1342 |       1259844 |      1122 |         0
+(1 row)
+
+            indexrelname             | idx_scan | idx_tup_read | idx_tup_fetch 
+-------------------------------------+----------+--------------+---------------
+ autumn_jobs_pkey                    |        0 |            0 |             0
+ idx_autumn_jobs_concurrency_running |        0 |            0 |             0
+ idx_autumn_jobs_enqueued_dashboard  |        0 |            0 |             0
+ idx_autumn_jobs_queue_name_ready    |        0 |            0 |             0
+ idx_autumn_jobs_queue_ready         |        0 |            0 |             0
+ idx_autumn_jobs_ready               |        0 |            0 |             0
+ idx_autumn_jobs_stale_recovery      |        0 |            0 |             0
+ idx_autumn_jobs_status_finished     |        0 |            0 |             0
+ idx_autumn_jobs_unique_inflight     |      335 |          163 |           162
+ idx_autumn_jobs_unique_key_enqueued |     1007 |      1259682 |       1259682
+(10 rows)
+
+=== end state
+rows: 1024962
+inserted by the workload: 1122
+end-state md5 (id, name, queue, status, keys): 54a93be5a320680b4598c7c08f65eff4
+=== plans after the warm-up (EXPLAIN EXECUTE of the session's statements, rolled back)
+NOTICE:  database "ledger_jobenqueue_pc_x" does not exist, skipping
+--- running window, key held in flight (user:1)
+                                                                                                                                                                                                                                                   QUERY PLAN                                                                                                                                                                                                                                                   
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Insert on public.autumn_jobs (actual rows=0 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: idx_autumn_jobs_unique_inflight
+   Tuples Inserted: 0
+   Conflicting Tuples: 0
+   Buffers: shared hit=8183 read=65
+   ->  Subquery Scan on "*SELECT*" (actual rows=0 loops=1)
+         Output: "*SELECT*"."?column?", "*SELECT*"."?column?_1", "*SELECT*".jsonb, 'enqueued'::text, "*SELECT*"."?column?_4", "*SELECT*"."?column?_5", "*SELECT*"."?column?_6", "*SELECT*".now, NULL::timestamp with time zone, NULL::timestamp with time zone, NULL::text, NULL::timestamp with time zone, NULL::text, "*SELECT*"."coalesce", NULL::text, NULL::text, "*SELECT*"."?column?_7", "*SELECT*"."?column?_8", "*SELECT*"."?column?_9", "*SELECT*"."?column?_10", NULL::text, "*SELECT*"."?column?_2"
+         Buffers: shared hit=8183 read=65
+         ->  Result (actual rows=0 loops=1)
+               Output: $1, $2, $12, ($3)::jsonb, NULL::unknown, 1, $4, $5, now(), COALESCE($11, (clock_timestamp() + ((COALESCE($13, '0'::bigint))::double precision * '00:00:00.001'::interval))), $6, $7, $9, $10
+               One-Time Filter: (($6 IS NULL) OR (NOT $0))
+               Buffers: shared hit=8183 read=65
+               InitPlan 1 (returns $0)
+                 ->  Index Scan using idx_autumn_jobs_unique_key_enqueued on public.autumn_jobs dup (actual rows=1 loops=1)
+                       Index Cond: ((dup.name = $2) AND (dup.unique_key = $6))
+                       Filter: CASE WHEN ($8 IS NOT NULL) THEN (dup.enqueued_at > (now() - (($8)::double precision * '00:00:00.001'::interval))) ELSE (dup.status = ANY ('{enqueued,running}'::text[])) END
+                       Rows Removed by Filter: 9153
+                       Buffers: shared hit=8183 read=65
+ Planning Time: 0.045 ms
+ Execution Time: 9.364 ms
+(22 rows)
+--- running window, key with no in-flight row (user:19999)
+                                                                                                                                                                                                                                                   QUERY PLAN                                                                                                                                                                                                                                                   
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Insert on public.autumn_jobs (actual rows=0 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: idx_autumn_jobs_unique_inflight
+   Tuples Inserted: 1
+   Conflicting Tuples: 0
+   Buffers: shared hit=30 read=4 dirtied=4
+   ->  Subquery Scan on "*SELECT*" (actual rows=1 loops=1)
+         Output: "*SELECT*"."?column?", "*SELECT*"."?column?_1", "*SELECT*".jsonb, 'enqueued'::text, "*SELECT*"."?column?_4", "*SELECT*"."?column?_5", "*SELECT*"."?column?_6", "*SELECT*".now, NULL::timestamp with time zone, NULL::timestamp with time zone, NULL::text, NULL::timestamp with time zone, NULL::text, "*SELECT*"."coalesce", NULL::text, NULL::text, "*SELECT*"."?column?_7", "*SELECT*"."?column?_8", "*SELECT*"."?column?_9", "*SELECT*"."?column?_10", NULL::text, "*SELECT*"."?column?_2"
+         Buffers: shared hit=8
+         ->  Result (actual rows=1 loops=1)
+               Output: $1, $2, $12, ($3)::jsonb, NULL::unknown, 1, $4, $5, now(), COALESCE($11, (clock_timestamp() + ((COALESCE($13, '0'::bigint))::double precision * '00:00:00.001'::interval))), $6, $7, $9, $10
+               One-Time Filter: (($6 IS NULL) OR (NOT $0))
+               Buffers: shared hit=8
+               InitPlan 1 (returns $0)
+                 ->  Index Scan using idx_autumn_jobs_unique_key_enqueued on public.autumn_jobs dup (actual rows=0 loops=1)
+                       Index Cond: ((dup.name = $2) AND (dup.unique_key = $6))
+                       Filter: CASE WHEN ($8 IS NOT NULL) THEN (dup.enqueued_at > (now() - (($8)::double precision * '00:00:00.001'::interval))) ELSE (dup.status = ANY ('{enqueued,running}'::text[])) END
+                       Rows Removed by Filter: 5
+                       Buffers: shared hit=8
+ Planning Time: 0.021 ms
+ Execution Time: 0.171 ms
+(22 rows)
+--- ttl window, key held in the window (acct:1)
+                                                                                                                                                                                                                                                   QUERY PLAN                                                                                                                                                                                                                                                   
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Insert on public.autumn_jobs (actual rows=0 loops=1)
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: idx_autumn_jobs_unique_inflight
+   Tuples Inserted: 0
+   Conflicting Tuples: 0
+   Buffers: shared hit=2676 read=4569 written=17
+   ->  Subquery Scan on "*SELECT*" (actual rows=0 loops=1)
+         Output: "*SELECT*"."?column?", "*SELECT*"."?column?_1", "*SELECT*".jsonb, 'enqueued'::text, "*SELECT*"."?column?_4", "*SELECT*"."?column?_5", "*SELECT*"."?column?_6", "*SELECT*".now, NULL::timestamp with time zone, NULL::timestamp with time zone, NULL::text, NULL::timestamp with time zone, NULL::text, "*SELECT*"."coalesce", NULL::text, NULL::text, "*SELECT*"."?column?_7", "*SELECT*"."?column?_8", "*SELECT*"."?column?_9", "*SELECT*"."?column?_10", NULL::text, "*SELECT*"."?column?_2"
+         Buffers: shared hit=2676 read=4569 written=17
+         ->  Result (actual rows=0 loops=1)
+               Output: $1, $2, $12, ($3)::jsonb, NULL::unknown, 1, $4, $5, now(), COALESCE($11, (clock_timestamp() + ((COALESCE($13, '0'::bigint))::double precision * '00:00:00.001'::interval))), $6, $7, $9, $10
+               One-Time Filter: (($6 IS NULL) OR (NOT $0))
+               Buffers: shared hit=2676 read=4569 written=17
+               InitPlan 1 (returns $0)
+                 ->  Index Scan using idx_autumn_jobs_unique_key_enqueued on public.autumn_jobs dup (actual rows=1 loops=1)
+                       Index Cond: ((dup.name = $2) AND (dup.unique_key = $6))
+                       Filter: CASE WHEN ($8 IS NOT NULL) THEN (dup.enqueued_at > (now() - (($8)::double precision * '00:00:00.001'::interval))) ELSE (dup.status = ANY ('{enqueued,running}'::text[])) END
+                       Rows Removed by Filter: 7890
+                       Buffers: shared hit=2676 read=4569 written=17
+ Planning Time: 0.013 ms
+ Execution Time: 21.038 ms
+(22 rows)

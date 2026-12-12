@@ -101,13 +101,9 @@ pub fn ambient_tenant_filter(definition: &IndexDefinition) -> SearchResult<Searc
 /// already know the index is not tenant-scoped.
 #[must_use]
 pub fn current_tenant_filter() -> SearchFilter {
-    autumn_web::tenancy::CURRENT_TENANT
-        .try_with(Clone::clone)
-        .ok()
-        .flatten()
-        .map_or_else(SearchFilter::default, |tenant| {
-            SearchFilter::default().tenant(tenant)
-        })
+    autumn_web::tenancy::TenantId::current().map_or_else(SearchFilter::default, |tenant| {
+        SearchFilter::default().tenant(tenant)
+    })
 }
 
 /// A [`SearchVisibility`] that denies everything.
@@ -140,7 +136,7 @@ mod tests {
     #[tokio::test]
     async fn inside_a_tenant_scope_the_filter_names_that_tenant() {
         autumn_web::tenancy::CURRENT_TENANT
-            .scope(Some("acme".to_owned()), async {
+            .scope(Some(autumn_web::tenancy::TenantId::new("acme")), async {
                 assert_eq!(current_tenant_filter().tenant_id.as_deref(), Some("acme"));
             })
             .await;
@@ -171,7 +167,7 @@ mod tests {
 
         // Inside a tenant scope the scoped index is allowed, and restricted.
         autumn_web::tenancy::CURRENT_TENANT
-            .scope(Some("acme".to_owned()), async {
+            .scope(Some(autumn_web::tenancy::TenantId::new("acme")), async {
                 let filter = ambient_tenant_filter(&scoped).expect("in scope");
                 assert_eq!(filter.tenant_id.as_deref(), Some("acme"));
             })

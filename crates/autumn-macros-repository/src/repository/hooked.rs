@@ -71,9 +71,9 @@ pub(super) fn emit_hooked_save(config: &RepoConfig, inputs: &HookedSaveInputs<'_
                 use ::autumn_web::hooks::{MutationContext, MutationOp, MutationHooks};
 
                 let tenant_id = if self.across_tenants {
-                    ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    ::autumn_web::__private::current_tenant_string()
                 } else {
-                    let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    let t = ::autumn_web::__private::current_tenant_string()
                         .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                     ::core::option::Option::Some(t)
                 };
@@ -210,9 +210,9 @@ pub(super) fn emit_hooked_save(config: &RepoConfig, inputs: &HookedSaveInputs<'_
                 use ::autumn_web::hooks::{MutationContext, MutationOp, MutationHooks};
 
                 let tenant_id = if self.across_tenants {
-                    ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    ::autumn_web::__private::current_tenant_string()
                 } else {
-                    let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    let t = ::autumn_web::__private::current_tenant_string()
                         .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                     ::core::option::Option::Some(t)
                 };
@@ -540,7 +540,7 @@ pub(super) fn emit_hooked_update(
                 let tenant_id = if self.across_tenants {
                     ::core::option::Option::None
                 } else {
-                    let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    let t = ::autumn_web::__private::current_tenant_string()
                         .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                     ::core::option::Option::Some(t)
                 };
@@ -590,11 +590,11 @@ pub(super) fn emit_hooked_update(
                                 let __vh_before_inner = current.clone();
                                 let mut draft = <UpdateDraft<#model_name> as #draft_ext_trait>::from_patch(&current, changes)?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
                                 self.hooks.before_update(&mut ctx, &mut draft).await?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
 
                                 let proposed = draft.into_after();
@@ -628,11 +628,11 @@ pub(super) fn emit_hooked_update(
                                 let __vh_before_inner = current.clone();
                                 let mut draft = <UpdateDraft<#model_name> as #draft_ext_trait>::from_patch(&current, changes)?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
                                 self.hooks.before_update(&mut ctx, &mut draft).await?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
 
                                 let proposed = draft.into_after();
@@ -761,7 +761,7 @@ pub(super) fn emit_hooked_update(
                 let tenant_id = if self.across_tenants {
                     ::core::option::Option::None
                 } else {
-                    let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    let t = ::autumn_web::__private::current_tenant_string()
                         .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                     ::core::option::Option::Some(t)
                 };
@@ -803,11 +803,11 @@ pub(super) fn emit_hooked_update(
                                 let __vh_before_inner = current.clone();
                                 let mut draft = <UpdateDraft<#model_name> as #draft_ext_trait>::from_patch(&current, changes)?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
                                 self.hooks.before_update(&mut ctx, &mut draft).await?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
 
                                 let proposed = draft.into_after();
@@ -841,11 +841,11 @@ pub(super) fn emit_hooked_update(
                                 let __vh_before_inner = current.clone();
                                 let mut draft = <UpdateDraft<#model_name> as #draft_ext_trait>::from_patch(&current, changes)?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
                                 self.hooks.before_update(&mut ctx, &mut draft).await?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
 
                                 let proposed = draft.into_after();
@@ -1352,7 +1352,7 @@ pub(super) fn emit_hooked_delete(
             let tenant_id = if self.across_tenants {
                 ::core::option::Option::None
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };

@@ -147,9 +147,10 @@ async fn retain_keeps_only_current_tenant_and_drops_soft_deleted() {
     ];
 
     let kept = CURRENT_TENANT
-        .scope(Some("acme".to_string()), async move {
-            ScopedItem::__autumn_preload_retain(rows)
-        })
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("acme")),
+            async move { ScopedItem::__autumn_preload_retain(rows) },
+        )
         .await
         .expect("tenant context present");
 
@@ -197,7 +198,7 @@ async fn retain_isolates_each_tenant() {
     };
 
     let acme = CURRENT_TENANT
-        .scope(Some("acme".to_string()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             ScopedItem::__autumn_preload_retain(make())
         })
         .await
@@ -205,9 +206,10 @@ async fn retain_isolates_each_tenant() {
     assert_eq!(ids(&acme), vec![1, 3]);
 
     let globex = CURRENT_TENANT
-        .scope(Some("globex".to_string()), async {
-            ScopedItem::__autumn_preload_retain(make())
-        })
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("globex")),
+            async { ScopedItem::__autumn_preload_retain(make()) },
+        )
         .await
         .expect("tenant context present");
     assert_eq!(ids(&globex), vec![2]);
@@ -225,7 +227,7 @@ async fn across_tenants_skips_tenant_filter_but_keeps_soft_delete() {
     ];
 
     let kept = CURRENT_TENANT
-        .scope(Some("acme".to_string()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             PRELOAD_ACROSS_TENANTS
                 .scope(true, async { ScopedItem::__autumn_preload_retain(rows) })
                 .await
@@ -275,7 +277,7 @@ async fn retain_does_not_scope_when_repository_opts_out() {
     ];
 
     let kept = CURRENT_TENANT
-        .scope(Some("acme".to_string()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             AuditItem::__autumn_preload_retain(rows)
         })
         .await
@@ -314,7 +316,7 @@ async fn keep_matches_retain_for_scoped_rows() {
     ];
 
     let kept_ids = CURRENT_TENANT
-        .scope(Some("acme".to_string()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             let mut kept_ids = Vec::new();
             for row in rows {
                 if let Some(row) = ScopedItem::__autumn_preload_keep(row)? {

@@ -73,10 +73,7 @@ use super::{Cache, get_cached, insert_cached};
 /// empty-string component would let an app that resolves an empty tenant id
 /// alias the no-tenant case instead of getting its own isolated slot.
 fn tenant_key_component() -> Option<String> {
-    crate::tenancy::CURRENT_TENANT
-        .try_with(Clone::clone)
-        .ok()
-        .flatten()
+    crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string)
 }
 
 /// Build a fragment cache key from an optional tenant, a `Display` identity,

@@ -59,7 +59,7 @@ const INVITATION_TTL_DAYS: i64 = 7;
 #[derive(diesel::Insertable)]
 #[diesel(table_name = memberships)]
 struct InsertMembership {
-    tenant_id: String,
+    tenant_id: autumn_web::tenancy::TenantId,
     user_id: i64,
     role: String,
 }
@@ -67,7 +67,7 @@ struct InsertMembership {
 #[derive(diesel::Insertable)]
 #[diesel(table_name = invitations)]
 struct InsertInvitation {
-    tenant_id: String,
+    tenant_id: autumn_web::tenancy::TenantId,
     email: String,
     role: String,
     token_hash: String,
@@ -272,7 +272,7 @@ pub async fn create_invitation(
 
                 diesel::insert_into(invitations::table)
                     .values(InsertInvitation {
-                        tenant_id: tenant_id.into_string(),
+                        tenant_id,
                         email: insert_email,
                         role: insert_role,
                         token_hash,
@@ -430,7 +430,7 @@ pub async fn show_invitation(
             .into_response());
     }
     let Some(organization) = org_repo
-        .find_by_id(parse_tenant_id(&invitation.tenant_id)?)
+        .find_by_id(parse_tenant_id(invitation.tenant_id.as_str())?)
         .await?
     else {
         return Ok((
@@ -570,7 +570,7 @@ async fn redisplay_accept_signup(
     message: &str,
 ) -> AutumnResult<Response> {
     let Some(organization) = org_repo
-        .find_by_id(parse_tenant_id(&invitation.tenant_id)?)
+        .find_by_id(parse_tenant_id(invitation.tenant_id.as_str())?)
         .await?
     else {
         return Ok((
@@ -906,7 +906,7 @@ pub async fn accept_invitation(
     establish_session(
         &session,
         target_user_id,
-        &membership.tenant_id,
+        membership.tenant_id.as_str(),
         resolved_role,
     )
     .await;
@@ -1104,7 +1104,7 @@ pub async fn resend_invitation(
         .await?;
 
     let Some(organization) = org_repo
-        .find_by_id(parse_tenant_id(&new.tenant_id)?)
+        .find_by_id(parse_tenant_id(new.tenant_id.as_str())?)
         .await?
     else {
         return Err(AutumnError::not_found_msg("Organization not found"));

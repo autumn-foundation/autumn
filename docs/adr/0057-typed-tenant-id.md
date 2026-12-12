@@ -65,8 +65,8 @@ every public surface that names a tenant.
 
 ### Staging
 
-The change lands in stages. Each stage is one PR, and all of them ship in the
-same release, so an app migrates once.
+The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
+0.12.0. Stages 3 and 4 ship together in the next release.
 
 1. **The type and the request edge** (this ADR's PR). `TenantId`, the
    `Tenant` extractor (`Tenant(pub TenantId)`), `with_tenant(impl
@@ -84,12 +84,24 @@ same release, so an app migrates once.
    cost table key, the plugin-sandbox key helpers) move in stage 3. Today
    they borrow the `Option<String>` task-local. A `&TenantId` parameter
    before stage 3 would copy the id on each request.
-3. **The task-local and the macros.** `CURRENT_TENANT` holds
-   `Option<TenantId>`. `#[model]` and `#[repository]` emit `TenantId` for
-   the generated `tenant_id` field, and `TenantInsertable` /
-   `ModelTenantIdMeta` take `&TenantId`. This stage waits for the
-   `autumn-macros-repository/src/repository.rs` split, so it does not
-   conflict with it.
+3. **The task-local and the macros.** Two PRs.
+   - 3a: `CURRENT_TENANT` holds `Option<TenantId>`. `with_tenant` stores
+     the id with no copy. `TenantPropagatingBody::tenant_id` is a
+     `TenantId`. Generated repository code reads the tenant through one
+     hidden helper, so it does not name the task-local.
+     The keyed limiters keep `&str` keys: `TenantBulkhead`,
+     `TenantCellRegistry` and the cost table. Their callers hold an
+     `Arc<str>` (the tenant-cell handle, the bulkhead map) or a job row's
+     string (job tenant lanes). A `&TenantId` key there would copy the id
+     on each call. A caller with a `TenantId` passes `as_str()`.
+   - 3b: `#[model]` does not generate the `tenant_id` field. The app
+     declares it. So every path that `#[model]` and `#[repository]`
+     generate for a `tenant_scoped` repository accepts
+     `tenant_id: TenantId` (or `Option<TenantId>`) as well as `String`:
+     stamping on insert, the hook drafts, bulk writes, preload, the
+     version history, the ledger and search. A `String` field still
+     compiles, so this stage breaks no app. The templates and examples
+     declare `TenantId`.
 4. **The "no tenant" value.** One spelling, decided with stage 3: framework
    tables keep `""` on disk, and the API shows it as `None`.
 
@@ -108,8 +120,8 @@ same release, so an app migrates once.
 
 - An app that reads `Tenant(t)` as a `String` gets a compile error, and the
   migration guide gives the one-line fix.
-- Model fields stay `String` until stage 3. A model can opt in now by
-  declaring `tenant_id: TenantId` on a hand-written Diesel struct.
+- A model chooses its field type. `tenant_id: TenantId` is the default in
+  the templates. `tenant_id: String` keeps compiling.
 - The pattern sets the house rule for the next ids (user, job, plugin): a
   non-validating newtype at the edge, a validating refinement where a use
   needs one.

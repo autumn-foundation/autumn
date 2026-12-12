@@ -1063,7 +1063,7 @@ fn repository_macro_grouped_count_tenant_scoped_predicate() {
         "tenant-scoped aggregate must filter by tenant_id: {generated}"
     );
     assert!(
-        generated.contains("CURRENT_TENANT"),
+        generated.contains("current_tenant_string"),
         "tenant-scoped aggregate must resolve the active tenant: {generated}"
     );
 }
@@ -4910,7 +4910,8 @@ fn repository_list_rows_keeps_the_tenant_filter_of_list() {
     .to_string();
     let rows = generated_method_body(&generated, "list_rows");
     assert!(
-        rows.contains("CURRENT_TENANT") && rows.contains("posts :: tenant_id . eq (t . clone ())"),
+        rows.contains("current_tenant_string")
+            && rows.contains("posts :: tenant_id . eq (t . clone ())"),
         "list_rows must scope to the current tenant like list: {rows}"
     );
 }
@@ -6095,10 +6096,10 @@ fn repository_macro_tenant_scoped_version_history_filters_current_tenant() {
     .to_string();
 
     assert!(
-        generated.contains("CURRENT_TENANT")
+        generated.contains("current_tenant_string")
             && generated.contains("tenant_id = $3")
             && generated.contains("self . across_tenants"),
-        "tenant-scoped version_history must default to CURRENT_TENANT and only bypass through across_tenants(): {generated}"
+        "tenant-scoped version_history must default to the current tenant and only bypass through across_tenants(): {generated}"
     );
 }
 

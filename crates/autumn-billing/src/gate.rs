@@ -515,12 +515,8 @@ pub fn strip_tenant_scope(user_id: &str) -> &str {
 
 /// Fold the request's ambient `CURRENT_TENANT` into a billing identity.
 fn scope_identity_to_tenant(user_id: String) -> String {
-    let tenant = autumn_web::tenancy::CURRENT_TENANT
-        .try_with(Clone::clone)
-        .ok()
-        .flatten();
-    match tenant {
-        Some(tenant) => encode_tenant_scope(&tenant, &user_id),
+    match TenantId::current() {
+        Some(tenant) => encode_tenant_scope(tenant.as_str(), &user_id),
         None => user_id,
     }
 }

@@ -37,6 +37,8 @@ on:
       - "crates/autumn-cli/src/new.rs"
       - "crates/autumn-cli/src/templates/**"
       - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/src/cli.rs"
+      - "crates/autumn-cli/src/cli/**"
       - "crates/autumn-cli/Cargo.toml"
       - "crates/autumn-web/src/**"
       - "crates/autumn-web/Cargo.toml"
@@ -53,6 +55,8 @@ on:
       - "crates/autumn-cli/src/new.rs"
       - "crates/autumn-cli/src/templates/**"
       - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/src/cli.rs"
+      - "crates/autumn-cli/src/cli/**"
       - "crates/autumn-cli/Cargo.toml"
       - "crates/autumn-web/src/**"
       - "crates/autumn-web/Cargo.toml"
@@ -127,13 +131,10 @@ jobs:
         # The runner's unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
-                      /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Free disk space
+        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
         continue-on-error: true
 
@@ -183,13 +184,10 @@ jobs:
         # The runner's unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
-                      /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Free disk space
+        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
         continue-on-error: true
 
@@ -219,13 +217,10 @@ jobs:
         # The runner's unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
-                      /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Free disk space
+        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
         continue-on-error: true
 
