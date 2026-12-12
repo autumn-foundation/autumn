@@ -284,15 +284,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
-                      /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain == 'stable' && '1.99.0' || matrix.toolchain }}
+      - name: Free disk space
+        run: cargo xtask runner free-disk --light
 
       - uses: ./.github/actions/kache
         continue-on-error: true
@@ -1119,15 +1116,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
-                      /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain == 'stable' && '1.99.0' || matrix.toolchain }}
+      - name: Free disk space
+        run: cargo xtask runner free-disk --light
 
       - uses: ./.github/actions/kache
         continue-on-error: true
@@ -1204,15 +1198,12 @@ jobs:
         # its Docker Hub name so testcontainers finds it in the cache.
         run: ./scripts/ci-prepull-images.sh postgres:11-alpine
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
-                      /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain == 'stable' && '1.99.0' || matrix.toolchain }}
+      - name: Free disk space
+        run: cargo xtask runner free-disk --light
 
       - uses: ./.github/actions/kache
         continue-on-error: true
@@ -1354,13 +1345,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
-                      /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Free disk space
+        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
         continue-on-error: true
 

@@ -81,12 +81,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Free disk space (Linux)
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Free disk space (Linux)
+        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
 
       # protoc is required by telemetry-otlp in both Phase A (each-feature sweep)

@@ -938,23 +938,13 @@ jobs:
       workspace: ${{ steps.workspace.outputs.path }}
     steps:
       - uses: actions/checkout@v7
-      - name: Free disk space (Linux)
-        run: |
-          # The full workspace build sits near the runner's disk ceiling; a
-          # cold-cache PR build tips it over ("No space left on device").
-          # Reclaim the preinstalled toolchains a Rust build never uses before
-          # the cache is restored.
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache \
-            /usr/local/share/boost \
-            /usr/local/lib/node_modules \
-            /usr/share/swift
-          sudo docker image prune --all --force || true
-          df -h
       - uses: dtolnay/rust-toolchain@1.99.0
+      # The full workspace build sits near the runner's disk ceiling; a
+      # cold-cache PR build tips it over ("No space left on device").
+      # Reclaim the preinstalled toolchains a Rust build never uses before
+      # the cache is restored.
+      - name: Free disk space (Linux)
+        run: cargo xtask runner free-disk
       - uses: ./.github/actions/kache
         continue-on-error: true
         with:
@@ -969,26 +959,17 @@ jobs:
       - uses: taiki-e/install-action@v2.90.13
         with:
           tool: cargo-nextest@0.9.149
+      # Build `integration_tests` first and alone, as `test-archive` does
+      # on macOS. Its rustc peaks at about 13.2 GB on Linux too, and this
+      # runner has 16 GB. With other rustc processes beside it, the host
+      # reclaims the runner mid-build: exit 143, "The runner has received
+      # a shutdown signal", about 25 minutes in, with no error from cargo.
+      # `--workspace` keeps the feature set of the archive below, which
+      # then reuses the binary.
+      # `--trybuild` then packs `integration_tests` alone for the trybuild
+      # shards. Same build, so this only packs: no compile.
       - name: Archive the workspace test build
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Build `integration_tests` first and alone, as `test-archive` does
-          # on macOS. Its rustc peaks at about 13.2 GB on Linux too, and this
-          # runner has 16 GB. With other rustc processes beside it, the host
-          # reclaims the runner mid-build: exit 143, "The runner has received
-          # a shutdown signal", about 25 minutes in, with no error from cargo.
-          # `--workspace` keeps the feature set of the archive below, which
-          # then reuses the binary.
-          cargo test --workspace --no-run --test integration_tests
-          mkdir -p "${RUNNER_TEMP}/nextest-archive" "${RUNNER_TEMP}/trybuild-archive"
-          cargo nextest archive --workspace \
-            --archive-file "${RUNNER_TEMP}/nextest-archive/workspace-tests.tar.zst"
-          # Same build, so this only packs: no compile.
-          cargo nextest archive --workspace --test integration_tests \
-            --archive-file "${RUNNER_TEMP}/trybuild-archive/trybuild-tests.tar.zst"
-          ls -lh "${RUNNER_TEMP}/nextest-archive" "${RUNNER_TEMP}/trybuild-archive"
-          df -h
+        run: cargo xtask nextest archive --trybuild
       - name: Record the checkout path
         id: workspace
         shell: bash
@@ -1039,35 +1020,17 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99.0
+      # A cold build of every workspace test, and the restored cache,
+      # fill the macOS runner's disk, as `test-build` notes for
+      # Linux. The runner then stops answering: "The hosted runner lost
+      # communication with the server", with no log. Remove what a Rust
+      # build does not use: other Xcodes, simulators and SDKs. Keep the
+      # selected Xcode: ld-prime is in it.
       - name: Free disk space (macOS)
         if: runner.os == 'macOS'
         shell: bash
-        run: |
-          # A cold build of every workspace test, and the restored cache,
-          # fill the macOS runner's disk, as `test-build` notes for
-          # Linux. The runner then stops answering: "The hosted runner lost
-          # communication with the server", with no log. Remove what a Rust
-          # build does not use: other Xcodes, simulators and SDKs. Keep the
-          # selected Xcode: ld-prime is in it.
-          df -h /
-          xcrun simctl delete all || true
-          selected="$(cd "$(xcode-select -p)/../.." && pwd -P)"
-          for app in /Applications/Xcode*.app; do
-            [ -L "$app" ] && continue
-            [ "$(cd "$app" && pwd -P)" = "$selected" ] && continue
-            sudo rm -rf "$app" &
-          done
-          sudo rm -rf \
-            "$HOME/Library/Android" \
-            "$RUNNER_TOOL_CACHE" \
-            "$HOME/.dotnet" \
-            /usr/local/share/dotnet \
-            /usr/local/lib/node_modules \
-            /Library/Developer/CoreSimulator/Profiles/Runtimes \
-            "$HOME/Library/Developer/CoreSimulator" &
-          wait
-          df -h /
-      - uses: dtolnay/rust-toolchain@1.99.0
+        run: cargo xtask runner free-disk
       - uses: ./.github/actions/kache
         continue-on-error: true
         with:
@@ -1077,22 +1040,12 @@ jobs:
       - uses: taiki-e/install-action@v2.90.13
         with:
           tool: cargo-nextest@0.9.149
+      # On macOS, build `integration_tests` first and alone. Its rustc
+      # needs about 13.5 GB of the runner's 14 GB, so no other compile may
+      # run beside it. `--workspace` keeps the feature set of the archive
+      # below, which then reuses the binary.
       - name: Archive the workspace test build
-        shell: bash
-        run: |
-          set -euo pipefail
-          # On macOS, build `integration_tests` first and alone. Its rustc
-          # needs about 13.5 GB of the runner's 14 GB, so no other compile may
-          # run beside it. `--workspace` keeps the feature set of the archive
-          # below, which then reuses the binary.
-          if [ "${RUNNER_OS}" = "macOS" ]; then
-            cargo test --workspace --no-run --test integration_tests
-          fi
-          mkdir -p "${RUNNER_TEMP}/nextest-archive"
-          cargo nextest archive --workspace \
-            --archive-file "${RUNNER_TEMP}/nextest-archive/workspace-tests.tar.zst"
-          ls -lh "${RUNNER_TEMP}/nextest-archive"
-          df -h
+        run: cargo xtask nextest archive
       - uses: actions/upload-artifact@v7
         with:
           name: workspace-tests-${{ runner.os }}
@@ -1241,21 +1194,11 @@ jobs:
     runs-on: ${{ matrix.os == 'ubuntu-latest' && fromJSON(needs.meta.outputs.heavy_runs_on) || matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99.0
+      # The same reclaim `test-build` does, before the cache is restored.
       - name: Free disk space (Linux)
         if: runner.os == 'Linux'
-        run: |
-          # The same reclaim `test-build` does, before the cache is restored.
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache \
-            /usr/local/share/boost \
-            /usr/local/lib/node_modules \
-            /usr/share/swift
-          sudo docker image prune --all --force || true
-          df -h
-      - uses: dtolnay/rust-toolchain@1.99.0
+        run: cargo xtask runner free-disk
       - uses: ./.github/actions/kache
         continue-on-error: true
         with:
@@ -1443,25 +1386,15 @@ jobs:
     runs-on: ${{ fromJSON(needs.meta.outputs.heavy_runs_on) }}
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99.0
+      # The full workspace build (and, in `test-docker`, the wide-feature
+      # Postgres-container sweep on top of it) sits near the runner's disk
+      # ceiling; a cold-cache PR build tips it over ("No space left on
+      # device"). Reclaim the preinstalled toolchains a Rust build never
+      # uses before the cache is restored.
       - name: Free disk space (Linux)
         if: runner.os == 'Linux'
-        run: |
-          # The full workspace build (and, in `test-docker`, the wide-feature
-          # Postgres-container sweep on top of it) sits near the runner's disk
-          # ceiling; a cold-cache PR build tips it over ("No space left on
-          # device"). Reclaim the preinstalled toolchains a Rust build never
-          # uses before the cache is restored.
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache \
-            /usr/local/share/boost \
-            /usr/local/lib/node_modules \
-            /usr/share/swift
-          sudo docker image prune --all --force || true
-          df -h
-      - uses: dtolnay/rust-toolchain@1.99.0
+        run: cargo xtask runner free-disk
       - uses: ./.github/actions/kache
         continue-on-error: true
         with:
@@ -1963,21 +1896,11 @@ jobs:
     runs-on: ${{ fromJSON(needs.meta.outputs.heavy_runs_on) }}
     steps:
       - uses: actions/checkout@v7
-      - name: Free disk space
-        run: |
-          # The same reclaim the `test` job does: drop the preinstalled
-          # toolchains a Rust build never uses, before the cache is restored.
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache \
-            /usr/local/share/boost \
-            /usr/local/lib/node_modules \
-            /usr/share/swift
-          sudo docker image prune --all --force || true
-          df -h
       - uses: dtolnay/rust-toolchain@1.99.0
+      # The same reclaim the `test` job does: drop the preinstalled
+      # toolchains a Rust build never uses, before the cache is restored.
+      - name: Free disk space
+        run: cargo xtask runner free-disk
       - uses: ./.github/actions/kache
         continue-on-error: true
       - name: Install Postgres client tools (Linux)
@@ -2578,19 +2501,9 @@ jobs:
     runs-on: ${{ fromJSON(needs.meta.outputs.heavy_runs_on) }}
     steps:
       - uses: actions/checkout@v7
-      - name: Free disk space
-        run: |
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache \
-            /usr/local/share/boost \
-            /usr/local/lib/node_modules \
-            /usr/share/swift
-          sudo docker image prune --all --force || true
-          df -h
       - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Free disk space
+        run: cargo xtask runner free-disk
       - uses: ./.github/actions/kache
         continue-on-error: true
       - name: Install the ssh client
@@ -2683,22 +2596,12 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
-      - name: Free disk space
-        run: |
-          # llvm-cov instrumentation roughly doubles target/ size, so the
-          # coverage build is the most disk-hungry job; reclaim unused
-          # preinstalled toolchains so it doesn't exhaust the runner disk.
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache \
-            /usr/local/share/boost \
-            /usr/local/lib/node_modules \
-            /usr/share/swift
-          sudo docker image prune --all --force || true
-          df -h
       - uses: dtolnay/rust-toolchain@1.99.0
+      # llvm-cov instrumentation roughly doubles target/ size, so the
+      # coverage build is the most disk-hungry job; reclaim unused
+      # preinstalled toolchains so it doesn't exhaust the runner disk.
+      - name: Free disk space
+        run: cargo xtask runner free-disk
       - uses: ./.github/actions/kache
         with:
           # One entry per lane: each builds a different feature set, and the
