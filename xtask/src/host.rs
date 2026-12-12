@@ -33,6 +33,26 @@ pub enum RunnerStep {
         #[arg(long)]
         light: bool,
     },
+    /// Put the `PostgreSQL` 16 client tools first on `PATH` for the later
+    /// steps.
+    ///
+    /// The Docker tests restore into `postgres:11-alpine` and
+    /// `postgres:16-alpine` with the host `pg_restore`. `pg_restore` 17 and
+    /// later sends `SET transaction_timeout = 0`, which a server older than
+    /// 17 refuses. Client 16 is the newest that restores into every server
+    /// the tests start.
+    ///
+    /// apt runs only when client 16 is missing and the client on `PATH` is
+    /// newer than 16 or absent. Ubuntu 26.04 has no client 16, so when apt
+    /// cannot find the package, the PGDG helper of postgresql-common adds
+    /// the repository first. A failed install fails a GitHub-hosted runner.
+    /// A self-hosted runner gets a warning and keeps its client.
+    /// `PG_CLIENT_16_BIN` overrides the client 16 directory.
+    #[command(name = "pg-client-16")]
+    PgClient16,
+    /// Print the free disk of `RUNNER_TEMP` and the size of
+    /// `CARGO_TARGET_DIR`. It never fails.
+    DiskUsage,
 }
 
 /// Each step of `cargo xtask nextest`.
@@ -135,8 +155,151 @@ pub fn runner(step: RunnerStep) -> Result<ExitCode> {
                 println!("free-disk: nothing to do on this OS");
             }
         }
+        RunnerStep::PgClient16 => pg_client_16()?,
+        RunnerStep::DiskUsage => disk_usage(),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The default directory of the `PostgreSQL` 16 client tools on Ubuntu.
+pub const PG_CLIENT_16_BIN: &str = "/usr/lib/postgresql/16/bin";
+
+/// The PGDG helper of postgresql-common. It adds the PGDG apt source.
+pub const PGDG_HELPER: &str = "/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh";
+
+/// The major version in the `--version` output of a `PostgreSQL` tool.
+pub fn pg_major(version: &str) -> Option<u32> {
+    let start = version.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = version[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// Whether the client on `PATH`, of major version `current`, needs client
+/// 16 beside it.
+pub const fn needs_client_16(current: Option<u32>) -> bool {
+    match current {
+        None => true,
+        Some(major) => major > 16,
+    }
+}
+
+/// Where [`ensure_client_16`] looks and writes.
+#[derive(Debug, Clone)]
+pub struct PgHost {
+    /// The client 16 directory.
+    pub bin: PathBuf,
+    /// The `GITHUB_PATH` file, when the step runs in GitHub Actions.
+    pub github_path: Option<PathBuf>,
+    /// Whether the runner is GitHub-hosted. A failed install fails it.
+    pub hosted: bool,
+}
+
+/// The tool `name` of `bin` when it exists, else `name` from `PATH`.
+pub fn pg_tool(bin: &Path, name: &str) -> PathBuf {
+    let local = bin.join(name);
+    if local.is_file() {
+        local
+    } else {
+        PathBuf::from(name)
+    }
+}
+
+/// The message of a failed install, when the client on `PATH` is `current`.
+pub fn install_failure(current: Option<u32>) -> String {
+    let shown = current.map_or_else(|| "(none)".to_owned(), |v| v.to_string());
+    format!("could not install postgresql-client-16; the tests use pg_restore {shown}")
+}
+
+/// Installs client 16 when it is needed, then puts its directory on
+/// `GITHUB_PATH`.
+///
+/// `current` reads the major version of the `pg_restore` on `PATH`, and
+/// `install` installs client 16. Each runs only when it is needed.
+///
+/// # Errors
+///
+/// Returns an error when the install fails on a GitHub-hosted runner, or
+/// when `GITHUB_PATH` cannot be written.
+pub fn ensure_client_16(
+    host: &PgHost,
+    current: impl FnOnce() -> Option<u32>,
+    install: impl FnOnce() -> bool,
+) -> Result<()> {
+    if !host.bin.join("pg_restore").is_file() {
+        let current = current();
+        if needs_client_16(current) && !install() {
+            let message = install_failure(current);
+            if host.hosted {
+                println!("::error::{message}");
+                bail!("{message}");
+            }
+            println!("::warning::{message}");
+        }
+    }
+    if host.bin.join("pg_restore").is_file()
+        && let Some(path) = &host.github_path
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        writeln!(file, "{}", host.bin.display())?;
+    }
+    Ok(())
+}
+
+fn pg_client_16() -> Result<()> {
+    let host = PgHost {
+        bin: std::env::var_os("PG_CLIENT_16_BIN")
+            .map_or_else(|| PathBuf::from(PG_CLIENT_16_BIN), PathBuf::from),
+        github_path: std::env::var_os("GITHUB_PATH").map(PathBuf::from),
+        hosted: std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted"),
+    };
+    let current = || {
+        sh::cmd("pg_restore")
+            .arg("--version")
+            .quiet()
+            .output()
+            .ok()
+            .and_then(|v| pg_major(&v))
+    };
+    ensure_client_16(&host, current, install_client_16)?;
+    sh::cmd(pg_tool(&host.bin, "pg_dump"))
+        .arg("--version")
+        .run()?;
+    sh::cmd(pg_tool(&host.bin, "pg_restore"))
+        .arg("--version")
+        .run()
+}
+
+/// Installs `postgresql-client-16`. Returns whether it succeeded.
+fn install_client_16() -> bool {
+    let ok = |cmd: CommandBuilder| matches!(cmd.success(), Ok(true));
+    if !ok(sudo().args(["apt-get", "update"])) {
+        return false;
+    }
+    let listed = ok(sh::cmd("apt-cache")
+        .args(["show", "postgresql-client-16"])
+        .quiet());
+    // The helper adds the PGDG source and runs `apt-get update` itself.
+    let added = || Path::new(PGDG_HELPER).is_file() && ok(sudo().args([PGDG_HELPER, "-y"]));
+    if !listed && !added() {
+        return false;
+    }
+    ok(sudo().args(["apt-get", "install", "-y", "postgresql-client-16"]))
+}
+
+fn disk_usage() {
+    let temp = std::env::var("RUNNER_TEMP").ok();
+    df(temp.as_deref());
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        let _ = sh::cmd("du").arg("-sh").arg(dir).echo().run();
+    }
 }
 
 fn free_disk_linux(light: bool) -> Result<()> {
@@ -297,6 +460,109 @@ fn archive(trybuild: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_runner_steps_keep_their_workflow_names() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            step: RunnerStep,
+        }
+        for name in ["free-disk", "pg-client-16", "disk-usage"] {
+            assert!(
+                Cli::try_parse_from(["runner", name]).is_ok(),
+                "`cargo xtask runner {name}` must parse: a workflow calls it"
+            );
+        }
+    }
+
+    fn pg_host(dir: &Path, with_restore: bool, hosted: bool) -> PgHost {
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        if with_restore {
+            std::fs::write(bin.join("pg_restore"), "").expect("fake pg_restore");
+        }
+        PgHost {
+            bin,
+            github_path: Some(dir.join("github_path")),
+            hosted,
+        }
+    }
+
+    #[test]
+    fn a_present_client_16_goes_on_the_path_without_an_install() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let host = pg_host(dir.path(), true, true);
+        ensure_client_16(
+            &host,
+            || panic!("no probe when client 16 exists"),
+            || panic!("no install when client 16 exists"),
+        )
+        .expect("ok");
+        let written = std::fs::read_to_string(dir.path().join("github_path")).expect("path file");
+        assert_eq!(written.trim(), host.bin.display().to_string());
+        assert_eq!(
+            pg_tool(&host.bin, "pg_restore"),
+            host.bin.join("pg_restore")
+        );
+        assert_eq!(pg_tool(&host.bin, "pg_dump"), PathBuf::from("pg_dump"));
+    }
+
+    #[test]
+    fn an_old_enough_client_needs_no_install_and_no_path() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let host = pg_host(dir.path(), false, true);
+        ensure_client_16(&host, || Some(16), || panic!("16 restores everywhere")).expect("ok");
+        assert!(!dir.path().join("github_path").exists());
+    }
+
+    #[test]
+    fn a_failed_install_fails_a_hosted_runner_only() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let hosted = pg_host(dir.path(), false, true);
+        let err = ensure_client_16(&hosted, || Some(18), || false).expect_err("hosted fails");
+        assert!(err.to_string().contains("pg_restore 18"), "{err}");
+        let own = pg_host(dir.path(), false, false);
+        ensure_client_16(&own, || None, || false).expect("self-hosted warns");
+        assert_eq!(
+            install_failure(None),
+            "could not install postgresql-client-16; the tests use pg_restore (none)"
+        );
+    }
+
+    #[test]
+    fn an_install_puts_the_new_client_on_the_path() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let host = pg_host(dir.path(), false, true);
+        let bin = host.bin.clone();
+        ensure_client_16(
+            &host,
+            || Some(18),
+            || std::fs::write(bin.join("pg_restore"), "").is_ok(),
+        )
+        .expect("ok");
+        assert!(dir.path().join("github_path").is_file());
+    }
+
+    #[test]
+    fn the_pg_major_is_the_first_number() {
+        assert_eq!(pg_major("pg_restore (PostgreSQL) 18.1"), Some(18));
+        assert_eq!(
+            pg_major("pg_restore (PostgreSQL) 16.9 (Ubuntu 16.9-1)"),
+            Some(16)
+        );
+        assert_eq!(pg_major("no version here"), None);
+    }
+
+    #[test]
+    fn client_16_is_needed_when_the_client_is_newer_or_absent() {
+        assert!(needs_client_16(None));
+        assert!(needs_client_16(Some(18)));
+        assert!(!needs_client_16(Some(16)));
+        assert!(!needs_client_16(Some(14)));
+    }
 
     #[test]
     fn a_macos_entry_expands_home_and_the_tool_cache() {

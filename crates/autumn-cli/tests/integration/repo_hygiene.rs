@@ -1604,23 +1604,35 @@ fn generator_conformance_ci_gate_is_configured() {
     // Issue #2538, gap 2: every routed per-test invocation must be guarded by
     // an assert-ran check. `cargo test` exits 0 when an `--exact` filter
     // matches zero tests, so without the guard a renamed or removed test goes
-    // silently green. Matched per step block (not file-wide) so a guard added
-    // to the wrong step cannot satisfy it; comments are stripped first so a
-    // guard mentioned only in prose does not count.
+    // silently green. `cargo xtask conformance run` is that check: it fails
+    // unless the log shows one passed test or more. Matched per step block
+    // (not file-wide) so a guard on the wrong step cannot satisfy it;
+    // comments are stripped first so a guard mentioned only in prose does not
+    // count. A bare `cargo test` in a step has no guard.
     let stripped = strip_yaml_comments(&workflow);
     let mut guarded_steps = 0;
     for block in stripped.split("\n      - name: ").skip(1) {
         if block.contains("--ignored --exact") {
             let step_name = block.lines().next().unwrap_or("?");
             assert!(
-                block.contains("test result: ok"),
+                block.contains("run: cargo xtask conformance run ")
+                    && !block.contains("cargo test"),
                 "generator-conformance.yml step `{step_name}` routes a per-test \
                  `--ignored --exact` invocation with no assert-ran guard — a \
-                 filter matching zero tests would pass silently (issue #2538)",
+                 filter matching zero tests would pass silently (issue #2538). \
+                 Run it through `cargo xtask conformance run`.",
             );
             guarded_steps += 1;
         }
     }
+    let conformance = std::fs::read_to_string(root.join("xtask/src/conformance.rs"))
+        .expect("read xtask/src/conformance.rs")
+        .replace("\r\n", "\n");
+    assert!(
+        conformance.contains("strip_prefix(\"test result: ok. \")")
+            && conformance.contains("if passed(&output) == 0 {"),
+        "`cargo xtask conformance run` must fail when no test passed (issue #2538)",
+    );
     assert!(
         guarded_steps > 0,
         "expected to find guarded per-test steps in generator-conformance.yml",
