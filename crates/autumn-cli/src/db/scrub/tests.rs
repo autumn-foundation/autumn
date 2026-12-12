@@ -4422,3 +4422,26 @@ fn index_backed_uniqueness_is_recognized() {
         "{err:?}"
     );
 }
+
+#[test]
+fn a_scrub_error_exits_1_after_a_cross() {
+    let error = ScrubError::Unclassified {
+        columns: vec!["users.email".to_owned()],
+    };
+    let text = error.to_string();
+    // An unclassified column prints its message and stanza itself.
+    let exit = super::scrub_exit(&error);
+    assert_eq!((exit.code(), exit.message()), (1, None));
+    assert!(text.contains("users.email"), "{text}");
+}
+
+#[test]
+fn other_scrub_errors_leave_the_message_to_main() {
+    let error = ScrubError::StaleConfig {
+        entries: vec!["users.gone".to_owned()],
+    };
+    let expected = format!("\u{2717} {error}");
+    let exit = super::scrub_exit(&error);
+    assert_eq!(exit.code(), 1);
+    assert_eq!(exit.message(), Some(expected.as_str()));
+}

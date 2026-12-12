@@ -19,16 +19,14 @@
 //! (`--force`), and — additionally — overwriting an existing database file
 //! always requires `--force`, whatever the profile.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::path::PathBuf;
 
 use autumn_web::config::{AutumnConfig, ReplicationConfig};
 use autumn_web::replication::{ReplicaDestination, restore, segment};
 use autumn_web::time::Timestamp;
 
+use crate::db::backup::DotenvError;
+use crate::exit::Exit;
 use crate::migrate;
 
 /// The subcommands of `autumn db replica`.
@@ -94,6 +92,23 @@ pub enum ReplicaError {
         /// Operator-facing detail.
         detail: String,
     },
+    /// A `.env` file does not parse.
+    Dotenv(DotenvError),
+}
+
+impl From<DotenvError> for ReplicaError {
+    fn from(error: DotenvError) -> Self {
+        Self::Dotenv(error)
+    }
+}
+
+impl From<ReplicaError> for Exit {
+    fn from(error: ReplicaError) -> Self {
+        match error {
+            ReplicaError::Dotenv(error) => error.into(),
+            other => Self::failure(format!("\u{2717} {other}")),
+        }
+    }
 }
 
 impl std::error::Error for ReplicaError {}
@@ -107,6 +122,7 @@ impl std::fmt::Display for ReplicaError {
                  bucket/region/endpoint and *_env credential indirection, or a `path` \
                  directory) to autumn.toml, or set AUTUMN_REPLICATION__* env vars."
             ),
+            Self::Dotenv(error) => write!(f, "{error}"),
             Self::Config { detail } => write!(f, "Invalid [replication] configuration: {detail}"),
             Self::BadTimestamp { value } => write!(
                 f,
@@ -143,7 +159,7 @@ struct RestoreGuards {
 }
 
 /// Entry point dispatched from `main`.
-pub fn run(command: &ReplicaCommand) {
+pub fn run(command: &ReplicaCommand) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db replica\n");
     let result = match command {
         ReplicaCommand::Restore {
@@ -164,10 +180,7 @@ pub fn run(command: &ReplicaCommand) {
         ReplicaCommand::Status { profile, json } => run_status(profile.as_deref(), *json),
         ReplicaCommand::Verify { profile } => run_verify(profile.as_deref()),
     };
-    if let Err(e) = result {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
-    }
+    result.map_err(Exit::from)
 }
 
 /// The `[replication]` section plus the resolved app config it came from.
@@ -189,7 +202,7 @@ fn load(profile: Option<&str>) -> Result<Loaded, ReplicaError> {
 /// Returns the canonical profile with it.
 pub fn load_app_config(profile: Option<&str>) -> Result<(String, AutumnConfig), ReplicaError> {
     let profile = migrate::canonical_profile(&migrate::effective_profile(profile));
-    let env = crate::db::backup::dotenv_env_for_profile(&profile);
+    let env = crate::db::backup::dotenv_env_for_profile(&profile)?;
     let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile));
     let config = resolve_app_config(table.as_ref(), &env)?;
     Ok((profile, config))
@@ -503,6 +516,26 @@ mod tests {
     use super::*;
     use autumn_web::config::Env;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_replica_error_exits_1_after_a_cross() {
+        let exit = Exit::from(ReplicaError::NoOutput);
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some(format!("\u{2717} {}", ReplicaError::NoOutput).as_str())
+        );
+    }
+
+    #[test]
+    fn a_dotenv_error_keeps_its_own_mark() {
+        let error = ReplicaError::from(DotenvError(".env:1: expected KEY=VALUE".to_owned()));
+        let text = error.to_string();
+        assert!(text.starts_with(".env: "), "{text}");
+        let exit = Exit::from(error);
+        assert_eq!(exit.code(), 1);
+        assert_eq!(exit.message(), Some(format!("  \u{274C} {text}").as_str()));
+    }
 
     struct MapEnv(HashMap<String, String>);
 

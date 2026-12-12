@@ -147,7 +147,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 with_repository,
                 dry_run,
                 force,
-            }),
+            })?,
             DbCommands::Backup {
                 profile,
                 dir,
@@ -157,13 +157,8 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 control_only,
                 upload,
             } => {
-                let format = match db::backup::BackupFormat::parse(&format) {
-                    Ok(f) => f,
-                    Err(e) => {
-                        eprintln!("\u{2717} {e}");
-                        std::process::exit(2);
-                    }
-                };
+                let format = db::backup::BackupFormat::parse(&format)
+                    .map_err(|e| exit::Exit::failure(format!("\u{2717} {e}")).with_code(2))?;
                 let target = match (shard, control_only) {
                     (Some(name), _) => db::backup::TargetSelector::Shard(name),
                     (None, true) => db::backup::TargetSelector::ControlOnly,
@@ -176,7 +171,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     keep,
                     target,
                     upload,
-                });
+                })?;
             }
             DbCommands::Restore {
                 artifact,
@@ -190,7 +185,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 force,
                 shard,
                 offsite,
-            }),
+            })?,
             DbCommands::Scrub {
                 profile,
                 artifact,
@@ -213,7 +208,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 allow_source_overwrite,
                 sample,
                 seed,
-            }),
+            })?,
             DbCommands::Retention {
                 package,
                 bin,
@@ -231,11 +226,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 dataset: dataset.as_deref(),
                 force,
                 json,
-            }),
+            })?,
             DbCommands::Offsite(OffsiteCommands::List { profile }) => {
-                db::backup::run_offsite_list(profile.as_deref());
+                db::backup::run_offsite_list(profile.as_deref())?;
             }
-            DbCommands::Replica(cmd) => db::replica::run(&cmd.into_command()),
+            DbCommands::Replica(cmd) => db::replica::run(&cmd.into_command())?,
             DbCommands::Grants {
                 profile,
                 config,
@@ -246,10 +241,10 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 config,
                 apply,
                 json,
-            }),
+            })?,
             other => {
                 let (command, profile) = other.into_command();
-                db::run(&command, profile.as_deref());
+                db::run(&command, profile.as_deref())?;
             }
         },
         Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args),

@@ -34,10 +34,6 @@
 //! sets), then the `PATH`. A managed-pg daemon therefore needs no externally
 //! installed client tools.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -46,6 +42,7 @@ use autumn_web::alerts::{Alert, AlertChannel, AlertCondition};
 
 use crate::db::s3::{self, S3Client, S3Config, S3Credentials};
 use crate::db::sqlite_snapshot;
+use crate::exit::Exit;
 use crate::migrate;
 
 /// Environment variable that pins the directory holding `pg_dump`/`pg_restore`.
@@ -203,6 +200,8 @@ pub enum BackupError {
     /// `--upload` (or an offsite restore) was requested but no
     /// `[backup.offsite]` section is configured.
     OffsiteNotConfigured,
+    /// A `.env` file does not parse.
+    Dotenv(DotenvError),
     /// The `[backup.offsite]` section is present but invalid (e.g. no bucket).
     OffsiteConfig { detail: String },
     /// The offsite destination points at the same bucket+endpoint as the app's
@@ -262,6 +261,7 @@ impl std::fmt::Display for BackupError {
                 "Refusing to restore over the {profile:?} profile database.\n  \
                  Re-run with --force if you really mean it (this overwrites data)."
             ),
+            Self::Dotenv(error) => write!(f, "{error}"),
             Self::OffsiteNotConfigured => write!(
                 f,
                 "No offsite destination is configured.\n  Add a [backup.offsite] section \
@@ -374,24 +374,19 @@ struct ResolvedTarget {
 
 // ─── Entry points ───────────────────────────────────────────────────────────
 
-/// Entry point for `autumn db backup`. Prints a credential-safe message and
-/// exits non-zero on failure.
-pub fn run_backup(args: &BackupArgs) {
+/// Entry point for `autumn db backup`. A failure carries a credential-safe
+/// message.
+pub fn run_backup(args: &BackupArgs) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db backup\n");
-    if let Err(e) = backup(args) {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
-    }
+    backup(args).map_err(Exit::from)
 }
 
-/// Entry point for `autumn db restore`. Prints a credential-safe message and
-/// exits non-zero on failure.
-pub fn run_restore(args: &RestoreArgs) {
+/// Entry point for `autumn db restore`. A failure carries a credential-safe
+/// message.
+pub fn run_restore(args: &RestoreArgs) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db restore\n");
-    if let Err(e) = restore(args) {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
-    }
+    restore(args)?;
+    Ok(())
 }
 
 // ─── Backup ─────────────────────────────────────────────────────────────────
@@ -415,7 +410,7 @@ pub(super) fn backup(args: &BackupArgs) -> Result<(), BackupError> {
     // load, so a local-only backup never validates config or decrypts credentials (a cron
     // job may not export AUTUMN_MASTER_KEY). An upload resolves strictly and builds the
     // client before dumping, so a misconfigured offsite fails fast (#1619).
-    let should_upload = args.upload || auto_upload_probe(&profile);
+    let should_upload = args.upload || auto_upload_probe(&profile)?;
     let upload_ctx = if should_upload {
         let offsite = load_offsite(&profile)?
             .ok_or(BackupError::OffsiteNotConfigured)?
@@ -1300,14 +1295,8 @@ impl RestorePlan {
 /// `autumn migrate` resolves its target URLs (issue #1684). A real env var
 /// still wins over `.env`; a malformed `.env` fails loudly (with a `path:line`
 /// location) rather than being silently ignored.
-fn dotenv_env() -> autumn_web::dotenv::DotenvOsEnv {
-    match autumn_web::dotenv::os_env_with_dotenv() {
-        Ok(env) => env,
-        Err(e) => {
-            eprintln!("  \u{274C} .env: {e}");
-            std::process::exit(1);
-        }
-    }
+fn dotenv_env() -> Result<autumn_web::dotenv::DotenvOsEnv, DotenvError> {
+    autumn_web::dotenv::os_env_with_dotenv().map_err(|e| DotenvError(e.to_string()))
 }
 
 /// Like [`dotenv_env`] but selects `.env.<profile>` for an explicit target
@@ -1316,15 +1305,38 @@ fn dotenv_env() -> autumn_web::dotenv::DotenvOsEnv {
 /// `.env.<p>` is honored even when the ambient shell profile differs — otherwise
 /// `autumn db backup --profile test --upload` from a dev/unset shell would miss
 /// `.env.test`-provided offsite settings and credentials.
-pub(super) fn dotenv_env_for_profile(profile: &str) -> autumn_web::dotenv::DotenvOsEnv {
+pub(super) fn dotenv_env_for_profile(
+    profile: &str,
+) -> Result<autumn_web::dotenv::DotenvOsEnv, DotenvError> {
     // Canonicalize first, so `--profile development` selects `.env.dev`, the file the
     // running app reads, not a literal `.env.development`.
     let profile = migrate::canonical_profile(profile);
-    match autumn_web::dotenv::os_env_with_dotenv_for_profile(&profile) {
-        Ok(env) => env,
-        Err(e) => {
-            eprintln!("  \u{274C} .env: {e}");
-            std::process::exit(1);
+    autumn_web::dotenv::os_env_with_dotenv_for_profile(&profile)
+        .map_err(|e| DotenvError(e.to_string()))
+}
+
+/// A `.env` file that does not parse. The text names the file and the line.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(".env: {0}")]
+pub struct DotenvError(pub(crate) String);
+
+impl From<DotenvError> for BackupError {
+    fn from(error: DotenvError) -> Self {
+        Self::Dotenv(error)
+    }
+}
+
+impl From<DotenvError> for Exit {
+    fn from(error: DotenvError) -> Self {
+        Self::failure(format!("  \u{274C} {error}"))
+    }
+}
+
+impl From<BackupError> for Exit {
+    fn from(error: BackupError) -> Self {
+        match error {
+            BackupError::Dotenv(error) => error.into(),
+            other => Self::failure(format!("\u{2717} {other}")),
         }
     }
 }
@@ -1425,7 +1437,7 @@ fn resolve_targets(
     // `autumn migrate` (#1684). A real env var still wins over `.env`.
     let table =
         migrate::read_autumn_toml_table_with_profile(Some(&migrate::effective_profile(profile)));
-    let env = dotenv_env();
+    let env = dotenv_env()?;
     // Config/env wins. Bundled/daemon apps that export no DATABASE_URL fall back to the
     // managed-pg published URL (#1595).
     let control = resolve_control_url(
@@ -1501,7 +1513,7 @@ fn resolve_targets_for_restore(
     // backup captured.
     let table =
         migrate::read_autumn_toml_table_with_profile(Some(&migrate::effective_profile(profile)));
-    let env = dotenv_env();
+    let env = dotenv_env()?;
     let control = resolve_control_url(
         migrate::resolve_primary_database_url_from_sources(|k| env.var(k), table.as_ref()),
         managed_pg_fallback_url,
@@ -1998,7 +2010,7 @@ impl ResolvedOffsite {
         })?;
         // Tunes only the part size of an already-multipart upload, never the threshold.
         // The client floors it to S3's 5 MiB minimum.
-        Ok(match self.multipart_part_size_override() {
+        Ok(match self.multipart_part_size_override()? {
             Some(bytes) => client.with_part_size(bytes),
             None => client,
         })
@@ -2007,20 +2019,21 @@ impl ResolvedOffsite {
     /// Read the `AUTUMN_OFFSITE_MULTIPART_PART_SIZE_BYTES` override (profile-aware,
     /// so a `.env.<profile>` value is honored). A blank/unparseable value is
     /// ignored (falls back to the client defaults).
-    fn multipart_part_size_override(&self) -> Option<u64> {
+    fn multipart_part_size_override(&self) -> Result<Option<u64>, BackupError> {
         use autumn_web::config::Env as _;
-        let env = dotenv_env_for_profile(&self.profile);
-        env.var("AUTUMN_OFFSITE_MULTIPART_PART_SIZE_BYTES")
+        let env = dotenv_env_for_profile(&self.profile)?;
+        Ok(env
+            .var("AUTUMN_OFFSITE_MULTIPART_PART_SIZE_BYTES")
             .ok()
             .and_then(|v: String| v.trim().parse::<u64>().ok())
-            .filter(|&n| n > 0)
+            .filter(|&n| n > 0))
     }
 
     /// Resolve the access key / secret from the environment variables NAMED by
     /// config. Credential *values* never appear in errors — only the var names.
     fn resolve_credentials(&self) -> Result<S3Credentials, BackupError> {
         // The same `.env.<profile>` overlay the offsite config was resolved under (#1619).
-        let env = dotenv_env_for_profile(&self.profile);
+        let env = dotenv_env_for_profile(&self.profile)?;
         let access_key_id = read_credential_env(&env, self.access_key_id_env.as_deref())?;
         let secret_access_key = read_credential_env(&env, self.secret_access_key_env.as_deref())?;
         Ok(S3Credentials {
@@ -2125,16 +2138,19 @@ impl LoadedOffsite {
 /// P2 #8). Resolution matches the config layering: real env
 /// `AUTUMN_BACKUP__OFFSITE__AUTO_UPLOAD` → `.env.<profile>` → merged TOML
 /// `[backup.offsite].auto_upload` (base + `[profile.<p>]` overlay) → `false`.
-fn auto_upload_probe(profile: &str) -> bool {
+fn auto_upload_probe(profile: &str) -> Result<bool, BackupError> {
     use autumn_web::config::Env as _;
     // Canonicalize so the `.env.<p>` overlay and `[profile.<p>]` match what the app reads.
     let profile = migrate::canonical_profile(profile);
     // Covers the real env and `.env.<p>`; a real env var wins.
-    let env = dotenv_env_for_profile(&profile);
+    let env = dotenv_env_for_profile(&profile)?;
     // Read from the config dir (AUTUMN_MANIFEST_DIR), not the CWD, as the full loader does:
     // an installed/daemon launch runs from elsewhere.
     let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile));
-    auto_upload_from_sources(|k| env.var(k).ok(), table.as_ref())
+    Ok(auto_upload_from_sources(
+        |k| env.var(k).ok(),
+        table.as_ref(),
+    ))
 }
 
 /// Pure resolution of `auto_upload` from an env lookup + a merged TOML table.
@@ -2184,7 +2200,7 @@ fn load_offsite(profile: &str) -> Result<Option<LoadedOffsite>, BackupError> {
     // Canonicalize so the `.env.<p>` overlay, `[profile.<p>]` and the stored profile (reused
     // for credentials) match what the running app reads.
     let profile = migrate::canonical_profile(profile);
-    let env = dotenv_env_for_profile(&profile);
+    let env = dotenv_env_for_profile(&profile)?;
     // Read from the config dir (AUTUMN_MANIFEST_DIR), not the CWD, as the full loader does:
     // an installed/daemon launch runs from elsewhere.
     let table = migrate::read_autumn_toml_table_with_profile_from_config_dir(Some(&profile));
@@ -2581,14 +2597,11 @@ fn plan_remote_pruning(sorted_run_ids: &[String], keep: usize, keep_run_id: &str
 
 // ─── Offsite list (`autumn db offsite list`) ─────────────────────────────────
 
-/// Entry point for `autumn db offsite list`. Prints a credential-safe message
-/// and exits non-zero on failure.
-pub fn run_offsite_list(profile: Option<&str>) {
+/// Entry point for `autumn db offsite list`. A failure carries a
+/// credential-safe message.
+pub fn run_offsite_list(profile: Option<&str>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db offsite list\n");
-    if let Err(e) = offsite_list(profile) {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
-    }
+    offsite_list(profile).map_err(Exit::from)
 }
 
 fn offsite_list(profile: Option<&str>) -> Result<(), BackupError> {
@@ -2925,6 +2938,32 @@ fn resolve_latest_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backup_error_exits_1_after_a_cross() {
+        let exit = Exit::from(BackupError::OffsiteNotConfigured);
+        assert_eq!(exit.code(), 1);
+        assert!(
+            exit.message()
+                .is_some_and(|m| m.starts_with("\u{2717} No offsite destination is configured.")),
+            "{exit:?}"
+        );
+    }
+
+    #[test]
+    fn a_dotenv_error_exits_1_and_names_the_file() {
+        let error = DotenvError(".env:1: expected KEY=VALUE".to_owned());
+        assert_eq!(
+            BackupError::from(error.clone()).to_string(),
+            ".env: .env:1: expected KEY=VALUE"
+        );
+        let exit = Exit::from(BackupError::from(error));
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some("  \u{274C} .env: .env:1: expected KEY=VALUE")
+        );
+    }
 
     const OLD_SERVER: &str = "pg_restore: error: could not execute query: ERROR:  \
         unrecognized configuration parameter \"transaction_timeout\"\n\

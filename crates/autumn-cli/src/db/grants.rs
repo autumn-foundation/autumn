@@ -8,10 +8,6 @@
 //!
 //! See `docs/guide/database-boundaries.md`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,6 +17,7 @@ use autumn_web::db_roles::DatabaseRoleConfig;
 use autumn_web::graph::boundaries::BoundaryConfig;
 use autumn_web::graph::grants::{self, CatalogTable, GrantPlan, QualifiedName, RoleGrants};
 
+use crate::exit::Exit;
 use crate::pg::{self, CommandError};
 
 /// How long one connection may take to open.
@@ -85,12 +82,10 @@ pub struct GrantsArgs {
     pub json: bool,
 }
 
-/// Run `autumn db grants`. Exits 1 on an error.
-pub fn run(args: &GrantsArgs) {
-    if let Err(message) = run_inner(args) {
-        eprintln!("\u{2717} autumn db grants: {message}");
-        std::process::exit(1);
-    }
+/// Run `autumn db grants`. An error exits 1.
+pub fn run(args: &GrantsArgs) -> Result<(), Exit> {
+    run_inner(args)
+        .map_err(|message| Exit::failure(format!("\u{2717} autumn db grants: {message}")))
 }
 
 fn run_inner(args: &GrantsArgs) -> Result<(), String> {

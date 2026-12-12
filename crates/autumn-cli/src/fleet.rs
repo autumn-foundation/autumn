@@ -172,7 +172,11 @@ impl FleetCliError {
 
 impl From<FleetCliError> for crate::exit::Exit {
     fn from(error: FleetCliError) -> Self {
-        Self::failure(format!("\u{2717} {error}"))
+        match error {
+            #[cfg(feature = "sqlite")]
+            FleetCliError::Replica(replica) => replica.into(),
+            other => Self::failure(format!("\u{2717} {other}")),
+        }
     }
 }
 

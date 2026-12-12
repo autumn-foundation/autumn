@@ -10,14 +10,11 @@
 //! No migration is written and no data is touched — the tables already exist.
 //! Errors are credential-safe: no variant ever embeds the resolved URL.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::BTreeMap;
 
 use diesel::{Connection as _, PgConnection, QueryableByName, RunQueryDsl as _, sql_query};
 
+use crate::exit::Exit;
 use crate::generate::Flags;
 use crate::generate::dsl::{SQL_SUPPORTED_TYPES, sql_type_to_field_kind};
 use crate::generate::introspect::{Column, PullOptions, TableSchema, plan_pull};
@@ -92,17 +89,11 @@ impl std::fmt::Display for PullError {
     }
 }
 
-/// Entry point dispatched from `main`. Prints a credential-safe message and
-/// exits non-zero on failure.
-pub fn run(args: &PullArgs) {
+/// Entry point dispatched from `main`. A failure carries a credential-safe
+/// message.
+pub fn run(args: &PullArgs) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db pull\n");
-    match pull(args) {
-        Ok(()) => {}
-        Err(e) => {
-            eprintln!("\u{2717} {e}");
-            std::process::exit(1);
-        }
-    }
+    pull(args).map_err(|e| Exit::failure(format!("\u{2717} {e}")))
 }
 
 fn pull(args: &PullArgs) -> Result<(), PullError> {

@@ -14,11 +14,7 @@
 //! does the same thing for app-declared `#[repository(..., retention(...))]`
 //! policies.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
-use crate::exit::OrExit as _;
+use crate::exit::Exit;
 use std::fmt::Write as _;
 use std::process::{Command, Stdio};
 
@@ -136,14 +132,13 @@ pub struct RetentionDatasetReport {
 }
 
 /// Run `autumn db retention`.
-pub fn run(opts: &RetentionOptions<'_>) {
+pub fn run(opts: &RetentionOptions<'_>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db retention\n");
     if let Some(refusal) = production_refusal(opts) {
-        eprintln!("\u{2717} {refusal}");
-        std::process::exit(1);
+        return Err(Exit::failure(format!("\u{2717} {refusal}")));
     }
-    crate::routes::compile_binary(opts.package, opts.bin).or_exit();
-    let binary = crate::routes::find_binary(opts.package, opts.bin).or_exit();
+    crate::routes::compile_binary(opts.package, opts.bin)?;
+    let binary = crate::routes::find_binary(opts.package, opts.bin)?;
 
     let mut command = Command::new(&binary);
     clear_competing_one_shot_env(&mut command);
@@ -157,40 +152,44 @@ pub fn run(opts: &RetentionOptions<'_>) {
     apply_force_env(&mut command, opts.force);
     crate::task::apply_managed_pg_env(&mut command, opts.package);
 
-    let output = command.output().unwrap_or_else(|error| {
-        eprintln!("\u{2717} Failed to run {}: {error}", binary.display());
-        std::process::exit(1);
-    });
+    let output = command.output().map_err(|error| {
+        Exit::failure(format!(
+            "\u{2717} Failed to run {}: {error}",
+            binary.display()
+        ))
+    })?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let Some(json) = extract_report_json(&stdout) else {
-        eprintln!("Failed to find the retention report in the binary's output.");
-        eprintln!(
-            "Last output from the app:\n{}",
-            tail_for_diagnostics(&stdout)
-        );
         // Never inherit a zero exit: a binary that exits 0 without the report line (its `main`
         // returns before `AppBuilder::run`, or its autumn-web predates this mode) would make a
         // scripted purge look successful when nothing ran.
-        std::process::exit(output.status.code().filter(|code| *code != 0).unwrap_or(1));
+        let code = output.status.code().filter(|code| *code != 0).unwrap_or(1);
+        return Err(Exit::failure(format!(
+            "Failed to find the retention report in the binary's output.\n\
+             Last output from the app:\n{}",
+            tail_for_diagnostics(&stdout)
+        ))
+        .with_code(code));
     };
 
     if opts.json {
         println!("{json}");
     } else {
-        let reports: Vec<RetentionDatasetReport> =
-            serde_json::from_str(json).unwrap_or_else(|error| {
-                eprintln!("Failed to parse the retention report JSON: {error}");
-                eprintln!("Raw output: {stdout}");
-                std::process::exit(1);
-            });
+        let reports: Vec<RetentionDatasetReport> = serde_json::from_str(json).map_err(|error| {
+            Exit::failure(format!(
+                "Failed to parse the retention report JSON: {error}\nRaw output: {stdout}"
+            ))
+        })?;
         print!("{}", format_report(&reports, opts.mode));
     }
 
     // The app exits non-zero when any dataset failed; carry that through so a
     // scripted purge cannot look successful after a partial failure.
-    if !output.status.success() {
-        std::process::exit(output.status.code().unwrap_or(1));
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(Exit::child(output.status))
     }
 }
 
