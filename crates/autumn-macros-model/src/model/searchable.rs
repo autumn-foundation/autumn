@@ -72,12 +72,13 @@ pub(super) struct FieldSearchableConfig {
     pub(super) embed: bool,
 }
 
-/// Whether `ty` is `String` or `Option<String>` — the shape the tenancy path
-/// assumes for a `tenant_id` column.
-pub(super) fn is_string_or_option_string(ty: &syn::Type) -> bool {
+/// Whether `ty` is a tenant id shape: `String`, `TenantId`, or an `Option`
+/// of either. These are the shapes the tenancy path accepts for a
+/// `tenant_id` column.
+pub(super) fn is_tenant_id_shaped(ty: &syn::Type) -> bool {
     fn is_string(ty: &syn::Type) -> bool {
         matches!(ty, syn::Type::Path(tp) if tp.path.segments.last()
-            .is_some_and(|s| s.ident == "String"))
+            .is_some_and(|s| s.ident == "String" || s.ident == "TenantId"))
     }
     if is_string(ty) {
         return true;

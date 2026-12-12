@@ -19,7 +19,7 @@ use super::field_attrs::{field_already_skips_serialization, user_attrs};
 use super::filter::{FilterFields, LoweredFilter, filter_field_map, lower_filter};
 use super::form::{datetime_local_serde_attr, form_control_tokens, pascal_case};
 use super::normalize::{Normalizer, parse_field_normalize, validate_normalize_field};
-use super::searchable::{FieldSearchable, is_string_or_option_string, parse_field_searchable};
+use super::searchable::{FieldSearchable, is_tenant_id_shaped, parse_field_searchable};
 use super::time_fields::{
     JiffTime, TimeColumn, field_decimal_shape, jiff_time_type, legacy_chrono_time_hint,
     time_column_diesel_attr,
@@ -5001,18 +5001,21 @@ fn model_without_translatable_fields_emits_no_translatable_accessors() {
 // ── #1191: `#[searchable(embed)]` parsing ───────────────────────────────
 
 #[test]
-fn tenant_id_detection_requires_a_string_shaped_column() {
-    assert!(is_string_or_option_string(&syn::parse_quote!(String)));
-    assert!(is_string_or_option_string(&syn::parse_quote!(
-        Option<String>
-    )));
-    assert!(is_string_or_option_string(&syn::parse_quote!(
+fn tenant_id_detection_requires_a_tenant_id_shaped_column() {
+    assert!(is_tenant_id_shaped(&syn::parse_quote!(String)));
+    assert!(is_tenant_id_shaped(&syn::parse_quote!(Option<String>)));
+    assert!(is_tenant_id_shaped(&syn::parse_quote!(
         ::std::option::Option<::std::string::String>
     )));
+    assert!(is_tenant_id_shaped(&syn::parse_quote!(TenantId)));
+    assert!(is_tenant_id_shaped(&syn::parse_quote!(
+        ::autumn_web::tenancy::TenantId
+    )));
+    assert!(is_tenant_id_shaped(&syn::parse_quote!(Option<TenantId>)));
     // An unrelated `tenant_id: i64` must NOT make the index tenant-scoped.
-    assert!(!is_string_or_option_string(&syn::parse_quote!(i64)));
-    assert!(!is_string_or_option_string(&syn::parse_quote!(Option<i64>)));
-    assert!(!is_string_or_option_string(&syn::parse_quote!(Uuid)));
+    assert!(!is_tenant_id_shaped(&syn::parse_quote!(i64)));
+    assert!(!is_tenant_id_shaped(&syn::parse_quote!(Option<i64>)));
+    assert!(!is_tenant_id_shaped(&syn::parse_quote!(Uuid)));
 }
 
 #[test]
