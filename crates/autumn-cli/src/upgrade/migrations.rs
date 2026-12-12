@@ -1209,6 +1209,14 @@ pub static APP_MIGRATIONS: &[AppMigration] = &[
         rewrite: Rewrite::GuideOnly,
     },
     AppMigration {
+        id: "0.12.0-tenancy-current-tenant",
+        version: "0.12.0",
+        title: "Tenancy: `CURRENT_TENANT` holds `Option<TenantId>`",
+        confidence: Confidence::Manual,
+        guide: "docs/migrations/0.12.0.md#tenancy-current_tenant-holds-optiontenantid",
+        rewrite: Rewrite::GuideOnly,
+    },
+    AppMigration {
         id: "0.12.0-repository-key-features",
         version: "0.12.0",
         title: "Database: `#[repository]` keys need their `repository-*` features",

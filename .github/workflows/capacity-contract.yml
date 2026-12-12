@@ -39,6 +39,8 @@ on:
       - "crates/autumn-cli/src/capacity.rs"
       - "crates/autumn-cli/src/capacity_driver.rs"
       - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/src/cli.rs"
+      - "crates/autumn-cli/src/cli/**"
       - "crates/autumn-macros/src/route.rs"
       - "docs/guide/capacity-contracts.md"
       - ".github/workflows/capacity-contract.yml"

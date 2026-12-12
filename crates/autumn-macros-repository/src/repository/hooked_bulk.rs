@@ -1175,7 +1175,7 @@ pub(super) fn emit_hooked_mutate_many(
         let tenant_assign = if config.tenant_scoped {
             quote! {
                 if let ::core::option::Option::Some(t) = tenant_id {
-                    draft.after.tenant_id = t.clone();
+                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                 }
             }
         } else {

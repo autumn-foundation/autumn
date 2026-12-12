@@ -590,11 +590,11 @@ pub(super) fn emit_hooked_update(
                                 let __vh_before_inner = current.clone();
                                 let mut draft = <UpdateDraft<#model_name> as #draft_ext_trait>::from_patch(&current, changes)?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
                                 self.hooks.before_update(&mut ctx, &mut draft).await?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
 
                                 let proposed = draft.into_after();
@@ -628,11 +628,11 @@ pub(super) fn emit_hooked_update(
                                 let __vh_before_inner = current.clone();
                                 let mut draft = <UpdateDraft<#model_name> as #draft_ext_trait>::from_patch(&current, changes)?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
                                 self.hooks.before_update(&mut ctx, &mut draft).await?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
 
                                 let proposed = draft.into_after();
@@ -803,11 +803,11 @@ pub(super) fn emit_hooked_update(
                                 let __vh_before_inner = current.clone();
                                 let mut draft = <UpdateDraft<#model_name> as #draft_ext_trait>::from_patch(&current, changes)?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
                                 self.hooks.before_update(&mut ctx, &mut draft).await?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
 
                                 let proposed = draft.into_after();
@@ -841,11 +841,11 @@ pub(super) fn emit_hooked_update(
                                 let __vh_before_inner = current.clone();
                                 let mut draft = <UpdateDraft<#model_name> as #draft_ext_trait>::from_patch(&current, changes)?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
                                 self.hooks.before_update(&mut ctx, &mut draft).await?;
                                 if let ::core::option::Option::Some(ref t) = tenant_id {
-                                    draft.after.tenant_id = t.clone();
+                                    draft.after.tenant_id = ::core::convert::From::from(t.as_str());
                                 }
 
                                 let proposed = draft.into_after();

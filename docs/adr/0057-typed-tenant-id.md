@@ -94,9 +94,14 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
      `Arc<str>` (the tenant-cell handle, the bulkhead map) or a job row's
      string (job tenant lanes). A `&TenantId` key there would copy the id
      on each call. A caller with a `TenantId` passes `as_str()`.
-   - 3b: `#[model]` and `#[repository]` emit `TenantId` for the generated
-     `tenant_id` field, and `TenantInsertable` / `ModelTenantIdMeta` take
-     `&TenantId`.
+   - 3b: `#[model]` does not generate the `tenant_id` field. The app
+     declares it. So every path that `#[model]` and `#[repository]`
+     generate for a `tenant_scoped` repository accepts
+     `tenant_id: TenantId` (or `Option<TenantId>`) as well as `String`:
+     stamping on insert, the hook drafts, bulk writes, preload, the
+     version history, the ledger and search. A `String` field still
+     compiles, so this stage breaks no app. The templates and examples
+     declare `TenantId`.
 4. **The "no tenant" value.** One spelling, decided with stage 3: framework
    tables keep `""` on disk, and the API shows it as `None`.
 
@@ -115,8 +120,8 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
 
 - An app that reads `Tenant(t)` as a `String` gets a compile error, and the
   migration guide gives the one-line fix.
-- Model fields stay `String` until stage 3. A model can opt in now by
-  declaring `tenant_id: TenantId` on a hand-written Diesel struct.
+- A model chooses its field type. `tenant_id: TenantId` is the default in
+  the templates. `tenant_id: String` keeps compiling.
 - The pattern sets the house rule for the next ids (user, job, plugin): a
   non-validating newtype at the edge, a validating refinement where a use
   needs one.

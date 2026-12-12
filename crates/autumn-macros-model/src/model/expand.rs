@@ -1727,7 +1727,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         || quote! {},
         |f| {
             let cmp = if is_option_type(&f.ty) {
-                quote! { __r.tenant_id.as_deref() == ::core::option::Option::Some(__t.as_str()) }
+                quote! { __r.tenant_id.as_ref().map(::core::convert::AsRef::<str>::as_ref) == ::core::option::Option::Some(__t.as_str()) }
             } else {
                 quote! { __r.tenant_id == __t }
             };
@@ -1819,9 +1819,9 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             .unwrap();
         let is_option = is_option_type(&f.ty);
         let val = if is_option {
-            quote! { ::core::option::Option::Some(::core::option::Option::Some(t)) }
+            quote! { ::core::option::Option::Some(::core::option::Option::Some(::core::convert::Into::into(t))) }
         } else {
-            quote! { ::core::option::Option::Some(t) }
+            quote! { ::core::option::Option::Some(::core::convert::Into::into(t)) }
         };
         quote! {
             impl ::autumn_web::repository::CanSetTenantId for #changeset_name {
@@ -1854,9 +1854,9 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         |f| {
             let is_option = is_option_type(&f.ty);
             let set_field = if is_option {
-                quote! { self.tenant_id = ::core::option::Option::Some(tenant_id.to_string()); }
+                quote! { self.tenant_id = ::core::option::Option::Some(::core::convert::From::from(tenant_id)); }
             } else {
-                quote! { self.tenant_id = tenant_id.to_string(); }
+                quote! { self.tenant_id = ::core::convert::From::from(tenant_id); }
             };
 
             let new_set_field = if new_has_tenant_id {
