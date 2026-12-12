@@ -79,6 +79,14 @@ For a narrative tour of this release, see the
   `with_tenant`. See ADR 0057
   ([migration guide](docs/migrations/0.12.0.md#tenancy-current_tenant-holds-optiontenantid)).
 
+- **Breaking:** a `tenant_scoped` repository with `broadcasts` publishes a
+  record that has no tenant on the bare topic, not on
+  `tenant:default:{topic}`. A tenant named `default` no longer shares that
+  topic. Build a subscriber's topic with the new
+  `autumn_web::tenancy::scoped_topic`. `DisplayTenantId` reads `None` as
+  `""`. See ADR 0057
+  ([migration guide](docs/migrations/0.12.0.md#tenancy-a-broadcast-with-no-tenant-uses-the-bare-topic)).
+
 ### Added
 
 - **cli:** `autumn slo check --log <FILE>` grades every `[[slo]]` table in
@@ -274,7 +282,8 @@ For a narrative tour of this release, see the
   paint. `Document::csrf_from_origin()` and
   `autumn_ui::csrf::csrf_input_from_origin()` render empty token slots that
   `autumn-csrf.js` fills from the new `GET /_autumn/csrf` route (`no-store`,
-  mounted when `security.csrf.enabled`). A form submit or a writing htmx
+  mounted when `security.csrf.enabled`, and exempt from tenant resolution so
+  a public page gets a token before login). A form submit or a writing htmx
   request waits for the token. Both scripts are framework scripts at
   `/static/js/` with content-hashed URLs, so an edge page links the same
   URLs as the origin.
@@ -475,6 +484,13 @@ For a narrative tour of this release, see the
   turns off SNS verification on the SES endpoints of one router, for tests that
   post unsigned fixtures (#3781).
 
+- **tenancy:** a `tenant_scoped` model can declare `tenant_id: TenantId` (or
+  `Option<TenantId>`) in place of `String`. Insert stamping, hook drafts,
+  bulk writes, preload, version history, `ledgered` and `#[searchable]` all
+  accept it; a searchable model scopes its index to the tenant and stamps
+  each document with it, as with a `String` field. A `String` field still compiles. The `saas` and `teams`
+  templates and examples now declare `TenantId`. See ADR 0057.
+
 ### Changed
 
 - **app:** an app may register no `.routes()` handlers. `run()` and
@@ -579,6 +595,13 @@ For a narrative tour of this release, see the
   QUIC retry) before the handshake, not only under load. A new connection
   takes one more round trip. A client that asks for a protocol the node does
   not serve now gets the error at once, not after its idle timeout.
+
+- [no-plugin] **plugin-sandbox, autumn-edge:** the WebAssembly interpreter is now wasmi
+  2.0.6 (was 0.40). It carries the upstream memory-safety and miscompilation
+  fixes of the 2.x line. Both hosts compile every function at load, so fuel
+  counts stay equal across requests. A module that imports an unknown host
+  function is still refused at load; the error now names it as
+  `(module,name)` instead of `module::name`.
 
 ### Deprecated
 
