@@ -7,6 +7,10 @@
 //! `target_directory`, the same resolution `autumn dev` and the scaffold's
 //! generated `build.rs` use, so all three agree when `CARGO_TARGET_DIR` is set.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};

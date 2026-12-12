@@ -8,7 +8,19 @@
 use maud::{DOCTYPE, Markup, html};
 
 use crate::assets::AssetUrls;
+use crate::scripts::{CSRF_JS_PATH, THEME_JS_PATH};
 use crate::theme::{Density, Theme};
+
+/// Where the `csrf-token` meta tag gets its token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CsrfMeta {
+    /// No meta tag.
+    None,
+    /// The token the server gave.
+    Token(String),
+    /// An empty tag that `autumn-csrf.js` fills from the origin.
+    FromOrigin,
+}
 
 /// How a `<script>` loads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +51,8 @@ pub struct Document {
     lang: String,
     theme: Theme,
     density: Density,
-    csrf_token: Option<String>,
+    theme_from_cookie: bool,
+    csrf: CsrfMeta,
     stylesheets: Vec<&'static str>,
     scripts: Vec<(&'static str, Load)>,
     head: Markup,
@@ -55,7 +68,8 @@ impl Document {
             lang: "en".to_owned(),
             theme: Theme::System,
             density: Density::Comfortable,
-            csrf_token: None,
+            theme_from_cookie: false,
+            csrf: CsrfMeta::None,
             stylesheets: Vec::new(),
             scripts: Vec::new(),
             head: html! {},
@@ -84,11 +98,58 @@ impl Document {
         self
     }
 
+    /// Apply the `autumn.theme` cookie in the browser, before the first
+    /// paint.
+    ///
+    /// Use it on a page whose server cannot read the cookie, such as an edge
+    /// route. It links [`crate::scripts::THEME_JS`] as the first script in
+    /// `<head>`, blocking. A theme set with [`Document::theme`] stays.
+    ///
+    /// ```
+    /// use autumn_ui::{Document, Unhashed};
+    ///
+    /// let html = Document::new("Home", maud::html! {})
+    ///     .theme_from_cookie()
+    ///     .render(&Unhashed)
+    ///     .into_string();
+    /// assert!(html.contains(r#"<script src="/static/js/autumn-theme.js"></script>"#));
+    /// ```
+    #[must_use]
+    pub const fn theme_from_cookie(mut self) -> Self {
+        self.theme_from_cookie = true;
+        self
+    }
+
     /// Render `<meta name="csrf-token">`, which autumn's htmx CSRF helper
     /// reads.
     #[must_use]
     pub fn csrf_token(mut self, token: impl Into<String>) -> Self {
-        self.csrf_token = Some(token.into());
+        self.csrf = CsrfMeta::Token(token.into());
+        self
+    }
+
+    /// Get the CSRF token from the origin in the browser.
+    ///
+    /// Use it on a page whose server has no request token, such as an edge
+    /// route. It renders an empty `<meta name="csrf-token">` and links
+    /// [`crate::scripts::CSRF_JS`] with `defer`, after the other scripts. The
+    /// script fills the tag and each
+    /// [`crate::csrf::csrf_input_from_origin`] input. It replaces
+    /// [`Document::csrf_token`].
+    ///
+    /// ```
+    /// use autumn_ui::{Document, Unhashed};
+    ///
+    /// let html = Document::new("Home", maud::html! {})
+    ///     .csrf_from_origin()
+    ///     .render(&Unhashed)
+    ///     .into_string();
+    /// assert!(html.contains(r#"<meta name="csrf-token" content="" data-autumn-csrf>"#));
+    /// assert!(html.contains(r#"<script src="/static/js/autumn-csrf.js" defer></script>"#));
+    /// ```
+    #[must_use]
+    pub fn csrf_from_origin(mut self) -> Self {
+        self.csrf = CsrfMeta::FromOrigin;
         self
     }
 
@@ -137,8 +198,13 @@ impl Document {
                     meta charset="utf-8";
                     meta name="viewport" content="width=device-width, initial-scale=1";
                     title { (self.title) }
-                    @if let Some(token) = &self.csrf_token {
-                        meta name="csrf-token" content=(token);
+                    @if self.theme_from_cookie {
+                        script src=(assets.url(THEME_JS_PATH)) {}
+                    }
+                    @match &self.csrf {
+                        CsrfMeta::None => {}
+                        CsrfMeta::Token(token) => meta name="csrf-token" content=(token);,
+                        CsrfMeta::FromOrigin => meta name="csrf-token" content="" data-autumn-csrf;,
                     }
                     @for path in &self.stylesheets {
                         link rel="stylesheet" href=(assets.url(path));
@@ -149,10 +215,61 @@ impl Document {
                             Load::Deferred => script src=(assets.url(path)) defer {},
                         }
                     }
+                    @if self.csrf == CsrfMeta::FromOrigin {
+                        script src=(assets.url(CSRF_JS_PATH)) defer {}
+                    }
                     (self.head)
                 }
                 body { (self.body) }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Document;
+    use crate::Unhashed;
+
+    #[test]
+    fn the_theme_script_comes_first_and_the_csrf_script_last() {
+        let html = Document::new("t", maud::html! {})
+            .stylesheet("/static/css/app.css")
+            .deferred_script("/static/js/app.js")
+            .csrf_from_origin()
+            .theme_from_cookie()
+            .render(&Unhashed)
+            .into_string();
+        let at = |needle: &str| html.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        assert!(at("autumn-theme.js") < at("app.css"));
+        assert!(at("app.js") < at("autumn-csrf.js"));
+        assert_eq!(html.matches("csrf-token").count(), 1);
+    }
+
+    #[test]
+    fn the_last_csrf_call_wins() {
+        let from_origin = Document::new("t", maud::html! {})
+            .csrf_token("abc")
+            .csrf_from_origin()
+            .render(&Unhashed)
+            .into_string();
+        assert!(!from_origin.contains("abc"));
+        let token = Document::new("t", maud::html! {})
+            .csrf_from_origin()
+            .csrf_token("abc")
+            .render(&Unhashed)
+            .into_string();
+        assert!(token.contains(r#"content="abc""#));
+        assert!(!token.contains("autumn-csrf.js"));
+        assert!(!token.contains("data-autumn-csrf"));
+    }
+
+    #[test]
+    fn a_plain_document_links_neither_script() {
+        let html = Document::new("t", maud::html! {})
+            .render(&Unhashed)
+            .into_string();
+        assert!(!html.contains("autumn-theme.js"));
+        assert!(!html.contains("autumn-csrf.js"));
     }
 }

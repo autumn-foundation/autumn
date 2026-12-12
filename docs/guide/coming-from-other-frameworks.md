@@ -322,7 +322,7 @@ container):
 
 ```toml
 [dev-dependencies]
-autumn-web = { version = "0.11", features = ["test-support"] }
+autumn-web = { version = "0.12", features = ["test-support"] }
 ```
 
 ```rust

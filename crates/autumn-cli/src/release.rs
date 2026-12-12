@@ -3,6 +3,10 @@
 //! Emits a curated set of files (Dockerfile, .dockerignore, config example,
 //! and optional target-specific scaffolds) at the project root.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::git_root::find_git_root;
 use std::fs;
 use std::path::Path;

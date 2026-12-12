@@ -12,6 +12,10 @@
 //!    least `--similarity` (Jaccard, default 0.7) merge into one family, so
 //!    `query failed: connection reset by peer` and the same message with
 //!    ` (retrying)` on the end are one problem, not two.
+//! 3. A `backtrace` field is not part of the template. Its first frame past
+//!    the panic machinery is the event's panic site (see [`panic_site`]),
+//!    and templates at two different sites never merge: `boom 7` at
+//!    `shop::cart` and `boom 7` at `shop::checkout` are two bugs.
 //!
 //! Families are listed by count, each with its share of the events, its
 //! first and last time seen and one example line.
@@ -51,6 +55,11 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use crate::canary_verdict::{is_pretty_continuation, strip_ansi};
+
+mod site;
+
+pub use site::panic_site;
+use site::{cut_backtrace, is_backtrace_key};
 
 /// The exit code for a log that holds a family its baseline does not.
 pub const EXIT_NEW_FAMILIES: i32 = 2;
@@ -104,8 +113,11 @@ pub struct Event {
     /// The module path the event came from, or empty when the line has none.
     pub target: String,
     pub timestamp: Option<String>,
-    /// The message and fields, as written.
+    /// The message and fields, as written, without a backtrace field.
     pub text: String,
+    /// Where the event's backtrace says the panic happened (see
+    /// [`panic_site`]), when it carries one.
+    pub site: Option<String>,
 }
 
 /// Where in the log an event was.
@@ -134,6 +146,8 @@ pub struct Family {
     pub template: String,
     /// The first line of that template, unmasked.
     pub example: String,
+    /// The panic site of the family's events, when their backtraces name one.
+    pub site: Option<String>,
     pub count: u64,
     /// How many distinct templates the family holds.
     pub variants: usize,
@@ -210,6 +224,7 @@ fn parse_json(line: &str) -> Option<Event> {
     let level = Level::parse(value.get("level")?.as_str()?.trim())?;
     let field = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
     let mut text = String::new();
+    let mut site = None;
     if let Some(fields) = value.get("fields").and_then(serde_json::Value::as_object) {
         if let Some(message) = fields.get("message") {
             text.push_str(&plain(message));
@@ -217,6 +232,10 @@ fn parse_json(line: &str) -> Option<Event> {
         let mut rest: Vec<_> = fields.iter().filter(|(key, _)| *key != "message").collect();
         rest.sort_by(|a, b| a.0.cmp(b.0));
         for (key, value) in rest {
+            if is_backtrace_key(key) {
+                site = site.or_else(|| panic_site(&plain(value)));
+                continue;
+            }
             if !text.is_empty() {
                 text.push(' ');
             }
@@ -228,6 +247,7 @@ fn parse_json(line: &str) -> Option<Event> {
         target: field("target").unwrap_or_default().to_owned(),
         timestamp: field("timestamp").map(str::to_owned),
         text,
+        site,
     })
 }
 
@@ -251,12 +271,13 @@ fn parse_text(line: &str) -> Option<Event> {
     };
     let items = prefix_items(rest);
     let (target, end) = choose_target(&items);
-    let text = &rest[end..];
+    let (text, site) = cut_backtrace(rest[end..].trim());
     Some(Event {
         level,
         target,
         timestamp,
-        text: text.trim().to_owned(),
+        text,
+        site,
     })
 }
 
@@ -434,6 +455,7 @@ pub fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
 struct Tally {
     level: Level,
     target: String,
+    site: Option<String>,
     template: String,
     example: String,
     count: u64,
@@ -447,7 +469,7 @@ struct Tally {
 ///
 /// The reader's I/O error.
 pub fn triage(reader: impl BufRead, config: &TriageConfig) -> std::io::Result<Triage> {
-    let mut index: HashMap<(Level, String, String), usize> = HashMap::new();
+    let mut index: HashMap<(Level, String, Option<String>, String), usize> = HashMap::new();
     let mut tallies: Vec<Tally> = Vec::new();
     let mut lines = 0u64;
     let mut events = 0u64;
@@ -470,7 +492,7 @@ pub fn triage(reader: impl BufRead, config: &TriageConfig) -> std::io::Result<Tr
             line: lines,
             timestamp: event.timestamp,
         };
-        let key = (event.level, event.target, template(&event.text));
+        let key = (event.level, event.target, event.site, template(&event.text));
         if let Some(&at) = index.get(&key) {
             let tally = &mut tallies[at];
             tally.count += 1;
@@ -480,7 +502,8 @@ pub fn triage(reader: impl BufRead, config: &TriageConfig) -> std::io::Result<Tr
             tallies.push(Tally {
                 level: key.0,
                 target: key.1,
-                template: key.2,
+                site: key.2,
+                template: key.3,
                 example: event.text,
                 count: 1,
                 first: seen.clone(),
@@ -510,6 +533,7 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
         let home = families.iter_mut().find(|family| {
             family.level == tally.level
                 && family.target == tally.target
+                && same_site(family.site.as_deref(), tally.site.as_deref())
                 && family
                     .members
                     .first()
@@ -519,6 +543,11 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
             family.count += tally.count;
             family.variants += 1;
             family.members.push(set);
+            // A family holds at most one known site: once a tally names
+            // one, tallies at any other site start their own family.
+            if family.site.is_none() {
+                family.site = tally.site;
+            }
             if tally.first.line < family.first.line {
                 family.first = tally.first;
             }
@@ -531,6 +560,7 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
                 target: tally.target,
                 template: tally.template,
                 example: tally.example,
+                site: tally.site,
                 count: tally.count,
                 variants: 1,
                 first: tally.first,
@@ -568,10 +598,20 @@ pub const fn is_incomplete(triage: &Triage, baseline: &Baseline) -> bool {
     triage.overflow > 0 || baseline.overflow > 0
 }
 
+/// `false` only when both events name a panic site and the sites differ. A
+/// log written without `RUST_BACKTRACE` names none, so its panics are matched
+/// by their words alone.
+fn same_site(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
+}
+
 /// For each family of `candidate`, the count of the baseline family it
-/// matches, or `None` when the baseline has no family of the same level and
-/// target with a template that overlaps one of its templates by at least
-/// `similarity`.
+/// matches, or `None` when the baseline has no family of the same level,
+/// target and panic site (see `same_site`) with a template that overlaps
+/// one of its templates by at least `similarity`.
 #[must_use]
 pub fn compare(candidate: &Triage, baseline: &Triage, similarity: f64) -> Vec<Option<u64>> {
     candidate
@@ -581,7 +621,11 @@ pub fn compare(candidate: &Triage, baseline: &Triage, similarity: f64) -> Vec<Op
             baseline
                 .families
                 .iter()
-                .filter(|base| base.level == family.level && base.target == family.target)
+                .filter(|base| {
+                    base.level == family.level
+                        && base.target == family.target
+                        && same_site(base.site.as_deref(), family.site.as_deref())
+                })
                 .filter_map(|base| {
                     let best = family
                         .members
@@ -648,6 +692,9 @@ pub fn render(triage: &Triage, baseline: Option<&Baseline>, source: &str, top: u
         }
         out.push('\n');
         let _ = writeln!(out, "     {}", family.template);
+        if let Some(site) = &family.site {
+            let _ = writeln!(out, "     at {site}");
+        }
         if family.example != family.template {
             let _ = writeln!(out, "     e.g. {}", shorten(&family.example));
         }
@@ -712,16 +759,31 @@ fn shorten(text: &str) -> String {
     short
 }
 
-fn read(path: &Path, config: &TriageConfig) -> Result<(String, Triage), String> {
+/// A log or baseline that could not be read.
+#[derive(Debug, thiserror::Error)]
+enum ReadError {
+    #[error("cannot read standard input: {0}")]
+    Stdin(#[source] std::io::Error),
+    #[error("cannot read the log {source_name}: {error}")]
+    File {
+        source_name: String,
+        #[source]
+        error: std::io::Error,
+    },
+}
+
+fn read(path: &Path, config: &TriageConfig) -> Result<(String, Triage), ReadError> {
     if path == Path::new("-") {
-        let triage = triage(std::io::stdin().lock(), config)
-            .map_err(|e| format!("cannot read standard input: {e}"))?;
+        let triage = triage(std::io::stdin().lock(), config).map_err(ReadError::Stdin)?;
         return Ok(("standard input".to_owned(), triage));
     }
     let source = path.display().to_string();
     let triage = std::fs::File::open(path)
         .and_then(|file| triage(std::io::BufReader::new(file), config))
-        .map_err(|e| format!("cannot read the log {source}: {e}"))?;
+        .map_err(|error| ReadError::File {
+            source_name: source.clone(),
+            error,
+        })?;
     Ok((source, triage))
 }
 

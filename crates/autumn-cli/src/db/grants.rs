@@ -8,6 +8,10 @@
 //!
 //! See `docs/guide/database-boundaries.md`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;

@@ -1,3 +1,8 @@
+// A command returns its error to `main`, which is the one place that ends
+// the process. A module that still calls `process::exit` allows this lint at
+// its top, and a function that still does allows it on itself.
+#![deny(clippy::exit)]
+
 use clap::Parser;
 
 /// The workspace MSRV: `rust-version` in the root `Cargo.toml`. Generated

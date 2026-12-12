@@ -10,6 +10,10 @@
 //! [`schema_rs`] writes the `diesel::table!` blocks of the managed models to
 //! `src/schema.rs` on `schema diff --write-migration`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 pub mod diff;
 pub mod doctor;
 pub mod introspect;

@@ -247,8 +247,12 @@ fn capsule_paths(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Polls (20 ms apart) before a wait gives up: 10 s. A slow runner, such as
+/// Windows CI, can take more than 2 s to write and prune.
+const SETTLE_POLLS: u32 = 500;
+
 async fn await_capsules(dir: &Path) -> Vec<PathBuf> {
-    for _ in 0..100 {
+    for _ in 0..SETTLE_POLLS {
         let found = capsule_paths(dir);
         if !found.is_empty() {
             return found;
@@ -459,7 +463,7 @@ async fn a_handler_that_quotes_the_request_body_reports_the_envelope_but_no_plai
 
     // The report is spawned, so it lands after the response does.
     let mut messages = errors.messages();
-    for _ in 0..100 {
+    for _ in 0..SETTLE_POLLS {
         if !messages.is_empty() {
             break;
         }

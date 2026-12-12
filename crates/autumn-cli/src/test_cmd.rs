@@ -26,6 +26,10 @@
 //! / `autumn db`. Its exit code is the `cargo test` exit code, so a failing
 //! suite fails the command.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::process::Command;
 
 use crate::migrate;

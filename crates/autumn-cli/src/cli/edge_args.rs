@@ -176,6 +176,26 @@ pub enum EdgeCommands {
         /// Do not read the origin's static headers.
         #[arg(long)]
         no_probe: bool,
+        /// Where `needs(kv)` routes read: a Workers KV namespace, or a
+        /// SQLite-backed Durable Object per shard that the origin publishes
+        /// into (ADR-0058).
+        #[arg(long, value_enum, default_value = "kv")]
+        store: edge_bundle::EdgeStore,
+        /// With `--store durable-object`: one object per subdomain tenant
+        /// (the default), or one for the whole app.
+        #[arg(long, value_enum)]
+        shard: Option<edge_bundle::EdgeShard>,
+        /// With `--shard subdomain`: the `tenancy.base_domain` of the app.
+        #[arg(long, value_name = "DOMAIN")]
+        base_domain: Option<String>,
+        /// With `--store durable-object`: give `needs(identity)` routes the
+        /// session record the origin publishes into the store (ADR-0058).
+        #[arg(long, value_enum)]
+        identity: Option<edge_bundle::EdgeIdentitySource>,
+        /// With `--identity session`: the `session.cookie_name` of the app.
+        /// Defaults to `autumn.sid`.
+        #[arg(long, value_name = "NAME")]
+        session_cookie: Option<String>,
     },
     /// Measure time to first byte at the edge node and at the origin.
     ///

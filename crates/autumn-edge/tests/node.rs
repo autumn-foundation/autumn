@@ -327,6 +327,61 @@ async fn an_unreachable_origin_is_a_502() {
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
 }
 
+async fn closed_origin() -> String {
+    // Bind, then drop: nothing listens on this port.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    format!("http://{}", listener.local_addr().expect("address"))
+}
+
+#[tokio::test]
+async fn a_browser_gets_an_autumn_ui_page_for_a_502() {
+    let edge = node(declining_guest(), &closed_origin().await).await;
+
+    let response = client()
+        .get(format!("{edge}/x"))
+        .header("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+        .send()
+        .await
+        .expect("node answers");
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        response.headers()["content-type"],
+        "text/html; charset=utf-8"
+    );
+    let page = response.text().await.expect("body");
+    assert!(page.starts_with("<!DOCTYPE html>"), "{page}");
+    assert!(page.contains("<h1>Bad Gateway</h1>"), "{page}");
+    assert!(page.contains("the origin did not answer"), "{page}");
+    assert!(page.contains("--bg"), "the page carries the design tokens");
+}
+
+#[tokio::test]
+async fn a_client_that_does_not_name_html_gets_plain_text_for_a_502() {
+    let edge = node(declining_guest(), &closed_origin().await).await;
+
+    for accept in [None, Some("application/json"), Some("text/html;q=0")] {
+        let mut request = client().get(format!("{edge}/x"));
+        if let Some(accept) = accept {
+            request = request.header("accept", accept);
+        }
+        let response = request.send().await.expect("node answers");
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY, "{accept:?}");
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/plain; charset=utf-8",
+            "{accept:?}"
+        );
+        assert_eq!(
+            response.text().await.expect("body"),
+            "Bad Gateway: the origin did not answer\n"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_base_path_prefixes_every_forwarded_path() {
     let (origin, log) = origin_with(Answer::created).await;

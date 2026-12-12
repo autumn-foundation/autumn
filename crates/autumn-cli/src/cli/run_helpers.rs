@@ -95,6 +95,7 @@ pub fn run_task_command(
 /// before the write, and the compatibility answer comes from
 /// `plugin::wire_scaffold_plugins` reading the starter's real manifest
 /// afterwards.
+#[allow(clippy::exit)]
 pub fn resolve_scaffold_plugins(
     names: &[String],
     scaffold_autumn_web: Option<&str>,
@@ -135,6 +136,7 @@ pub fn resolve_scaffold_plugins(
 }
 
 /// Wire the preflighted plugins into the project `autumn new` just created.
+#[allow(clippy::exit)]
 pub fn wire_scaffold_plugins_into(project_name: &str, plugins: &[plugin::ScaffoldPlugin]) {
     if plugins.is_empty() {
         return;
@@ -150,6 +152,7 @@ pub fn wire_scaffold_plugins_into(project_name: &str, plugins: &[plugin::Scaffol
     }
 }
 
+#[allow(clippy::exit)]
 pub fn run_plugin_check_command(
     package: Option<&str>,
     bin: Option<&str>,
@@ -194,6 +197,7 @@ pub fn run_plugin_check_command(
     });
 }
 
+#[allow(clippy::exit)]
 pub fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) {
     routes::compile_binary(package, bin).or_exit();
     let binary = routes::find_binary(package, bin).or_exit();
@@ -302,6 +306,7 @@ pub fn run_routes_command(
     Ok(())
 }
 
+#[allow(clippy::exit)]
 pub fn run_release_command(cmd: ReleaseCommands) {
     match cmd {
         ReleaseCommands::Init {
@@ -332,6 +337,7 @@ pub fn run_release_command(cmd: ReleaseCommands) {
 /// beside it in [`deploy::DeployOptions`] (issue #1621, §3.1), so adding a flag
 /// never ripples through the action enum or its call sites. Every construction here
 /// spreads `..Default::default()` for the same reason.
+#[allow(clippy::exit)]
 pub fn run_deploy_command(cmd: &DeployCommands) {
     let (action, options) = match cmd {
         DeployCommands::Check => (
@@ -426,6 +432,7 @@ pub enum ApplyMode {
 }
 
 /// Resolve the current working directory, or print an error and exit(1).
+#[allow(clippy::exit)]
 pub fn resolve_cwd() -> std::path::PathBuf {
     std::env::current_dir().unwrap_or_else(|e| {
         eprintln!("Error: cannot determine current directory: {e}");
@@ -436,6 +443,7 @@ pub fn resolve_cwd() -> std::path::PathBuf {
 /// Execute or revert `plan` depending on `mode`, printing `Error: ...` and
 /// exiting non-zero on failure — the shared tail every `generate`/`destroy`
 /// subcommand arm ends with.
+#[allow(clippy::exit)]
 pub fn apply_plan(
     plan: Result<generate::emit::Plan, generate::GenerateError>,
     flags: generate::Flags,
@@ -510,6 +518,7 @@ pub fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
 }
 
 /// The value of `result`, or print its error and exit with status 1.
+#[allow(clippy::exit)]
 pub fn or_exit<T>(result: Result<T, String>) -> T {
     result.unwrap_or_else(|err| {
         eprintln!("error: {err}");

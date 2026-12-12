@@ -162,20 +162,24 @@ for entry in "${CRATES[@]}"; do
     # Look for the dep in [dependencies] / [dev-dependencies] / [build-dependencies].
     # We only care about non-path-only declarations (i.e. ones that need a version
     # for crates.io consumers).
-    dep_line="$(grep -E "^[[:space:]]*${dep}[[:space:]]*=" "$manifest" 2>/dev/null || true)"
-    [[ -z "$dep_line" ]] && continue  # crate doesn't depend on this Autumn crate
+    # A crate can declare the same dep in more than one table (a normal and a
+    # build dependency). Check each declaration on its own.
+    dep_lines="$(grep -E "^[[:space:]]*${dep}[[:space:]]*=" "$manifest" 2>/dev/null || true)"
+    [[ -z "$dep_lines" ]] && continue  # crate doesn't depend on this Autumn crate
 
-    # Extract the version string if present.
-    pinned_ver="$(echo "$dep_line" | grep -oE 'version[[:space:]]*=[[:space:]]*"[^"]+"' | grep -oE '"[^"]+"' | tr -d '"' || true)"
-    if [[ -z "$pinned_ver" ]]; then
-      warn "  $name: $dep dependency has no version pin (add version = \"$workspace_version\")"
-      failures=$((failures + 1))
-    elif [[ "$pinned_ver" != "$workspace_version" ]]; then
-      warn "  $name: $dep version pin is \"$pinned_ver\" but workspace version is \"$workspace_version\""
-      failures=$((failures + 1))
-    else
-      ok "  $name: $dep = \"$pinned_ver\" matches workspace version"
-    fi
+    while IFS= read -r dep_line; do
+      # Extract the version string if present.
+      pinned_ver="$(echo "$dep_line" | grep -oE 'version[[:space:]]*=[[:space:]]*"[^"]+"' | grep -oE '"[^"]+"' | tr -d '"' || true)"
+      if [[ -z "$pinned_ver" ]]; then
+        warn "  $name: $dep dependency has no version pin (add version = \"$workspace_version\")"
+        failures=$((failures + 1))
+      elif [[ "$pinned_ver" != "$workspace_version" ]]; then
+        warn "  $name: $dep version pin is \"$pinned_ver\" but workspace version is \"$workspace_version\""
+        failures=$((failures + 1))
+      else
+        ok "  $name: $dep = \"$pinned_ver\" matches workspace version"
+      fi
+    done <<< "$dep_lines"
   done
 done
 

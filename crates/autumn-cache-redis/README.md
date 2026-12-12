@@ -25,8 +25,8 @@ builder chain and printed these lines for you):
 
 ```toml
 [dependencies]
-autumn-web        = { version = "0.11", features = ["redis"] }
-autumn-cache-redis = "0.11"
+autumn-web        = { version = "0.12", features = ["redis"] }
+autumn-cache-redis = "0.12"
 ```
 
 ## Quick Start

@@ -11,6 +11,7 @@ use super::run_helpers::{ApplyMode, apply_plan, resolve_cwd, run_plan};
               plan-then-apply dispatch — splitting the match itself would not make any \
               single arm clearer"
 )]
+#[allow(clippy::exit)]
 pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
     match cmd {
         GenerateCommands::Model {

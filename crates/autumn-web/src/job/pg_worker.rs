@@ -261,14 +261,16 @@ pub(super) async fn pg_ack_success(
         .get()
         .await
         .map_err(|e| AutumnError::internal_server_error_msg(format!("pg pool error: {e}")))?;
-    diesel::sql_query(
-        "UPDATE autumn_jobs \
+    crate::db::cached_sql::cached(
+        diesel::sql_query(
+            "UPDATE autumn_jobs \
          SET status = 'completed', finished_at = NOW(), \
              claimed_by = NULL, claimed_at = NULL, last_error = NULL \
          WHERE id = $1 AND claimed_by = $2 AND status = 'running'",
+        )
+        .bind::<diesel::sql_types::Text, _>(job_id)
+        .bind::<diesel::sql_types::Text, _>(worker_id),
     )
-    .bind::<diesel::sql_types::Text, _>(job_id)
-    .bind::<diesel::sql_types::Text, _>(worker_id)
     .execute(&mut *conn)
     .await
     .map(pg_claim_transition_applied)
@@ -306,8 +308,9 @@ pub(super) async fn pg_nack_failure(
         // index. A pending-window job keeps NULL if a committed duplicate won the race;
         // running/ttl-window jobs keep their key: claim never cleared it, so $5 is NULL and the
         // ELSE branch applies.
-        let applied = diesel::sql_query(
-            "UPDATE autumn_jobs \
+        let applied = crate::db::cached_sql::cached(
+            diesel::sql_query(
+                "UPDATE autumn_jobs \
              SET status = 'enqueued', \
                  attempt = attempt + 1, \
                  run_at = NOW() + ($1::BIGINT * INTERVAL '1 millisecond'), \
@@ -330,30 +333,33 @@ pub(super) async fn pg_nack_failure(
                    END, \
                  pending_unique_key = NULL \
              WHERE id = $3 AND claimed_by = $4 AND status = 'running'",
+            )
+            .bind::<diesel::sql_types::BigInt, _>(delay_ms)
+            .bind::<diesel::sql_types::Text, _>(error)
+            .bind::<diesel::sql_types::Text, _>(job_id)
+            .bind::<diesel::sql_types::Text, _>(worker_id)
+            .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key),
         )
-        .bind::<diesel::sql_types::BigInt, _>(delay_ms)
-        .bind::<diesel::sql_types::Text, _>(error)
-        .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id)
-        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
         .execute(&mut *conn)
         .await
         .map(pg_claim_transition_applied)
         .map_err(|e| AutumnError::internal_server_error_msg(format!("pg job retry failed: {e}")))?;
         Ok(applied)
     } else {
-        diesel::sql_query(
-            "UPDATE autumn_jobs \
+        crate::db::cached_sql::cached(
+            diesel::sql_query(
+                "UPDATE autumn_jobs \
              SET status = 'failed', \
                  finished_at = NOW(), \
                  claimed_by = NULL, \
                  claimed_at = NULL, \
                  last_error = $1 \
              WHERE id = $2 AND claimed_by = $3 AND status = 'running'",
+            )
+            .bind::<diesel::sql_types::Text, _>(error)
+            .bind::<diesel::sql_types::Text, _>(job_id)
+            .bind::<diesel::sql_types::Text, _>(worker_id),
         )
-        .bind::<diesel::sql_types::Text, _>(error)
-        .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id)
         .execute(&mut *conn)
         .await
         .map(pg_claim_transition_applied)
@@ -379,18 +385,20 @@ pub(super) async fn pg_ack_dead_letter(
         .get()
         .await
         .map_err(|e| AutumnError::internal_server_error_msg(format!("pg pool error: {e}")))?;
-    diesel::sql_query(
-        "UPDATE autumn_jobs \
+    crate::db::cached_sql::cached(
+        diesel::sql_query(
+            "UPDATE autumn_jobs \
          SET status = 'failed', \
              finished_at = NOW(), \
              claimed_by = NULL, \
              claimed_at = NULL, \
              last_error = $1 \
          WHERE id = $2 AND claimed_by = $3 AND status = 'running'",
+        )
+        .bind::<diesel::sql_types::Text, _>(error)
+        .bind::<diesel::sql_types::Text, _>(job_id)
+        .bind::<diesel::sql_types::Text, _>(worker_id),
     )
-    .bind::<diesel::sql_types::Text, _>(error)
-    .bind::<diesel::sql_types::Text, _>(job_id)
-    .bind::<diesel::sql_types::Text, _>(worker_id)
     .execute(&mut *conn)
     .await
     .map(pg_claim_transition_applied)
@@ -545,12 +553,14 @@ pub(super) async fn pg_renew_claim(pool: &PgPool, job_id: &str, worker_id: &str)
         Ok(conn) => conn,
         Err(error) => return LeaseRenewal::Failed(format!("pg pool error: {error}")),
     };
-    match diesel::sql_query(
-        "UPDATE autumn_jobs SET claimed_at = NOW() \
+    match crate::db::cached_sql::cached(
+        diesel::sql_query(
+            "UPDATE autumn_jobs SET claimed_at = NOW() \
          WHERE id = $1 AND claimed_by = $2 AND status = 'running'",
+        )
+        .bind::<diesel::sql_types::Text, _>(job_id)
+        .bind::<diesel::sql_types::Text, _>(worker_id),
     )
-    .bind::<diesel::sql_types::Text, _>(job_id)
-    .bind::<diesel::sql_types::Text, _>(worker_id)
     .execute(&mut *conn)
     .await
     {

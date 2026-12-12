@@ -613,6 +613,15 @@ pub(super) fn build_router_pre_state(
         idempotency_layers.as_ref(),
     );
 
+    // The origin half of the `EdgeAssets` seam: an `#[edge]` page links the
+    // asset URLs this process gives. A process default, not a layer: every
+    // route gets it (also scoped, merged and nested ones), at no cost per
+    // request.
+    #[cfg(feature = "edge")]
+    autumn_edge::ui::EdgeAssets::install_origin_default(autumn_edge::ui::EdgeAssets::new(
+        std::sync::Arc::new(crate::assets::Fingerprinted),
+    ));
+
     // Gate layers go on last, after the MCP dispatch clone is taken, so a
     // `tools/call` replay never traverses the page-cache gate. Empty in the
     // SSG/ISG path, whose caller already drained them.

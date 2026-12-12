@@ -14,6 +14,10 @@
 //! explicitly rolled back — *before* the process exits, instead of relying
 //! on the OS closing the socket to make Postgres abort it server-side.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::text_width::display_width;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;

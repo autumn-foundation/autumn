@@ -194,8 +194,12 @@ fn capsule_paths(dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// Polls (20 ms apart) before a wait gives up: 10 s. A slow runner, such as
+/// Windows CI, can take more than 2 s to write and prune.
+const SETTLE_POLLS: u32 = 500;
+
 async fn await_capsules(dir: &Path, expected: usize) -> Vec<PathBuf> {
-    for _ in 0..200 {
+    for _ in 0..SETTLE_POLLS {
         let paths = capsule_paths(dir);
         if paths.len() >= expected {
             return paths;

@@ -9,6 +9,1048 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [0.12.0] - 2026-12-11
+
+For a narrative tour of this release, see the
+[0.12.0 release walkthrough](docs/releases/0.12.0.md); for the upgrade path from
+0.11.x, see the [migration guide](docs/migrations/0.12.0.md).
+
+### Breaking Changes
+
+- **Breaking:** tenant ids are typed. `autumn_web::tenancy::TenantId` is a
+  newtype over `String` with serde, Diesel `Text` and OpenAPI impls. The
+  `Tenant` extractor holds a `TenantId`, `extract_tenant_from_parts` returns
+  one, and `with_tenant` takes `impl Into<TenantId>`. Use `.as_str()` or
+  `.into_string()` where the code read a `String`. See ADR 0057
+  ([migration guide](docs/migrations/0.12.0.md#tenancy-tenant-ids-are-tenantid-not-string)).
+
+- **Breaking:** framework lookups by tenant take `&TenantId`:
+  `CellRouter::for_tenant` and `url_for`, the custom-domain
+  `list_for_tenant`, `record_issuing_for`, `remove_tenant` and
+  `offboard_tenant(_domains)`, and `autumn_billing::gate::scope_identity`.
+  `RequestCost::tenant` is an `Option<TenantId>`. Custom-domain `register`,
+  `RequestCost::with_tenant`, search filters, `set_tenant_id` and the plugin
+  `for_tenant` take `impl Into<TenantId>`. See ADR 0057
+  ([migration guide](docs/migrations/0.12.0.md#tenancy-framework-lookups-take-tenantid)).
+
+- **Breaking:** a build with `default-features = false` that uses one of these
+  keys must add its feature
+  ([migration guide](docs/migrations/0.12.0.md#database-repository-keys-need-their-repository--features)).
+
+- **Breaking:** [no-plugin] `JobRegistry::record_deduplicated(name, had_enqueue_mark,
+  was_scheduled)` is now `record_deduplicated(name, WaitingMark)`
+  ([migration guide](docs/migrations/0.12.0.md#jobs-record_deduplicated-takes-a-waitingmark)).
+- **Breaking:** [no-plugin] `capsule::observed_db_roles(has_primary, has_replica)` is now
+  `observed_db_roles(&AppState)`, and is only built with `db` and without
+  `sqlite`
+  ([migration guide](docs/migrations/0.12.0.md#capsule-observed_db_roles-takes-the-appstate)).
+- **Breaking:** [no-plugin] `agent_authority::manifest::webmcp_exposure(input, tool,
+  exclude, expose_all)` is now `webmcp_exposure(input, WebMcpFlags)`
+  ([migration guide](docs/migrations/0.12.0.md#agent-authority-webmcp_exposure-takes-webmcpflags)).
+- **Breaking:** [no-plugin] the deprecated `security::proxy::extract_client_ip` is removed,
+  as its 0.9.0 deprecation said. Use `ProxyResolver`
+  ([migration guide](docs/migrations/0.12.0.md#security-extract_client_ip-is-removed)).
+
+- **Breaking:** `CommentView::from_thread` and `CommentThread::from_spec`
+  are now methods of the `CommentViewFromThread` and
+  `CommentThreadFromSpec` traits. The prelude exports both, so code that
+  imports `autumn_web::prelude::*` does not change. Other code adds
+  `use autumn_web::widgets::{CommentThreadFromSpec, CommentViewFromThread};`
+  ([migration guide](docs/migrations/0.12.0.md#widgets-from_thread-and-from_spec-are-trait-methods)).
+
+- **Breaking:** `TlsConfig` has a new `key_exchange` field. A struct literal
+  without `..` needs `key_exchange: KeyExchange::Hybrid`
+  ([migration guide](docs/migrations/0.12.0.md#tls-tlsconfig-has-key_exchange)).
+
+- **Breaking:** `AutumnConfig` has a new field `iroh`, `ServerConfig` has
+  `http3`, `ClusterConfig` has `transport` and `accept_any_iroh_peer`, and
+  `DevConfig` has `devtools`, `devtools_sql_params`, `devtools_allowed_hosts`
+  and `devtools_extension_ids`. A struct literal without `..` adds
+  `..Default::default()`
+  ([migration guide](docs/migrations/0.12.0.md#config-four-more-config-structs-have-new-fields)).
+
+- **Breaking:** `DatabaseFleetConfig` has a new field `replica_key`. Add
+  `replica_key: None` to a struct literal
+  ([migration guide](docs/migrations/0.12.0.md#fleet-databasefleetconfig-has-replica_key)).
+
+### Added
+
+- **cli:** `autumn slo check --log <FILE>` grades every `[[slo]]` table in
+  `autumn.toml` against Autumn's access log, with no Prometheus. It counts the
+  events the generated rules count (5xx bad for availability and left out of
+  latency, `_unmatched` left out of all-routes latency), then prints each
+  SLO's good ratio, the share of its error budget the log spent, and a
+  verdict. A latency SLO also gets the tightest `threshold_ms` bucket the
+  traffic meets. Exit 0 when every SLO is met, 2 when one is missed, 1 on a
+  bad config or log. `--log -` reads standard input.
+
+- **autumn-sketch:** `drift::compare(&baseline, &candidate)` runs a two-sample
+  Kolmogorov-Smirnov test on two `DdSketch`es. `Drift::distance()` is the
+  largest gap between the two cumulative distributions, and
+  `is_significant(0.01)` says whether it is more than chance for those sample
+  sizes. It catches a shape change that a single percentile hides, such as a
+  slower median under an unchanged p99. Bucketing never makes the distance
+  larger than the exact one, so it raises no false alarm of its own.
+
+- **json-ld:** `autumn_web::json_ld::JsonLd` builds schema.org nodes and
+  renders them as `<script type="application/ld+json">` blocks. Every `<`,
+  `>` and `&` in the JSON is written as an escape, so a stored value cannot
+  end the script element. `SeoMeta::json_ld` renders a block with the meta
+  tags. See `docs/guide/schema-org.md`.
+- **cli:** `autumn generate scaffold <Name> --schema-org <Type>` makes a
+  resource a schema.org type. The show page renders its JSON-LD from the
+  columns named after the type's properties, and with no fields the type's
+  required and recommended properties become the fields.
+  `--schema-org-map column=property` binds any other column.
+- **cli:** `autumn schema-org list`, `autumn schema-org show <Type>` and
+  `autumn schema-org audit <URL|FILE|DIR>`. The audit checks each JSON-LD
+  block for invalid JSON, a missing `@context` or `@type`, unknown types and
+  properties, values of the wrong shape, and the properties Google requires
+  or recommends.
+
+- **mcp:** multi round-trip input for `tools/call` on MCP `2026-07-28`.
+  A handler returns `InputRequired` with URL or form elicitations, and
+  reads the answers of the retry with the `McpInput` extractor. The server
+  encrypts `requestState` (AES-256-GCM, keyed from the signing secret) and
+  binds it to the caller, the tool, the arguments and a 15-minute expiry.
+  Legacy clients get a tool error with the messages and URLs, and so does
+  a task tool. Direct HTTP calls get `428`.
+
+- **cli:** `autumn logs triage --log <FILE>` groups the warnings and errors of
+  an Autumn log (JSON or text) into families: every word that holds a digit
+  is masked, and templates of one level and target whose words overlap by
+  `--similarity` (default 0.7) merge. It prints each family's count, share,
+  first and last time seen and an example. With `--baseline <FILE>` it marks
+  the families the baseline lacks as `NEW` and exits 2, so a canary that is
+  as fast as stable but fails in a new way is caught. `--level error` keeps
+  errors only; `--log -` reads standard input.
+
+- **perf:** [no-plugin] the Ledger capture plans SQLite statements with
+  `EXPLAIN QUERY PLAN`. A `SCAN` of a table is a `full-scan` finding, an
+  automatic index an `auto-index` finding, and `USE TEMP B-TREE` a `sort`
+  finding. A new `ledger-sqlite` CI lane runs the `sqlite_*` suites with the
+  capture and fails on a statement with no profile. Write the profiles with
+  `scripts/ledger-profile-sqlite.sh`.
+
+- **iroh:** `[iroh] serve_app = true` serves the app to iroh peers, as
+  HTTP/3 on ALPN `h3`, through the same service and middleware as TCP
+  (issue #3818). It needs `allowed_peers`; `serve_app_to_any_peer = true`
+  serves any peer. Handlers take the peer's endpoint id with the new
+  `IrohPeer` / `OptionalIrohPeer` extractors. `ConnectInfo` carries a
+  per-peer `fd00::/8` address, and forwarded headers are removed. See
+  `docs/guide/iroh.md`.
+
+- **iroh:** `[iroh] relay` takes relay URLs: one URL, comma-separated URLs,
+  or a list, for example `relay = ["https://relay.example.com"]`.
+  `AUTUMN_IROH__RELAY` takes comma-separated URLs, as `--iroh-relay` does.
+  `relay = "custom"` with `relay_urls` still works. Do not set both.
+- **iroh:** an `AUTUMN_IROH__RELAY` mode other than `custom` clears the relay
+  URLs from TOML. Before, `AUTUMN_IROH__RELAY=n0` over a `custom` relay failed
+  at boot.
+- **doctor:** the `iroh` check fails on a `relay` that boot refuses. A warning
+  also shows the relay and lookup modes.
+
+- **iroh:** one iroh endpoint per process, dialed by public key (issue
+  #3818). Build with the `iroh` feature and set `[iroh] enabled = true`. The
+  secret key file is created `0600`. Relay and address lookup are off by
+  default; `relay = "n0"` or `"custom"` and `address_lookup = "n0-dns"` turn
+  them on. `allowed_peers` limits who may connect.
+  `allow_readable_secret_key` and `allow_http_relay` are explicit opt-ins for
+  a key on a secret volume and a local relay. `autumn doctor` has a new
+  `iroh` check. See `docs/guide/iroh.md`.
+- **cluster:** `[cluster] transport = "iroh"` runs the cluster on the
+  `[iroh]` endpoint. Seeds are `<endpoint-id>` or `<endpoint-id>@<ip:port>`.
+  One connection carries frames both ways, so a node behind NAT gets every
+  push back. A frame whose sender names another endpoint id is dropped, and
+  counted under the new `reason="sender"` label of
+  `autumn_cluster_frames_rejected_total`.
+
+- **cluster:** with `[cluster] transport = "iroh"`, a node accepts a
+  connection only from a peer it knows: a seed in `seed_peers`, or a member
+  it learned from a verified frame. It closes the connection from an unknown
+  endpoint id after the handshake, before it reads a frame. When
+  `[iroh] allowed_peers` is set, it replaces this list. `[cluster] accept_any_iroh_peer = true` is the explicit
+  opt-in for open join. Put each joining node in the `seed_peers` of a node
+  that it dials, or set the opt-in. A refused node waits longer between
+  dials, and the node that refuses logs a warning. See
+  `docs/guide/clustering.md`.
+- **iroh:** the endpoint keeps no TLS session tickets. Its connections to
+  other peers never send 0-RTT data, so no early request from an Autumn
+  client can be replayed.
+- **doctor:** the `iroh` check fails on `serve_app` with no `allowed_peers`
+  and no `serve_app_to_any_peer`. It warns when the app or the cluster
+  accepts any peer, and when a cluster on iroh has no seeds. It shows every
+  warning at once.
+
+- `http::Client` calls `iroh://<endpoint-id>[@<ip:port>]/path` URLs, as
+  HTTP/3 through the app's `[iroh]` endpoint (feature `iroh`). An `iroh://`
+  entry in `[http.client.base_urls]` makes a named client, and a
+  `wire_client!` on it, call a service over iroh. The handshake proves the
+  callee holds the key in the URL. A call goes only to a peer the app named
+  (`[iroh] allowed_peers`, `[http.client.base_urls]` or the client's base
+  URL) unless the client calls `allow_any_iroh_peer()`. One connection per
+  peer is reused; retries, the deadline, the throttle and the circuit
+  breaker apply.
+  `Client::with_iroh(node)` sets the endpoint on a client built without app
+  state. A failed iroh call is `ClientError::Iroh`. See
+  `docs/guide/iroh.md`, "Call a service over iroh".
+
+- `autumn_web::iroh::Gateway` (features `iroh` and `http-client`, which is on
+  by default): a local HTTP/1.1 port that sends each request to one iroh
+  peer, as HTTP/3 through an `IrohNode`. The peer sees the gateway node's
+  endpoint id as the caller. The gateway refuses browser requests from other
+  sites (`Host`, `Origin`, `Sec-Fetch-Site`). A request body over the limit
+  gets `413`, a response body over the limit or a failed request `502`, too
+  many requests in progress `503`, and a request over the time limit `504`.
+- `autumn iroh id` prints the CLI's endpoint id, for the app's
+  `[iroh] allowed_peers`. The CLI keeps its own key, created `0600`.
+- `autumn iroh forward <peer>` opens a local port to an app that serves iroh
+  peers (`[iroh] serve_app`). Use it for `/actuator`, MCP or `curl`. It
+  listens on loopback unless `--allow-non-loopback` is given.
+- `autumn monitor` and `autumn export` accept `iroh://` URLs.
+- `--iroh-relay` (`disabled`, `n0` or relay URLs), `--iroh-n0-dns` and
+  `--iroh-key` set the CLI's endpoint. By default (no relay, no
+  `--iroh-n0-dns`), the CLI talks to no third party. These commands need the
+  CLI's `iroh` feature: `cargo install autumn-cli --features iroh`. See
+  `docs/guide/iroh.md`, "Reach a node from the CLI".
+
+- **http3:** serve HTTP/3 over QUIC beside the `[server.tls]` listener
+  (issue #2322). Build with the `http3` feature and set
+  `[server.http3] enabled = true`. QUIC shares the TLS certificate resolver,
+  so renewals and mTLS apply to it. TCP responses advertise h3 with
+  `Alt-Svc`. h3 requests go through the same `TrustedProxiesLayer` and
+  `MethodOverrideLayer` as TCP requests. `autumn doctor` has a new `http3`
+  check. See `docs/guide/tls.md`.
+
+- **fleet:** `autumn_web::fleet::install_replication` connects a fleet to
+  `[replication]` at boot (issue #3768). An engine plugin calls it for a
+  fleet from `DatabaseFleet::with_engine`, and gets the same parts as the
+  `SQLite` fleet: the replica, the tombstones, the `replication:fleet`
+  indicator and the loop. A standby then restores a missing database on
+  takeover. One replica root holds one fleet.
+
+- **fleet:** `DatabaseFleet::replica_bound` and
+  `FleetReplication::replica_bound` give the replica bound with its epoch
+  and the start of its file (`since`). `ReplicaBound::coverage(committed_at,
+  epoch)` answers `Covered`, `Pending` or `Stale`. `Stale` means another
+  epoch, or a commit that is not newer than the file. A rewind can have
+  removed such a commit, even when its time is at or before the bound.
+
+- **fleet:** continuous replication for plugin engines. `ShipMode::Log {
+  every, base_every }` ships a base generation, then only the engine's
+  change log every `every`: a ship costs the bytes written, not the size of
+  the database. An engine implements `log_base`, `read_log`, `log_shipped`
+  and `replay_log`. A restore (`restore_missing`, `restore_latest`, a
+  fail-back, a restore to a point in time) downloads the newest base and the
+  log records after it, checks each hash, and replays them before the
+  database opens. Each record is fenced like every other replica write. The
+  lake gives a base's records to the sink in `LakeMember::log`, and the
+  conformance kit adds `fleet-log-replay`. See "Log mode" in
+  `docs/guide/sqlite-fleet.md`.
+
+- **fleet lake:** `LakeFormat` and `LakeMember::format` give the format of
+  each member's replica. `LakeSink::check_identity(member)` checks the
+  identity of a generations member before `add`; the default refuses the
+  member.
+
+- **cli:** `autumn experiments srm <name>` checks an A/B experiment for a
+  sample ratio mismatch: a chi-square test of the actors bucketed into each
+  variant against the split the weights predict. Overrides are left out, and
+  only assignments since the weights were last set (plus a `--settle`
+  grace, default 300s) count. Exits 3 on a
+  mismatch, so it can gate a dashboard or CI step. See
+  `docs/guide/experiments.md`.
+
+- **edge:** theme and CSRF for autumn-ui pages at the edge. The capsule sees
+  no cookie, so the browser fills both in.
+  `Document::theme_from_cookie()` links `autumn-theme.js`, a blocking
+  `<head>` script that applies the `autumn.theme` cookie before the first
+  paint. `Document::csrf_from_origin()` and
+  `autumn_ui::csrf::csrf_input_from_origin()` render empty token slots that
+  `autumn-csrf.js` fills from the new `GET /_autumn/csrf` route (`no-store`,
+  mounted when `security.csrf.enabled`). A form submit or a writing htmx
+  request waits for the token. Both scripts are framework scripts at
+  `/static/js/` with content-hashed URLs, so an edge page links the same
+  URLs as the origin.
+
+- **edge:** `autumn edge bundle --store durable-object --identity session`
+  gives `needs(identity)` routes the claims of the request's session. The
+  Worker reads the session cookie (`--session-cookie`, default
+  `autumn.sid`) and the `session:<hex SHA-256 of the id>` record that the
+  origin publishes into the tenant's Durable Object. No live record falls
+  through to the origin. The capsule never sees the cookie, and its
+  `needs(kv)` reads miss every `session:` key. The JS host exports
+  `sessionIdentity`, `durableObjectSessions`, `sessionCookieId` and
+  `sessionKey` (ADR-0058).
+
+- **edge:** `autumn edge bundle --store durable-object` binds the `kv`
+  capability to a SQLite-backed Durable Object per tenant (`--shard
+  subdomain`, the default) or per app (`--shard single`), and adds a signed
+  publish route, `POST /__autumn/edge/publish`, that the origin writes
+  through (ADR-0058). The JS host exports `EdgeStore`, `handlePublish`,
+  `signPublish`, `durableObjectKv` and `subdomainShard`, and
+  `createEdgeGateway` takes `kvFor(request)` for a per-request store.
+
+- **edge:** autumn-ui at the edge. `autumn-edge`'s new `ui` feature re-exports
+  autumn-ui as `autumn_edge::ui`, so an `#[edge]` route renders the same
+  document shell, tokens and widgets as the origin. The new `EdgeAssets`
+  extractor gives each asset the URL the origin gives: autumn-web installs
+  `Fingerprinted` as the default of every origin route (no per-request
+  cost), and `autumn build` bakes the origin's asset map (`autumn_web::assets::asset_map`, `AUTUMN_DUMP_ASSET_MAP`) into
+  the capsule. A capsule with no map falls through to the origin for those
+  routes. `autumn_ui::AssetMap` is the shared format.
+- **edge:** an HTML page served by a capsule now carries the `Vary: Accept`
+  the origin's AEO layer gives it, and a request whose `Accept` names
+  `text/markdown` falls through to the origin, which sends the Markdown copy.
+  Before, the two lanes sent different headers, and the edge sent HTML to a
+  Markdown request.
+- **edge:** the edge node's own errors (502 when the origin does not answer,
+  400 for an unsafe path, 500, 501) are an autumn-ui page with the design
+  tokens when the request's `Accept` names `text/html`. Other clients still
+  get plain text. The page is `autumn_ui::error_page`, which autumn-web's
+  default error pages now share their CSS with.
+
+- **devtools:** a dev-only devtools protocol at `/_autumn/devtools`, the
+  server half of the Autumn panel for Chrome devtools. With
+  `[dev] devtools = true`, the `dev` profile of a debug build records each
+  request (route, handler, status, timing, every SQL statement with its N+1
+  template, htmx headers and error) and serves it as JSON and Server-Sent
+  Events, joined to the browser's request by `X-Request-Id`. Every dev
+  response carries an `X-Autumn-Devtools` discovery header. Reads need a local
+  `Host`, the `X-Autumn-Devtools: 1` header and a same-origin or extension
+  `Origin`; anything else is a 403 with no CORS headers. SQL bind values are
+  hidden unless `devtools_sql_params = "show"`. New crate
+  `autumn-devtools-core` holds the protocol types, ring buffer, redaction,
+  guard and row join, with Verus models in `verification/devtools_*.rs`. See
+  `docs/guide/devtools.md` and ADR 0055.
+
+- **cli:** `autumn canary verdict --baseline <log> --candidate <log>` decides
+  whether a canary is slower than stable from the whole latency distribution,
+  not one percentile. It reads bare millisecond numbers or Autumn access-log
+  lines (JSON or text, `duration_ms`), sketches each log in fixed memory and
+  runs a one-sided Kolmogorov-Smirnov test. It exits `2` when the canary is
+  slower and `0` when it is not, and `--rollback` writes the canary rollback
+  flag on a slowdown. A faster canary never fails.
+- **autumn-sketch:** `Drift` now tells the two directions apart:
+  `slowdown()`, `speedup()`, `one_sided_critical_distance()` and
+  `is_significant_slowdown()`. Each one-sided distance is, like `distance()`,
+  never larger than the exact value.
+
+- **cli:** `autumn canary verdict --errors` also fails a canary that answers
+  `5xx` more often than stable, by a one-sided Fisher exact test on the
+  access log's `status` fields. A canary that fails fast looks faster, so the
+  latency test alone passed it. The significance is split over the two tests,
+  `--rollback` names every failed test, and the exit codes are unchanged. See
+  `docs/guide/staged-deploys.md` "Did the canary fail more requests?".
+
+- **cli:** `autumn canary verdict --by-route` judges each `METHOD route` of
+  the access log on its own, so a route that carries 2% of the traffic and got
+  ten times slower is named instead of averaged away. The significance is split
+  over the routes tested (Bonferroni), so the false-alarm rate of the whole run
+  stays at `--significance`. Routes with fewer than `--min-requests` (default
+  30) on either side are listed but not tested, and past `--max-routes`
+  (default 256) the rest share one sketch, so memory stays bounded. A
+  `--rollback` flag names the slower routes.
+
+- **autumn-ui:** a new crate for the design layer, built on `maud` only, so an
+  app's UI crate rebuilds in seconds with no database and no app build. It
+  holds the design tokens (`tokens::TOKENS_CSS`, `FLASH_CSS`, and
+  `tokens::inspect` to read a token or check WCAG contrast), `theme::Theme`
+  and `theme::Density`, a `Document` shell with no inline script or style,
+  and a `fixture::Catalogue` of fixtures and mock routes that answer htmx
+  requests from mock data. `concat_const!` joins `const` text at compile
+  time. `autumn_web::ui::tokens` and `autumn_web::ui::theme` re-export it, so
+  every existing path still works; `ui::tokens::inspect` is new there too.
+
+- **Stories:** `StoryGallery::catalogue(catalogue)` adds each fixture of an
+  autumn-ui `Catalogue` to `/_stories` as a story (slug `ui-<id>`), and links
+  the catalogue shell's stylesheets on each gallery page.
+  `/_stories/{slug}/page` shows a fixture as a whole page in that shell. See
+  `docs/guide/stories.md`.
+- **Assets:** `autumn_web::assets::Fingerprinted` is an
+  `autumn_ui::AssetUrls` that gives `asset_url`'s content-hashed URLs, for
+  rendering UI crate markup in the app.
+- **autumn-ui:** `Document::stylesheets` and `Catalogue::shell_stylesheets`.
+- **CLI:** `autumn new --ui` registers the UI crate's catalogue with the
+  story gallery and turns `/_stories` on in the `dev` profile.
+
+- **CLI:** `autumn new <name> --ui` adds a `<name>-ui` workspace member for
+  the markup (autumn-ui and maud only). The app's `/` page calls it, Tailwind
+  reads its classes, the Dockerfile copies it, and `autumn dev --ui` previews
+  it. `autumn generate ui <name>` adds a component (view model, markup,
+  fixture) and registers it; `autumn destroy ui <name>` removes it. See
+  `docs/guide/ui-preview.md`.
+- **autumn-ui:** `autumn_ui::check::catalogue` renders every fixture, follows
+  its htmx URLs to the mock routes, and reports an inline style or script, a
+  class with no rule in a linked stylesheet, a missing `/static/` file, or a
+  URL with no mock route. `examples/todo-app-ui` runs it as a test.
+
+- **autumn-ui:** `Preview` (feature `preview`), a local server for a fixture
+  catalogue with `std` only. It serves each fixture as a page, the app's
+  `static/` tree and plugin assets, real htmx, and the mock routes, with the
+  app's Content Security Policy and live reload. See `docs/guide/ui-preview.md`.
+- **autumn-ui:** `autumn_ui::scripts` holds htmx, its SSE extension,
+  idiomorph, the htmx CSRF helper, the live-reload client and `DEFAULT_CSP`.
+  autumn-web serves the same bytes from there, at the same paths.
+
+- **autumn-sketch:** a new crate of fixed-memory stream sketches, kept out of
+  `autumn-web` so apps that do not use them do not compile them. Add
+  `autumn-sketch = "0.12"` to use them. It is std only, with no dependencies.
+  Each sketch has a shared form behind a mutex, and sketches of one shape
+  merge, so per-replica sketches add up to the fleet's answer.
+  - `heavy_hitters`: `SpaceSaving` / `HeavyHitters` find the top keys of a
+    stream in a fixed number of counters. Every key over `total / capacity`
+    stays in the table, and each answer carries an upper bound (`count`) and a
+    lower bound (`guaranteed()`).
+  - `frequency`: `CountMinSketch` / `FrequencyCounter` count *any* key, not
+    only the top ones: `new(0.001, 0.01)` is about 106 KiB and overcounts by
+    at most 0.1 % of the stream, 99 % of the time. It never undercounts, and
+    `error_bound` reads the current overcount.
+  - `distinct`: `HyperLogLog` / `DistinctCounter` count distinct keys to
+    within `1.04 / sqrt(2^precision)` (0.81 % in 16 KiB).
+  - `quantiles`: `DdSketch` / `Quantiles` track p50, p99 and p99.9 within the
+    relative accuracy you choose, with exact min and max.
+  - `reservoir`: `Reservoir` / `Sampler` keep a uniform random sample of `k`
+    items, and `offer` says whether an item was kept.
+  - `bloom`: `BloomFilter` / `SeenFilter` answer "have we seen this key
+    before?" with no false negatives: a million keys at 1 % fit in about
+    1.2 MB.
+  - `minhash`: `MinHash` estimates the Jaccard similarity of two sets from a
+    fixed number of slots, and `of_text` sketches word shingles for
+    near-duplicate detection.
+
+- **CLI:** `autumn dev --ui` runs only the app's UI preview: it builds the UI
+  crate (autumn-ui and maud, no app build, no database), restarts it on each
+  save, and reloads the page, with the same error overlay. `autumn dev
+  --with-ui` runs the app and the preview side by side. The UI crate is
+  `[dev] ui_package`, else `<app>-ui`. See `docs/guide/ui-preview.md`.
+- **autumn-ui:** `autumn_ui::preview::run(catalogue)` and
+  `Preview::from_env`, so a UI crate's preview binary is one line.
+  `examples/todo-app-ui` is the todo list as a UI crate.
+
+- **tls:** `[server.tls] key_exchange = "post_quantum_only"`
+  (`AUTUMN_SERVER__TLS__KEY_EXCHANGE`) makes the HTTPS and HTTP/3 listeners
+  refuse a client with no ML-KEM group, for NSA CNSA 2.0 deployments. The
+  default, `"hybrid"`, keeps the classical fallback.
+
+- **fleet:** `[database.fleet] replica_key` sets the replica key of each
+  fleet database (issue #3831), for example
+  `replica_key = "{base}/tenants/{tenant}"`. Default:
+  `"{base}/fleet/tenant/{tenant}"`. An app keeps the key of a replica that
+  it shipped before it moved to the fleet, so a new volume restores it.
+  Every key of the database, the lake listing, purge and
+  `autumn fleet restore` / `delete` / `lake` use the templated root.
+  `FleetReplication::with_replica_key` and `FleetLake::with_replica_key`
+  set it in code, and `FleetReplication::replica_root_of` gives the root of
+  one database. Boot refuses a template that breaks a rule, or two fleets
+  whose replica keys can meet. Boot logs a warning for a template without
+  `{base}`.
+
+- **fleet:** an app can run more than one fleet at once (issue #3826), for
+  example the `SQLite` fleet of `[database.fleet]` and a DuckDB fleet of an
+  engine plugin. Name every fleet but one with `DatabaseFleet::named`
+  (`DatabaseFleetBuilder::name` for `SQLite`) and a `FleetName`. A named
+  fleet ships under `<root>/fleets/<name>/fleet/`, keeps its own tombstones
+  on the control database and reports `replication:fleet:<name>`. The
+  default fleet keeps its keys and indicator names, so an app with one fleet
+  sees no change.
+- **fleet:** `autumn_web::fleet::join_ownership` serves every fleet of the
+  app under one slot ownership: one owner and one epoch for every engine.
+  `[database.fleet]` joins it too. At shutdown each fleet's
+  `release_ownership` votes, and the last vote releases the ranges only
+  when every fleet is ready.
+- **fleet:** `insert_fleet`, `fleet_named`, `fleet_names`, `resolve_named`
+  and `resolve_key_named` find one of several fleets of one engine by name.
+- **fleet:** `InstallReplicationError::FleetRootShared` refuses a second
+  fleet on one fleet root. `InstallReplicationError::RootInUse` now names
+  the fleet (`name`) and refuses only a second fleet of the same name.
+
+- **inbound-mail:** `InboundMailRouter::dangerously_skip_sns_verification()`
+  turns off SNS verification on the SES endpoints of one router, for tests that
+  post unsigned fixtures (#3781).
+
+### Changed
+
+- **app:** an app may register no `.routes()` handlers. `run()` and
+  `autumn openapi export` no longer refuse it with "No routes registered".
+  A worker or scheduler process, or an app whose services a plugin mounts
+  with `.merge()`/`.nest()` (a gRPC plugin, for example), now starts and
+  serves the framework endpoints (`/health`, actuator) plus those routers.
+  It no longer needs a placeholder route.
+
+- **macros:** three `#[repository]` keys are behind new default-on features of
+  `autumn-web`: `api = "/path"` (`repository-api`), `retention(..)`
+  (`repository-retention`) and `position(..)` (`repository-position`). With
+  a feature off, `autumn-macros-repository` compiles without that key's code,
+  and the key is a compile error that names the feature. With all three off
+  the macro crate builds about 2.3 s faster (14.2 s to 11.8 s). `autumn new --api` lists all
+  three.
+
+- **jobs:** [no-plugin] the Postgres job backend keeps its enqueue, claim, ack, retry,
+  dead-letter and lease-renewal statements prepared on each connection.
+  Each ran as an uncached raw query before, so every job paid an extra round
+  trip per statement to prepare and close it. A job now costs about a third
+  fewer instructions and allocations in the worker, and 3 round trips instead
+  of 6. Behind a transaction-mode pooler this needs the same
+  `max_prepared_statements` setting the rest of diesel-async already needs
+  (`docs/guide/connection-poolers.md`).
+
+- **pdf:** a page's content stream sets the font and the fill color once, not
+  before every word. Rendered pages look the same; they allocate 17.7% fewer
+  bytes and take 4.4% fewer instructions to render. [no-plugin]
+
+- **lock:** [no-plugin] a `LeaseLock` waiter that polls a held lease no longer locks the
+  lease row. Each losing poll used to take a row lock through
+  `ON CONFLICT DO UPDATE`, which cost one transaction id, one WAL record and
+  one WAL flush per poll (4 per second per waiter at the default poll
+  interval) and made the holder's renew wait behind the pollers. Such a poll
+  now reads the row and writes nothing. Grants are unchanged.
+
+- **idempotency:** [no-plugin] `IdempotencyTx::commit` and `set_recovery_point` write the
+  key row once instead of twice. The crash-safe expiry (one TTL past a live
+  lock) is now part of the record write, so a database-backed idempotent
+  request issues one statement fewer and writes one row version fewer, with
+  the same stored expiry. See `docs/perf/idempotency-db-request/`.
+
+- **repo layout:** the framework crates moved into `crates/`. The `autumn`
+  directory is now `crates/autumn-web`, matching its package name, and every
+  other crate keeps its name (`crates/autumn-cli`, `crates/autumn-macros`, …).
+  Crate names, versions and the crates.io and git dependencies are unchanged.
+  An app that depends on a local checkout by path adds `crates/` to it:
+  `autumn-web = { path = "../autumn/crates/autumn-web" }`.
+
+- **internals:** [no-plugin] functions that took two or more `bool` flags now take a small
+  enum or options struct, so a call site says what each flag means. Most of
+  these are private. Four public items change, listed below.
+
+- **autumn-ui:** the social widgets (`reaction_controls`, `comment_thread`,
+  `feed_page`, `infinite_feed`) moved to autumn-ui, behind its
+  `widgets-social` feature. A UI crate can call them with no autumn-web
+  dependency. `autumn_web::widgets` still exports them.
+
+- **autumn-ui:** the navigation widgets (`breadcrumb`, `nav_link`,
+  `nav_bar`, `locale_switcher`, `theme_toggle`, `popover`,
+  `dropdown_menu`, ...), the search widgets (`active_search`,
+  `autocomplete_input`) and the workflow widgets (`transition_controls`,
+  `bulk_actions_form`) moved to autumn-ui, with `CsrfToken` and
+  `CsrfFormField` (`autumn_ui::csrf`). A UI crate can call them with no
+  autumn-web dependency. `autumn_web::widgets` and `autumn_web::security`
+  still export them.
+- `autumn_ui::widgets::autocomplete_input_with_values` pre-fills an
+  autocomplete from submitted values. `autocomplete_input_for` still takes
+  a `&Changeset`.
+- `MenuEntry::action` takes the method as `impl AsRef<str>`: pass an
+  `http::Method` as before, or a string such as `"DELETE"`.
+
+- **autumn-ui:** the layout and feedback widgets (`card`, `modal`,
+  `drawer`, `tabs`, `button`, `alert`, `toast`, `progress`, `meter`,
+  `confirm_action`, ...), `a11y::ButtonType` and the link helpers
+  (`link_to`, `button_to`, `method_input`) moved to autumn-ui. A UI crate
+  can call them with no autumn-web dependency. `autumn_web::widgets`,
+  `autumn_web::links`, `autumn_web::form::method_input` and
+  `autumn_web::a11y::ButtonType` still work.
+- `button_to`, `button_to_with` and `confirm_action` take the method as
+  `impl AsRef<str>`: pass an `http::Method` as before, or a string such as
+  `"DELETE"`.
+
+- **autumn-ui:** the chart widgets (`sparkline`, `bar_chart`, `line_chart`)
+  and the data widgets (`property_list`, `data_table`, `badge`, `avatar`,
+  `avatar_group`, `kbd`) moved to `autumn_ui::widgets`, with `SortDir` and
+  `a11y::is_blank`. A UI crate can call them with no autumn-web dependency.
+  `autumn_web::widgets`, `autumn_web::pagination::SortDir` and
+  `autumn_web::a11y::is_blank` still work.
+
+- **autumn-ui:** the widget CSS moved from autumn-web to
+  `autumn_ui::widgets_css`. `autumn_web::ui::WIDGETS_CSS` and the other
+  names still work. `autumn dev --ui` now serves the full widget styles at
+  `/static/css/autumn-widgets.css`, not only the design tokens, so a fixture
+  that uses an `autumn-*` widget class renders styled.
+
+- **build:** the framework TLS stack now builds on `aws-lc-rs`, not `ring`.
+  The build needs a C compiler on the host. See the `aws-lc-rs` platform
+  requirements for cross-compiled targets.
+- **iroh:** the endpoint now asks every new client to prove its address (a
+  QUIC retry) before the handshake, not only under load. A new connection
+  takes one more round trip. A client that asks for a protocol the node does
+  not serve now gets the error at once, not after its idle timeout.
+
+### Deprecated
+
+- **inbound-mail:** `inbound_mail::SKIP_SNS_VERIFICATION`. It turns off SNS
+  verification for the whole process. Use
+  `InboundMailRouter::dangerously_skip_sns_verification()` (#3781).
+
+### Fixed
+
+- The idempotency middleware and the outbox inbox answered `413` for any body
+  read failure. They now answer `413` only when the body passed its cap, and
+  `400` when the body stream failed, such as a client that closed the
+  connection.
+- The fleet's exclusive SQLite guard reported every failure as
+  `FleetError::InUseElsewhere`. Only a busy or locked database is that now. A
+  disk error or a file that is not a database is `FleetError::Unavailable`
+  with the SQLite message.
+- `[aeo.web_bot_auth] private_key_env` set to a value that is not Unicode gave
+  "is not set". It is now `WebBotAuthError::KeyNotUnicode`. The value stays
+  out of the error.
+- SES inbound mail logs why the SNS certificate fetch failed when the egress
+  guard refuses it or its body cannot be read.
+- `autumn-storage-s3`: a credential variable set to a value that is not
+  Unicode gave "is not set". It is now
+  `S3BlobStoreError::CredentialEnvVarNotUnicode`. The value stays out of the
+  error.
+- Admin token forms: a `scopes` value that is not a JSON array of strings now
+  says where the parser stopped.
+
+- **test:** a `TestDb::shared()` connection no longer fails with
+  `connection closed` when the test that opened it finishes. Each
+  `#[tokio::test]` has its own runtime, and the pool's connections ran
+  their socket task on whichever test's runtime opened them, so a test
+  that checked out such a connection lost it mid-query when that other
+  test returned. `TestDb` now opens its connections on one runtime that
+  lives as long as the process.
+- **db:** the connection pool's recycle check (`SELECT $1`, run when a
+  request reuses an idle connection) is no longer counted as one of the
+  request's queries. It showed up as one extra query in `Server-Timing`,
+  per-request cost metering and `TestResponse::query_count` /
+  `assert_max_queries` whenever the request got a reused connection.
+
+- **step-up:** `#[step_up(max_age = "...")]` with a value too large for a
+  `u64` of seconds (for example `"307445734561825861m"`) is now a compile
+  error. Before, the macro panicked in a debug build and wrapped to a small
+  number (44 seconds for that example) in a release build.
+  `autumn_web::step_up::parse_max_age_str` returns `Err` for the same input
+  instead of panicking or wrapping.
+
+- **generate scaffold:** the edit page's Delete button now asks for
+  confirmation. It used an inline `onclick="return confirm(..)"`, which the
+  default CSP (`script-src 'self'`) blocks, so one click or one Enter deleted
+  the row with no prompt. It now renders `widgets::confirm_action`'s
+  server-rendered dialog, with focus on Cancel. Apps generated before this
+  change keep the old markup; swap the delete `<form>` in `edit_form` and the
+  `update` 422 branch for `confirm_action` to get the prompt back.
+
+- **runtime:** a panic while a framework lock is held no longer makes every
+  later call on that lock panic too. The probe state behind `/health` and
+  `/ready`, the in-memory flag, config and experiment stores, the policy
+  registry, collab documents, presence, tenant cells, the shared cache and
+  the inspector now recover the poisoned lock and go on with its data. Their
+  `# Panics` doc sections for a poisoned lock are gone.
+
+- **docs:** the crates.io READMEs of `autumn-admin-plugin`,
+  `autumn-cache-redis`, `autumn-media-plugin`, `autumn-search` and
+  `autumn-storage-s3` linked their install instructions to a `main` branch
+  the repository does not have, so every link was a 404. They now link to
+  `trunk`. The error-reporting guide's "runnable version" link pointed at an
+  example that never existed; it now points at the reddit-clone reporter.
+
+- An app with `[security.trusted_hosts]` no longer refuses requests over iroh
+  (`[iroh] serve_app`) with `400 Invalid Host header`, on its routes and on
+  `/mcp`. A request whose host is the node's own endpoint id passes: the
+  handshake proved the caller dialed that key. Any other host still goes
+  through the check.
+- A request over iroh that is cancelled during its upload no longer closes
+  the HTTP/3 connection that other requests to the peer share. A request
+  head over the peer's limit no longer drops that connection.
+
+- **htmx:** `HtmxFragments::oob` (and `OobSwap::True`, `OuterHTML`,
+  `Target(OuterHTML, _)`, `Custom("outerHTML…")`) now puts `hx-swap-oob` on
+  the fragment's root element, inside a plain `<template>`. Before, the
+  attribute was on a `<template>` carrier, so htmx 2 found no target and did
+  not swap the fragment. `Broadcast::publish_html` uses the same root form.
+
+- **fleet:** a fleet with ownership and no replica now logs one warning: a
+  standby that becomes the owner opens empty databases (issue #3768). The
+  installer logs it at boot. A fleet whose plugin installs no replica logs
+  it at its first open.
+
+- **fleet lake:** the lake reads `ShipMode::Generations` replicas (issue
+  #3770). Before, it read only WAL replicas, and skipped each member of a
+  generations fleet (for example a DuckDB fleet) as `Unreplicated` with no
+  error. Now core plans and restores such a member from its
+  `manifest.json` and checks each file hash. `has` and `keep` get the
+  manifest's generation id. A member that the sink cannot read fails with
+  `LakeError::Ingest`; a manifest of another version fails with
+  `LakeError::Restore`. Neither is `Unreplicated`.
+
+- **db:** in `ShipMode::Generations`, each database starts its ship timer at
+  a random time in `[0, every)` after its open, then ships each `every`.
+  Databases that open together (at boot, after a bulk load, or on a
+  takeover) now snapshot, copy and hash at different times in each
+  interval. The first ship comes sooner, never later, so the RPO stays
+  `every`. A slow epoch marker does not move the phase. The phase comes
+  from the replication's `Entropy`: a test that counts generations can set
+  `FleetReplication::with_entropy` to a seeded entropy, and it replays the
+  same phases.
+
+- **cli:** when the Diesel CLI is missing, `autumn migrate`, `autumn seed` and
+  `autumn doctor` now say to install the PostgreSQL client library (libpq)
+  first, per OS, before `cargo install diesel_cli --features postgres`. That
+  command alone failed on a machine without libpq headers (for example, with
+  Postgres in Docker) after a minute or two of compiling, with
+  `unable to find library -lpq`.
+
+- **cli:** `autumn routes`, `autumn task`, `autumn graph` and the other
+  commands that build and run the app print a `✗` line and exit 1 when
+  `cargo build` or `cargo metadata` cannot start or prints bad JSON. Before,
+  the CLI panicked with exit code 101. Every other exit code and message is
+  the same.
+
+- **CLI:** the layout of `autumn new` linked `/static/css/app.css`, which
+  nothing writes, so no Tailwind class reached the page. It now links
+  `/static/css/autumn.css`, the file `build.rs` writes.
+- **CLI:** `autumn dev`, `autumn build` and `autumn routes`, in a workspace
+  with a binary member below the app, could pick that member's binary
+  instead of the app's. They now take the package in the current directory
+  first.
+
+- **CLI:** `autumn dev` on Linux no longer rebuilds in a loop. The file
+  watcher reports a file that was only opened, and Cargo opens each manifest
+  on every build. The loop now counts an event only when the file is gone or
+  its modification or status change time moved since the loop last acted on
+  it. A file moved or unpacked into the tree with an old time still counts.
+
+- **replication:** a `path = …` replica destination now lists keys at any
+  depth (#3918). Before, a directory more than 16 levels deep made each list
+  fail. So a deep tree anywhere in the destination, or a deep `replica_key`,
+  stopped replication, restore, the restore check, generation pruning,
+  `autumn fleet restore`, `fleet lake` and `fleet delete`. The list now reads
+  only the directories that can hold a key with the prefix, as on S3. It
+  still skips symlinks.
+
+- **CLI:** an app made by `autumn new --ui` runs its UI crate's tests in CI.
+  The generated workflow runs `cargo test --workspace` and
+  `cargo clippy --workspace`. `autumn test` adds `--workspace` when the app is
+  a root package with workspace members and no `default-members`. Before, a
+  bare `cargo test` tested only the app, so the catalogue check did not run.
+  `autumn upgrade` updates the workflow of an older `--ui` app when its
+  scaffold manifest shows that nobody edited the file.
+- **autumn-ui:** `check::catalogue` reads escaped characters, quoted strings
+  and unquoted `url(…)` values in a stylesheet. A class such as
+  `content-[';']`, `content-['{']` or `content-['→']` is no longer reported
+  as unstyled. A `.` in a quoted attribute selector or an escaped `\.` no
+  longer counts as a class.
+
+- **db:** a `Db` dropped inside an open transaction (a cancelled `Db::tx`, a
+  client disconnect, a timeout) now closes its connection. It does not go back
+  to the pool. Postgres rolls back and releases the transaction's locks.
+  Before this fix, the idle connection kept its row locks and
+  transaction-level advisory locks until the pool gave it to a different
+  request (issue #3844).
+- **metrics:** `autumn_db_connections_discarded_total` counts these closes
+  (issue #3844).
+
+- **cli:** `autumn schema-org audit` now checks the ranges of a date or time
+  (#3837). Before, it checked only the digit count, so `2026-13-45` and
+  `T99:99:99Z` passed. Now an impossible month, day, hour, minute, second or
+  offset is a `wrong-value` warning. A leap day and a leap second (`:60`)
+  pass. An RFC 9557 `[Zone]` suffix after the offset is a `wrong-value`
+  warning (the audit half of #3836). A URL scheme in any letter case
+  (`HTTPS://`) now passes.
+
+- **json-ld:** `JsonLd::set` now writes a `jiff::ZonedDateTime` as ISO 8601.
+  It keeps the UTC offset and removes the RFC 9557 `[zone]` part:
+  `2026-01-01T10:00:00-05:00[America/New_York]` becomes
+  `2026-01-01T10:00:00-05:00`. A text value with this shape changes too
+  (issue #3836).
+
+- **cli:** `autumn generate scaffold --schema-org <Type>` with no fields now
+  makes the first column of a required node `NOT NULL` (#3835). Before, each
+  column of the node was `Option<…>`, so a saved row could fail
+  `autumn schema-org audit` with `missing-required`. The new `NOT NULL`
+  columns are `location_address` on `Event`, `job_location_address` on
+  `JobPosting`, and `address_street_address` on `LocalBusiness`,
+  `FoodEstablishment`, `Restaurant` and `Store`. The generated form requires
+  them. `scaffold_fields` in `autumn schema-org show --format json` changes to
+  match. A `Place` now seeds `address` before `name`. Existing apps do not
+  change: add a migration to make the column `NOT NULL`.
+
+- **bot protection:** A urlencoded form larger than
+  `security.upload.max_request_size_bytes` now gets 413, not 400 "CAPTCHA
+  token missing". The layer does not read a body that declares a larger
+  size. The handler and the CAPTCHA provider do not run. When the body read
+  fails, the layer returns 400 and the handler does not run (issue #3796).
+
+- **cli:** `autumn generate model`, `scaffold` and `auth` refuse a resource name whose table `#[model]`
+  would read back differently from its struct name, and names the spelling to
+  use instead. `post_2`, `post_`, `blog__post` and `HTTP_log` used to generate
+  a `schema.rs` table (`post_2s`) that the bare `#[autumn_web::model]` on
+  `Post2` looked up as `post2s`, so the app did not compile (same class as
+  #1753).
+
+### Security
+
+- **csrf:** with `security.csrf.enabled = true`, a `WebSocket` handshake whose
+  `Origin` is neither this app nor an `[cors] allowed_origins` entry now gets
+  `403`. Before, the CSRF layer passed every handshake, so a page on another
+  site could open a session-authenticated `#[ws]` route as the signed-in user
+  whenever the browser sent the session cookie (`session.same_site = "None"`,
+  or a same-site sibling origin). A handshake with no `Origin` (a client that
+  is not a browser) is not checked. To accept another origin, add it to
+  `[cors] allowed_origins`; to accept any origin on one socket path, list the
+  path in `security.csrf.exempt_paths`.
+
+- Bumped `cookie` 0.18.2 → 0.18.3 in the lockfile, closing RUSTSEC-2026-0594
+  (private-cookie nonces could repeat across processes that `fork()`).
+  Autumn reaches `cookie` only through `reqwest`'s client cookie jar, which
+  does not encrypt cookies, so the advisory's path is not reachable.
+
+- Bumped `url` 2.5.8 → 2.5.9, closing RUSTSEC-2026-0592 (`Url::origin()`
+  recursed once per nested `blob:` prefix with no depth limit, so a crafted
+  URL could overflow the stack and abort the process). Reachable through
+  origin comparisons on externally-influenced URLs (redirect targets, Web
+  Push endpoints, parsed documents).
+
+- **deps:** `jsonwebtoken` 12, `ed25519-dalek` 3, `rsa` 0.10 and
+  `curve25519-dalek` 5.1. An app on autumn-web no longer compiles `rsa` 0.9
+  (RUSTSEC-2023-0071), `crypto-bigint` 0.5 (RUSTSEC-2026-0387) or
+  `curve25519-dalek` 4.1.3 / 5.0.0 (RUSTSEC-2026-0620). An app with `jwt` and
+  `push` on compiles 30 fewer crates. None of these crates' types are in autumn-web's API.
+- **tenancy:** an empty `tenancy.jwt_secret` now rejects every token with
+  401. jsonwebtoken 12 refuses empty HMAC keys. JWT and OIDC `id_token`
+  verification also rejects a token whose `crit` header names an extension
+  it does not know (RFC 7515 §4.1.11).
+- **cli:** `autumn new` no longer pre-waives RUSTSEC-2023-0071 and
+  RUSTSEC-2026-0387 in the generated `deny.toml`. An existing app can delete
+  both waivers after it upgrades autumn-web; cargo-deny reports them unused.
+
+- **auth (generated):** `autumn generate auth` now signs the user out on every
+  device when it schedules an account deletion (issue #3915).
+  `POST /account/delete` and `POST /admin/<table>/<id>/delete` delete all
+  tracked sessions and remember-me chains in the same transaction. The
+  self-service route also clears the remember-me cookie.
+  `POST /account/delete/cancel` now needs step-up, the same as the delete. A
+  recent password, TOTP or passkey login gives it. Otherwise the user goes to
+  `/reauth`. Apps generated before this change keep the
+  old code. Copy the change into `src/routes/auth.rs` to get it.
+
+- **tls:** (#3881) every framework TLS connection now offers post-quantum key
+  exchange first (`X25519MLKEM768`, then `MLKEM1024`), with the classical
+  groups kept for older peers. This covers the HTTPS and HTTP/3 listeners, the
+  iroh endpoint, the framework HTTP client and webhooks, Postgres, Redis, SMTP
+  and ACME. The
+  provider is `autumn_web::tls_provider::provider()`, on `aws-lc-rs`, because
+  `ring` has no ML-KEM. A recorded session cannot be decrypted later by a
+  quantum computer. See `docs/guide/tls.md` and ADR 0056.
+
+- **inbound-mail:** a Mailgun endpoint accepts each signed token once (#3781).
+  Mailgun signs `timestamp || token` and not the message, so a captured
+  signature could carry any number of new bodies inside the 5-minute window.
+  A repeat of a dispatched token now gets `200` and dispatches nothing; a
+  repeat while the first dispatch still runs gets `409`, which Mailgun retries. A dispatch that
+  does not finish (an error, a panic, the request timeout) releases its token,
+  so Mailgun's retry still goes through. The set is in
+  memory, per endpoint and per process.
+- **inbound-mail:** the SES route decodes the SNS body once and passes the same
+  value to the signature check and the parser (#3781).
+- **inbound-mail:** `AUTUMN_SES_SKIP_SNS_VERIFICATION=1` now logs once when it
+  lets a notification through: an error in a `prod` profile, a warning in all
+  others (#3781).
+
+### Performance
+
+- **webhooks:** the SQL outbound webhook store reads the stored delivery log
+  before a write only when the write is a failure, the one outcome that uses
+  it. The dispatch write and a successful delivery skip the read: on the
+  `docs/perf/webhook-log-read` workload, statements per delivery go from 9.17
+  to 7.15 (−22%) and buffers from 47.7 to 40.6 (−14.9%). No schema change.
+
+- **webhooks:** `SqlOutboundWebhookStore::purge_deliveries_before` reads only
+  the expired delivered logs through a new partial index,
+  `idx_autumn_webhook_deliveries_delivered`, instead of the whole delivery log.
+  An hourly purge of a 30-day log reads 98.6% fewer buffers (126,849 → 1,731
+  at 1M logs). `ensure_schema` builds the index with `CREATE INDEX
+  CONCURRENTLY` in the background on existing tables. Each delivered log adds
+  one index entry (about 4% more WAL per delivery-log write).
+
+- **search:** the Postgres search store reads a keyword page and its total
+  in one statement (`COUNT(*) OVER ()`) instead of a `COUNT` followed by the
+  page query. Statements per search drop from 2 to 1, and shared buffers per
+  search by 5–34% on a 160,000-document fixture. The page and its total now come
+  from one snapshot. A page past the end still reports the true total.
+
+- **scheduler:** the Postgres tick coordinator prunes expired tick rows once
+  per tick, not once per replica that tries it. The replica that wins a tick
+  runs the table-wide prune after its claim. A replica that loses deletes
+  only its own key's row, and only when that row has expired. The prune was
+  61–66% of the tick table's shared buffers. A fleet of 2, 6 or 12 replicas
+  now reads 21–30% fewer buffers per attempt (prune buffers −62% to −89%).
+  Each attempt still issues two statements, and the claim results are
+  unchanged. See `docs/perf/scheduler-tick-claim`.
+
+- **retention:** a Postgres retention sweep reads `autumn_jobs` in heap order,
+  not in the order of `idx_autumn_jobs_status_finished`. That index also
+  returns the `ttl` unique jobs that the filter keeps, and each batch fetched
+  them again. An hourly pass over 1,000,000 jobs reads 29% fewer buffers. A
+  backlog pass reads 86% fewer at the default `shared_buffers` of 128 MB, and
+  59% more at 2 GB, where each batch scans again from the first page. A pass
+  that stops at the batch cap deletes jobs near the order of insert.
+- **retention:** each batch of a SQLite retention sweep finds its rows by
+  `rowid`. Before, it found each row again through the index of the text
+  primary key. A pass over 400,000 jobs takes 71% less time when the database
+  has no statistics, and 13% less after `ANALYZE`.
+
+- **retention:** each batch of a Postgres retention sweep of job tracking
+  records and commit hooks now reads the stale rows in the order of the index
+  that serves the dataset's predicate. Before, each batch was a sequential
+  scan from the first heap page, and it re-read the dead rows of every batch
+  before it, so a pass cost the square of its rows. A pass over 1,000,000 rows
+  reads 77% fewer buffers on `autumn_job_tracking` and 62% fewer on
+  `autumn_repository_commit_hooks`. A full pass deletes the same rows. A pass
+  that stops at the batch cap now deletes the oldest stale rows first.
+
+- **retention:** each batch of a Postgres retention sweep now deletes its rows
+  by `ctid`. Before, the delete found each row of the batch again through the
+  primary key. A pass over 1,000,000 rows reads 19% fewer buffers on
+  `autumn_jobs`, 54% fewer on `autumn_job_tracking`, 47% fewer on
+  `autumn_repository_commit_hooks` and 31% fewer on
+  `autumn_experiment_assignments`. A full pass deletes the same rows. A row
+  that a different session updates during a batch can stay until a later
+  batch or run.
+
+- **http:** pinned sends (`pin_to`, `ssrf_safe()`, and so every outbound
+  webhook delivery) reuse a kept-alive connection. Each `Client` keeps the
+  pinned client of each host and checked address set, instead of building a
+  new one with an empty connection pool for every send. Per request in the
+  `webhook_send` bench: instructions −33%, allocations −40%, syscalls 35 → 7.
+  An `https` subscriber also skips the TLS handshake on a reused connection.
+
+- **outbox:** a message written through the outbox (`write`, `publish`,
+  `enqueue_job`, `deliver_mail`, `dispatch_webhook`) gets a time-ordered
+  UUID v7 id instead of a random v4. `autumn_outbox`'s unique `id` index and
+  the `autumn_inbox` key take their inserts on the same few pages, which
+  cuts the WAL of the write → relay → `Inbox::seen` cycle by 14–71% on a
+  history of 100k–3M messages (`docs/perf/outbox-message-id/`). Ids stay
+  opaque UUID strings; ids already stored and ids a remote producer sends
+  are unchanged. A v7 id carries its write time in its first 48 bits.
+
+- **money:** `ledger::post` names a transaction with a time-ordered UUID v7
+  instead of a random v4. The two indexes keyed by the id take their inserts
+  on the same few pages, which cuts the WAL a post writes by 27–32% on a
+  ledger of 100k–3M transactions (`docs/perf/money-post/`). Ids stay opaque
+  UUID strings; ones already stored are unchanged.
+
+- **money:** `ledger::post` takes the stored transaction and its postings from
+  `RETURNING` on its two inserts instead of reading them back. A posted call
+  issues 4 statements instead of 6. The returned `PostedTransaction` is the
+  same.
+
+- **jobs:** an enqueue and a run on the local backend no longer deep-copy the
+  job's JSON payload three extra times when no `JobInterceptor` is installed.
+  Per job on the `job_dispatch` workload: 10.9% fewer instructions, 27% fewer
+  allocations (`docs/perf/bolt/autumn-web/job_dispatch/`).
+
+- **jobs:** the job registry, the job admin memory backend, the local queue
+  buffer and the capsule scope registry hash their keys (job names, queue
+  names and framework-generated ids) with foldhash instead of SipHash. Maps
+  keyed from job payload fields (unique keys, concurrency groups) keep
+  SipHash. Per job on the `job_dispatch` workload: 9.4% fewer instructions
+  (`docs/perf/bolt/autumn-web/job_dispatch/`).
+
+- **jobs:** the job dashboard's in-memory history no longer rescans every
+  queued and delayed job on each enqueue once more than 1,000 are pending.
+  A backlog of 4,000 delayed jobs took 1.48 billion instructions to enqueue
+  and now takes 64 million; the cost per job no longer grows with the backlog.
+  When the history is over its limit, the job that finished first is evicted
+  first.
+
+- **counter_cache / derivation:** on Postgres, a counter-cache or derivation
+  repair (`run_backfill`, `recompute`, `counter_cache_recompute`) computes each
+  parent's ground truth once instead of twice when the parent needs a repair.
+  A derivation adopted on a populated table reads about a third fewer buffers
+  and half the child rows. Re-sweeps of a healthy table are unchanged. A
+  tenant-scoped counter cache, and SQLite, keep the previous statement.
+
+- **counter cache:** a tenant-scoped counter cache (`counter_cache_tenant`)
+  now folds the children of one parent in one tenant into a single `+ n`,
+  as an untenanted leg already did. A `save_many` chunk sends one counter
+  `UPDATE` per distinct parent instead of one per row, without the
+  per-row probe of the child's tenant: counter `UPDATE` buffers −47% to
+  −77% at chunks of 10 to 1,000 (`docs/perf/counter-cache-tenant-fold/`).
+
+- **commentable:** the paged thread read (`comment_thread_page`, and the
+  `commentable::router()` `GET`) reads each comment once. Its recursive walk
+  now carries every column, so the statement no longer joins each comment
+  back on its primary key. A page reads about a third fewer shared buffers
+  (−33% over a workload of seven thread sizes, from 15 to 150,000 comments).
+  The rows are unchanged. See `docs/perf/comment-thread-page`.
+
+- Every Postgres connection checkout (`Db`, `#[repository]` methods and the
+  directory shard router) now sends its `SET statement_timeout` over the
+  simple query protocol: one round trip to the database instead of two. On
+  the `repository_crud` workload this cuts instructions by 17.9%, allocations
+  by 17% and syscalls by 24% per save/find/page round.
+
+- The strict config check walks the config schema with one allocation per
+  field instead of one per path segment, and keeps the finished schema
+  instead of copying it. Boot of the minimal app runs 10.6% fewer
+  instructions and makes 44.7% fewer allocations.
+
+- Boot no longer computes the `sha384` Subresource Integrity hash of every
+  framework and plugin asset. `PluginAsset::integrity` computes it the first
+  time a tag asks for it. Boot of the minimal app runs 17.9% fewer
+  instructions.
+
+- **auth:** `DbApiTokenStore::verify_scoped` no longer sends the
+  `last_used_at` `UPDATE` when the 5-minute stamp is not due. A bearer
+  request on a busy token now costs 2 statements instead of 3, and 43% fewer
+  shared buffers (`docs/perf/api-token-verify/`).
+
+- **data-retention:** a Postgres sweep of job history and experiment
+  assignments no longer reads again the pages that earlier batches emptied
+  (issue #3889). After a full batch, the next batch starts at the last block
+  that the full batch selected, with a Tid Range Scan on Postgres 14 and
+  later. At 1,000,000 jobs and `shared_buffers = 2GB`, a backlog pass reads
+  92% fewer buffers. A row that a concurrent update moved during its batch is now
+  deleted in the same pass.
+
+- **version history:** a new framework migration drops the two
+  `_autumn_version_history` indexes that no framework query reads:
+  `idx_autumn_version_history_time` and `idx_autumn_version_history_actor`
+  (issue #3803). Each versioned write now updates two indexes, not four.
+  In the measured workloads, buffers fall 29–32% and WAL falls 16–28%.
+  History reads do not change. If your app queries the table by `actor`,
+  add your own index with its own name
+  ([guide](docs/guide/version-history.md#indexes)).
+
+### Documentation
+
+- **fleet:** "Move rows between fleet databases" in
+  `docs/guide/sqlite-fleet.md` (#3771). Do not delete the source copy on the
+  destination's acknowledgement: a takeover can rewind the destination and
+  lose the row. Delete it only when the destination's bound is `Covered` for
+  the arrival, deliver again when it is `Stale`, and keep tombstones.
+  `verification/fleet_move.rs` proves that the rule loses no row.
+
+- **fleet:** the SQLite fleet guide ("What a generation costs") and the
+  `ShipMode::Generations` rustdoc state the replica cost. Core ships each
+  changed file whole. Bytes written to the replica a day ≈
+  `changed files × file size × 86,400 / every`. Calculate `every` from that
+  write volume (issue #3772).
+
+- **generators:** the "Five commands to a working CRUD app" prerequisite names
+  the libpq package to install before the Diesel CLI.
+  `scripts/clean-room-diesel-cli.sh` runs it as written in a fresh Ubuntu
+  container.
+
+- `docs/guide/coming-from-other-frameworks.md` is current again and adds a
+  "Coming From Go" section that maps `net/http`, chi/gin, sqlc/GORM,
+  golang-migrate, templ, `context.Context` and friends to Autumn. Corrected:
+  `find_by_id` returns `Option` (the old "404 if not found" examples did not
+  compile), profile overrides are `[profile.<name>]` sections selected by
+  `AUTUMN_ENV`, `/actuator/env` and `/actuator/prometheus` exist, migrations
+  can be generated (`autumn generate migration`, `autumn schema diff`), and
+  `#[repository(api = …)]` / `autumn generate scaffold` stand in for Rails
+  `resources`. The "not shipped yet" list is gone; charts, remember-me,
+  password policy and `assert_max_queries` are in the feature map.
+
+### Miscellaneous
+
+- **macros:** `autumn-macros-repository`'s 30,794-line `repository.rs` is now
+  18 topic modules under `repository/` plus `repository/tests.rs`. No
+  generated code changes. `repository_macro` stays one function in
+  `repository.rs`.
+
 ## [0.11.0] - 2026-11-17
 
 For a narrative tour of this release, see the

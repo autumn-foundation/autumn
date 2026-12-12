@@ -24,6 +24,10 @@
 //! notice, not an error: it may be a real type the CLI does not know. A type
 //! close to a known one is a warning with a "did you mean" hint.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

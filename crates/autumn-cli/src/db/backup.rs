@@ -34,6 +34,10 @@
 //! sets), then the `PATH`. A managed-pg daemon therefore needs no externally
 //! installed client tools.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;

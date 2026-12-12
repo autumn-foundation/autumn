@@ -41,6 +41,7 @@ use super::webhook_flag_args::{
 /// Run one command. A failed command returns how the process ends, and
 /// `main` ends it.
 #[allow(clippy::too_many_lines)]
+#[allow(clippy::exit)]
 pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
     match command {
         Commands::Build {
@@ -59,7 +60,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             bin: bin.as_deref(),
             features: features.as_deref(),
             auditable,
-        }),
+        })?,
         Commands::Dev {
             package,
             show_config,
@@ -252,7 +253,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             }
         },
         Commands::Test { reset, cargo_args } => test_cmd::run(reset, &cargo_args),
-        Commands::Fleet(cmd) => fleet::run(&cmd.into_command()),
+        Commands::Fleet(cmd) => fleet::run(&cmd.into_command())?,
         Commands::Shard(cmd) => match cmd.command {
             ShardSubcommand::MoveSlot {
                 from,
@@ -318,6 +319,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 by_route,
                 min_requests,
                 max_routes,
+                errors,
             } => {
                 let code = canary_verdict::run(&canary_verdict::VerdictOptions {
                     baseline: &baseline,
@@ -329,9 +331,10 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     by_route,
                     min_requests,
                     max_routes,
+                    errors,
                 });
                 if code != 0 {
-                    std::process::exit(code);
+                    return Err(exit::Exit::silent(code));
                 }
             }
         },
@@ -352,7 +355,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 max_templates,
             });
             if code != 0 {
-                std::process::exit(code);
+                return Err(exit::Exit::silent(code));
             }
         }
         Commands::Monitor {
@@ -482,7 +485,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
         Commands::Slo(SloCommands::Check { log }) => {
             let code = slo::check::run(&log);
             if code != 0 {
-                std::process::exit(code);
+                return Err(exit::Exit::silent(code));
             }
         }
         Commands::Console {
@@ -544,6 +547,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 response_headers,
                 probe_path,
                 no_probe,
+                store,
+                shard,
+                base_domain,
+                identity,
+                session_cookie,
             } => edge_bundle::run(&edge_bundle::BundleOptions {
                 target,
                 capsule: &capsule,
@@ -553,6 +561,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 response_headers: &response_headers,
                 probe_path: &probe_path,
                 no_probe,
+                store,
+                shard,
+                base_domain: base_domain.as_deref(),
+                identity,
+                session_cookie: session_cookie.as_deref(),
             }),
             EdgeCommands::Ttfb {
                 edge: edge_url,
@@ -741,7 +754,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 strict: args.strict,
                 features,
                 release: args.release,
-            });
+            })?;
         }
         Commands::Graph(command) => run_graph(command)?,
         Commands::Contracts(ContractsSubcommands::Export {
@@ -867,7 +880,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         release: args.release,
                         profile: args.profile,
                     },
-                });
+                })?;
             }
             Some(RoutesSubcommands::Posture(command)) => {
                 let code = match &command {

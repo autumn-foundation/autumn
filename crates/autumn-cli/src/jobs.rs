@@ -12,6 +12,10 @@
 //! `.jobs(jobs![...])`, so the standalone CLI (which links `autumn-web` but never
 //! the user's job functions) cannot see the `#[job(queue = …)]` set on its own.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::exit::OrExit as _;
 use std::path::Path;
 use std::process::Command;

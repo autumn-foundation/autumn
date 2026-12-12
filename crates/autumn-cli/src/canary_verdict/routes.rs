@@ -707,6 +707,7 @@ not a latency
             by_route: true,
             min_requests: 30,
             max_routes: 64,
+            errors: false,
         };
         assert_eq!(super::super::run(&opts), super::super::EXIT_SLOWER);
         let signal = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
@@ -742,6 +743,7 @@ not a latency
             by_route: true,
             min_requests: 30,
             max_routes: 64,
+            errors: false,
         };
         assert_eq!(run(&opts), 1);
     }

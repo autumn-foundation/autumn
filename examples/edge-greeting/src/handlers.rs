@@ -15,7 +15,7 @@
 //!    extractor that is not there (`Db`, `Session`, `Clock`, `Rng`) does not
 //!    satisfy the `EdgeHandler` bound, and the diagnostic says so.
 //!
-//! # Why these seven routes
+//! # Why these eight routes
 //!
 //! Each one is a class of thing that could plausibly differ between two
 //! compilations of "the same" code, which is what
@@ -30,13 +30,14 @@
 //! | `/whoami` | credential invisibility: both lanes keep the same allowlisted headers |
 //! | `/link/{name}` | a typed path helper and `with_query`, the same source on both lanes |
 //! | `/boom` | a panic: a trap at the edge, a 500 at the origin |
+//! | `/page/{name}` | an autumn-ui page: tokens, widgets and hashed asset URLs from `EdgeAssets`; theme and CSRF token filled in the browser |
 
 use autumn_edge::paths::PathExt as _;
 use autumn_edge::prelude::*;
 
 /// How many routes the edge lane carries. Rendered by `/stats` and
 /// `/stats/count` so both lanes have a number to disagree about.
-pub const EDGE_ROUTE_COUNT: usize = 7;
+pub const EDGE_ROUTE_COUNT: usize = 8;
 
 /// `GET /greet/{name}` — the shape of an edge route in one screen.
 ///
@@ -164,12 +165,56 @@ pub async fn boom() -> String {
 
 /// The edge lane's route table.
 ///
+/// `GET /page/{name}` — a whole autumn-ui page at the edge.
+///
+/// The document links the design tokens, the widget styles and htmx by their
+/// served paths. [`EdgeAssets`] gives the URL the origin gives for each one:
+/// at the origin from its manifest and its compiled scripts, at the edge from
+/// the map `autumn build` baked into the capsule. So both lanes send the same
+/// bytes. A capsule built with no map falls through to the origin.
+///
+/// The capsule sees no cookie, so it cannot read the theme or the CSRF
+/// token. `theme_from_cookie` applies the saved theme in the browser before
+/// the first paint. The feedback form posts to the origin's `/feedback`;
+/// `csrf_from_origin` and `csrf_input_from_origin` fill its token from the
+/// origin.
+#[get("/page/{name}")]
+#[edge]
+pub async fn page(Path(name): Path<String>, assets: EdgeAssets) -> Html<String> {
+    use autumn_edge::ui::Document;
+    use autumn_edge::ui::csrf::csrf_input_from_origin;
+    use autumn_edge::ui::scripts::HTMX_JS_PATH;
+    use autumn_edge::ui::widgets::{AlertVariant, alert};
+
+    let body = maud::html! {
+        main {
+            h1 { "Hello, " (name) "!" }
+            (alert(AlertVariant::Info, maud::html! { "Rendered by autumn-ui, on either lane." }))
+            form method="post" action="/feedback" {
+                (csrf_input_from_origin())
+                label for="note" { "Feedback" }
+                textarea id="note" name="note" {}
+                button type="submit" { "Send" }
+            }
+        }
+    };
+    Html(
+        Document::new(format!("Hello, {name}"), body)
+            .theme_from_cookie()
+            .csrf_from_origin()
+            .stylesheet("/static/css/autumn.css")
+            .script(HTMX_JS_PATH)
+            .render(&assets)
+            .into_string(),
+    )
+}
+
 /// `edge_routes![]` collects the hidden companion each `#[edge]` route emits,
 /// exactly as `routes![]` collects the native ones. `src/bin/edge-capsule.rs`
 /// hands the result to `autumn_edge::serve`.
 #[must_use]
 pub fn edge_routes() -> Vec<EdgeRoute> {
-    edge_routes![greet, note, stats, count, whoami, link, boom]
+    edge_routes![greet, note, stats, count, whoami, link, boom, page]
 }
 
 autumn_edge::paths![greet, link];

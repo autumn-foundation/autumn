@@ -5,6 +5,10 @@
 //! from `autumn.toml` (with the profile overlay) when `--base-url` is not
 //! given. See `docs/guide/aeo.md`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use autumn_web::aeo::dns_aid::{DnsAidInput, records, valid_mcp_path};
 
 /// Run `autumn aeo dns` and print the zone lines.

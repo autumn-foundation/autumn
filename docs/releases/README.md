@@ -13,6 +13,11 @@ new in this one?" and does not want 145 changelog entries.
 
 ## Index
 
+- [`0.12.0.md`](0.12.0.md) — *Typed tenants, new wires*: HTTP/3 and iroh
+  transports with post-quantum key exchange on every framework TLS
+  connection; typed tenant ids; the `autumn-ui` design crate with
+  `autumn dev --ui` and the same widgets at the edge; canary, SLO and log
+  verdicts from the access log with the new `autumn-sketch` crate.
 - [`0.11.0.md`](0.11.0.md) — *Trust less, contract more*: the tenant
   header and edge request headers are untrusted by default; events and
   outbox messages are wire contracts, with protobuf and Avro exports and

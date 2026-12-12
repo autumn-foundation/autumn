@@ -14,6 +14,10 @@
 //! does the same thing for app-declared `#[repository(..., retention(...))]`
 //! policies.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::exit::OrExit as _;
 use std::fmt::Write as _;
 use std::process::{Command, Stdio};

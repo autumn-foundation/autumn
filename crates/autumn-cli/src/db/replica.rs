@@ -19,6 +19,10 @@
 //! (`--force`), and — additionally — overwriting an existing database file
 //! always requires `--force`, whatever the profile.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::PathBuf;
 
 use autumn_web::config::{AutumnConfig, ReplicationConfig};
@@ -91,6 +95,8 @@ pub enum ReplicaError {
         detail: String,
     },
 }
+
+impl std::error::Error for ReplicaError {}
 
 impl std::fmt::Display for ReplicaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
