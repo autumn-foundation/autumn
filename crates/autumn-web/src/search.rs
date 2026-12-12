@@ -479,6 +479,12 @@ impl SearchTextValue for str {
     }
 }
 
+impl SearchTextValue for crate::tenancy::TenantId {
+    fn search_text_value(&self) -> String {
+        self.as_str().to_owned()
+    }
+}
+
 impl<T: SearchTextValue + ?Sized> SearchTextValue for &T {
     fn search_text_value(&self) -> String {
         (**self).search_text_value()
@@ -717,5 +723,11 @@ mod tests {
     fn optional_text_extracts_to_empty_string() {
         assert_eq!(None::<String>.search_text_value(), "");
         assert_eq!(Some("x".to_owned()).search_text_value(), "x");
+    }
+
+    #[test]
+    fn a_typed_tenant_id_indexes_as_its_text() {
+        let tenant = crate::tenancy::TenantId::new("acme");
+        assert_eq!(tenant.search_text_value(), "acme");
     }
 }

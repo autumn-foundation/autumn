@@ -503,7 +503,7 @@ it is refused at the repository seam — at compile time, not at runtime:
 | A `NaN` or infinite float in a ledgered write | Refused with `LedgerError::NonFiniteValue`. The error names the column. The write rolls back. A snapshot cannot store these values, because JSON cannot hold them. The check covers `f32`, `f64`, and `Option` or `Vec` of them. Floats inside other types, such as a JSON column, are not checked. |
 | `#[version_history(sensitive = [...])]` | Rejected: a redacted column cannot be reconstructed, so byte-for-byte as-of fidelity would be unprovable. |
 | A derived `delete_by_*` method | Rejected: it deletes in one bulk `UPDATE` and records no revision. Find the records, then call `delete_by_id` or `delete_many`. |
-| `tenant_scoped` with `tenant_id: Option<String>` | Rejected: see [Multi-tenancy and sharding](#multi-tenancy-and-sharding). |
+| `tenant_scoped` with `tenant_id: Option<TenantId>` or `Option<String>` | Rejected: see [Multi-tenancy and sharding](#multi-tenancy-and-sharding). |
 | `no_versioned_record_impl` | Rejected: the ledger snapshots through the generated `VersionedRecord` impl, and a hand-written one is not guaranteed to serialize every column. |
 | `retention(...)` / `position(...)` | Already rejected for `versioned = true`: both mutate rows outside the history-writing paths. |
 
@@ -519,7 +519,7 @@ read would interleave their chains into one sequence — 1, 1, 2, 2 — which
 `verify` would correctly call `DuplicateSeq` on history nobody touched. Read the
 ledger inside a tenant scope instead.
 
-The tenant column must be `String`, not `Option<String>`. A revision with a
+The tenant column must be `TenantId` or `String`, not an `Option`. A revision with a
 NULL tenant is not visible to a tenant-scoped read, and a cross-tenant read is
 refused, so no read could reach its chain. A nullable column is a compile error.
 
