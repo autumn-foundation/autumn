@@ -1884,16 +1884,16 @@ pub trait LedgeredRecord: crate::version_history::VersionedRecord {
 
 /// A tenant column that can own a ledger chain (#2319).
 ///
-/// Only `String` implements this trait. A tenant-scoped read cannot see a NULL
+/// Only `String` and `TenantId` implement this trait. A tenant-scoped read cannot see a NULL
 /// tenant. A cross-tenant ledger read is refused. Thus no read can get a chain
 /// with a NULL tenant, and a ledgered `tenant_scoped` repository on an
-/// `Option<String>` column does not compile.
+/// `Option<String>` or `Option<TenantId>` column does not compile.
 #[diagnostic::on_unimplemented(
-    message = "a ledgered `tenant_scoped` repository needs `tenant_id: String`, not `{Self}`",
+    message = "a ledgered `tenant_scoped` repository needs `tenant_id: String` or `TenantId`, not `{Self}`",
     label = "the tenant column of a ledgered model must not be nullable",
     note = "a revision with a NULL tenant is not visible to a tenant-scoped read, and a \
             cross-tenant ledger read is refused, so no read can reach its chain. Make the \
-            field `String` and the column `NOT NULL`, or remove `ledgered`"
+            field `String` or `TenantId` and the column `NOT NULL`, or remove `ledgered`"
 )]
 pub trait LedgerTenantColumn {
     /// The tenant this column holds.
@@ -1901,6 +1901,12 @@ pub trait LedgerTenantColumn {
 }
 
 impl LedgerTenantColumn for String {
+    fn ledger_tenant_id(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl LedgerTenantColumn for crate::tenancy::TenantId {
     fn ledger_tenant_id(&self) -> &str {
         self.as_str()
     }

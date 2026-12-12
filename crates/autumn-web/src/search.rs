@@ -479,6 +479,12 @@ impl SearchTextValue for str {
     }
 }
 
+impl SearchTextValue for crate::tenancy::TenantId {
+    fn search_text_value(&self) -> String {
+        self.as_str().to_owned()
+    }
+}
+
 impl<T: SearchTextValue + ?Sized> SearchTextValue for &T {
     fn search_text_value(&self) -> String {
         (**self).search_text_value()

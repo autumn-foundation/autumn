@@ -560,6 +560,18 @@ impl VersionTenantIdValue for Option<String> {
     }
 }
 
+impl VersionTenantIdValue for crate::tenancy::TenantId {
+    fn version_tenant_id(&self) -> Option<&str> {
+        Some(self.as_str())
+    }
+}
+
+impl VersionTenantIdValue for Option<crate::tenancy::TenantId> {
+    fn version_tenant_id(&self) -> Option<&str> {
+        self.as_ref().map(crate::tenancy::TenantId::as_str)
+    }
+}
+
 // ── Runtime append (#2309) ───────────────────────────────────────────
 //
 // `#[repository(versioned)]` writes history from ~30 mutation sites. The write does not depend on

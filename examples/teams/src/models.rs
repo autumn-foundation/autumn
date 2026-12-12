@@ -56,16 +56,16 @@ pub struct Organization {
 
 /// A user's role within a single organization.
 ///
-/// `tenant_id` holds the owning `Organization.id` in its string form (the
-/// `tenant_scoped` repository macro's generated queries filter on a column
-/// literally named `tenant_id` — see `migrations/`); look the `Organization`
-/// row itself up via `tenant_id.parse::<i64>()` when needed.
+/// `tenant_id` holds the owning `Organization.id` in its string form, as a
+/// `TenantId` (the `tenant_scoped` repository macro's generated queries filter
+/// on a column literally named `tenant_id` — see `migrations/`); look the
+/// `Organization` row itself up via `tenant_id.as_str().parse::<i64>()` when needed.
 #[autumn_web::model(table = "memberships")]
 pub struct Membership {
     #[id]
     pub id: i64,
     #[default]
-    pub tenant_id: String,
+    pub tenant_id: autumn_web::tenancy::TenantId,
     pub user_id: i64,
     pub role: String,
     #[default]
@@ -75,13 +75,13 @@ pub struct Membership {
 // ── Invitation ───────────────────────────────────────────────────────────────
 
 /// A pending (or resolved) email invitation into an organization. See
-/// [`Membership`]'s doc comment for why `tenant_id` is a `String`.
+/// [`Membership`]'s doc comment for what `tenant_id` holds.
 #[autumn_web::model(table = "invitations")]
 pub struct Invitation {
     #[id]
     pub id: i64,
     #[default]
-    pub tenant_id: String,
+    pub tenant_id: autumn_web::tenancy::TenantId,
     pub email: String,
     pub role: String,
     pub token_hash: String,

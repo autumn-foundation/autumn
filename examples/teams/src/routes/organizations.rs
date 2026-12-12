@@ -26,7 +26,7 @@ struct InsertOrganization {
 #[derive(diesel::Insertable)]
 #[diesel(table_name = memberships)]
 struct InsertMembership {
-    tenant_id: String,
+    tenant_id: autumn_web::tenancy::TenantId,
     user_id: i64,
     role: String,
 }
@@ -64,7 +64,7 @@ pub async fn create_organization(
 
                 diesel::insert_into(memberships::table)
                     .values(&InsertMembership {
-                        tenant_id: org.id.to_string(),
+                        tenant_id: autumn_web::tenancy::TenantId::from(org.id.to_string()),
                         user_id,
                         role: Role::Owner.as_str().to_owned(),
                     })
