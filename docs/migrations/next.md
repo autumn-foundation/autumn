@@ -82,6 +82,33 @@ Repeat the block below for each breaking change. Keep changes grouped by
 area (routing / config / database / …) so readers can skip to what they
 care about.
 
+### Tenancy: a broadcast with no tenant uses the bare topic
+
+**Why:** the fourth stage of [ADR 0057](../adr/0057-typed-tenant-id.md).
+A `tenant_scoped` repository published a record with no tenant on
+`tenant:default:{topic}`. A real tenant named `default` published on the same
+topic. Now no tenant gives `{topic}`, and a tenant always gives
+`tenant:{id}:{topic}`.
+
+**You are affected if you subscribe** to a `tenant:default:…` topic, or call
+`DisplayTenantId::tenant_id_str` on a `None` tenant and expect `"default"`.
+It now returns `""`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let topic = format!("tenant:{}:posts", tenant.tenant_id_str()); // "tenant:default:posts" with no tenant
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let topic = autumn_web::tenancy::scoped_topic(&tenant, "posts"); // "posts" with no tenant
+```
+
+**Automation:** `manual` — topic strings are runtime values that no codemod
+can find. Build each topic with `scoped_topic`.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

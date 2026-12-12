@@ -273,11 +273,33 @@ mod tests {
     }
 
     #[test]
-    fn display_tenant_id_reads_the_id_or_default() {
+    fn display_tenant_id_reads_no_tenant_as_empty() {
         use super::super::DisplayTenantId;
         assert_eq!(TenantId::new("acme").tenant_id_str(), "acme");
         assert_eq!(Some(TenantId::new("acme")).tenant_id_str(), "acme");
-        assert_eq!(None::<TenantId>.tenant_id_str(), "default");
+        assert_eq!(None::<TenantId>.tenant_id_str(), "");
+        assert_eq!(None::<String>.tenant_id_str(), "");
+        assert_eq!(Some("acme".to_owned()).tenant_id_str(), "acme");
+    }
+
+    #[test]
+    fn a_scoped_topic_names_the_tenant_or_nothing() {
+        use super::super::scoped_topic;
+        assert_eq!(
+            scoped_topic(&TenantId::new("acme"), "posts"),
+            "tenant:acme:posts"
+        );
+        assert_eq!(
+            scoped_topic(&"acme".to_owned(), "posts"),
+            "tenant:acme:posts"
+        );
+        assert_eq!(scoped_topic(&None::<TenantId>, "posts"), "posts");
+        assert_eq!(scoped_topic(&String::new(), "posts"), "posts");
+        // A tenant named `default` no longer shares the no-tenant topic.
+        assert_ne!(
+            scoped_topic(&TenantId::new("default"), "posts"),
+            scoped_topic(&None::<TenantId>, "posts")
+        );
     }
 
     #[test]

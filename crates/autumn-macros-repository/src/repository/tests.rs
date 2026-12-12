@@ -4667,8 +4667,9 @@ fn repository_macro_broadcast_static_topic_and_container_are_borrowed() {
     }
 }
 
-/// A tenant-scoped static topic still formats as `tenant:{id}:{topic}`; only
-/// the inner topic argument is now the literal rather than a fresh `String`.
+/// A tenant-scoped static topic goes through `scoped_topic`, which adds the
+/// tenant prefix; the inner topic argument is the literal rather than a fresh
+/// `String`.
 #[test]
 fn repository_macro_broadcast_tenant_scoped_static_topic_formats_the_literal() {
     let generated = repository_macro(
@@ -4677,12 +4678,14 @@ fn repository_macro_broadcast_tenant_scoped_static_topic_formats_the_literal() {
     )
     .to_string();
     assert!(
-        generated.contains("\"tenant:{}:{}\""),
-        "a tenant-scoped topic keeps its tenant prefix: {generated}"
+        generated.contains(
+            ":: autumn_web :: tenancy :: scoped_topic (& __record_ref . tenant_id , \"posts\")"
+        ),
+        "a tenant-scoped topic is scoped to the record's tenant: {generated}"
     );
     assert!(
-        generated.contains("__record_ref . tenant_id) , \"posts\")"),
-        "the static base topic is a format! argument literal: {generated}"
+        !generated.contains("\"tenant:{}:{}\""),
+        "the macro no longer formats the tenant prefix itself: {generated}"
     );
 }
 

@@ -16,7 +16,7 @@ it in five shapes:
 | `&str` | `TenantInsertable::tenant_values`, `ModelTenantIdMeta::try_set_tenant_id`, cost, bulkhead and cell APIs |
 | `Option<String>` | the `CURRENT_TENANT` task-local, nullable model fields |
 | `Option<&str>` | plugin sandbox capabilities, log context |
-| `""` or `"default"` | the "no tenant" value: `""` in framework tables, `"default"` in `DisplayTenantId` |
+| `""` or `"default"` | the "no tenant" value: `""` in framework tables, `"default"` in broadcast topics (`DisplayTenantId`) |
 
 The compiler cannot tell a tenant id from an email, a slug or a user id. A
 call that swaps two `&str` arguments compiles. The idiomatic-Rust survey of
@@ -104,6 +104,14 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
      declare `TenantId`.
 4. **The "no tenant" value.** One spelling, decided with stage 3: framework
    tables keep `""` on disk, and the API shows it as `None`.
+   - 4a: the broadcast topic drops its `default` placeholder. A
+     `tenant_scoped` repository publishes through
+     `tenancy::scoped_topic`: a tenant gives `tenant:{id}:{topic}`, and no
+     tenant (`None` or `""`) gives `{topic}`. Before, a tenant named
+     `default` shared the no-tenant topic. `DisplayTenantId` reads `None` as
+     `""`. An explicit empty tenant in scope (`with_tenant("")`) keeps its
+     own cache slot. The plugin sandbox key segment `-` is an encoding of
+     absence inside a key, not a tenant value, so it stays.
 
 ### Compatibility shims
 
