@@ -2,29 +2,29 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 26,021
-blocks allocated: 199
-peak live bytes (whole run): 375,070
+bytes allocated: 19,506
+blocks allocated: 140
+peak live bytes (whole run): 376,764
 
          bytes      blocks  site
 
-        13,134          97  autumn_web::outbox::drain_pool::{closure#0}
+         8,776          54  autumn_web::outbox::drain_pool::{closure#0}
          2,328           1  <autumn_web::outbox::OutboxHandlers>::insert_unchecked::{closure#0}
          2,112           1  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built
-         1,184           2  <diesel::connection::statement_cache::StatementCache>::cached_statement_non_generic
-         1,000          20  futures_channel::mpsc::channel
+         1,045          20  <autumn_web::db::cached_sql::Cached as diesel::query_builder::QueryFragment>::collect_binds
            731           8  <autumn_web::outbox::ClaimedRow>::message
            670           5  autumn_web::outbox::to_json
-           641           9  <diesel::query_builder::bind_collector::RawBytesBindCollector as diesel::query_builder::bind_collector::BindCollector>::push_bound_value
+           600          12  futures_channel::mpsc::channel
            496           1  outbox_relay::write_then_drain::{closure#0}
            451           3  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
-           451           0  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
-           405          10  <futures_channel::mpsc::Sender>::start_send
-           360           5  <futures_channel::mpsc::UnboundedSender>::do_send_nb
            353           3  autumn_web::outbox::sql
-           307           3  diesel_async::pg::prepare_statement_helper
+           328           0  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           284           7  <futures_channel::mpsc::Sender>::start_send
+           216           3  <futures_channel::mpsc::UnboundedSender>::do_send_nb
            204           2  tokio_postgres::query::encode_bind
-           202           4  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
            168           1  <diesel_async::pg::AsyncPgConnection>::run_with_connection_future
            125           4  <autumn_web::outbox::ClaimedRow as diesel::deserialize::FromSqlRow>::build_from_row
+           115           1  <diesel::pg::query_builder::PgQueryBuilder as diesel::query_builder::QueryBuilder>::push_sql
            115           1  <diesel_async::stmt_cache::QueryFragmentHelper as diesel::connection::statement_cache::QueryFragmentForCachedStatement>::construct_sql
+            96           1  <diesel::connection::statement_cache::StatementCache>::cached_statement_non_generic
+            92           4  outbox_relay::write_then_drain::{closure#0}::{closure#0}::{closure#0}

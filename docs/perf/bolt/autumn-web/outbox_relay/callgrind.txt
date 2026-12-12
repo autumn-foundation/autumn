@@ -4,35 +4,35 @@
 
               Ir   share  function
 
-          11,666    5.8%  __memcpy_avx_unaligned_erms
-          11,217    5.6%  _int_free
-           7,924    3.9%  malloc
-           6,249    3.1%  _int_malloc
-           5,919    2.9%  free
-           5,196    2.6%  <tokio_postgres::connection::Connection>::poll_message
-           3,536    1.8%  <std::sys::pal::unix::time::Timespec>::sub_timespec
-           3,261    1.6%  <futures_channel::mpsc::UnboundedReceiver>::next_message
-           3,140    1.6%  core::ptr::drop_glue
-           2,935    1.5%  <tokio::runtime::io::registration::Registration>::poll_ready
-           2,873    1.4%  <tokio::runtime::time::wheel::Wheel>::next_expiration
-           2,805    1.4%  <postgres_protocol::message::backend::Message>::parse
-           2,704    1.3%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
-           2,574    1.3%  <tokio_postgres::client::Responses>::poll_next
-           2,516    1.3%  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
-           2,395    1.2%  <bytes::bytes_mut::BytesMut>::split_to
-           2,311    1.1%  <tokio::runtime::time::Driver>::park_internal
-           2,304    1.1%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
-           2,133    1.1%  <tokio::io::poll_evented::PollEvented>::poll_read
-           2,085    1.0%  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
-           1,977    1.0%  <alloc::raw_vec::RawVecInner>::finish_grow
-           1,859    0.9%  <deadpool::managed::pool::Pool>::get::{closure#0}
-           1,660    0.8%  outbox_relay::on_order_placed::{closure#0}
-           1,601    0.8%  __rustc::__rdl_alloc
-           1,575    0.8%  <bytes::bytes_mut::BytesMut>::advance_unchecked
-           1,504    0.7%  <futures_channel::mpsc::Receiver>::next_message
-           1,485    0.7%  <tokio::runtime::io::driver::Driver>::turn
-           1,478    0.7%  <tokio_postgres::codec::PostgresCodec as tokio_util::codec::decoder::Decoder>::decode
-           1,465    0.7%  <std::time::Instant>::elapsed
-           1,464    0.7%  <std::sys::pal::unix::time::Timespec>::now
+           9,750    6.6%  __memcpy_avx_unaligned_erms
+           8,098    5.5%  _int_free
+           5,783    3.9%  malloc
+           4,242    2.9%  free
+           3,907    2.7%  _int_malloc
+           3,841    2.6%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+           3,047    2.1%  <tokio_postgres::connection::Connection>::poll_message
+           2,527    1.7%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+           2,409    1.6%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           2,252    1.5%  core::ptr::drop_glue
+           1,955    1.3%  <futures_channel::mpsc::UnboundedReceiver>::next_message
+           1,907    1.3%  <postgres_protocol::message::backend::Message>::parse
+           1,891    1.3%  <tokio::runtime::time::wheel::Wheel>::next_expiration
+           1,859    1.3%  <deadpool::managed::pool::Pool>::get::{closure#0}
+           1,858    1.3%  <tokio::runtime::io::registration::Registration>::poll_ready
+           1,748    1.2%  <tokio_postgres::client::Responses>::poll_next
+           1,601    1.1%  outbox_relay::on_order_placed::{closure#0}
+           1,564    1.1%  <alloc::raw_vec::RawVecInner>::finish_grow
+           1,519    1.0%  <tokio::runtime::time::Driver>::park_internal
+           1,461    1.0%  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           1,456    1.0%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
+           1,449    1.0%  <bytes::bytes_mut::BytesMut>::split_to
+           1,428    1.0%  tokio_postgres::query::encode_bind
+           1,428    1.0%  <diesel_async::pg::AsyncPgConnection as diesel_async::SimpleAsyncConnection>::batch_execute::{closure#0}
+           1,282    0.9%  <tokio::io::poll_evented::PollEvented>::poll_read
+           1,247    0.8%  <futures_util::future::future::map::Map as core::future::future::Future>::poll
+           1,222    0.8%  <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::fold
+           1,168    0.8%  __rustc::__rdl_alloc
+           1,118    0.8%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+           1,027    0.7%  <std::sys::pal::unix::time::Timespec>::now
 
-         201,145  100.0%  TOTAL
+         146,977  100.0%  TOTAL
