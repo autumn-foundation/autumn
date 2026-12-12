@@ -479,7 +479,8 @@ For a narrative tour of this release, see the
 - **tenancy:** a `tenant_scoped` model can declare `tenant_id: TenantId` (or
   `Option<TenantId>`) in place of `String`. Insert stamping, hook drafts,
   bulk writes, preload, version history, `ledgered` and `#[searchable]` all
-  accept it. A `String` field still compiles. The `saas` and `teams`
+  accept it; a searchable model scopes its index to the tenant and stamps
+  each document with it, as with a `String` field. A `String` field still compiles. The `saas` and `teams`
   templates and examples now declare `TenantId`. See ADR 0057.
 
 ### Changed
