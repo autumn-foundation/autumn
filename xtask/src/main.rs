@@ -7,6 +7,7 @@
 //! `docs/adr/0033-xtask-for-repo-tooling.md`.
 
 mod argv;
+mod conformance;
 mod docs;
 mod host;
 mod lanes;
@@ -107,6 +108,9 @@ enum Command {
     /// Pack a CLI archive of `cli-release.yml` with its checksum.
     #[command(subcommand)]
     Release(release::ReleaseStep),
+    /// Run a generator conformance gate of `generator-conformance.yml`.
+    #[command(subcommand)]
+    Conformance(conformance::ConformanceStep),
 }
 
 #[derive(Debug, Args)]
@@ -161,7 +165,9 @@ impl LaneOptions {
 }
 
 fn main() -> ExitCode {
-    match dispatch(Cli::parse(), &mut std::io::stdout().lock()) {
+    // Not `stdout().lock()`: a command that tees a child's output writes to
+    // stdout from a reader thread, and a lock held here would block it.
+    match dispatch(Cli::parse(), &mut std::io::stdout()) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
@@ -185,6 +191,7 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::Runner(step) => host::runner(step),
         Command::Nextest(step) => host::nextest(step),
         Command::Release(step) => release::release(step),
+        Command::Conformance(step) => conformance::conformance(step),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
             let name = name.trim_start_matches("check-");
