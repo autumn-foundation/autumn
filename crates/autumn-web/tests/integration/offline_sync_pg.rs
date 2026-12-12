@@ -114,6 +114,8 @@ async fn pg_tombstone_index_backs_the_gc_sweep() {
             "a new table gets the tombstone index before ensure_schema returns"
         );
 
+        ensure_schema_does_not_wait_on_an_index_build(&url);
+
         // A table from an earlier release: no tombstone index, rows already in it.
         conn.batch_execute(
             "DROP INDEX autumn_sync_rows_tombstone_version_idx;
@@ -167,4 +169,27 @@ async fn pg_tombstone_index_backs_the_gc_sweep() {
     })
     .await
     .expect("tombstone index test");
+}
+
+/// Another replica's `CREATE INDEX CONCURRENTLY` holds `SHARE UPDATE
+/// EXCLUSIVE` on the table. With both indexes present, `ensure_schema` must
+/// not queue a `SHARE` lock behind it: pushes would then queue behind that.
+fn ensure_schema_does_not_wait_on_an_index_build(url: &str) {
+    use diesel::connection::SimpleConnection as _;
+    use diesel::prelude::*;
+
+    let mut builder = PgConnection::establish(url).expect("second connection");
+    builder
+        .batch_execute("BEGIN; LOCK TABLE autumn_sync_rows IN SHARE UPDATE EXCLUSIVE MODE;")
+        .expect("hold the build's lock");
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let replica = PgSyncBackend::new(url);
+    std::thread::spawn(move || {
+        let _ = done_tx.send(replica.ensure_schema());
+    });
+    let second = done_rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("ensure_schema waited on the index build's lock");
+    second.expect("ensure schema while a build runs");
+    builder.batch_execute("ROLLBACK").expect("release the lock");
 }

@@ -852,8 +852,6 @@ CREATE TABLE IF NOT EXISTS autumn_sync_rows (
     created_version BIGINT NOT NULL,
     PRIMARY KEY (scope, collection, pk)
 );
-CREATE INDEX IF NOT EXISTS autumn_sync_rows_scope_version_idx
-    ON autumn_sync_rows (scope, version);
 CREATE TABLE IF NOT EXISTS autumn_sync_applied (
     -- Scope prefix on the dedup key too: device_id/change_id are
     -- client-supplied, so without it a client in another scope could
@@ -878,6 +876,15 @@ CREATE TABLE IF NOT EXISTS autumn_sync_horizons (
     horizon BIGINT NOT NULL
 );
 ";
+
+/// The pull index. Apart from [`PG_SCHEMA_DDL`] because `CREATE INDEX IF
+/// NOT EXISTS` takes a `SHARE` lock on the table before it checks the name.
+/// On a table that has the index, that lock would queue behind another
+/// replica's tombstone index build and block pushes behind it, so
+/// [`PgSyncBackend::ensure_schema`] sends it only when the index is missing.
+#[cfg(feature = "postgres")]
+const PG_SCOPE_VERSION_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS \
+     autumn_sync_rows_scope_version_idx ON autumn_sync_rows (scope, version)";
 
 /// Index for the `gc_tombstones` sweep. The sweep runs under the push
 /// advisory lock and selects `deleted AND version <= $1` across every scope;
@@ -1341,9 +1348,17 @@ impl PgSyncBackend {
                 pg_relation_exists(conn, "autumn_sync_rows").map_err(backend_err)?;
             conn.batch_execute(PG_SCHEMA_DDL).map_err(backend_err)?;
             if !table_existed {
+                conn.batch_execute(PG_SCOPE_VERSION_INDEX_SQL)
+                    .map_err(backend_err)?;
                 conn.batch_execute(PG_TOMBSTONE_INDEX_SQL)
                     .map_err(backend_err)?;
                 return Ok(false);
+            }
+            if !pg_relation_exists(conn, "autumn_sync_rows_scope_version_idx")
+                .map_err(backend_err)?
+            {
+                conn.batch_execute(PG_SCOPE_VERSION_INDEX_SQL)
+                    .map_err(backend_err)?;
             }
             pg_relation_exists(conn, PG_TOMBSTONE_INDEX)
                 .map(|present| !present)
