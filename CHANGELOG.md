@@ -79,6 +79,14 @@ For a narrative tour of this release, see the
   `with_tenant`. See ADR 0057
   ([migration guide](docs/migrations/0.12.0.md#tenancy-current_tenant-holds-optiontenantid)).
 
+- **Breaking:** a `tenant_scoped` repository with `broadcasts` publishes a
+  record that has no tenant on the bare topic, not on
+  `tenant:default:{topic}`. A tenant named `default` no longer shares that
+  topic. Build a subscriber's topic with the new
+  `autumn_web::tenancy::scoped_topic`. `DisplayTenantId` reads `None` as
+  `""`. See ADR 0057
+  ([migration guide](docs/migrations/0.12.0.md#tenancy-a-broadcast-with-no-tenant-uses-the-bare-topic)).
+
 ### Added
 
 - **cli:** `autumn slo check --log <FILE>` grades every `[[slo]]` table in
