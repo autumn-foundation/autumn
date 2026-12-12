@@ -8,7 +8,9 @@
 // The ask waits for the page's load event. Until the browser has the CSRF
 // cookie, each origin answer (a stylesheet, an image) sets a new one. An
 // answer that arrives after the ask would replace the cookie of the token
-// this script holds. After load, every request sends the cookie.
+// this script holds. After load, every request sends the cookie. An htmx
+// request of any verb also waits for the answer, because it does not delay
+// the load event and its answer can arrive last.
 (function () {
   var PATH = "/_autumn/csrf";
   var MARK = "[data-autumn-csrf]";
@@ -74,10 +76,10 @@
     });
   });
 
-  // An htmx request that writes. It keeps its hx-confirm question.
+  // An htmx request, a read too (see above). It keeps its hx-confirm question.
   document.addEventListener("htmx:confirm", function (evt) {
     var detail = evt.detail;
-    if (!detail || !detail.verb || detail.verb.toLowerCase() === "get" || !waiting()) return;
+    if (!detail || !detail.issueRequest || !waiting()) return;
     evt.preventDefault();
     load().then(function () { detail.issueRequest(); });
   });
