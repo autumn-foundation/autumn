@@ -1110,7 +1110,7 @@ raw Diesel:
 | `with_lock` | `SELECT ... FOR UPDATE` row locking in a transaction |
 | `primary_reads` (attr) / `on_primary()` | Pin reads to primary; read-your-writes after a save |
 | `boundary = B` (attr) | Run as the Postgres role of boundary `B`; implies `primary_reads`; not with `sharded` |
-| `soft_delete`, `tenant_scoped` (attrs), `across_tenants()` | Soft deletion and tenant scoping |
+| `soft_delete`, `tenant_scoped` (attrs), `across_tenants()` | Soft deletion and tenant scoping. Declare the model's field as `#[default] pub tenant_id: TenantId` (`String` also compiles); the repository stamps it on insert |
 | `hooks = MyHooks` (attr) | `before_/after_create/update/delete` + `after_*_commit` lifecycle hooks with `MutationContext` |
 | `from_shard(&ShardedDb)`, `with_pool_untracked(pool)` | **(0.6.0)** shard-scoped construction. `with_pool_untracked` is the 0.6.0 rename of `with_pool`; 0.5.x repositories had **no** pool constructor at all. An app carrying the older `with_pool` name is migrated by `autumn upgrade --apply` (codemod `0.6.0-repository-with-pool-untracked`, issue #1629) rather than by hand |
 | `find_in_batches(batch_size)`, `find_each(batch_size)` | **(0.6.0)** Bounded-memory whole-table iteration via a primary-key keyset cursor (`WHERE id > last ORDER BY id ASC LIMIT batch_size` — never `LIMIT`/`OFFSET`), generated on every repository. `find_in_batches` returns a `FindInBatches` handle — drive with `while let Some(chunk) = b.next_batch().await?`; `find_each` returns `FindEach` yielding one model per `next().await?`. Inherits soft-delete filtering, tenant scoping, and read routing like `find_all`; errors are retryable (cursor advances only on success; `Ok(None)` always means completion); `batch_size == 0` errors instead of spinning; `batch_size` is **not** clamped to `MAX_PAGE_SIZE`; sharded repos reject cross-shard `across_tenants()` iteration (iterate per shard via `from_shard`). Handle types: `autumn_web::batches::{FindInBatches, FindEach, BatchSource}` (not in the prelude). See "Batched iteration" in `docs/guide/pagination.md` |
@@ -1154,8 +1154,8 @@ What to know when writing app code against it:
 - **No derived `delete_by_*`** on a ledgered repository (compile error): it
   records no revision. Find the records. Then call `delete_by_id` or
   `delete_many`.
-- **Tenant column is `String`.** A ledgered `tenant_scoped` repository with
-  `tenant_id: Option<String>` does not compile, and an update that changes
+- **Tenant column is `TenantId` or `String`.** A ledgered `tenant_scoped`
+  repository with an `Option` tenant field does not compile, and an update that changes
   `tenant_id` fails with `LedgerError::TenantChange`.
 - **Paged reads.** `ledger_revisions_page(id, LedgerPageRequest)` reads the
   chain in keyset pages. `ledger_verify` pages internally.
