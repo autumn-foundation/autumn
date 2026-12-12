@@ -360,7 +360,8 @@ mod tests {
         assert_eq!(all.len(), MACOS_UNUSED.len());
         assert!(all.contains(&PathBuf::from("/Users/runner/.dotnet")));
         let none = macos_trees(None, None);
-        assert!(none.iter().all(|p| p.is_absolute()));
+        // Only the fixed paths stay. `is_absolute` would fail on Windows.
+        assert!(none.iter().all(|p| p.starts_with("/")));
         assert_eq!(none.len(), MACOS_UNUSED.len() - 4);
     }
 
