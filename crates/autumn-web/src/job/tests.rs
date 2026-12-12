@@ -9281,6 +9281,143 @@ mod pg {
         assert_eq!(outside, EnqueueOutcome::Queued);
     }
 
+    /// `EXPLAIN` of each cached enqueue INSERT on `conn`, with `true` for the
+    /// in-flight-window text and `false` for the TTL-window one.
+    async fn pg_cached_insert_generic_plans(
+        conn: &mut diesel_async::AsyncPgConnection,
+    ) -> Vec<(bool, String)> {
+        #[derive(diesel::QueryableByName)]
+        struct Prepared {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            name: String,
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            statement: String,
+        }
+        #[derive(diesel::QueryableByName)]
+        struct Line {
+            #[diesel(sql_type = diesel::sql_types::Text, column_name = "QUERY PLAN")]
+            line: String,
+        }
+
+        let inserts = diesel::sql_query(
+            "SELECT name, statement FROM pg_prepared_statements \
+             WHERE statement LIKE 'INSERT INTO autumn_jobs%' ORDER BY name",
+        )
+        .load::<Prepared>(&mut *conn)
+        .await
+        .unwrap();
+        let mut plans = Vec::new();
+        for insert in &inserts {
+            let ttl = if insert.statement.contains("enqueued_at > NOW()") {
+                "3600000"
+            } else {
+                "NULL"
+            };
+            // `telemetry-otlp` adds the two trace-context binds after `$10`.
+            let trace = if cfg!(feature = "telemetry-otlp") {
+                "NULL, NULL, "
+            } else {
+                ""
+            };
+            let plan = diesel::sql_query(format!(
+                "EXPLAIN (COSTS OFF) EXECUTE {}('probe', 'digest', '{{}}', 3, 10, 'k', NULL, \
+                 {ttl}, NULL, NULL, {trace}NULL, 'default', NULL)",
+                insert.name
+            ))
+            .load::<Line>(&mut *conn)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|l| l.line)
+            .collect::<Vec<_>>()
+            .join("\n");
+            plans.push((ttl == "NULL", plan));
+        }
+        plans
+    }
+
+    /// The enqueue INSERT is a cached statement, so Postgres may plan it once
+    /// for every bind. Each uniqueness window's generic plan must still probe
+    /// its own index: the in-flight windows `idx_autumn_jobs_unique_inflight`
+    /// (in-flight rows only), the TTL window `idx_autumn_jobs_unique_key_enqueued`.
+    /// A `CASE` on the TTL bind cannot fold in a generic plan, so one shared
+    /// text sent every in-flight check through the key's finished history.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_enqueue_generic_plan_probes_each_windows_index() {
+        use diesel_async::SimpleAsyncConnection as _;
+
+        let (url, _container) = pg_claim_test_url().await;
+        let pool = pg_test_pool(&url);
+        pg_reset_jobs_table(&pool).await;
+        pg_exec(
+            &pool,
+            include_str!(
+                "../../migrations/20261112170000_add_jobs_unique_key_enqueued_index/up.sql"
+            ),
+        )
+        .await;
+
+        let mut conn = pool.get().await.unwrap();
+        // Plan every statement generically from its first run, as the plan cache may from the
+        // sixth. Without seq scans the small test table still shows which index each plan uses.
+        conn.batch_execute(
+            "DEALLOCATE ALL; SET plan_cache_mode = force_generic_plan; SET enable_seqscan = off",
+        )
+        .await
+        .unwrap();
+        for (id, constraints) in [
+            (
+                "inflight",
+                unique_constraints("k", JobUniquenessWindow::Running),
+            ),
+            (
+                "ttl",
+                unique_constraints("t", JobUniquenessWindow::TtlMs(3_600_000)),
+            ),
+        ] {
+            let outcome = super::super::postgres::pg_insert_job(
+                &mut conn,
+                id.to_owned(),
+                "digest",
+                "default",
+                serde_json::json!({}),
+                3,
+                10,
+                None,
+                None,
+                &constraints,
+            )
+            .await
+            .unwrap();
+            assert_eq!(outcome, EnqueueOutcome::Queued, "{id}");
+        }
+
+        let plans = pg_cached_insert_generic_plans(&mut conn).await;
+        conn.batch_execute("DEALLOCATE ALL; RESET plan_cache_mode; RESET enable_seqscan")
+            .await
+            .unwrap();
+
+        let inflight: Vec<_> = plans.iter().filter(|(i, _)| *i).collect();
+        let ttl: Vec<_> = plans.iter().filter(|(i, _)| !*i).collect();
+        assert_eq!(
+            (inflight.len(), ttl.len()),
+            (1, 1),
+            "one cached INSERT text per window kind: {plans:#?}"
+        );
+        let inflight = &inflight[0].1;
+        assert!(
+            inflight.contains("idx_autumn_jobs_unique_inflight on autumn_jobs dup")
+                && !inflight.contains("unique_key_enqueued"),
+            "the in-flight window's generic plan must probe in-flight rows only:\n{inflight}"
+        );
+        let ttl = &ttl[0].1;
+        assert!(
+            ttl.contains("idx_autumn_jobs_unique_key_enqueued on autumn_jobs dup"),
+            "the TTL window's generic plan must probe the key's enqueue history:\n{ttl}"
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires Docker (testcontainers)"]
     async fn pg_claim_enforces_concurrency_limit_and_frees_slot_on_settle() {

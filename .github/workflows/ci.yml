@@ -2115,17 +2115,19 @@ jobs:
           grep -qE 'test result: ok\. 2 passed' "${RUNNER_TEMP}/pg-admin-retry-key.log" \
             || { echo "::error::the pg admin-retry key tests did not all run — the ci.yml filters no longer match"; exit 1; }
           # The cached job statements (`db::cached_sql`) on every claim and
-          # settle path are `--lib`: they drive the crate-private claim, renew
-          # and nack functions. Named by full path, with a pass count.
+          # settle path, and the generic plans of the cached enqueue, are
+          # `--lib`: they drive the crate-private claim, renew, nack and
+          # insert functions. Named by full path, with a pass count.
           (
             set -o pipefail
             cargo test -p autumn-web --features "test-support,offline-sync,ws,mail,redis,i18n" --lib -- \
               --ignored --test-threads=1 \
               job::tests::pg::pg_cached_statements_cover_every_claim_and_settle_path \
+              job::tests::pg::pg_enqueue_generic_plan_probes_each_windows_index \
               | tee "${RUNNER_TEMP}/pg-cached-statements.log"
           )
-          grep -qE 'test result: ok\. 1 passed' "${RUNNER_TEMP}/pg-cached-statements.log" \
-            || { echo "::error::the pg cached-statement test did not run — the ci.yml filter no longer matches"; exit 1; }
+          grep -qE 'test result: ok\. 2 passed' "${RUNNER_TEMP}/pg-cached-statements.log" \
+            || { echo "::error::the pg cached-statement tests did not all run — the ci.yml filters no longer match"; exit 1; }
           # The migration lock_timeout + retry suite (#3057) is `--lib`: it
           # drives the migrator's private retry policy. Named by full path,
           # with a pass count, for the same reason as the suites above.
@@ -2926,8 +2928,9 @@ jobs:
             --lib -- --ignored --test-threads=1 \
             job::tests::pg::pg_cached_statements_cover_every_claim_and_settle_path \
             job::tests::pg::pg_enqueue_claim_ack_roundtrip \
+            job::tests::pg::pg_enqueue_generic_plan_probes_each_windows_index \
             | tee "$RUNNER_TEMP/pg-job-cached-lib-cov.log"
-          grep -Eq "test result: ok\. 2 passed" "$RUNNER_TEMP/pg-job-cached-lib-cov.log"
+          grep -Eq "test result: ok\. 3 passed" "$RUNNER_TEMP/pg-job-cached-lib-cov.log"
           # Issue #3325: the paged comment read, its page lookup and the
           # router's page paths run only in these Docker tests of the
           # consolidated binary. A filter that matches nothing exits 0, so
