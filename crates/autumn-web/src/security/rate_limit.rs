@@ -850,7 +850,7 @@ fn tenant_qualify_bucket_key(key_strategy: KeyStrategy, raw_key: &str) -> String
     };
     match crate::tenancy::CURRENT_TENANT.try_with(Clone::clone) {
         Ok(Some(tenant)) => {
-            let tenant_len = tenant.len();
+            let tenant_len = tenant.as_str().len();
             format!("principal:t{tenant_len}:{tenant}{id}")
         }
         _ => format!("principal:n:{id}"),
@@ -2642,7 +2642,7 @@ mod tests {
         // must not land in that tenant's bucket: the `t`/`n` tag keeps the two
         // families disjoint whatever the strings contain.
         let tenant_present = crate::tenancy::CURRENT_TENANT
-            .sync_scope(Some("a".to_owned()), || {
+            .sync_scope(Some(crate::tenancy::TenantId::new("a")), || {
                 tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:bc")
             });
         let tenant_absent =
@@ -2656,16 +2656,19 @@ mod tests {
 
     #[test]
     fn tenant_qualify_bucket_key_is_noop_for_non_principal_strategies() {
-        crate::tenancy::CURRENT_TENANT.sync_scope(Some("tenant-a".to_owned()), || {
-            assert_eq!(
-                tenant_qualify_bucket_key(KeyStrategy::Ip, "1.2.3.4"),
-                "1.2.3.4"
-            );
-            assert_eq!(
-                tenant_qualify_bucket_key(KeyStrategy::ApiToken, "token:abc"),
-                "token:abc"
-            );
-        });
+        crate::tenancy::CURRENT_TENANT.sync_scope(
+            Some(crate::tenancy::TenantId::new("tenant-a")),
+            || {
+                assert_eq!(
+                    tenant_qualify_bucket_key(KeyStrategy::Ip, "1.2.3.4"),
+                    "1.2.3.4"
+                );
+                assert_eq!(
+                    tenant_qualify_bucket_key(KeyStrategy::ApiToken, "token:abc"),
+                    "token:abc"
+                );
+            },
+        );
     }
 
     #[test]
@@ -2677,61 +2680,74 @@ mod tests {
             (KeyStrategy::AuthenticatedPrincipal, "principal:user-42"),
         ];
         for tenant in [None, Some("tenant-a".to_owned())] {
-            crate::tenancy::CURRENT_TENANT.sync_scope(tenant, || {
-                for (strategy, raw) in cases {
-                    assert_eq!(
-                        tenant_qualify_owned_bucket_key(strategy, raw.to_owned()),
-                        tenant_qualify_bucket_key(strategy, raw),
-                        "{strategy:?} {raw:?}"
-                    );
-                }
-            });
+            crate::tenancy::CURRENT_TENANT.sync_scope(
+                tenant.map(crate::tenancy::TenantId::from),
+                || {
+                    for (strategy, raw) in cases {
+                        assert_eq!(
+                            tenant_qualify_owned_bucket_key(strategy, raw.to_owned()),
+                            tenant_qualify_bucket_key(strategy, raw),
+                            "{strategy:?} {raw:?}"
+                        );
+                    }
+                },
+            );
         }
     }
 
     #[test]
     fn tenant_qualify_owned_bucket_key_moves_an_unqualified_key() {
         // Nothing to qualify: the same allocation comes back, not a copy.
-        crate::tenancy::CURRENT_TENANT.sync_scope(Some("tenant-a".to_owned()), || {
-            for (strategy, raw) in [
-                (KeyStrategy::Ip, "1.2.3.4"),
-                (KeyStrategy::AuthenticatedPrincipal, "1.2.3.4"),
-            ] {
-                let raw = raw.to_owned();
-                let ptr = raw.as_ptr();
-                let key = tenant_qualify_owned_bucket_key(strategy, raw);
-                assert_eq!(key, "1.2.3.4");
-                assert_eq!(key.as_ptr(), ptr, "{strategy:?} must move, not copy");
-            }
-        });
+        crate::tenancy::CURRENT_TENANT.sync_scope(
+            Some(crate::tenancy::TenantId::new("tenant-a")),
+            || {
+                for (strategy, raw) in [
+                    (KeyStrategy::Ip, "1.2.3.4"),
+                    (KeyStrategy::AuthenticatedPrincipal, "1.2.3.4"),
+                ] {
+                    let raw = raw.to_owned();
+                    let ptr = raw.as_ptr();
+                    let key = tenant_qualify_owned_bucket_key(strategy, raw);
+                    assert_eq!(key, "1.2.3.4");
+                    assert_eq!(key.as_ptr(), ptr, "{strategy:?} must move, not copy");
+                }
+            },
+        );
     }
 
     #[test]
     fn tenant_qualify_bucket_key_folds_in_tenant() {
-        crate::tenancy::CURRENT_TENANT.sync_scope(Some("tenant-a".to_owned()), || {
-            let key =
-                tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:user-42");
-            assert!(
-                key.starts_with("principal:"),
-                "must stay classifiable as an authenticated-principal key: {key}"
-            );
-            assert_ne!(
-                key, "principal:user-42",
-                "must differ from the unqualified key once a tenant is ambient"
-            );
-        });
+        crate::tenancy::CURRENT_TENANT.sync_scope(
+            Some(crate::tenancy::TenantId::new("tenant-a")),
+            || {
+                let key = tenant_qualify_bucket_key(
+                    KeyStrategy::AuthenticatedPrincipal,
+                    "principal:user-42",
+                );
+                assert!(
+                    key.starts_with("principal:"),
+                    "must stay classifiable as an authenticated-principal key: {key}"
+                );
+                assert_ne!(
+                    key, "principal:user-42",
+                    "must differ from the unqualified key once a tenant is ambient"
+                );
+            },
+        );
     }
 
     #[test]
     fn tenant_qualify_bucket_key_does_not_confuse_tenant_and_id_boundaries_with_colons() {
         // A `:`-joined "tenant:id" is not injective: tenant="a:b" id="c" and
         // tenant="a" id="b:c" both render as "a:b:c".
-        let key_1 = crate::tenancy::CURRENT_TENANT.sync_scope(Some("a:b".to_owned()), || {
-            tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:c")
-        });
-        let key_2 = crate::tenancy::CURRENT_TENANT.sync_scope(Some("a".to_owned()), || {
-            tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:b:c")
-        });
+        let key_1 = crate::tenancy::CURRENT_TENANT
+            .sync_scope(Some(crate::tenancy::TenantId::new("a:b")), || {
+                tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:c")
+            });
+        let key_2 = crate::tenancy::CURRENT_TENANT
+            .sync_scope(Some(crate::tenancy::TenantId::new("a")), || {
+                tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:b:c")
+            });
         assert_ne!(
             key_1, key_2,
             "tenant \"a:b\" + id \"c\" must not produce the same bucket key as tenant \"a\" + \
@@ -2743,12 +2759,14 @@ mod tests {
     fn tenant_qualify_bucket_key_does_not_confuse_tenant_and_id_boundaries_with_nul() {
         // Session- and JWT-sourced tenants and `RateLimitPrincipal` ids can
         // contain `\0`, so a `\0` delimiter would not be injective either.
-        let key_1 = crate::tenancy::CURRENT_TENANT.sync_scope(Some("a".to_owned()), || {
-            tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:b\0c")
-        });
-        let key_2 = crate::tenancy::CURRENT_TENANT.sync_scope(Some("a\0b".to_owned()), || {
-            tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:c")
-        });
+        let key_1 = crate::tenancy::CURRENT_TENANT
+            .sync_scope(Some(crate::tenancy::TenantId::new("a")), || {
+                tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:b\0c")
+            });
+        let key_2 = crate::tenancy::CURRENT_TENANT
+            .sync_scope(Some(crate::tenancy::TenantId::new("a\0b")), || {
+                tenant_qualify_bucket_key(KeyStrategy::AuthenticatedPrincipal, "principal:c")
+            });
         assert_ne!(
             key_1, key_2,
             "tenant \"a\" + id \"b\\0c\" must not produce the same bucket key as tenant \

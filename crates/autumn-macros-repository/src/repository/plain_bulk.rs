@@ -82,9 +82,9 @@ pub(super) fn emit_plain_insert_many(
                 return Ok(Vec::new());
             }
             let tenant_id = if self.across_tenants {
-                ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                ::autumn_web::__private::current_tenant_string()
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };
@@ -173,9 +173,9 @@ pub(super) fn emit_plain_insert_many(
                 return Ok(Vec::new());
             }
             let tenant_id = if self.across_tenants {
-                ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                ::autumn_web::__private::current_tenant_string()
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };
@@ -414,9 +414,9 @@ pub(super) fn emit_plain_insert_many(
         let tenant_id_setup = if config.tenant_scoped {
             quote! {
                 let tenant_id = if self.across_tenants {
-                    ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    ::autumn_web::__private::current_tenant_string()
                 } else {
-                    let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    let t = ::autumn_web::__private::current_tenant_string()
                         .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                     ::core::option::Option::Some(t)
                 };
@@ -797,7 +797,7 @@ pub(super) fn emit_plain_mutate_many(
                 let tenant_id = if self.across_tenants {
                     ::core::option::Option::None
                 } else {
-                    let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    let t = ::autumn_web::__private::current_tenant_string()
                         .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                     ::core::option::Option::Some(t)
                 };
@@ -1024,7 +1024,7 @@ pub(super) fn emit_plain_mutate_many(
                 let tenant_id = if self.across_tenants {
                     ::core::option::Option::None
                 } else {
-                    let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    let t = ::autumn_web::__private::current_tenant_string()
                         .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                     ::core::option::Option::Some(t)
                 };
@@ -1356,7 +1356,7 @@ pub(super) fn emit_plain_mutate_many(
                 let tenant_id = if self.across_tenants {
                     ::core::option::Option::None
                 } else {
-                    let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                    let t = ::autumn_web::__private::current_tenant_string()
                         .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                     ::core::option::Option::Some(t)
                 };

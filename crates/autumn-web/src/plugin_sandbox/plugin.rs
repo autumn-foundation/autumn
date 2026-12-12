@@ -402,10 +402,7 @@ impl SandboxedPlugin {
         };
         let services = CapabilityServices {
             // Read here, not in the closure: see `serve`.
-            tenant: crate::tenancy::CURRENT_TENANT
-                .try_with(Clone::clone)
-                .ok()
-                .flatten(),
+            tenant: crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string),
             ..self.services.clone()
         };
         let host = Arc::clone(&self.host);
@@ -670,10 +667,7 @@ async fn serve_inner(
     // Read here, not inside the closure. `CURRENT_TENANT` is a task-local of this task; the
     // `spawn_blocking` thread has none, so every tenant would share the single-tenant namespace.
     let services = CapabilityServices {
-        tenant: crate::tenancy::CURRENT_TENANT
-            .try_with(Clone::clone)
-            .ok()
-            .flatten(),
+        tenant: crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string),
         ..services
     };
 

@@ -1691,7 +1691,7 @@ async fn a_tenant_scoped_repository_cannot_comment_across_the_tenant_boundary() 
 
     // Inside `acme`, the record is reachable.
     let comment = CURRENT_TENANT
-        .scope(Some("acme".to_owned()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             repo.add_comment(acme, author, "ours", None).await
         })
         .await
@@ -1700,16 +1700,18 @@ async fn a_tenant_scoped_repository_cannot_comment_across_the_tenant_boundary() 
 
     // From `globex`, it is `NotFound` before anything is written or read.
     let err = CURRENT_TENANT
-        .scope(Some("globex".to_owned()), async {
-            repo.add_comment(acme, author, "theirs", None).await
-        })
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("globex")),
+            async { repo.add_comment(acme, author, "theirs", None).await },
+        )
         .await
         .expect_err("another tenant's record must be out of reach");
     assert_eq!(err.status().as_u16(), 404);
     let err = CURRENT_TENANT
-        .scope(Some("globex".to_owned()), async {
-            repo.comment_thread(acme).await
-        })
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("globex")),
+            async { repo.comment_thread(acme).await },
+        )
         .await
         .expect_err("nor readable");
     assert_eq!(err.status().as_u16(), 404);
@@ -1730,7 +1732,7 @@ async fn across_tenants_sees_every_tenants_thread() {
     let acme = seed_tenanted(&mut conn, "cmt_tenanted", "acme", "theirs").await;
 
     CURRENT_TENANT
-        .scope(Some("acme".to_owned()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             repo.add_comment(acme, author, "ours", None).await
         })
         .await
@@ -1861,9 +1863,10 @@ fn read_as_acme(
 ) -> impl std::future::Future<Output = autumn_web::AutumnResult<Vec<CommentNode>>> + Send + 'static
 {
     let repo = PgCmtTenantedRepository::with_pool_untracked(pool.clone());
-    CURRENT_TENANT.scope(Some("acme".to_owned()), async move {
-        repo.comment_thread(parent).await
-    })
+    CURRENT_TENANT.scope(
+        Some(::autumn_web::tenancy::TenantId::new("acme")),
+        async move { repo.comment_thread(parent).await },
+    )
 }
 
 /// Control: a change that keeps the parent visible keeps the thread. This
@@ -1877,7 +1880,7 @@ async fn a_parent_change_that_keeps_visibility_keeps_the_thread() {
     let author = seed_user(&mut conn, "ada").await;
     let acme = seed_tenanted(&mut conn, "cmt_tenanted", "acme", "kept").await;
     CURRENT_TENANT
-        .scope(Some("acme".to_owned()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             repo.add_comment(acme, author, "ours", None).await
         })
         .await
@@ -1908,7 +1911,7 @@ async fn a_parent_moved_to_another_tenant_after_the_probe_serves_no_thread() {
     // finds this row and returns the thread.
     seed_tenanted(&mut conn, "cmt_tenanted", "acme", "stays").await;
     CURRENT_TENANT
-        .scope(Some("acme".to_owned()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             repo.add_comment(moved, author, "private", None).await
         })
         .await
@@ -2961,14 +2964,14 @@ async fn comment_thread_page_keeps_the_tenant_boundary() {
     let author = seed_user(&mut conn, "ada").await;
     let acme = seed_tenanted(&mut conn, "cmt_tenanted", "acme", "theirs").await;
     CURRENT_TENANT
-        .scope(Some("acme".to_owned()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             repo.add_comment(acme, author, "ours", None).await
         })
         .await
         .expect("same-tenant comment");
 
     let page = CURRENT_TENANT
-        .scope(Some("acme".to_owned()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             repo.comment_thread_page(acme, None, 10).await
         })
         .await
@@ -2976,9 +2979,10 @@ async fn comment_thread_page_keeps_the_tenant_boundary() {
     assert_eq!(roots(&page.nodes), vec!["ours"]);
 
     let err = CURRENT_TENANT
-        .scope(Some("globex".to_owned()), async {
-            repo.comment_thread_page(acme, None, 10).await
-        })
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("globex")),
+            async { repo.comment_thread_page(acme, None, 10).await },
+        )
         .await
         .expect_err("another tenant's thread");
     assert_eq!(err.status().as_u16(), 404);

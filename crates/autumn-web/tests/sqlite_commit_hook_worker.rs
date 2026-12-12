@@ -33,7 +33,7 @@ use std::time::Duration;
 use autumn_web::config::DatabaseConfig;
 use autumn_web::db::{RuntimeConnection, create_pool};
 use autumn_web::reexports::{diesel, diesel_async, serde_json, tokio, tokio_util};
-use autumn_web::tenancy::{CURRENT_TENANT, with_tenant};
+use autumn_web::tenancy::with_tenant;
 
 use diesel_async::RunQueryDsl as _;
 use diesel_async::pooled_connection::deadpool::Pool;
@@ -392,7 +392,8 @@ async fn queued_hook_survives_restart_and_is_delivered_exactly_once_on_sqlite() 
             let pool = runner_pool.clone();
             let observed = runner_observed.clone();
             async move {
-                let tenant = CURRENT_TENANT.try_with(Clone::clone).ok().flatten();
+                let tenant = ::autumn_web::tenancy::TenantId::current()
+                    .map(::autumn_web::tenancy::TenantId::into_string);
                 observed.lock().unwrap().push(tenant);
                 let repo = PgHookNoteRepository::with_pool_untracked(pool);
                 repo.save(&NewHookNote {

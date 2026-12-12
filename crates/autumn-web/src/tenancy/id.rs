@@ -47,11 +47,7 @@ impl TenantId {
     /// scope.
     #[must_use]
     pub fn current() -> Option<Self> {
-        super::CURRENT_TENANT
-            .try_with(Clone::clone)
-            .ok()
-            .flatten()
-            .map(Self)
+        super::CURRENT_TENANT.try_with(Clone::clone).ok().flatten()
     }
 
     /// The id as a string slice.
@@ -310,6 +306,33 @@ mod tests {
             .scope(None, async { TenantId::current() })
             .await;
         assert_eq!(none, None);
+    }
+
+    #[tokio::test]
+    async fn the_task_local_holds_the_typed_id() {
+        let held: Option<TenantId> = super::super::CURRENT_TENANT
+            .scope(Some(TenantId::new("acme")), async {
+                super::super::CURRENT_TENANT
+                    .try_with(Clone::clone)
+                    .ok()
+                    .flatten()
+            })
+            .await;
+        assert_eq!(held, Some(TenantId::new("acme")));
+    }
+
+    #[tokio::test]
+    async fn generated_code_reads_the_tenant_as_a_string() {
+        assert_eq!(crate::__private::current_tenant_string(), None);
+        let seen =
+            super::super::with_tenant("acme", async { crate::__private::current_tenant_string() })
+                .await;
+        assert_eq!(seen.as_deref(), Some("acme"));
+        // An empty id stays `Some("")`, apart from no tenant.
+        let empty =
+            super::super::with_tenant("", async { crate::__private::current_tenant_string() })
+                .await;
+        assert_eq!(empty.as_deref(), Some(""));
     }
 
     #[cfg(feature = "sqlite")]

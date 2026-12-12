@@ -196,7 +196,7 @@ pub fn untenanted_article(id: i64, title: &str, body: &str) -> TenantArticle {
 /// Run `future` inside `tenant`'s scope, exactly as the tenancy layer would.
 pub async fn with_tenant<T>(tenant: &str, future: impl Future<Output = T>) -> T {
     autumn_web::tenancy::CURRENT_TENANT
-        .scope(Some(tenant.to_owned()), future)
+        .scope(Some(autumn_web::tenancy::TenantId::from(tenant)), future)
         .await
 }
 

@@ -111,9 +111,9 @@ pub(super) fn emit_plain_save_update(
             use ::autumn_web::reexports::diesel_async::AsyncConnection;
             use ::autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
             let tenant_id = if self.across_tenants {
-                ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                ::autumn_web::__private::current_tenant_string()
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };
@@ -143,9 +143,9 @@ pub(super) fn emit_plain_save_update(
             use ::autumn_web::reexports::diesel::prelude::*;
             use ::autumn_web::reexports::diesel_async::RunQueryDsl;
             let tenant_id = if self.across_tenants {
-                ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                ::autumn_web::__private::current_tenant_string()
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };
@@ -346,7 +346,7 @@ pub(super) fn emit_plain_save_update(
             let tenant_id = if self.across_tenants {
                 ::core::option::Option::None
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };
@@ -426,7 +426,7 @@ pub(super) fn emit_plain_save_update(
             let tenant_id = if self.across_tenants {
                 ::core::option::Option::None
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };
@@ -761,7 +761,7 @@ pub(super) fn emit_plain_delete(
             let tenant_id = if self.across_tenants {
                 ::core::option::Option::None
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };

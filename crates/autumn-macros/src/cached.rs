@@ -652,10 +652,7 @@ fn generate_cache_body(
         // a tenancy-enabled request (or with tenancy disabled entirely) leaves
         // single-tenant apps' keys unchanged.
         let __autumn_tenant_key_component: ::core::option::Option<::std::string::String> =
-            ::autumn_web::tenancy::CURRENT_TENANT
-                .try_with(::std::clone::Clone::clone)
-                .ok()
-                .flatten();
+            ::autumn_web::__private::current_tenant_string();
         let __autumn_namespace: &::core::primitive::str = #id_expr;
         let __autumn_key = ::autumn_web::cache::make_cache_key(
             #id_expr,
