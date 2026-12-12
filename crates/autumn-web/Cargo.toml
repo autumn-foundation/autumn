@@ -796,6 +796,14 @@ name = "job_pg_drain"
 harness = false
 required-features = ["postgres"]
 
+# Transactional outbox workload for profilers: writes messages through
+# `Outbox::write`, then drains them through `outbox::drain` to an inbox
+# consumer. Needs a TLS-free Postgres in DATABASE_URL. See the file header.
+[[bench]]
+name = "outbox_relay"
+harness = false
+required-features = ["postgres"]
+
 # Outbound webhook transport workload for profilers: POSTs webhook-shaped
 # requests to an in-process receiver through the pinned send a delivery makes,
 # or through the pooled send as a reference. See the file header.

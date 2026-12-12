@@ -179,6 +179,71 @@ mod docker {
     }
 
     #[derive(diesel::QueryableByName)]
+    struct PreparedText {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        statement: String,
+    }
+
+    /// The per-message statements (write, inbox, mark sent) are prepared once
+    /// per connection and kept, so later runs skip the prepare round trip.
+    /// An uncached `sql_query` uses the unnamed statement, which
+    /// `pg_prepared_statements` does not list.
+    #[cfg(not(feature = "sqlite"))]
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_outbox_keeps_its_per_message_statements_prepared() {
+        use diesel_async::RunQueryDsl as _;
+        use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+
+        let shared = pool().await;
+        drop(shared);
+        let url = autumn_web::test::TestDb::shared().await.url().to_owned();
+        let manager = AsyncDieselConnectionManager::<autumn_web::db::RuntimeConnection>::new(url);
+        // One connection: every statement below runs on the one we inspect.
+        let pool: PgPool = Pool::builder(manager).max_size(1).build().unwrap();
+        let topic = "pg.prepared";
+        let log = Log::default();
+        let state = relay(&pool, topic, &log);
+
+        for n in 0..3 {
+            let id = write(&state, &format!("prepared-{n}"), topic).await;
+            let mut conn = pool.get().await.unwrap();
+            assert!(
+                !Inbox::new("pg-prepared")
+                    .seen(&mut conn, &id)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert_eq!(outbox::drain(&state, 100).await.unwrap(), 3);
+        assert_eq!(log.lock().unwrap().len(), 3);
+
+        let mut conn = pool.get().await.unwrap();
+        let prepared: Vec<String> =
+            diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+                .load::<PreparedText>(&mut *conn)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| row.statement)
+                .collect();
+        for start in [
+            "INSERT INTO autumn_outbox ",
+            "INSERT INTO autumn_inbox ",
+            "UPDATE autumn_outbox SET dispatched_at = ",
+        ] {
+            let count = prepared
+                .iter()
+                .filter(|statement| statement.starts_with(start))
+                .count();
+            assert_eq!(
+                count, 1,
+                "{start:?} is prepared once and kept: {prepared:#?}"
+            );
+        }
+    }
+
+    #[derive(diesel::QueryableByName)]
     struct IndexValid {
         #[diesel(sql_type = diesel::sql_types::Bool)]
         valid: bool,
