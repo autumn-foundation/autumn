@@ -724,4 +724,10 @@ mod tests {
         assert_eq!(None::<String>.search_text_value(), "");
         assert_eq!(Some("x".to_owned()).search_text_value(), "x");
     }
+
+    #[test]
+    fn a_typed_tenant_id_indexes_as_its_text() {
+        let tenant = crate::tenancy::TenantId::new("acme");
+        assert_eq!(tenant.search_text_value(), "acme");
+    }
 }

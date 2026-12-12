@@ -5698,4 +5698,10 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_typed_tenant_column_reads_as_its_text() {
+        let tenant = crate::tenancy::TenantId::new("acme");
+        assert_eq!(tenant.ledger_tenant_id(), "acme");
+    }
 }

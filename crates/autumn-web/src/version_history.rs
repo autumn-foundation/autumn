@@ -1983,4 +1983,12 @@ mod tests {
             assert_eq!(control, shard);
         }
     }
+
+    #[test]
+    fn a_typed_tenant_id_reads_as_its_text() {
+        let tenant = crate::tenancy::TenantId::new("acme");
+        assert_eq!(tenant.version_tenant_id(), Some("acme"));
+        assert_eq!(Some(tenant).version_tenant_id(), Some("acme"));
+        assert_eq!(None::<crate::tenancy::TenantId>.version_tenant_id(), None);
+    }
 }
