@@ -112,7 +112,6 @@ pub fn passed(log: &str) -> u64 {
 }
 
 fn run_gate(test: &str, target_dir: Option<&Path>, filter: &str, libtest: &[String]) -> Result<()> {
-    let name = short_name(filter);
     // Hold the temp dir until the log is read. It is used outside CI only.
     let scratch;
     let dir = if let Some(dir) = std::env::var_os("RUNNER_TEMP") {
@@ -121,13 +120,19 @@ fn run_gate(test: &str, target_dir: Option<&Path>, filter: &str, libtest: &[Stri
         scratch = smop::fs::temp_dir()?;
         scratch.path().to_path_buf()
     };
+    let cargo = sh::cargo().args(test_args(test, target_dir, filter, libtest));
+    run_logged(cargo, &dir, short_name(filter))
+}
+
+/// Runs `cmd`, tees its output to `dir/conformance-<name>.log`, and fails
+/// unless the log shows one passed test or more.
+///
+/// # Errors
+///
+/// Returns an error when `cmd` fails or when no test passed.
+pub fn run_logged(cmd: sh::CommandBuilder, dir: &Path, name: &str) -> Result<()> {
     let log = dir.join(format!("conformance-{name}.log"));
-    sh::cargo()
-        .args(test_args(test, target_dir, filter, libtest))
-        .stderr_to_stdout()
-        .log_stdout(&log)
-        .echo()
-        .run()?;
+    cmd.stderr_to_stdout().log_stdout(&log).echo().run()?;
     let output =
         std::fs::read_to_string(&log).with_context(|| format!("reading {}", log.display()))?;
     if passed(&output) == 0 {
@@ -137,11 +142,21 @@ fn run_gate(test: &str, target_dir: Option<&Path>, filter: &str, libtest: &[Stri
     Ok(())
 }
 
+/// Writes the crate that [`ConformanceStep::PrefetchTotp`] fetches.
+///
+/// # Errors
+///
+/// Returns an error when a file cannot be written.
+pub fn write_totp_crate(dir: &Path) -> Result<()> {
+    std::fs::write(dir.join("Cargo.toml"), TOTP_MANIFEST)?;
+    std::fs::create_dir_all(dir.join("src"))?;
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}\n")?;
+    Ok(())
+}
+
 fn prefetch_totp() -> Result<()> {
     let dir = smop::fs::temp_dir()?;
-    std::fs::write(dir.path().join("Cargo.toml"), TOTP_MANIFEST)?;
-    std::fs::create_dir_all(dir.path().join("src"))?;
-    std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\n")?;
+    write_totp_crate(dir.path())?;
     sh::cargo()
         .arg("fetch")
         .arg("--manifest-path")
@@ -214,6 +229,49 @@ mod tests {
             test_args("generate", None, "b", &[]),
             ["test", "-p", "autumn-cli", "--test", "generate", "b"]
         );
+    }
+
+    #[test]
+    fn the_totp_crate_is_a_binary_crate() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        write_totp_crate(dir.path()).expect("write");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Cargo.toml")).expect("manifest"),
+            TOTP_MANIFEST
+        );
+        assert!(dir.path().join("src/main.rs").is_file());
+    }
+
+    #[cfg(unix)]
+    fn shell(script: &str) -> sh::CommandBuilder {
+        sh::cmd("sh").args(["-c", script])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gate_with_a_passed_test_passes_and_keeps_its_log() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let cmd = shell("echo 'test result: ok. 1 passed; 0 failed' >&2");
+        run_logged(cmd, dir.path(), "one").expect("one test passed");
+        let log = std::fs::read_to_string(dir.path().join("conformance-one.log")).expect("log");
+        assert!(log.contains("1 passed"), "stderr goes to the log: {log}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gate_that_matched_nothing_fails() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let cmd = shell("echo 'test result: ok. 0 passed; 0 failed; 900 filtered out'");
+        let err = run_logged(cmd, dir.path(), "none").expect_err("zero tests");
+        assert!(err.to_string().contains("no tests ran for none"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_test_command_fails_the_gate() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let cmd = shell("echo 'test result: ok. 1 passed'; exit 101");
+        assert!(run_logged(cmd, dir.path(), "bad").is_err());
     }
 
     #[test]

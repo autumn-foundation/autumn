@@ -186,48 +186,95 @@ pub const fn needs_client_16(current: Option<u32>) -> bool {
     }
 }
 
-fn pg_client_16() -> Result<()> {
-    let bin = std::env::var_os("PG_CLIENT_16_BIN")
-        .map_or_else(|| PathBuf::from(PG_CLIENT_16_BIN), PathBuf::from);
-    if !bin.join("pg_restore").is_file() {
-        let current = sh::cmd("pg_restore")
-            .arg("--version")
-            .quiet()
-            .output()
-            .ok()
-            .and_then(|v| pg_major(&v));
-        if needs_client_16(current) && !install_client_16() {
-            let shown = current.map_or_else(|| "(none)".to_owned(), |v| v.to_string());
-            let message =
-                format!("could not install postgresql-client-16; the tests use pg_restore {shown}");
-            if std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted") {
+/// Where [`ensure_client_16`] looks and writes.
+#[derive(Debug, Clone)]
+pub struct PgHost {
+    /// The client 16 directory.
+    pub bin: PathBuf,
+    /// The `GITHUB_PATH` file, when the step runs in GitHub Actions.
+    pub github_path: Option<PathBuf>,
+    /// Whether the runner is GitHub-hosted. A failed install fails it.
+    pub hosted: bool,
+}
+
+/// The tool `name` of `bin` when it exists, else `name` from `PATH`.
+pub fn pg_tool(bin: &Path, name: &str) -> PathBuf {
+    let local = bin.join(name);
+    if local.is_file() {
+        local
+    } else {
+        PathBuf::from(name)
+    }
+}
+
+/// The message of a failed install, when the client on `PATH` is `current`.
+pub fn install_failure(current: Option<u32>) -> String {
+    let shown = current.map_or_else(|| "(none)".to_owned(), |v| v.to_string());
+    format!("could not install postgresql-client-16; the tests use pg_restore {shown}")
+}
+
+/// Installs client 16 when it is needed, then puts its directory on
+/// `GITHUB_PATH`.
+///
+/// `current` reads the major version of the `pg_restore` on `PATH`, and
+/// `install` installs client 16. Each runs only when it is needed.
+///
+/// # Errors
+///
+/// Returns an error when the install fails on a GitHub-hosted runner, or
+/// when `GITHUB_PATH` cannot be written.
+pub fn ensure_client_16(
+    host: &PgHost,
+    current: impl FnOnce() -> Option<u32>,
+    install: impl FnOnce() -> bool,
+) -> Result<()> {
+    if !host.bin.join("pg_restore").is_file() {
+        let current = current();
+        if needs_client_16(current) && !install() {
+            let message = install_failure(current);
+            if host.hosted {
                 println!("::error::{message}");
                 bail!("{message}");
             }
             println!("::warning::{message}");
         }
     }
-    let tool = |name: &str| {
-        let local = bin.join(name);
-        if local.is_file() {
-            local
-        } else {
-            PathBuf::from(name)
-        }
-    };
-    if bin.join("pg_restore").is_file()
-        && let Some(path) = std::env::var_os("GITHUB_PATH")
+    if host.bin.join("pg_restore").is_file()
+        && let Some(path) = &host.github_path
     {
         use std::io::Write as _;
         let mut file = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
-            .open(&path)
-            .with_context(|| format!("opening {}", Path::new(&path).display()))?;
-        writeln!(file, "{}", bin.display())?;
+            .open(path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        writeln!(file, "{}", host.bin.display())?;
     }
-    sh::cmd(tool("pg_dump")).arg("--version").run()?;
-    sh::cmd(tool("pg_restore")).arg("--version").run()
+    Ok(())
+}
+
+fn pg_client_16() -> Result<()> {
+    let host = PgHost {
+        bin: std::env::var_os("PG_CLIENT_16_BIN")
+            .map_or_else(|| PathBuf::from(PG_CLIENT_16_BIN), PathBuf::from),
+        github_path: std::env::var_os("GITHUB_PATH").map(PathBuf::from),
+        hosted: std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted"),
+    };
+    let current = || {
+        sh::cmd("pg_restore")
+            .arg("--version")
+            .quiet()
+            .output()
+            .ok()
+            .and_then(|v| pg_major(&v))
+    };
+    ensure_client_16(&host, current, install_client_16)?;
+    sh::cmd(pg_tool(&host.bin, "pg_dump"))
+        .arg("--version")
+        .run()?;
+    sh::cmd(pg_tool(&host.bin, "pg_restore"))
+        .arg("--version")
+        .run()
 }
 
 /// Installs `postgresql-client-16`. Returns whether it succeeded.
@@ -429,6 +476,74 @@ mod tests {
                 "`cargo xtask runner {name}` must parse: a workflow calls it"
             );
         }
+    }
+
+    fn pg_host(dir: &Path, with_restore: bool, hosted: bool) -> PgHost {
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        if with_restore {
+            std::fs::write(bin.join("pg_restore"), "").expect("fake pg_restore");
+        }
+        PgHost {
+            bin,
+            github_path: Some(dir.join("github_path")),
+            hosted,
+        }
+    }
+
+    #[test]
+    fn a_present_client_16_goes_on_the_path_without_an_install() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let host = pg_host(dir.path(), true, true);
+        ensure_client_16(
+            &host,
+            || panic!("no probe when client 16 exists"),
+            || panic!("no install when client 16 exists"),
+        )
+        .expect("ok");
+        let written = std::fs::read_to_string(dir.path().join("github_path")).expect("path file");
+        assert_eq!(written.trim(), host.bin.display().to_string());
+        assert_eq!(
+            pg_tool(&host.bin, "pg_restore"),
+            host.bin.join("pg_restore")
+        );
+        assert_eq!(pg_tool(&host.bin, "pg_dump"), PathBuf::from("pg_dump"));
+    }
+
+    #[test]
+    fn an_old_enough_client_needs_no_install_and_no_path() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let host = pg_host(dir.path(), false, true);
+        ensure_client_16(&host, || Some(16), || panic!("16 restores everywhere")).expect("ok");
+        assert!(!dir.path().join("github_path").exists());
+    }
+
+    #[test]
+    fn a_failed_install_fails_a_hosted_runner_only() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let hosted = pg_host(dir.path(), false, true);
+        let err = ensure_client_16(&hosted, || Some(18), || false).expect_err("hosted fails");
+        assert!(err.to_string().contains("pg_restore 18"), "{err}");
+        let own = pg_host(dir.path(), false, false);
+        ensure_client_16(&own, || None, || false).expect("self-hosted warns");
+        assert_eq!(
+            install_failure(None),
+            "could not install postgresql-client-16; the tests use pg_restore (none)"
+        );
+    }
+
+    #[test]
+    fn an_install_puts_the_new_client_on_the_path() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let host = pg_host(dir.path(), false, true);
+        let bin = host.bin.clone();
+        ensure_client_16(
+            &host,
+            || Some(18),
+            || std::fs::write(bin.join("pg_restore"), "").is_ok(),
+        )
+        .expect("ok");
+        assert!(dir.path().join("github_path").is_file());
     }
 
     #[test]
