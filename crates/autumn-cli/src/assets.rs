@@ -22,6 +22,10 @@
 //!   `http`, because the user gives that URL.
 //! - The CLI prints the source of each download.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;

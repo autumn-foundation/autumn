@@ -23,6 +23,8 @@ use std::process::Command;
 use sha2::{Digest, Sha256};
 
 use crate::edge_scan::{EdgeFn, EdgeScan};
+use crate::exit::Exit;
+use crate::routes::AppBinaryError;
 
 /// The cargo profile of an `autumn build`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -424,6 +426,59 @@ fn format_edge_success(names: &[&str], artifact: &Path, size_bytes: Option<u64>)
     )
 }
 
+/// Why `autumn build` failed.
+#[derive(Debug, thiserror::Error)]
+pub enum BuildError {
+    /// Cargo could not build the app, or the app could not be run.
+    #[error(transparent)]
+    App(#[from] AppBinaryError),
+    /// The edge flag and the `#[edge]` scan disagree.
+    #[error("\u{2717} {0}")]
+    EdgePlan(&'static str),
+    /// The capsule needs the WASI target, and it is not installed.
+    #[error(
+        "\u{2717} the `{EDGE_TARGET}` target is not installed, so the edge capsule cannot be \
+         compiled.\n  {EDGE_TARGET_HINT}"
+    )]
+    EdgeTargetMissing,
+    /// The app has `#[edge]` handlers and registers none of them.
+    #[error(
+        "\n\u{2717} found {count} #[edge] handler(s) but none are registered with \
+         edge_routes![]; the capsule would serve nothing.\n  Register them \
+         (`edge_routes![{names}]`) and pass the result to autumn_edge::serve() in \
+         src/bin/{EDGE_BIN}.rs."
+    )]
+    EdgeNotRegistered {
+        /// How many handlers the scan found.
+        count: usize,
+        /// Their names, joined with `, `.
+        names: String,
+    },
+    /// The capsule binary target cannot be found.
+    #[error("\n\u{2717} {0}")]
+    EdgeCapsule(String),
+    /// `cargo metadata` names no single binary to run.
+    #[error("\u{2717} {0}")]
+    Binary(String),
+    /// The static renderer ran and failed. It has printed why.
+    #[error("\n\u{2717} Static build failed")]
+    StaticRender,
+}
+
+impl From<BuildError> for Exit {
+    fn from(error: BuildError) -> Self {
+        match error {
+            BuildError::App(app) => app.into(),
+            other => Self::failure(other.to_string()),
+        }
+    }
+}
+
+/// The working directory.
+fn current_dir() -> Result<PathBuf, BuildError> {
+    std::env::current_dir().map_err(|e| AppBinaryError::CurrentDir(e).into())
+}
+
 /// The built app binary and how the static renderer would run it.
 struct OriginBinary<'a> {
     binary: &'a Path,
@@ -437,10 +492,16 @@ struct OriginBinary<'a> {
 /// Ask the app binary for its asset map and write it under `target/`.
 ///
 /// The capsule bakes the map in, so an `EdgeAssets` page links the same URLs
-/// on both lanes. On any failure this prints a warning and returns `None`:
-/// the capsule then has no map, and those pages fall through to the origin.
-fn write_edge_asset_map(origin: &OriginBinary<'_>) -> Option<PathBuf> {
-    let metadata = read_cargo_metadata();
+/// on both lanes. If the app cannot give the map, this prints a warning and
+/// returns `None`: the capsule then has no map, and those pages fall through
+/// to the origin. Only a failed `cargo metadata` is an error.
+fn write_edge_asset_map(origin: &OriginBinary<'_>) -> Result<Option<PathBuf>, BuildError> {
+    let metadata = read_cargo_metadata()?;
+    Ok(asset_map_in(&metadata, origin))
+}
+
+/// [`write_edge_asset_map`] after `cargo metadata` has run.
+fn asset_map_in(metadata: &serde_json::Value, origin: &OriginBinary<'_>) -> Option<PathBuf> {
     let target = metadata["target_directory"].as_str()?;
     let path = Path::new(target).join("autumn").join("edge-asset-map.txt");
     if let Some(dir) = path.parent()
@@ -516,10 +577,6 @@ fn run_with_timeout(cmd: &mut Command, limit: std::time::Duration) -> std::io::R
     }
 }
 
-/// Compile the edge capsule: validate registrations, resolve the bin target,
-/// run cargo, report the artifact. `run` checks the WASI target first.
-///
-/// Every failure exits 1 with a message that names the exact next action.
 /// Write the origin's asset map, then build the capsule with it baked in.
 ///
 /// The capsule belongs to the package `find_binary` resolved.
@@ -528,7 +585,7 @@ fn build_capsule_with_asset_map(
     (binary, manifest_dir, resolved_pkg): (&Path, Option<&PathBuf>, Option<&str>),
     scan: &EdgeScan,
     features: Option<&str>,
-) {
+) -> Result<(), BuildError> {
     let origin = OriginBinary {
         binary,
         debug: opts.profile.is_debug(),
@@ -537,36 +594,35 @@ fn build_capsule_with_asset_map(
         resolved_pkg,
         manifest_dir,
     };
-    let asset_map = write_edge_asset_map(&origin);
+    let asset_map = write_edge_asset_map(&origin)?;
     run_edge_capsule_build(
         scan,
         origin.package.or(origin.resolved_pkg),
         features,
         asset_map.as_deref(),
-    );
+    )
 }
 
+/// Compile the edge capsule: validate registrations, resolve the bin target,
+/// run cargo, report the artifact. `run` checks the WASI target first.
+///
+/// Every failure names the exact next action.
 fn run_edge_capsule_build(
     scan: &EdgeScan,
     package: Option<&str>,
     features: Option<&str>,
     asset_map: Option<&Path>,
-) {
+) -> Result<(), BuildError> {
     let served: Vec<&str> = scan
         .registered_fns()
         .iter()
         .map(|f| f.name.as_str())
         .collect();
     if served.is_empty() {
-        eprintln!(
-            "\n\u{2717} found {} #[edge] handler(s) but none are registered with edge_routes![]; \
-             the capsule would serve nothing.\n  \
-             Register them (`edge_routes![{}]`) and pass the result to autumn_edge::serve() in \
-             src/bin/{EDGE_BIN}.rs.",
-            scan.functions.len(),
-            scan.names().join(", "),
-        );
-        std::process::exit(1);
+        return Err(BuildError::EdgeNotRegistered {
+            count: scan.functions.len(),
+            names: scan.names().join(", "),
+        });
     }
 
     let unregistered = scan.unregistered();
@@ -574,26 +630,24 @@ fn run_edge_capsule_build(
         eprintln!("\n{}", format_unregistered_warning(&unregistered));
     }
 
-    let metadata = read_cargo_metadata();
-    let cwd = std::env::current_dir().expect("current dir");
-    let capsule =
-        resolve_edge_capsule_from_metadata(&metadata, package, &cwd).unwrap_or_else(|error| {
-            eprintln!("\n\u{2717} {error}");
-            std::process::exit(1);
-        });
+    let metadata = read_cargo_metadata()?;
+    let cwd = current_dir()?;
+    let capsule = resolve_edge_capsule_from_metadata(&metadata, package, &cwd)
+        .map_err(BuildError::EdgeCapsule)?;
 
     eprintln!("\nCompiling edge capsule ({EDGE_TARGET}, release profile)...");
-    run_cargo_or_exit(build_edge_cargo_command(
+    run_cargo(build_edge_cargo_command(
         package.or(Some(capsule.package.as_str())),
         features,
         asset_map,
-    ));
+    ))?;
 
     let size = std::fs::metadata(&capsule.artifact).ok().map(|m| m.len());
     eprintln!(
         "\n{}",
         format_edge_success(&served, &capsule.artifact, size)
     );
+    Ok(())
 }
 
 /// The feature names to pass to the edge scan for one build invocation: the
@@ -638,7 +692,7 @@ fn edge_scan_requested_features(features: Option<&str>, embed: bool) -> Vec<&str
 /// feature injection for an `--embed` build. Without it, a sole
 /// `#[cfg(feature = "embed-assets")] #[edge]` handler looks scanned-out and
 /// the embed build makes no capsule for it (Codex review on #2739, round 10).
-fn resolve_project_edge_scan(opts: &BuildOptions<'_>) -> EdgeScan {
+fn resolve_project_edge_scan(opts: &BuildOptions<'_>) -> Result<EdgeScan, BuildError> {
     let BuildOptions {
         profile,
         embed,
@@ -648,11 +702,11 @@ fn resolve_project_edge_scan(opts: &BuildOptions<'_>) -> EdgeScan {
         ..
     } = *opts;
     let debug = profile.is_debug();
-    let cwd = std::env::current_dir().expect("current dir");
+    let cwd = current_dir()?;
     let root = if package.is_none() && bin.is_none() && cwd.join("src").is_dir() {
         cwd
     } else {
-        find_binary(debug, package, bin)
+        find_binary(debug, package, bin)?
             .1
             .unwrap_or_else(|| cwd.clone())
     };
@@ -660,19 +714,24 @@ fn resolve_project_edge_scan(opts: &BuildOptions<'_>) -> EdgeScan {
     // A custom `[[bin]] path` for the capsule can live outside `src/`, which the scan's own
     // `src/` walk never reaches; see `resolve_edge_scan_with_extra_file`.
     let capsule_bin = crate::doctor::resolve_edge_capsule_bin(&root);
-    crate::edge_scan::resolve_edge_scan_with_extra_file(&root, &requested, capsule_bin.as_deref())
+    Ok(crate::edge_scan::resolve_edge_scan_with_extra_file(
+        &root,
+        &requested,
+        capsule_bin.as_deref(),
+    ))
 }
 
-/// Run a cargo command, exiting the process on failure.
+/// Run a cargo build command.
 ///
 /// Records the executables Cargo reports, so [`find_binary`] finds a binary
 /// under `<target>/<triple>/` (#2638).
-fn run_cargo_or_exit(mut cargo: Command) {
-    let status = crate::built_artifact::run_build(&mut cargo).expect("failed to run cargo build");
+fn run_cargo(mut cargo: Command) -> Result<(), AppBinaryError> {
+    let status =
+        crate::built_artifact::run_build(&mut cargo).map_err(AppBinaryError::BuildSpawn)?;
     if !status.success() {
-        eprintln!("\u{2717} Compilation failed");
-        std::process::exit(1);
+        return Err(AppBinaryError::BuildFailed);
     }
+    Ok(())
 }
 
 /// Build a self-contained release binary with `static/` (and its fingerprint
@@ -687,35 +746,38 @@ fn run_cargo_or_exit(mut cargo: Command) {
 ///    fingerprinted tree into the binary.
 ///
 /// `run` builds the edge capsule after this, when the plan asks for it.
-fn build_embedded(opts: &BuildOptions<'_>, profile: &str) {
+fn build_embedded(opts: &BuildOptions<'_>, profile: &str) -> Result<(), BuildError> {
     let (debug, package, bin) = (opts.profile.is_debug(), opts.package, opts.bin);
     // Resolve the selected package's directory so `-p <pkg>` fingerprints that
     // package's `static/` (which `embed_static!` reads via $CARGO_MANIFEST_DIR),
     // not whatever `static/` happens to sit next to the CLI's cwd.
-    let (_, manifest_dir, _) = find_binary(debug, package, bin);
-    let static_dir = manifest_dir
-        .unwrap_or_else(|| std::env::current_dir().expect("current dir"))
-        .join("static");
+    let (_, manifest_dir, _) = find_binary(debug, package, bin)?;
+    let static_dir = match manifest_dir {
+        Some(dir) => dir,
+        None => current_dir()?,
+    }
+    .join("static");
 
     eprintln!("Compiling ({profile} profile)...");
     // Phase 1: compile without embed-assets so build scripts populate static/. Extra features
     // are passed here too, or apps wiring ManagedPostgresPoolProvider fail to compile.
-    run_cargo_or_exit(build_cargo_command(&BuildOptions {
+    run_cargo(build_cargo_command(&BuildOptions {
         embed: false,
         ..*opts
-    }));
+    }))?;
 
     eprintln!("\nFingerprinting static assets for embedding...");
     fingerprint_assets_in(&static_dir);
 
     eprintln!("\nEmbedding assets and locales into the binary...");
     // Phase 3: recompile WITH embed-assets so include_dir! bakes the tree in.
-    run_cargo_or_exit(build_cargo_command(&BuildOptions {
+    run_cargo(build_cargo_command(&BuildOptions {
         embed: true,
         ..*opts
-    }));
+    }))?;
 
     eprintln!("\n\u{1F342} Build complete! Assets and locales embedded into the binary.");
+    Ok(())
 }
 
 /// Set up environment variables for the static-renderer command.
@@ -776,7 +838,12 @@ fn effective_package<'a>(
 }
 
 /// Run the static build pipeline.
-pub fn run(opts: &BuildOptions<'_>) {
+///
+/// # Errors
+///
+/// A [`BuildError`] when a compile, the edge capsule or the static render
+/// fails.
+pub fn run(opts: &BuildOptions<'_>) -> Result<(), BuildError> {
     let BuildOptions {
         profile: build_profile,
         embed,
@@ -805,24 +872,18 @@ pub fn run(opts: &BuildOptions<'_>) {
     // Before any cargo invocation: the scan is pure source reading, so a flag/scan conflict
     // (`--edge` with nothing to compile) is reported in milliseconds, not after a full native
     // build. `run_edge_capsule_build` compiles the capsule later.
-    let edge_scan = resolve_project_edge_scan(opts);
+    let edge_scan = resolve_project_edge_scan(opts)?;
     // A warning, not a stop: the scan reads every file under `src/`, also one
     // that no `mod` declares. rustc stops a real case with the macro's error.
     if let Some(warning) = format_unsupported_warning(&edge_scan.unsupported()) {
         eprintln!("{warning}\n");
     }
-    let plan = plan_edge_step(!edge_scan.is_empty(), edge, build_profile).unwrap_or_else(|error| {
-        eprintln!("\u{2717} {error}");
-        std::process::exit(1);
-    });
+    let plan =
+        plan_edge_step(!edge_scan.is_empty(), edge, build_profile).map_err(BuildError::EdgePlan)?;
     // Check the WASI target before any cargo build. Without it, the capsule
     // step fails only after the full native build.
     if plan == EdgePlan::Build && !edge_target_installed() {
-        eprintln!(
-            "\u{2717} the `{EDGE_TARGET}` target is not installed, so the edge capsule cannot be \
-             compiled.\n  {EDGE_TARGET_HINT}"
-        );
-        std::process::exit(1);
+        return Err(BuildError::EdgeTargetMissing);
     }
     if plan == EdgePlan::SkipDebug {
         eprintln!(
@@ -836,26 +897,26 @@ pub fn run(opts: &BuildOptions<'_>) {
     // (which needs `#[static_get]` routes and runtime state), so dynamic-server apps get a
     // single binary without a database or pre-render step.
     if embed {
-        build_embedded(opts, profile);
+        build_embedded(opts, profile)?;
         if plan == EdgePlan::Build {
-            let (binary, manifest_dir, resolved_pkg) = find_binary(debug, package, bin);
+            let (binary, manifest_dir, resolved_pkg) = find_binary(debug, package, bin)?;
             build_capsule_with_asset_map(
                 opts,
                 (&binary, manifest_dir.as_ref(), resolved_pkg.as_deref()),
                 &edge_scan,
                 edge_capsule_features(features, true).as_deref(),
-            );
+            )?;
         }
-        return;
+        return Ok(());
     }
 
     eprintln!("Compiling ({profile} profile)...");
-    run_cargo_or_exit(build_cargo_command(opts));
+    run_cargo(build_cargo_command(opts))?;
 
     // Resolve the selected package's directory before fingerprinting so that
     // when --bin selects a member of a workspace without -p, we fingerprint
     // that member's static/ tree rather than the workspace root's.
-    let (binary, manifest_dir, resolved_pkg) = find_binary(debug, package, bin);
+    let (binary, manifest_dir, resolved_pkg) = find_binary(debug, package, bin)?;
 
     // Release builds only. The runtime reads the manifest from disk, so fingerprinting after the
     // compile is fine, and the static renderer below then sees the hashed URLs.
@@ -881,7 +942,7 @@ pub fn run(opts: &BuildOptions<'_>) {
             (&binary, manifest_dir.as_ref(), resolved_pkg.as_deref()),
             &edge_scan,
             features,
-        );
+        )?;
     }
 
     eprintln!("\nRunning static renderer...\n");
@@ -902,17 +963,17 @@ pub fn run(opts: &BuildOptions<'_>) {
         resolved_pkg.as_deref(),
         manifest_dir.as_ref(),
     );
-    let status = cmd.status().unwrap_or_else(|e| {
-        eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-        std::process::exit(1);
-    });
+    let status = cmd.status().map_err(|source| AppBinaryError::Spawn {
+        binary: binary.clone(),
+        source,
+    })?;
 
     if !status.success() {
-        eprintln!("\n\u{2717} Static build failed");
-        std::process::exit(1);
+        return Err(BuildError::StaticRender);
     }
 
     eprintln!("\n\u{1F342} Build complete!");
+    Ok(())
 }
 
 /// Core fingerprinting implementation.
@@ -1105,37 +1166,29 @@ fn find_binary(
     debug: bool,
     package: Option<&str>,
     bin: Option<&str>,
-) -> (PathBuf, Option<PathBuf>, Option<String>) {
-    let metadata = read_cargo_metadata();
-    let cwd = std::env::current_dir().expect("current dir");
+) -> Result<BinaryLocation, BuildError> {
+    let metadata = read_cargo_metadata()?;
+    let cwd = current_dir()?;
 
-    let (path, manifest_dir, pkg) = resolve_binary_from_metadata(
-        &metadata, debug, package, bin, &cwd,
-    )
-    .unwrap_or_else(|error| {
-        eprintln!("\u{2717} {error}");
-        std::process::exit(1);
-    });
+    let (path, manifest_dir, pkg) =
+        resolve_binary_from_metadata(&metadata, debug, package, bin, &cwd)
+            .map_err(BuildError::Binary)?;
     // `build.target` moves the artifact under `<triple>/`; use Cargo's own path.
-    (crate::built_artifact::prefer_built(path), manifest_dir, pkg)
+    Ok((crate::built_artifact::prefer_built(path), manifest_dir, pkg))
 }
 
-/// Read `cargo metadata --no-deps` once, exiting with a clear message when the
-/// project's manifest cannot be read. Shared by the binary and edge-capsule
-/// target resolvers so both see the same workspace view.
-fn read_cargo_metadata() -> serde_json::Value {
-    let output = Command::new("cargo")
-        .args(["metadata", "--format-version=1", "--no-deps"])
-        .output()
-        .expect("failed to run cargo metadata");
+/// The binary, its package directory and its package name.
+type BinaryLocation = (PathBuf, Option<PathBuf>, Option<String>);
 
-    if !output.status.success() {
-        eprintln!("\u{2717} Failed to read cargo metadata");
-        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
-        std::process::exit(1);
-    }
-
-    serde_json::from_slice(&output.stdout).expect("parse cargo metadata")
+/// Read `cargo metadata --no-deps` once, failing with a clear message when
+/// the project's manifest cannot be read. Shared by the binary and
+/// edge-capsule target resolvers so both see the same workspace view.
+fn read_cargo_metadata() -> Result<serde_json::Value, AppBinaryError> {
+    crate::routes::read_metadata(Command::new("cargo").args([
+        "metadata",
+        "--format-version=1",
+        "--no-deps",
+    ]))
 }
 
 /// Return `true` when `pkg`'s target list contains a binary named `bin_name`.
@@ -2151,11 +2204,60 @@ mod tests {
     }
 
     #[test]
-    fn run_cargo_or_exit_succeeds_on_zero_exit() {
+    fn run_cargo_succeeds_on_zero_exit() {
         // `cargo build --help` exits 0 and accepts the added `--message-format`.
         let mut cmd = Command::new("cargo");
         cmd.args(["build", "--help"]);
-        run_cargo_or_exit(cmd);
+        run_cargo(cmd).expect("cargo build --help");
+    }
+
+    // `false` is a Unix command.
+    #[cfg(unix)]
+    #[test]
+    fn run_cargo_fails_on_a_failed_cargo() {
+        assert!(matches!(
+            run_cargo(Command::new("false")),
+            Err(AppBinaryError::BuildFailed)
+        ));
+    }
+
+    #[test]
+    fn run_cargo_fails_on_a_missing_cargo() {
+        assert!(matches!(
+            run_cargo(Command::new("/nonexistent/cargo")),
+            Err(AppBinaryError::BuildSpawn(_))
+        ));
+    }
+
+    #[test]
+    fn build_errors_keep_their_messages() {
+        let not_registered = BuildError::EdgeNotRegistered {
+            count: 2,
+            names: "a, b".to_owned(),
+        };
+        assert_eq!(
+            Exit::from(not_registered).message(),
+            Some(
+                "\n\u{2717} found 2 #[edge] handler(s) but none are registered with \
+                 edge_routes![]; the capsule would serve nothing.\n  Register them \
+                 (`edge_routes![a, b]`) and pass the result to autumn_edge::serve() in \
+                 src/bin/edge-capsule.rs."
+            )
+        );
+        assert_eq!(
+            BuildError::EdgeCapsule("no target".to_owned()).to_string(),
+            "\n\u{2717} no target"
+        );
+        assert_eq!(
+            BuildError::EdgePlan(EDGE_NO_ROUTES_ERROR).to_string(),
+            format!("\u{2717} {EDGE_NO_ROUTES_ERROR}")
+        );
+        let missing = BuildError::EdgeTargetMissing.to_string();
+        assert!(missing.starts_with(&format!("\u{2717} the `{EDGE_TARGET}` target")));
+        assert!(missing.ends_with(EDGE_TARGET_HINT));
+        let failed = Exit::from(BuildError::App(AppBinaryError::BuildFailed));
+        assert_eq!(failed.message(), Some("\u{2717} Compilation failed"));
+        assert_eq!(Exit::from(BuildError::StaticRender).code(), 1);
     }
 
     #[test]

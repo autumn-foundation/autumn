@@ -1,5 +1,9 @@
 //! `autumn generate service` -- emit a one-off operational service skeleton.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::Path;
 
 use super::emit::Plan;

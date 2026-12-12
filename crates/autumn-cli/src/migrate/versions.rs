@@ -27,6 +27,10 @@
 //! losing migration a deterministic substitute version so both still apply,
 //! regardless of whether the colliding authors ever coordinated.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;

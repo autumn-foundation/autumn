@@ -10,6 +10,10 @@
 //! rewrites them. The config file is the author's: it is written once, so
 //! a KV namespace id or a route added to it survives the next bundle.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::{Path, PathBuf};
 
 use autumn_edge::host::EdgeArtifact;

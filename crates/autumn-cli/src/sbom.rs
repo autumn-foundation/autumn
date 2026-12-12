@@ -26,6 +26,10 @@
 //! byte-identical for a given source tree and CLI version regardless of the
 //! order `cargo metadata` happens to emit packages in.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};

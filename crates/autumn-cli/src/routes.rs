@@ -650,7 +650,7 @@ pub fn find_resolved_binary_in_profile(
 }
 
 /// Run a `cargo metadata` command and parse its JSON.
-fn read_metadata(command: &mut Command) -> Result<serde_json::Value, AppBinaryError> {
+pub fn read_metadata(command: &mut Command) -> Result<serde_json::Value, AppBinaryError> {
     let output = command.output().map_err(AppBinaryError::MetadataSpawn)?;
     if !output.status.success() {
         return Err(AppBinaryError::MetadataFailed {

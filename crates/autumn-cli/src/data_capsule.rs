@@ -5,6 +5,10 @@
 //! secret. It prints one JSON line that starts with
 //! `AUTUMN_DATA_CAPSULE_REPORT=`, then exits.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::exit::OrExit as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

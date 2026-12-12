@@ -21,6 +21,10 @@
 //!
 //! See `docs/guide/data-classification.md`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::exit::OrExit as _;
 use autumn_web::classify::manifest::{DataFlowManifest, parse_manifest_dump};
 

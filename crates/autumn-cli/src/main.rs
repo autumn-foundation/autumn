@@ -1,3 +1,8 @@
+// A command returns its error to `main`, which is the one place that ends
+// the process. A module that still calls `process::exit` allows this lint at
+// its top, and a function here that still does allows it on itself.
+#![deny(clippy::exit)]
+
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -5941,6 +5946,7 @@ fn main() {
 /// Run one command. A failed command returns how the process ends, and
 /// `main` ends it.
 #[allow(clippy::too_many_lines)]
+#[allow(clippy::exit)]
 fn run_command(command: Commands) -> Result<(), exit::Exit> {
     match command {
         Commands::Build {
@@ -5959,7 +5965,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
             bin: bin.as_deref(),
             features: features.as_deref(),
             auditable,
-        }),
+        })?,
         Commands::Dev {
             package,
             show_config,
@@ -6653,7 +6659,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 strict: args.strict,
                 features,
                 release: args.release,
-            });
+            })?;
         }
         Commands::Graph(command) => run_graph(command)?,
         Commands::Contracts(ContractsSubcommands::Export {
@@ -6779,7 +6785,7 @@ fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         release: args.release,
                         profile: args.profile,
                     },
-                });
+                })?;
             }
             Some(RoutesSubcommands::Posture(command)) => {
                 let code = match &command {
@@ -7354,6 +7360,7 @@ fn run_task_command(
 /// before the write, and the compatibility answer comes from
 /// `plugin::wire_scaffold_plugins` reading the starter's real manifest
 /// afterwards.
+#[allow(clippy::exit)]
 fn resolve_scaffold_plugins(
     names: &[String],
     scaffold_autumn_web: Option<&str>,
@@ -7394,6 +7401,7 @@ fn resolve_scaffold_plugins(
 }
 
 /// Wire the preflighted plugins into the project `autumn new` just created.
+#[allow(clippy::exit)]
 fn wire_scaffold_plugins_into(project_name: &str, plugins: &[plugin::ScaffoldPlugin]) {
     if plugins.is_empty() {
         return;
@@ -7409,6 +7417,7 @@ fn wire_scaffold_plugins_into(project_name: &str, plugins: &[plugin::ScaffoldPlu
     }
 }
 
+#[allow(clippy::exit)]
 fn run_plugin_check_command(
     package: Option<&str>,
     bin: Option<&str>,
@@ -7453,6 +7462,7 @@ fn run_plugin_check_command(
     });
 }
 
+#[allow(clippy::exit)]
 fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) {
     routes::compile_binary(package, bin).or_exit();
     let binary = routes::find_binary(package, bin).or_exit();
@@ -7561,6 +7571,7 @@ fn run_routes_command(
     Ok(())
 }
 
+#[allow(clippy::exit)]
 fn run_release_command(cmd: ReleaseCommands) {
     match cmd {
         ReleaseCommands::Init {
@@ -7591,6 +7602,7 @@ fn run_release_command(cmd: ReleaseCommands) {
 /// beside it in [`deploy::DeployOptions`] (issue #1621, §3.1), so adding a flag
 /// never ripples through the action enum or its call sites. Every construction here
 /// spreads `..Default::default()` for the same reason.
+#[allow(clippy::exit)]
 fn run_deploy_command(cmd: &DeployCommands) {
     let (action, options) = match cmd {
         DeployCommands::Check => (
@@ -7683,6 +7695,7 @@ enum ApplyMode {
 }
 
 /// Resolve the current working directory, or print an error and exit(1).
+#[allow(clippy::exit)]
 fn resolve_cwd() -> std::path::PathBuf {
     std::env::current_dir().unwrap_or_else(|e| {
         eprintln!("Error: cannot determine current directory: {e}");
@@ -7693,6 +7706,7 @@ fn resolve_cwd() -> std::path::PathBuf {
 /// Execute or revert `plan` depending on `mode`, printing `Error: ...` and
 /// exiting non-zero on failure — the shared tail every `generate`/`destroy`
 /// subcommand arm ends with.
+#[allow(clippy::exit)]
 fn apply_plan(
     plan: Result<generate::emit::Plan, generate::GenerateError>,
     flags: generate::Flags,
@@ -7728,6 +7742,7 @@ fn run_plan(
               plan-then-apply dispatch — splitting the match itself would not make any \
               single arm clearer"
 )]
+#[allow(clippy::exit)]
 fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
     match cmd {
         GenerateCommands::Model {
@@ -8382,6 +8397,7 @@ fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
 }
 
 /// The value of `result`, or print its error and exit with status 1.
+#[allow(clippy::exit)]
 fn or_exit<T>(result: Result<T, String>) -> T {
     result.unwrap_or_else(|err| {
         eprintln!("error: {err}");

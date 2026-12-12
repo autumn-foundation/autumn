@@ -13,6 +13,10 @@
 //! - Logout clears the session data and rotates the ID, invalidating the old
 //!   session (old cookie cannot be replayed) while carrying a one-shot notice.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::Path;
 
 use super::emit::Plan;

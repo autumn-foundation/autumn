@@ -43,6 +43,10 @@
 //! Row movement uses `psql`'s `\copy` over a pipe (the same "shell out to the
 //! standard Postgres tool" approach `autumn migrate` takes with `diesel`).
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::process::{Command, Stdio};
 
 /// Parsed arguments for `autumn shard move-slot`.

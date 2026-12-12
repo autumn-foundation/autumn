@@ -17,6 +17,10 @@
 //! autumn experiments srm <name>                            # sample ratio mismatch check
 //! ```
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::pg::{self, ResultExt as _};
 use crate::srm;
 

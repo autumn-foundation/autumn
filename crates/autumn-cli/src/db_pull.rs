@@ -10,6 +10,10 @@
 //! No migration is written and no data is touched — the tables already exist.
 //! Errors are credential-safe: no variant ever embeds the resolved URL.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::BTreeMap;
 
 use diesel::{Connection as _, PgConnection, QueryableByName, RunQueryDsl as _, sql_query};

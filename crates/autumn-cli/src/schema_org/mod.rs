@@ -8,6 +8,10 @@
 //!
 //! The vocabulary is in [`vocab`]. See `docs/guide/schema-org.md`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 pub mod audit;
 pub mod vocab;
 
