@@ -879,6 +879,47 @@ CREATE TABLE IF NOT EXISTS autumn_sync_horizons (
 );
 ";
 
+/// Index for the `gc_tombstones` sweep. The sweep runs under the push
+/// advisory lock and selects `deleted AND version <= $1` across every scope;
+/// the `(scope, version)` index cannot serve that, so without this one each
+/// sweep reads the whole table while every push waits. The index holds only
+/// tombstones, so a push that writes a live row adds nothing to it.
+#[cfg(feature = "postgres")]
+const PG_TOMBSTONE_INDEX: &str = "autumn_sync_rows_tombstone_version_idx";
+
+/// The tombstone index, for a table [`PG_SCHEMA_DDL`] has just created: the
+/// table is empty, so the build is instant.
+#[cfg(feature = "postgres")]
+const PG_TOMBSTONE_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS \
+     autumn_sync_rows_tombstone_version_idx ON autumn_sync_rows (version) WHERE deleted";
+
+/// The tombstone index, for a table made before it existed. `CONCURRENTLY`
+/// blocks no writes, but it waits for every older transaction, so
+/// [`PgSyncBackend::ensure_schema`] runs it on a background thread. A failed
+/// build leaves an invalid index that `IF NOT EXISTS` then skips, and the
+/// sweep falls back to a full scan: drop the index and restart.
+#[cfg(feature = "postgres")]
+const PG_TOMBSTONE_INDEX_CONCURRENTLY_SQL: &str = "CREATE INDEX CONCURRENTLY IF NOT EXISTS \
+     autumn_sync_rows_tombstone_version_idx ON autumn_sync_rows (version) WHERE deleted";
+
+/// `true` when a relation named `name` exists. Same text as the outbox's
+/// probe, so both share one Ledger profile.
+#[cfg(feature = "postgres")]
+fn pg_relation_exists<C>(conn: &mut C, name: &str) -> diesel::QueryResult<bool>
+where
+    C: diesel::connection::LoadConnection<Backend = diesel::pg::Pg>,
+{
+    #[derive(QueryableByName)]
+    struct Present {
+        #[diesel(sql_type = Bool)]
+        present: bool,
+    }
+    sql_query("SELECT to_regclass($1) IS NOT NULL AS present")
+        .bind::<Text, _>(name)
+        .get_result::<Present>(conn)
+        .map(|row| row.present)
+}
+
 /// Well-known key for the transaction-scoped Postgres advisory lock
 /// ([`pg_advisory_xact_lock`]) taken at the top of every
 /// [`PgSyncBackend::apply_push`] transaction. The value is the ASCII bytes
@@ -1282,15 +1323,55 @@ impl PgSyncBackend {
     /// see zero schema churn. Blocking — run at startup (or inside
     /// `spawn_blocking`).
     ///
+    /// It also creates the index [`SyncBackend::gc_tombstones`] reads. A
+    /// new table gets it at once. A table made by an earlier release gets it
+    /// from a `CREATE INDEX CONCURRENTLY` on a background thread, and this
+    /// call returns without waiting: that build blocks no writes but waits
+    /// for every older transaction. A failed build is logged as a warning:
+    /// sync keeps working and the sweep scans the whole table.
+    ///
     /// # Errors
     ///
     /// Returns [`SyncError::Backend`] if the connection fails or the DDL
     /// cannot be applied.
     pub fn ensure_schema(&self) -> Result<(), SyncError> {
         use diesel::connection::SimpleConnection;
-        with_sync_pg_connection!(&self.database_url, |conn| {
-            conn.batch_execute(PG_SCHEMA_DDL).map_err(backend_err)
-        })
+        let build_in_background = with_sync_pg_connection!(&self.database_url, |conn| {
+            let table_existed =
+                pg_relation_exists(conn, "autumn_sync_rows").map_err(backend_err)?;
+            conn.batch_execute(PG_SCHEMA_DDL).map_err(backend_err)?;
+            if !table_existed {
+                conn.batch_execute(PG_TOMBSTONE_INDEX_SQL)
+                    .map_err(backend_err)?;
+                return Ok(false);
+            }
+            pg_relation_exists(conn, PG_TOMBSTONE_INDEX)
+                .map(|present| !present)
+                .map_err(backend_err)
+        })?;
+        if build_in_background {
+            let database_url = self.database_url.clone();
+            let spawned = std::thread::Builder::new()
+                .name("autumn-sync-tombstone-index".into())
+                .spawn(move || {
+                    let built: Result<(), SyncError> =
+                        with_sync_pg_connection!(&database_url, |conn| {
+                            conn.batch_execute(PG_TOMBSTONE_INDEX_CONCURRENTLY_SQL)
+                                .map_err(backend_err)
+                        });
+                    if let Err(error) = built {
+                        tracing::warn!(
+                            %error,
+                            "could not build {PG_TOMBSTONE_INDEX}; gc_tombstones scans the \
+                             whole table. Drop the index if it is left invalid, then restart"
+                        );
+                    }
+                });
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "could not start the build of {PG_TOMBSTONE_INDEX}");
+            }
+        }
+        Ok(())
     }
 }
 

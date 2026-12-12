@@ -8,7 +8,7 @@ tables = [
   "autumn_sync_rows",
 ]
 indexes = [
-  "autumn_sync_rows_scope_version_idx",
+  "autumn_sync_rows_tombstone_version_idx",
 ]
 findings = []
 notes = ""
@@ -20,7 +20,7 @@ function = "autumn_web::sync::server::PgSyncBackend::gc_tombstones"
 [plan]
 status = "ok"
 method = "EXPLAIN (GENERIC_PLAN, COSTS OFF)"
-planned_on = "test database, Postgres 16"
+planned_on = "schema mirror of a Postgres 11 test database"
 generic = [
   "Delete on autumn_sync_rows",
   "  ->  Seq Scan on autumn_sync_rows",
@@ -29,8 +29,7 @@ generic = [
 index_forced = [
   "Delete on autumn_sync_rows",
   "  ->  Bitmap Heap Scan on autumn_sync_rows",
-  "        Recheck Cond: (version <= $1)",
-  "        Filter: deleted",
-  "        ->  Bitmap Index Scan on autumn_sync_rows_scope_version_idx",
+  "        Recheck Cond: ((version <= $1) AND deleted)",
+  "        ->  Bitmap Index Scan on autumn_sync_rows_tombstone_version_idx",
   "              Index Cond: (version <= $1)",
 ]

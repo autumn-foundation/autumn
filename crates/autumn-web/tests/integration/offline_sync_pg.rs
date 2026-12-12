@@ -55,3 +55,116 @@ async fn pg_backend_passes_conformance() {
     .await
     .expect("conformance suite");
 }
+
+/// `gc_tombstones` reads `deleted AND version <= $1` across every scope
+/// while it holds the push lock. `ensure_schema` creates a partial index on
+/// tombstones for that: at once on a new table, and with a background
+/// `CREATE INDEX CONCURRENTLY` on a table an earlier release made without
+/// it. The sweep must plan on it and still drop exactly the tombstones at or
+/// below the bound.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_tombstone_index_backs_the_gc_sweep() {
+    use autumn_web::sync::SyncBackend as _;
+    use diesel::connection::SimpleConnection as _;
+    use diesel::prelude::*;
+
+    #[derive(QueryableByName)]
+    struct Valid {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        valid: bool,
+    }
+    #[derive(QueryableByName)]
+    struct PlanLine {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        #[diesel(column_name = "QUERY PLAN")]
+        line: String,
+    }
+    #[derive(QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    fn index_valid(conn: &mut PgConnection) -> Option<bool> {
+        diesel::sql_query(
+            "SELECT indisvalid AS valid FROM pg_index \
+             WHERE indexrelid = to_regclass('autumn_sync_rows_tombstone_version_idx')",
+        )
+        .get_result::<Valid>(conn)
+        .optional()
+        .expect("read pg_index")
+        .map(|row| row.valid)
+    }
+
+    let container = Postgres::default()
+        .start()
+        .await
+        .expect("failed to start postgres container");
+    let host = container.get_host().await.expect("host");
+    let port = container.get_host_port_ipv4(5432).await.expect("port");
+    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+
+    tokio::task::spawn_blocking(move || {
+        let backend = PgSyncBackend::new(url.clone());
+        backend.ensure_schema().expect("ensure schema");
+        let mut conn = PgConnection::establish(&url).expect("db connection");
+        assert_eq!(
+            index_valid(&mut conn),
+            Some(true),
+            "a new table gets the tombstone index before ensure_schema returns"
+        );
+
+        // A table from an earlier release: no tombstone index, rows already in it.
+        conn.batch_execute(
+            "DROP INDEX autumn_sync_rows_tombstone_version_idx;
+             INSERT INTO autumn_sync_rows
+               (scope, collection, pk, payload, version, deleted, updated_at, created_version)
+             SELECT 'tenant-' || (g % 20), 'notes', 'pk-' || g,
+                    CASE WHEN g % 10 = 0 THEN NULL
+                         ELSE jsonb_build_object('body', repeat(md5(g::text), 12)) END,
+                    g, g % 10 = 0, now(), g
+             FROM generate_series(1, 5000) g;
+             ANALYZE autumn_sync_rows;",
+        )
+        .expect("seed an index-less table");
+        assert_eq!(index_valid(&mut conn), None);
+
+        backend
+            .ensure_schema()
+            .expect("ensure schema on an existing table");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while index_valid(&mut conn) != Some(true) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the background build never produced a valid tombstone index"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        let plan: Vec<String> = diesel::sql_query(
+            "EXPLAIN (COSTS OFF) DELETE FROM autumn_sync_rows \
+             WHERE deleted AND version <= 100 RETURNING scope, version",
+        )
+        .load::<PlanLine>(&mut conn)
+        .expect("explain the sweep")
+        .into_iter()
+        .map(|row| row.line)
+        .collect();
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("autumn_sync_rows_tombstone_version_idx")),
+            "the sweep must read the tombstone index, got:\n{}",
+            plan.join("\n")
+        );
+
+        let removed = backend.gc_tombstones(100).expect("gc_tombstones");
+        assert_eq!(removed, 10, "versions 10, 20, ..., 100 are the tombstones");
+        let left = diesel::sql_query("SELECT count(*) AS n FROM autumn_sync_rows")
+            .get_result::<Count>(&mut conn)
+            .expect("count rows")
+            .n;
+        assert_eq!(left, 4990, "live rows and later tombstones survive");
+    })
+    .await
+    .expect("tombstone index test");
+}
