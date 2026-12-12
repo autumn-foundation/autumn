@@ -3757,6 +3757,26 @@ SCOPE_HEAD = re.compile(r'\b(mod|fn|impl)\b')
 FN_RETURN = re.compile(r'\bfn\s+(\w+)\s*(?:<(?:[^<>]|<[^<>]*>)*>)?\s*\(')
 
 
+def _ok_type(ret):
+    """The success type of a `Result<T, E>` return, else `ret` unchanged.
+
+    A factory that can fail still returns an environment: `fn f() ->
+    Result<DotenvOsEnv, E>` binds one at `let env = f()?`.
+    """
+    m = re.match(r'^(?:(?:std|core)::result::)?Result\s*<(.*)>$', ret.strip())
+    if not m:
+        return ret
+    depth = 0
+    for i, ch in enumerate(m.group(1)):
+        if ch in '<([':
+            depth += 1
+        elif ch in '>)]':
+            depth -= 1
+        elif ch == ',' and depth == 0:
+            return m.group(1)[:i].strip()
+    return m.group(1).strip()
+
+
 def _fn_returns(masked):
     """`[(name, return type, offset)]` for every function that declares one."""
     out = []
@@ -4523,7 +4543,7 @@ def accessor(root, test_files=frozenset()):
         for name, ret, offset in returns.get(rel, ()):
             if _scope_at(spans, offset) != at:
                 continue
-            bare = re.sub(r'^(?:impl|dyn)\s+', '', ret).strip()
+            bare = re.sub(r'^(?:impl|dyn)\s+', '', _ok_type(ret)).strip()
             kind = bare.split('::')[-1].split('<')[0].strip()
             path = bare[:len(bare) - len(bare.split('::')[-1])]
             if kind == 'Env' or (kind in types and (
@@ -7965,6 +7985,13 @@ def self_test():
              'fn d() -> u64 { 0 }\n')],
          [('a', 'autumn_web::dotenv::DotenvOsEnv'), ('b', 'impl Env'),
           ('d', 'u64')])
+    case('a fallible factory returns the success type',
+         [_ok_type(t) for t in (
+             'Result<autumn_web::dotenv::DotenvOsEnv, DotenvError>',
+             'std::result::Result<impl Env, E>',
+             'Result<HashMap<String, u8>, E>', 'Option<OsEnv>', 'u64')],
+         ['autumn_web::dotenv::DotenvOsEnv', 'impl Env',
+          'HashMap<String, u8>', 'Option<OsEnv>', 'u64'])
     case('that read survives the lexical scoping',
          'AUTUMN_OFFSITE_MULTIPART_PART_SIZE_BYTES' in swept, True)
     case('a binding scope is the function it is written in',
