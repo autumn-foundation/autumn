@@ -19,7 +19,6 @@
 //! the offline snapshot cannot see (for example a `#[belongs_to]` foreign key
 //! or a hand-written migration).
 
-use super::SchemaError;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -54,22 +53,20 @@ pub fn replay(
     url: &str,
     migrations_dir: &Path,
     schemas: &[String],
-) -> Result<Replay, SchemaError> {
+) -> Result<Replay, String> {
     let dev_backend = match autumn_web::config::DatabaseBackend::detect(url) {
         Some(autumn_web::config::DatabaseBackend::Postgres) => Backend::Postgres,
         Some(autumn_web::config::DatabaseBackend::Sqlite) => Backend::Sqlite,
         None => {
-            return Err(SchemaError::Failed(
-                "--dev-url must be a `postgres://` or `sqlite:` database URL".to_owned(),
-            ));
+            return Err("--dev-url must be a `postgres://` or `sqlite:` database URL".to_owned());
         }
     };
     if dev_backend != backend {
-        return Err(SchemaError::Failed(format!(
+        return Err(format!(
             "--dev-url is a {} database, but the schema backend is {}",
             backend_label(dev_backend),
             backend_label(backend)
-        )));
+        ));
     }
     match backend {
         Backend::Postgres => replay_postgres(url, migrations_dir, schemas),
@@ -175,14 +172,12 @@ fn scratch_name() -> String {
 }
 
 /// `url` with its database name set to `name`. Query parameters stay.
-fn scratch_url(url: &str, name: &str) -> Result<String, SchemaError> {
-    let mut parsed = url::Url::parse(url)
-        .map_err(|_| {
-            "--dev-url must be a `postgres://` URL (a key-value connection string is not \
+fn scratch_url(url: &str, name: &str) -> Result<String, String> {
+    let mut parsed = url::Url::parse(url).map_err(|_| {
+        "--dev-url must be a `postgres://` URL (a key-value connection string is not \
          supported)"
-                .to_owned()
-        })
-        .map_err(SchemaError::Failed)?;
+            .to_owned()
+    })?;
     parsed.set_path(&format!("/{name}"));
     Ok(parsed.to_string())
 }
@@ -210,36 +205,32 @@ impl Drop for ScratchDatabase {
     }
 }
 
-fn replay_postgres(
-    url: &str,
-    migrations_dir: &Path,
-    schemas: &[String],
-) -> Result<Replay, SchemaError> {
+fn replay_postgres(url: &str, migrations_dir: &Path, schemas: &[String]) -> Result<Replay, String> {
     use crate::schema::introspect;
     let name = scratch_name();
     let target = scratch_url(url, &name)?;
-    let mut admin = introspect::connect_postgres(url).map_err(SchemaError::failed)?;
+    let mut admin = introspect::connect_postgres(url).map_err(|e| e.to_string())?;
     diesel::sql_query(format!("CREATE DATABASE {name}"))
         .execute(&mut admin)
         .map_err(|e| {
-            SchemaError::Failed(format!(
+            format!(
                 "could not create the scratch database `{name}` on the --dev-url server \
                  (the role needs CREATEDB): {e}"
-            ))
+            )
         })?;
     // Declared before `conn`, so it is dropped (and the database with it) last.
     let _scratch = ScratchDatabase { admin, name };
-    let mut conn = introspect::connect_postgres(&target).map_err(SchemaError::failed)?;
+    let mut conn = introspect::connect_postgres(&target).map_err(|e| e.to_string())?;
     // A bare name in a migration lands in `public`. A migration may name a
     // schema, which introspection reads when it is in `schemas`.
     diesel::sql_query("SET search_path TO public")
         .execute(&mut conn)
-        .map_err(|e| SchemaError::Failed(format!("could not set the replay search_path: {e}")))?;
+        .map_err(|e| format!("could not set the replay search_path: {e}"))?;
     apply_migrations(&mut conn, migrations_dir)?;
-    let scope = introspect::schema_scope(schemas).map_err(SchemaError::failed)?;
+    let scope = introspect::schema_scope(schemas).map_err(|e| e.to_string())?;
     Ok(Replay {
         tables: introspect::introspect_postgres_conn_in(&mut conn, schemas)
-            .map_err(SchemaError::failed)?,
+            .map_err(|e| e.to_string())?,
         other_relations: relation_names(
             &mut conn,
             // Indexes too: one on a view or a table that introspection
@@ -263,14 +254,13 @@ fn replay_postgres(
 }
 
 #[cfg(feature = "sqlite")]
-fn replay_sqlite(migrations_dir: &Path) -> Result<Replay, SchemaError> {
+fn replay_sqlite(migrations_dir: &Path) -> Result<Replay, String> {
     use crate::schema::introspect;
-    let mut conn = diesel::SqliteConnection::establish(":memory:").map_err(|e| {
-        SchemaError::Failed(format!("could not open an in-memory SQLite database: {e}"))
-    })?;
+    let mut conn = diesel::SqliteConnection::establish(":memory:")
+        .map_err(|e| format!("could not open an in-memory SQLite database: {e}"))?;
     apply_migrations(&mut conn, migrations_dir)?;
     Ok(Replay {
-        tables: introspect::introspect_sqlite_conn(&mut conn).map_err(SchemaError::failed)?,
+        tables: introspect::introspect_sqlite_conn(&mut conn).map_err(|e| e.to_string())?,
         other_relations: relation_names(
             &mut conn,
             "SELECT name FROM sqlite_master WHERE type = 'view'",
@@ -280,12 +270,12 @@ fn replay_sqlite(migrations_dir: &Path) -> Result<Replay, SchemaError> {
 
 /// The default build targets Postgres only and has no `SQLite` driver.
 #[cfg(not(feature = "sqlite"))]
-fn replay_sqlite(_migrations_dir: &Path) -> Result<Replay, SchemaError> {
-    Err(SchemaError::Failed(
+fn replay_sqlite(_migrations_dir: &Path) -> Result<Replay, String> {
+    Err(
         "--dev-url with a SQLite URL needs a CLI built with `--features sqlite` \
          (this build targets Postgres only)"
             .to_owned(),
-    ))
+    )
 }
 
 #[derive(QueryableByName)]
@@ -295,20 +285,20 @@ struct NameRow {
 }
 
 /// The `name` column of `query`, as a set.
-fn relation_names<C: Connection>(conn: &mut C, query: &str) -> Result<BTreeSet<String>, SchemaError>
+fn relation_names<C: Connection>(conn: &mut C, query: &str) -> Result<BTreeSet<String>, String>
 where
     NameRow: QueryableByName<C::Backend>,
     diesel::query_builder::SqlQuery: diesel::query_dsl::LoadQuery<'static, C, NameRow>,
 {
     let rows: Vec<NameRow> = diesel::sql_query(query)
         .load(conn)
-        .map_err(|e| SchemaError::Failed(format!("could not read the replayed relations: {e}")))?;
+        .map_err(|e| format!("could not read the replayed relations: {e}"))?;
     Ok(rows.into_iter().map(|r| r.name).collect())
 }
 
 /// Apply the migrations in `migrations_dir` (none when it does not exist), as
 /// `autumn schema migrate` does.
-fn apply_migrations<C>(conn: &mut C, migrations_dir: &Path) -> Result<(), SchemaError>
+fn apply_migrations<C>(conn: &mut C, migrations_dir: &Path) -> Result<(), String>
 where
     C: Connection + MigrationHarness<C::Backend>,
     FileBasedMigrations: diesel::migration::MigrationSource<C::Backend>,
@@ -317,18 +307,14 @@ where
         return Ok(());
     }
     let migrations = FileBasedMigrations::from_path(migrations_dir).map_err(|e| {
-        SchemaError::Failed(format!(
+        format!(
             "failed to read migrations directory {}: {e}",
             migrations_dir.display()
-        ))
+        )
     })?;
     conn.run_pending_migrations(migrations)
         .map(|_| ())
-        .map_err(|e| {
-            SchemaError::Failed(format!(
-                "the --dev-url replay of the migrations failed: {e}"
-            ))
-        })
+        .map_err(|e| format!("the --dev-url replay of the migrations failed: {e}"))
 }
 
 #[cfg(test)]
@@ -407,7 +393,7 @@ mod tests {
             "postgres://u:pw@db:5433/autumn_replay_1_2?sslmode=disable"
         );
         let err = scratch_url("host=db dbname=dev", "x").unwrap_err();
-        assert!(err.to_string().contains("postgres://"), "{err}");
+        assert!(err.contains("postgres://"), "{err}");
         let name = scratch_name();
         assert!(
             name.starts_with("autumn_replay_")
@@ -422,26 +408,17 @@ mod tests {
     fn a_dev_url_for_another_backend_is_refused() {
         let dir = tempfile::tempdir().expect("tempdir");
         let err = replay(Backend::Postgres, "sqlite://dev.db", dir.path(), &[]).unwrap_err();
-        assert!(
-            err.to_string().contains("SQLite") && err.to_string().contains("Postgres"),
-            "{err}"
-        );
+        assert!(err.contains("SQLite") && err.contains("Postgres"), "{err}");
         let err = replay(Backend::Sqlite, "postgres://localhost/dev", dir.path(), &[]).unwrap_err();
-        assert!(
-            err.to_string().contains("SQLite") && err.to_string().contains("Postgres"),
-            "{err}"
-        );
+        assert!(err.contains("SQLite") && err.contains("Postgres"), "{err}");
     }
 
     #[test]
     fn a_dev_url_that_is_not_a_database_url_is_refused() {
         let dir = tempfile::tempdir().expect("tempdir");
         let err = replay(Backend::Postgres, "mysql://u:pw@host/db", dir.path(), &[]).unwrap_err();
-        assert!(err.to_string().contains("--dev-url"), "{err}");
-        assert!(
-            !err.to_string().contains("pw@"),
-            "the URL must not leak: {err}"
-        );
+        assert!(err.contains("--dev-url"), "{err}");
+        assert!(!err.contains("pw@"), "the URL must not leak: {err}");
     }
 
     #[test]
@@ -454,9 +431,9 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert!(err.to_string().contains("127.0.0.1"), "{err}");
+        assert!(err.contains("127.0.0.1"), "{err}");
         assert!(
-            !err.to_string().contains("s3cr3t_pw"),
+            !err.contains("s3cr3t_pw"),
             "the password must not leak: {err}"
         );
     }
@@ -466,7 +443,7 @@ mod tests {
     fn sqlite_replay_needs_the_sqlite_feature() {
         let dir = tempfile::tempdir().expect("tempdir");
         let err = replay(Backend::Sqlite, "sqlite::memory:", dir.path(), &[]).unwrap_err();
-        assert!(err.to_string().contains("--features sqlite"), "{err}");
+        assert!(err.contains("--features sqlite"), "{err}");
     }
 
     #[cfg(feature = "sqlite")]
@@ -521,7 +498,7 @@ mod tests {
             let migrations = root.path().join("migrations");
             migration(&migrations, "2026-01-01-000000_bad", "CREATE TABLE (;");
             let err = replay(Backend::Sqlite, "sqlite::memory:", &migrations, &[]).unwrap_err();
-            assert!(err.to_string().contains("replay"), "{err}");
+            assert!(err.contains("replay"), "{err}");
         }
 
         #[test]

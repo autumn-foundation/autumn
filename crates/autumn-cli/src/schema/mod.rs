@@ -211,7 +211,7 @@ pub enum SchemaAction {
 ///
 /// Returns why the action stopped. `main` prints it and exits 1.
 pub fn run(action: SchemaAction) -> Result<(), SchemaError> {
-    match action {
+    let result = match action {
         SchemaAction::Parse { path } => run_parse(&path).map(|json| println!("{json}")),
         SchemaAction::Snapshot {
             from,
@@ -250,9 +250,12 @@ pub fn run(action: SchemaAction) -> Result<(), SchemaError> {
             &schemas,
         ),
         SchemaAction::Migrate { profile } => migrate::run_migrate(profile.as_deref()),
-        SchemaAction::Doctor { profile, json } => doctor::run_doctor(profile.as_deref(), json),
-        SchemaAction::Width { path, max, all } => width::run_width(&path, max, all),
-    }
+        SchemaAction::Doctor { profile, json } => {
+            return doctor::run_doctor(profile.as_deref(), json);
+        }
+        SchemaAction::Width { path, max, all } => return width::run_width(&path, max, all),
+    };
+    result.map_err(SchemaError::Failed)
 }
 
 /// Map the CLI's runtime [`autumn_web::config::DatabaseBackend`] onto the
@@ -296,7 +299,7 @@ fn backend_for_url(project_root: &Path, profile: Option<&str>, url: Option<&str>
 ///
 /// Takes an explicit `project_root` (rather than reading the process CWD) so it
 /// is testable without mutating the current directory.
-fn resolve_default_models_path(project_root: &Path) -> Result<PathBuf, SchemaError> {
+fn resolve_default_models_path(project_root: &Path) -> Result<PathBuf, String> {
     let dir = project_root.join("src").join("models");
     if dir.is_dir() {
         return Ok(dir);
@@ -305,7 +308,11 @@ fn resolve_default_models_path(project_root: &Path) -> Result<PathBuf, SchemaErr
     if file.is_file() {
         return Ok(file);
     }
-    Err(SchemaError::NoModels { dir, file })
+    Err(format!(
+        "no models found at {} or {} — pass --from to point at your models file or directory",
+        dir.display(),
+        file.display()
+    ))
 }
 
 /// Resolve the declarative models source only when it actually exists.
@@ -351,14 +358,14 @@ const fn needs_project_root(
 /// reasons, the message names `--backend` so the user can either run from the
 /// root or opt out of detection; otherwise it is the generic project-root
 /// message (a default path, not the backend, forced the requirement).
-fn project_root_required_error(backend_is_a_reason: bool) -> SchemaError {
-    SchemaError::Failed(if backend_is_a_reason {
+fn project_root_required_error(backend_is_a_reason: bool) -> String {
+    if backend_is_a_reason {
         "cannot auto-detect the database backend outside the project root — \
          run from the project root or pass --backend pg|sqlite"
             .to_string()
     } else {
         crate::generate::GenerateError::NotInProject.to_string()
-    })
+    }
 }
 
 /// Assemble a snapshot from the declared models and either write it to `out`
@@ -380,10 +387,9 @@ fn run_snapshot(
     out: Option<&Path>,
     backend: Option<BackendArg>,
     stdout: bool,
-) -> Result<(), SchemaError> {
-    let project_root = std::env::current_dir().map_err(|e| {
-        SchemaError::Failed(format!("failed to resolve the current directory: {e}"))
-    })?;
+) -> Result<(), String> {
+    let project_root = std::env::current_dir()
+        .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
 
     // Any defaulted input (source, output file or backend) needs the cwd to be the project root.
     // Without `--backend`, a subdirectory has no `autumn.toml` / `.env`, so detection would
@@ -405,7 +411,7 @@ fn run_snapshot(
         Backend::from,
     );
 
-    let parsed = parse_models_path(&models_path, backend).map_err(SchemaError::failed)?;
+    let parsed = parse_models_path(&models_path, backend).map_err(|e| e.to_string())?;
     for diag in &parsed.diagnostics {
         eprintln!("warning: {}", diag.message);
     }
@@ -417,7 +423,7 @@ fn run_snapshot(
     }
 
     let out_path = out.map_or_else(|| PathBuf::from(SNAPSHOT_DEFAULT_PATH), Path::to_path_buf);
-    snapshot::write_snapshot(&out_path, &snapshot).map_err(SchemaError::failed)?;
+    snapshot::write_snapshot(&out_path, &snapshot).map_err(|e| e.to_string())?;
     println!(
         "wrote schema snapshot for {} table(s) to {}",
         snapshot.tables.len(),
@@ -445,10 +451,9 @@ fn run_pull(
     backend: Option<BackendArg>,
     dry_run: bool,
     schemas: &[String],
-) -> Result<(), SchemaError> {
-    let project_root = std::env::current_dir().map_err(|e| {
-        SchemaError::Failed(format!("failed to resolve the current directory: {e}"))
-    })?;
+) -> Result<(), String> {
+    let project_root = std::env::current_dir()
+        .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
     pull_at(&project_root, profile, out, backend, dry_run, schemas)
 }
 
@@ -461,18 +466,16 @@ fn pull_at(
     backend: Option<BackendArg>,
     dry_run: bool,
     schemas: &[String],
-) -> Result<(), SchemaError> {
+) -> Result<(), String> {
     crate::generate::ensure_project_root(project_root)
-        .map_err(|_| SchemaError::failed(crate::generate::GenerateError::NotInProject))?;
+        .map_err(|_| crate::generate::GenerateError::NotInProject.to_string())?;
 
     // Resolve the primary URL exactly as the other schema commands do.
-    let url = crate::migrate::resolve_primary_url(profile)
-        .ok_or_else(|| {
-            "no database URL configured — set AUTUMN_DATABASE__URL or DATABASE_URL, or add a \
+    let url = crate::migrate::resolve_primary_url(profile).ok_or_else(|| {
+        "no database URL configured — set AUTUMN_DATABASE__URL or DATABASE_URL, or add a \
          [database] primary_url to autumn.toml"
-                .to_string()
-        })
-        .map_err(SchemaError::Failed)?;
+            .to_string()
+    })?;
 
     // Unless `--backend` is given, the profile-resolved URL's scheme is authoritative.
     let backend: Backend = backend.map_or_else(
@@ -491,7 +494,7 @@ fn pull_at(
     if let Some(existing) = &existing
         && existing.backend != backend
     {
-        return Err(SchemaError::Failed(format!(
+        return Err(format!(
             "refusing to overwrite the existing snapshot at {} (backend {:?}) with a {:?} pull \
              — the snapshot is provider-locked to {:?}. Point --out elsewhere or remove the \
              mismatched snapshot first.",
@@ -499,7 +502,7 @@ fn pull_at(
             existing.backend,
             backend,
             existing.backend
-        )));
+        ));
     }
 
     // The SQLite arm compiles only with the `sqlite` feature; without it a SQLite backend fails
@@ -512,19 +515,19 @@ fn pull_at(
             all.extend(schemas.iter().cloned());
             all.sort();
             all.dedup();
-            introspect::introspect_postgres_in(&url, &all).map_err(SchemaError::failed)?
+            introspect::introspect_postgres_in(&url, &all).map_err(|e| e.to_string())?
         }
         #[cfg(feature = "sqlite")]
-        Backend::Sqlite => introspect::introspect_sqlite(&url).map_err(SchemaError::failed)?,
+        Backend::Sqlite => introspect::introspect_sqlite(&url).map_err(|e| e.to_string())?,
         #[cfg(not(feature = "sqlite"))]
         Backend::Sqlite => {
-            return Err(SchemaError::Failed(
+            return Err(
                 "`autumn schema pull` detected a SQLite backend, but this CLI build targets \
                  Postgres only. Rebuild with `--features sqlite` to introspect a SQLite \
                  database (the sqlite backend-flip must never be co-built with the default \
                  Postgres backend). No snapshot was written."
                     .to_string(),
-            ));
+            );
         }
     };
     let snapshot = SchemaSnapshot::new(backend, tables);
@@ -542,7 +545,7 @@ fn pull_at(
         );
     }
 
-    snapshot::write_snapshot(&out_path, &snapshot).map_err(SchemaError::failed)?;
+    snapshot::write_snapshot(&out_path, &snapshot).map_err(|e| e.to_string())?;
     println!(
         "pulled schema snapshot for {} table(s) from the database to {}",
         snapshot.tables.len(),
@@ -721,17 +724,16 @@ struct DiffArgs<'a> {
     dev_url: Option<&'a str>,
 }
 
-fn run_diff(args: &DiffArgs<'_>) -> Result<(), SchemaError> {
-    let project_root = std::env::current_dir().map_err(|e| {
-        SchemaError::Failed(format!("failed to resolve the current directory: {e}"))
-    })?;
+fn run_diff(args: &DiffArgs<'_>) -> Result<(), String> {
+    let project_root = std::env::current_dir()
+        .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
     diff_at(&project_root, args)
 }
 
 /// The body of [`run_diff`], taking an explicit `project_root` (rather than the
 /// process CWD) so the command wiring is testable without mutating the current
 /// directory.
-fn diff_at(project_root: &Path, args: &DiffArgs<'_>) -> Result<(), SchemaError> {
+fn diff_at(project_root: &Path, args: &DiffArgs<'_>) -> Result<(), String> {
     diff_at_with(project_root, args, &write_file_atomic)
 }
 
@@ -756,7 +758,7 @@ fn diff_at_with(
     project_root: &Path,
     args: &DiffArgs<'_>,
     write_schema_rs: &dyn Fn(&Path, &str) -> std::io::Result<()>,
-) -> Result<(), SchemaError> {
+) -> Result<(), String> {
     let DiffArgs {
         from,
         snapshot: snapshot_path,
@@ -790,7 +792,7 @@ fn diff_at_with(
         Some(path) => path.to_path_buf(),
         None => resolve_default_models_path(project_root)?,
     };
-    let desired = parse_models_path(&models_path, backend).map_err(SchemaError::failed)?;
+    let desired = parse_models_path(&models_path, backend).map_err(|e| e.to_string())?;
     for d in &desired.diagnostics {
         eprintln!("warning: {}", d.message);
     }
@@ -829,9 +831,9 @@ fn diff_at_with(
         }
         return Ok(());
     }
-    diff::guard_plan(&plan, opts).map_err(SchemaError::failed)?;
+    diff::guard_plan(&plan, opts).map_err(|e| e.to_string())?;
     if let Some(clash) = relation_clash(&plan, &baseline_tables, &other_relations) {
-        return Err(SchemaError::Failed(clash));
+        return Err(clash);
     }
 
     // A SQLite table-recreate needs the full desired and baseline tables, and the
@@ -840,8 +842,8 @@ fn diff_at_with(
     let renamed = rename::renamed_baseline(&baseline_tables, &plan.changes);
     let ctx =
         diff::SchemaContext::from_tables(&desired.tables, &renamed).with_skipped_decimals(&desired);
-    let up = diff::emit_up_sql_with_context(&plan, &ctx).map_err(SchemaError::failed)?;
-    let down = diff::emit_down_sql_with_context(&plan, &ctx).map_err(SchemaError::failed)?;
+    let up = diff::emit_up_sql_with_context(&plan, &ctx).map_err(|e| e.to_string())?;
+    let down = diff::emit_down_sql_with_context(&plan, &ctx).map_err(|e| e.to_string())?;
 
     if !write_migration {
         print!("{}", diff::describe_plan(&plan));
@@ -892,7 +894,7 @@ fn commit_empty_plan(
     adopted: Option<&SchemaSnapshot>,
     sync: Option<&(PathBuf, schema_rs::SchemaRsSync)>,
     write_schema_rs: &dyn Fn(&Path, &str) -> std::io::Result<()>,
-) -> Result<(), SchemaError> {
+) -> Result<(), String> {
     commit_outputs(snapshot_path, adopted, None, sync, write_schema_rs)?;
     if adopted.is_some() {
         println!("recorded the managed models in {}", snapshot_path.display());
@@ -948,7 +950,7 @@ fn commit_outputs(
     migration: Option<&Path>,
     sync: Option<&(PathBuf, schema_rs::SchemaRsSync)>,
     write_schema_rs: &dyn Fn(&Path, &str) -> std::io::Result<()>,
-) -> Result<(), SchemaError> {
+) -> Result<(), String> {
     let remove_migration = || {
         if let Some(dir) = migration {
             let _ = std::fs::remove_dir_all(dir);
@@ -959,19 +961,19 @@ fn commit_outputs(
         && let Err(e) = snapshot::write_snapshot(snapshot_path, snapshot)
     {
         remove_migration();
-        return Err(SchemaError::failed(e));
+        return Err(e.to_string());
     }
     if let Err(e) = apply_schema_rs(sync, write_schema_rs) {
         remove_migration();
         if snapshot.is_some() && restore_file(snapshot_path, old_snapshot.as_deref()).is_err() {
-            return Err(SchemaError::Failed(format!(
+            return Err(format!(
                 "{e}; could not restore the snapshot at {} — check it",
                 snapshot_path.display()
-            )));
+            ));
         }
-        return Err(SchemaError::Failed(format!(
+        return Err(format!(
             "{e}; the migration and the snapshot were not changed"
-        )));
+        ));
     }
     Ok(())
 }
@@ -989,7 +991,7 @@ fn plan_schema_rs(
     project_root: &Path,
     desired: &parse::ParsedSchema,
     plan: &MigrationPlan,
-) -> Result<Option<(PathBuf, schema_rs::SchemaRsSync)>, SchemaError> {
+) -> Result<Option<(PathBuf, schema_rs::SchemaRsSync)>, String> {
     let path = project_root.join(schema_rs::SCHEMA_RS_PATH);
     let existing = match std::fs::read_to_string(&path) {
         Ok(existing) => existing,
@@ -1002,12 +1004,7 @@ fn plan_schema_rs(
             }
             return Ok(None);
         }
-        Err(e) => {
-            return Err(SchemaError::Failed(format!(
-                "failed to read {}: {e}",
-                path.display()
-            )));
-        }
+        Err(e) => return Err(format!("failed to read {}: {e}", path.display())),
     };
     let sync = schema_rs::sync_for_plan(&existing, desired, plan);
     for (table, reason) in &sync.skipped {
@@ -1034,12 +1031,11 @@ fn plan_schema_rs(
 fn apply_schema_rs(
     sync: Option<&(PathBuf, schema_rs::SchemaRsSync)>,
     write: &dyn Fn(&Path, &str) -> std::io::Result<()>,
-) -> Result<(), SchemaError> {
+) -> Result<(), String> {
     let Some((path, sync)) = sync else {
         return Ok(());
     };
-    write(path, &sync.text)
-        .map_err(|e| SchemaError::Failed(format!("failed to write {}: {e}", path.display())))
+    write(path, &sync.text).map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
 
 /// Put `path` back to the bytes in `old`. Remove it when `old` is `None`.
@@ -1076,12 +1072,12 @@ fn load_diff_snapshot(
     snapshot_path: &Path,
     backend: Backend,
     optional: bool,
-) -> Result<Option<SchemaSnapshot>, SchemaError> {
+) -> Result<Option<SchemaSnapshot>, String> {
     match snapshot::load_snapshot(snapshot_path) {
         Ok(snapshot) => {
             snapshot
                 .ensure_backend_matches(backend)
-                .map_err(SchemaError::failed)?;
+                .map_err(|e| e.to_string())?;
             Ok(Some(snapshot))
         }
         Err(snapshot::SnapshotError::Io { source, .. })
@@ -1090,13 +1086,13 @@ fn load_diff_snapshot(
             if optional {
                 Ok(None)
             } else {
-                Err(SchemaError::Failed(format!(
+                Err(format!(
                     "no schema snapshot at {} — run `autumn schema snapshot` first to create the diff baseline",
                     snapshot_path.display()
-                )))
+                ))
             }
         }
-        Err(other) => Err(SchemaError::failed(other)),
+        Err(other) => Err(other.to_string()),
     }
 }
 
@@ -1119,7 +1115,7 @@ fn replay_baseline(
     backend: Backend,
     snapshot: Option<&SchemaSnapshot>,
     desired: &parse::ParsedSchema,
-) -> Result<shadow::Replay, SchemaError> {
+) -> Result<shadow::Replay, String> {
     let schemas = table_schemas(
         desired
             .tables
@@ -1447,7 +1443,7 @@ fn write_migration_dir(
     suffix: &str,
     up: &str,
     down: &str,
-) -> Result<std::path::PathBuf, SchemaError> {
+) -> Result<std::path::PathBuf, String> {
     write_migration_dir_with(project_root, ts, suffix, up, down, |path, contents| {
         std::fs::write(path, contents)
     })
@@ -1473,20 +1469,20 @@ fn write_migration_dir_with<W>(
     up: &str,
     down: &str,
     write: W,
-) -> Result<std::path::PathBuf, SchemaError>
+) -> Result<std::path::PathBuf, String>
 where
     W: Fn(&Path, &str) -> std::io::Result<()>,
 {
     let migrations_dir = project_root.join("migrations");
     let dir = migrations_dir.join(format!("{ts}_{suffix}"));
     std::fs::create_dir_all(&migrations_dir).map_err(|e| {
-        SchemaError::Failed(format!(
+        format!(
             "failed to create migrations directory {}: {e}",
             migrations_dir.display()
-        ))
+        )
     })?;
     std::fs::create_dir(&dir).map_err(|e| {
-        SchemaError::Failed(if e.kind() == std::io::ErrorKind::AlreadyExists {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
             format!(
                 "refusing to overwrite existing migration directory {}; a migration with this \
                  timestamp and name already exists",
@@ -1497,15 +1493,13 @@ where
                 "failed to create migration directory {}: {e}",
                 dir.display()
             )
-        })
+        }
     })?;
     // The exclusive `create_dir` means this call owns `dir`. On a write failure remove it, so no
     // partial migration trips the collision guard on retry.
-    let write_both = || -> Result<(), SchemaError> {
-        write(&dir.join("up.sql"), up)
-            .map_err(|e| SchemaError::Failed(format!("failed to write up.sql: {e}")))?;
-        write(&dir.join("down.sql"), down)
-            .map_err(|e| SchemaError::Failed(format!("failed to write down.sql: {e}")))?;
+    let write_both = || -> Result<(), String> {
+        write(&dir.join("up.sql"), up).map_err(|e| format!("failed to write up.sql: {e}"))?;
+        write(&dir.join("down.sql"), down).map_err(|e| format!("failed to write down.sql: {e}"))?;
         Ok(())
     };
     if let Err(e) = write_both() {
@@ -1518,16 +1512,16 @@ where
 /// Parse a file or directory and render the tables as pretty JSON, surfacing any
 /// per-field diagnostics on stderr. Split out (returning `Result`) so it is
 /// testable without a process exit.
-fn run_parse(path: &Path) -> Result<String, SchemaError> {
+fn run_parse(path: &Path) -> Result<String, String> {
     // `parse` has no backend flag; it tags the IR as Postgres.
     let backend = Backend::Postgres;
-    let parsed = parse_models_path(path, backend).map_err(SchemaError::failed)?;
+    let parsed = parse_models_path(path, backend).map_err(|e| e.to_string())?;
 
     for diag in &parsed.diagnostics {
         eprintln!("warning: {}", diag.message);
     }
 
-    serde_json::to_string_pretty(&parsed.tables).map_err(SchemaError::failed)
+    serde_json::to_string_pretty(&parsed.tables).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1601,8 +1595,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err.to_string().contains("does not match")
-                && err.to_string().to_lowercase().contains("backend"),
+            err.contains("does not match") && err.to_lowercase().contains("backend"),
             "backend mismatch surfaced: {err}"
         );
     }
@@ -1625,7 +1618,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err.to_string().contains("autumn schema snapshot"),
+            err.contains("autumn schema snapshot"),
             "friendly 'run snapshot first' message: {err}"
         );
     }
@@ -1883,9 +1876,9 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(!err.to_string().contains("autumn schema snapshot"), "{err}");
+        assert!(!err.contains("autumn schema snapshot"), "{err}");
         assert!(
-            err.to_string().contains("127.0.0.1") && !err.to_string().contains("pw_do_not_leak"),
+            err.contains("127.0.0.1") && !err.contains("pw_do_not_leak"),
             "{err}"
         );
     }
@@ -2340,7 +2333,7 @@ mod tests {
         // not "not found", also as root.
         std::fs::create_dir_all(root.path().join(schema_rs::SCHEMA_RS_PATH)).unwrap();
         let err = diff_at(root.path(), &write_args()).unwrap_err();
-        assert!(err.to_string().contains("schema.rs"), "{err}");
+        assert!(err.contains("schema.rs"), "{err}");
         assert!(!root.path().join("migrations").exists());
         assert_eq!(std::fs::read_to_string(&snapshot_path).unwrap(), before);
     }
@@ -2404,7 +2397,7 @@ mod tests {
         })
         .unwrap_err();
         assert!(
-            err.to_string().contains("schema.rs") && err.to_string().contains("disk full"),
+            err.contains("schema.rs") && err.contains("disk full"),
             "{err}"
         );
         let leftover: Vec<_> = std::fs::read_dir(root.path().join("migrations"))
@@ -2446,8 +2439,7 @@ mod tests {
         )
         .expect_err("second write to the same dir must be refused");
         assert!(
-            err.to_string().contains("refusing to overwrite")
-                && err.to_string().contains("add_body"),
+            err.contains("refusing to overwrite") && err.contains("add_body"),
             "clear refusal naming the colliding dir: {err}"
         );
 
@@ -2495,7 +2487,7 @@ mod tests {
         )
         .expect_err("down.sql write failure must propagate");
         assert!(
-            err.to_string().contains("down.sql") && err.to_string().contains("simulated disk full"),
+            err.contains("down.sql") && err.contains("simulated disk full"),
             "original write error is surfaced: {err}"
         );
 
@@ -2538,7 +2530,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err.to_string().contains("--allow-destructive"),
+            err.contains("--allow-destructive"),
             "refusal names the flag: {err}"
         );
 
@@ -2630,7 +2622,7 @@ mod tests {
 
     #[test]
     fn root_required_error_names_backend_when_detection_is_a_reason() {
-        let msg = project_root_required_error(true).to_string();
+        let msg = project_root_required_error(true);
         assert!(
             msg.contains("--backend"),
             "guides the user to --backend: {msg}"
@@ -2644,7 +2636,7 @@ mod tests {
     #[test]
     fn root_required_error_is_generic_when_backend_is_explicit() {
         // With `--backend` given, only a default path needs the root: no `--backend` hint.
-        let msg = project_root_required_error(false).to_string();
+        let msg = project_root_required_error(false);
         assert!(!msg.contains("--backend"), "no --backend hint: {msg}");
         assert!(
             msg.contains("Autumn project"),
@@ -2756,7 +2748,7 @@ mod tests {
 
         let err = resolve_default_models_path(root.path()).unwrap_err();
         assert!(
-            err.to_string().contains("--from"),
+            err.contains("--from"),
             "error tells the user to pass --from"
         );
     }

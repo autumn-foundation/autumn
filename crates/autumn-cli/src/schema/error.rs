@@ -8,18 +8,6 @@ use crate::exit::Exit;
 /// prints it after `error: `.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SchemaError {
-    /// `--from` was not given, and the app has no models to read.
-    #[error(
-        "no models found at {} or {} — pass --from to point at your models file or directory",
-        dir.display(),
-        file.display()
-    )]
-    NoModels {
-        /// The `src/models` directory that was looked for.
-        dir: PathBuf,
-        /// The `src/models.rs` file that was looked for.
-        file: PathBuf,
-    },
     /// A path that must be a directory is not one.
     #[error("{} is not a directory", .0.display())]
     NotADirectory(PathBuf),
@@ -34,10 +22,10 @@ pub enum SchemaError {
     Failed(String),
 }
 
-impl SchemaError {
-    /// Another error, by its text.
-    pub fn failed(error: impl std::fmt::Display) -> Self {
-        Self::Failed(error.to_string())
+/// A failed step's message. Most steps describe their failure in a sentence.
+impl From<String> for SchemaError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
     }
 }
 
@@ -69,20 +57,7 @@ mod tests {
     }
 
     #[test]
-    fn no_models_names_both_layouts() {
-        let error = SchemaError::NoModels {
-            dir: "src/models".into(),
-            file: "src/models.rs".into(),
-        };
-        assert_eq!(
-            error.to_string(),
-            "no models found at src/models or src/models.rs — pass --from to point at your \
-             models file or directory"
-        );
-    }
-
-    #[test]
     fn a_failed_step_prints_its_text() {
-        assert_eq!(SchemaError::failed("boom").to_string(), "boom");
+        assert_eq!(SchemaError::from("boom".to_owned()).to_string(), "boom");
     }
 }

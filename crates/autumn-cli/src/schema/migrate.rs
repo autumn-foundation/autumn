@@ -27,7 +27,6 @@
 //! `SQLite` backend yields a clear "rebuild with `--features sqlite`" error; no
 //! `SQLite` symbol is referenced unless the feature is on.
 
-use super::SchemaError;
 use std::path::Path;
 
 use autumn_schema_core::Backend;
@@ -52,19 +51,18 @@ use super::snapshot::{SNAPSHOT_DEFAULT_PATH, SnapshotError, load_snapshot};
 /// Returns a message when the command is run outside a project, the database URL
 /// cannot be resolved, the snapshot's dialect does not match the detected
 /// backend (provider-lock), or a migration fails to apply.
-pub fn run_migrate(profile: Option<&str>) -> Result<(), SchemaError> {
-    let project_root = std::env::current_dir().map_err(|e| {
-        SchemaError::Failed(format!("failed to resolve the current directory: {e}"))
-    })?;
+pub fn run_migrate(profile: Option<&str>) -> Result<(), String> {
+    let project_root = std::env::current_dir()
+        .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
     migrate_at(&project_root, profile)
 }
 
 /// The body of [`run_migrate`] taking an explicit `project_root` so the wiring is
 /// testable without mutating the process CWD (mirrors `diff_at` in the parent
 /// module).
-fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), SchemaError> {
+fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), String> {
     crate::generate::ensure_project_root(project_root)
-        .map_err(|_| SchemaError::failed(crate::generate::GenerateError::NotInProject))?;
+        .map_err(|_| crate::generate::GenerateError::NotInProject.to_string())?;
 
     // Resolve the primary URL exactly as `autumn migrate` does.
     let url = crate::migrate::resolve_primary_url(profile);
@@ -86,13 +84,11 @@ fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), SchemaEr
     }
 
     // Checked after the provider lock so a dialect mismatch is reported first.
-    let url = url
-        .ok_or_else(|| {
-            "no database URL configured — set AUTUMN_DATABASE__URL or DATABASE_URL, or add a \
+    let url = url.ok_or_else(|| {
+        "no database URL configured — set AUTUMN_DATABASE__URL or DATABASE_URL, or add a \
          [database] primary_url to autumn.toml"
-                .to_string()
-        })
-        .map_err(SchemaError::Failed)?;
+            .to_string()
+    })?;
 
     // An unreadable `migrations/` is an error, never "nothing to apply": skipping it would let a
     // deployment boot against an outdated schema.
@@ -103,10 +99,10 @@ fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), SchemaEr
             return Ok(());
         }
         MigrationsDir::Unreadable(e) => {
-            return Err(SchemaError::Failed(format!(
+            return Err(format!(
                 "failed to read migrations directory {}: {e}",
                 migrations_dir.display()
-            )));
+            ));
         }
         MigrationsDir::HasMigrations => {}
     }
@@ -126,18 +122,18 @@ fn migrate_at(project_root: &Path, profile: Option<&str>) -> Result<(), SchemaEr
 /// Returns `Ok(true)` when a snapshot was present and its backend matches,
 /// `Ok(false)` when no snapshot file exists (caller decides how to note it), and
 /// `Err` when the snapshot exists but is dialect-mismatched or unreadable.
-fn enforce_provider_lock(snapshot_path: &Path, backend: Backend) -> Result<bool, SchemaError> {
+fn enforce_provider_lock(snapshot_path: &Path, backend: Backend) -> Result<bool, String> {
     match load_snapshot(snapshot_path) {
         Ok(snapshot) => {
             snapshot
                 .ensure_backend_matches(backend)
-                .map_err(SchemaError::failed)?;
+                .map_err(|e| e.to_string())?;
             Ok(true)
         }
         Err(SnapshotError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
             Ok(false)
         }
-        Err(other) => Err(SchemaError::failed(other)),
+        Err(other) => Err(other.to_string()),
     }
 }
 
@@ -149,7 +145,7 @@ fn apply_pending(
     url: &str,
     migrations_dir: &Path,
     lock_policy: autumn_web::migrate::MigrationLockPolicy,
-) -> Result<MigrationResult, SchemaError> {
+) -> Result<MigrationResult, String> {
     match backend {
         Backend::Postgres => apply_pending_pg(url, migrations_dir, lock_policy),
         Backend::Sqlite => apply_pending_sqlite(url, migrations_dir),
@@ -163,7 +159,7 @@ fn apply_pending_pg(
     url: &str,
     migrations_dir: &Path,
     lock_policy: autumn_web::migrate::MigrationLockPolicy,
-) -> Result<MigrationResult, SchemaError> {
+) -> Result<MigrationResult, String> {
     let migrations = file_based_migrations(migrations_dir)?;
     autumn_web::migrate::run_pending_locked_with_policy(
         url,
@@ -171,16 +167,16 @@ fn apply_pending_pg(
         Some(DEFAULT_LOCK_WAIT_TIMEOUT),
         lock_policy,
     )
-    .map_err(SchemaError::failed)
+    .map_err(|e| e.to_string())
 }
 
 /// `SQLite` apply path (feature-gated). `SQLite` is a single-writer local database,
 /// so — unlike Postgres — there is **no advisory lock** (issue #1999):
 /// `run_pending_sqlite` applies directly.
 #[cfg(feature = "sqlite")]
-fn apply_pending_sqlite(url: &str, migrations_dir: &Path) -> Result<MigrationResult, SchemaError> {
+fn apply_pending_sqlite(url: &str, migrations_dir: &Path) -> Result<MigrationResult, String> {
     let migrations = file_based_migrations(migrations_dir)?;
-    autumn_web::migrate::run_pending_sqlite(url, migrations).map_err(SchemaError::failed)
+    autumn_web::migrate::run_pending_sqlite(url, migrations).map_err(|e| e.to_string())
 }
 
 /// `SQLite` apply seam in the default (Postgres-only) build. The `sqlite`
@@ -188,28 +184,25 @@ fn apply_pending_sqlite(url: &str, migrations_dir: &Path) -> Result<MigrationRes
 /// co-built with the default Postgres backend; without it a detected `SQLite`
 /// backend cannot be applied here. This arm references **no** `SQLite` symbol.
 #[cfg(not(feature = "sqlite"))]
-fn apply_pending_sqlite(
-    _url: &str,
-    _migrations_dir: &Path,
-) -> Result<MigrationResult, SchemaError> {
-    Err(SchemaError::Failed(
+fn apply_pending_sqlite(_url: &str, _migrations_dir: &Path) -> Result<MigrationResult, String> {
+    Err(
         "`autumn schema migrate` detected a SQLite backend, but this CLI build targets Postgres \
          only. Rebuild with `--features sqlite` to apply SQLite migrations (the sqlite \
          backend-flip must never be co-built with the default Postgres backend)."
             .to_string(),
-    ))
+    )
 }
 
 /// Build a diesel [`FileBasedMigrations`] source rooted at `migrations_dir`,
 /// mapping the read failure to a clear message. Left generic over the backend by
 /// inference — the Postgres and `SQLite` callers each pin their own `MigrationSource`
 /// bound.
-fn file_based_migrations(migrations_dir: &Path) -> Result<FileBasedMigrations, SchemaError> {
+fn file_based_migrations(migrations_dir: &Path) -> Result<FileBasedMigrations, String> {
     FileBasedMigrations::from_path(migrations_dir).map_err(|e| {
-        SchemaError::Failed(format!(
+        format!(
             "failed to read migrations directory {}: {e}",
             migrations_dir.display()
-        ))
+        )
     })
 }
 
@@ -382,8 +375,7 @@ mod tests {
         write_snapshot(&path, &snap).expect("write snapshot");
         let err = enforce_provider_lock(&path, Backend::Postgres).unwrap_err();
         assert!(
-            err.to_string().to_lowercase().contains("backend")
-                && err.to_string().contains("does not match"),
+            err.to_lowercase().contains("backend") && err.contains("does not match"),
             "provider-lock refusal: {err}"
         );
     }
@@ -403,7 +395,7 @@ mod tests {
         // No Cargo.toml.
         let err = migrate_at(root.path(), None).unwrap_err();
         assert!(
-            err.to_string().contains("Autumn project"),
+            err.contains("Autumn project"),
             "friendly not-in-project error: {err}"
         );
     }
@@ -417,7 +409,7 @@ mod tests {
         let err = apply_pending_sqlite("sqlite:///tmp/x.db", &root.path().join("migrations"))
             .unwrap_err();
         assert!(
-            err.to_string().contains("--features sqlite") && err.to_string().contains("SQLite"),
+            err.contains("--features sqlite") && err.contains("SQLite"),
             "seam error names the feature: {err}"
         );
     }

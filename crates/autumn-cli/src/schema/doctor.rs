@@ -199,9 +199,8 @@ struct LocalFacts {
 ///
 /// Returns a one-line summary when one or more checks are `ERROR`.
 pub fn run_doctor(profile: Option<&str>, json: bool) -> Result<(), SchemaError> {
-    let project_root = std::env::current_dir().map_err(|e| {
-        SchemaError::Failed(format!("failed to resolve the current directory: {e}"))
-    })?;
+    let project_root = std::env::current_dir()
+        .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
     let local = gather_local_facts(&project_root, profile);
     let pending = gather_pending(&project_root, profile, &local);
     let (db_schema, unmanaged) = gather_db_facts(&project_root, profile, &local);
@@ -494,10 +493,10 @@ fn gather_db_facts_with(
             .flat_map(|s| s.tables.iter())
             .chain(models.iter().flat_map(|m| m.tables.iter())),
     );
-    let read = introspect(url, &schemas).map_err(SchemaError::failed); // credential-safe
+    let read = introspect(url, &schemas).map_err(|e| e.to_string()); // credential-safe
     let schema = match (&snapshot, &read) {
         (None, _) => DbSchemaState::SnapshotMissing,
-        (Some(_), Err(e)) => DbSchemaState::Unreachable(e.to_string()),
+        (Some(_), Err(e)) => DbSchemaState::Unreachable(e.clone()),
         (Some(snapshot), Ok(tables)) => {
             let drift = compute_db_schema_drift(&snapshot.tables, tables);
             if drift.is_clean() {
@@ -509,7 +508,7 @@ fn gather_db_facts_with(
     };
     let unmanaged = match (models, read) {
         (None, _) => models_error.unwrap_or(UnmanagedState::NoUnmanaged),
-        (Some(_), Err(e)) => UnmanagedState::Unreachable(e.to_string()),
+        (Some(_), Err(e)) => UnmanagedState::Unreachable(e),
         (Some(models), Ok(tables)) => {
             UnmanagedState::Checked(compute_unmanaged_drift(&models, &tables))
         }
@@ -933,10 +932,10 @@ fn db_schema_drift_check(state: &DbSchemaState) -> Check {
 }
 
 /// Print the report as an aligned table, or as JSON when `json` is set.
-fn render(checks: &[Check], json: bool) -> Result<(), SchemaError> {
+fn render(checks: &[Check], json: bool) -> Result<(), String> {
     if json {
         let out = serde_json::to_string_pretty(checks)
-            .map_err(|e| SchemaError::Failed(format!("failed to serialize doctor report: {e}")))?;
+            .map_err(|e| format!("failed to serialize doctor report: {e}"))?;
         println!("{out}");
         return Ok(());
     }
