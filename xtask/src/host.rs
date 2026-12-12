@@ -33,6 +33,25 @@ pub enum RunnerStep {
         #[arg(long)]
         light: bool,
     },
+    /// Put the `PostgreSQL` 16 client tools first on `PATH` for the later
+    /// steps.
+    ///
+    /// The Docker tests restore into `postgres:11-alpine` and
+    /// `postgres:16-alpine` with the host `pg_restore`. `pg_restore` 17 and
+    /// later sends `SET transaction_timeout = 0`, which a server older than
+    /// 17 refuses. Client 16 is the newest that restores into every server
+    /// the tests start.
+    ///
+    /// apt runs only when client 16 is missing and the client on `PATH` is
+    /// newer than 16 or absent. Ubuntu 26.04 has no client 16, so when apt
+    /// cannot find the package, the PGDG helper of postgresql-common adds
+    /// the repository first. A failed install fails a GitHub-hosted runner.
+    /// A self-hosted runner gets a warning and keeps its client.
+    /// `PG_CLIENT_16_BIN` overrides the client 16 directory.
+    PgClient16,
+    /// Print the free disk of `RUNNER_TEMP` and the size of
+    /// `CARGO_TARGET_DIR`. It never fails.
+    DiskUsage,
 }
 
 /// Each step of `cargo xtask nextest`.
@@ -135,8 +154,104 @@ pub fn runner(step: RunnerStep) -> Result<ExitCode> {
                 println!("free-disk: nothing to do on this OS");
             }
         }
+        RunnerStep::PgClient16 => pg_client_16()?,
+        RunnerStep::DiskUsage => disk_usage(),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The default directory of the `PostgreSQL` 16 client tools on Ubuntu.
+pub const PG_CLIENT_16_BIN: &str = "/usr/lib/postgresql/16/bin";
+
+/// The PGDG helper of postgresql-common. It adds the PGDG apt source.
+pub const PGDG_HELPER: &str = "/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh";
+
+/// The major version in the `--version` output of a `PostgreSQL` tool.
+pub fn pg_major(version: &str) -> Option<u32> {
+    let start = version.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = version[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// Whether the client on `PATH`, of major version `current`, needs client
+/// 16 beside it.
+pub const fn needs_client_16(current: Option<u32>) -> bool {
+    match current {
+        None => true,
+        Some(major) => major > 16,
+    }
+}
+
+fn pg_client_16() -> Result<()> {
+    let bin = std::env::var_os("PG_CLIENT_16_BIN")
+        .map_or_else(|| PathBuf::from(PG_CLIENT_16_BIN), PathBuf::from);
+    if !bin.join("pg_restore").is_file() {
+        let current = sh::cmd("pg_restore")
+            .arg("--version")
+            .quiet()
+            .output()
+            .ok()
+            .and_then(|v| pg_major(&v));
+        if needs_client_16(current) && !install_client_16() {
+            let shown = current.map_or_else(|| "(none)".to_owned(), |v| v.to_string());
+            let message =
+                format!("could not install postgresql-client-16; the tests use pg_restore {shown}");
+            if std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted") {
+                println!("::error::{message}");
+                bail!("{message}");
+            }
+            println!("::warning::{message}");
+        }
+    }
+    let tool = |name: &str| {
+        let local = bin.join(name);
+        if local.is_file() {
+            local
+        } else {
+            PathBuf::from(name)
+        }
+    };
+    if bin.join("pg_restore").is_file()
+        && let Some(path) = std::env::var_os("GITHUB_PATH")
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", Path::new(&path).display()))?;
+        writeln!(file, "{}", bin.display())?;
+    }
+    sh::cmd(tool("pg_dump")).arg("--version").run()?;
+    sh::cmd(tool("pg_restore")).arg("--version").run()
+}
+
+/// Installs `postgresql-client-16`. Returns whether it succeeded.
+fn install_client_16() -> bool {
+    let ok = |cmd: CommandBuilder| matches!(cmd.success(), Ok(true));
+    if !ok(sudo().args(["apt-get", "update"])) {
+        return false;
+    }
+    let listed = ok(sh::cmd("apt-cache")
+        .args(["show", "postgresql-client-16"])
+        .quiet());
+    // The helper adds the PGDG source and runs `apt-get update` itself.
+    let added = || Path::new(PGDG_HELPER).is_file() && ok(sudo().args([PGDG_HELPER, "-y"]));
+    if !listed && !added() {
+        return false;
+    }
+    ok(sudo().args(["apt-get", "install", "-y", "postgresql-client-16"]))
+}
+
+fn disk_usage() {
+    let temp = std::env::var("RUNNER_TEMP").ok();
+    df(temp.as_deref());
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        let _ = sh::cmd("du").arg("-sh").arg(dir).echo().run();
+    }
 }
 
 fn free_disk_linux(light: bool) -> Result<()> {
@@ -297,6 +412,24 @@ fn archive(trybuild: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pg_major_is_the_first_number() {
+        assert_eq!(pg_major("pg_restore (PostgreSQL) 18.1"), Some(18));
+        assert_eq!(
+            pg_major("pg_restore (PostgreSQL) 16.9 (Ubuntu 16.9-1)"),
+            Some(16)
+        );
+        assert_eq!(pg_major("no version here"), None);
+    }
+
+    #[test]
+    fn client_16_is_needed_when_the_client_is_newer_or_absent() {
+        assert!(needs_client_16(None));
+        assert!(needs_client_16(Some(18)));
+        assert!(!needs_client_16(Some(16)));
+        assert!(!needs_client_16(Some(14)));
+    }
 
     #[test]
     fn a_macos_entry_expands_home_and_the_tool_cache() {
