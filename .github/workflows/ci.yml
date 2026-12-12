@@ -3631,6 +3631,7 @@ jobs:
             --test sqlite_uuid_decimal_conversions \
             --test sqlite_json_field_conversion \
             --test sqlite_upsert_isolation \
+            --test sqlite_typed_tenant_id \
             --test sqlite_votable \
             --test sqlite_derivation \
             --test sqlite_derivation_wide_sum \
