@@ -60,6 +60,7 @@
 //! (`CREATE TABLE … AS SELECT`, `PARTITION OF`, a `DO` block) changes no width;
 //! the `table!` and `#[model]` sources still see the Rust side of that table.
 
+use super::SchemaError;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -1166,9 +1167,9 @@ pub fn format_build_warning(report: &WidthReport) -> Option<String> {
 /// # Errors
 ///
 /// Returns the failure summary when the audit finds anything.
-pub fn run_width(root: &Path, max: usize, all: bool) -> Result<(), String> {
+pub fn run_width(root: &Path, max: usize, all: bool) -> Result<(), SchemaError> {
     if !root.is_dir() {
-        return Err(format!("{} is not a directory", root.display()));
+        return Err(SchemaError::NotADirectory(root.to_path_buf()));
     }
     let report = scan(root);
     if all {
@@ -1203,7 +1204,7 @@ pub fn run_width(root: &Path, max: usize, all: bool) -> Result<(), String> {
             "Keep every table at {max} columns or fewer so diesel builds with its default \
              `32-column-tables` feature. See {GUIDE}."
         );
-        return Err(out);
+        return Err(SchemaError::WidthFindings(out));
     }
     let widest = report.widest().map_or_else(String::new, |t| {
         format!(" (widest: {} at {})", t.table, t.columns)
