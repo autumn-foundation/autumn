@@ -449,7 +449,7 @@ const MOD_RS: &str = r#"//! Team membership, roles, and email invitations (issue
 //!    let memberships = membership_repo.across_tenants().find_by_user_id(user.id).await?;
 //!    if let Some(active) = memberships.into_iter().min_by_key(|m| m.id) {
 //!        let role = teams::role::Role::parse(&active.role).unwrap_or(teams::role::Role::Member);
-//!        teams::role::establish_org_session(&session, user.id, &active.tenant_id, role).await;
+//!        teams::role::establish_org_session(&session, user.id, active.tenant_id.as_str(), role).await;
 //!    }
 //!    ```
 //!
@@ -575,13 +575,13 @@ pub struct Organization {
 /// `tenant_id` holds the owning `Organization.id` in its string form (the
 /// `tenant_scoped` repository macro's generated queries filter on a column
 /// literally named `tenant_id` — see `../../migrations/`); look the
-/// `Organization` row itself up via `tenant_id.parse::<i64>()` when needed.
+/// `Organization` row itself up via `tenant_id.as_str().parse::<i64>()` when needed.
 #[autumn_web::model(table = "memberships")]
 pub struct Membership {
     #[id]
     pub id: i64,
     #[default]
-    pub tenant_id: String,
+    pub tenant_id: autumn_web::tenancy::TenantId,
     pub user_id: i64,
     pub role: String,
     #[default]
@@ -591,13 +591,13 @@ pub struct Membership {
 // ── Invitation ───────────────────────────────────────────────────────────
 
 /// A pending (or resolved) email invitation into an organization. See
-/// [`Membership`]'s doc comment for why `tenant_id` is a `String`.
+/// [`Membership`]'s doc comment for what `tenant_id` holds.
 #[autumn_web::model(table = "invitations")]
 pub struct Invitation {
     #[id]
     pub id: i64,
     #[default]
-    pub tenant_id: String,
+    pub tenant_id: autumn_web::tenancy::TenantId,
     pub email: String,
     pub role: String,
     pub token_hash: String,
@@ -1010,7 +1010,7 @@ struct InsertOrganization {
 #[derive(diesel::Insertable)]
 #[diesel(table_name = memberships)]
 struct InsertMembership {
-    tenant_id: String,
+    tenant_id: autumn_web::tenancy::TenantId,
     user_id: i64,
     role: String,
 }
@@ -1082,7 +1082,7 @@ pub async fn provision_default_organization_on_conn(
 
     diesel::insert_into(memberships::table)
         .values(&InsertMembership {
-            tenant_id: org.id.to_string(),
+            tenant_id: autumn_web::tenancy::TenantId::from(org.id.to_string()),
             user_id,
             role: Role::Owner.as_str().to_owned(),
         })
@@ -1220,7 +1220,7 @@ pub async fn remove_all_memberships_on_conn(
         // memberships/invitations, in that same order, so whichever gets
         // here first completes wholly before the other proceeds, instead
         // of deadlocking.
-        let org_id: i64 = tenant_id.parse().map_err(|_| {
+        let org_id: i64 = tenant_id.as_str().parse().map_err(|_| {
             AutumnError::internal_server_error_msg("Corrupt organization id in membership")
         })?;
         ::autumn_web::maybe_for_update!(organizations::table.find(org_id))
@@ -1359,7 +1359,7 @@ pub async fn create_organization(
 
                 diesel::insert_into(memberships::table)
                     .values(&InsertMembership {
-                        tenant_id: org.id.to_string(),
+                        tenant_id: autumn_web::tenancy::TenantId::from(org.id.to_string()),
                         user_id,
                         role: Role::Owner.as_str().to_owned(),
                     })
@@ -1478,7 +1478,7 @@ fn invitation_expiry() -> autumn_web::db::SqlDateTime {
 #[derive(diesel::Insertable)]
 #[diesel(table_name = invitations)]
 struct InsertInvitation {
-    tenant_id: String,
+    tenant_id: autumn_web::tenancy::TenantId,
     email: String,
     role: String,
     token_hash: String,
@@ -1664,7 +1664,7 @@ pub async fn create_invitation(
 
                 diesel::insert_into(invitations::table)
                     .values(&InsertInvitation {
-                        tenant_id: tenant_id.into_string(),
+                        tenant_id,
                         email: insert_email,
                         role: insert_role,
                         token_hash,
@@ -1743,9 +1743,9 @@ fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-/// `Invitation::tenant_id` is a `String` (the `tenant_scoped` macro's
-/// convention — see `models.rs`); parse it back to the `Organization.id` it
-/// names when a lookup on the `Organization` row itself is needed.
+/// `Invitation::tenant_id` is a `TenantId` that holds the organization id as
+/// text (the `tenant_scoped` convention — see `models.rs`); parse it back to
+/// the `Organization.id` it names when a lookup on the `Organization` row itself is needed.
 fn parse_tenant_id(tenant_id: &str) -> AutumnResult<i64> {
     tenant_id
         .parse()
@@ -1803,7 +1803,7 @@ pub async fn show_invitation(
         return Ok((StatusCode::GONE, invitation_error_page(message)).into_response());
     }
     let Some(organization) = org_repo
-        .find_by_id(parse_tenant_id(&invitation.tenant_id)?)
+        .find_by_id(parse_tenant_id(invitation.tenant_id.as_str())?)
         .await?
     else {
         return Ok((
@@ -1965,7 +1965,7 @@ pub async fn accept_invitation(
                 // that same order, so whichever gets here first completes
                 // wholly before the other proceeds, instead of
                 // deadlocking.
-                let org_id: i64 = tenant_id.parse().map_err(|_| {
+                let org_id: i64 = tenant_id.as_str().parse().map_err(|_| {
                     AutumnError::internal_server_error_msg("Corrupt organization id in invitation")
                 })?;
                 ::autumn_web::maybe_for_update!(organizations::table.find(org_id))
@@ -2046,7 +2046,7 @@ pub async fn accept_invitation(
                 #[derive(diesel::Insertable)]
                 #[diesel(table_name = memberships)]
                 struct InsertMembership {
-                    tenant_id: String,
+                    tenant_id: autumn_web::tenancy::TenantId,
                     user_id: i64,
                     role: String,
                 }
@@ -2076,7 +2076,7 @@ pub async fn accept_invitation(
             "Corrupt membership role",
         ));
     };
-    establish_org_session(&session, user_id, &membership.tenant_id, resolved_role).await;
+    establish_org_session(&session, user_id, membership.tenant_id.as_str(), resolved_role).await;
     Ok(Redirect::to("/members").into_response())
 }
 
@@ -2207,7 +2207,7 @@ pub async fn resend_invitation(
                 // this is another path that issues a fresh pending
                 // invitation and must not slip past an in-flight account
                 // deletion's cleanup (Codex review finding).
-                let org_id: i64 = tenant_id.parse().map_err(|_| {
+                let org_id: i64 = tenant_id.as_str().parse().map_err(|_| {
                     AutumnError::internal_server_error_msg("Corrupt organization id in invitation")
                 })?;
                 ::autumn_web::maybe_for_update!(organizations::table.find(org_id))
@@ -2291,7 +2291,7 @@ pub async fn resend_invitation(
         .await?;
 
     let Some(organization) = org_repo
-        .find_by_id(parse_tenant_id(&new.tenant_id)?)
+        .find_by_id(parse_tenant_id(new.tenant_id.as_str())?)
         .await?
     else {
         return Err(AutumnError::not_found_msg("Organization not found"));

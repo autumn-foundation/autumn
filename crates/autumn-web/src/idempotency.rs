@@ -106,10 +106,7 @@ fn principal_scope_digest(session_id: Option<&str>) -> String {
 /// so every storage key an app without tenancy computes is byte-identical to
 /// the one it computed before this existed.
 fn current_tenant_scope() -> Option<String> {
-    crate::tenancy::CURRENT_TENANT
-        .try_with(std::clone::Clone::clone)
-        .ok()
-        .flatten()
+    crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string)
 }
 
 /// Namespace the cache key by method, path, the resolved tenant, a stable

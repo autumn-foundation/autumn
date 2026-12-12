@@ -1376,7 +1376,7 @@ async fn a_cross_tenant_foreign_key_moves_no_counter() {
 
     // Acting as tenant `acme`, aim the foreign key at `globex`'s post.
     CURRENT_TENANT
-        .scope(Some("acme".to_owned()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             repo.save(&NewCcTenantComment {
                 body: "trespass".into(),
                 post_id: theirs,
@@ -1440,7 +1440,7 @@ async fn a_tenant_scoped_save_many_folds_per_parent_without_crossing_tenants() {
         tenant_id: "acme".into(),
     };
     CURRENT_TENANT
-        .scope(Some("acme".to_owned()), async {
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
             repo.save_many(&[
                 comment(mine),
                 comment(theirs),

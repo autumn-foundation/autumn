@@ -1235,10 +1235,8 @@ tokio::task_local! {
 
 /// The tenant that enqueues a job now, to attribute the job's cost.
 pub(crate) fn enqueuing_tenant() -> Option<String> {
-    crate::tenancy::CURRENT_TENANT
-        .try_with(Clone::clone)
-        .ok()
-        .flatten()
+    crate::tenancy::TenantId::current()
+        .map(crate::tenancy::TenantId::into_string)
         .or_else(|| ENQUEUE_TENANT.try_with(Clone::clone).ok().flatten())
 }
 

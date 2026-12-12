@@ -529,13 +529,22 @@ pub(super) async fn pg_insert_job(
 
     // TTL-window jobs dedupe on the time window only, so a job that outlives its TTL does not
     // block replacements. Pending and running windows dedupe on status.
-    const DEDUP_GUARD: &str = "($6::TEXT IS NULL OR NOT EXISTS ( \
+    //
+    // Each window has its own SQL text rather than one `CASE WHEN $8 IS NOT NULL`. The statement
+    // is cached (`cached_sql`), so from its sixth run Postgres may use a generic plan, which
+    // cannot fold a `CASE` on a parameter. That plan probed `idx_autumn_jobs_unique_key_enqueued`
+    // and filtered the key's whole finished history on every in-flight-window enqueue, instead of
+    // probing `idx_autumn_jobs_unique_inflight`. See docs/perf/job-enqueue-plan-cache.
+    const DEDUP_GUARD_INFLIGHT: &str = "($6::TEXT IS NULL OR NOT EXISTS ( \
            SELECT 1 FROM autumn_jobs dup \
            WHERE dup.name = $2 AND dup.unique_key = $6 \
-             AND CASE WHEN $8::BIGINT IS NOT NULL \
-                      THEN dup.enqueued_at > NOW() - ($8::BIGINT * INTERVAL '1 millisecond') \
-                      ELSE dup.status IN ('enqueued', 'running') \
-                 END \
+             AND dup.status IN ('enqueued', 'running') \
+         ))";
+    // `$8` is the TTL in milliseconds. Both texts bind it; only this one reads it.
+    const DEDUP_GUARD_TTL: &str = "($6::TEXT IS NULL OR NOT EXISTS ( \
+           SELECT 1 FROM autumn_jobs dup \
+           WHERE dup.name = $2 AND dup.unique_key = $6 \
+             AND dup.enqueued_at > NOW() - ($8::BIGINT * INTERVAL '1 millisecond') \
          ))";
     const UNIQUE_CONFLICT: &str = "ON CONFLICT (name, unique_key) \
          WHERE unique_key IS NOT NULL AND status IN ('enqueued', 'running') DO NOTHING";
@@ -551,6 +560,11 @@ pub(super) async fn pg_insert_job(
         _ => None,
     };
     let has_unique_key = constraints.unique_key.is_some();
+    let dedup_guard = if unique_ttl_ms.is_some() {
+        DEDUP_GUARD_TTL
+    } else {
+        DEDUP_GUARD_INFLIGHT
+    };
     let concurrency_limit = constraints
         .concurrency_limit
         .map(|limit| i32::try_from(limit).unwrap_or(i32::MAX));
@@ -597,7 +611,7 @@ pub(super) async fn pg_insert_job(
          SELECT $1, $2, $12, $3::JSONB, 'enqueued', 1, $4, $5, NOW(), \
                 COALESCE($11, clock_timestamp() + (COALESCE($13, 0)::BIGINT * INTERVAL '1 millisecond')), \
                 $6, $7, $9, $10 \
-         WHERE {DEDUP_GUARD} \
+         WHERE {dedup_guard} \
          {UNIQUE_CONFLICT}"
     ))
     .bind::<diesel::sql_types::Text, _>(id)
@@ -624,7 +638,7 @@ pub(super) async fn pg_insert_job(
          SELECT $1, $2, $14, $3::JSONB, 'enqueued', 1, $4, $5, NOW(), \
                 COALESCE($13, clock_timestamp() + (COALESCE($15, 0)::BIGINT * INTERVAL '1 millisecond')), \
                 $6, $7, $9, $10, $11, $12 \
-         WHERE {DEDUP_GUARD} \
+         WHERE {dedup_guard} \
          {UNIQUE_CONFLICT}"
     ))
     .bind::<diesel::sql_types::Text, _>(id)

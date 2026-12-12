@@ -1258,6 +1258,12 @@ path = "tests/sqlite_json_field_conversion.rs"
 name = "sqlite_upsert_isolation"
 path = "tests/sqlite_upsert_isolation.rs"
 
+# A `#[model]` with a `tenant_id: TenantId` field on the SQLite runtime
+# backend (ADR 0057, stage 3b). The file is `#![cfg(feature = "sqlite")]`.
+[[test]]
+name = "sqlite_typed_tenant_id"
+path = "tests/sqlite_typed_tenant_id.rs"
+
 # `#[votable]` on the SQLite runtime backend (issue #1362). The Postgres
 # behaviour suite is Docker-gated and never compiles the `sqlite` arm of the
 # generated `react()`, so this is the only place that arm is type-checked at

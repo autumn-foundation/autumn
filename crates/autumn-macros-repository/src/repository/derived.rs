@@ -600,7 +600,7 @@ pub(super) fn generate_derived_query(
             if self.across_tenants {
                 #across_tenants_query
             } else {
-                let tenant_id = match ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten() {
+                let tenant_id = match ::autumn_web::__private::current_tenant_string() {
                     ::core::option::Option::Some(t) => t,
                     ::core::option::Option::None => {
                         return ::core::result::Result::Err(::autumn_web::AutumnError::internal_server_error_msg(

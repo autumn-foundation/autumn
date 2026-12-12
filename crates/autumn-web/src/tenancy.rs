@@ -17,7 +17,7 @@ mod id;
 pub use id::TenantId;
 
 tokio::task_local! {
-    pub static CURRENT_TENANT: Option<String>;
+    pub static CURRENT_TENANT: Option<TenantId>;
 }
 
 /// Extractor for the request's tenant.
@@ -66,10 +66,8 @@ impl axum::extract::FromRequestParts<crate::AppState> for Tenant {
 /// `tenant_id` column. `""` is the "no tenant" value, so an app without
 /// tenancy keeps a plain `NOT NULL DEFAULT ''` column.
 pub(crate) fn current_tenant_id() -> String {
-    CURRENT_TENANT
-        .try_with(Clone::clone)
-        .ok()
-        .flatten()
+    TenantId::current()
+        .map(TenantId::into_string)
         .unwrap_or_default()
 }
 
@@ -81,9 +79,7 @@ pub async fn with_tenant<F, R>(tenant_id: impl Into<TenantId>, future: F) -> R
 where
     F: Future<Output = R>,
 {
-    CURRENT_TENANT
-        .scope(Some(tenant_id.into().into_string()), future)
-        .await
+    CURRENT_TENANT.scope(Some(tenant_id.into()), future).await
 }
 
 /// Resolve the request's tenant, recording it into a failure capsule and
@@ -883,8 +879,9 @@ pub async fn tenancy_middleware(
         }
     };
 
+    let tenant_id = TenantId::from(tenant_id);
     // Every later log event in this request carries the tenant id (#1169).
-    crate::log::context::set_tenant_id(&tenant_id);
+    crate::log::context::set_tenant_id(tenant_id.as_str());
 
     // Per-tenant bulkheads (#3072). The request permit lives until the
     // response head is ready, as an admission permit does.
@@ -893,11 +890,11 @@ pub async fn tenancy_middleware(
     let acquired = bulkheads
         .requests
         .as_ref()
-        .map(|bulkhead| bulkhead.try_acquire(&tenant_id));
+        .map(|bulkhead| bulkhead.try_acquire(tenant_id.as_str()));
     if matches!(acquired, Some(None)) {
         state.metrics.record_tenant_request_rejection();
         let origin = parts.headers.get(axum::http::header::ORIGIN);
-        return tenant_bulkhead_rejection(&tenant_id, &config.cors, origin);
+        return tenant_bulkhead_rejection(tenant_id.as_str(), &config.cors, origin);
     }
     let _request_permit = acquired.flatten();
 
@@ -994,7 +991,7 @@ pin_project! {
     pub struct TenantPropagatingBody<B> {
         #[pin]
         pub inner: B,
-        pub tenant_id: String,
+        pub tenant_id: TenantId,
         pub handle: Option<crate::tenant_cell::TenantCellHandle>,
         // The `tenancy.max_db_connections` bulkhead (#3072): a checkout while the body is polled
         // counts against it.
@@ -1222,7 +1219,7 @@ mod tests {
             inner: PermitProbeBody {
                 outcome: std::sync::Arc::clone(&outcome),
             },
-            tenant_id: "acme".to_owned(),
+            tenant_id: TenantId::new("acme"),
             handle: None,
             db_bulkhead: Some(bulkhead),
         };

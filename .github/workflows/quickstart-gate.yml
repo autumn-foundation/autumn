@@ -110,15 +110,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
-                      /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain == 'stable' && '1.99.0' || matrix.toolchain }}
+      - name: Free disk space
+        run: cargo xtask runner free-disk --light
 
       # No diesel_cli pre-install: the Diesel CLI is a documented user-facing
       # prerequisite of the scaffold path (docs/guide/generators.md), so the

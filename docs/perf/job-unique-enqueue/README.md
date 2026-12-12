@@ -28,7 +28,9 @@ Workload: 2,000 enqueues, seeded: 50% plain, 25% running window, 15% pending
 window, 10% TTL window (the eviction `UPDATE`, then the `INSERT`).
 
 Each call is a custom plan. diesel-async prepares a raw `sql_query` anew on
-every call. pgbench `-M extended` sends an unnamed statement, so it plans the
+every call. (Since #3972 the INSERT is cached, so it may run a generic plan;
+it now ships one text per window for that reason. See
+`../job-enqueue-plan-cache/`.) pgbench `-M extended` sends an unnamed statement, so it plans the
 same way. A custom plan folds `CASE WHEN $8 IS NOT NULL` to one branch.
 
 ## Mechanism

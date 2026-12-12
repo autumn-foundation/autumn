@@ -65,7 +65,6 @@ use autumn_web::config::AutumnConfig;
 use autumn_web::job;
 use autumn_web::plugin::Plugin;
 use autumn_web::prelude::*;
-use autumn_web::tenancy::CURRENT_TENANT;
 use autumn_web::test::TestApp;
 use serde::{Deserialize, Serialize};
 
@@ -101,7 +100,8 @@ fn probed() -> Observation {
 
 #[job(name = "tenant_leak_probe", max_attempts = 1, backoff_ms = 1)]
 async fn tenant_leak_probe(_state: AppState, _args: ProbeArgs) -> AutumnResult<()> {
-    let observed = CURRENT_TENANT.try_with(Clone::clone).ok().flatten();
+    let observed = ::autumn_web::tenancy::TenantId::current()
+        .map(::autumn_web::tenancy::TenantId::into_string);
     let recorded = observed
         .clone()
         .map_or(Observation::NoTenant, Observation::Leaked);
@@ -144,7 +144,8 @@ fn tenancy_config() -> AutumnConfig {
 /// hypothesis is about.
 #[post("/enqueue-probe")]
 async fn enqueue_probe() -> AutumnResult<&'static str> {
-    let ambient = CURRENT_TENANT.try_with(Clone::clone).ok().flatten();
+    let ambient = ::autumn_web::tenancy::TenantId::current()
+        .map(::autumn_web::tenancy::TenantId::into_string);
     if ambient.as_deref() != Some("tenant-a-sentinel") {
         return Err(AutumnError::internal_server_error_msg(format!(
             "CURRENT_TENANT was {ambient:?} at enqueue time, not the expected \
