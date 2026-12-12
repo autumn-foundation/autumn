@@ -48,6 +48,7 @@ pub enum RunnerStep {
     /// the repository first. A failed install fails a GitHub-hosted runner.
     /// A self-hosted runner gets a warning and keeps its client.
     /// `PG_CLIENT_16_BIN` overrides the client 16 directory.
+    #[command(name = "pg-client-16")]
     PgClient16,
     /// Print the free disk of `RUNNER_TEMP` and the size of
     /// `CARGO_TARGET_DIR`. It never fails.
@@ -412,6 +413,23 @@ fn archive(trybuild: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_runner_steps_keep_their_workflow_names() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            step: RunnerStep,
+        }
+        for name in ["free-disk", "pg-client-16", "disk-usage"] {
+            assert!(
+                Cli::try_parse_from(["runner", name]).is_ok(),
+                "`cargo xtask runner {name}` must parse: a workflow calls it"
+            );
+        }
+    }
 
     #[test]
     fn the_pg_major_is_the_first_number() {
