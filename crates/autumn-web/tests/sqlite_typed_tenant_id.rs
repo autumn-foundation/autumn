@@ -35,9 +35,50 @@ mod schema {
             lock_version -> Int8,
         }
     }
+
+    autumn_web::reexports::diesel::table! {
+        typed_search_notes (id) {
+            id -> Int8,
+            title -> Text,
+            tenant_id -> Text,
+        }
+    }
 }
 
-use schema::{typed_lock_notes, typed_notes};
+use schema::{typed_lock_notes, typed_notes, typed_search_notes};
+
+#[autumn_web::model(table = "typed_search_notes")]
+#[searchable(language = "english")]
+pub struct TypedSearchNote {
+    #[id]
+    pub id: i64,
+    #[searchable(weight = "A")]
+    pub title: String,
+    #[default]
+    pub tenant_id: TenantId,
+}
+
+#[autumn_web::repository(
+    TypedSearchNote,
+    table = "typed_search_notes",
+    tenant_scoped,
+    searchable
+)]
+pub trait TypedSearchNoteRepository {}
+
+#[test]
+fn a_typed_tenant_field_scopes_the_search_index() {
+    use autumn_web::search::SearchIndexed;
+    // A `TenantId` column must scope the index and stamp each document, or a
+    // search backend would read every tenant's documents.
+    assert!(TypedSearchNote::index_definition().tenant_scoped);
+    let row = TypedSearchNote {
+        id: 7,
+        title: "t".to_owned(),
+        tenant_id: TenantId::new("acme"),
+    };
+    assert_eq!(row.search_document().tenant_id.as_deref(), Some("acme"));
+}
 
 #[autumn_web::model(table = "typed_notes")]
 pub struct TypedNote {
