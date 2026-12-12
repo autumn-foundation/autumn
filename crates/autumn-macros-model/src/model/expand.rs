@@ -49,8 +49,8 @@ use super::normalize::{
     validate_normalize_field,
 };
 use super::searchable::{
-    FieldSearchable, is_string_or_option_string, parse_field_searchable,
-    parse_model_searchable_lang, parse_model_shard_key,
+    FieldSearchable, is_tenant_id_shaped, parse_field_searchable, parse_model_searchable_lang,
+    parse_model_shard_key,
 };
 use super::serde_adapters::{
     SerdeAdapterMode, SerdeDefaultKind, commit_hook_missing_field_default_expr, factory_assoc_type,
@@ -688,14 +688,14 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             // otherwise stamp `tenant_id = "42"` on every document and make every
             // real-tenant search return nothing, and a `tenant_id` of some other type
             // would fail to compile inside generated code, pointing at a trait the user
-            // never mentioned. The rest of the macro's tenancy path already assumes
-            // `String`/`Option<String>`.
+            // never mentioned. The rest of the macro's tenancy path accepts `String`,
+            // `TenantId` and an `Option` of either, so this check must too: a
+            // `TenantId` column it missed would index every document with no tenant.
             //
             // This is the column check only. Whether the index is scoped to the tenant
             // is resolved at runtime from the repository — see `#tenant_scoped_expr`.
             let has_tenant_column = all_fields.iter().any(|f| {
-                f.ident.as_ref().is_some_and(|i| i == "tenant_id")
-                    && is_string_or_option_string(&f.ty)
+                f.ident.as_ref().is_some_and(|i| i == "tenant_id") && is_tenant_id_shaped(&f.ty)
             });
             // Tenant scoping follows `#[repository(tenant_scoped)]`, exactly as
             // soft-delete follows `#[repository(soft_delete)]`, and for the same reason.
