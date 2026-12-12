@@ -41,7 +41,6 @@ use super::webhook_flag_args::{
 /// Run one command. A failed command returns how the process ends, and
 /// `main` ends it.
 #[allow(clippy::too_many_lines)]
-#[allow(clippy::exit)]
 pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
     match command {
         Commands::Build {
@@ -100,7 +99,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 pin: normalize_pin(&pin),
             };
             if let Some(service_action) = service_action {
-                std::process::exit(service::run(service_action, &opts));
+                return exit::Exit::check(service::run(service_action, &opts));
             }
             serve::run(lifecycle, &opts);
         }
@@ -277,12 +276,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 readonly,
                 bypass_header,
             } => {
-                let parsed_bypass = bypass_header.as_deref().map(|s| {
-                    maintenance::parse_bypass_header(s).unwrap_or_else(|e| {
-                        eprintln!("autumn maintenance on: {e}");
-                        std::process::exit(1);
-                    })
-                });
+                let parsed_bypass = bypass_header
+                    .as_deref()
+                    .map(maintenance::parse_bypass_header)
+                    .transpose()
+                    .map_err(|e| exit::Exit::failure(format!("autumn maintenance on: {e}")))?;
                 maintenance::run_on(&maintenance::MaintenanceOnOptions {
                     message: message.as_deref(),
                     allow_ips: &allow_ips,
@@ -410,22 +408,20 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 return Ok(());
             }
             let Some(name) = name else {
-                eprintln!(
+                return Err(exit::Exit::failure(
                     "Error: a project name is required (e.g. `autumn new my-app`), \
-                     unless --list-starters is given"
-                );
-                std::process::exit(1);
+                     unless --list-starters is given",
+                ));
             };
             if let Some(starter) = starter {
                 // A starter brings a complete composition; the base-project
                 // scaffolding toggles do not apply.
                 if with_i18n || with_seed || daemon || bundled_pg || api || ui {
-                    eprintln!(
+                    return Err(exit::Exit::failure(
                         "Error: --starter cannot be combined with --with-i18n, \
                          --with-seed, --daemon, --bundled-pg, --api, or --ui (a \
-                         starter brings its own composition)"
-                    );
-                    std::process::exit(1);
+                         starter brings its own composition)",
+                    ));
                 }
                 // Every `--with` name is resolved and version-checked before the scaffold
                 // writes a byte, so a typo or an incompatible plugin never leaves a
@@ -451,10 +447,8 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 };
                 // Before the preflight: it queries the network, and a
                 // contradictory request must fail first.
-                if let Err(err) = new::check_with_plugins(opts, with.len()) {
-                    eprintln!("Error: {err}");
-                    std::process::exit(1);
-                }
+                new::check_with_plugins(opts, with.len())
+                    .map_err(|err| exit::Exit::failure(format!("Error: {err}")))?;
                 let plugins = resolve_scaffold_plugins(&with, Some(plugin::first_party_version()));
                 new::run(&name, opts);
                 wire_scaffold_plugins_into(&name, &plugins);
@@ -840,9 +834,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 },
                 json,
             });
-            if exit_code != 0 {
-                std::process::exit(exit_code);
-            }
+            exit::Exit::check(exit_code)?;
         }
         Commands::Routes {
             package,
@@ -913,7 +905,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         skip_signature: *skip_signature,
                     }),
                 };
-                std::process::exit(code);
+                return exit::Exit::check(code);
             }
             None => run_routes_command(
                 package.as_deref(),
@@ -960,8 +952,9 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         );
                     }
                     Err(e) => {
-                        eprintln!("Configuration check failed:\n{e}");
-                        std::process::exit(1);
+                        return Err(exit::Exit::failure(format!(
+                            "Configuration check failed:\n{e}"
+                        )));
                     }
                 }
             } else if a11y {
@@ -973,19 +966,17 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 match check::run_a11y_check(&opts) {
                     Ok(violations) => {
                         if check::print_report(&violations, label, critical_only) {
-                            std::process::exit(1);
+                            return Err(exit::Exit::silent(1));
                         }
                     }
                     Err(e) => {
-                        eprintln!("autumn check --a11y: {e}");
-                        std::process::exit(1);
+                        return Err(exit::Exit::failure(format!("autumn check --a11y: {e}")));
                     }
                 }
             } else {
-                eprintln!(
-                    "autumn check: specify at least one check flag (e.g. --a11y, --config) or a subcommand (e.g. deprecations)"
-                );
-                std::process::exit(1);
+                return Err(exit::Exit::failure(
+                    "autumn check: specify at least one check flag (e.g. --a11y, --config) or a subcommand (e.g. deprecations)",
+                ));
             }
         }
         Commands::Upgrade(UpgradeArgs {
@@ -1010,7 +1001,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     accept,
                 },
             );
-            std::process::exit(code);
+            return exit::Exit::check(code);
         }
         Commands::Doctor {
             json,
@@ -1029,10 +1020,9 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     "json" => i18n::OutputFormat::Json,
                     "text" => i18n::OutputFormat::Text,
                     other => {
-                        eprintln!(
+                        return Err(exit::Exit::failure(format!(
                             "autumn i18n check: unknown --format `{other}` (expected `text` or `json`)"
-                        );
-                        std::process::exit(2);
+                        )).with_code(2));
                     }
                 };
                 i18n::run(i18n::I18nCheckOptions { format, strict });
@@ -1051,10 +1041,9 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     "json" => a11y::OutputFormat::Json,
                     "text" => a11y::OutputFormat::Text,
                     other => {
-                        eprintln!(
+                        return Err(exit::Exit::failure(format!(
                             "autumn a11y verify: unknown --format `{other}` (expected `text` or `json`)"
-                        );
-                        std::process::exit(2);
+                        )).with_code(2));
                     }
                 };
                 let code = a11y::run_in_with(
@@ -1066,7 +1055,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         no_default: no_default_features,
                     },
                 );
-                std::process::exit(code);
+                return exit::Exit::check(code);
             }
         },
         Commands::Lifecycle { action } => match action {
@@ -1075,27 +1064,25 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     "json" => lifecycle::OutputFormat::Json,
                     "text" => lifecycle::OutputFormat::Text,
                     other => {
-                        eprintln!(
+                        return Err(exit::Exit::failure(format!(
                             "autumn lifecycle check: unknown --format `{other}` (expected `text` or `json`)"
-                        );
-                        std::process::exit(2);
+                        )).with_code(2));
                     }
                 };
                 let code = lifecycle::run_check(
                     std::path::Path::new(&path),
                     lifecycle::CheckOptions { format },
                 );
-                std::process::exit(code);
+                return exit::Exit::check(code);
             }
             LifecycleSubcommands::Diagram { path, format, out } => {
                 let format = match format.as_str() {
                     "mermaid" => lifecycle::DiagramFormat::Mermaid,
                     "dot" => lifecycle::DiagramFormat::Dot,
                     other => {
-                        eprintln!(
+                        return Err(exit::Exit::failure(format!(
                             "autumn lifecycle diagram: unknown --format `{other}` (expected `mermaid` or `dot`)"
-                        );
-                        std::process::exit(2);
+                        )).with_code(2));
                     }
                 };
                 let code = lifecycle::run_diagram(
@@ -1105,7 +1092,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         out: out.map(std::path::PathBuf::from),
                     },
                 );
-                std::process::exit(code);
+                return exit::Exit::check(code);
             }
         },
         Commands::Jobs { action } => match action {
@@ -1183,10 +1170,9 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     format,
                     against,
                 } => {
-                    let format = format.parse().unwrap_or_else(|e| {
-                        eprintln!("autumn plugin inspect: {e}");
-                        std::process::exit(1);
-                    });
+                    let format = format
+                        .parse()
+                        .map_err(|e| exit::Exit::failure(format!("autumn plugin inspect: {e}")))?;
                     plugin_sandbox::run_inspect(
                         std::path::Path::new(&artifact),
                         &format,
@@ -1197,7 +1183,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 PluginSubcommands::Index { action } => run_plugin_index(action),
             };
             if code != 0 {
-                std::process::exit(code);
+                return exit::Exit::check(code);
             }
         }
         Commands::PluginCheck {
@@ -1226,8 +1212,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
         Commands::Credentials(cmd) => match cmd {
             CredentialsCommands::Edit { env } => {
                 if let Err(e) = credentials::run_edit(&credentials::EditOptions { env }) {
-                    eprintln!("autumn credentials edit: {e}");
-                    std::process::exit(1);
+                    return Err(exit::Exit::failure(format!("autumn credentials edit: {e}")));
                 }
             }
             CredentialsCommands::Show { env, reveal } => {
@@ -1356,9 +1341,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             } else {
                 dev_loop_bench::run(&example, runs, sink, mode)
             };
-            if exit_code != 0 {
-                std::process::exit(exit_code);
-            }
+            exit::Exit::check(exit_code)?;
         }
     }
     Ok(())

@@ -35,6 +35,16 @@ impl Exit {
         }
     }
 
+    /// `Ok` for a command that returned 0, else a silent exit with its code.
+    /// Use it for a command that reports its own failure and returns a code.
+    pub const fn check(code: i32) -> Result<(), Self> {
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(Self::silent(code))
+        }
+    }
+
     /// Exit with the code a child process ended with. A child that a signal
     /// killed has no code, so this gives 1.
     pub fn child(status: ExitStatus) -> Self {
@@ -106,6 +116,13 @@ impl<T, E: Into<Exit>> OrExit<T> for Result<T, E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_passes_zero_and_carries_any_other_code() {
+        assert!(Exit::check(0).is_ok());
+        let exit = Exit::check(3).expect_err("a non-zero code fails");
+        assert_eq!((exit.code(), exit.message()), (3, None));
+    }
 
     #[test]
     fn failure_exits_1_with_its_message() {
