@@ -17,6 +17,7 @@ on:
     branches: [trunk, trunk-dev]
     paths:
       - ".github/workflows/generator-conformance.yml"
+      - "xtask/**"
       - "crates/autumn-cli/src/generate/**"
       - "crates/autumn-cli/src/plugin/**"
       # The comment-aware scanner `autumn plugin add` anchors its mount on.
@@ -103,6 +104,7 @@ on:
     branches: [trunk, trunk-dev]
     paths:
       - ".github/workflows/generator-conformance.yml"
+      - "xtask/**"
       - "crates/autumn-cli/src/generate/**"
       - "crates/autumn-cli/src/plugin/**"
       # The comment-aware scanner `autumn plugin add` anchors its mount on.
