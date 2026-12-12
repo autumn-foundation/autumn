@@ -1735,10 +1735,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 if <Self>::__autumn_repo_tenant_scope()
                     && !::autumn_web::preload::preload_across_tenants()
                 {
-                    match ::autumn_web::tenancy::CURRENT_TENANT
-                        .try_with(|__c| __c.clone())
-                        .ok()
-                        .flatten()
+                    match ::autumn_web::__private::current_tenant_string()
                     {
                         ::core::option::Option::Some(__t) => {
                             rows.retain(|__r| #cmp);

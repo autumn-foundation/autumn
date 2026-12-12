@@ -12,6 +12,10 @@
 //! against a production profile unless `--force` is passed, and credentials are
 //! never printed in output or error messages.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::Path;
 use std::process::Command;
 

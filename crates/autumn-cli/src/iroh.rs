@@ -11,6 +11,10 @@
 //! The network part needs the CLI's `iroh` feature. The parsing and the
 //! checks in this file compile in every build.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 

@@ -9,6 +9,10 @@
 //! Discord, and the signed webhook) are exercised — email delivery is validated
 //! by `autumn doctor` and a real mail send, since it needs a configured mailer.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::sync::Arc;
 
 use autumn_web::alerts::{self, Alert, AlertChannel, AlertCondition, WebhookAlertChannel};

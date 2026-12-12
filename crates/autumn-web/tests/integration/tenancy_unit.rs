@@ -422,7 +422,7 @@ async fn jwt_malformed_bearer_boundary_handling_does_not_panic() {
 /// of the poll.
 #[tokio::test]
 async fn tenant_propagating_body_sets_context_during_poll() {
-    use autumn_web::tenancy::{CURRENT_TENANT, TenantPropagatingBody};
+    use autumn_web::tenancy::TenantPropagatingBody;
     use bytes::Bytes;
     use http_body::{Body as HttpBody, Frame};
     use std::pin::Pin;
@@ -443,7 +443,8 @@ async fn tenant_propagating_body_sets_context_during_poll() {
                 return Poll::Ready(None);
             }
             self.done = true;
-            let tenant = CURRENT_TENANT.try_with(Clone::clone).ok().flatten();
+            let tenant = ::autumn_web::tenancy::TenantId::current()
+                .map(::autumn_web::tenancy::TenantId::into_string);
             assert_eq!(
                 tenant.as_deref(),
                 Some("acme"),
@@ -456,7 +457,7 @@ async fn tenant_propagating_body_sets_context_during_poll() {
     let body = ContextCheckBody { done: false };
     let mut wrapped = TenantPropagatingBody {
         inner: body,
-        tenant_id: "acme".to_string(),
+        tenant_id: autumn_web::tenancy::TenantId::new("acme"),
         handle: None,
         db_bulkhead: None,
     };

@@ -20,6 +20,10 @@
 //! - `autumn_http_request_duration_seconds_{count,bucket}`: availability for
 //!   one route, and latency. This histogram comes from issue #3064.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

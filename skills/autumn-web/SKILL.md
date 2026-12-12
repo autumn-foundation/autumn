@@ -3765,7 +3765,9 @@ is named instead of averaged away; `--min-requests` (default 30) and
 groups WARN/ERROR events into families (digit-holding words masked, templates
 of one level and target merged at `--similarity`, default 0.7) and exits 2
 when the log has a family the baseline lacks. Without `--baseline` it just
-lists the families by count.
+lists the families by count. A panic's `backtrace` field is not part of the
+template: its first frame past the panic machinery is the family's site
+(`at shop::orders::show`), and panics at two sites are two families.
 
 The rollback flag file lives at `tmp/autumn-canary-rollback.json`. A controller
 that cannot exec into the replica can write it directly. The flag is sticky

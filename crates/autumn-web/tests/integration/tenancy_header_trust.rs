@@ -31,10 +31,8 @@ fn echo_app(config: AutumnConfig) -> (Router, Arc<AtomicUsize>) {
                 let counter = Arc::clone(&counter);
                 async move {
                     counter.fetch_add(1, Ordering::SeqCst);
-                    autumn_web::tenancy::CURRENT_TENANT
-                        .try_with(Clone::clone)
-                        .ok()
-                        .flatten()
+                    ::autumn_web::tenancy::TenantId::current()
+                        .map(::autumn_web::tenancy::TenantId::into_string)
                         .unwrap_or_default()
                 }
             }),

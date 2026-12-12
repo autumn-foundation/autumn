@@ -9,6 +9,9 @@
 //! drain via `SIGTERM`.
 
 #![allow(dead_code, clippy::missing_const_for_fn)]
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
 
 use crate::paths::RuntimePaths;
 use crate::process::{self, AcquireError};

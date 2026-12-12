@@ -1,3 +1,7 @@
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::fs::File;
 use std::io::Write;
 use std::time::Duration;

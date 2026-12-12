@@ -14,6 +14,10 @@
 //!
 //! See `docs/guide/cache-coherence.md`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use crate::exit::OrExit as _;
 use std::fmt::Write as _;
 

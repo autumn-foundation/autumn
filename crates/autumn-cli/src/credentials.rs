@@ -1,5 +1,9 @@
 //! CLI implementation for `autumn credentials edit` and `autumn credentials show`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 

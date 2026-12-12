@@ -17,14 +17,14 @@
 //! `--check <path>` re-exports and compares against a committed copy, so a
 //! contract change that was not reviewed fails CI instead of shipping.
 
-use crate::exit::OrExit as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use autumn_web::openapi::{OpaqueSchema, OpenApiSpec, opaque_component_schemas};
 
+use crate::exit::Exit;
 use crate::routes::{
-    CargoFeatures, CargoProfile, clear_other_dump_modes, compile_binary_with,
+    AppBinaryError, CargoFeatures, CargoProfile, clear_other_dump_modes, compile_binary_with,
     find_binary_in_profile,
 };
 
@@ -52,59 +52,160 @@ pub struct ExportOptions<'a> {
     pub release: bool,
 }
 
-/// Run `autumn openapi export`.
-pub fn run(opts: &ExportOptions<'_>) {
-    eprintln!("\u{1F342} autumn openapi export\n");
+/// Why `autumn openapi export` failed.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenApiError {
+    /// The app could not be built or run, or its dump failed.
+    #[error(transparent)]
+    App(#[from] AppBinaryError),
+    /// The app says it has no spec. The reason is the text after the marker.
+    #[error("{}", unavailable_message(.0))]
+    Unavailable(String),
+    /// The app printed a document that is not an `OpenAPI` spec.
+    #[error("\u{2717} Failed to parse the emitted OpenAPI document: {0}")]
+    Parse(#[source] serde_json::Error),
+    /// `--check` cannot read the committed document.
+    #[error(
+        "\u{2717} Cannot read {} for --check: {source}\n  Write it first: autumn openapi export \
+         --out {}",
+        path.display(),
+        path.display()
+    )]
+    CheckRead {
+        /// The committed document.
+        path: PathBuf,
+        /// Why.
+        source: std::io::Error,
+    },
+    /// The committed document, or the export, is not JSON.
+    #[error("\u{2717} {} is not valid JSON", .0.display())]
+    CheckNotJson(PathBuf),
+    /// The export differs from the committed document.
+    #[error("{}", drift_message(path, changes))]
+    Drift {
+        /// The committed document.
+        path: PathBuf,
+        /// What changed, from [`describe_drift`].
+        changes: Vec<String>,
+    },
+    /// The directory for `--out` cannot be created.
+    #[error("\u{2717} Failed to create {}: {source}", path.display())]
+    CreateDir {
+        /// The directory.
+        path: PathBuf,
+        /// Why.
+        source: std::io::Error,
+    },
+    /// The `--out` file cannot be written.
+    #[error("\u{2717} Failed to write {}: {source}", path.display())]
+    Write {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: std::io::Error,
+    },
+    /// `--strict`, and this many component schemas are opaque.
+    #[error("\u{2717} --strict: {0} opaque component schema(s) in the exported spec")]
+    Strict(usize),
+}
 
-    let spec_json = dump_spec(opts);
-
-    // Parse for the quality report only — the bytes written out are the child's
-    // verbatim, so `--check` compares exactly what a previous run committed.
-    let report = match serde_json::from_str::<OpenApiSpec>(&spec_json) {
-        Ok(spec) => opaque_component_schemas(&spec),
-        Err(e) => {
-            eprintln!("\u{2717} Failed to parse the emitted OpenAPI document: {e}");
-            std::process::exit(1);
-        }
-    };
-    report_opaque_schemas(&report);
-
-    match (opts.check, opts.out) {
-        (Some(path), _) => run_check(path, &spec_json, &report, opts.strict),
-        (None, Some(path)) => {
-            write_spec(path, &spec_json);
-            eprintln!("\u{2713} OpenAPI spec written \u{2192} {}", path.display());
-            exit_on_strict(&report, opts.strict);
-        }
-        (None, None) => {
-            print!("{spec_json}");
-            exit_on_strict(&report, opts.strict);
+impl From<OpenApiError> for Exit {
+    fn from(error: OpenApiError) -> Self {
+        match error {
+            OpenApiError::App(app) => app.into(),
+            other => Self::failure(other.to_string()),
         }
     }
 }
 
-/// Build the app and read its `OpenAPI` dump, exiting with an actionable message
-/// when the binary has no spec to give.
-fn dump_spec(opts: &ExportOptions<'_>) -> String {
+/// The message for an app with no spec: the reason, then the remedy for
+/// that cause only.
+fn unavailable_message(reason: &str) -> String {
+    let remedy = if reason == autumn_web::openapi::OPENAPI_UNAVAILABLE_FEATURE {
+        "  Enable it in the app's Cargo.toml:\n      autumn-web = { version = \"..\", features = \
+         [\"openapi\"] }"
+    } else {
+        "  Configure it in main():\n      .openapi(OpenApiConfig::new(\"My API\", \"1.0.0\"))"
+    };
+    format!("\u{2717} No OpenAPI spec to export: {reason}.\n\n{remedy}")
+}
+
+/// The message for a committed document that is out of date.
+fn drift_message(path: &Path, changes: &[String]) -> String {
+    let mut out = format!(
+        "\u{2717} {} is out of date \u{2014} the API contract changed.",
+        path.display()
+    );
+    for line in changes {
+        out.push_str("\n    ");
+        out.push_str(line);
+    }
+    out.push_str("\n\n  Regenerate and review the diff: autumn openapi export --out ");
+    out.push_str(&path.display().to_string());
+    out
+}
+
+/// Run `autumn openapi export`.
+///
+/// # Errors
+///
+/// An [`OpenApiError`] when the app has no spec, the export fails, or a
+/// check fails.
+pub fn run(opts: &ExportOptions<'_>) -> Result<(), OpenApiError> {
+    eprintln!("\u{1F342} autumn openapi export\n");
+
+    let spec_json = dump_spec(opts)?;
+    export(opts, &spec_json)
+}
+
+/// Report on, write or check the exported document.
+fn export(opts: &ExportOptions<'_>, spec_json: &str) -> Result<(), OpenApiError> {
+    // Parse for the quality report only — the bytes written out are the child's
+    // verbatim, so `--check` compares exactly what a previous run committed.
+    let spec = serde_json::from_str::<OpenApiSpec>(spec_json).map_err(OpenApiError::Parse)?;
+    let report = opaque_component_schemas(&spec);
+    report_opaque_schemas(&report);
+
+    match (opts.check, opts.out) {
+        (Some(path), _) => run_check(path, spec_json, &report, opts.strict),
+        (None, Some(path)) => {
+            write_spec(path, spec_json)?;
+            eprintln!("\u{2713} OpenAPI spec written \u{2192} {}", path.display());
+            check_strict(&report, opts.strict)
+        }
+        (None, None) => {
+            print!("{spec_json}");
+            check_strict(&report, opts.strict)
+        }
+    }
+}
+
+/// Build the app and read its `OpenAPI` dump, failing with an actionable
+/// message when the binary has no spec to give.
+fn dump_spec(opts: &ExportOptions<'_>) -> Result<String, OpenApiError> {
     // Build and locate under the SAME profile: a command that builds then runs
     // must agree with itself about which binary it means.
     let profile = CargoProfile::from_release(opts.release);
-    compile_binary_with(opts.package, opts.bin, &opts.features, &profile).or_exit();
-    let binary = find_binary_in_profile(opts.package, opts.bin, &profile).or_exit();
+    compile_binary_with(opts.package, opts.bin, &opts.features, &profile)?;
+    let binary = find_binary_in_profile(opts.package, opts.bin, &profile)?;
+    read_dump(&binary)
+}
 
+/// Run `binary` in the `OpenAPI` dump mode and return what it printed.
+fn read_dump(binary: &Path) -> Result<String, OpenApiError> {
     // `AppBuilder::run` checks `AUTUMN_BUILD_STATIC` and `AUTUMN_DUMP_ROUTES` before the OpenAPI
     // mode, so clear them: if inherited, the child would print something else (#2370).
-    let mut command = Command::new(&binary);
+    let mut command = Command::new(binary);
     command.env(DUMP_ENV, "1");
     clear_other_dump_modes(&mut command, DUMP_ENV);
     let output = command
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .output()
-        .unwrap_or_else(|e| {
-            eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-            std::process::exit(1);
-        });
+        .map_err(|source| AppBinaryError::Spawn {
+            binary: binary.to_path_buf(),
+            source,
+        })?;
 
     // stderr is captured to scan for the unavailable marker; every other line is forwarded so
     // config or telemetry warnings stay visible when the export fails.
@@ -120,27 +221,18 @@ fn dump_spec(opts: &ExportOptions<'_>) -> String {
     // print JSON, so the two causes get distinct, fixable advice instead of a
     // parse error on empty stdout.
     if let Some(reason) = unavailable_reason(&stderr) {
-        eprintln!("\u{2717} No OpenAPI spec to export: {reason}.\n");
-        // Show only the remedy for the cause the marker reported.
-        if reason == autumn_web::openapi::OPENAPI_UNAVAILABLE_FEATURE {
-            eprintln!("  Enable it in the app's Cargo.toml:");
-            eprintln!("      autumn-web = {{ version = \"..\", features = [\"openapi\"] }}");
-        } else {
-            eprintln!("  Configure it in main():");
-            eprintln!("      .openapi(OpenApiConfig::new(\"My API\", \"1.0.0\"))");
-        }
-        std::process::exit(1);
+        return Err(OpenApiError::Unavailable(reason.to_owned()));
     }
 
     if !output.status.success() {
-        eprintln!(
-            "\u{2717} Binary exited with status {} while dumping the OpenAPI spec",
-            output.status
-        );
-        std::process::exit(output.status.code().unwrap_or(1));
+        return Err(AppBinaryError::DumpFailed {
+            status: output.status,
+            what: "the OpenAPI spec".to_owned(),
+        }
+        .into());
     }
 
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The reason text following the unavailable marker, if the child emitted it.
@@ -182,18 +274,16 @@ fn report_opaque_schemas(report: &[OpaqueSchema]) {
 }
 
 /// Compare a freshly exported document against a committed one.
-fn run_check(path: &Path, spec_json: &str, report: &[OpaqueSchema], strict: bool) {
-    let committed = match std::fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(e) => {
-            eprintln!("\u{2717} Cannot read {} for --check: {e}", path.display());
-            eprintln!(
-                "  Write it first: autumn openapi export --out {}",
-                path.display()
-            );
-            std::process::exit(1);
-        }
-    };
+fn run_check(
+    path: &Path,
+    spec_json: &str,
+    report: &[OpaqueSchema],
+    strict: bool,
+) -> Result<(), OpenApiError> {
+    let committed = std::fs::read_to_string(path).map_err(|source| OpenApiError::CheckRead {
+        path: path.to_path_buf(),
+        source,
+    })?;
 
     // Compare parsed values, not bytes: a committed file that differs only in
     // trailing newline or indentation is not a contract change, and failing CI
@@ -202,28 +292,18 @@ fn run_check(path: &Path, spec_json: &str, report: &[OpaqueSchema], strict: bool
         serde_json::from_str::<serde_json::Value>(&committed),
         serde_json::from_str::<serde_json::Value>(spec_json),
     ) else {
-        eprintln!("\u{2717} {} is not valid JSON", path.display());
-        std::process::exit(1);
+        return Err(OpenApiError::CheckNotJson(path.to_path_buf()));
     };
 
     if lhs == rhs {
         eprintln!("\u{2713} {} is up to date", path.display());
-        exit_on_strict(report, strict);
-        return;
+        return check_strict(report, strict);
     }
 
-    eprintln!(
-        "\u{2717} {} is out of date \u{2014} the API contract changed.",
-        path.display()
-    );
-    for line in describe_drift(&lhs, &rhs) {
-        eprintln!("    {line}");
-    }
-    eprintln!(
-        "\n  Regenerate and review the diff: autumn openapi export --out {}",
-        path.display()
-    );
-    std::process::exit(1);
+    Err(OpenApiError::Drift {
+        path: path.to_path_buf(),
+        changes: describe_drift(&lhs, &rhs),
+    })
 }
 
 /// A short, human-readable summary of how two spec documents differ.
@@ -274,34 +354,92 @@ pub fn describe_drift(committed: &serde_json::Value, current: &serde_json::Value
     out
 }
 
-fn write_spec(path: &Path, spec_json: &str) {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
-        && let Err(e) = std::fs::create_dir_all(parent)
-    {
-        eprintln!("\u{2717} Failed to create {}: {e}", parent.display());
-        std::process::exit(1);
+fn write_spec(path: &Path, spec_json: &str) -> Result<(), OpenApiError> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|source| OpenApiError::CreateDir {
+            path: parent.to_path_buf(),
+            source,
+        })?;
     }
-    if let Err(e) = std::fs::write(path, spec_json) {
-        eprintln!("\u{2717} Failed to write {}: {e}", path.display());
-        std::process::exit(1);
-    }
+    std::fs::write(path, spec_json).map_err(|source| OpenApiError::Write {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
-/// Exit non-zero when `--strict` was passed and the spec has opaque components.
-fn exit_on_strict(report: &[OpaqueSchema], strict: bool) {
+/// Fail when `--strict` was passed and the spec has opaque components.
+const fn check_strict(report: &[OpaqueSchema], strict: bool) -> Result<(), OpenApiError> {
     if strict && !report.is_empty() {
-        eprintln!(
-            "\u{2717} --strict: {} opaque component schema(s) in the exported spec",
-            report.len()
-        );
-        std::process::exit(1);
+        return Err(OpenApiError::Strict(report.len()));
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dump_that_fails_or_cannot_start_keeps_the_app_error() {
+        let missing = read_dump(Path::new("/nonexistent/app")).expect_err("no binary");
+        assert!(matches!(
+            missing,
+            OpenApiError::App(AppBinaryError::Spawn { .. })
+        ));
+        let failed = read_dump(Path::new("false")).expect_err("exit 1");
+        let exit = Exit::from(failed);
+        assert_eq!(exit.code(), 1);
+        assert_eq!(
+            exit.message(),
+            Some(
+                "\u{2717} Binary exited with status exit status: 1 while dumping the OpenAPI spec"
+            )
+        );
+        assert_eq!(read_dump(Path::new("true")).expect("exit 0"), "");
+    }
+
+    #[test]
+    fn an_unavailable_spec_names_the_remedy_for_its_cause() {
+        let feature =
+            OpenApiError::Unavailable(autumn_web::openapi::OPENAPI_UNAVAILABLE_FEATURE.to_owned())
+                .to_string();
+        assert!(feature.ends_with("features = [\"openapi\"] }"), "{feature}");
+        assert!(!feature.contains("Configure it"));
+        let config = OpenApiError::Unavailable("no config".to_owned()).to_string();
+        assert!(config.starts_with("\u{2717} No OpenAPI spec to export: no config.\n\n"));
+        assert!(config.ends_with(".openapi(OpenApiConfig::new(\"My API\", \"1.0.0\"))"));
+    }
+
+    #[test]
+    fn drift_lists_each_change_then_the_fix() {
+        let message = OpenApiError::Drift {
+            path: PathBuf::from("openapi.json"),
+            changes: vec!["+ GET /a".to_owned(), "- GET /b".to_owned()],
+        }
+        .to_string();
+        assert_eq!(
+            message,
+            "\u{2717} openapi.json is out of date \u{2014} the API contract changed.\n    + GET \
+             /a\n    - GET /b\n\n  Regenerate and review the diff: autumn openapi export --out \
+             openapi.json"
+        );
+    }
+
+    #[test]
+    fn strict_fails_only_with_opaque_components() {
+        let opaque = OpaqueSchema {
+            schema: "Blob".to_owned(),
+            referenced_by: Vec::new(),
+        };
+        assert!(check_strict(&[], true).is_ok());
+        assert!(check_strict(std::slice::from_ref(&opaque), false).is_ok());
+        assert!(matches!(
+            check_strict(&[opaque], true),
+            Err(OpenApiError::Strict(1))
+        ));
+    }
 
     #[test]
     fn reads_the_reason_after_the_marker() {

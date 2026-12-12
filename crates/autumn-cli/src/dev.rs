@@ -16,6 +16,10 @@
 //! `--ui` runs the app's UI preview instead of the app, and `--with-ui` runs
 //! both. See [`ui`].
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 pub mod ui;
 
 use notify_debouncer_mini::{DebouncedEventKind, new_debouncer};

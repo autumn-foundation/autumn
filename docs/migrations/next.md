@@ -82,6 +82,33 @@ Repeat the block below for each breaking change. Keep changes grouped by
 area (routing / config / database / …) so readers can skip to what they
 care about.
 
+### Tenancy: `CURRENT_TENANT` holds `Option<TenantId>`
+
+**Why:** the third stage of [ADR 0057](../adr/0057-typed-tenant-id.md). The
+task-local holds the same type as the `Tenant` extractor and
+`TenantId::current()`.
+
+**You are affected if you read or scope** the `tenancy::CURRENT_TENANT` task-local
+directly, or build a `TenantPropagatingBody`. Code that uses
+`TenantId::current()`, `with_tenant` or the `Tenant` extractor needs no change.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let tenant: Option<String> = CURRENT_TENANT.try_with(Clone::clone).ok().flatten();
+CURRENT_TENANT.scope(Some("acme".to_owned()), work).await;
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let tenant: Option<TenantId> = TenantId::current();
+with_tenant("acme", work).await;
+```
+
+**Automation:** `manual` — the compiler names each site. Read with
+`TenantId::current()` and scope with `with_tenant`.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

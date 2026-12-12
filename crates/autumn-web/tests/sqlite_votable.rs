@@ -525,7 +525,10 @@ async fn react_is_tenant_isolated_on_sqlite() {
 
     // Same tenant: unchanged behaviour.
     let ok = CURRENT_TENANT
-        .scope(Some("t1".to_owned()), posts.react(ada, mine, 1))
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("t1")),
+            posts.react(ada, mine, 1),
+        )
         .await
         .expect("same-tenant react must still succeed");
     assert_eq!(ok.outcome, ReactionOutcome::Inserted);
@@ -534,7 +537,10 @@ async fn react_is_tenant_isolated_on_sqlite() {
 
     // Cross tenant: t1 guesses t2's target id.
     let err = CURRENT_TENANT
-        .scope(Some("t1".to_owned()), posts.react(ada, theirs, 1))
+        .scope(
+            Some(::autumn_web::tenancy::TenantId::new("t1")),
+            posts.react(ada, theirs, 1),
+        )
         .await
         .expect_err("a foreign-tenant target must not accept reactions");
     assert_eq!(err.status(), StatusCode::NOT_FOUND);
@@ -552,14 +558,20 @@ async fn react_is_tenant_isolated_on_sqlite() {
     // `reaction_of` follows the same boundary: visible in t1, absent from t2.
     assert_eq!(
         CURRENT_TENANT
-            .scope(Some("t1".to_owned()), posts.reaction_of(ada, mine))
+            .scope(
+                Some(::autumn_web::tenancy::TenantId::new("t1")),
+                posts.reaction_of(ada, mine)
+            )
             .await
             .expect("t1 read"),
         Some(1)
     );
     assert_eq!(
         CURRENT_TENANT
-            .scope(Some("t2".to_owned()), posts.reaction_of(ada, mine))
+            .scope(
+                Some(::autumn_web::tenancy::TenantId::new("t2")),
+                posts.reaction_of(ada, mine)
+            )
             .await
             .expect("a foreign-tenant target is absent, not an error"),
         None
@@ -568,7 +580,7 @@ async fn react_is_tenant_isolated_on_sqlite() {
     // `across_tenants()` opts out of the predicate, as it does for finders.
     let escaped = CURRENT_TENANT
         .scope(
-            Some("t1".to_owned()),
+            Some(::autumn_web::tenancy::TenantId::new("t1")),
             posts.across_tenants().react(ada, theirs, 1),
         )
         .await

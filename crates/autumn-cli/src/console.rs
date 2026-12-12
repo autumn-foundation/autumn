@@ -15,6 +15,10 @@
 //!    non-zero and prints the underlying error, from the scaffolded binary all
 //!    the way out through this command's exit status.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;

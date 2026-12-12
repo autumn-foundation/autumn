@@ -485,6 +485,23 @@ family, so a message with an optional suffix such as ` (retrying)` is not
 counted twice. A family is `NEW` when no baseline family of the same level
 and target overlaps it that much.
 
+Panics are grouped by where they happened. With `RUST_BACKTRACE=1`, Autumn's
+panic event carries a `backtrace` field. Its frames are not words of the
+template, because every panic shares most of them. The first frame past the
+panic machinery is the family's panic site, printed under the template:
+
+```text
+  2. ERROR  autumn_web::reporting  x12  (2.8%)  NEW
+     handler panic captured: index out of bounds: the len is <*> but the index is <*>
+     at shop::orders::show::{closure#0}
+```
+
+Two panics at different sites are two families, even with the same message.
+A baseline family matches only when its site is the same. A baseline written
+without `RUST_BACKTRACE` names no site, so its panics are matched by their
+words, and the canary can turn backtraces on without every panic reading as
+new.
+
 The command exits `2` when a baseline is given and the log has a new family,
 `0` otherwise, and `1` when a log cannot be read. Each log keeps at most
 `--max-templates` (default `10000`) distinct templates; past that, events are

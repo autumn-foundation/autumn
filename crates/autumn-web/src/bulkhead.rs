@@ -187,7 +187,8 @@ pub(crate) fn acquire_db_permit() -> Result<Option<TenantPermit>, crate::AutumnE
     // Acquire on a borrow of the task-local tenant rather than copying it
     // per checkout.
     let Ok(Some(acquired)) = crate::tenancy::CURRENT_TENANT.try_with(|tenant| {
-        tenant.as_deref().map(|tenant| {
+        tenant.as_ref().map(|tenant| {
+            let tenant = tenant.as_str();
             bulkhead.try_acquire(tenant).ok_or_else(|| {
                 tracing::debug!(tenant = %tenant, "tenant database-connection cap reached");
                 crate::AutumnError::service_unavailable_msg(
@@ -423,7 +424,7 @@ mod tests {
         // A bulkhead and a tenant: one permit, then a 503.
         let (first, second) = crate::tenancy::CURRENT_TENANT
             .scope(
-                Some("acme".to_owned()),
+                Some(crate::tenancy::TenantId::new("acme")),
                 TENANT_DB_BULKHEAD.scope(Arc::clone(&bulkhead), async {
                     let first = acquire_db_permit();
                     let second = acquire_db_permit();

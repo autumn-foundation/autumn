@@ -107,10 +107,8 @@ fn relayed(state: &AppState) -> Vec<(Option<String>, serde_json::Value)> {
 }
 
 async fn on_order_placed(state: AppState, message: OutboxMessage) -> AutumnResult<()> {
-    let tenant = autumn_web::tenancy::CURRENT_TENANT
-        .try_with(Clone::clone)
-        .ok()
-        .flatten();
+    let tenant = ::autumn_web::tenancy::TenantId::current()
+        .map(::autumn_web::tenancy::TenantId::into_string);
     state
         .extension::<Relayed>()
         .expect("installed")
@@ -329,10 +327,8 @@ fn hook_runner(handler_key: &'static str) -> Ran {
         move |_ctx, _record| {
             let observed = Arc::clone(&observed);
             async move {
-                let tenant = autumn_web::tenancy::CURRENT_TENANT
-                    .try_with(Clone::clone)
-                    .ok()
-                    .flatten();
+                let tenant = ::autumn_web::tenancy::TenantId::current()
+                    .map(::autumn_web::tenancy::TenantId::into_string);
                 observed.lock().unwrap().push(tenant);
                 Ok(())
             }

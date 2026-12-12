@@ -655,10 +655,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             if self.across_tenants {
                 ::core::result::Result::Ok(::core::option::Option::None)
             } else {
-                match ::autumn_web::tenancy::CURRENT_TENANT
-                    .try_with(|t| t.clone())
-                    .ok()
-                    .flatten()
+                match ::autumn_web::__private::current_tenant_string()
                 {
                     ::core::option::Option::Some(t) => {
                         ::core::result::Result::Ok(::core::option::Option::Some(t))
@@ -1467,7 +1464,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             let __version_history_tenant_id = if self.across_tenants {
                 ::core::option::Option::None
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };
@@ -1550,7 +1547,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             let __ledger_tenant_id = if self.across_tenants {
                 ::core::option::Option::None
             } else {
-                let t = ::autumn_web::tenancy::CURRENT_TENANT.try_with(|t| t.clone()).ok().flatten()
+                let t = ::autumn_web::__private::current_tenant_string()
                     .ok_or_else(|| ::autumn_web::AutumnError::internal_server_error_msg("Query scoped to tenant, but no tenant context was established"))?;
                 ::core::option::Option::Some(t)
             };

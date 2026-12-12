@@ -1,5 +1,9 @@
 //! The `doctor` entry point.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use autumn_web::config::{ProcessRole, Role};
 
 #[cfg(feature = "tls")]

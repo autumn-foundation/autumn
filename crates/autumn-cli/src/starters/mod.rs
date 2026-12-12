@@ -12,6 +12,10 @@
 //! (`autumn-starter.toml`) and one render path — the same `{{…}}` substitution
 //! [`crate::new`] uses for the base project (issue #993).
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 pub mod builtin;
 pub mod git;
 pub mod manifest;

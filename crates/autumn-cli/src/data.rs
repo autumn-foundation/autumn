@@ -4,6 +4,10 @@
 //! The admin plugin must be mounted at `/admin` (or the URL base you
 //! specify) and the model must have CSV export/import enabled.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::fs;
 use std::time::Duration;
 

@@ -6,6 +6,10 @@
 //! with a deployed one, in both deploy windows, and names a safe deploy order
 //! when only one exists. See `docs/guide/wire-contracts.md`.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 pub mod avro;
 pub mod bundle;
 pub mod compat;

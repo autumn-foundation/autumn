@@ -279,10 +279,8 @@ struct ReportArgs {}
 
 #[job(name = "cost_metering_report")]
 async fn cost_metering_report(_state: AppState, _args: ReportArgs) -> AutumnResult<()> {
-    let ambient = autumn_web::tenancy::CURRENT_TENANT
-        .try_with(Clone::clone)
-        .ok()
-        .flatten();
+    let ambient = ::autumn_web::tenancy::TenantId::current()
+        .map(::autumn_web::tenancy::TenantId::into_string);
     *JOB_SAW_TENANT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Ambient(ambient));

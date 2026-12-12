@@ -2597,8 +2597,8 @@ pub(crate) async fn request_routing_key(
     if let Some(overridden) = parts.extensions.get::<ShardKeyOverride>() {
         return Ok(overridden.0.clone());
     }
-    if let Ok(Some(tenant)) = crate::tenancy::CURRENT_TENANT.try_with(std::clone::Clone::clone) {
-        return Ok(tenant);
+    if let Some(tenant) = crate::tenancy::TenantId::current() {
+        return Ok(tenant.into_string());
     }
     let config = state
         .extension::<crate::config::AutumnConfig>()

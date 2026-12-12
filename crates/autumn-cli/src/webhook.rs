@@ -1,3 +1,7 @@
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use hmac::{Hmac, KeyInit, Mac};
 use reqwest::blocking::Client;
 use sha2::Sha256;

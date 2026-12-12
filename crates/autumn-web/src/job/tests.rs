@@ -6148,7 +6148,7 @@ async fn tenant_lanes_with_queue_slots_run_every_tenants_jobs() {
         for _ in 0..2 {
             crate::tenancy::CURRENT_TENANT
                 .scope(
-                    Some(tenant.to_owned()),
+                    Some(crate::tenancy::TenantId::new(tenant)),
                     enqueue("lane_count", serde_json::json!({})),
                 )
                 .await

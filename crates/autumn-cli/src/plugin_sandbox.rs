@@ -20,6 +20,10 @@
 //! Both refuse rather than warn. A plugin that would fail at the operator's
 //! boot should fail at the author's desk.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::Path;
 
 use autumn_web::plugin_sandbox::{

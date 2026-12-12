@@ -5,6 +5,10 @@
 //! and compares the bytes. The logic is in `autumn_edge::node`; this module
 //! reads the arguments and prints.
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;

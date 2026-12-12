@@ -16,6 +16,10 @@
 //! targets a specific canary container (e.g. `fly ssh console --machine <id>`
 //! or `kubectl exec <canary-pod>`).
 
+// This module still calls `process::exit`. Return errors to `main` instead,
+// then remove this line.
+#![allow(clippy::exit)]
+
 use std::path::{Path, PathBuf};
 
 use autumn_web::canary::{CANARY_ROLLBACK_FLAG_FILE, CanaryState, RollbackSignal};

@@ -1207,7 +1207,7 @@ pub(crate) async fn relay_fleet_database(
     let handled = match tenant {
         Some(tenant) => {
             crate::tenancy::CURRENT_TENANT
-                .scope(Some(tenant), drain)
+                .scope(Some(crate::tenancy::TenantId::from(tenant)), drain)
                 .await?
         }
         None => drain.await?,
