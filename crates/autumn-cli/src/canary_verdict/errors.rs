@@ -33,19 +33,35 @@ impl ErrorTest {
     /// `None` when either log holds no request with a status.
     #[must_use]
     pub fn compare(baseline: &Samples, candidate: &Samples, significance: f64) -> Option<Self> {
-        if baseline.with_status == 0 || candidate.with_status == 0 {
+        Self::from_counts(
+            (baseline.with_status, baseline.server_errors),
+            (candidate.with_status, candidate.server_errors),
+            significance,
+        )
+    }
+
+    /// Compares two `(requests, server errors)` counts at `significance`.
+    ///
+    /// `None` when either side holds no request.
+    #[must_use]
+    pub fn from_counts(
+        (baseline_requests, baseline_errors): (u64, u64),
+        (candidate_requests, candidate_errors): (u64, u64),
+        significance: f64,
+    ) -> Option<Self> {
+        if baseline_requests == 0 || candidate_requests == 0 {
             return None;
         }
         Some(Self {
-            baseline_requests: baseline.with_status,
-            baseline_errors: baseline.server_errors,
-            candidate_requests: candidate.with_status,
-            candidate_errors: candidate.server_errors,
+            baseline_requests,
+            baseline_errors,
+            candidate_requests,
+            candidate_errors,
             p_value: fisher_greater(
-                baseline.server_errors,
-                baseline.with_status,
-                candidate.server_errors,
-                candidate.with_status,
+                baseline_errors,
+                baseline_requests,
+                candidate_errors,
+                candidate_requests,
             ),
             significance,
         })
@@ -110,7 +126,9 @@ fn fmt_rate(rate: f64) -> String {
     format!("{:.2}%", rate * 100.0)
 }
 
-fn fmt_p(p: f64) -> String {
+/// A p-value at three decimals, or in scientific notation below 0.001.
+#[must_use]
+pub fn fmt_p(p: f64) -> String {
     if p >= 0.001 {
         format!("{p:.3}")
     } else {
