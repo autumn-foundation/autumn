@@ -25,7 +25,8 @@
 //!
 //! With `--errors` the lines' `status` fields are counted too, and the canary
 //! also fails when it answers `5xx` more often than stable ([`errors`]): a
-//! canary that fails fast looks faster, not slower.
+//! canary that fails fast looks faster, not slower. With `--by-route` as well,
+//! each route gets its own error test ([`routes`]).
 //!
 //! Exit codes: `0` the canary is not slower (and, with `--errors`, fails no
 //! more requests), `2` it is slower or fails more than chance allows at the
