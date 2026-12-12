@@ -26,6 +26,7 @@
 //! `introspect_sqlite` so it can diff a live
 //! `SQLite` database too.
 
+use super::SchemaError;
 use std::path::Path;
 
 use autumn_schema_core::{Backend, ColumnType, Table};
@@ -197,7 +198,7 @@ struct LocalFacts {
 /// # Errors
 ///
 /// Returns a one-line summary when one or more checks are `ERROR`.
-pub fn run_doctor(profile: Option<&str>, json: bool) -> Result<(), String> {
+pub fn run_doctor(profile: Option<&str>, json: bool) -> Result<(), SchemaError> {
     let project_root = std::env::current_dir()
         .map_err(|e| format!("failed to resolve the current directory: {e}"))?;
     let local = gather_local_facts(&project_root, profile);
@@ -953,20 +954,16 @@ fn render(checks: &[Check], json: bool) -> Result<(), String> {
 }
 
 /// Turn an `ERROR`-containing report into a non-zero exit via `Err`, else `Ok`.
-fn finish(checks: &[Check]) -> Result<(), String> {
-    let errors: Vec<&str> = checks
+fn finish(checks: &[Check]) -> Result<(), SchemaError> {
+    let errors: Vec<String> = checks
         .iter()
         .filter(|c| c.status == Status::Error)
-        .map(|c| c.name.as_str())
+        .map(|c| c.name.clone())
         .collect();
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(format!(
-            "schema doctor found {} error check(s): {}",
-            errors.len(),
-            errors.join(", ")
-        ))
+        Err(SchemaError::DoctorErrors(errors))
     }
 }
 
