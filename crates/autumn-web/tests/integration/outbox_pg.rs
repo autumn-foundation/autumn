@@ -167,6 +167,69 @@ mod docker {
         assert!(outbox.requeue(&mut conn, &id).await.unwrap());
     }
 
+    /// A message whose attempts crashes or expired leases used up is moved to
+    /// the dead letters without running the handler, and its count stays at
+    /// the limit.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_outbox_attempts_spent_in_crashes_dead_letter_without_running_the_handler() {
+        use diesel_async::RunQueryDsl as _;
+
+        let pool = pool().await;
+        let topic = "pg.crashed";
+        let log = Log::default();
+        let handled = log.clone();
+        let state = TestApp::new()
+            .with_db(pool.clone())
+            .with_outbox(OutboxConfig {
+                max_attempts: 2,
+                ..OutboxConfig::default()
+            })
+            .outbox_handler(topic, move |_, message: OutboxMessage| {
+                let handled = handled.clone();
+                async move {
+                    handled
+                        .lock()
+                        .unwrap()
+                        .push((message.aggregate, message.id));
+                    Ok(())
+                }
+            })
+            .build()
+            .state()
+            .clone();
+
+        let id = write(&state, "crashed", topic).await;
+        // Two earlier claims ended without a mark: a crash or an expired lease.
+        let mut conn = pool.get().await.unwrap();
+        diesel::sql_query("UPDATE autumn_outbox SET attempts = 2 WHERE id = $1")
+            .bind::<diesel::sql_types::Text, _>(&id)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        drop(conn);
+
+        outbox::drain(&state, 10).await.unwrap();
+        assert!(log.lock().unwrap().is_empty(), "the handler does not run");
+
+        let outbox = Outbox::new(&state);
+        let mut conn = pool.get().await.unwrap();
+        let dead = outbox.dead_letters(&mut conn, 1_000).await.unwrap();
+        let letter = dead
+            .iter()
+            .find(|letter| letter.message.id == id)
+            .expect("the message is a dead letter");
+        assert_eq!(letter.message.attempt, 2, "the count stays at the limit");
+        assert!(
+            letter
+                .last_error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("no attempts left")),
+            "last_error: {:?}",
+            letter.last_error
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires Docker (testcontainers)"]
     async fn pg_inbox_reports_a_copy() {
