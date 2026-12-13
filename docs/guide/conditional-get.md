@@ -17,7 +17,7 @@ use autumn_web::prelude::*;
 #[get("/posts/{id}")]
 async fn show(
     id: Path<i64>,
-    headers: http::HeaderMap,
+    headers: autumn_web::reexports::http::HeaderMap,
     mut db: Db,
     csrf: Option<CsrfToken>,
 ) -> AutumnResult<impl IntoResponse> {
@@ -40,7 +40,7 @@ use autumn_web::prelude::*;
 #[get("/api/posts/{id}")]
 async fn show_json(
     id: Path<i64>,
-    headers: http::HeaderMap,
+    headers: autumn_web::reexports::http::HeaderMap,
     mut db: Db,
 ) -> AutumnResult<impl IntoResponse> {
     let post = Post::find(*id, &mut db).await?;
@@ -150,7 +150,7 @@ For handlers that don't opt in manually, `EtagLayer` middleware auto-derives a *
 
 ```rust
 use autumn_web::etag::EtagLayer;
-use axum::Router;
+use autumn_web::reexports::axum::Router;
 
 let app: Router = Router::new()
     // ... routes ...

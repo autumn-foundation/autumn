@@ -12,7 +12,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/mail.rs"
+file = "crates/autumn-web/src/mail.rs"
 function = "autumn_web::mail::DbSuppressionStore::suppress"
 
 [plan]

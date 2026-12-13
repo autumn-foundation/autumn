@@ -38,7 +38,7 @@
 //!
 //! This suite is illustrative: it is **not** part of CI (the example's
 //! Docker tests are not swept). The CI-backed race-safety evidence is
-//! `autumn/tests/integration/model_votable.rs`.
+//! `crates/autumn-web/tests/integration/model_votable.rs`.
 //!
 //! The Docker-backed tests are `#[ignore]` (like the other PG integration
 //! tests) and run via testcontainers by default. When Docker is unavailable,

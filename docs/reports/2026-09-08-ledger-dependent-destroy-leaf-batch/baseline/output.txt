@@ -11,7 +11,7 @@ calls=1      buffers=5066     SELECT id FROM "ledger_dd_comments" WHERE "post_id
 
 -- statement-count claim: 5000 comments cascaded, ledger_dd_comments statements: calls=10002 buffers=45583 --
 
-thread 'integration::repository_dependent_destroy_leaf_batch_profile::repository_dependent_destroy_leaf_batch_profile' (15368) panicked at autumn/tests/integration/repository_dependent_destroy_leaf_batch_profile.rs:426:5:
+thread 'integration::repository_dependent_destroy_leaf_batch_profile::repository_dependent_destroy_leaf_batch_profile' (15368) panicked at crates/autumn-web/tests/integration/repository_dependent_destroy_leaf_batch_profile.rs:426:5:
 the destroy cascade over a leaf child must issue a small constant number of statements regardless of fan-out, not one no matter how many rows are destroyed; got 10002 calls for 5000 rows
 stack backtrace:
    0: __rustc::rust_begin_unwind

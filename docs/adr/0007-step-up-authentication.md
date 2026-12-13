@@ -147,7 +147,7 @@ See `docs/guide/step-up-authentication.md` for usage guidance.
 ## References
 
 - Issue #833 — original specification
-- `autumn/src/step_up.rs` — core implementation
-- `autumn-macros/src/step_up.rs` — proc macro
-- `autumn-admin-plugin/src/auth.rs` — admin middleware
+- `crates/autumn-web/src/step_up.rs` — core implementation
+- `crates/autumn-macros/src/step_up.rs` — proc macro
+- `crates/autumn-admin-plugin/src/auth.rs` — admin middleware
 - `docs/guide/step-up-authentication.md` — end-user guide

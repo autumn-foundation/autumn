@@ -53,15 +53,15 @@ fails.
 
 **Mechanism, confirmed by source — not just the error string.** Every
 scaffolded app's `rust-toolchain.toml` pins `channel = "1.88.0"` literally
-(`autumn-cli/src/templates/rust-toolchain.toml.tmpl`, substituted from
+(`crates/autumn-cli/src/templates/rust-toolchain.toml.tmpl`, substituted from
 `Cargo.toml`'s `rust-version = "1.88.0"` via
-`autumn-cli/src/new.rs:227`) — a *different* rustup toolchain identity than
+`crates/autumn-cli/src/new.rs:227`) — a *different* rustup toolchain identity than
 `"stable"`, even though `stable` currently happens to resolve to the same
 rustc version. Before this pass, `windows-tier1`'s only toolchain-install
 step was `dtolnay/rust-toolchain@stable`, which installs and names the
 toolchain `stable-x86_64-pc-windows-msvc`. When `autumn setup` first shells
 out `cargo metadata` inside the freshly-scaffolded `tier1_app` directory
-(`autumn-cli/src/build.rs:875`'s `read_cargo_metadata`), rustup sees that
+(`crates/autumn-cli/src/build.rs:875`'s `read_cargo_metadata`), rustup sees that
 directory's `rust-toolchain.toml` override and auto-installs the separate
 `1.88.0-x86_64-pc-windows-msvc` toolchain on the fly — an implicit,
 un-retried network operation buried inside an otherwise-ordinary command,
@@ -80,7 +80,7 @@ carried the same fix.
 **Test-vs-product verdict: CI/build infrastructure, not a product or test
 defect.** Pinning the exact MSRV in every scaffolded project is deliberate,
 correct, and already unit-tested
-(`rust_toolchain_pins_channel_to_msrv` in `autumn-cli/src/new.rs`). The
+(`rust_toolchain_pins_channel_to_msrv` in `crates/autumn-cli/src/new.rs`). The
 defect is entirely in this one CI job's own toolchain provisioning, which
 installed `stable` for itself while leaving a *different* pinned toolchain
 to be resolved implicitly, mid-journey, with no explicit step, no log

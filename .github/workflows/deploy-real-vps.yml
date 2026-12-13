@@ -2,7 +2,7 @@
 #
 # OPT-IN ONLY. This workflow provisions a throwaway cloud VM and runs the REAL
 # `autumn deploy` lifecycle against it to cover the four things the container e2e
-# harness (autumn-cli/tests/deploy_e2e.rs) structurally cannot: a real kernel
+# harness (crates/autumn-cli/tests/deploy_e2e.rs) structurally cannot: a real kernel
 # reboot, bare-host prep from a STOCK image, the onboarding wall-clock metric,
 # and real pam_systemd / XDG_RUNTIME_DIR control-socket fidelity.
 #

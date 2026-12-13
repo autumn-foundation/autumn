@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/outbox.rs"
+file = "crates/autumn-web/src/outbox.rs"
 function = "autumn_web::outbox::Outbox::requeue"
 
 [plan]

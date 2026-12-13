@@ -3,7 +3,7 @@ use vstd::prelude::*;
 
 verus! {
 
-// The retry budget token bucket in `autumn/src/retry_budget.rs` (issue #3058).
+// The retry budget token bucket in `crates/autumn-web/src/retry_budget.rs` (issue #3058).
 //
 // The runtime keeps the tokens in one `AtomicU64` and changes them with a
 // compare-exchange loop, so each step here is one successful exchange.

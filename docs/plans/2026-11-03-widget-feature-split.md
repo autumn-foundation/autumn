@@ -4,7 +4,7 @@ Part of #3393, Phase 0. An app must compile only the widgets it uses.
 
 ## Goal
 
-Split `autumn/src/widgets.rs` (about 13,000 lines with tests) into modules.
+Split `crates/autumn-web/src/widgets.rs` (about 13,000 lines with tests) into modules.
 Put four opt-in families behind Cargo features. Split `widgets.css` and
 `autumn-widgets.js` the same way. Keep every `autumn_web::widgets::*` path.
 

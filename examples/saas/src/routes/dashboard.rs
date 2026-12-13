@@ -115,7 +115,7 @@ pub async fn dashboard(
     let total = cached_project_count(tenant_id.clone(), &repo).await?;
 
     let page = dashboard_page(
-        &tenant_id,
+        tenant_id.as_str(),
         hidden_token(submit_field.as_ref(), submit_token.as_ref()),
         total,
         &projects,
@@ -148,7 +148,7 @@ pub async fn create_project(
         let projects = repo.find_all().await?;
         let total = cached_project_count(tenant_id.clone(), &repo).await?;
         let page = dashboard_page(
-            &tenant_id,
+            tenant_id.as_str(),
             hidden_token(submit_field.as_ref(), submit_token.as_ref()),
             total,
             &projects,

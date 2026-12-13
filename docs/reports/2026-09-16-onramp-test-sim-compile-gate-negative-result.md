@@ -6,7 +6,7 @@
 no-DB daemon shape the `Cold-Start Onboarding Gate`
 (`.github/workflows/cold-start-latency.yml`) measures. This is the highest-
 weighted journey Onramp tracks: it has its own dedicated CI gate, a budget
-(`ChangeClass::ColdStartHello` in `autumn-cli/src/dev_loop_bench.rs`), and two
+(`ChangeClass::ColdStartHello` in `crates/autumn-cli/src/dev_loop_bench.rs`), and two
 prior investigation reports (issue #2309 and its follow-up, issue #2795)
 already establishing that `autumn-web`'s own hand-written source — not its
 macros, not its dependencies — is the current bottleneck, at roughly 43-55s of
@@ -48,13 +48,13 @@ this gate since #2795 was filed.
 
 ## 💡 Hypothesis
 
-`autumn/src/test.rs` + `test_html.rs` (6,478 lines combined —
+`crates/autumn-web/src/test.rs` + `test_html.rs` (6,478 lines combined —
 `autumn_web::test::{TestApp, TestClient, TestResponse, ...}`, this crate's
 own first-party integration-testing harness, plus the dependency-free HTML
-parser backing its structural assertions) and `autumn/src/sim.rs` + its 8
+parser backing its structural assertions) and `crates/autumn-web/src/sim.rs` + its 8
 submodules (`assert,chaos,crash,fault,llm,op,substrate,sweep` — 5,859 lines
 combined — the deterministic simulation/chaos framework) are declared as
-plain `pub mod` in `autumn/src/lib.rs` with **no**
+plain `pub mod` in `crates/autumn-web/src/lib.rs` with **no**
 `#[cfg(feature = ...)]` gate at the `lib.rs` level — unlike `system_test`,
 `plugin_sandbox`, `system_info`, `seed`, `stories`, and `inbound_mail`, which
 already are gated there. That means the full 12,337-line pair is part of
@@ -112,11 +112,11 @@ projects.** Cargo unifies dev-dependency-only feature requests per target
 kind (a `[dev-dependencies] autumn-web = { features = ["test-support"] }`
 entry activates `test-support` only for test/bench/example targets, never the
 plain `cargo build`/`autumn dev` binary a production deploy runs), and
-`autumn-cli/src/starters/{cms,saas}/Cargo.toml.tmpl` already declare exactly
+`crates/autumn-cli/src/starters/{cms,saas}/Cargo.toml.tmpl` already declare exactly
 that. True, but incomplete, as the next two rounds found.
 
 **Round 2 (review correction): the base and `--api` `autumn new` templates
-don't do this.** `autumn-cli/src/templates/Cargo.toml.tmpl` and
+don't do this.** `crates/autumn-cli/src/templates/Cargo.toml.tmpl` and
 `Cargo.api.toml.tmpl` list only `tokio` under `[dev-dependencies]`, yet their
 generated `tests/integration_test.rs.tmpl` already does `use
 autumn_web::test::TestApp;`. Shipping the gate without updating those two
@@ -124,9 +124,9 @@ templates too would break `cargo test` for every brand-new project generated
 by the plain/`--api` shapes — a bigger blast radius than first stated, but
 still just more templates to update.
 
-**Round 3 (review correction): `autumn/src/bin/sim_sweep.rs`** imports
+**Round 3 (review correction): `crates/autumn-web/src/bin/sim_sweep.rs`** imports
 `autumn_web::sim::sweep` from outside the crate (a `crate::`-scoped grep
-inside `autumn/src/` can't see a `use autumn_web::` import in a sibling `bin`
+inside `crates/autumn-web/src/` can't see a `use autumn_web::` import in a sibling `bin`
 target) and is gated only by `sim-testing`, which `.github/workflows/ci.yml`'s
 "Sim sweep (sim-testing)" job already runs **without** `test-support`. Still
 containable — `sim-testing` could be made to imply `test-support`.
@@ -137,8 +137,8 @@ templates or `sim-sweep`.** The dev-dependency-unification trick only ever
 helps an *external consumer* of `autumn-web` — it does nothing for
 `autumn-web`'s own test suite, which cannot "dev-depend on itself" to get a
 different feature set for its own `cargo test` than its own `cargo build`.
-`grep -rl 'autumn_web::test\b' autumn/tests/` turns up **123** files under
-`autumn/tests/integration/` alone (the consolidated `integration_tests`
+`grep -rl 'autumn_web::test\b' crates/autumn-web/tests/` turns up **123** files under
+`crates/autumn-web/tests/integration/` alone (the consolidated `integration_tests`
 binary), plus `crate::test::TestApp` inside `#[cfg(test)]` unit-test modules
 scattered through the crate's own source (e.g. `webhook_outbound.rs:1388`).
 `.github/workflows/ci.yml`'s `test` job — the one that runs on all three OSes
@@ -163,7 +163,7 @@ and generator templates — not something to fold into this report as a
 side-effect — but it is *not* the "no clean fix exists" claim an earlier
 draft of this paragraph made.
 
-**Round 6 (review correction): rustdoc/docs.rs.** `autumn/Cargo.toml`'s
+**Round 6 (review correction): rustdoc/docs.rs.** `crates/autumn-web/Cargo.toml`'s
 `[package.metadata.docs.rs]` feature list deliberately **excludes**
 `test-support` (comment: *"only meaningful in test binary contexts"*), yet
 several always-compiled public doc comments link into the modules this
@@ -178,7 +178,7 @@ entirely from published docs.
 **Round 7 (review correction): the lint gate and the benches.**
 `.github/workflows/ci.yml` runs `cargo clippy --workspace --all-targets -- -D
 warnings` — the documented local lint command in `AGENTS.md` too — and
-`autumn/benches/{request_pipeline,csrf_verify,captcha_check,throttle_check}.rs`
+`crates/autumn-web/benches/{request_pipeline,csrf_verify,captcha_check,throttle_check}.rs`
 import `autumn_web::test::TestApp` with no `required-features` on their
 `[[bench]]` entries. `--all-targets` compiles benches, so this would fail the
 lint gate as well.
@@ -209,7 +209,7 @@ numbers, is worth getting right before anyone tries it.
 
 **Falsifiable question:** does removing the ~11,151 whole-file lines that
 apply under the no-DB daemon feature set (`maud,htmx,tailwind,reporting` —
-`DAEMON_NO_DB_FEATURES`, `autumn-cli/src/new.rs`) produce a measurable
+`DAEMON_NO_DB_FEATURES`, `crates/autumn-cli/src/new.rs`) produce a measurable
 compile-time reduction for that build?
 
 ## 🧪 Apparatus
@@ -222,21 +222,21 @@ to rule out an ordering/drift confound after an outlier appeared — see
 **📊 Assay**. Two conditions, uncommitted local experiment only (no code
 shipped):
 
-- **baseline**: `autumn/src/lib.rs` unmodified.
+- **baseline**: `crates/autumn-web/src/lib.rs` unmodified.
 - **gated**: `#[cfg(feature = "onramp-experiment")]` (a scratch, undeclared
   feature — `cfg` on an unknown feature name is a warning, not an error) added
   above `pub mod sim;`, `pub mod test;`, and `mod test_html;`. Verified this
   compiles **clean, zero errors, for the `--lib` target**, with `cargo build
   -p autumn-web --no-default-features --features maud,htmx,tailwind,reporting`
   — every other reference to `crate::test::`/`crate::sim::` found by
-  `grep -rn 'crate::test::\|crate::sim::' autumn/src/` outside the pair itself
+  `grep -rn 'crate::test::\|crate::sim::' crates/autumn-web/src/` outside the pair itself
   is either a rustdoc intra-doc link (`[TestApp](crate::test::TestApp)`,
   inert for `cargo build`) or inside a `#[cfg(test)]` block (stripped before
   name resolution on a non-test build regardless). **Not checked, and a real
-  gap found on review:** the crate's `[[bin]]` targets. `autumn/src/bin/
+  gap found on review:** the crate's `[[bin]]` targets. `crates/autumn-web/src/bin/
   sim_sweep.rs` (`sim-sweep`, `required-features = ["sim-testing"]`) imports
   `autumn_web::sim::sweep` from outside the crate (so a `crate::`-scoped grep
-  inside `autumn/src/` can't see it), and `.github/workflows/ci.yml`'s
+  inside `crates/autumn-web/src/` can't see it), and `.github/workflows/ci.yml`'s
   "Sim sweep (sim-testing)" job runs it with `--features sim-testing` and no
   `test-support`. Gating `sim` behind `test-support` as proposed would break
   that existing CI lane outright unless `sim-testing` is also made to imply
@@ -255,7 +255,7 @@ every run) — isolating the crate's own recompile cost, the same technique the
 the frontend/codegen split cargo attributes to the `autumn-web` unit.
 
 **Correction (review): this feature set is not a byte-for-byte match for
-what the real gate builds.** `autumn-cli/src/cold_start_driver.rs`'s
+what the real gate builds.** `crates/autumn-cli/src/cold_start_driver.rs`'s
 `cold_build` runs a plain `cargo build` *inside the generated project
 directory*, with no `--no-default-features`/`--features` flags of its own —
 so the generated project's own `Cargo.toml.tmpl` default feature
@@ -264,7 +264,7 @@ whatever explicit feature list `DAEMON_NO_DB_FEATURES` writes into the
 `autumn-web` dependency line, and `new.rs`'s no-DB-daemon code path only
 rewrites that one dependency line plus removing `diesel_migrations` — it
 never touches the template's `[features]` block. So the real gate's build
-also carries `flash` (730 lines, `autumn/src/flash.rs`); this report's
+also carries `flash` (730 lines, `crates/autumn-web/src/flash.rs`); this report's
 apparatus (`--features maud,htmx,tailwind,reporting`, matching
 `DAEMON_NO_DB_FEATURES` literally) does not. This does not undermine the
 baseline-vs-gated *comparison* below — both conditions omit `flash`
@@ -356,7 +356,7 @@ to `autumn-web`'s hand-written source, would require one), but this specific
 apparatus is the wrong tool to go looking for a small one here.
 
 This does **not** ship a code change — reverted the local experiment,
-nothing committed to `autumn/src/lib.rs`. Per Onramp's impact floor, a change
+nothing committed to `crates/autumn-web/src/lib.rs`. Per Onramp's impact floor, a change
 that doesn't move the counter doesn't ship, so filing this as a negative
 result (with the ruled-out hypothesis and the measurement) rather than a PR.
 
@@ -395,18 +395,18 @@ cargo build -p autumn-web --no-default-features --features maud,htmx,tailwind,re
 rm -rf target/debug/deps/libautumn_web* target/debug/.fingerprint/autumn-web-* target/debug/incremental/autumn_web-*
 CARGO_INCREMENTAL=0 cargo build -p autumn-web --no-default-features --features maud,htmx,tailwind,reporting --timings
 
-# --- gated off: edit autumn/src/lib.rs, adding #[cfg(feature = "onramp-experiment")]
+# --- gated off: edit crates/autumn-web/src/lib.rs, adding #[cfg(feature = "onramp-experiment")]
 #     above `pub mod sim;`, `pub mod test;`, and `mod test_html;` ---
 #     Back up the file FIRST and restore from that exact backup afterward --
-#     do NOT `git checkout -- autumn/src/lib.rs` to revert, which would
+#     do NOT `git checkout -- crates/autumn-web/src/lib.rs` to revert, which would
 #     silently discard any *other* unstaged edits already sitting in that
 #     file in a real working checkout, not just this experiment's own
 #     three-attribute change.
-cp autumn/src/lib.rs /tmp/lib.rs.pre-onramp-experiment
+cp crates/autumn-web/src/lib.rs /tmp/lib.rs.pre-onramp-experiment
 # ... make the edit ...
 rm -rf target/debug/deps/libautumn_web* target/debug/.fingerprint/autumn-web-* target/debug/incremental/autumn_web-*
 CARGO_INCREMENTAL=0 cargo build -p autumn-web --no-default-features --features maud,htmx,tailwind,reporting --timings
-cp /tmp/lib.rs.pre-onramp-experiment autumn/src/lib.rs
+cp /tmp/lib.rs.pre-onramp-experiment crates/autumn-web/src/lib.rs
 
 # Compare target/cargo-timings/*.html's embedded UNIT_DATA JSON, "autumn-web" entry,
 # `duration` / `sections` (frontend vs codegen), between the two runs. Repeat

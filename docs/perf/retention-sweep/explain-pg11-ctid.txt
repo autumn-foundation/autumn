@@ -1,0 +1,71 @@
+PostgreSQL 11.22 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20231014) 13.2.1 20231014, 64-bit
+== JOBS
+Delete on autumn_jobs (actual rows=0 loops=1)
+  Buffers: shared hit=1009
+  InitPlan 1 (returns $0)
+    ->  Limit (actual rows=500 loops=1)
+          Buffers: shared hit=9
+          ->  Seq Scan on autumn_jobs autumn_jobs_1 (actual rows=500 loops=1)
+                Buffers: shared hit=9
+  ->  Tid Scan on autumn_jobs (actual rows=500 loops=1)
+        TID Cond: (ctid = ANY ($0))
+        Buffers: shared hit=509
+== TRACK
+Delete on autumn_job_tracking (actual rows=0 loops=1)
+  Buffers: shared hit=1011
+  InitPlan 1 (returns $0)
+    ->  Limit (actual rows=500 loops=1)
+          Buffers: shared hit=11
+          ->  Index Scan using idx_autumn_job_tracking_updated_at on autumn_job_tracking autumn_job_tracking_1 (actual rows=500 loops=1)
+                Index Cond: (updated_at < (now() - '30 days'::interval))
+                Buffers: shared hit=11
+  ->  Tid Scan on autumn_job_tracking (actual rows=500 loops=1)
+        TID Cond: (ctid = ANY ($0))
+        Buffers: shared hit=511
+== HOOKS
+Delete on autumn_repository_commit_hooks (actual rows=0 loops=1)
+  Buffers: shared hit=1018
+  InitPlan 1 (returns $0)
+    ->  Limit (actual rows=500 loops=1)
+          Buffers: shared hit=18
+          ->  Index Scan using idx_autumn_commit_hooks_finished on autumn_repository_commit_hooks autumn_repository_commit_hooks_1 (actual rows=500 loops=1)
+                Index Cond: ((finished_at IS NOT NULL) AND (finished_at < (now() - '30 days'::interval)))
+                Buffers: shared hit=18
+  ->  Tid Scan on autumn_repository_commit_hooks (actual rows=500 loops=1)
+        TID Cond: (ctid = ANY ($0))
+        Buffers: shared hit=518
+== EXP
+Delete on autumn_experiment_assignments (actual rows=0 loops=1)
+  Buffers: shared hit=1015
+  InitPlan 1 (returns $0)
+    ->  Limit (actual rows=500 loops=1)
+          Buffers: shared hit=12
+          ->  Hash Anti Join (actual rows=500 loops=1)
+                Hash Cond: (autumn_experiment_assignments_1.experiment = e_1.name)
+                Buffers: shared hit=12
+                ->  Seq Scan on autumn_experiment_assignments autumn_experiment_assignments_1 (actual rows=500 loops=1)
+                      Buffers: shared hit=6
+                ->  Hash (actual rows=0 loops=1)
+                      Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                      Buffers: shared hit=3
+                      ->  Bitmap Heap Scan on autumn_experiments e_1 (actual rows=0 loops=1)
+                            Recheck Cond: (state = ANY ('{draft,running,concluded}'::autumn_experiment_state[]))
+                            Buffers: shared hit=3
+                            ->  Bitmap Index Scan on idx_autumn_experiments_state (actual rows=0 loops=1)
+                                  Index Cond: (state = ANY ('{draft,running,concluded}'::autumn_experiment_state[]))
+                                  Buffers: shared hit=3
+  ->  Hash Anti Join (actual rows=500 loops=1)
+        Hash Cond: (autumn_experiment_assignments.experiment = e.name)
+        Buffers: shared hit=515
+        ->  Tid Scan on autumn_experiment_assignments (actual rows=500 loops=1)
+              TID Cond: (ctid = ANY ($0))
+              Buffers: shared hit=512
+        ->  Hash (actual rows=0 loops=1)
+              Buckets: 1024  Batches: 1  Memory Usage: 8kB
+              Buffers: shared hit=3
+              ->  Bitmap Heap Scan on autumn_experiments e (actual rows=0 loops=1)
+                    Recheck Cond: (state = ANY ('{draft,running,concluded}'::autumn_experiment_state[]))
+                    Buffers: shared hit=3
+                    ->  Bitmap Index Scan on idx_autumn_experiments_state (actual rows=0 loops=1)
+                          Index Cond: (state = ANY ('{draft,running,concluded}'::autumn_experiment_state[]))
+                          Buffers: shared hit=3

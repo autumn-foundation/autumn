@@ -8,7 +8,7 @@ day before this session) — data-correctness / documented-claim tour, 90
 minutes.
 
 `docs/guide/commentable.md` states plainly: *"Both backends are supported."*
-But `autumn/tests/integration/commentable.rs` — described in that same doc as
+But `crates/autumn-web/tests/integration/commentable.rs` — described in that same doc as
 *"the canonical evidence"* — is written directly against `AsyncPgConnection`
 and `testcontainers_modules::postgres::Postgres`; every behavioural test in
 it needs Docker. `.github/workflows/ci.yml`'s `sqlite-runtime` job names
@@ -28,7 +28,7 @@ own pattern works.
 
 ## 🪝 Session journal
 
-1. Read `docs/guide/commentable.md` and `autumn/src/commentable.rs` end to
+1. Read `docs/guide/commentable.md` and `crates/autumn-web/src/commentable.rs` end to
    end, building a claims inventory. The module turned out to be unusually
    well-hardened against exactly the bug classes worth probing: a
    `RECURSION_GUARD`-bounded recursive CTE handles a self-referencing or
@@ -52,7 +52,7 @@ own pattern works.
 3. Per charter step 3 ("drive it — with structured malice"), wrote and ran
    an actual SQLite-backed probe rather than filing anything from the
    reading above (banned practice: "speculative code-reading filings").
-   Added `autumn/tests/sqlite_commentable.rs`, mirroring two scenarios from
+   Added `crates/autumn-web/tests/sqlite_commentable.rs`, mirroring two scenarios from
    the Postgres suite against a real in-memory SQLite connection (no
    Docker): the plain hard-delete-removes-a-subtree path, and specifically
    the new #2275 cross-record-graft refusal (raw-SQL grafts a reply from
@@ -133,8 +133,8 @@ cargo test -p autumn-web --features "sqlite,test-support" --test sqlite_commenta
 # 4/4 clean (2/2 tests passing each time).
 ```
 
-The two tests now live permanently at `autumn/tests/sqlite_commentable.rs`,
-registered as `[[test]] name = "sqlite_commentable"` in `autumn/Cargo.toml`
+The two tests now live permanently at `crates/autumn-web/tests/sqlite_commentable.rs`,
+registered as `[[test]] name = "sqlite_commentable"` in `crates/autumn-web/Cargo.toml`
 (the same `autotests = false` convention every other `sqlite_*` isolated
 target in that file uses — this crate's tests are not auto-discovered).
 Not added to `.github/workflows/ci.yml`'s `sqlite-runtime` job's named test

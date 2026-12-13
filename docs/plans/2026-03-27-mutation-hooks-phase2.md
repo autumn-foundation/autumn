@@ -13,12 +13,12 @@
 ## Task 1: Add `UpdateDraft<T>` and `DraftField<'a, T>` to hooks.rs
 
 **Files:**
-- Modify: `autumn/src/hooks.rs` (after `FieldDiff` impl block, ~line 401)
-- Test: `autumn/src/hooks.rs` (inline `#[cfg(test)]` module, ~line 403)
+- Modify: `crates/autumn-web/src/hooks.rs` (after `FieldDiff` impl block, ~line 401)
+- Test: `crates/autumn-web/src/hooks.rs` (inline `#[cfg(test)]` module, ~line 403)
 
 **Step 1: Write failing tests for `UpdateDraft` and `DraftField`**
 
-Add to the `mod tests` block in `autumn/src/hooks.rs`:
+Add to the `mod tests` block in `crates/autumn-web/src/hooks.rs`:
 
 ```rust
 // ── UpdateDraft tests ──────────────────────────────────────────
@@ -115,7 +115,7 @@ Expected: FAIL — `UpdateDraft` and `DraftField` not found
 
 **Step 3: Implement `UpdateDraft<T>` and `DraftField<'a, T>`**
 
-Add after the `FieldDiff<Option<T>>` impl block (~line 401) in `autumn/src/hooks.rs`:
+Add after the `FieldDiff<Option<T>>` impl block (~line 401) in `crates/autumn-web/src/hooks.rs`:
 
 ```rust
 // ── Update draft (merged before/after view) ────────────────────
@@ -264,13 +264,13 @@ Expected: PASS — all draft_field and update_draft tests green
 
 **Step 5: Update re-exports**
 
-In `autumn/src/lib.rs:74`, add `UpdateDraft` and `DraftField` to the hooks re-export:
+In `crates/autumn-web/src/lib.rs:74`, add `UpdateDraft` and `DraftField` to the hooks re-export:
 ```rust
 #[cfg(feature = "db")]
 pub use hooks::{DraftField, FieldDiff, MutationContext, MutationHooks, MutationOp, NoHooks, Patch, UpdateDraft};
 ```
 
-In `autumn/src/prelude.rs:55`, add to the prelude:
+In `crates/autumn-web/src/prelude.rs:55`, add to the prelude:
 ```rust
 #[cfg(feature = "db")]
 pub use crate::hooks::{DraftField, FieldDiff, MutationContext, MutationHooks, MutationOp, Patch, UpdateDraft};
@@ -284,7 +284,7 @@ Expected: all tests pass
 **Step 7: Commit**
 
 ```bash
-git add autumn/src/hooks.rs autumn/src/lib.rs autumn/src/prelude.rs
+git add crates/autumn-web/src/hooks.rs crates/autumn-web/src/lib.rs crates/autumn-web/src/prelude.rs
 git commit -m "feat(hooks): add UpdateDraft<T> and DraftField<'a, T> types"
 ```
 
@@ -293,17 +293,17 @@ git commit -m "feat(hooks): add UpdateDraft<T> and DraftField<'a, T> types"
 ## Task 2: Migrate i32 to i64 for primary keys
 
 **Files:**
-- Modify: `autumn/src/hooks.rs:204` (`after_delete` signature)
-- Modify: `autumn-macros/src/repository.rs` (all `id: i32` → `id: i64`)
-- Modify: `autumn/tests/hooks_lifecycle.rs:76` (`after_delete` call)
-- Modify: `autumn/tests/compile-pass/repository_with_hooks.rs` (schema `Int4` → `Int8`, model `i32` → `i64`)
-- Modify: `autumn/tests/compile-pass/repository_no_hooks.rs` (same)
-- Modify: `autumn/tests/compile-fail/repository_hooks_not_default.rs` (same)
-- Modify: `autumn/tests/compile-fail/repository_hooks_not_default.stderr` (update expected error output)
+- Modify: `crates/autumn-web/src/hooks.rs:204` (`after_delete` signature)
+- Modify: `crates/autumn-macros/src/repository.rs` (all `id: i32` → `id: i64`)
+- Modify: `crates/autumn-web/tests/hooks_lifecycle.rs:76` (`after_delete` call)
+- Modify: `crates/autumn-web/tests/compile-pass/repository_with_hooks.rs` (schema `Int4` → `Int8`, model `i32` → `i64`)
+- Modify: `crates/autumn-web/tests/compile-pass/repository_no_hooks.rs` (same)
+- Modify: `crates/autumn-web/tests/compile-fail/repository_hooks_not_default.rs` (same)
+- Modify: `crates/autumn-web/tests/compile-fail/repository_hooks_not_default.stderr` (update expected error output)
 
 **Step 1: Update `MutationHooks::after_delete` signature**
 
-In `autumn/src/hooks.rs:204`, change:
+In `crates/autumn-web/src/hooks.rs:204`, change:
 ```rust
         _id: i32,
 ```
@@ -314,17 +314,17 @@ to:
 
 **Step 2: Update `NoHooks` test**
 
-In `autumn/src/hooks.rs` test `no_hooks_all_methods_are_noop`, change:
+In `crates/autumn-web/src/hooks.rs` test `no_hooks_all_methods_are_noop`, change:
 ```rust
         assert!(hooks.after_delete(&ctx, 1).await.is_ok());
 ```
 (already `1` literal — Rust infers i64 from the updated signature, so this should just work.)
 
-In `autumn/tests/hooks_lifecycle.rs:76`, same — verify the literal `1` compiles against the new i64 signature.
+In `crates/autumn-web/tests/hooks_lifecycle.rs:76`, same — verify the literal `1` compiles against the new i64 signature.
 
 **Step 3: Update repository macro — all `i32` → `i64`**
 
-In `autumn-macros/src/repository.rs`, replace every `i32` in the generated code with `i64`. The occurrences are at lines:
+In `crates/autumn-macros/src/repository.rs`, replace every `i32` in the generated code with `i64`. The occurrences are at lines:
 - 476: `fn find_by_id(&self, id: i32)` → `id: i64`
 - 479: `fn update(&self, id: i32,` → `id: i64`
 - 480: `fn delete_by_id(&self, id: i32)` → `id: i64`
@@ -338,19 +338,19 @@ In `autumn-macros/src/repository.rs`, replace every `i32` in the generated code 
 
 In all three compile test files, update `Int4` → `Int8` in diesel table macros and `i32` → `i64` in model id fields:
 
-`autumn/tests/compile-pass/repository_with_hooks.rs`:
+`crates/autumn-web/tests/compile-pass/repository_with_hooks.rs`:
 ```
 id -> Int8,    (was Int4)
 pub id: i64,   (was i32)
 ```
 
-`autumn/tests/compile-pass/repository_no_hooks.rs`:
+`crates/autumn-web/tests/compile-pass/repository_no_hooks.rs`:
 ```
 id -> Int8,    (was Int4)
 pub id: i64,   (was i32)
 ```
 
-`autumn/tests/compile-fail/repository_hooks_not_default.rs`:
+`crates/autumn-web/tests/compile-fail/repository_hooks_not_default.rs`:
 ```
 id -> Int8,    (was Int4)
 pub id: i64,   (was i32)
@@ -360,7 +360,7 @@ pub id: i64,   (was i32)
 
 Run: `cd C:\Users\markm\autumn && cargo test -p autumn-web --test compile_fail`
 
-If the error output changed (line numbers shifted), copy the new expected output from the test failure message into `autumn/tests/compile-fail/repository_hooks_not_default.stderr`.
+If the error output changed (line numbers shifted), copy the new expected output from the test failure message into `crates/autumn-web/tests/compile-fail/repository_hooks_not_default.stderr`.
 
 **Step 6: Run full test suite**
 
@@ -370,7 +370,7 @@ Expected: all pass
 **Step 7: Commit**
 
 ```bash
-git add autumn/src/hooks.rs autumn-macros/src/repository.rs autumn/tests/
+git add crates/autumn-web/src/hooks.rs crates/autumn-macros/src/repository.rs crates/autumn-web/tests/
 git commit -m "refactor: migrate primary key type from i32 to i64"
 ```
 
@@ -379,12 +379,12 @@ git commit -m "refactor: migrate primary key type from i32 to i64"
 ## Task 3: Generate `ModelField` enum from `#[model]`
 
 **Files:**
-- Modify: `autumn-macros/src/model.rs:181-206` (add field enum to generated output)
-- Modify: `autumn/tests/compile-pass/model_derive.rs` (add assertion that field enum exists)
+- Modify: `crates/autumn-macros/src/model.rs:181-206` (add field enum to generated output)
+- Modify: `crates/autumn-web/tests/compile-pass/model_derive.rs` (add assertion that field enum exists)
 
 **Step 1: Write a compile-pass test that uses the field enum**
 
-Add to `autumn/tests/compile-pass/model_derive.rs` (or create a new `model_field_enum.rs`):
+Add to `crates/autumn-web/tests/compile-pass/model_derive.rs` (or create a new `model_field_enum.rs`):
 
 ```rust
 // compile-pass: #[model] generates a ModelField enum
@@ -431,7 +431,7 @@ Expected: FAIL — `PostField` not found
 
 **Step 3: Implement field enum generation in model macro**
 
-In `autumn-macros/src/model.rs`, add after the `fields_for_new` calculation (~line 136):
+In `crates/autumn-macros/src/model.rs`, add after the `fields_for_new` calculation (~line 136):
 
 ```rust
     // Build ModelField enum variants (one per non-id field)
@@ -478,7 +478,7 @@ Expected: PASS
 
 **Step 5: Add unit test for `pascal_case`**
 
-In `autumn-macros/src/model.rs` tests module:
+In `crates/autumn-macros/src/model.rs` tests module:
 
 ```rust
     #[test]
@@ -505,7 +505,7 @@ Expected: PASS
 **Step 7: Commit**
 
 ```bash
-git add autumn-macros/src/model.rs autumn/tests/
+git add crates/autumn-macros/src/model.rs crates/autumn-web/tests/
 git commit -m "feat(macros): generate ModelField enum from #[model]"
 ```
 
@@ -514,13 +514,13 @@ git commit -m "feat(macros): generate ModelField enum from #[model]"
 ## Task 4: Switch UpdateX to `Patch<T>` fields and generate `from_patch` + per-field accessors
 
 **Files:**
-- Modify: `autumn-macros/src/model.rs:164-172,181-206` (UpdateX generation + new generated impls)
-- Modify: `autumn/tests/compile-pass/repository_with_hooks.rs` (update to use new UpdateX shape)
-- Create: `autumn/tests/compile-pass/model_draft_accessors.rs` (test per-field accessors)
+- Modify: `crates/autumn-macros/src/model.rs:164-172,181-206` (UpdateX generation + new generated impls)
+- Modify: `crates/autumn-web/tests/compile-pass/repository_with_hooks.rs` (update to use new UpdateX shape)
+- Create: `crates/autumn-web/tests/compile-pass/model_draft_accessors.rs` (test per-field accessors)
 
 **Step 1: Write a compile-pass test for per-field draft accessors**
 
-Create `autumn/tests/compile-pass/model_draft_accessors.rs`:
+Create `crates/autumn-web/tests/compile-pass/model_draft_accessors.rs`:
 
 ```rust
 // compile-pass: #[model] generates UpdateDraft per-field accessors and from_patch
@@ -591,7 +591,7 @@ Expected: FAIL — `UpdateArticle` doesn't use `Patch<T>`, no `from_patch`, no p
 
 **Step 3: Modify `#[model]` macro to generate Patch-based UpdateX**
 
-In `autumn-macros/src/model.rs`, change the UpdateX field generation (~line 164):
+In `crates/autumn-macros/src/model.rs`, change the UpdateX field generation (~line 164):
 
 Replace:
 ```rust
@@ -637,7 +637,7 @@ Note: `Patch<T>` already derives `Default` (→ `Unchanged`), so `UpdateX` can d
 
 **Step 4: Generate `from_patch` constructor and per-field accessors**
 
-Still in `autumn-macros/src/model.rs`, add to the generated output (after the UpdateX struct):
+Still in `crates/autumn-macros/src/model.rs`, add to the generated output (after the UpdateX struct):
 
 ```rust
         impl ::autumn_web::hooks::UpdateDraft<#name> {
@@ -723,12 +723,12 @@ Expected: PASS — model_draft_accessors compile-pass test and all existing test
 
 **Step 6: Update existing compile-pass test for hooks**
 
-Update `autumn/tests/compile-pass/repository_with_hooks.rs` to reflect the new `UpdateArticle` shape (Patch fields, no AsChangeset).
+Update `crates/autumn-web/tests/compile-pass/repository_with_hooks.rs` to reflect the new `UpdateArticle` shape (Patch fields, no AsChangeset).
 
 **Step 7: Commit**
 
 ```bash
-git add autumn-macros/src/model.rs autumn/tests/
+git add crates/autumn-macros/src/model.rs crates/autumn-web/tests/
 git commit -m "feat(macros): generate Patch<T> UpdateX, from_patch merge, per-field draft accessors"
 ```
 
@@ -737,12 +737,12 @@ git commit -m "feat(macros): generate Patch<T> UpdateX, from_patch merge, per-fi
 ## Task 5: Update repository macro to use `UpdateDraft` in hook lifecycle
 
 **Files:**
-- Modify: `autumn-macros/src/repository.rs:311-356` (update body with hooks)
-- Modify: `autumn/src/hooks.rs:173-178` (`before_update` signature change)
+- Modify: `crates/autumn-macros/src/repository.rs:311-356` (update body with hooks)
+- Modify: `crates/autumn-web/src/hooks.rs:173-178` (`before_update` signature change)
 
 **Step 1: Change `MutationHooks::before_update` to take `UpdateDraft`**
 
-In `autumn/src/hooks.rs:173-178`, change:
+In `crates/autumn-web/src/hooks.rs:173-178`, change:
 ```rust
     fn before_update(
         &self,
@@ -777,7 +777,7 @@ where
 
 **Step 3: Update repository macro update body (hooked path)**
 
-In `autumn-macros/src/repository.rs`, the hooked `update_body` (~line 312-356) changes to:
+In `crates/autumn-macros/src/repository.rs`, the hooked `update_body` (~line 312-356) changes to:
 
 ```rust
         let update_body = quote! {
@@ -837,7 +837,7 @@ In `autumn-macros/src/repository.rs`, the hooked `update_body` (~line 312-356) c
 
 The `proposed` value after `draft.into_after()` is the full model (e.g., `Article`). For Diesel's `.set()`, the model needs `AsChangeset`. The query struct already has `Queryable` and `Selectable` — we need to also derive `AsChangeset` on it.
 
-In `autumn-macros/src/model.rs`, add `AsChangeset` to the query struct derives:
+In `crates/autumn-macros/src/model.rs`, add `AsChangeset` to the query struct derives:
 
 ```rust
         #[derive(Debug, Clone, ::diesel::Queryable, ::diesel::Selectable, ::diesel::AsChangeset)]
@@ -847,7 +847,7 @@ This means the full model can be used as a changeset. Diesel will SET all non-PK
 
 **Step 5: Update the no-hooks update path**
 
-The no-hooks `update_body` in `autumn-macros/src/repository.rs` (~line 434-443) also needs to handle the new `Patch<T>`-based `UpdateX`. Since there's no draft in the no-hooks path, we need to convert `Patch` fields to a form Diesel can use.
+The no-hooks `update_body` in `crates/autumn-macros/src/repository.rs` (~line 434-443) also needs to handle the new `Patch<T>`-based `UpdateX`. Since there's no draft in the no-hooks path, we need to convert `Patch` fields to a form Diesel can use.
 
 Simplest approach: the no-hooks path also loads current, builds draft, diffs, and persists — it just doesn't call any hooks. This keeps the codegen simpler (one path) and avoids maintaining two separate update implementations.
 
@@ -855,7 +855,7 @@ Alternatively, keep the no-hooks path simpler by making it also use `from_patch`
 
 **Step 6: Update tests**
 
-Update `autumn/tests/hooks_lifecycle.rs` `no_hooks_methods_are_all_ok` test:
+Update `crates/autumn-web/tests/hooks_lifecycle.rs` `no_hooks_methods_are_all_ok` test:
 ```rust
     // before_update now takes a draft
     let mut draft = autumn_web::hooks::UpdateDraft::new(model.clone());
@@ -867,7 +867,7 @@ Update `autumn/tests/hooks_lifecycle.rs` `no_hooks_methods_are_all_ok` test:
     );
 ```
 
-Update `autumn/tests/compile-pass/repository_with_hooks.rs` to have a `Clone` derive on the model (needed for `UpdateDraft`).
+Update `crates/autumn-web/tests/compile-pass/repository_with_hooks.rs` to have a `Clone` derive on the model (needed for `UpdateDraft`).
 
 **Step 7: Run full test suite**
 
@@ -877,7 +877,7 @@ Expected: all pass
 **Step 8: Commit**
 
 ```bash
-git add autumn/src/hooks.rs autumn-macros/src/model.rs autumn-macros/src/repository.rs autumn/tests/
+git add crates/autumn-web/src/hooks.rs crates/autumn-macros/src/model.rs crates/autumn-macros/src/repository.rs crates/autumn-web/tests/
 git commit -m "feat(hooks): integrate UpdateDraft into repository update lifecycle"
 ```
 
@@ -887,8 +887,8 @@ git commit -m "feat(hooks): integrate UpdateDraft into repository update lifecyc
 
 **Files:**
 - Modify: `Cargo.toml` (workspace dev-deps)
-- Modify: `autumn/Cargo.toml` (dev-deps)
-- Create: `autumn/tests/db_hooks_lifecycle.rs`
+- Modify: `crates/autumn-web/Cargo.toml` (dev-deps)
+- Create: `crates/autumn-web/tests/db_hooks_lifecycle.rs`
 
 **Step 1: Add testcontainers to workspace dependencies**
 
@@ -898,7 +898,7 @@ testcontainers = "0.23"
 testcontainers-modules = { version = "0.11", features = ["postgres"] }
 ```
 
-In `autumn/Cargo.toml`, add to `[dev-dependencies]`:
+In `crates/autumn-web/Cargo.toml`, add to `[dev-dependencies]`:
 ```toml
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
@@ -908,7 +908,7 @@ diesel-async = { workspace = true }
 
 **Step 2: Create the integration test file**
 
-Create `autumn/tests/db_hooks_lifecycle.rs`:
+Create `crates/autumn-web/tests/db_hooks_lifecycle.rs`:
 
 ```rust
 //! Database-level integration tests for the mutation hook lifecycle.
@@ -1255,7 +1255,7 @@ Expected: all green
 **Step 5: Commit**
 
 ```bash
-git add Cargo.toml autumn/Cargo.toml autumn/tests/db_hooks_lifecycle.rs
+git add Cargo.toml crates/autumn-web/Cargo.toml crates/autumn-web/tests/db_hooks_lifecycle.rs
 git commit -m "test: add database-level lifecycle tests with testcontainers"
 ```
 
@@ -1270,8 +1270,8 @@ git commit -m "test: add database-level lifecycle tests with testcontainers"
 - Modify: `examples/blog/src/schema.rs` (Int4 → Int8)
 - Modify: `examples/todo-app/src/models.rs` (i32 → i64)
 - Modify: `examples/todo-app/src/schema.rs` (Int4 → Int8)
-- Modify: `autumn/src/lib.rs` doc examples (i32 → i64)
-- Modify: `autumn-macros/src/lib.rs` doc examples (i32 → i64)
+- Modify: `crates/autumn-web/src/lib.rs` doc examples (i32 → i64)
+- Modify: `crates/autumn-macros/src/lib.rs` doc examples (i32 → i64)
 - Modify: `docs/design/2026-03-27-repository-mutation-hooks-design.md` (mark as implemented)
 
 **Step 1: Update all example schemas and models**
@@ -1280,7 +1280,7 @@ Change `Int4` → `Int8` in all `schema.rs` files. Change `id: i32` → `id: i64
 
 **Step 2: Update doc comments**
 
-In `autumn/src/lib.rs` and `autumn-macros/src/lib.rs`, update any `i32` references in doc examples to `i64`.
+In `crates/autumn-web/src/lib.rs` and `crates/autumn-macros/src/lib.rs`, update any `i32` references in doc examples to `i64`.
 
 **Step 3: Run full test suite + clippy**
 
@@ -1290,6 +1290,6 @@ Expected: all green, no warnings from our code
 **Step 4: Commit**
 
 ```bash
-git add examples/ autumn/src/lib.rs autumn-macros/src/lib.rs docs/
+git add examples/ crates/autumn-web/src/lib.rs crates/autumn-macros/src/lib.rs docs/
 git commit -m "docs: update examples and docs for i64 PKs and Patch-based updates"
 ```

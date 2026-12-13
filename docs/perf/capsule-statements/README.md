@@ -1,6 +1,6 @@
 # Data-capsule export/import: statements per unit of work
 
-Ledger harness (`autumn/tests/integration/ledger_capsule_profile.rs`, driven by `run.sh`).
+Ledger harness (`crates/autumn-web/tests/integration/ledger_capsule_profile.rs`, driven by `run.sh`).
 
 **Fixture** (seeded, deterministic shape): `users` (200 rows) + 30 tables
 `t0..t29`, 20,000 rows each (600k rows), 7 columns each, FK `owner_id -> users`,
@@ -27,7 +27,7 @@ are truncated with `RESTART IDENTITY`, so import runs the `setval` path
 Top by calls, import: `pg_get_serial_sequence($1,$2)` **213 calls = 45.7%** of
 statements (0.1% of buffers): one call per non-generated field of every
 imported table, inside the import transaction (`serial_sequence` in
-`autumn/src/gdpr/portability/pg.rs`). Top by buffers, export:
+`crates/autumn-web/src/gdpr/portability/pg.rs`). Top by buffers, export:
 `describe_table` catalog query, 59.9% (31 calls, one per model) — inherent to
 the per-table design; recorded as a finding, not changed.
 

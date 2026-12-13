@@ -9,7 +9,7 @@
 
 Issue [#2828](https://github.com/autumn-foundation/autumn/issues/2828).
 
-`autumn plugin-check` (`autumn-cli/src/plugin_check.rs`) and
+`autumn plugin-check` (`crates/autumn-cli/src/plugin_check.rs`) and
 `autumn_web::plugin_conformance` had two copies of one rule set. Each copy
 had its own report types and its own check functions. The copies drifted:
 

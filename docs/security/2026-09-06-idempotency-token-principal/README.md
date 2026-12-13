@@ -27,7 +27,7 @@ different tokens compute byte-identical storage keys.
 
 ## 🧪 Reproduction attempt → negative result
 
-Test: `autumn/tests/integration/idempotency_token_principal.rs::bearer_token_principals_do_not_replay_across_each_other`
+Test: `crates/autumn-web/tests/integration/idempotency_token_principal.rs::bearer_token_principals_do_not_replay_across_each_other`
 
 ```
 cargo test -p autumn-web --test integration_tests --features test-support \
@@ -48,19 +48,19 @@ protected by a different router branch:
 1. **`AppBuilder::layer()`/`static_gate()`** (this ledger's reproduction). Any
    such registration not on `is_idempotency_transparent_app_layer`'s allowlist
    (today: only `SessionLayer` and the i18n bundle extension —
-   `autumn/src/router.rs:2770-2780`) flips `opaque_app_layers_present` for the
-   whole app (`autumn/src/router.rs:642-650`), which makes
-   `idempotency_layer_for_route` (`autumn/src/router.rs:2741-2753`) select
+   `crates/autumn-web/src/router.rs:2770-2780`) flips `opaque_app_layers_present` for the
+   whole app (`crates/autumn-web/src/router.rs:642-650`), which makes
+   `idempotency_layer_for_route` (`crates/autumn-web/src/router.rs:2741-2753`) select
    `IdempotencyLayer::fail_closed_on_replay()` for **every** `routes![]`-declared
    route in the app — including ones with no custom auth at all — instead of
    the normal `replay_through_inner()` path.
 2. **A `.scoped(...)` group's own layer.** `mount_scoped_groups`
-   (`autumn/src/router.rs:3117-3123`) selects the fail-closed `.manual` layer
+   (`crates/autumn-web/src/router.rs:3117-3123`) selects the fail-closed `.manual` layer
    unconditionally for every route in a scoped group, regardless of
    `opaque_app_layers_present` — the group's layer is never inspected.
 3. **Applied directly to a raw `axum::Router`** brought in via
    `AppBuilder::merge()`/`nest()` (`RequireApiToken`'s own doc example in
-   `autumn/src/auth.rs` uses this form). `mount_raw_routers` selects the same
+   `crates/autumn-web/src/auth.rs` uses this form). `mount_raw_routers` selects the same
    `.manual` layer unconditionally, for the identical reason.
 
 So no mounting path relies on the router recognizing `RequireApiToken`
@@ -76,7 +76,7 @@ one of the three branches above already forces fail-closed mode first. The
 mechanism trades correctness for safety: a genuine same-customer retry
 through `RequireApiToken` *also* gets `409` instead of the intended
 idempotent replay (a reliability cost, not a leak) — which is exactly what
-the doc comment at `autumn/src/idempotency.rs:134-140` calls out: "Opaque
+the doc comment at `crates/autumn-web/src/idempotency.rs:134-140` calls out: "Opaque
 route layers that resolve their own tenants, bearer principals, or policy
 state must still use the fail-closed replay path instead of storage-key
 partitioning."
@@ -84,8 +84,8 @@ partitioning."
 ## 🩹 Fix
 
 None — no bug found. Regression test added at
-`autumn/tests/integration/idempotency_token_principal.rs`, registered in
-`autumn/tests/integration/mod.rs`. The test pins the actual mechanism
+`crates/autumn-web/tests/integration/idempotency_token_principal.rs`, registered in
+`crates/autumn-web/tests/integration/mod.rs`. The test pins the actual mechanism
 (`409`, not a leaked body) so it fails loudly — not just "vacuously passes
 for some other reason" — if a future change ever whitelists
 `RequireApiToken` (or another principal-resolving layer) as

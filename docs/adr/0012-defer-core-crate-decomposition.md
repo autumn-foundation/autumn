@@ -7,7 +7,7 @@
 
 ## Decision under review
 
-Whether to split `autumn/src`'s largest modules — `job.rs` (20,487 lines),
+Whether to split `crates/autumn-web/src`'s largest modules — `job.rs` (20,487 lines),
 `config.rs` (16,819), `app.rs` (16,563), `router.rs` (13,072) — out of the
 core crate, either into submodule files or across a crate boundary.
 
@@ -26,10 +26,10 @@ RFC rather than a PR-level call.
 Reproduce with `git log --name-only` over the full history
 (2026-03-20 → 2026-09-01, 1250 commits after `git fetch --unshallow`).
 
-- `autumn/src/*.rs` files appear in 672 of 1220 file-touching commits
-  (55%) — expected, since `autumn/src` is the framework's entire product
+- `crates/autumn-web/src/*.rs` files appear in 672 of 1220 file-touching commits
+  (55%) — expected, since `crates/autumn-web/src` is the framework's entire product
   surface.
-- Within that: `app.rs` in 192 commits (28.6% of `autumn/src` commits),
+- Within that: `app.rs` in 192 commits (28.6% of `crates/autumn-web/src` commits),
   `config.rs` 155 (23.1%), `router.rs` 138 (20.5%), `job.rs` 44 (6.5%).
 - Co-change is mechanical, not coordination cost: `lib.rs`↔`prelude.rs`
   move together in 84 commits (0.71 of the smaller file's commits) because

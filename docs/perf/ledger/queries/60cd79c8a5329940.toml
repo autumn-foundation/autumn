@@ -16,8 +16,8 @@ findings = []
 notes = "Running counts come from one InitPlan per claim instead of a correlated COUNT(*) per scanned row. See docs/perf/job-claim-concurrency/."
 
 [[site]]
-file = "autumn/src/job.rs"
-function = "autumn_web::job::pg_claim_next_job_except"
+file = "crates/autumn-web/src/job/postgres.rs"
+function = "autumn_web::job::postgres::pg_claim_next_job_except"
 
 [plan]
 status = "ok"

@@ -12,6 +12,8 @@ cargo xtask ci lint --shard gates     # one of the CI jobs it is split into
 cargo xtask check docs-links          # a docs gate ported to Rust
 cargo xtask check msrv                # scripts/check-msrv.sh
 cargo xtask script update-changelog   # any script under scripts/
+cargo xtask runner free-disk          # CI only: free the runner disk
+cargo xtask nextest archive           # the test archives the CI shards run from
 ```
 
 ## Lanes
@@ -40,6 +42,27 @@ Options for both:
 Under GitHub Actions each step's log is a collapsible group, a failed step is
 an error annotation, and a summary table goes to the job summary.
 
+## CI host steps
+
+A workflow step with logic is a command here, not a `run: |` script.
+
+| Command | Source | Used by |
+| --- | --- | --- |
+| `cargo xtask runner free-disk [--light]` | [`src/host.rs`](src/host.rs) | every heavy job. Linux and macOS. It refuses to run outside CI. `--light` keeps the tool cache and the Docker images. |
+| `cargo xtask nextest archive [--trybuild]` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-build` and `test-archive` |
+| `cargo xtask release package --target <triple>` | [`src/release.rs`](src/release.rs) | `cli-release.yml`: one archive and its checksum for each target |
+| `cargo xtask runner pg-client-16` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-docker`, `generator-conformance.yml` `scaffold-postgres`: put the `PostgreSQL` 16 client first on `PATH` |
+| `cargo xtask runner disk-usage` | [`src/host.rs`](src/host.rs) | `generator-conformance.yml` `compile-and-serve`: the free disk and the size of the shared target dir |
+| `cargo xtask conformance run --test <target> <filter> -- --ignored --exact` | [`src/conformance.rs`](src/conformance.rs) | every gate of `generator-conformance.yml`. It fails when no test passed (#2538). |
+| `cargo xtask conformance prefetch-totp` | [`src/conformance.rs`](src/conformance.rs) | `generator-conformance.yml` `app-variant-conformance`, the `totp` leg |
+
+A job that compiles nothing keeps its steps in YAML: the `test` and
+`trybuild` shards run from an archive, and the gate jobs only read `needs`.
+A `cargo xtask` call there would add a compile to each of them.
+
+`release.yml` keeps its steps in YAML too. It runs from `workflow_run` with
+`contents: write`, and it checks out no code by design.
+
 ## Docs gates
 
 The `scripts/check-docs-*.sh` gates are being ported to
@@ -51,8 +74,11 @@ The `scripts/check-docs-*.sh` gates are being ported to
   code spans removed), heading anchors and link destinations.
 - One module per gate: [`links.rs`](src/docs/links.rs),
   [`guide_index.rs`](src/docs/guide_index.rs),
-  [`aliases.rs`](src/docs/aliases.rs) and
-  [`routes.rs`](src/docs/routes.rs). The guide-index gate reads
+  [`aliases.rs`](src/docs/aliases.rs),
+  [`routes.rs`](src/docs/routes.rs) and
+  [`paths.rs`](src/docs/paths.rs) and
+  [`crate_imports.rs`](src/docs/crate_imports.rs) (both new here, not
+  ports). The guide-index gate reads
   links inside block quotes, list items and raw HTML, so it carries a finer,
   character-indexed model of its own in `src/docs/guide_index/`.
 

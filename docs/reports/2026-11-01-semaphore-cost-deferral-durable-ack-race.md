@@ -19,7 +19,7 @@ Date: 2026-11-01. Outcome: **health report with a located, unverified mechanism.
 Category: async race inside the test. **Test-vs-product verdict: test.**
 
 `window_scenario` waits for `accountant.snapshot().jobs.total.runs == 2`. That counter is
-bumped when `run_claimed_job_handler` (`autumn/src/job.rs`, around line 3059) returns. By its own
+bumped when `run_claimed_job_handler` (`crates/autumn-web/src/job.rs`, around line 3059) returns. By its own
 doc comment, that function does not settle the record: the caller applies `PendingSettle`
 *after the queue ack succeeds*. The test then immediately runs
 `SELECT COUNT(*) ... status = 'completed' AND attempt = 1`. When the query lands

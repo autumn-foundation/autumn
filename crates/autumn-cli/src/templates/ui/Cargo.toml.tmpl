@@ -1,0 +1,10 @@
+[package]
+name = "{{project_name}}-ui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The markup of {{project_name}}: autumn-ui and maud only, so it rebuilds in seconds. `autumn dev --ui` previews it."
+
+[dependencies]
+autumn-ui = { version = "{{autumn_version}}", features = ["preview"] }
+maud = "0.27"

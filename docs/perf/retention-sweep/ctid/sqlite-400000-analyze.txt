@@ -1,0 +1,2 @@
+id median 5.811s deleted 200000 ['SEARCH autumn_jobs USING INDEX sqlite_autoindex_autumn_jobs_1 (id=?)', 'LIST SUBQUERY 1', 'SEARCH autumn_jobs USING INDEX idx_autumn_jobs_status_finished (status=? AND finished_at>? AND finished_at<?)']
+rowid median 5.054s deleted 200000 ['SEARCH autumn_jobs USING INTEGER PRIMARY KEY (rowid=?)', 'LIST SUBQUERY 1', 'SEARCH autumn_jobs USING INDEX idx_autumn_jobs_status_finished (status=? AND finished_at>? AND finished_at<?)']

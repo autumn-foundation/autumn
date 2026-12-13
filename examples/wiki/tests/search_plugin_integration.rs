@@ -57,15 +57,15 @@ const MIGRATION_FILES: &[&str] = &[
     include_str!("../migrations/20260524000000_add_search_to_pages/up.sql"),
     include_str!("../migrations/20260601000000_add_api_credentials/up.sql"),
     include_str!("../migrations/20260721000000_add_collections/up.sql"),
-    // Framework migration (autumn/repository_commit_hook_migrations): the
+    // Framework migration (crates/autumn-web/repository_commit_hook_migrations): the
     // durable queue `commit_hooks = true` (src/repositories.rs) stages
     // `PageHooks`'s `after_*_commit` intents into. Normally applied
     // automatically alongside `FRAMEWORK_MIGRATIONS` when an app boots via
     // `.run()`; `TestApp::with_db` does not run it, so — same convention as
-    // `autumn/tests/integration/sharding_commit_hooks.rs` — it is applied
+    // `crates/autumn-web/tests/integration/sharding_commit_hooks.rs` — it is applied
     // here by hand.
     include_str!(
-        "../../../autumn/repository_commit_hook_migrations/20260515000000_create_repository_commit_hook_queue/up.sql"
+        "../../../crates/autumn-web/repository_commit_hook_migrations/20260515000000_create_repository_commit_hook_queue/up.sql"
     ),
 ];
 
@@ -118,6 +118,25 @@ async fn boot() -> (
         .build();
 
     (client, pool, container)
+}
+
+/// Search for "marmot" until the result page holds `expected` hits, and
+/// return them. The index is written by a job, and `TestApp`'s in-process
+/// worker runs jobs in the background, so one read can land before it.
+async fn search_until(client: &TestClient, expected: usize) -> Vec<serde_json::Value> {
+    loop {
+        let body: serde_json::Value = client
+            .get("/api/v1/search?q=marmot")
+            .send()
+            .await
+            .assert_ok()
+            .json();
+        let content = body["content"].as_array().expect("content array").clone();
+        if content.len() == expected {
+            return content;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// Run every ready durable commit hook to completion.
@@ -189,28 +208,9 @@ async fn creating_a_page_makes_it_searchable_through_the_plugin() {
         .as_i64()
         .expect("created page has an id");
 
-    // The reindex was staged durably by `after_create_commit`, not written
-    // synchronously — the index must still be empty until the commit hook
-    // itself has run and its job has been performed.
-    with_timeout(
-        15,
-        "GET /api/v1/search (after create, before drain)",
-        async {
-            client
-                .get("/api/v1/search?q=marmot")
-                .send()
-                .await
-                .assert_ok()
-                .assert_json::<serde_json::Value, _>(|body| {
-                    assert_eq!(
-                        body["content"].as_array().expect("content array").len(),
-                        0,
-                        "nothing is indexed before the commit hook and reindex job run"
-                    );
-                });
-        },
-    )
-    .await;
+    // No "still empty before the drain" check here: `TestApp` runs an
+    // in-process job worker, and it performs the reindex job the hook enqueues
+    // in the background, so the page can be indexed at any point from here on.
 
     with_timeout(
         30,
@@ -228,20 +228,16 @@ async fn creating_a_page_makes_it_searchable_through_the_plugin() {
 
     // Now the plugin-backed `/api/v1/search` finds it, hydrated into a real
     // `Page` row — not just a bare `{index, id, score}` hit.
-    with_timeout(15, "GET /api/v1/search (after reindex)", async {
-        client
-            .get("/api/v1/search?q=marmot")
-            .send()
-            .await
-            .assert_ok()
-            .assert_json::<serde_json::Value, _>(|body| {
-                let content = body["content"].as_array().expect("content array");
-                assert_eq!(content.len(), 1);
-                assert_eq!(content[0]["id"].as_i64(), Some(page_id));
-                assert_eq!(content[0]["title"], "Marmot Husbandry");
-            });
-    })
+    // The background worker may still be running its copy of the job, so wait
+    // for the hit rather than read the index once.
+    let content = with_timeout(
+        15,
+        "GET /api/v1/search (after reindex)",
+        search_until(&client, 1),
+    )
     .await;
+    assert_eq!(content[0]["id"].as_i64(), Some(page_id));
+    assert_eq!(content[0]["title"], "Marmot Husbandry");
 
     // Deleting the page removes it from the index too, once its own
     // durably-enqueued `after_delete_commit` job runs.
@@ -267,19 +263,11 @@ async fn creating_a_page_makes_it_searchable_through_the_plugin() {
     .await
     .assert_all_succeeded();
 
-    with_timeout(15, "GET /api/v1/search (after delete)", async {
-        client
-            .get("/api/v1/search?q=marmot")
-            .send()
-            .await
-            .assert_ok()
-            .assert_json::<serde_json::Value, _>(|body| {
-                assert_eq!(
-                    body["content"].as_array().expect("content array").len(),
-                    0,
-                    "a deleted page must be removed from the index"
-                );
-            });
-    })
+    // A deleted page must be removed from the index.
+    with_timeout(
+        15,
+        "GET /api/v1/search (after delete)",
+        search_until(&client, 0),
+    )
     .await;
 }

@@ -3,7 +3,7 @@
 
 running 2 tests
 
-thread 'cases::routes::portal_does_not_hand_a_hosted_session_to_another_tenants_customer' (7052) panicked at autumn-billing/tests/cases/routes.rs:820:9:
+thread 'cases::routes::portal_does_not_hand_a_hosted_session_to_another_tenants_customer' (7052) panicked at crates/autumn-billing/tests/cases/routes.rs:820:9:
 assertion `left != right` failed: tenant widgets must not be handed a hosted portal session for tenant acme's Stripe customer just because their shard-local user ids collide as "7" (got a redirect to Some("https://portal.fake/cus_seeded_7"))
   left: 303
  right: 303
@@ -80,7 +80,7 @@ stack backtrace:
              at /rustc/e408947bfd200af42db322daf0fadfe7e26d3bd1/library/core/src/ops/function.rs:250:5
 note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
 
-thread 'cases::routes::subscription_does_not_leak_across_tenants_sharing_a_shard_local_user_id' (7053) panicked at autumn-billing/tests/cases/routes.rs:791:9:
+thread 'cases::routes::subscription_does_not_leak_across_tenants_sharing_a_shard_local_user_id' (7053) panicked at crates/autumn-billing/tests/cases/routes.rs:791:9:
 assertion `left == right` failed: tenant widgets' own unrelated user must not inherit tenant acme's paid subscription just because their shard-local user ids happen to collide as "7": {"entitled":true,"plan":{"entitlements":["export"],"id":"pro","interval":"month","name":"Pro","price":{"currency":"USD","minor":1999},"provider_price_id":"price_pro_monthly"},"subscription":{"cancel_at_period_end":false,"created_at":"2026-09-10T12:00:00Z","current_period_end":"2026-10-10T12:00:00Z","customer_id":"cust-7","id":"sub-cust-7","last_event_at":"2026-09-10T12:00:00Z","plan_id":"pro","provider_price_id":"price_pro_monthly","provider_subscription_id":"sub_cust-7","quantity":1,"status":"active","updated_at":"2026-09-10T12:00:00Z"}}
   left: Bool(true)
  right: false

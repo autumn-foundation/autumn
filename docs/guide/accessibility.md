@@ -649,11 +649,11 @@ let _ = RadioGroup::new("speed", RadioOption::new("standard", "Standard")).rende
 ```
 
 These are the errors of the compile-fail fixtures
-`autumn/tests/compile-fail/a11y_img_missing_alt.rs`,
-`autumn/tests/compile-fail/a11y_link_missing_text.rs`,
-`autumn/tests/compile-fail/a11y_menuitem_missing_name.rs`,
-`autumn/tests/compile-fail/a11y_textfield_unlabeled.rs` and
-`autumn/tests/compile-fail/a11y_radiogroup_unlabeled.rs`. The test
+`crates/autumn-web/tests/compile-fail/a11y_img_missing_alt.rs`,
+`crates/autumn-web/tests/compile-fail/a11y_link_missing_text.rs`,
+`crates/autumn-web/tests/compile-fail/a11y_menuitem_missing_name.rs`,
+`crates/autumn-web/tests/compile-fail/a11y_textfield_unlabeled.rs` and
+`crates/autumn-web/tests/compile-fail/a11y_radiogroup_unlabeled.rs`. The test
 `a11y_guide_matches_the_real_diagnostics` fails when this page and the goldens
 do not agree.
 

@@ -56,7 +56,7 @@ ever been proven through a real HTTP request: `app.rs`'s own unit tests
 (`registry_check_flags_routes_missing_their_policy_registration` and
 neighbors) exercise only the pure `collect_unregistered_repository_handlers`
 detection helper against a synthetic `Vec<Route>` — never a router, never a
-request. And `TestApp::build` (`autumn/src/test.rs`) never calls
+request. And `TestApp::build` (`crates/autumn-web/src/test.rs`) never calls
 `validate_repository_policies_registered` at all — it only replays
 `policy_registrations` onto the live registry — so nothing in the test
 suite had ever driven a real request through a `policy = ...` route left
@@ -65,7 +65,7 @@ in exactly the state a forgotten builder call (in any profile, including a
 
 ## 🧪 Reproduction attempt → negative result
 
-Test: `autumn/tests/integration/repository_authorization.rs`:
+Test: `crates/autumn-web/tests/integration/repository_authorization.rs`:
 - `get_via_repository_endpoint_fails_closed_when_policy_is_not_registered`
 - `list_via_repository_endpoint_fails_closed_when_policy_is_not_registered`
 
@@ -86,7 +86,7 @@ as a third, unrelated session. A first version of this test used `Note` —
 a Codex review round on this PR (`chatgpt-codex-connector[bot]`) caught
 that `Note` also declares `scope = NoteScope`, and `_api_list`'s generated
 body picks its scope-vs-policy branch from which attribute was declared on
-the macro, not from what is registered at runtime (`autumn-macros-repository/
+the macro, not from what is registered at runtime (`crates/autumn-macros-repository/
 src/api.rs`'s `scope_list_body`: `if config.scope_type.is_some() { .. }
 else if has_policy { .. }`). Since that first version never registered
 `.scope::<Note, _>(...)` either, the request 500'd on "missing scope
@@ -139,7 +139,7 @@ fixed it, and the full file — pre-existing tests included — passed
    `Json(record)` response is ever built, so the record body cannot reach
    the client on this path even though it was already fetched from the
    database into the handler's local state.
-3. `_api_list`'s generated body (`autumn-macros-repository/src/api.rs`,
+3. `_api_list`'s generated body (`crates/autumn-macros-repository/src/api.rs`,
    the `has_policy` branch) resolves `__autumn_state.policy::<Model>()`
    directly with the same `.ok_or_else(...INTERNAL_SERVER_ERROR)` pattern,
    before the `find_all()` call that would otherwise load every row — so
@@ -156,8 +156,8 @@ fixed it, and the full file — pre-existing tests included — passed
 ## 🩹 Fix
 
 None — no bug found. Regression test added at
-`autumn/tests/integration/repository_authorization.rs`, already registered
-in `autumn/tests/integration/mod.rs` (`mod repository_authorization;`,
+`crates/autumn-web/tests/integration/repository_authorization.rs`, already registered
+in `crates/autumn-web/tests/integration/mod.rs` (`mod repository_authorization;`,
 unconditional — this crate compiles the file under the existing `#![cfg(feature
 = "db")]` module gate). The two new tests are
 `#[ignore = "requires Docker (testcontainers)"]`, matching every other test
@@ -200,7 +200,7 @@ missing policy registration fall through to an unguarded response.
 ## 📡 Blast radius
 
 - `#[authorize]`'s own generated call site (`__check_policy` /
-  `__check_policy_scoped`, `autumn-macros/src/authorize.rs`) resolves
+  `__check_policy_scoped`, `crates/autumn-macros/src/authorize.rs`) resolves
   through the exact same `authorize`/`authorize_with_scopes` functions
   this test exercises via the repository macro's call site — same
   resolver, so a hand-written handler guarded by `#[authorize]` fails
@@ -214,7 +214,7 @@ missing policy registration fall through to an unguarded response.
 - `scope = ...` (the sibling `Scope<R>` registration, used by the list
   endpoint's SQL-level filtering path) has its own, structurally identical
   `.ok_or_else(...INTERNAL_SERVER_ERROR)` in the `scope_list_body` branch
-  of `autumn-macros-repository/src/api.rs` — same pattern, same
+  of `crates/autumn-macros-repository/src/api.rs` — same pattern, same
   conclusion; not tested separately here since it is a different dimension
   of the same manifest-documented `runtime-only` caveat and the mechanism
   (resolve-or-500, before any row is touched) is identical.

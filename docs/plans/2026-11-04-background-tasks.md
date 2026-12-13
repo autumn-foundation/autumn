@@ -105,7 +105,7 @@ Question: "How can this API run work on the wrong process, or lose work?"
 - `background::tests`: placement table over `combined`, `web`, `worker` and
   presets; plugin capability overrides; ceiling error; unknown key error;
   queues and pin; explicit switch; `roles_running`.
-- `autumn/tests/integration/background_tasks.rs`: a task runs on `combined`
+- `crates/autumn-web/tests/integration/background_tasks.rs`: a task runs on `combined`
   and `worker`, does not run on `web`, stops when the client drops; a preset
   turns a plugin capability off; `/actuator/tasks` lists the task and its
   roles.

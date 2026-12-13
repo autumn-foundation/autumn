@@ -6,10 +6,10 @@ Planning record for the first slice of build-time cache coherence.
 
 Autumn owns both ends of the staleness dependency:
 
-* **Reads** flow through `#[cached]` (`autumn-macros/src/cached.rs`), the
-  fragment cache (`autumn/src/cache/fragment.rs`) and the read-through cache
-  (`autumn/src/cache/read_through.rs`).
-* **Writes** flow through `#[repository]` (`autumn-macros/src/repository.rs`).
+* **Reads** flow through `#[cached]` (`crates/autumn-macros/src/cached.rs`), the
+  fragment cache (`crates/autumn-web/src/cache/fragment.rs`) and the read-through cache
+  (`crates/autumn-web/src/cache/read_through.rs`).
+* **Writes** flow through `#[repository]` (`crates/autumn-macros/src/repository.rs`).
 
 Nothing links the two. A `#[cached] fn recent_posts()` derived from `Post` rows
 keeps serving the old list after `PgPostRepository::save` inserts a new one,
@@ -107,7 +107,7 @@ rewrites the last path segment to that const and references it. A typo, a
 non-`#[cached]` target, or a private target out of scope is a **rustc error at
 the write site** — the edge cannot be faked.
 
-### Descriptors (`autumn/src/cache/coherence.rs`)
+### Descriptors (`crates/autumn-web/src/cache/coherence.rs`)
 
 ```rust
 pub struct CachedReadDescriptor {

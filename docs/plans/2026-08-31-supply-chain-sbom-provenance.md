@@ -58,7 +58,7 @@ Written before implementation; kept as the design rationale for the shipped slic
 
 ## 3. Six thinking hats
 
-**⬜ White (facts).** Today: `release.yml` uploads a body only; `publish-gate.yml` produces `RELEASE_NOTES.md` + `release-tag.txt`; no workflow requests `attestations: write`; `grep -ri sbom` over the repo returns nothing. `autumn-cli/src/setup.rs` already downloads and SHA-256-verifies Tailwind; `templates/release/Dockerfile.tmpl` `curl`s the same binary with no verification. `flate2` and `serde_json` are already in `Cargo.lock`, so the decoder adds no new transitive dependency.
+**⬜ White (facts).** Today: `release.yml` uploads a body only; `publish-gate.yml` produces `RELEASE_NOTES.md` + `release-tag.txt`; no workflow requests `attestations: write`; `grep -ri sbom` over the repo returns nothing. `crates/autumn-cli/src/setup.rs` already downloads and SHA-256-verifies Tailwind; `templates/release/Dockerfile.tmpl` `curl`s the same binary with no verification. `flate2` and `serde_json` are already in `Cargo.lock`, so the decoder adds no new transitive dependency.
 
 **🟥 Red (instinct).** The riskiest-feeling part is not the SBOM — it is touching the release train. A mistake here is discovered at tag time, when it is most expensive. Instinct says: make every new gate *fail closed but fail early*, and put the new machinery behind a script that can be run by hand before a tag.
 

@@ -53,7 +53,7 @@ use autumn_web::cached;
 
 #[cached(ttl = "30s", key(tenant_id), reads(Project), result)]
 pub async fn cached_project_count(
-    tenant_id: String,
+    tenant_id: autumn_web::tenancy::TenantId,
     repo: &PgProjectRepository,
 ) -> AutumnResult<i64> {
     repo.count().await

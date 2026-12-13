@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/lock/lease.rs"
+file = "crates/autumn-web/src/lock/lease.rs"
 function = "autumn_web::lock::lease::Renewal::renew_once"
 
 [plan]

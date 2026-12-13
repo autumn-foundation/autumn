@@ -19,7 +19,7 @@ pub fn csrf_value(csrf: &Option<CsrfToken>) -> &str {
 ///
 /// `csrf_token` is embedded in the logout form's hidden `_csrf` field (every
 /// other form on the page carries its own, extracted by its own handler) —
-/// the framework's `CsrfLayer` is on by default (see `autumn/src/config.rs`),
+/// the framework's `CsrfLayer` is on by default (see `crates/autumn-web/src/config.rs`),
 /// so every `<form method="post">` in this app needs one.
 pub fn layout(title: &str, signed_in: bool, csrf_token: &str, content: Markup) -> Markup {
     html! {

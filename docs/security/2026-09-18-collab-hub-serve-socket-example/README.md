@@ -2,7 +2,7 @@
 
 ## 🎯 Surface
 
-`autumn/src/collab/hub.rs` — the `#[collaborative]` live-editing hub (issue
+`crates/autumn-web/src/collab/hub.rs` — the `#[collaborative]` live-editing hub (issue
 #1806), specifically the `CollabHub::document` / `CollabHub::open_with` /
 `serve_socket` seam an app wires a `#[ws("/…/collab")]` handler through. This
 feature landed a few commits before this session (`b88f78b`) and had not had
@@ -41,7 +41,7 @@ no record-level ACL a `#[collaborative]` field could check at compile time —
 the same reason `#[authorize]`'s binding is resolved at runtime rather than
 proven — so there is nothing to fix at the enforcement layer here.
 
-But `autumn/src/collab/hub.rs`'s own rustdoc example on `serve_socket` (the
+But `crates/autumn-web/src/collab/hub.rs`'s own rustdoc example on `serve_socket` (the
 one visible on hover / docs.rs — more discoverable than the guide prose)
 disagreed with the guide it is supposed to summarize. Before this change it
 read:
@@ -73,7 +73,7 @@ authorization surface to gate, there is no enforcement-layer change to make.
 
 ## 🩹 Fix
 
-Rewrote the `serve_socket` rustdoc example (`autumn/src/collab/hub.rs`) to
+Rewrote the `serve_socket` rustdoc example (`crates/autumn-web/src/collab/hub.rs`) to
 match the guide: adds the `session: Session` extractor, the
 `load_note_for(&session, note_id)` authorization step, switches
 `hub.document(...)` to `hub.open_with(...)` seeded from the loaded row, and
@@ -96,7 +96,7 @@ unmodified.
 
 ## 📡 Blast radius
 
-Swept every other rustdoc/doc-comment example in `autumn/src/collab/` (`hub.rs`,
+Swept every other rustdoc/doc-comment example in `crates/autumn-web/src/collab/` (`hub.rs`,
 `resolver.rs`, `mod.rs`) and `docs/guide/collaboration.md` itself for the same
 gap:
 
@@ -114,7 +114,7 @@ gap:
   the rustdoc now mirrors).
 - No other `#[ws(...)]`-adjacent rustdoc example in the crate references
   `CollabHub`/`serve_socket`/`doc_key` (checked via `grep -rn "doc_key\|CollabHub"
-  autumn/src autumn-*/src`).
+  crates/autumn-web/src autumn-*/src`).
 
 Not a released-version concern: `#[collaborative]`/`CollabHub` shipped in
 `b88f78b`, a handful of commits before this session, and this is the first

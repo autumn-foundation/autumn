@@ -4,7 +4,7 @@
 
 running 1 test
 
-thread 'router::trusted_host_tests::custom_layer_protects_mcp_dispatch_in_static_mode' (14122) panicked at autumn/src/router.rs:13978:9:
+thread 'router::trusted_host_tests::custom_layer_protects_mcp_dispatch_in_static_mode' (14122) panicked at crates/autumn-web/src/router.rs:13978:9:
 assertion `left == right` failed: the custom AppBuilder::layer() gate that protects the direct route must also protect the MCP tools/call replay in static/ISR mode — an unauthenticated tool call must not reach the handler: {"id":1,"jsonrpc":"2.0","result":{"content":[{"text":"","type":"text"}],"isError":false}}
   left: Bool(false)
  right: true

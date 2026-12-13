@@ -227,7 +227,7 @@ remove_prebuilt_binary() {
   # quickstart has no discrete build step. Our build phases run `cargo build`
   # anyway (for step attribution and the lockfile source assertion), which
   # leaves a target/debug/my-app binary on disk — and `autumn dev`
-  # (autumn-cli/src/dev.rs) only LOGS an initial-build failure before
+  # (crates/autumn-cli/src/dev.rs) only LOGS an initial-build failure before
   # starting whatever binary find_binary locates, so a stale prebuilt binary
   # would mask a regression in the published CLI's dev build path. Delete it
   # so `autumn dev` must build and start the app itself, exactly as it must
@@ -407,10 +407,10 @@ phase_install() {
     # so the registry-provenance assertion would otherwise just move the red from
     # install → build.
     echo "$version" >"$state/.quickstart-prerelease"
-    echo "::warning::PRE-RELEASE MODE: autumn-cli ${version} is not yet published on crates.io — installing autumn-cli from the local source tree (${repo_root}/autumn-cli) instead of crates.io"
+    echo "::warning::PRE-RELEASE MODE: autumn-cli ${version} is not yet published on crates.io — installing autumn-cli from the local source tree (${repo_root}/crates/autumn-cli) instead of crates.io"
     echo "installing autumn-cli ${version} from local source tree (PRE-RELEASE MODE — not yet on crates.io)"
-    if ! cargo install --path "$repo_root/autumn-cli" --locked; then
-      fail "'cargo install --path ${repo_root}/autumn-cli --locked' (PRE-RELEASE MODE source install) failed"
+    if ! cargo install --path "$repo_root/crates/autumn-cli" --locked; then
+      fail "'cargo install --path ${repo_root}/crates/autumn-cli --locked' (PRE-RELEASE MODE source install) failed"
     fi
     command -v autumn >/dev/null || fail "cargo install succeeded but 'autumn' is not on PATH"
     ok "PRE-RELEASE MODE — autumn-cli ${version} not on crates.io; installed autumn-cli from local source tree"
@@ -469,7 +469,7 @@ inject_prerelease_patch() {
   # PRE-RELEASE MODE: point the generated app's autumn-web dependency at the
   # in-tree source so it builds without needing crates.io for any autumn crate.
   # We patch ONLY autumn-web — mirroring the root Cargo.toml's
-  # `[patch.crates-io] autumn-web = { path = "autumn" }`. autumn-web's sole
+  # `[patch.crates-io] autumn-web = { path = "crates/autumn-web" }`. autumn-web's sole
   # in-tree dependency, autumn-macros, is referenced in autumn-web's OWN manifest
   # by `path = "../autumn-macros"`, so patching autumn-web transitively resolves
   # autumn-macros from source too (a `path` dep is always resolved by path,
@@ -495,10 +495,10 @@ inject_prerelease_patch() {
     printf '# so redirect it (and, via autumn-web'"'"'s own path dep, autumn-macros) to\n'
     printf '# the in-tree workspace source, mirroring the root Cargo.toml.\n'
     printf '[patch.crates-io]\n'
-    printf 'autumn-web = { path = "%s/autumn" }\n' "$repo_root"
+    printf 'autumn-web = { path = "%s/crates/autumn-web" }\n' "$repo_root"
     printf '%s\n' "$endmarker"
   } >>"$toml"
-  echo "PRE-RELEASE MODE: injected [patch.crates-io] autumn-web -> ${repo_root}/autumn into ${toml}"
+  echo "PRE-RELEASE MODE: injected [patch.crates-io] autumn-web -> ${repo_root}/crates/autumn-web into ${toml}"
 }
 
 phase_build() {
@@ -513,7 +513,7 @@ phase_build() {
     local prerelease_version
     prerelease_version="$(cat "$state/.quickstart-prerelease")"
     inject_prerelease_patch
-    (cd "$app_dir" && cargo build) || fail "PRE-RELEASE MODE: 'cargo build' of the generated app failed against the in-tree autumn-web (${repo_root}/autumn)"
+    (cd "$app_dir" && cargo build) || fail "PRE-RELEASE MODE: 'cargo build' of the generated app failed against the in-tree autumn-web (${repo_root}/crates/autumn-web)"
 
     local lock="$app_dir/Cargo.lock"
     [[ -f "$lock" ]] || fail "no Cargo.lock produced by the build"
@@ -527,8 +527,8 @@ phase_build() {
     if [[ "$source_line" == *"registry+https://github.com/rust-lang/crates.io-index"* ]]; then
       fail "PRE-RELEASE MODE: autumn-web resolved from the crates.io registry ('${source_line}') despite the [patch.crates-io] path redirect — the generated app did not build against the in-tree source"
     fi
-    echo "::warning::PRE-RELEASE MODE: autumn-web ${prerelease_version} is not on crates.io — the generated app was patched to the in-tree source (${repo_root}/autumn) and the crates.io registry-provenance check was relaxed to a path-source check"
-    ok "PRE-RELEASE MODE — autumn-web ${prerelease_version} built from in-tree source (${repo_root}/autumn); registry-provenance check relaxed to path-source (lockfile source: '${source_line:-none — path dependency}')"
+    echo "::warning::PRE-RELEASE MODE: autumn-web ${prerelease_version} is not on crates.io — the generated app was patched to the in-tree source (${repo_root}/crates/autumn-web) and the crates.io registry-provenance check was relaxed to a path-source check"
+    ok "PRE-RELEASE MODE — autumn-web ${prerelease_version} built from in-tree source (${repo_root}/crates/autumn-web); registry-provenance check relaxed to path-source (lockfile source: '${source_line:-none — path dependency}')"
     return
   fi
 

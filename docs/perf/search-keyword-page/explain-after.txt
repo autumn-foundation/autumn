@@ -1,0 +1,198 @@
+==== articles, term rank 25 (dinijo), no filter
+                                                                                                                    QUERY PLAN                                                                                                                    
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=52571.26..52571.31 rows=20 width=24) (actual time=376.331..376.820 rows=20 loops=1)
+   Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision), (count(*) OVER (?))
+   Buffers: shared hit=235990 read=104349
+   I/O Timings: shared read=314.545
+   ->  Sort  (cost=52571.26..52741.74 rows=68191 width=24) (actual time=376.329..376.815 rows=20 loops=1)
+         Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision), (count(*) OVER (?))
+         Sort Key: ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision) DESC, autumn_search_documents.record_id
+         Sort Method: top-N heapsort  Memory: 27kB
+         Buffers: shared hit=235990 read=104349
+         I/O Timings: shared read=314.545
+         ->  WindowAgg  (cost=3476.37..50756.72 rows=68191 width=24) (actual time=364.479..370.678 rows=75116 loops=1)
+               Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision), count(*) OVER (?)
+               Buffers: shared hit=235984 read=104349
+               I/O Timings: shared read=314.545
+               ->  Gather  (cost=3476.37..49904.33 rows=68191 width=16) (actual time=18.490..349.923 rows=75116 loops=1)
+                     Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision)
+                     Workers Planned: 2
+                     Workers Launched: 2
+                     Buffers: shared hit=235984 read=104349
+                     I/O Timings: shared read=314.545
+                     ->  Parallel Bitmap Heap Scan on public.autumn_search_documents  (cost=2476.37..42085.23 rows=28413 width=16) (actual time=13.020..346.186 rows=25039 loops=3)
+                           Output: autumn_search_documents.record_id, (ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision
+                           Recheck Cond: ((autumn_search_documents.search_vector @@ plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)) AND (autumn_search_documents.index_name = 'articles'::text))
+                           Heap Blocks: exact=8719
+                           Buffers: shared hit=235984 read=104349
+                           I/O Timings: shared read=314.545
+                           Worker 0:  actual time=11.339..350.170 rows=16714 loops=1
+                             Buffers: shared hit=53158 read=22749
+                             I/O Timings: shared read=93.806
+                           Worker 1:  actual time=9.608..349.305 rows=30821 loops=1
+                             Buffers: shared hit=96258 read=43125
+                             I/O Timings: shared read=113.186
+                           ->  BitmapAnd  (cost=2476.37..2476.37 rows=68191 width=0) (actual time=14.556..14.558 rows=0 loops=1)
+                                 Buffers: shared hit=211 read=18
+                                 I/O Timings: shared read=0.091
+                                 ->  Bitmap Index Scan on autumn_search_documents_vector_idx  (cost=0.00..981.92 rows=90893 width=0) (actual time=7.488..7.489 rows=89131 loops=1)
+                                       Index Cond: (autumn_search_documents.search_vector @@ plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text))
+                                       Buffers: shared hit=89 read=18
+                                       I/O Timings: shared read=0.091
+                                 ->  Bitmap Index Scan on autumn_search_documents_tenant_idx  (cost=0.00..1460.10 rows=129574 width=0) (actual time=6.420..6.420 rows=127654 loops=1)
+                                       Index Cond: (autumn_search_documents.index_name = 'articles'::text)
+                                       Buffers: shared hit=122
+ Query Identifier: -801711055863918492
+ Planning:
+   Buffers: shared hit=182 read=26
+   I/O Timings: shared read=0.166
+ Planning Time: 1.686 ms
+ Execution Time: 377.000 ms
+(48 rows)
+
+==== articles, term rank 200 (lonicere), no filter
+                                                                                                                     QUERY PLAN                                                                                                                     
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=32123.46..32123.51 rows=20 width=24) (actual time=133.002..134.275 rows=20 loops=1)
+   Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'lonicere'::text)))::double precision), (count(*) OVER (?))
+   Buffers: shared hit=57060 read=39393
+   I/O Timings: shared read=128.758
+   ->  Sort  (cost=32123.46..32164.89 rows=16573 width=24) (actual time=133.000..134.271 rows=20 loops=1)
+         Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'lonicere'::text)))::double precision), (count(*) OVER (?))
+         Sort Key: ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'lonicere'::text)))::double precision) DESC, autumn_search_documents.record_id
+         Sort Method: top-N heapsort  Memory: 27kB
+         Buffers: shared hit=57060 read=39393
+         I/O Timings: shared read=128.758
+         ->  WindowAgg  (cost=3003.42..31682.46 rows=16573 width=24) (actual time=130.159..132.743 rows=18890 loops=1)
+               Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'lonicere'::text)))::double precision), count(*) OVER (?)
+               Buffers: shared hit=57060 read=39393
+               I/O Timings: shared read=128.758
+               ->  Gather  (cost=3003.42..31475.29 rows=16573 width=16) (actual time=11.975..128.914 rows=18890 loops=1)
+                     Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'lonicere'::text)))::double precision)
+                     Workers Planned: 2
+                     Workers Launched: 2
+                     Buffers: shared hit=57060 read=39393
+                     I/O Timings: shared read=128.758
+                     ->  Parallel Bitmap Heap Scan on public.autumn_search_documents  (cost=2003.42..28817.99 rows=6905 width=16) (actual time=8.991..123.860 rows=6297 loops=3)
+                           Output: autumn_search_documents.record_id, (ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'lonicere'::text)))::double precision
+                           Recheck Cond: ((autumn_search_documents.search_vector @@ plainto_tsquery(('english'::cstring)::regconfig, 'lonicere'::text)) AND (autumn_search_documents.index_name = 'articles'::text))
+                           Heap Blocks: exact=5438
+                           Buffers: shared hit=57060 read=39393
+                           I/O Timings: shared read=128.758
+                           Worker 0:  actual time=6.920..122.411 rows=5446 loops=1
+                             Buffers: shared hit=16494 read=11366
+                             I/O Timings: shared read=43.012
+                           Worker 1:  actual time=8.246..123.692 rows=5781 loops=1
+                             Buffers: shared hit=17561 read=11932
+                             I/O Timings: shared read=45.078
+                           ->  BitmapAnd  (cost=2003.42..2003.42 rows=16573 width=0) (actual time=10.024..10.026 rows=0 loops=1)
+                                 Buffers: shared hit=1 read=218
+                                 I/O Timings: shared read=0.482
+                                 ->  Bitmap Index Scan on autumn_search_documents_vector_idx  (cost=0.00..534.78 rows=22090 width=0) (actual time=4.097..4.097 rows=21285 loops=1)
+                                       Index Cond: (autumn_search_documents.search_vector @@ plainto_tsquery(('english'::cstring)::regconfig, 'lonicere'::text))
+                                       Buffers: shared hit=1 read=96
+                                       I/O Timings: shared read=0.201
+                                 ->  Bitmap Index Scan on autumn_search_documents_tenant_idx  (cost=0.00..1460.10 rows=129574 width=0) (actual time=5.371..5.371 rows=127654 loops=1)
+                                       Index Cond: (autumn_search_documents.index_name = 'articles'::text)
+                                       Buffers: shared read=122
+                                       I/O Timings: shared read=0.281
+ Query Identifier: -801711055863918492
+ Planning:
+   Buffers: shared read=1
+   I/O Timings: shared read=0.006
+ Planning Time: 0.429 ms
+ Execution Time: 134.332 ms
+(49 rows)
+
+==== articles, term rank 2000 (nehodoni), no filter
+                                                                                                                     QUERY PLAN                                                                                                                     
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=3748.43..3748.48 rows=20 width=24) (actual time=32.105..32.110 rows=20 loops=1)
+   Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'nehodoni'::text)))::double precision), (count(*) OVER (?))
+   Buffers: shared hit=7382 read=5007
+   I/O Timings: shared read=12.504
+   ->  Sort  (cost=3748.43..3750.05 rows=648 width=24) (actual time=32.103..32.105 rows=20 loops=1)
+         Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'nehodoni'::text)))::double precision), (count(*) OVER (?))
+         Sort Key: ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'nehodoni'::text)))::double precision) DESC, autumn_search_documents.record_id
+         Sort Method: top-N heapsort  Memory: 27kB
+         Buffers: shared hit=7382 read=5007
+         I/O Timings: shared read=12.504
+         ->  WindowAgg  (cost=395.81..3731.19 rows=648 width=24) (actual time=31.639..31.851 rows=2263 loops=1)
+               Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'nehodoni'::text)))::double precision), count(*) OVER (?)
+               Buffers: shared hit=7382 read=5007
+               I/O Timings: shared read=12.504
+               ->  Bitmap Heap Scan on public.autumn_search_documents  (cost=395.81..3723.09 rows=648 width=16) (actual time=0.903..31.204 rows=2263 loops=1)
+                     Output: autumn_search_documents.record_id, (ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'nehodoni'::text)))::double precision
+                     Recheck Cond: (autumn_search_documents.search_vector @@ plainto_tsquery(('english'::cstring)::regconfig, 'nehodoni'::text))
+                     Filter: (autumn_search_documents.index_name = 'articles'::text)
+                     Rows Removed by Filter: 146
+                     Heap Blocks: exact=2399
+                     Buffers: shared hit=7382 read=5007
+                     I/O Timings: shared read=12.504
+                     ->  Bitmap Index Scan on autumn_search_documents_vector_idx  (cost=0.00..395.65 rows=864 width=0) (actual time=0.621..0.621 rows=2524 loops=1)
+                           Index Cond: (autumn_search_documents.search_vector @@ plainto_tsquery(('english'::cstring)::regconfig, 'nehodoni'::text))
+                           Buffers: shared hit=1 read=91
+                           I/O Timings: shared read=0.194
+ Query Identifier: -801711055863918492
+ Planning:
+   Buffers: shared read=1
+   I/O Timings: shared read=0.005
+ Planning Time: 0.236 ms
+ Execution Time: 32.149 ms
+(32 rows)
+
+==== articles, term rank 25 (dinijo), tenant t01
+                                                                                                                               QUERY PLAN                                                                                                                                
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=27170.84..27170.89 rows=20 width=24) (actual time=98.037..100.194 rows=20 loops=1)
+   Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision), (count(*) OVER (?))
+   Buffers: shared hit=42649 read=27990
+   I/O Timings: shared read=87.432
+   ->  Sort  (cost=27170.84..27201.04 rows=12081 width=24) (actual time=98.035..100.190 rows=20 loops=1)
+         Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision), (count(*) OVER (?))
+         Sort Key: ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision) DESC, autumn_search_documents.record_id
+         Sort Method: top-N heapsort  Memory: 27kB
+         Buffers: shared hit=42649 read=27990
+         I/O Timings: shared read=87.432
+         ->  WindowAgg  (cost=2306.07..26849.37 rows=12081 width=24) (actual time=94.883..98.610 rows=13995 loops=1)
+               Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision), count(*) OVER (?)
+               Buffers: shared hit=42649 read=27990
+               I/O Timings: shared read=87.432
+               ->  Gather  (cost=2306.07..26698.36 rows=12081 width=16) (actual time=11.369..94.313 rows=13995 loops=1)
+                     Output: autumn_search_documents.record_id, ((ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision)
+                     Workers Planned: 2
+                     Workers Launched: 2
+                     Buffers: shared hit=42649 read=27990
+                     I/O Timings: shared read=87.432
+                     ->  Parallel Bitmap Heap Scan on public.autumn_search_documents  (cost=1306.07..24490.26 rows=5034 width=16) (actual time=8.900..89.388 rows=4665 loops=3)
+                           Output: autumn_search_documents.record_id, (ts_rank_cd('{0.1,0.2,0.5,1}'::real[], autumn_search_documents.search_vector, plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))::double precision
+                           Recheck Cond: ((autumn_search_documents.index_name = 'articles'::text) AND (autumn_search_documents.tenant_id = 't01'::text) AND (autumn_search_documents.search_vector @@ plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text)))
+                           Heap Blocks: exact=4568
+                           Buffers: shared hit=42649 read=27990
+                           I/O Timings: shared read=87.432
+                           Worker 0:  actual time=7.606..88.600 rows=4124 loops=1
+                             Buffers: shared hit=12618 read=8272
+                             I/O Timings: shared read=30.308
+                           Worker 1:  actual time=7.934..89.159 rows=4177 loops=1
+                             Buffers: shared hit=12849 read=8299
+                             I/O Timings: shared read=30.839
+                           ->  BitmapAnd  (cost=1306.07..1306.07 rows=12081 width=0) (actual time=9.649..9.650 rows=0 loops=1)
+                                 Buffers: shared hit=89 read=40
+                                 I/O Timings: shared read=0.185
+                                 ->  Bitmap Index Scan on autumn_search_documents_tenant_idx  (cost=0.00..317.86 rows=22956 width=0) (actual time=3.319..3.319 rows=23803 loops=1)
+                                       Index Cond: ((autumn_search_documents.index_name = 'articles'::text) AND (autumn_search_documents.tenant_id = 't01'::text))
+                                       Buffers: shared read=22
+                                       I/O Timings: shared read=0.131
+                                 ->  Bitmap Index Scan on autumn_search_documents_vector_idx  (cost=0.00..981.92 rows=90893 width=0) (actual time=5.645..5.645 rows=89131 loops=1)
+                                       Index Cond: (autumn_search_documents.search_vector @@ plainto_tsquery(('english'::cstring)::regconfig, 'dinijo'::text))
+                                       Buffers: shared hit=89 read=18
+                                       I/O Timings: shared read=0.054
+ Query Identifier: 4375473215930005723
+ Planning:
+   Buffers: shared hit=1 read=3
+   I/O Timings: shared read=0.020
+ Planning Time: 0.283 ms
+ Execution Time: 100.290 ms
+(49 rows)
+

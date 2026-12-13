@@ -4,7 +4,7 @@
 
 running 1 test
 
-thread 'integration::plugin_sandbox_capabilities::the_tenant_a_render_hooks_kv_write_lands_under_is_the_callers_own' (8705) panicked at autumn/tests/integration/plugin_sandbox_capabilities.rs:979:5:
+thread 'integration::plugin_sandbox_capabilities::the_tenant_a_render_hooks_kv_write_lands_under_is_the_callers_own' (8705) panicked at crates/autumn-web/tests/integration/plugin_sandbox_capabilities.rs:979:5:
 assertion `left == right` failed: one key per tenant, not one shared: ["plugin-kv:shop:-:cart"]
   left: 1
  right: 2

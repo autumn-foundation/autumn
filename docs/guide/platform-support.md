@@ -209,7 +209,7 @@ check passes too, noting simply that every journey is native.
   open — so the probe reported "browser not found" on a machine that had one.
   **Resolved:** on Windows the probe no longer executes the candidate; an
   existing file with an `.exe` extension is accepted on that evidence alone
-  (`autumn/src/browser_detect.rs`). The browser suites themselves stay Tier 2:
+  (`crates/autumn-web/src/browser_detect.rs`). The browser suites themselves stay Tier 2:
   they are gated behind the `system-tests` feature and are exercised on Linux
   CI, where a Chromium binary is provisioned. **Workaround for a Windows
   developer who wants to run them locally:** run them from a WSL2 shell with
@@ -225,8 +225,8 @@ check passes too, noting simply that every journey is native.
 
 ## Adding a command to the policy
 
-The tier table lives in `autumn-cli/src/platform.rs` and is the single source of
+The tier table lives in `crates/autumn-cli/src/platform.rs` and is the single source of
 truth: the `doctor` check, every Tier 2 fail-fast message, and this page all
-read from it. `autumn-cli/tests/integration/platform_support_policy.rs` fails
+read from it. `crates/autumn-cli/tests/integration/platform_support_policy.rs` fails
 the build if this page and that table disagree, so a new Tier 2 command cannot
 ship undocumented.

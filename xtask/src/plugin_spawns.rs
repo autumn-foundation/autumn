@@ -582,8 +582,8 @@ fn rust_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
 }
 
 /// The plugin crates of the workspace at `root`: each member, not under
-/// `examples/` and not `autumn`, whose `src/` implements `Plugin`. With their
-/// sources.
+/// `examples/` and not `crates/autumn-web`, whose `src/` implements `Plugin`.
+/// Each is named by its directory, with its sources.
 fn plugin_crates(root: &Path) -> Vec<(String, Vec<(String, String)>)> {
     let implements = Regex::new(r"\bimpl\b[^{;]*\bPlugin\s+for\b").expect("impl pattern");
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).expect("root Cargo.toml");
@@ -593,7 +593,7 @@ fn plugin_crates(root: &Path) -> Vec<(String, Vec<(String, String)>)> {
         .expect("workspace members")
         .iter()
         .filter_map(|member| member.as_str().map(str::to_owned))
-        .filter(|member| member != "autumn" && !member.starts_with("examples/"))
+        .filter(|member| member != "crates/autumn-web" && !member.starts_with("examples/"))
         .filter(|member| root.join(member).join("src").is_dir())
         .filter_map(|member| {
             let mut files = Vec::new();
@@ -601,7 +601,8 @@ fn plugin_crates(root: &Path) -> Vec<(String, Vec<(String, String)>)> {
             let is_plugin = files
                 .iter()
                 .any(|(_, text)| implements.is_match(&mask(text)));
-            is_plugin.then_some((member, files))
+            let name = member.rsplit('/').next().unwrap_or(&member).to_owned();
+            is_plugin.then_some((name, files))
         })
         .collect()
 }

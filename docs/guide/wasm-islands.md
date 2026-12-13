@@ -168,8 +168,8 @@ pub const AUTUMN_SOURCE: &str = include_str!("corpus.txt");
 ```
 
 `corpus.txt` is a static snapshot — representative, punctuation-dense excerpts
-stitched together from `autumn/src/lib.rs`, `autumn/src/prelude.rs`, and the
-macro-heavy `autumn-macros/src/route.rs` (roughly `#[get("/")]`, `html! { … }`,
+stitched together from `crates/autumn-web/src/lib.rs`, `crates/autumn-web/src/prelude.rs`, and the
+macro-heavy `crates/autumn-macros/src/route.rs` (roughly `#[get("/")]`, `html! { … }`,
 `pub use crate::…`, `-> TokenStream`). `World::new` filters out whitespace and
 serves the remaining characters cyclically as food; a boid that eats one becomes
 that character. Because it is a snapshot, it will not track edits to those files

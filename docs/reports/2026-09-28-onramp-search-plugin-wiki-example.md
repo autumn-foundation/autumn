@@ -34,7 +34,7 @@ $ grep -rl "autumn-search" examples/*/Cargo.toml
 `docs/guide/search.md` documents the plugin's API in full (mount, index, hook
 composition, config) but backs every snippet with `rust,ignore` — none of it
 compiles or runs anywhere in the tree. The crate's own test suite
-(`autumn-search/tests/integration/*.rs`, run in CI via
+(`crates/autumn-search/tests/integration/*.rs`, run in CI via
 `cargo test -p autumn-search -- --ignored`) is thorough for the *engine*
 (backend ranking, tenant scoping, soft-delete, the job-queue reindex path) but
 every test builds its own throwaway `TestApp`/schema — none of it proves the

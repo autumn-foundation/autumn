@@ -17,6 +17,27 @@
 # another. Raise it further if the CLI grows enough to overflow 16 MiB again.
 RUST_MIN_STACK = "16777216"
 
+# The Postgres release that `postgresql_embedded`'s build script embeds when a
+# workspace crate builds with `managed-pg-bundled`.
+#
+# Unset, the build script defaults to `*`. It then pages through the whole
+# GitHub releases list of theseus-rs/postgresql-binaries on every cold build
+# and embeds whichever release is newest that day. The build fails when a
+# page comes back truncated ("error decoding response body", 3 CI jobs from
+# 2026-11-24 to 2026-11-26), empty ("version not found for '*'", 2026-10-22)
+# or rate limited (403, 2026-09-16). The test result also depended on a
+# release published outside this repo.
+#
+# An exact version makes the build script ask for one tag instead of the
+# whole list, embed the same Postgres every time, and reuse the archive it
+# caches in `~/.theseus/postgresql/` on later builds. 16 is the major the
+# testcontainer suites run against (`postgres:16`, `with_tag("16-alpine")`).
+#
+# This sets the version for builds inside this workspace only. An app that
+# depends on autumn-web keeps the crate's own default, and an environment
+# variable of the same name still overrides this one.
+POSTGRESQL_VERSION = "=16.4.0"
+
 [alias]
 # `cargo xtask <task>` runs the maintainer task runner in `xtask/`. Every CI
 # lint check and the pre-push gate are defined there; `cargo xtask list` shows

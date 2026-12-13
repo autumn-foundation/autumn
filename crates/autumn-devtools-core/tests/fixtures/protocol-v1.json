@@ -1,0 +1,184 @@
+{
+  "discovery": "v=1; path=\"/_autumn/devtools\"; boot=\"01KBBKB10002NWVVR14D2PF2DB\"",
+  "events": [
+    {
+      "boot": "01KBBKB10002NWVVR14D2PF2DB",
+      "protocol": "autumn-devtools/1",
+      "type": "boot"
+    },
+    {
+      "id": "0f8c2a4e-5b1d-4c3e-9a7f-1d2e3f4a5b6c",
+      "message": "vote store unavailable",
+      "seq": 42,
+      "status": 500,
+      "type": "error"
+    },
+    {
+      "boot": "01KBBKB10002NWVVR14D2PF2DB",
+      "db_ms": 21.5,
+      "error_message": "vote store unavailable",
+      "handler": "reddit_clone::posts::upvote",
+      "id": "0f8c2a4e-5b1d-4c3e-9a7f-1d2e3f4a5b6c",
+      "is_htmx": true,
+      "method": "POST",
+      "n_plus_one": {
+        "count": 12,
+        "template": "select * from users where id = $1"
+      },
+      "path": "/posts/42/upvote?token=[FILTERED]",
+      "query_count": 14,
+      "recorded_at_ms": 1764547201234,
+      "route": "/posts/{post_id}/upvote",
+      "seq": 42,
+      "status": 500,
+      "total_ms": 42.5,
+      "type": "request"
+    },
+    {
+      "diagnostics": [
+        {
+          "code": "E0425",
+          "column": 5,
+          "file": "src/posts.rs",
+          "line": 40,
+          "message": "cannot find value `vote` in this scope",
+          "rendered": "error[E0425]: cannot find value `vote` in this scope"
+        }
+      ],
+      "ok": false,
+      "stale": true,
+      "type": "build",
+      "version": 7
+    },
+    {
+      "from": 1,
+      "to": 2,
+      "type": "gap"
+    }
+  ],
+  "hello": {
+    "app": "reddit-clone",
+    "autumn_version": "0.12.0",
+    "boot": "01KBBKB10002NWVVR14D2PF2DB",
+    "buffer_capacity": 100,
+    "capabilities": [
+      "requests",
+      "events",
+      "sql"
+    ],
+    "profile": "dev",
+    "protocol": "autumn-devtools/1",
+    "sql_params": "hide"
+  },
+  "problem": {
+    "detail": "Server record no longer held: the dev buffer keeps the last 100 requests ([dev] inspector_capacity).",
+    "status": 404,
+    "title": "Not held",
+    "type": "https://autumn.dev/problems/devtools/evicted"
+  },
+  "protocol_major": 1,
+  "request_record": {
+    "boot": "01KBBKB10002NWVVR14D2PF2DB",
+    "content_type": "application/problem+json",
+    "db_ms": 21.5,
+    "error": {
+      "backtrace": "   0: reddit_clone::posts::upvote\n             at src/posts.rs:42:9",
+      "frames": [
+        {
+          "file": "src/posts.rs",
+          "function": "reddit_clone::posts::upvote",
+          "in_workspace": true,
+          "line": 42,
+          "source": [
+            {
+              "highlighted": true,
+              "line": 42,
+              "text": "    votes.cast(post_id).await?;"
+            }
+          ]
+        }
+      ],
+      "message": "vote store unavailable",
+      "status": 500
+    },
+    "error_message": "vote store unavailable",
+    "handler": "reddit_clone::posts::upvote",
+    "htmx": {
+      "boosted": false,
+      "current_url": "http://localhost:3000/r/rust",
+      "history_restore": false,
+      "response_trigger": "voted",
+      "target": "post-42-votes",
+      "trigger": "upvote-42"
+    },
+    "id": "0f8c2a4e-5b1d-4c3e-9a7f-1d2e3f4a5b6c",
+    "is_htmx": true,
+    "method": "POST",
+    "n_plus_one": {
+      "count": 12,
+      "template": "select * from users where id = $1"
+    },
+    "path": "/posts/42/upvote?token=[FILTERED]",
+    "queries": [
+      {
+        "duration_ms": 1.25,
+        "location": "src/posts.rs:42",
+        "sql": "SELECT * FROM users WHERE id = $1"
+      }
+    ],
+    "queries_dropped": 0,
+    "query_count": 14,
+    "recorded_at_ms": 1764547201234,
+    "route": "/posts/{post_id}/upvote",
+    "seq": 42,
+    "status": 500,
+    "total_ms": 42.5
+  },
+  "requests_page": {
+    "boot": "01KBBKB10002NWVVR14D2PF2DB",
+    "gap": {
+      "from": 1,
+      "to": 2
+    },
+    "newest_seq": 42,
+    "oldest_seq": 3,
+    "records": [
+      {
+        "boot": "01KBBKB10002NWVVR14D2PF2DB",
+        "db_ms": 21.5,
+        "error_message": "vote store unavailable",
+        "handler": "reddit_clone::posts::upvote",
+        "id": "0f8c2a4e-5b1d-4c3e-9a7f-1d2e3f4a5b6c",
+        "is_htmx": true,
+        "method": "POST",
+        "n_plus_one": {
+          "count": 12,
+          "template": "select * from users where id = $1"
+        },
+        "path": "/posts/42/upvote?token=[FILTERED]",
+        "query_count": 14,
+        "recorded_at_ms": 1764547201234,
+        "route": "/posts/{post_id}/upvote",
+        "seq": 42,
+        "status": 500,
+        "total_ms": 42.5
+      }
+    ]
+  },
+  "route_context": {
+    "auth": {
+      "policy": false,
+      "secured": true
+    },
+    "handler": "reddit_clone::subreddits::show",
+    "impact_link": "/actuator/graph",
+    "location": "src/subreddits.rs:18",
+    "method": "GET",
+    "pattern": "/r/{slug}",
+    "reads": [
+      "posts",
+      "subreddits"
+    ],
+    "writes": []
+  }
+}

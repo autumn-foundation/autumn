@@ -22,7 +22,7 @@ Its dependency reality says otherwise:
   `tower-http` are **unconditional** dependencies.
 - The default feature set includes `db`, which pulls `diesel`, `pq-sys` and
   `libsqlite3-sys` — C code that cannot target wasm at all.
-- There is no `target_arch` cfg anywhere in `autumn/src` today. Introducing one
+- There is no `target_arch` cfg anywhere in `crates/autumn-web/src` today. Introducing one
   means every one of ~136 modules becomes a place where a wasm build can break.
 
 Meanwhile the acceptance criteria do *not* need most of `autumn-web`. What an

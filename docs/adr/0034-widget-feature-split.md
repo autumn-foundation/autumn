@@ -7,7 +7,7 @@
 
 ## Context
 
-Issue #3408. `autumn/src/widgets.rs` was one file of about 13,000 lines. Only
+Issue #3408. `crates/autumn-web/src/widgets.rs` was one file of about 13,000 lines. Only
 `maud` gated it. An app that used `card` and `nav_bar` compiled every widget.
 Every page got all of `autumn-widgets.css` and `autumn-widgets.js`.
 

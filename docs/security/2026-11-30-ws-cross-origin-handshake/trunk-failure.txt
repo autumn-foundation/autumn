@@ -1,0 +1,9 @@
+$ cargo test -p autumn-web --features ws --test integration_tests ws_cross_site_hijack   # at 3d7bfba
+thread 'integration::security::ws_cross_site_hijack::a_cross_site_page_cannot_open_the_victims_socket' (9996) panicked at autumn/tests/integration/security/ws_cross_site_hijack.rs:183:5:
+assertion `left == right` failed: FLAG CAPTURED: a page on https://attacker.example opened a socket as victim-sentinel-ws-hijack with CSRF on. A WebSocket handshake from a foreign Origin must be refused.
+  left: Ok("private data of victim-sentinel-ws-hijack")
+ right: Err(403)
+failures:
+    integration::security::ws_cross_site_hijack::a_cors_allowed_origin_opens_the_socket_and_others_do_not
+    integration::security::ws_cross_site_hijack::a_cross_site_page_cannot_open_the_victims_socket
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 3025 filtered out; finished in 0.66s

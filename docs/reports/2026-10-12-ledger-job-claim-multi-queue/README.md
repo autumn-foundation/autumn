@@ -1,7 +1,7 @@
 # 🗃️ Ledger: multi-queue job claim (buffers/claim 805→41, 5,333→44, 87,148→44; workload −99.2%)
 
 ## 🎯 Workload
-`pg_claim_sql()` in `autumn/src/job.rs`: the claim a Postgres job worker runs every poll when `[jobs] queues` lists two or more queues. The single-queue path was fixed in `2026-08-14-ledger-job-claim-single-queue`; this branch was left untouched there.
+`pg_claim_sql()` in `crates/autumn-web/src/job.rs`: the claim a Postgres job worker runs every poll when `[jobs] queues` lists two or more queues. The single-queue path was fixed in `2026-08-14-ledger-job-claim-single-queue`; this branch was left untouched there.
 Fixture: the same seeded `autumn_jobs` generator (`fixture/seed.sql`, copied from that report): Zipfian job names, queues `default` 85% / `high` 10% / `low` 5%, ~3% running rows, two names with `concurrency_limit`. Three sizes: ready 5k / 50k / 500k (history 100k / 500k / 3M), `VACUUM ANALYZE` after load. Driven as the exact claim text through `psql` (no Docker in this environment, so the Rust ignored tests did not run).
 
 ## 📈 Profile
@@ -17,7 +17,7 @@ After: `Function Scan unnest` → `Nested Loop` → per queue `Index Scan idx_au
 ## 🔧 Change
 `pg_claim_sql()` only: `unnest($2) WITH ORDINALITY` cross-joined to a `LATERAL` per-queue `ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED`, outer `ORDER BY ord, run_at LIMIT 1`. Binds unchanged. No migration, no new index, no new lock level.
 Trade-off: each probe locks its queue head, so the claim can briefly lock the head of a lower-priority queue it then discards (released at statement end). A concurrent claim just skips that row for that instant.
-Follow-up (#3182): the outer sort is now `ORDER BY q.ord` only. Each probe returns one row at most, so the claim picks the same row as before. `WITH ORDINALITY` output is sorted on `ord`, so Postgres does not sort and stops at the first queue that has a row. The claim now locks only the row it claims. `pg_multi_queue_claim_does_not_lock_lower_queue_heads` and `pg_multi_queue_claim_cost_stays_flat_as_the_backlog_grows` in `autumn/src/job.rs` guard the lock and the plan.
+Follow-up (#3182): the outer sort is now `ORDER BY q.ord` only. Each probe returns one row at most, so the claim picks the same row as before. `WITH ORDINALITY` output is sorted on `ord`, so Postgres does not sort and stops at the first queue that has a row. The claim now locks only the row it claims. `pg_multi_queue_claim_does_not_lock_lower_queue_heads` and `pg_multi_queue_claim_cost_stays_flat_as_the_backlog_grows` in `crates/autumn-web/src/job.rs` guard the lock and the plan.
 
 ## 📊 Measurement
 Single claim, `EXPLAIN (ANALYZE, BUFFERS)`, shared hit+read:

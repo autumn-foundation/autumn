@@ -1,0 +1,3 @@
+-- One waiter's poll of a held lease, as LeaseLock::try_lock sends it.
+-- run.sh puts the ACQUIRE text from lease.rs in place of the marker.
+@@ACQUIRE@@;

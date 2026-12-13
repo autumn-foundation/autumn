@@ -322,7 +322,7 @@ enforces the parts it can:
   job faults never fire under it. Drain with `sim.run_to_idle()` — plus
   `sim.advance` to cross a retry backoff — instead.
 
-`autumn/tests/integration/sim_fault_plan.rs` carries the worked example, in the
+`crates/autumn-web/tests/integration/sim_fault_plan.rs` carries the worked example, in the
 same before/after shape as the retry-storm bug above: a `charge_card` job and a
 plan that fails its first execution. With `max_attempts = 1` the charge is never
 recorded and the scenario's resilience assertion fails; with `max_attempts = 3`
@@ -374,7 +374,7 @@ proptest-shrunk minimal op-sequence.
 **This is a library function you call from your own `[[bin]]` or test, driven
 against your own `Strategy`/`body` for your own app's properties** — nothing
 runs it for you automatically. Autumn's own repository ships one example of
-wiring it up: `autumn/src/bin/sim_sweep.rs`, a small `[[bin]]` that sweeps a
+wiring it up: `crates/autumn-web/src/bin/sim_sweep.rs`, a small `[[bin]]` that sweeps a
 fixed, deliberately-correct toy account scenario as a smoke check that the
 sweep mechanism itself works (`sim_sweep_driver`'s DoD test proves it catches
 a real invariant break using a deliberately-buggy variant of the same toy
@@ -601,7 +601,7 @@ error. Each link draws from its own seeded stream.
 
 #### Regression tests for the P0 bugs
 
-`autumn/tests/sim_replicas.rs` holds the two-replica regressions for #3050:
+`crates/autumn-web/tests/sim_replicas.rs` holds the two-replica regressions for #3050:
 
 - `sim_cron_tick_runs_once_when_a_replica_clock_steps_forward` and
   `sim_fixed_delay_tick_runs_once_across_staggered_replicas` (#3052). With the
@@ -708,9 +708,9 @@ same checkpoint. The fix draws a *full-jitter* delay, a random value in
 herd spreads out with real OS entropy in production, and replays bit for bit
 under a fixed sim seed. Issue #3054 moved the helper to `autumn_web::backoff`
 and applied it to every job backend and to the HTTP client. See
-`autumn/tests/integration/sim_retry_storm.rs` and
-`autumn/tests/integration/sim_retry_storm_http.rs` for the tests, and
-`job_retry_delay_ms` in `autumn/src/job.rs` for the job side.
+`crates/autumn-web/tests/integration/sim_retry_storm.rs` and
+`crates/autumn-web/tests/integration/sim_retry_storm_http.rs` for the tests, and
+`job_retry_delay_ms` in `crates/autumn-web/src/job/local.rs` for the job side.
 
 ---
 

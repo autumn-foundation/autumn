@@ -11,7 +11,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 BASE="${1:-HEAD~1}"
 WORK="$(mktemp -d)"
-git -C "$ROOT" show "$BASE:autumn/src/webhook_outbound/sql_store.rs" > "$WORK/base.rs"
+# A base from before the crates/ move has the crate at autumn/.
+git -C "$ROOT" show "$BASE:crates/autumn-web/src/webhook_outbound/sql_store.rs" > "$WORK/base.rs" 2>/dev/null \
+  || git -C "$ROOT" show "$BASE:autumn/src/webhook_outbound/sql_store.rs" > "$WORK/base.rs"
 SQL_STORE_RS="$WORK/base.rs" python3 "$HERE/extract_sql.py" "$WORK/base"
 python3 "$HERE/extract_sql.py" "$WORK/tree"
 export PGDATABASE="${DB:-ledger_webhook_eq}"

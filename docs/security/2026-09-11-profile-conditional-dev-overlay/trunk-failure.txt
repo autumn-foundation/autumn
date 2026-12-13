@@ -4,7 +4,7 @@
 
 running 3 tests
 test integration::profile_conditional_surfaces::dev_error_badge_stays_closed_in_explicit_prod_profile ... 
-thread 'integration::profile_conditional_surfaces::dev_error_badge_stays_closed_in_explicit_prod_profile' (10318) panicked at autumn/tests/integration/profile_conditional_surfaces.rs:135:10:
+thread 'integration::profile_conditional_surfaces::dev_error_badge_stays_closed_in_explicit_prod_profile' (10318) panicked at crates/autumn-web/tests/integration/profile_conditional_surfaces.rs:135:10:
 assertion `left == right` failed: expected status 500, got 400 Bad Request.
 Body: {"type":"https://autumn.dev/problems/bad-request","title":"Bad Request","status":400,"detail":"Invalid Host header","instance":null,"code":"autumn.bad_request","request_id":null,"errors":[]}
   left: 400
@@ -75,7 +75,7 @@ stack backtrace:
 note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
 FAILED
 test integration::profile_conditional_surfaces::dev_error_badge_stays_closed_when_profile_is_unset ... 
-thread 'integration::profile_conditional_surfaces::dev_error_badge_stays_closed_when_profile_is_unset' (10319) panicked at autumn/tests/integration/profile_conditional_surfaces.rs:99:5:
+thread 'integration::profile_conditional_surfaces::dev_error_badge_stays_closed_when_profile_is_unset' (10319) panicked at crates/autumn-web/tests/integration/profile_conditional_surfaces.rs:99:5:
 dev error overlay must not activate for an app that never set profile = "dev" (profile is unset here, exactly as a documented custom ConfigLoader with no `profile` field in its source would produce), got body: <!DOCTYPE html><html lang="en" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>500 Internal Server Error | Autumn</title><style>:root { color-scheme: light dark; }:root {
     --bg: #f9fafb;
     --surface: #ffffff;

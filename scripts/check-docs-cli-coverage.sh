@@ -346,7 +346,7 @@ def main():
         return 0
 
     print(f'corpus: {corpus_size} reader-facing markdown files')
-    print(f'surface: {len(commands)} command paths parsed from autumn-cli/src'
+    print(f'surface: {len(commands)} command paths parsed from crates/autumn-cli/src'
           + (f' ({len(alias_map)} alias spelling'
              f'{"" if len(alias_map) == 1 else "s"} folded onto the canonical '
              f'command)' if alias_map else ''))

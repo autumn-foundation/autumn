@@ -30,7 +30,7 @@ build step.
 | --- | --- | --- |
 | Cold build, then save | 272 s | 288 s |
 | Nothing changed | 162 s | 59 s |
-| `autumn/src/lib.rs` edited | 156 s | 127 s |
+| `crates/autumn-web/src/lib.rs` edited | 156 s | 127 s |
 | `markdown` feature set on the same cache | 149 s | 146 s |
 
 Restoring the 1.9 GiB store took 9–13 s, close to rust-cache's 8–11 s. In the
@@ -131,7 +131,7 @@ flowchart LR
   `key`, OS, arch, rustc and the Cargo manifests. The same macOS change
   removed the two-job compile cap from the `test-archive` macOS leg, which
   now builds on a 4-core, 14 GB runner.
-- Scaffolded apps (`autumn-cli/src/templates/.github/workflows/*.tmpl`) still
+- Scaffolded apps (`crates/autumn-cli/src/templates/.github/workflows/*.tmpl`) still
   use rust-cache. What a generated app's CI uses is a separate decision for
   its users.
 

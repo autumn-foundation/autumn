@@ -1,0 +1,7 @@
+searches=309
+before lines=309 after lines=309
+before md5=66c76d15f419c7a5e989e2cf50e846c5
+after  md5=66c76d15f419c7a5e989e2cf50e846c5
+empty pages (fallback count used)=20
+searches whose page has a score tie=253
+IDENTICAL

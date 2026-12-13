@@ -57,7 +57,7 @@ into the `list`/`bans` question in follow-up 9):
 | --- | --- | --- | --- | --- |
 | Unique crate@version nodes | 764 | 774 | +10 | see duplicate-version finding below |
 | Unique crate names | 686 | 686 | 0 | — |
-| Direct (non-dev) deps referenced by workspace members | 138 | 139 | +1 | `933097b` (#2938, merged 2026-09-24) named `pq-src` directly in `autumn/Cargo.toml`'s `db` feature (`>=0.3, <0.3.12`) to pin around a glibc-incompatible bundled-libpq release; previously only a transitive edge via `pq-sys`. Confirmed by reading the commit, not inferred from the count alone. |
+| Direct (non-dev) deps referenced by workspace members | 138 | 139 | +1 | `933097b` (#2938, merged 2026-09-24) named `pq-src` directly in `crates/autumn-web/Cargo.toml`'s `db` feature (`>=0.3, <0.3.12`) to pin around a glibc-incompatible bundled-libpq release; previously only a transitive edge via `pq-sys`. Confirmed by reading the commit, not inferred from the count alone. |
 | Workspace members | 37 | 37 | 0 | — |
 | Duplicate crate names (`cargo deny check bans`, warn-level) | 76 | 84 | +8 | traced below |
 
@@ -81,7 +81,7 @@ html5ever v0.40.1
 
 Neither dependency changed its own `Cargo.toml` version constraint this
 window — checked directly: root `Cargo.toml` still pins `ammonia = "4.1"`
-at the workspace level (`autumn/Cargo.toml`'s `css-inline = { version =
+at the workspace level (`crates/autumn-web/Cargo.toml`'s `css-inline = { version =
 "0.21", ... }` likewise unchanged), and 4.2.0 simply satisfies the existing
 `^4.1` requirement. The split is upstream: PR #2889 (`chore(deps): bump the rust-deps group across 1
 directory with 2 updates`, Dependabot, merged 2026-09-23) bumped `ammonia`
@@ -196,7 +196,7 @@ semver-major bump with a live changelog to read.** `jsonwebtoken` 10→11 is a
 plain stable-crate major bump (unlike last week's six 0.x "major" PRs), so
 `rust-deps`'s `update-types: [minor, patch]` filter excludes it the ordinary
 way, same mechanism, nothing new there. Rehearsed on a scratch copy of
-`autumn/Cargo.toml` (`jsonwebtoken = { version = "10.1.0", ... }` →
+`crates/autumn-web/Cargo.toml` (`jsonwebtoken = { version = "10.1.0", ... }` →
 `"11.1.0"`), `cargo update -p jsonwebtoken --precise 11.1.0`, inspected the
 `Cargo.lock` diff, then reverted both files via `git checkout` before doing
 anything else with them:
@@ -228,14 +228,14 @@ APIs) against every `jsonwebtoken::` call site and, finding no match,
 concluded the bump was "very likely a clean, low-risk compile." That check
 missed an *additive* change: `jsonwebtoken::jwk::AlgorithmParameters` is
 `#[non_exhaustive]` in 11.1.0, and `jwk_allowed_algorithms`
-(`autumn/src/auth.rs:1447`, `#[cfg(feature = "oauth2")]`) matches it with
+(`crates/autumn-web/src/auth.rs:1447`, `#[cfg(feature = "oauth2")]`) matches it with
 four arms and no wildcard. Reproduced directly, not taken on the cited
 report's word: same scratch-copy rehearsal as before, then
 `cargo check -p autumn-web --no-default-features --features oauth2`:
 
 ```
 error[E0004]: non-exhaustive patterns: `&_` not covered
-   --> autumn/src/auth.rs:1447:11
+   --> crates/autumn-web/src/auth.rs:1447:11
     |
 1447|     match &jwk.algorithm {
     |           ^^^^^^^^^^^^^^ pattern `&_` not covered
@@ -357,11 +357,11 @@ cargo tree -p autumn-web --no-default-features --features "ws,presence,flash,cac
 # (repeat with -i html5ever@0.40.1, and -i bitflags@1.3.2 for the follow-up 9 chain)
 
 # jsonwebtoken 10->11 rehearsal (reverted via git checkout after inspection)
-# in autumn/Cargo.toml: jsonwebtoken = { version = "11.1.0", ... }
+# in crates/autumn-web/Cargo.toml: jsonwebtoken = { version = "11.1.0", ... }
 cargo update -p jsonwebtoken --precise 11.1.0
 git diff Cargo.lock
 cargo check -p autumn-web --no-default-features --features oauth2  # reproduces E0004 at auth.rs:1447
-git checkout -- autumn/Cargo.toml Cargo.lock
+git checkout -- crates/autumn-web/Cargo.toml Cargo.lock
 
 # Dependabot queue health (search via the GitHub API/MCP: author:app/dependabot is:open)
 ```

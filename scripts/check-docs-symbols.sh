@@ -66,7 +66,7 @@
 #
 # But some positions are SILENT, and they are the ones no reader can defend
 # against. `#[autumn_web::main]` parses the function it decorates and emits
-# `fn main()` fresh (`autumn-macros/src/main_macro.rs`): `input_fn.sig` is read
+# `fn main()` fresh (`crates/autumn-macros/src/main_macro.rs`): `input_fn.sig` is read
 # only to check `async`, and the declared return type is never re-emitted. So
 # in the FIRST fence of `docs/guide/api-versioning.md`,
 #
@@ -112,7 +112,7 @@
 #          Letting the value win turns every path under it into an unchecked
 #          "associated item".
 #   3. VISIBILITY, which is the difference between an item existing and a reader
-#      being able to name it. Only bare `pub` counts: `autumn/src/lib.rs` has 49
+#      being able to name it. Only bare `pub` counts: `crates/autumn-web/src/lib.rs` has 49
 #      `pub(crate)`/`pub(super)` modules, and a path through one is E0603 in the
 #      reader's crate however public the item inside it is. `route` is
 #      `pub(crate) mod` while `Route` is re-exported at the crate root, so
@@ -139,8 +139,8 @@
 #     `use autumn_web::prelude::*` names no path, and inferring one would need
 #     the compiler.
 #
-# TRUTH SET: the crate sources themselves (`autumn/src`, `autumn-macros/src`,
-# `autumn-edge/src`, `autumn-search/src`). There is no snapshot to regenerate
+# TRUTH SET: the crate sources themselves (`crates/autumn-web/src`, `crates/autumn-macros/src`,
+# `crates/autumn-edge/src`, `crates/autumn-search/src`). There is no snapshot to regenerate
 # and nothing to keep in sync — a rename lands in the same commit as the
 # surface it renames, which is the property that makes this gate cheap to keep.
 #
@@ -223,22 +223,25 @@ ROOT = sys.argv[2]
 # `autumn_web::` one does (E0432 against the reader's own file), so there is no
 # reason for the two to be gated differently.
 CRATES = {
-    'autumn_web': 'autumn/src',
-    'autumn_macros': 'autumn-macros/src',
+    'autumn_web': 'crates/autumn-web/src',
+    'autumn_macros': 'crates/autumn-macros/src',
     # The macro crate split (#2809). These three are publishable libraries, so
     # `workspace_crates` requires them here; readers reach their macros through
     # the `autumn_web` re-exports, not by these prefixes.
-    'autumn_macros_model': 'autumn-macros-model/src',
-    'autumn_macros_repository': 'autumn-macros-repository/src',
-    'autumn_macros_support': 'autumn-macros-support/src',
-    'autumn_edge': 'autumn-edge/src',
-    'autumn_search': 'autumn-search/src',
-    'autumn_billing': 'autumn-billing/src',
-    'autumn_storage_s3': 'autumn-storage-s3/src',
-    'autumn_cache_redis': 'autumn-cache-redis/src',
-    'autumn_admin_plugin': 'autumn-admin-plugin/src',
-    'autumn_media_plugin': 'autumn-media-plugin/src',
-    'autumn_schema_core': 'autumn-schema-core/src',
+    'autumn_macros_model': 'crates/autumn-macros-model/src',
+    'autumn_macros_repository': 'crates/autumn-macros-repository/src',
+    'autumn_macros_support': 'crates/autumn-macros-support/src',
+    'autumn_edge': 'crates/autumn-edge/src',
+    'autumn_search': 'crates/autumn-search/src',
+    'autumn_billing': 'crates/autumn-billing/src',
+    'autumn_sketch': 'crates/autumn-sketch/src',
+    'autumn_ui': 'crates/autumn-ui/src',
+    'autumn_storage_s3': 'crates/autumn-storage-s3/src',
+    'autumn_cache_redis': 'crates/autumn-cache-redis/src',
+    'autumn_admin_plugin': 'crates/autumn-admin-plugin/src',
+    'autumn_media_plugin': 'crates/autumn-media-plugin/src',
+    'autumn_schema_core': 'crates/autumn-schema-core/src',
+    'autumn_devtools_core': 'crates/autumn-devtools-core/src',
 }
 # NOT modelled: `autumn_plugin_reference`. It was listed here at first, which
 # was inconsistent with this gate's own rule — the crate is `publish = false`,
@@ -528,7 +531,7 @@ def _lib_file(root, rel, data):
 #
 # So a path into one is reported as its own defect rather than as a dead
 # segment. "No `check` in `autumn_cli`" would be actively misleading advice —
-# `autumn-cli/src/check.rs` is right there, `pub`, and the suggestion machinery
+# `crates/autumn-cli/src/check.rs` is right there, `pub`, and the suggestion machinery
 # would happily propose a near-miss inside a crate that cannot be imported at
 # all. The answer is never a different path; it is the CLI, or an API the
 # library crates actually expose.
@@ -604,7 +607,7 @@ def undeclared_crates(root):
 
 # Bare `pub` ONLY. `pub(crate)`, `pub(super)` and `pub(in …)` are not visible to
 # a reader's crate, so an item or module carrying one cannot appear in a path a
-# reader writes. `autumn/src/lib.rs` has 49 restricted modules, and treating
+# reader writes. `crates/autumn-web/src/lib.rs` has 49 restricted modules, and treating
 # them as public blessed `::autumn_web::route::Route` in macro-transparency.md
 # — `route` is `pub(crate) mod`, so that path is E0603 downstream even though
 # `Route` itself is re-exported at the crate root.
@@ -620,7 +623,7 @@ PUB_MOD_DECL = re.compile(
 ANY_MOD_DECL = re.compile(
     r'^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([a-zA-Z_]\w*)\s*;', re.M)
 # Bare `pub` only, for the same reason as items and modules: a
-# `pub(crate) use node::LEAVE_BUDGET;` (autumn/src/cluster/mod.rs) republishes
+# `pub(crate) use node::LEAVE_BUDGET;` (crates/autumn-web/src/cluster/mod.rs) republishes
 # the name inside the crate and nowhere else.
 PUB_USE = re.compile(
     r'^[ \t]*pub(?!\s*\()\s+use\s+(.+?);[ \t]*$', re.M | re.S)
@@ -986,7 +989,13 @@ class Surface:
             r = self._resolve_target(crate, mp, target)
             if is_glob:
                 if r and r[0] == 'mod':
+                    # A submodule the glob brings in stays a module of the
+                    # glob's target, not of this module. `pub use autumn_ui::*`
+                    # makes `autumn_edge::ui::widgets` the module
+                    # `autumn_ui::widgets`.
                     for n, k in self.names_of(r[1], r[2], depth + 1).items():
+                        if k == 'mod':
+                            k = ('modref', r[1].ident, r[2] + (n,))
                         out.setdefault(n, k)
                 elif r and r[0] == 'opaque':
                     out.setdefault('*OPAQUE*', 'opaque')
@@ -1741,7 +1750,10 @@ macro_rules! declassify { () => {} }
         _write(tmp, 'fake/src/storage/migrations.rs',
                '#[macro_export]\nmacro_rules! add_blob_column { () => {} }\n'
                'pub use add_blob_column;\n')
-        _write(tmp, 'fake_edge/src/lib.rs', 'pub struct CapsuleRequest;\n')
+        _write(tmp, 'fake_edge/src/lib.rs', 'pub struct CapsuleRequest;\n'
+               'pub mod ui;\n')
+        # A glob of another crate: its submodules stay that crate's modules.
+        _write(tmp, 'fake_edge/src/ui.rs', 'pub use fake_sibling::*;\n')
         _write(tmp, 'fake_macros/src/lib.rs',
                '#[proc_macro_attribute]\npub fn get(a: TokenStream) -> TokenStream { a }\n'
                '#[proc_macro_attribute]\npub fn edge(a: TokenStream) -> TokenStream { a }\n'
@@ -1786,6 +1798,10 @@ macro_rules! declassify { () => {} }
         check('`pub use <crate-root macro>;` makes the module path real',
               s.resolve('storage::migrations::add_blob_column'), 'ok')
         check('glob re-export target', s.resolve('prelude::AutumnError'), 'ok')
+        check('a module through a glob of another crate',
+              s.resolve('edge::ui::plugin::Thing'), 'ok')
+        check('a missing item through a glob of another crate',
+              s.resolve('edge::ui::plugin::Nope'), 'dead:edge::ui::plugin::Nope')
         check('outside-the-workspace re-export is opaque',
               s.resolve('PreEscaped'), 'opaque')
         check('opaque module stays opaque at depth',

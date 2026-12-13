@@ -36,7 +36,7 @@
 #
 #   - `check-docs-cli.sh` passed `*.md` to `git ls-files` where its three
 #     siblings passed `*.md` AND `*.md.tmpl`, so
-#     `autumn-cli/src/templates/README.md.tmpl` — the README `autumn new` writes
+#     `crates/autumn-cli/src/templates/README.md.tmpl` — the README `autumn new` writes
 #     into every scaffolded project, carrying a reference table of `autumn dev`,
 #     `autumn migrate`, `autumn doctor`, `autumn routes`, `autumn generate
 #     scaffold` and `autumn release init` — sat outside the one gate that exists
@@ -595,7 +595,7 @@ examples/todo/NOTES.md"
 
     # The reverse: the siblings read a page the routes gate does not.
     c5="$tmp/c5"; make_gates "$c5" "$SIB_OK
-autumn-search/README.md" "$RTS_OK"
+crates/autumn-search/README.md" "$RTS_OK"
     check "a page the siblings gained alone fails" fail "$c5"
 
     # The declaration must not waive its own OPPOSITE: `examples/` moves to the

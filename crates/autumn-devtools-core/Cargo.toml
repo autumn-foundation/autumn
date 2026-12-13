@@ -1,0 +1,25 @@
+[package]
+name = "autumn-devtools-core"
+description = "Protocol types, ring buffer, redaction, localhost guard and request join for Autumn DevTools"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://github.com/autumn-foundation/autumn"
+readme = "README.md"
+keywords = ["web", "devtools", "htmx", "debugging"]
+categories = ["web-programming", "development-tools::debugging"]
+
+# Pure data and pure functions: no async runtime, no I/O, no clock. The server
+# (autumn-web) and the browser panel (wasm32) share this crate, so it must build
+# for `wasm32-unknown-unknown` with nothing but `serde`.
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+proptest = "1.4"
+
+[lints]
+workspace = true

@@ -193,7 +193,7 @@ could never run and the old payload would be handed to the new shape's
 in the same commit that changes the fields.
 
 All five refusals are pinned by negative tests
-(`autumn/tests/compile-fail/state_migration_*.rs`), so the guarantee cannot rot.
+(`crates/autumn-web/tests/compile-fail/state_migration_*.rs`), so the guarantee cannot rot.
 
 What the compiler proves is **totality, not truth**: a field mapped to a
 constant compiles fine. Totality is what stops a shape change from quietly

@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/counter_cache.rs"
+file = "crates/autumn-web/src/counter_cache.rs"
 function = "autumn_web::counter_cache::serialize_table"
 
 [plan]

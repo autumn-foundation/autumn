@@ -29,7 +29,7 @@ trap 'rm -f "$LOG"' EXIT
 
 # The list that `autumn new --daemon` writes into the app's manifest.
 # The item can be on more than one line.
-daemon=$(awk '/^const DAEMON_NO_DB_FEATURES/ {on = 1} on {printf "%s", $0} on && /;/ {exit}' autumn-cli/src/new.rs |
+daemon=$(awk '/^const DAEMON_NO_DB_FEATURES/ {on = 1} on {printf "%s", $0} on && /;/ {exit}' crates/autumn-cli/src/new.rs |
   sed -E 's/^.*=[[:space:]]*&\[(.*)\];.*$/\1/; s/[" ]//g; s/,$//' || true)
 if [[ ",$daemon," != *",error-reporting,"* || ",$daemon," == *",reporting,"* ]]; then
   echo "::error::could not read a daemon feature list with error-reporting and no reporting: '$daemon'"
@@ -43,7 +43,7 @@ for combo in "$daemon" "$daemon,flash"; do
     echo "::error::failed to compile: --no-default-features --features $combo"
     exit 1
   fi
-  if grep -qE -- '--> autumn/src/reporting\.rs' "$LOG"; then
+  if grep -qE -- '--> crates/autumn-web/src/reporting\.rs' "$LOG"; then
     cat "$LOG"
     echo "::error::reporting.rs warns with --features $combo"
     exit 1
@@ -54,9 +54,9 @@ echo "The daemon starter's feature list compiles."
 # ── Phase 2: the specs pass with `reporting` off ────────────────────────────
 
 # The `default` list of autumn-web, without `reporting`.
-defaults=$(grep -E '^default = \[' autumn/Cargo.toml | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g')
+defaults=$(grep -E '^default = \[' crates/autumn-web/Cargo.toml | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g')
 if [[ -z "$defaults" ]]; then
-  echo "::error::could not read the default feature list from autumn/Cargo.toml"
+  echo "::error::could not read the default feature list from crates/autumn-web/Cargo.toml"
   exit 1
 fi
 features=$(tr ',' '\n' <<<"$defaults" | grep -vxE 'reporting' | paste -sd, -)

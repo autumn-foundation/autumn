@@ -15,16 +15,16 @@ required there. A narrower, related limitation was surfaced during review
 (see "Known limitation" below) and is documented, not fixed: it requires an
 operational build/serve config mismatch to trigger, not a code path this
 framework can reach on its own. Regression tests committed:
-`autumn/src/app.rs::tests::static_get_route_reading_tenant_fails_closed_for_every_tenancy_source`
-and `autumn/src/app.rs::tests::failed_rebuild_leaves_preexisting_static_file_untouched`
+`crates/autumn-web/src/app.rs::tests::static_get_route_reading_tenant_fails_closed_for_every_tenancy_source`
+and `crates/autumn-web/src/app.rs::tests::failed_rebuild_leaves_preexisting_static_file_untouched`
 
 ## 🎯 Surface
 
 Autumn's static generation (`#[static_get]`, SSG/ISR) writes one file per URL
 *path* to a single, process-wide `dist/manifest.json` + `dist/` tree
-(`autumn/src/static_gen/`). Autumn's multi-tenancy (`[tenancy] enabled = true`,
+(`crates/autumn-web/src/static_gen/`). Autumn's multi-tenancy (`[tenancy] enabled = true`,
 `docs/guide/...`) resolves a tenant per *request* from a header, subdomain,
-session key, or JWT claim (`autumn/src/tenancy.rs`), and scopes queries to it
+session key, or JWT claim (`crates/autumn-web/src/tenancy.rs`), and scopes queries to it
 via the `CURRENT_TENANT` task-local.
 
 Both features are documented, first-class, and independently unremarkable.
@@ -75,13 +75,13 @@ no `Authorization` header — and send it through the *full* application
 router (same middleware stack a live request gets), then treat any non-2xx
 response as a hard build failure:
 
-- `autumn/src/static_gen/build.rs::render_static_routes` (`autumn build`),
+- `crates/autumn-web/src/static_gen/build.rs::render_static_routes` (`autumn build`),
   line ~293-311: `Request::builder().uri(&url).body(Body::empty())`, then
   `if !response.status().is_success() { return Err(BuildError::NonSuccessStatus { .. }) }`.
-- `autumn/src/static_gen/middleware.rs::regenerate_page` (ISR background
+- `crates/autumn-web/src/static_gen/middleware.rs::regenerate_page` (ISR background
   regeneration), same shape, same non-2xx-is-an-error rule.
 
-Every `[tenancy] source` in `autumn/src/tenancy.rs::extract_tenant_from_parts_inner`
+Every `[tenancy] source` in `crates/autumn-web/src/tenancy.rs::extract_tenant_from_parts_inner`
 rejects (400/401/503) when its required signal is absent, rather than
 resolving `None`/a default tenant and continuing:
 
@@ -278,7 +278,7 @@ operational hazards" boundary in Warden's process.
   or CI should still run the full gate before merge. Mitigating factors for
   the risk this leaves open: the change is a single new `#[tokio::test]`
   added inside an existing `#[cfg(test)] mod tests` block in
-  `autumn/src/app.rs`, following the file's own established pattern
+  `crates/autumn-web/src/app.rs`, following the file's own established pattern
   (`i18n_bundle_layer_is_applied_to_static_route_rendering`, same file,
   immediately above) byte-for-byte in structure; it adds no new public
   API, changes no signature, and touches no production code path — so

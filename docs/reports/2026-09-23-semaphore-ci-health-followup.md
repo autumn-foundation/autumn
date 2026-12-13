@@ -235,9 +235,9 @@ correction just below.
 That correction's own replacement claim — a `worker_loop` racing
 `enqueue_tracked` within this one test — was itself wrong, caught by a
 *third* Codex comment: this target test calls `job::start_runtime(...,
-false)` (`autumn/tests/sqlite_jobs_scheduler_e2e.rs:1285-1294`), and
+false)` (`crates/autumn-web/tests/sqlite_jobs_scheduler_e2e.rs:1285-1294`), and
 `start_runtime`'s `run_workers: bool` parameter gates the worker-spawning
-loop behind an early return (`autumn/src/job/sqlite.rs:1469-1471`,
+loop behind an early return (`crates/autumn-web/src/job/sqlite.rs:1469-1471`,
 `if !run_workers { return Ok(()); }`) — confirmed by direct read, matching
 the test's own comment ("Enqueue-only... the web half of a split"). No
 `worker_loop` exists in this test. The one task `start_runtime` spawns
@@ -251,7 +251,7 @@ read-only, but its `wait_ready()` call races the enqueue's `ready()` on the
 same `OnceCell`, and *whichever caller wins runs `ensure_schema`* — a write
 that creates the partial unique index the failing `ON CONFLICT` targets —
 on *its own* pooled connection, while the enqueue later gets a *different*
-connection from the same pool. Confirmed via `autumn/src/db.rs`: every
+connection from the same pool. Confirmed via `crates/autumn-web/src/db.rs`: every
 non-read-only pooled connection in this backend runs `PRAGMA journal_mode =
 WAL`, which raised a WAL-snapshot-staleness mechanism as live.
 
@@ -259,7 +259,7 @@ WAL`, which raised a WAL-snapshot-staleness mechanism as live.
 out rather than leaving it open.** `enqueue_job_at` calls
 `queue_handle.ready().await?` — which resolves only once `ensure_schema`'s
 future has completed — *before* `pool.get().await` for its own connection
-(`autumn/src/job/sqlite.rs:392-393`, confirmed: `ready()` on line 392,
+(`crates/autumn-web/src/job/sqlite.rs:392-393`, confirmed: `ready()` on line 392,
 `pool.get()` on line 393, in that order). Rust drops `ensure_schema`'s own
 connection guard at the end of its function body, before the async fn
 returns, which is before the `OnceCell` reports ready, which is before
@@ -278,7 +278,7 @@ before merge):** this report originally claimed `build_sqlite_pool` pins
 `pool_size: 1`, ruling out a stale-prepared-statement race across
 connections in this test's own pool. That was wrong — it conflated a
 *different* test's explicit `pool_size: 1` with `build_sqlite_pool` itself.
-Read directly, `build_sqlite_pool` (`autumn/tests/sqlite_jobs_scheduler_e2e.rs:78-88`)
+Read directly, `build_sqlite_pool` (`crates/autumn-web/tests/sqlite_jobs_scheduler_e2e.rs:78-88`)
 builds a `DatabaseConfig` with no `pool_size` override, so it inherits
 `DatabaseConfig::default()`'s value — **10** — and `create_pool` passes that
 straight through as the pool's `max_size`. The target test's pool can hold
@@ -373,7 +373,7 @@ Confirm the third organic hit:
 get_job_logs(owner=autumn-foundation, repo=autumn, job_id=106870385779,
              return_content=true, tail_lines=150)
 # -> sqlite_job_backend_tracks_job_status_durably panicked at
-#    autumn/tests/sqlite_jobs_scheduler_e2e.rs:1301:6, identical signature
+#    crates/autumn-web/tests/sqlite_jobs_scheduler_e2e.rs:1301:6, identical signature
 ```
 
 Reproduce the whole-binary default-parallelism baseline and the serial

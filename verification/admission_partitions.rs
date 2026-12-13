@@ -5,7 +5,7 @@ use vstd::prelude::*;
 verus! {
 
 /// Parts per thousand in a share of 1.0 (`PERMILLE` in
-/// `autumn/src/admission.rs`).
+/// `crates/autumn-web/src/admission.rs`).
 pub open spec fn permille_one() -> nat {
     1000
 }
@@ -28,7 +28,7 @@ pub open spec fn share_threshold(limit: nat, permille: nat) -> nat {
 }
 
 /// The admission classes. `class` 0 is critical, 1 is default, 2 is
-/// sheddable, as `Criticality` in `autumn/src/admission.rs`.
+/// sheddable, as `Criticality` in `crates/autumn-web/src/admission.rs`.
 pub open spec fn threshold(class: int, limit: nat, default_pm: nat, sheddable_pm: nat) -> nat {
     if class == 0 {
         limit

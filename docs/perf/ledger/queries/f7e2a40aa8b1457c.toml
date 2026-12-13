@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/replication/engine.rs"
+file = "crates/autumn-web/src/replication/engine.rs"
 function = "autumn_web::replication::engine::journal_mode"
 
 [plan]

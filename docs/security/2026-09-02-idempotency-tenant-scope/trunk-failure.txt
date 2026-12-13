@@ -10,7 +10,7 @@ failures:
 
 ---- integration::idempotency_tenant_scope::subdomain_tenancy_does_not_replay_across_tenants stdout ----
 
-thread 'integration::idempotency_tenant_scope::subdomain_tenancy_does_not_replay_across_tenants' (1849) panicked at autumn/tests/integration/idempotency_tenant_scope.rs:122:5:
+thread 'integration::idempotency_tenant_scope::subdomain_tenancy_does_not_replay_across_tenants' (1849) panicked at crates/autumn-web/tests/integration/idempotency_tenant_scope.rs:122:5:
 tenant B received tenant A's cached response body: "order-for-tenant-a-sentinel" (status 200 OK)
 stack backtrace:
              at ./tests/integration/idempotency_tenant_scope.rs:122:5
@@ -19,7 +19,7 @@ stack backtrace:
 
 ---- integration::idempotency_tenant_scope::header_tenancy_does_not_replay_across_tenants stdout ----
 
-thread 'integration::idempotency_tenant_scope::header_tenancy_does_not_replay_across_tenants' (1847) panicked at autumn/tests/integration/idempotency_tenant_scope.rs:80:5:
+thread 'integration::idempotency_tenant_scope::header_tenancy_does_not_replay_across_tenants' (1847) panicked at crates/autumn-web/tests/integration/idempotency_tenant_scope.rs:80:5:
 tenant B received tenant A's cached response body: "order-for-tenant-a-sentinel" (status 200 OK)
 stack backtrace:
              at ./tests/integration/idempotency_tenant_scope.rs:80:5

@@ -1,0 +1,52 @@
+source: working tree crates/autumn-web/src/lock/lease.rs
+== ACQUIRE of reports.nightly (held)
+BEGIN
+Insert on public.autumn_lease_locks l (actual rows=0 loops=1)
+  Output: l.generation
+  Conflict Resolution: UPDATE
+  Conflict Arbiter Indexes: autumn_lease_locks_pkey
+  Conflict Filter: ((l.owner IS NULL) OR (l.expires_at <= now()))
+  Tuples Inserted: 0
+  Conflicting Tuples: 0
+  Buffers: shared hit=1
+  InitPlan 1 (returns $0)
+    ->  Seq Scan on public.autumn_lease_locks h (actual rows=1 loops=1)
+          Filter: ((h.owner IS NOT NULL) AND (h.name = 'reports.nightly'::text) AND (h.expires_at > now()))
+          Buffers: shared hit=1
+  ->  Result (actual rows=0 loops=1)
+        Output: 'reports.nightly'::text, 'waiter:4242#7'::text, '1'::bigint, (now() + '00:00:30'::interval), now()
+        One-Time Filter: (NOT $0)
+        Buffers: shared hit=1
+Query Identifier: -4951817875468197378
+Planning:
+  Buffers: shared hit=78
+Planning Time: 0.305 ms
+Execution Time: 0.057 ms
+transaction id assigned by the poll: none
+ROLLBACK
+== ACQUIRE of lock.40 (free)
+BEGIN
+Insert on public.autumn_lease_locks l (actual rows=1 loops=1)
+  Output: l.generation
+  Conflict Resolution: UPDATE
+  Conflict Arbiter Indexes: autumn_lease_locks_pkey
+  Conflict Filter: ((l.owner IS NULL) OR (l.expires_at <= now()))
+  Tuples Inserted: 0
+  Conflicting Tuples: 1
+  Buffers: shared hit=12
+  InitPlan 1 (returns $0)
+    ->  Seq Scan on public.autumn_lease_locks h (actual rows=0 loops=1)
+          Filter: ((h.owner IS NOT NULL) AND (h.name = 'lock.40'::text) AND (h.expires_at > now()))
+          Rows Removed by Filter: 64
+          Buffers: shared hit=2
+  ->  Result (actual rows=1 loops=1)
+        Output: 'lock.40'::text, 'waiter:4242#7'::text, '1'::bigint, (now() + '00:00:30'::interval), now()
+        One-Time Filter: (NOT $0)
+        Buffers: shared hit=2
+Query Identifier: -4951817875468197378
+Planning:
+  Buffers: shared hit=78
+Planning Time: 0.331 ms
+Execution Time: 0.144 ms
+transaction id assigned by the poll: 11498
+ROLLBACK

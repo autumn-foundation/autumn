@@ -1,0 +1,36 @@
+Timing is on.
+ seats |  heap   
+-------+---------
+ 23230 | 3632 kB
+(1 row)
+
+Time: 2.267 ms
+== down.sql (CREATE INDEX) ==
+BEGIN
+Time: 0.088 ms
+CREATE INDEX
+Time: 8.596 ms
+   mode    
+-----------
+ ShareLock
+(1 row)
+
+Time: 0.787 ms
+COMMIT
+Time: 0.522 ms
+== up.sql (DROP INDEX) ==
+BEGIN
+Time: 0.074 ms
+DROP INDEX
+Time: 0.339 ms
+        mode         
+---------------------
+ AccessExclusiveLock
+(1 row)
+
+Time: 0.245 ms
+COMMIT
+Time: 0.813 ms
+== up.sql again (idempotent) ==
+DROP INDEX
+Time: 0.265 ms

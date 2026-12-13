@@ -11,7 +11,7 @@ $ cargo test -p autumn-web --lib webhook_outbound::tests::deliver_webhook_job_re
 
 running 1 test
 
-thread 'webhook_outbound::tests::deliver_webhook_job_refuses_ssrf_target_url' (8591) panicked at autumn/src/webhook_outbound.rs:1001:9:
+thread 'webhook_outbound::tests::deliver_webhook_job_refuses_ssrf_target_url' (8591) panicked at crates/autumn-web/src/webhook_outbound.rs:1001:9:
 the listener standing in for an internal service must never see a connection — a blocked destination has to be rejected before dial
 stack backtrace:
    0: __rustc::rust_begin_unwind

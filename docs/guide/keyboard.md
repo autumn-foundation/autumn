@@ -216,7 +216,7 @@ no `on*` attribute. The default CSP `script-src 'self'` does not change.
 | `autumn-widgets.js`, raw | 76 KiB |
 | `autumn-widgets.js`, gzip level 9 | 22 KiB |
 
-`widgets_js_stays_inside_its_size_budget` in `autumn/src/htmx.rs` fails
+`widgets_js_stays_inside_its_size_budget` in `crates/autumn-web/src/htmx.rs` fails
 above the budget. Raise the budget only with a reason in the PR. The
 budgets grew with the runtime. The toast runtime raised them from 32 KiB and
 10 KiB. The tooltip, drawer and popover menu runtimes raised them from 36 KiB
@@ -230,7 +230,7 @@ measure includes the search part of the bundle.
 
 ## Tests
 
-`autumn/tests/integration/widgets_keyboard_browser.rs` sends real key
+`crates/autumn-web/tests/integration/widgets_keyboard_browser.rs` sends real key
 events in Chromium. It checks each pattern above, the no-JS fallback and
 the CSP. Run it:
 

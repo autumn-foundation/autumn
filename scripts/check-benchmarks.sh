@@ -194,9 +194,9 @@ fi
 autumn_migration_dir="$root/$BENCH/autumn/migrations"
 if [[ -d "$autumn_migration_dir" ]]; then
   if grep -rqiE "CREATE TABLE (IF NOT EXISTS )?posts" "$autumn_migration_dir"; then
-    ok "autumn/migrations defines 'posts' table"
+    ok "crates/autumn-web/migrations defines 'posts' table"
   else
-    fail "autumn/migrations must define a 'posts' table matching schema/init.sql"
+    fail "crates/autumn-web/migrations must define a 'posts' table matching schema/init.sql"
   fi
 fi
 echo ""

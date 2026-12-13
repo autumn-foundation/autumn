@@ -2,7 +2,7 @@
 
 Harness: `schema.sql` (the shipped `autumn_jobs` migrations), `fixture.sql`,
 `claim.sql` (shipped claim before), `claim_after.sql` (after, generated from
-`autumn/src/job.rs` by `extract_claim.py`), `workload.sql`, `report.sql`,
+`crates/autumn-web/src/job/postgres.rs` by `extract_claim.py`), `workload.sql`, `report.sql`,
 `run.sh <N> [hist]`.
 Artifacts: `baseline-<N>.txt` (commit c1bd781), `after-<N>.txt`,
 `experiments-50000.txt`, `equivalence.txt`, `running_set.txt`.

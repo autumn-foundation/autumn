@@ -1,0 +1,185 @@
+=== variant covering rows 300000 vm_lag 0
+server PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+ history_rows | null_tenant_rows | records | longest_history 
+--------------+------------------+---------+-----------------
+       300000 |           134430 |  153543 |            2574
+(1 row)
+
+               index               | blocks 
+-----------------------------------+--------
+ _autumn_version_history_pkey      |    825
+ idx_autumn_version_history_record |   2184
+(2 rows)
+
+ heap_blocks | toast_blocks 
+-------------+--------------
+       40691 |            0
+(1 row)
+
+=== read: 2,000 version_history() calls (COUNT + page)
+read_result_rows 12876 md5 7802485e0500225423e2e0b548f37830
+ calls | rows | total_buffers | buffers_per_call | temp_blks_written |    statement     
+-------+------+---------------+------------------+-------------------+------------------
+  1597 | 1597 |          7701 |             4.82 |                 0 | vh_count
+   403 |  403 |          1653 |             4.10 |                 0 | vh_count_between
+  1597 | 9725 |         19243 |            12.05 |                 0 | vh_page
+   403 | 1151 |          4082 |            10.13 |                 0 | vh_page_between
+(4 rows)
+
+           indexrelname            | idx_scan | idx_tup_read 
+-----------------------------------+----------+--------------
+ _autumn_version_history_pkey      |        0 |            0
+ idx_autumn_version_history_record |     4000 |       111659
+(2 rows)
+
+ heap_blocks_touched | index_blocks_touched 
+---------------------+----------------------
+               19882 |                12790
+(1 row)
+
+ seq_scan | seq_tup_read | idx_scan 
+----------+--------------+----------
+        0 |            0 |     4000
+(1 row)
+
+=== EXPLAIN
+--- tenant-scoped page, generic plan
+                                                                                    QUERY PLAN                                                                                    
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=12.29..12.31 rows=1 width=112) (actual time=0.283..0.287 rows=25 loops=1)
+   Output: id, table_name, record_id, op, actor, request_id, ((changes)::text), recorded_at
+   Buffers: shared hit=33
+   ->  Incremental Sort  (cost=12.27..12.31 rows=2 width=112) (actual time=0.282..0.284 rows=25 loops=1)
+         Output: id, table_name, record_id, op, actor, request_id, ((changes)::text), recorded_at
+         Sort Key: _autumn_version_history.recorded_at, _autumn_version_history.id
+         Presorted Key: _autumn_version_history.recorded_at
+         Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 59kB  Peak Memory: 59kB
+         Buffers: shared hit=33
+         ->  Index Scan using idx_autumn_version_history_record on public._autumn_version_history  (cost=0.42..12.26 rows=1 width=112) (actual time=0.038..0.234 rows=26 loops=1)
+               Output: id, table_name, record_id, op, actor, request_id, (changes)::text, recorded_at
+               Index Cond: ((_autumn_version_history.table_name = $1) AND (_autumn_version_history.record_id = $2))
+               Filter: (($3 IS NULL) OR (_autumn_version_history.tenant_id = $3))
+               Buffers: shared hit=27
+ Settings: plan_cache_mode = 'force_generic_plan'
+ Query Identifier: 7496414588248243285
+ Planning:
+   Buffers: shared hit=146
+ Planning Time: 0.423 ms
+ Execution Time: 0.316 ms
+(20 rows)
+
+--- tenant-scoped count, generic plan
+                                                                                   QUERY PLAN                                                                                   
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=4.47..4.48 rows=1 width=8) (actual time=0.687..0.688 rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=26
+   ->  Index Only Scan using idx_autumn_version_history_record on public._autumn_version_history  (cost=0.42..4.47 rows=1 width=0) (actual time=0.020..0.535 rows=2574 loops=1)
+         Output: table_name, record_id, recorded_at, tenant_id
+         Index Cond: ((_autumn_version_history.table_name = $1) AND (_autumn_version_history.record_id = $2))
+         Filter: (($3 IS NULL) OR (_autumn_version_history.tenant_id = $3))
+         Heap Fetches: 0
+         Buffers: shared hit=26
+ Settings: plan_cache_mode = 'force_generic_plan'
+ Query Identifier: -2804359115818873158
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.067 ms
+ Execution Time: 0.709 ms
+(15 rows)
+
+--- tenant-scoped page, custom plan
+                                                                                      QUERY PLAN                                                                                      
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=84.18..2160.36 rows=25 width=112) (actual time=0.134..0.138 rows=25 loops=1)
+   Output: id, table_name, record_id, op, actor, request_id, ((changes)::text), recorded_at
+   Buffers: shared hit=27
+   ->  Incremental Sort  (cost=84.18..9468.53 rows=113 width=112) (actual time=0.134..0.135 rows=25 loops=1)
+         Output: id, table_name, record_id, op, actor, request_id, ((changes)::text), recorded_at
+         Sort Key: _autumn_version_history.recorded_at, _autumn_version_history.id
+         Presorted Key: _autumn_version_history.recorded_at
+         Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 59kB  Peak Memory: 59kB
+         Buffers: shared hit=27
+         ->  Index Scan using idx_autumn_version_history_record on public._autumn_version_history  (cost=0.42..9463.44 rows=113 width=112) (actual time=0.019..0.109 rows=26 loops=1)
+               Output: id, table_name, record_id, op, actor, request_id, (changes)::text, recorded_at
+               Index Cond: ((_autumn_version_history.table_name = 'comments'::text) AND (_autumn_version_history.record_id = '1'::bigint))
+               Filter: (_autumn_version_history.tenant_id = 'tenant-1'::text)
+               Buffers: shared hit=27
+ Settings: plan_cache_mode = 'force_custom_plan'
+ Query Identifier: 7496414588248243285
+ Planning Time: 0.079 ms
+ Execution Time: 0.150 ms
+(18 rows)
+
+--- unscoped page, generic plan
+                                                                                    QUERY PLAN                                                                                    
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=12.29..12.31 rows=1 width=112) (actual time=0.200..0.204 rows=25 loops=1)
+   Output: id, table_name, record_id, op, actor, request_id, ((changes)::text), recorded_at
+   Buffers: shared hit=27
+   ->  Incremental Sort  (cost=12.27..12.31 rows=2 width=112) (actual time=0.199..0.201 rows=25 loops=1)
+         Output: id, table_name, record_id, op, actor, request_id, ((changes)::text), recorded_at
+         Sort Key: _autumn_version_history.recorded_at, _autumn_version_history.id
+         Presorted Key: _autumn_version_history.recorded_at
+         Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 62kB  Peak Memory: 62kB
+         Buffers: shared hit=27
+         ->  Index Scan using idx_autumn_version_history_record on public._autumn_version_history  (cost=0.42..12.26 rows=1 width=112) (actual time=0.034..0.184 rows=26 loops=1)
+               Output: id, table_name, record_id, op, actor, request_id, (changes)::text, recorded_at
+               Index Cond: ((_autumn_version_history.table_name = $1) AND (_autumn_version_history.record_id = $2))
+               Filter: (($3 IS NULL) OR (_autumn_version_history.tenant_id = $3))
+               Buffers: shared hit=27
+ Settings: plan_cache_mode = 'force_generic_plan'
+ Query Identifier: 7496414588248243285
+ Planning Time: 0.011 ms
+ Execution Time: 0.220 ms
+(18 rows)
+
+--- one append (rolled back)
+                                                                                                                                       QUERY PLAN                                                                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Insert on public._autumn_version_history  (cost=0.00..0.01 rows=0 width=0) (actual time=0.150..0.150 rows=0 loops=1)
+   Buffers: shared hit=28 dirtied=6
+   WAL: records=5 fpi=4 bytes=21111
+   ->  Result  (cost=0.00..0.01 rows=1 width=216) (actual time=0.063..0.063 rows=1 loops=1)
+         Output: nextval('_autumn_version_history_id_seq'::regclass), 'comments'::text, 'tenant-1'::text, '1'::bigint, 'update'::text, 'user:17'::text, '9dd4e461268c8034f5c8564e155c67a6'::text, '[{"after": "b", "before": "a", "column": "body", "sensitive": false}]'::jsonb, now()
+         Buffers: shared hit=14 dirtied=2
+         WAL: records=2 fpi=1 bytes=731
+ Query Identifier: -242475901048979764
+ Planning:
+   Buffers: shared hit=6
+ Planning Time: 0.328 ms
+ Execution Time: 0.163 ms
+(12 rows)
+
+=== append: 10,000 #[versioned] writes after a CHECKPOINT
+ calls | rows  | total_buffers | buffers_per_append | shared_blks_dirtied | wal_records | wal_fpi | wal_bytes | wal_bytes_per_append 
+-------+-------+---------------+--------------------+---------------------+-------------+---------+-----------+----------------------
+ 10000 | 10000 |         64470 |               6.45 |                3446 |       30379 |    2005 |  27568549 |                 2757
+(1 row)
+
+ lsn_delta_bytes 
+-----------------
+        28068440
+(1 row)
+
+ wal_records | wal_fpi | wal_bytes 
+-------------+---------+-----------
+       40380 |    2005 |  27908599
+(1 row)
+
+           indexrelname            | index_blocks_touched 
+-----------------------------------+----------------------
+ _autumn_version_history_pkey      |                10165
+ idx_autumn_version_history_record |                30562
+(2 rows)
+
+ heap_blocks_touched | toast_blocks_touched 
+---------------------+----------------------
+               13679 |                    0
+(1 row)
+
+ rows_after |           content_md5            
+------------+----------------------------------
+     310000 | 9739d39a07ade406da95cab3358fa2fe
+(1 row)
+

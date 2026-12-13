@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/sharding.rs"
+file = "crates/autumn-web/src/sharding.rs"
 function = "autumn_web::sharding::DirectoryShardRouter::lookup_directory"
 
 [plan]

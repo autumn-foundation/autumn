@@ -24,7 +24,7 @@
 - Modify: [maintenance.rs](file:///c:/Users/markm/autumn/autumn/tests/security/maintenance.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/security/maintenance.rs`, add a test verifying that when `trusted_proxies` is configured but contains no valid IPs, forwarded headers are not trusted (failing closed):
+In `crates/autumn-web/tests/security/maintenance.rs`, add a test verifying that when `trusted_proxies` is configured but contains no valid IPs, forwarded headers are not trusted (failing closed):
 
 ```rust
 #[tokio::test]
@@ -62,11 +62,11 @@ Run: `cargo test --test maintenance`
 Expected: FAIL (returns 200 OK because it falls back to trusting the X-Forwarded-For header from any peer).
 
 **Step 3: Write minimal implementation**
-1. In `autumn/src/middleware/maintenance.rs`:
+1. In `crates/autumn-web/src/middleware/maintenance.rs`:
    - Add `trusted_proxies_configured: bool` to `MaintenanceLayer` and `MaintenanceService`.
    - Implement `with_trusted_proxies_configured(mut self, configured: bool) -> Self` builder method.
    - Update `extract_client_ip` signature to receive `configured` and pass it to `proxy::extract_client_ip`.
-2. In `autumn/src/router.rs`:
+2. In `crates/autumn-web/src/router.rs`:
    - Pass `.with_trusted_proxies_configured(!config.security.rate_limit.trusted_proxies.is_empty())` when instantiating `MaintenanceLayer`.
 
 **Step 4: Run test to verify it passes**
@@ -75,7 +75,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/middleware/maintenance.rs autumn/src/router.rs autumn/tests/security/maintenance.rs
+git add crates/autumn-web/src/middleware/maintenance.rs crates/autumn-web/src/router.rs crates/autumn-web/tests/security/maintenance.rs
 git commit -m "sec: fail closed when maintenance proxy configs are invalid"
 ```
 
@@ -93,7 +93,7 @@ Update the generator integration/unit tests (if any) or inspect the generated ro
 Not strictly required if verified visually or via compilation of mock auth generators, but we can verify `autumn-cli` compiles correctly.
 
 **Step 3: Write minimal implementation**
-In `autumn-cli/src/generate/auth.rs`:
+In `crates/autumn-cli/src/generate/auth.rs`:
 - On line 4244, change `let script_nonce = nonce.map(|n| n.0.clone());` to `let script_nonce = nonce.map(|n| n.value().to_owned());`.
 - On line 4416, change `let script_nonce = nonce.map(|n| n.0.clone());` to `let script_nonce = nonce.map(|n| n.value().to_owned());`.
 
@@ -103,7 +103,7 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn-cli/src/generate/auth.rs
+git add crates/autumn-cli/src/generate/auth.rs
 git commit -m "fix: use public value() accessor for CspNonce in generated passkey pages"
 ```
 
@@ -115,7 +115,7 @@ git commit -m "fix: use public value() accessor for CspNonce in generated passke
 - Modify: [experiments.rs](file:///c:/Users/markm/autumn/autumn/src/experiments.rs)
 
 **Step 1: Write the failing test**
-In `autumn/src/experiments.rs` tests (or pg integration tests), verify that an upsert fails if we try to delete a variant that has active assignments.
+In `crates/autumn-web/src/experiments.rs` tests (or pg integration tests), verify that an upsert fails if we try to delete a variant that has active assignments.
 *(We already have `upsert_rejects_deleting_variant_with_active_assignments` in pg integration tests, but we want to make it atomic).*
 
 **Step 2: Run test to verify it fails**
@@ -123,7 +123,7 @@ Run: `cargo test --package autumn-web --lib experiments::tests`
 Expected: PASS (but vulnerable to race conditions).
 
 **Step 3: Write minimal implementation**
-In `autumn/src/experiments.rs`'s `PgExperimentStore::upsert` implementation:
+In `crates/autumn-web/src/experiments.rs`'s `PgExperimentStore::upsert` implementation:
 - Update the SQL query inside `diesel::sql_query` to add a `WHERE NOT EXISTS` condition checking active assignments in the `ON CONFLICT (name) DO UPDATE` clause:
 ```sql
      ON CONFLICT (name) DO UPDATE SET \
@@ -150,6 +150,6 @@ Expected: PASS
 
 **Step 5: Commit**
 ```bash
-git add autumn/src/experiments.rs
+git add crates/autumn-web/src/experiments.rs
 git commit -m "sec: make variant deletion check atomic with upsert in PgExperimentStore"
 ```

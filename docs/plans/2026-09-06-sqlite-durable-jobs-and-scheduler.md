@@ -49,7 +49,7 @@ in the same SQLite file, claimed with a single-writer claim, and restart-safe.
 
 ### Jobs
 
-`autumn/src/job/sqlite.rs` holds the backend. It owns table `autumn_jobs` with
+`crates/autumn-web/src/job/sqlite.rs` holds the backend. It owns table `autumn_jobs` with
 the Postgres column names. Timestamps are epoch-millis integers, computed in
 Rust from the injected clock. The runtime creates the table and its indexes at
 start with `CREATE TABLE IF NOT EXISTS`, because framework migrations are

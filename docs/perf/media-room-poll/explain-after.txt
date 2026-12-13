@@ -1,0 +1,64 @@
+Pager usage is off.
+== roster poll: UPDATE last_seen_at (one member) ==
+BEGIN
+                                                                                                          QUERY PLAN                                                                                                           
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Update on public.media_room_participants  (cost=0.28..8.31 rows=0 width=0) (actual time=0.184..0.184 rows=0 loops=1)
+   Buffers: shared hit=9
+   ->  Index Scan using media_room_participants_pkey on public.media_room_participants  (cost=0.28..8.31 rows=1 width=14) (actual time=0.122..0.123 rows=1 loops=1)
+         Output: LOCALTIMESTAMP, ctid
+         Index Cond: ((media_room_participants.namespace = 'tenant-busy-0'::text) AND (media_room_participants.room_id = '05852d76-room-1576'::text) AND (media_room_participants.participant_id = '1aa34e96-member-2'::text))
+         Buffers: shared hit=3
+ Query Identifier: -7769101196865886064
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.059 ms
+ Execution Time: 0.220 ms
+(11 rows)
+
+ hot_updates_in_this_tx 
+------------------------
+                      1
+(1 row)
+
+ROLLBACK
+== heartbeat: UPDATE last_seen_at, token_expires_at (one member) ==
+BEGIN
+                                                                                                          QUERY PLAN                                                                                                           
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Update on public.media_room_participants  (cost=0.28..8.31 rows=0 width=0) (actual time=0.026..0.027 rows=0 loops=1)
+   Buffers: shared hit=6
+   ->  Index Scan using media_room_participants_pkey on public.media_room_participants  (cost=0.28..8.31 rows=1 width=22) (actual time=0.014..0.014 rows=1 loops=1)
+         Output: (LOCALTIMESTAMP + '00:05:00'::interval), LOCALTIMESTAMP, ctid
+         Index Cond: ((media_room_participants.namespace = 'tenant-busy-0'::text) AND (media_room_participants.room_id = '05852d76-room-1576'::text) AND (media_room_participants.participant_id = '1aa34e96-member-2'::text))
+         Buffers: shared hit=3
+ Query Identifier: -7324437810706877375
+ Planning Time: 0.040 ms
+ Execution Time: 0.036 ms
+(9 rows)
+
+ hot_updates_in_this_tx 
+------------------------
+                      2
+(1 row)
+
+ROLLBACK
+== reaper phase 1: DELETE idle participants (15 min cutoff) ==
+BEGIN
+                                                           QUERY PLAN                                                           
+--------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.media_room_participants  (cost=0.00..253.38 rows=0 width=0) (actual time=0.713..0.714 rows=0 loops=1)
+   Buffers: shared hit=127
+   ->  Seq Scan on public.media_room_participants  (cost=0.00..253.38 rows=1 width=6) (actual time=0.713..0.713 rows=0 loops=1)
+         Output: ctid
+         Filter: (media_room_participants.last_seen_at < (LOCALTIMESTAMP - '00:15:00'::interval))
+         Rows Removed by Filter: 5900
+         Buffers: shared hit=127
+ Query Identifier: 6519949068858703177
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.033 ms
+ Execution Time: 0.721 ms
+(12 rows)
+
+ROLLBACK

@@ -1,0 +1,48 @@
+== autumn_jobs (rows=1000000, window=30d)
+     stmt     | calls |  rows  | buffers  |   hit    | read | temp_w | wal_bytes | buffers_per_call 
+--------------+-------+--------+----------+----------+------+--------+-----------+------------------
+ count        |     2 |      2 |    97490 |    97490 |    0 |      0 |  61127200 |          48745.0
+ delete batch |   882 | 440133 | 11690557 | 11690557 |    0 |      0 |  83464563 |          13254.6
+(2 rows)
+
+ seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_del | heap_blocks 
+----------+--------------+----------+---------------+-----------+-------------
+      888 |     29055277 |        0 |             0 |    440133 |       48742
+(1 row)
+
+== autumn_job_tracking (rows=1000000, window=30d)
+     stmt     | calls |  rows  | buffers  |   hit    | read | temp_w | wal_bytes | buffers_per_call 
+--------------+-------+--------+----------+----------+------+--------+-----------+------------------
+ count        |     2 |      2 |   105034 |   105034 |    0 |      0 |   1870289 |          52517.0
+ delete batch |   891 | 444688 | 12658387 | 12658387 |    0 |      0 |  89948876 |          14206.9
+(2 rows)
+
+ seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_del | heap_blocks 
+----------+--------------+----------+---------------+-----------+-------------
+      897 |     26838449 |        0 |             0 |    444688 |       52517
+(1 row)
+
+== autumn_repository_commit_hooks (rows=1000000, window=30d)
+     stmt     | calls |  rows  | buffers |   hit   | read | temp_w | wal_bytes | buffers_per_call 
+--------------+-------+--------+---------+---------+------+--------+-----------+------------------
+ count        |     2 |      2 |   48320 |   48320 |    0 |      0 |   1229187 |          24160.0
+ delete batch |   892 | 445182 | 6315180 | 6315180 |    0 |      0 |  33881610 |           7079.8
+(2 rows)
+
+ seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_del | heap_blocks 
+----------+--------------+----------+---------------+-----------+-------------
+      898 |     26838721 |        0 |             0 |    445182 |       24160
+(1 row)
+
+== autumn_experiment_assignments (rows=1000000, window=30d)
+     stmt     | calls |  rows  | buffers |   hit   | read | temp_w | wal_bytes | buffers_per_call 
+--------------+-------+--------+---------+---------+------+--------+-----------+------------------
+ count        |     2 |      2 |   19902 |   19902 |    0 |      0 |    614030 |           9951.0
+ delete batch |   770 | 384462 | 2665016 | 2665016 |    0 |      0 |  21712818 |           3461.1
+(2 rows)
+
+ seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_del | heap_blocks 
+----------+--------------+----------+---------------+-----------+-------------
+      776 |     46151017 |        0 |             0 |    384462 |        9814
+(1 row)
+

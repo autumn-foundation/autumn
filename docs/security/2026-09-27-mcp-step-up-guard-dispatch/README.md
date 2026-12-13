@@ -30,7 +30,7 @@ dedicated coverage, and it is a different shape from both: its rejection is
 a `302` redirect to `/reauth` for a non-JSON caller, or a `401` for a
 JSON-accepting one (`__step_up_json_response`) — not a plain `401`/`403`
 (`#[secured]`) or `429` (`#[throttle]`). That matters because MCP's
-buffered-result packaging (`buffered_tool_result` in `autumn/src/mcp.rs`)
+buffered-result packaging (`buffered_tool_result` in `crates/autumn-web/src/mcp.rs`)
 decides `isError` from `!status.is_success()`, i.e. "not 2xx" — a narrower
 "is this 4xx or 5xx" check would have missed the `3xx` redirect branch and
 reported a stale-session step-up rejection as tool *success*, handing the
@@ -42,7 +42,7 @@ genuinely stale rather than merely absent.
 
 ## 🧪 Reproduction attempt → negative result
 
-Test: `autumn/tests/integration/mcp_step_up_guard.rs`:
+Test: `crates/autumn-web/tests/integration/mcp_step_up_guard.rs`:
 - `step_up_guard_rejects_an_mcp_tool_call_with_no_session`
 - `step_up_guard_rejects_an_mcp_tool_call_with_a_session_but_no_fresh_claim`
 - `step_up_guard_rejects_an_mcp_tool_call_with_a_stale_claim`
@@ -77,7 +77,7 @@ gaps, neither a security finding):
 ## 🔎 Root cause of the fail-safe behavior
 
 `#[step_up]` expands to a hidden `FromRequestParts` parameter inserted ahead
-of the handler's own parameters (`autumn-macros/src/step_up.rs`), exactly
+of the handler's own parameters (`crates/autumn-macros/src/step_up.rs`), exactly
 like `#[secured]` and `#[throttle]` — it is part of the handler's real type
 signature, not a body statement, so axum resolves it during extraction for
 any caller that reaches the handler through the router, however the request
@@ -100,7 +100,7 @@ path that a `3xx` status could slip through.
 
 Which of those two rejection responses actually fires over MCP is not, in
 fact, under the caller's control: `mcp::build_request`'s `FORWARDED_HEADERS`
-list (`autumn/src/mcp.rs`) forwards `Accept-Language` but not `Accept`
+list (`crates/autumn-web/src/mcp.rs`) forwards `Accept-Language` but not `Accept`
 itself, so the dispatched request never carries an `Accept` header at all.
 `#[step_up]`'s `__wants_json` check reads a missing `Accept` as `false`, so
 every MCP `tools/call` against a `#[step_up]` handler takes the HTML
@@ -116,8 +116,8 @@ and is out of scope for this negative-result test.
 ## 🩹 Fix
 
 None — no bug found. Regression test added at
-`autumn/tests/integration/mcp_step_up_guard.rs`, registered in
-`autumn/tests/integration/mod.rs` under `#[cfg(feature = "mcp")]`. The test
+`crates/autumn-web/tests/integration/mcp_step_up_guard.rs`, registered in
+`crates/autumn-web/tests/integration/mod.rs` under `#[cfg(feature = "mcp")]`. The test
 pins the actual mechanism (no-session, no-claim, and stale-claim rejection
 with no leaked body; fresh-claim success with the real response) so it
 fails loudly — not vacuously — if a future change to MCP dispatch,
@@ -134,7 +134,7 @@ this path.
   redirect branch specific to `#[step_up]` (which `#[secured]`/`#[throttle]`
   have no equivalent of) cannot slip through as a false success.
 - Codex review round: verified both flagged gaps directly against
-  `autumn-macros/src/step_up.rs` and `autumn/src/mcp.rs` rather than taking
+  `crates/autumn-macros/src/step_up.rs` and `crates/autumn-web/src/mcp.rs` rather than taking
   them on faith, fixed both (added the stale-claim test; corrected the
   false `Accept: application/json` claim), and re-ran the full suite green
   (`after.txt`).
@@ -148,7 +148,7 @@ this path.
   independent bypass for `#[step_up]` either.
 - `#[step_up(max_age = "…")]` (the non-default form) uses the identical gate
   skeleton with only the compile-time constant differing
-  (`autumn-macros/src/step_up.rs::build_check_call`), so the bare-form case
+  (`crates/autumn-macros/src/step_up.rs::build_check_call`), so the bare-form case
   pinned here is representative; not duplicated as a second MCP test since
   `step_up.rs`'s own macro-expansion tests already cover the `max_age` forms
   independently of MCP.

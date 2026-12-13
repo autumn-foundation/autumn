@@ -1,4 +1,4 @@
-=== fixture: hist=1000000, T=2000, migrations: autumn/migrations, skipped: 20261115143207_add_commit_hooks_after_hook_recovery_index
+=== fixture: hist=1000000, T=2000, migrations: crates/autumn-web/migrations, skipped: 20261115143207_add_commit_hooks_after_hook_recovery_index
         status        | count  
 ----------------------+--------
  after_hook_failed    |  30235

@@ -190,14 +190,14 @@ scrubbable — combine `.inline()` (render in place) with `.content_type("video/
 use autumn_web::download::Download;
 use autumn_web::storage::SharedBlobStore;
 use autumn_web::{secured, AutumnError};
-use http::HeaderMap;
+use autumn_web::reexports::http::HeaderMap;
 
 #[secured(scopes = ["media:watch"])]
 async fn watch(
     store: SharedBlobStore,
     key: String,
     headers: HeaderMap,
-) -> Result<axum::response::Response, AutumnError> {
+) -> Result<autumn_web::reexports::axum::response::Response, AutumnError> {
     Ok(Download::from_blob(&store, key)
         .await?
         .content_type("video/mp4")

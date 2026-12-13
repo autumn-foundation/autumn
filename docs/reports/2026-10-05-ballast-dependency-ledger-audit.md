@@ -61,14 +61,14 @@ Nine of eleven were resolved by the repo's own maintainer before this pass
 started; this pass resolved the final two. #1898 (`rand_chacha` as its own
 PR) was superseded, not ignored: #1899's merge commit message says "chore:
 migrate to rand 0.10 / rand_chacha 0.10", and `rand_chacha` is now a **new
-direct dependency** in `autumn/Cargo.toml` (previously only transitive via
-`rand`) — confirmed by diffing `autumn/Cargo.toml` across that commit, not
+direct dependency** in `crates/autumn-web/Cargo.toml` (previously only transitive via
+`rand`) — confirmed by diffing `crates/autumn-web/Cargo.toml` across that commit, not
 assumed from the title. That is the root-graph direct-dependency count's
 +1 this week (139 → 140).
 
 **#2890 (`jsonwebtoken` 10→11) merged with the exact fix last pass's
 rehearsal called for, verified by re-running the same check.** Last pass
-found `jwk_allowed_algorithms` (`autumn/src/auth.rs:1447`) didn't compile
+found `jwk_allowed_algorithms` (`crates/autumn-web/src/auth.rs:1447`) didn't compile
 under `--features oauth2` because `jsonwebtoken::jwk::AlgorithmParameters`
 went `#[non_exhaustive]` in 11.0 and the match had no wildcard arm. Reading
 the merged source today, the match now carries exactly that arm:
@@ -101,7 +101,7 @@ and explicitly asks for a close + Dependabot ignore:
   fails — matchit 0.9 accepts `/hello/a{b}c` (multiple things in one path
   segment) where axum 0.8.9's own matchit 0.8.4 still rejects it, so a
   sandboxed plugin manifest that passes validation under 0.9.2 would panic
-  the router at boot. `autumn/Cargo.toml` pins `matchit = "=0.8.4"` on
+  the router at boot. `crates/autumn-web/Cargo.toml` pins `matchit = "=0.8.4"` on
   purpose, in lockstep with whatever axum itself depends on, specifically so
   the `#[secured]`/conflict-oracle check and axum's own routing agree.
 - **#2615 (`dtolnay/rust-toolchain` 1.88.0→1.120.0):** the PR's own CI was
@@ -219,7 +219,7 @@ one swap is exactly +1, matching the observed count precisely. `validator`
 | --- | --- | --- | --- | --- |
 | Unique crate@version nodes | 774 | 779 | +5 | x509-parser chain duplication (+6 node-pairs' worth of new versions) partly offset by other movement in the same merge window |
 | Unique crate names | 686 | 687 | +1 | `card-validate`, a brand-new name (see below) — `rand_chacha` does **not** explain this: it was already a name in the graph (transitively, via `rand`) before becoming direct, so promoting it changes the direct-dependency count, not the name set |
-| Direct (non-dev) deps referenced by workspace members | 139 | 140 | +1 | `rand_chacha` became a **direct** dependency of `autumn-web` during the rand 0.9→0.10 migration (#1899's merge commit: "migrate to rand 0.10 / rand_chacha 0.10") — confirmed by diffing `autumn/Cargo.toml` across that commit, not inferred from the count |
+| Direct (non-dev) deps referenced by workspace members | 139 | 140 | +1 | `rand_chacha` became a **direct** dependency of `autumn-web` during the rand 0.9→0.10 migration (#1899's merge commit: "migrate to rand 0.10 / rand_chacha 0.10") — confirmed by diffing `crates/autumn-web/Cargo.toml` across that commit, not inferred from the count |
 | Workspace members | 37 | 37 | 0 | — |
 | Duplicate crate names (`cargo deny check bans`, warn-level) | 84 | 90 | +6 | x509-parser direct-dep bump stranding `webauthn-rs-core`'s old 0.16 chain (traced above) |
 

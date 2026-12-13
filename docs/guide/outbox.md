@@ -45,7 +45,7 @@ transaction.
 ```rust
 use autumn_web::outbox::Outbox;
 use autumn_web::prelude::*;
-use scoped_futures::ScopedFutureExt as _;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
 
 #[post("/orders")]
 async fn place_order(mut db: Db, outbox: Outbox, Json(order): Json<NewOrder>) -> AutumnResult<()> {
@@ -111,7 +111,7 @@ record and the effect commit together.
 
 ```rust
 use autumn_web::outbox::{Inbox, OutboxMessage};
-use scoped_futures::ScopedFutureExt as _;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
 
 async fn post_to_ledger(state: AppState, message: OutboxMessage) -> AutumnResult<()> {
     let pool = state
@@ -214,7 +214,7 @@ use autumn_web::events::Event as _;
 use autumn_web::outbox::Outbox;
 use autumn_web::prelude::*;
 use contracts::DealWon;
-use scoped_futures::ScopedFutureExt as _;
+use autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
 
 #[post("/deals/{id}/win")]
 async fn win_deal(Path(id): Path<i64>, mut db: Db, outbox: Outbox) -> AutumnResult<()> {
@@ -470,8 +470,8 @@ autumn_web::outbox::drain(client.state(), 100).await?;
 
 Under a `Sim`, `sim.run_to_idle()` drains the outbox. After
 `sim.crash_and_restart(..)`, advance the clock by `lease_ms` first, so the
-claims of the dead relay end. See `autumn/tests/sim_outbox_crash.rs` and
-`autumn/tests/sim_outbox_mail.rs`.
+claims of the dead relay end. See `crates/autumn-web/tests/sim_outbox_crash.rs` and
+`crates/autumn-web/tests/sim_outbox_mail.rs`.
 
 ## Not included
 

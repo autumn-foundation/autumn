@@ -126,6 +126,50 @@ title include the selector too.
 
 ---
 
+## Check the SLOs against a log
+
+You do not need Prometheus to know whether your traffic meets an SLO. Grade
+every `[[slo]]` table against Autumn's access log:
+
+```bash
+autumn slo check --log access.log
+kubectl logs deploy/shop | autumn slo check --log -
+```
+
+```text
+🍂 SLO check: access.log (12000 request(s))
+
+   SLO                  SLI                                   events      good objective   budget  verdict
+   availability         availability (all routes)              12000    99.91%     99.9%      83%  ✅ met
+   orders-latency       latency <= 250ms /api/orders            2999    98.03%       99%     197%  ❌ missed
+
+   orders-latency: this traffic would meet threshold_ms = 500.
+```
+
+The command reads the `request served` events, in JSON or text form. Each
+line needs a `route`, a `status` and a `duration_ms`. It skips other lines and
+says how many. It counts the same events as the generated rules: 5xx
+responses are bad for availability and left out of latency, and an all-routes
+latency SLO leaves out `_unmatched` requests. The counts are exact, and the
+log is streamed.
+
+| Column | Meaning |
+|---|---|
+| `events` | The requests in the SLO's scope. |
+| `good` | The share of good events, rounded down. |
+| `budget` | The share of the error budget the log spent. 100 % is all of it. It is also the burn rate over the time the log covers. |
+| `verdict` | `met`, `missed`, or `no data` when no request was in scope. |
+
+For a latency SLO, the command also prints the tightest bucket bound the
+traffic meets, so you can set `threshold_ms` from real traffic before you
+write the alerts.
+
+The exit code is 0 when every SLO with traffic is met, 2 when one is missed,
+and 1 when `autumn.toml` or the log cannot be read. Use it as a CI gate on a
+load-test log.
+
+---
+
 ## The alerts
 
 For each SLO, the rules record:

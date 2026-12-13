@@ -21,7 +21,7 @@ build → serve → scaffold → scaffold-build, against the published
 through `cargo build` — no build failure. But `cargo build` is not the bar a
 real user's project holds itself to: `autumn new` ships every project with
 its own `.github/workflows/ci.yml` (rendered from
-`autumn-cli/src/templates/.github/workflows/ci.yml.tmpl`), whose lint step
+`crates/autumn-cli/src/templates/.github/workflows/ci.yml.tmpl`), whose lint step
 is `cargo clippy --all-targets -- -D warnings`. Running that exact command
 against the freshly scaffolded project:
 
@@ -58,7 +58,7 @@ boilerplate).
 
 ## 💡 Hypothesis
 
-The scaffold generator's routes.rs template (`autumn-cli/src/generate/
+The scaffold generator's routes.rs template (`crates/autumn-cli/src/generate/
 scaffold.rs`, `render_routes_file`) was written to always emit certain
 imports/constructs regardless of which optional flags (`--i18n`, `--live`)
 or field shapes (nullable vs. required, `bool`/numeric vs. other kinds) were
@@ -101,8 +101,8 @@ Layer: **the API shape** (generator-template output only — no change to
 `autumn-web`'s public API, no renamed identifier, no new config option; the
 generated project's own template output is additive/corrective, not a
 published crate's semver surface). All five fixes are conditional emission
-at generation time, in `autumn-cli/src/generate/scaffold.rs` and
-`autumn-cli/src/generate/schema_edit.rs`:
+at generation time, in `crates/autumn-cli/src/generate/scaffold.rs` and
+`crates/autumn-cli/src/generate/schema_edit.rs`:
 
 1. `serde_json_import` — gated on `labels.enabled()` (mirrors the existing
    `i18n_imports` pattern already in the same function).

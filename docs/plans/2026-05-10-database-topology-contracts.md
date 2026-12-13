@@ -13,8 +13,8 @@
 ### Task 1: Core Config Contract
 
 **Files:**
-- Modify: `autumn/src/config.rs`
-- Test: `autumn/src/config.rs`
+- Modify: `crates/autumn-web/src/config.rs`
+- Test: `crates/autumn-web/src/config.rs`
 
 **Step 1: Write failing tests**
 
@@ -43,10 +43,10 @@ Expected: PASS.
 ### Task 2: Runtime Pool Contract
 
 **Files:**
-- Modify: `autumn/src/db.rs`
-- Modify: `autumn/src/state.rs`
-- Modify: `autumn/src/app.rs`
-- Test: `autumn/src/db.rs`, `autumn/src/state.rs`
+- Modify: `crates/autumn-web/src/db.rs`
+- Modify: `crates/autumn-web/src/state.rs`
+- Modify: `crates/autumn-web/src/app.rs`
+- Test: `crates/autumn-web/src/db.rs`, `crates/autumn-web/src/state.rs`
 
 **Step 1: Write failing tests**
 
@@ -74,9 +74,9 @@ Expected: PASS.
 ### Task 3: CLI Primary-Role Migrations and Doctor Checks
 
 **Files:**
-- Modify: `autumn-cli/src/migrate.rs`
-- Modify: `autumn-cli/src/doctor.rs`
-- Test: `autumn-cli/src/migrate.rs`, `autumn-cli/src/doctor.rs`
+- Modify: `crates/autumn-cli/src/migrate.rs`
+- Modify: `crates/autumn-cli/src/doctor.rs`
+- Test: `crates/autumn-cli/src/migrate.rs`, `crates/autumn-cli/src/doctor.rs`
 
 **Step 1: Write failing tests**
 
@@ -105,9 +105,9 @@ Expected: PASS.
 ### Task 4: Docs, Templates, and Certified Example
 
 **Files:**
-- Modify: `autumn-cli/src/templates/autumn.toml.tmpl`
-- Modify: `autumn-cli/src/templates/release/*.tmpl`
-- Modify: `autumn-cli/src/release.rs`
+- Modify: `crates/autumn-cli/src/templates/autumn.toml.tmpl`
+- Modify: `crates/autumn-cli/src/templates/release/*.tmpl`
+- Modify: `crates/autumn-cli/src/release.rs`
 - Modify: `examples/bookmarks-distributed/*`
 - Modify: `README.md`, `docs/guide/cloud-native.md`, `docs/guide/deployment.md`, `docs/guide/tutorial/03-database.md`, `docs/guide/tutorial/10-configuration.md`, `docs/guide/what-happens-when.md`
 

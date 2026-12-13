@@ -60,7 +60,7 @@ cargo test -p autumn-cli --test generate generated_nullable_owner_searchable_sca
 cargo test -p autumn-cli --test generate generated_attachment_owner_scaffold_cargo_checks -- --ignored --exact -> ok
 cargo test -p autumn-cli --test generate generated_policy_scaffold_cargo_checks -- --ignored --exact -> ok
 (all four were the CI failures autumn-foundation/autumn#2770 hit on commit e42fb6d,
-before autumn-cli/src/generate/scaffold.rs's owner_policy_wiring fix; each scaffolds
+before crates/autumn-cli/src/generate/scaffold.rs's owner_policy_wiring fix; each scaffolds
 a fresh project and runs `cargo check --tests` against it, so all four independently
 prove the generated `#[repository(..., owner = <col>, policy = <Type>)]` compiles.)
 
@@ -84,6 +84,6 @@ warnings, no errors (previously: E0405 on `PostDraftExt`).
 === cargo fmt --all -- --check / cargo clippy -p autumn-macros --lib -- -D warnings /
     cargo clippy -p autumn-cli --bin autumn --tests -- -D warnings ===
 All clean except one pre-existing, unrelated finding confirmed present on bare trunk
-(autumn-cli/src/generate/schema_edit.rs:1004, clippy::doc_markdown wanting `SQLite`
+(crates/autumn-cli/src/generate/schema_edit.rs:1004, clippy::doc_markdown wanting `SQLite`
 backticked) — verified via `git stash` with this PR's changes removed, same finding,
 so not introduced by this change.

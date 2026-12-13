@@ -17,7 +17,7 @@ here since `examples/invoice` and the `pdf` feature need no database.
 `examples/invoice` built and run as the real compiled binary
 (`cargo build -p invoice`, `127.0.0.1:3105`) for the HTTP half; the
 in-process half added a temporary `[[test]]` target
-(`autumn/tests/snag_pdf_probe.rs`, `required-features = ["pdf"]`) to call
+(`crates/autumn-web/tests/snag_pdf_probe.rs`, `required-features = ["pdf"]`) to call
 `autumn_web::pdf::{Pdf, extract_text}` directly — removed before this report
 was committed, since it was a scratch probe, not a permanent regression test
 (see "Filed" below for why no code change accompanies this report).
@@ -36,7 +36,7 @@ was committed, since it was a scratch probe, not a permanent regression test
    (`examples/invoice/tests/invoice.rs`) already covers the HTML/PDF
    content-parity and fixed-clock-determinism claims tightly. **Solid area,
    nothing further to add.**
-2. Read `autumn/src/pdf.rs`'s module docs for the renderer's own claims —
+2. Read `crates/autumn-web/src/pdf.rs`'s module docs for the renderer's own claims —
    the highest-value oracle source — and noted three specifically testable
    ones: (a) CJK/emoji render as `?` rather than corrupting output, (b) a
    single table cell that overflows a page is clipped rather than spilling
@@ -75,7 +75,7 @@ with no error or warning (medium, repro 10/10)`. Binary search pinned the
 cutover exactly at 512/513 nested tags — `<b>`, `<i>`, `<span>`, and `<div>`
 all reproduce identically; `<p>` doesn't, only because this renderer
 auto-closes `<p>` (so 513 of them never build a 513-deep tree in the first
-place). Root cause: `autumn/src/pdf/layout.rs`'s `MAX_DEPTH: u32 = 512`, a
+place). Root cause: `crates/autumn-web/src/pdf/layout.rs`'s `MAX_DEPTH: u32 = 512`, a
 recursion-depth cap on the tree-walking layout stage (the HTML *parser*
 itself is iterative and genuinely stack-safe, exactly as documented — the
 cap lives one layer up), hit in six separate functions

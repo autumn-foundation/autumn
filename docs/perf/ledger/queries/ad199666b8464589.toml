@@ -14,11 +14,11 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/job_tracking.rs"
+file = "crates/autumn-web/src/job_tracking.rs"
 function = "autumn_web::job_tracking::PgJobTrackingStore::get_with_token"
 
 [[site]]
-file = "autumn/src/job_tracking.rs"
+file = "crates/autumn-web/src/job_tracking.rs"
 function = "autumn_web::job_tracking::PgJobTrackingStore::update"
 
 [plan]

@@ -204,6 +204,7 @@ re-proving identity.
 | Change email | ✅ | ✅ | Privilege change |
 | Change password | ✅ | ✅ | Credential change |
 | Delete account | ✅ | ✅ | Irreversible; generated scaffold adds it |
+| Cancel account deletion | ✅ | ✅ | Undo must not be easier than delete; generated scaffold adds it |
 | Enable / disable MFA | ✅ | ✅ | Security-setting change |
 | Export GDPR data | ✅ | ✅ | Sensitive data access |
 | View credentials store | ✅ | ✅ | Encrypted secrets |

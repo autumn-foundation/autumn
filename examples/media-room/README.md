@@ -1,6 +1,6 @@
 # Autumn Media Room Example
 
-A minimal [`autumn-media-plugin`](../../autumn-media-plugin) application. It
+A minimal [`autumn-media-plugin`](../../crates/autumn-media-plugin) application. It
 installs the media plugin with the **rooms** primitive and serves a small
 surface — a home page, a create-room form, and a JSON list endpoint — that call
 the plugin's `RoomService` to create and list mesh-call rooms.

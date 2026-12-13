@@ -7,7 +7,7 @@ name: Manual sqlite_jobs_scheduler_e2e rerun check (Semaphore rerun harness)
 # `Coverage (sandbox-sqlite)`'s llvm-cov-instrumented run of the same
 # binary), panic "sqlite job enqueue failed: ON CONFLICT clause does not
 # match any PRIMARY KEY or UNIQUE constraint" at
-# autumn/tests/sqlite_jobs_scheduler_e2e.rs:1301. Same rationale as
+# crates/autumn-web/tests/sqlite_jobs_scheduler_e2e.rs:1301. Same rationale as
 # manual-job-tracking-rerun-check.yml: this test needs no new runner class or
 # CI spend to rerun — it's the ordinary ubuntu-latest + SQLite (no Docker,
 # no network service) shape ci.yml's "SQLite runtime (feature=sqlite)" job

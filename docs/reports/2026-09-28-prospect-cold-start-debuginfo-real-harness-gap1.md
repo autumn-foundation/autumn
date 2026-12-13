@@ -13,7 +13,7 @@ new`-scaffolded no-DB daemon project the real gate
 open gap ("gap 1") blocking a template-default decision.
 
 **Falsifiable question:** using the real harness
-(`autumn-cli/src/cold_start_driver.rs`, invoked via `autumn dev-loop-bench
+(`crates/autumn-cli/src/cold_start_driver.rs`, invoked via `autumn dev-loop-bench
 --cold-start`, which runs `autumn new` → repoints `autumn-web` at this
 workspace → cold `cargo build` → boots → waits for a real `200`), does
 setting `[profile.dev] debug = 1` ("limited") in the generated-project
@@ -22,7 +22,7 @@ matters to the pending decision, or was the win reported by proxy measurement
 an artifact of the proxy?
 
 **Decision fed:** issue #2795 — which debuginfo level, if any, to set in
-`autumn-cli/src/templates/Cargo.toml.tmpl` / `Cargo.api.toml.tmpl`'s
+`crates/autumn-cli/src/templates/Cargo.toml.tmpl` / `Cargo.api.toml.tmpl`'s
 `[profile.dev]`. **Decider:** repo maintainer (same decider both prior
 reports named).
 
@@ -45,7 +45,7 @@ registered comparison.
   1.94.1 an earlier draft claimed.** `autumn new` writes its own
   `rust-toolchain.toml` into the scaffolded project (channel pinned to the
   workspace's `rust-version`, `1.88.0`, via `CARGO_PKG_RUST_VERSION` —
-  `autumn-cli/src/new.rs:227`), and `cold_start_driver` builds that project
+  `crates/autumn-cli/src/new.rs:227`), and `cold_start_driver` builds that project
   from its own directory. Per rustup's override precedence, a directory
   override set on an *ancestor* directory (what this report's Reproduce
   section's `rustup override set` does) does not reach a sibling tempdir
@@ -72,7 +72,7 @@ registered comparison.
 - **Control:** current template default — no `[profile.dev]` override
   (`debug = true` / `-C debuginfo=2`).
 - **Containment:** one local, uncommitted edit to
-  `autumn-cli/src/templates/Cargo.toml.tmpl` (adding then removing
+  `crates/autumn-cli/src/templates/Cargo.toml.tmpl` (adding then removing
   `[profile.dev]\ndebug = 1`), reverted before this report was filed
   (`git status`/`git diff` confirmed clean afterward). No CI or template
   change proposed by this assay. No production data, no dependency added.
@@ -359,7 +359,7 @@ for i in 1 2; do
 done
 
 # debug=1 ("limited") condition (r1, r2):
-printf '\n[profile.dev]\ndebug = 1\n' >> autumn-cli/src/templates/Cargo.toml.tmpl
+printf '\n[profile.dev]\ndebug = 1\n' >> crates/autumn-cli/src/templates/Cargo.toml.tmpl
 cargo build -p autumn-cli
 for i in 1 2; do
   ./target/debug/autumn dev-loop-bench --cold-start --runs 1 \
@@ -368,7 +368,7 @@ done
 
 # Revert, then take the reversal-check baseline sample (r3) AFTER the
 # debug=1 block, not batched with r1/r2:
-git checkout -- autumn-cli/src/templates/Cargo.toml.tmpl
+git checkout -- crates/autumn-cli/src/templates/Cargo.toml.tmpl
 cargo build -p autumn-cli   # restores the baseline binary
 ./target/debug/autumn dev-loop-bench --cold-start --runs 1 \
   --output "/tmp/coldstart-baseline-r3.json"

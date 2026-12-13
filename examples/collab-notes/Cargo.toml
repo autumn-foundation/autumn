@@ -10,7 +10,7 @@ publish = false
 system-tests = ["autumn-web/system-tests"]
 
 [dependencies]
-autumn-web = { path = "../../autumn", features = ["collab", "ws", "presence"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["collab", "ws", "presence"] }
 diesel = { version = "2", features = ["postgres"] }
 maud = { version = "0.27", features = ["axum"] }
 serde = { version = "1", features = ["derive"] }
