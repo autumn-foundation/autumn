@@ -283,8 +283,8 @@ For a narrative tour of this release, see the
   `autumn_ui::csrf::csrf_input_from_origin()` render empty token slots that
   `autumn-csrf.js` fills from the new `GET /_autumn/csrf` route (`no-store`,
   mounted when `security.csrf.enabled`, and exempt from tenant resolution so
-  a public page gets a token before login). A form submit or a writing htmx
-  request waits for the token. Both scripts are framework scripts at
+  a public page gets a token before login). A form submit or an htmx request
+  of any verb waits for the token. Both scripts are framework scripts at
   `/static/js/` with content-hashed URLs, so an edge page links the same
   URLs as the origin.
 

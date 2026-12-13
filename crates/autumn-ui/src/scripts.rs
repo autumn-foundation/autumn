@@ -70,7 +70,7 @@ pub const THEME_JS_PATH: &str = "/static/js/autumn-theme.js";
 /// The script reads the token from [`crate::csrf::CSRF_PATH`] once, after
 /// the page's load event, and fills each slot. Until then a cookie-less
 /// subresource answer can still replace the CSRF cookie. A plain form submit
-/// or a writing htmx request waits for the answer. `Document::csrf_from_origin` links it with `defer`.
+/// or an htmx request of any verb waits for the answer. `Document::csrf_from_origin` links it with `defer`.
 pub const CSRF_JS: &str = include_str!("../vendor/autumn-csrf.js");
 
 /// Served path of [`CSRF_JS`].

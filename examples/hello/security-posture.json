@@ -213,7 +213,7 @@
           "provenance": "provable"
         },
         {
-          "path": "/static/js/autumn-csrf.999cebec.js",
+          "path": "/static/js/autumn-csrf.3add0c2a.js",
           "method": "GET",
           "name": "autumn_csrf",
           "classification": "framework",
@@ -529,7 +529,7 @@
           "mtls_required": false
         },
         {
-          "path": "/static/js/autumn-csrf.999cebec.js",
+          "path": "/static/js/autumn-csrf.3add0c2a.js",
           "method": "GET",
           "mtls_required": false
         },
