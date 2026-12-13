@@ -10,10 +10,12 @@
 //!
 //! `ci.yml` keeps the reason for each leg in the comment above its step.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
+use smop::fs::TempDir;
 use smop::sh;
 
 use crate::argv;
@@ -383,34 +385,70 @@ pub fn feature_lane(name: &str) -> Result<ExitCode> {
         let names: Vec<_> = LANES.iter().map(|(lane, _)| *lane).collect();
         bail!("no lane `{name}`; the lanes are {}", names.join(", "));
     };
-    // Hold the temp dir until the logs are read. It is used outside CI only.
-    let scratch;
-    let dir = if let Some(dir) = std::env::var_os("RUNNER_TEMP") {
-        PathBuf::from(dir)
-    } else {
-        scratch = smop::fs::temp_dir()?;
-        scratch.path().to_path_buf()
-    };
-    run_lane(name, runs, &dir)?;
-    Ok(ExitCode::SUCCESS)
+    run_logged(name, runs, &[])
 }
 
-/// Runs `runs` in order, with the log of each in `dir`. It stops at the
-/// first failure.
+/// The directory for the logs of a lane: `runner_temp` in CI, else a new
+/// temp dir. Hold the returned guard until the logs are read.
 ///
 /// # Errors
 ///
-/// Returns an error for a failed run or a failed check.
-pub fn run_lane(name: &str, runs: &[Run], dir: &Path) -> Result<()> {
+/// Returns an error when no temp dir can be made.
+pub fn log_dir(runner_temp: Option<OsString>) -> Result<(Option<TempDir>, PathBuf)> {
+    if let Some(dir) = runner_temp {
+        return Ok((None, PathBuf::from(dir)));
+    }
+    let scratch = smop::fs::temp_dir()?;
+    let dir = scratch.path().to_path_buf();
+    Ok((Some(scratch), dir))
+}
+
+/// Run a lane like [`run_lane_with`], with its logs in [`log_dir`] of
+/// `RUNNER_TEMP`.
+///
+/// # Errors
+///
+/// Returns an error when a command fails or a check does not hold.
+pub fn run_logged(name: &str, runs: &[Run], vars: &[(&str, &str)]) -> Result<ExitCode> {
+    let (_scratch, dir) = log_dir(std::env::var_os("RUNNER_TEMP"))?;
+    run_lane_with(name, runs, &dir, vars)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Run each command of a lane, with its output teed to a log in `dir`, and
+/// `$NAME` in a word replaced by the value of `NAME` in `vars`.
+///
+/// # Errors
+///
+/// Returns an error when a command fails or a check does not hold.
+pub fn run_lane_with(name: &str, runs: &[Run], dir: &Path, vars: &[(&str, &str)]) -> Result<()> {
     for (index, run) in runs.iter().enumerate() {
         let log = dir.join(format!("{name}-{index}.log"));
-        run_one(run, &log)?;
+        run_one(run, &log, vars)?;
     }
     Ok(())
 }
 
-fn run_one(run: &Run, log: &Path) -> Result<()> {
-    let words = argv::split(run.line)?;
+/// The words of `line`, with each `$NAME` of `vars` replaced by its value.
+///
+/// # Errors
+///
+/// Returns an error for a line that does not split, or a `$` that is left.
+pub fn expand(line: &str, vars: &[(&str, &str)]) -> Result<Vec<String>> {
+    let mut words = argv::split(line)?;
+    for word in &mut words {
+        for (name, value) in vars {
+            *word = word.replace(&format!("${name}"), value);
+        }
+        if word.contains('$') {
+            bail!("no value for a variable in `{word}`: {line}");
+        }
+    }
+    Ok(words)
+}
+
+fn run_one(run: &Run, log: &Path, vars: &[(&str, &str)]) -> Result<()> {
+    let words = expand(run.line, vars)?;
     let (program, args) = words.split_first().context("an empty command")?;
     let cmd = sh::cmd(program).args(args).echo();
     if run.check == Check::Exit {
@@ -429,6 +467,54 @@ fn run_one(run: &Run, log: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expand_replaces_each_named_variable_and_refuses_the_rest() {
+        let words = expand(
+            r#"cargo test --features "$A,x" -- $B"#,
+            &[("A", "a,b"), ("B", "f")],
+        )
+        .expect("both are named");
+        assert_eq!(words, ["cargo", "test", "--features", "a,b,x", "--", "f"]);
+        assert!(expand("cargo test $C", &[("A", "a")]).is_err());
+        assert_eq!(
+            expand("cargo test", &[]).expect("no variables"),
+            ["cargo", "test"]
+        );
+    }
+
+    #[test]
+    fn the_constructors_set_the_check_and_the_label() {
+        assert_eq!(exit("a").check, Check::Exit);
+        assert_eq!(ran("a", "l").check, Check::Passed);
+        assert_eq!(ran_with("a", "l", "n").check, Check::PassedWith("n"));
+        let exact = ran_exactly("a", "l", 3);
+        assert_eq!(
+            (exact.line, exact.label, exact.check),
+            ("a", "l", Check::PassedExactly(3))
+        );
+    }
+
+    #[test]
+    fn log_dir_uses_the_runner_temp_or_a_new_temp_dir() {
+        let (guard, dir) = log_dir(Some(OsString::from("/runner/temp"))).expect("a dir");
+        assert!(guard.is_none());
+        assert_eq!(dir, PathBuf::from("/runner/temp"));
+        let (guard, dir) = log_dir(None).expect("a temp dir");
+        let guard = guard.expect("a guard");
+        assert_eq!(guard.path(), dir);
+        assert!(dir.is_dir());
+    }
+
+    #[test]
+    fn run_logged_runs_each_command_and_reports_success() {
+        let runs = [
+            exit("sh -c true"),
+            ran(r#"sh -c "echo 'test result: ok. 1 passed'""#, "one"),
+        ];
+        assert!(run_logged("probe", &runs, &[]).is_ok());
+        assert!(run_logged("probe", &[exit("sh -c false")], &[]).is_err());
+    }
 
     #[test]
     fn every_run_is_one_cargo_test_command() {
@@ -488,13 +574,13 @@ mod tests {
             exit("sh -c false"),
             ran(r#"sh -c "echo 'test result: ok. 1 passed'""#, "never"),
         ];
-        assert!(run_lane("demo", &runs, dir.path()).is_err());
+        assert!(run_lane_with("demo", &runs, dir.path(), &[]).is_err());
         assert!(dir.path().join("demo-0.log").is_file());
         assert!(
             !dir.path().join("demo-2.log").exists(),
             "it stops at the failure"
         );
-        run_lane("ok", &runs[..1], dir.path()).expect("one passed");
+        run_lane_with("ok", &runs[..1], dir.path(), &[]).expect("one passed");
     }
 
     #[test]
@@ -543,7 +629,7 @@ mod tests {
             check: Check::Passed,
             label: "good",
         };
-        run_one(&good, &log).expect("two passed");
+        run_one(&good, &log, &[]).expect("two passed");
         assert!(
             std::fs::read_to_string(&log)
                 .expect("log")
@@ -554,8 +640,8 @@ mod tests {
             check: Check::Passed,
             label: "empty",
         };
-        assert!(run_one(&empty, &log).is_err());
-        assert!(run_one(&exit("sh -c true"), &log).is_ok());
-        assert!(run_one(&exit("sh -c false"), &log).is_err());
+        assert!(run_one(&empty, &log, &[]).is_err());
+        assert!(run_one(&exit("sh -c true"), &log, &[]).is_ok());
+        assert!(run_one(&exit("sh -c false"), &log, &[]).is_err());
     }
 }

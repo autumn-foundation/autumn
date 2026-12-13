@@ -8,12 +8,11 @@
 //! list (`redis_job_admin_ci_coverage`, `pg_claim_ci_coverage` and the
 //! others) fail when a Docker test stops matching a filter here.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
 
-use crate::feature_lanes::{Run, exit, ran, ran_exactly, run_lane};
+use crate::feature_lanes::{Run, exit, ran, ran_exactly, run_logged};
 
 /// Every run of the sweep, in order.
 pub const RUNS: &[Run] = &[
@@ -386,16 +385,7 @@ pub const RUNS: &[Run] = &[
 ///
 /// Returns an error for a failed run or a failed check.
 pub fn docker_sweep() -> Result<ExitCode> {
-    // Hold the temp dir until the logs are read. It is used outside CI only.
-    let scratch;
-    let dir = if let Some(dir) = std::env::var_os("RUNNER_TEMP") {
-        PathBuf::from(dir)
-    } else {
-        scratch = smop::fs::temp_dir()?;
-        scratch.path().to_path_buf()
-    };
-    run_lane("docker-sweep", RUNS, &dir)?;
-    Ok(ExitCode::SUCCESS)
+    run_logged("docker-sweep", RUNS, &[])
 }
 
 #[cfg(test)]
