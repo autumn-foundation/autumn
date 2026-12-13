@@ -105,24 +105,25 @@ fn an_incident_fires_both_pages_and_reports_when_they_resolve() {
     let api = &replay.slos[0];
     assert_eq!((api.events, api.bad), (7200, 300));
 
-    // 14.4x over 1h/5m: the long window passes 1.44 % at the second bad
-    // minute (60 / 3600); the 5m window clears at minute 84.
+    // 14.4x over 1h/5m: the long window passes 1.44 % with the second bad
+    // minute (60 / 3600), so it fires when minute 71 ends; the 5m window is
+    // clear when minute 84 ends.
     let fast = &api.alerts[0];
     assert!(fast.evaluated);
     assert_eq!(fast.firings.len(), 1);
     let firing = &fast.firings[0];
-    assert_eq!(firing.start, minute(71));
-    assert_eq!(firing.end, Some(minute(84)));
+    assert_eq!(firing.start, minute(72));
+    assert_eq!(firing.end, Some(minute(85)));
     assert!((firing.peak_burn - 300_000.0 / 3600.0).abs() < 1e-9);
     assert!(!firing.partial_window);
 
     // 6x over 6h/30m: the log is only 2h, so the long window is the log so
-    // far. 30 of 4260 is above 0.6 % already at the first bad minute.
+    // far. 30 of 4260 is above 0.6 % already when the first bad minute ends.
     let slow = &api.alerts[1];
     assert_eq!(slow.firings.len(), 1);
     let firing = &slow.firings[0];
-    assert_eq!(firing.start, minute(70));
-    assert_eq!(firing.end, Some(minute(109)));
+    assert_eq!(firing.start, minute(71));
+    assert_eq!(firing.end, Some(minute(110)));
     assert!((firing.peak_burn - 300_000.0 / 4800.0).abs() < 1e-9);
     assert!(firing.partial_window);
 
@@ -130,6 +131,27 @@ fn an_incident_fires_both_pages_and_reports_when_they_resolve() {
     assert!(!api.alerts[2].evaluated);
     assert!(api.alerts[2].firings.is_empty());
     assert!(replay.paged());
+}
+
+#[test]
+fn a_firing_is_never_reported_before_the_events_that_caused_it() {
+    // Every failure lands in the last second of minute 10.
+    let mut lines = traffic(20, 10, |_| 0);
+    for n in 0..10 {
+        lines.push(json(10, 59, 500, 1.0 + f64::from(n)));
+    }
+    let replay = run_replay(&[availability()], &lines);
+    let firing = &replay.slos[0].alerts[0].firings[0];
+    assert_eq!(
+        firing.start,
+        minute(11),
+        "fires at 09:11:00, after 09:10:59"
+    );
+    assert_eq!(
+        firing.end,
+        Some(minute(16)),
+        "clear once minute 15 has ended"
+    );
 }
 
 #[test]
@@ -146,7 +168,7 @@ fn an_alert_is_not_evaluated_before_its_short_window_is_covered() {
     let replay = run_replay(&[availability()], &traffic(20, 10, |_| 10));
     let alerts = &replay.slos[0].alerts;
     assert!(alerts[0].evaluated, "5m is covered");
-    assert_eq!(alerts[0].firings[0].start, minute(4));
+    assert_eq!(alerts[0].firings[0].start, minute(5));
     assert!(!alerts[1].evaluated, "30m is not");
     assert!(alerts[1].firings.is_empty());
 }
@@ -161,7 +183,7 @@ fn the_threshold_is_strict_and_a_firing_can_outlast_the_log() {
     assert!(quiet.slos[0].alerts[0].firings.is_empty());
     let loud = run_replay(&[availability()], &at(145));
     let firing = &loud.slos[0].alerts[0].firings[0];
-    assert_eq!(firing.start, minute(4));
+    assert_eq!(firing.start, minute(5));
     assert_eq!(firing.end, None);
     assert!(firing.partial_window);
 }
@@ -183,7 +205,7 @@ fn a_latency_slo_counts_slow_requests_and_leaves_5xx_out() {
     // 99 % leaves a 1 % budget: 14.4x is 14.4 % slow over both windows.
     // At minute 5 the long window is 60 of 600; at minute 6, 120 of 700.
     let firing = &fast.alerts[0].firings[0];
-    assert_eq!(firing.start, minute(6));
+    assert_eq!(firing.start, minute(7));
     assert_eq!(firing.end, None);
 }
 
@@ -250,7 +272,7 @@ fn the_report_names_each_firing() {
         "{text}"
     );
     assert!(
-        text.contains("page    14.4x 1h/5m   FIRED 2026-12-13 10:11Z, resolved 2026-12-13 10:24Z (13m), peak 83.3x\n"),
+        text.contains("page    14.4x 1h/5m   FIRED 2026-12-13 10:12Z, resolved 2026-12-13 10:25Z (13m), peak 83.3x\n"),
         "{text}"
     );
     assert!(

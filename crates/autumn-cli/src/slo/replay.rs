@@ -6,7 +6,7 @@
 //! incident, and by then Prometheus may not have the history. The access log
 //! usually does. This command reads it, counts the bad and all events of
 //! each SLO per minute (with the scope of [`check::classify`]), and evaluates
-//! every alert once a minute the way the rule does:
+//! every alert at the end of each minute the way the rule does:
 //!
 //! ```text
 //! error ratio over the long window  > budget × factor
@@ -76,10 +76,11 @@ pub fn timestamp(line: &str) -> Option<jiff::Timestamp> {
 /// A stretch of minutes in which one alert fired.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Firing {
-    /// The first minute it fired, in minutes since the Unix epoch.
+    /// When it fired, in minutes since the Unix epoch: the end of the first
+    /// minute whose events took it over the threshold.
     pub start: i64,
-    /// The first minute it stopped firing, or `None` when it was still
-    /// firing at the end of the log.
+    /// When it stopped firing (the end of the first quiet minute), or
+    /// `None` when it was still firing at the end of the log.
     pub end: Option<i64>,
     /// The highest burn rate of the long window while it fired.
     pub peak_burn: f64,
@@ -286,18 +287,20 @@ fn replay_alert(
     let mut open: Option<Firing> = None;
     for i in short.saturating_sub(1)..len {
         let long_counts = over(i, long);
-        let minute = first + i64::try_from(i).unwrap_or(i64::MAX);
+        // The evaluation counts every event of minute `i`, so it happens at
+        // the end of that minute.
+        let at = first + i64::try_from(i).unwrap_or(i64::MAX) + 1;
         if burning(long_counts) && burning(over(i, short)) {
             let burn = burn_rate(long_counts);
             let firing = open.get_or_insert(Firing {
-                start: minute,
+                start: at,
                 end: None,
                 peak_burn: burn,
                 partial_window: i + 1 < long,
             });
             firing.peak_burn = firing.peak_burn.max(burn);
         } else if let Some(mut firing) = open.take() {
-            firing.end = Some(minute);
+            firing.end = Some(at);
             firings.push(firing);
         }
     }

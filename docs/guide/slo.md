@@ -221,8 +221,8 @@ kubectl logs deploy/shop --since=24h | autumn slo replay --log -
 🍂 SLO alert replay: incident.log (7200 request(s), 2026-12-13 09:00Z to 2026-12-13 11:00Z, 2h0m)
 
    api  availability (all routes), objective 99.9%, 7200 event(s), 300 bad
-     page    14.4x 1h/5m   FIRED 2026-12-13 10:11Z, resolved 2026-12-13 10:24Z (13m), peak 83.3x
-     page       6x 6h/30m  FIRED 2026-12-13 10:10Z, resolved 2026-12-13 10:49Z (39m), peak 62.5x (log shorter than 6h then)
+     page    14.4x 1h/5m   FIRED 2026-12-13 10:12Z, resolved 2026-12-13 10:25Z (13m), peak 83.3x
+     page       6x 6h/30m  FIRED 2026-12-13 10:11Z, resolved 2026-12-13 10:50Z (39m), peak 62.5x (log shorter than 6h then)
      ticket     1x 3d/6h   not evaluated: the log is shorter than 6h
 
 📟 A page alert would have fired.
@@ -230,8 +230,8 @@ kubectl logs deploy/shop --since=24h | autumn slo replay --log -
 
 The command counts each SLO's bad and all events per minute, with the scope
 `autumn slo check` uses, and evaluates every alert once a minute the way the
-rule does: the error ratio over the long window and over the short window
-must both be above the threshold. The counts are exact integers. Each line
+rule does, at the end of each minute: the error ratio over the long window
+and over the short window must both be above the threshold. The counts are exact integers. Each line
 needs a timestamp (the `timestamp` field of a JSON event, or the leading
 timestamp of a text event); a request without one is counted and left out.
 Lines may come out of order, as `kubectl logs` across pods gives them.
