@@ -88,13 +88,29 @@ pub fn topic_for(key: &str) -> String {
     format!("collab:{key}")
 }
 
-/// Document key for one field instance: `{table}:{pk}:{column}`.
+/// Document key for one field instance: `{table}:{pk}:{column}`, or
+/// `tenant:{tenant}:{table}:{pk}:{column}` inside a tenant scope.
 ///
-/// Any stable string works; this is the convention the framework's own
-/// surfaces use, so an app that follows it stays legible to them.
+/// The hub keeps one live document per key, so a key must name one record
+/// across the whole process. Primary keys alone do not: a sharded or
+/// per-tenant-database app gives every tenant its own id sequence, so two
+/// tenants each have a note `1`. Inside a tenant scope the key carries the
+/// tenant, as the repository broadcast topics and
+/// `Notifications::topic` do.
+///
+/// Build the key in the handler, where the tenancy middleware has set the
+/// scope, and move it into the socket closure: the socket runs on its own
+/// task, outside that scope, so a key built there has no tenant and does
+/// not match the one the document was opened under.
+///
+/// Any stable string works as a key; this is the convention the framework's
+/// own surfaces use, so an app that follows it stays legible to them.
 #[must_use]
 pub fn doc_key(table: &str, pk: impl std::fmt::Display, column: &str) -> String {
-    format!("{table}:{pk}:{column}")
+    crate::tenancy::TenantId::current().map_or_else(
+        || format!("{table}:{pk}:{column}"),
+        |tenant| format!("tenant:{tenant}:{table}:{pk}:{column}"),
+    )
 }
 
 /// Bounds on what one client may send.
@@ -1701,6 +1717,26 @@ mod tests {
         let channels = Channels::new(64);
         let presence = Presence::new(channels.clone());
         CollabHub::new(channels, presence)
+    }
+
+    #[test]
+    fn a_doc_key_outside_a_tenant_scope_is_table_pk_column() {
+        assert_eq!(doc_key("notes", 1, "body"), "notes:1:body");
+    }
+
+    /// Two tenants with shard-local ids both have a note 1. Their keys, and
+    /// so their live documents and channel topics, must differ.
+    #[test]
+    fn a_doc_key_inside_a_tenant_scope_carries_the_tenant() {
+        let key_for = |tenant: &str| {
+            crate::tenancy::CURRENT_TENANT
+                .sync_scope(Some(crate::tenancy::TenantId::new(tenant)), || {
+                    doc_key("notes", 1, "body")
+                })
+        };
+        assert_eq!(key_for("acme"), "tenant:acme:notes:1:body");
+        assert_ne!(key_for("acme"), key_for("globex"));
+        assert_ne!(topic_for(&key_for("acme")), topic_for(&key_for("globex")));
     }
 
     /// Every editor decodes the borrowed frame as a `CollabServerMessage`,
