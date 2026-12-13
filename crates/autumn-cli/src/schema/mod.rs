@@ -10,12 +10,9 @@
 //! [`schema_rs`] writes the `diesel::table!` blocks of the managed models to
 //! `src/schema.rs` on `schema diff --write-migration`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 pub mod diff;
 pub mod doctor;
+mod error;
 pub mod introspect;
 pub mod migrate;
 pub mod parse;
@@ -32,6 +29,7 @@ use std::path::{Path, PathBuf};
 use autumn_schema_core::{Backend, Column, Table};
 
 use diff::{MigrationPlan, SchemaChange};
+pub use error::SchemaError;
 use parse::parse_models_path;
 use snapshot::{SNAPSHOT_DEFAULT_PATH, SchemaSnapshot};
 
@@ -207,10 +205,12 @@ pub enum SchemaAction {
     },
 }
 
-/// Run an `autumn schema` action. Prints to stdout on success; on error, writes
-/// a message to stderr and exits non-zero (matching the other CLI handlers,
-/// which own their own error reporting).
-pub fn run(action: SchemaAction) {
+/// Run an `autumn schema` action. Prints to stdout on success.
+///
+/// # Errors
+///
+/// Returns why the action stopped. `main` prints it and exits 1.
+pub fn run(action: SchemaAction) -> Result<(), SchemaError> {
     let result = match action {
         SchemaAction::Parse { path } => run_parse(&path).map(|json| println!("{json}")),
         SchemaAction::Snapshot {
@@ -250,13 +250,12 @@ pub fn run(action: SchemaAction) {
             &schemas,
         ),
         SchemaAction::Migrate { profile } => migrate::run_migrate(profile.as_deref()),
-        SchemaAction::Doctor { profile, json } => doctor::run_doctor(profile.as_deref(), json),
-        SchemaAction::Width { path, max, all } => width::run_width(&path, max, all),
+        SchemaAction::Doctor { profile, json } => {
+            return doctor::run_doctor(profile.as_deref(), json);
+        }
+        SchemaAction::Width { path, max, all } => return width::run_width(&path, max, all),
     };
-    if let Err(message) = result {
-        eprintln!("error: {message}");
-        std::process::exit(1);
-    }
+    result.map_err(SchemaError::Failed)
 }
 
 /// Map the CLI's runtime [`autumn_web::config::DatabaseBackend`] onto the

@@ -54,15 +54,12 @@
 //!   when the app opts in with `[framework] purge`.
 //! - **Credential-safe.** No error or report ever embeds a resolved URL.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use autumn_schema_core::Table;
 
+use crate::exit::Exit;
 use crate::migrate;
 use crate::schema::introspect;
 
@@ -207,19 +204,25 @@ fn suggested_config_stanza(unclassified: &[String]) -> String {
 
 // ─── Entry point ────────────────────────────────────────────────────────────
 
-/// Entry point for `autumn db scrub`. Prints a credential-safe message and exits
-/// non-zero on failure.
-pub fn run(args: &ScrubArgs) {
+/// Entry point for `autumn db scrub`. A failure carries a credential-safe
+/// message.
+pub fn run(args: &ScrubArgs) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db scrub\n");
-    if let Err(e) = scrub(args) {
-        eprintln!("\u{2717} {e}");
-        if let ScrubError::Unclassified { columns } = &e {
-            // stdout, unlike the diagnostics, so `autumn db scrub --check 2>/dev/null >>
-            // scrub.toml` appends a valid stanza.
-            println!("{}", suggested_config_stanza(columns));
-        }
-        std::process::exit(1);
-    }
+    scrub(args).map_err(|error| scrub_exit(&error))
+}
+
+/// The exit for a failed scrub. An unclassified column also prints a config
+/// stanza on stdout, after the message, so the message is printed here.
+fn scrub_exit(error: &ScrubError) -> Exit {
+    let message = format!("\u{2717} {error}");
+    let ScrubError::Unclassified { columns } = error else {
+        return Exit::failure(message);
+    };
+    eprintln!("{message}");
+    // stdout, unlike the diagnostics, so `autumn db scrub --check 2>/dev/null >>
+    // scrub.toml` appends a valid stanza.
+    println!("{}", suggested_config_stanza(columns));
+    Exit::silent(1)
 }
 
 fn scrub(args: &ScrubArgs) -> Result<(), ScrubError> {

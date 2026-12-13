@@ -8,6 +8,7 @@ use http_body::Body as HttpBody;
 use pin_project_lite::pin_project;
 #[cfg(feature = "jwt")]
 use secrecy::ExposeSecret;
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -758,7 +759,11 @@ fn is_public_path(path: &str, config: &crate::config::AutumnConfig) -> bool {
         || path == config.health.ready_path
         || path == config.health.startup_path;
 
-    user_paths_match || redirect_match || probe_match || actuator_match
+    // The CSRF token route serves a page with no session yet, such as a public edge login
+    // page, and holds no tenant data. It is mounted only while CSRF is on.
+    let csrf_match = config.security.csrf.enabled && path == crate::security::csrf_route::CSRF_PATH;
+
+    user_paths_match || redirect_match || probe_match || actuator_match || csrf_match
 }
 
 /// Strips a leading `/{locale}` segment from `path` when locale-prefix
@@ -1100,9 +1105,13 @@ where
     }
 }
 
-/// Helper trait to display or extract a string representation of the tenant ID.
+/// The tenant id of a record field, as a string slice.
+///
+/// `""` is the "no tenant" value: a `None` field reads as `""`, the same
+/// value framework tables store. Generated code uses it to build the
+/// broadcast topic with [`scoped_topic`].
 pub trait DisplayTenantId {
-    /// Returns the string slice of the tenant ID.
+    /// The tenant id, or `""` when there is none.
     fn tenant_id_str(&self) -> &str;
 }
 
@@ -1114,7 +1123,7 @@ impl DisplayTenantId for String {
 
 impl DisplayTenantId for Option<String> {
     fn tenant_id_str(&self) -> &str {
-        self.as_deref().unwrap_or("default")
+        self.as_deref().unwrap_or_default()
     }
 }
 
@@ -1126,7 +1135,33 @@ impl DisplayTenantId for TenantId {
 
 impl DisplayTenantId for Option<TenantId> {
     fn tenant_id_str(&self) -> &str {
-        self.as_ref().map_or("default", TenantId::as_str)
+        self.as_ref().map_or("", TenantId::as_str)
+    }
+}
+
+/// The broadcast topic of `topic` for `tenant`.
+///
+/// A tenant gives `tenant:{id}:{topic}`. No tenant (`None` or `""`) gives
+/// `topic` itself, so no tenant id can name the no-tenant topic. A
+/// `tenant_scoped` repository publishes on this topic. A subscriber builds
+/// the same one:
+///
+/// ```
+/// use autumn_web::tenancy::{scoped_topic, TenantId};
+///
+/// assert_eq!(scoped_topic(&TenantId::new("acme"), "posts"), "tenant:acme:posts");
+/// assert_eq!(scoped_topic(&None::<TenantId>, "posts"), "posts");
+/// ```
+#[must_use]
+pub fn scoped_topic<T>(tenant: &T, topic: impl fmt::Display) -> String
+where
+    T: DisplayTenantId + ?Sized,
+{
+    let id = tenant.tenant_id_str();
+    if id.is_empty() {
+        topic.to_string()
+    } else {
+        format!("tenant:{id}:{topic}")
     }
 }
 
@@ -1657,6 +1692,20 @@ mod tests {
         assert!(is_public_path("/metrics", &c));
         // But the root itself does not exempt the whole app.
         assert!(!is_public_path("/dashboard", &c));
+    }
+
+    /// The CSRF token route serves a page that has no session yet, such as a
+    /// public edge login page, so it is exempt while CSRF is on. It holds no
+    /// tenant data. With CSRF off the route is not mounted and not exempt.
+    #[test]
+    fn csrf_token_route_is_public_while_csrf_is_on() {
+        let path = crate::security::csrf_route::CSRF_PATH;
+        let mut c = crate::config::AutumnConfig::default();
+        c.security.csrf.enabled = true;
+        assert!(is_public_path(path, &c));
+        assert!(!is_public_path(&format!("{path}/more"), &c));
+        c.security.csrf.enabled = false;
+        assert!(!is_public_path(path, &c));
     }
 
     /// The `OpenAPI`/docs spec path is NOT auto-exempted: its real mounted path

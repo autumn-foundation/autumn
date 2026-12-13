@@ -43,6 +43,8 @@ on:
       - "crates/autumn-cli/src/cold_start_driver.rs"
       - "crates/autumn-cli/src/new.rs"
       - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/src/cli.rs"
+      - "crates/autumn-cli/src/cli/**"
       # The harness builds the *generated* project, whose sources are embedded
       # from these templates via `include_str!`, so template-only changes must
       # still run the cold-start smoke/unit checks.

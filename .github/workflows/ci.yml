@@ -1931,8 +1931,8 @@ jobs:
       - name: Use the PostgreSQL 16 client tools (Linux)
         if: runner.os == 'Linux'
         # pg_restore 17+ cannot restore into the 11 and 16 test servers.
-        # See the script header.
-        run: ./scripts/ci-pg-client-16.sh
+        # See `cargo xtask runner --help`.
+        run: cargo xtask runner pg-client-16
       - name: Install diesel_cli (Linux)
         if: runner.os == 'Linux'
         # #1945: the cli_tests Docker sweep below now reaches
@@ -3043,9 +3043,10 @@ jobs:
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-routes-cov.log"
           # Same gap for the typed command errors: `exit::`, the commands that
           # return them (`task::`, `graph::`, `openapi::`, `build::`,
-          # `routes_audit::`) and `main`'s exit point. Check the count.
+          # `routes_audit::`, `db backup`) and `main`'s exit point. Check the count.
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: \
             openapi::tests:: build::tests:: routes_audit::tests:: \
+            db::backup::tests::a_backup_error_ db::backup::tests::a_dotenv_error_ \
             tests::routes_with_an_unknown_format \
             | tee "$RUNNER_TEMP/cli-exit-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-exit-cov.log"
@@ -3537,6 +3538,7 @@ jobs:
             --test sqlite_uuid_decimal_conversions \
             --test sqlite_json_field_conversion \
             --test sqlite_upsert_isolation \
+            --test sqlite_typed_tenant_id \
             --test sqlite_votable \
             --test sqlite_derivation \
             --test sqlite_derivation_wide_sum \

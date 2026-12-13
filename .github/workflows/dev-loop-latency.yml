@@ -36,6 +36,8 @@ on:
       # Re-run when the benchmark module, CLI plumbing, or docs change
       - "crates/autumn-cli/src/dev_loop_bench.rs"
       - "crates/autumn-cli/src/main.rs"
+      - "crates/autumn-cli/src/cli.rs"
+      - "crates/autumn-cli/src/cli/**"
       - "docs/guide/dev-loop-latency.md"
       - ".github/workflows/dev-loop-latency.yml"
 

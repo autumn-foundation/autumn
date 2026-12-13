@@ -73,6 +73,20 @@ For a narrative tour of this release, see the
   `replica_key: None` to a struct literal
   ([migration guide](docs/migrations/0.12.0.md#fleet-databasefleetconfig-has-replica_key)).
 
+- **Breaking:** `autumn_web::tenancy::CURRENT_TENANT` holds
+  `Option<TenantId>`, and `TenantPropagatingBody::tenant_id` is a `TenantId`.
+  Read the tenant with `TenantId::current()` and scope one with
+  `with_tenant`. See ADR 0057
+  ([migration guide](docs/migrations/0.12.0.md#tenancy-current_tenant-holds-optiontenantid)).
+
+- **Breaking:** a `tenant_scoped` repository with `broadcasts` publishes a
+  record that has no tenant on the bare topic, not on
+  `tenant:default:{topic}`. A tenant named `default` no longer shares that
+  topic. Build a subscriber's topic with the new
+  `autumn_web::tenancy::scoped_topic`. `DisplayTenantId` reads `None` as
+  `""`. See ADR 0057
+  ([migration guide](docs/migrations/0.12.0.md#tenancy-a-broadcast-with-no-tenant-uses-the-bare-topic)).
+
 ### Added
 
 - **cli:** `autumn slo check --log <FILE>` grades every `[[slo]]` table in
@@ -268,8 +282,9 @@ For a narrative tour of this release, see the
   paint. `Document::csrf_from_origin()` and
   `autumn_ui::csrf::csrf_input_from_origin()` render empty token slots that
   `autumn-csrf.js` fills from the new `GET /_autumn/csrf` route (`no-store`,
-  mounted when `security.csrf.enabled`). A form submit or a writing htmx
-  request waits for the token. Both scripts are framework scripts at
+  mounted when `security.csrf.enabled`, and exempt from tenant resolution so
+  a public page gets a token before login). A form submit or an htmx request
+  of any verb waits for the token. Both scripts are framework scripts at
   `/static/js/` with content-hashed URLs, so an edge page links the same
   URLs as the origin.
 
@@ -469,6 +484,13 @@ For a narrative tour of this release, see the
   turns off SNS verification on the SES endpoints of one router, for tests that
   post unsigned fixtures (#3781).
 
+- **tenancy:** a `tenant_scoped` model can declare `tenant_id: TenantId` (or
+  `Option<TenantId>`) in place of `String`. Insert stamping, hook drafts,
+  bulk writes, preload, version history, `ledgered` and `#[searchable]` all
+  accept it; a searchable model scopes its index to the tenant and stamps
+  each document with it, as with a `String` field. A `String` field still compiles. The `saas` and `teams`
+  templates and examples now declare `TenantId`. See ADR 0057.
+
 ### Changed
 
 - **app:** an app may register no `.routes()` handlers. `run()` and
@@ -573,6 +595,13 @@ For a narrative tour of this release, see the
   QUIC retry) before the handshake, not only under load. A new connection
   takes one more round trip. A client that asks for a protocol the node does
   not serve now gets the error at once, not after its idle timeout.
+
+- [no-plugin] **plugin-sandbox, autumn-edge:** the WebAssembly interpreter is now wasmi
+  2.0.6 (was 0.40). It carries the upstream memory-safety and miscompilation
+  fixes of the 2.x line. Both hosts compile every function at load, so fuel
+  counts stay equal across requests. A module that imports an unknown host
+  function is still refused at load; the error now names it as
+  `(module,name)` instead of `module::name`.
 
 ### Deprecated
 
@@ -778,6 +807,22 @@ For a narrative tour of this release, see the
   `Post2` looked up as `post2s`, so the app did not compile (same class as
   #1753).
 
+- **cli:** `autumn logs triage` no longer calls a brand-new panic "in the
+  baseline" when the app runs with `RUST_BACKTRACE` set (#3968). The
+  `backtrace` field of a panic event is left out of the template, where its
+  frames, shared by every panic, made any two panics one family. The frames
+  now name the panic site instead: the first frame past the panic machinery,
+  printed as `at <site>` under the family. Two panics at different sites are
+  two families, and a baseline family only matches when its site is the same
+  (a log written without `RUST_BACKTRACE` has no site and is matched by its
+  words, as before). The report no longer prints whole backtraces.
+
+- **cli:** `autumn build` prints a `✗` line and exits 1 when `cargo build`
+  or `cargo metadata` cannot start, `cargo metadata` prints bad JSON, or the
+  working directory cannot be read. Before, the CLI panicked with exit
+  code 101. Every other exit code and message of `autumn build`,
+  `autumn openapi export` and `autumn routes audit` is the same.
+
 ### Security
 
 - **csrf:** with `security.csrf.enabled = true`, a `WebSocket` handshake whose
@@ -846,6 +891,12 @@ For a narrative tour of this release, see the
 - **inbound-mail:** `AUTUMN_SES_SKIP_SNS_VERIFICATION=1` now logs once when it
   lets a notification through: an error in a `prod` profile, a warning in all
   others (#3781).
+
+- **mail:** the `mail` feature now requires `lettre` 0.11.26 or later, which
+  fixes RUSTSEC-2026-0665 to RUSTSEC-2026-0669 (SMTP command and header
+  injection through line breaks, quadratic line-ending conversion, file
+  transport path traversal, predictable MIME boundaries on wasm). The
+  lockfile also takes `p521` 0.14.1 for RUSTSEC-2026-0662.
 
 ### Performance
 

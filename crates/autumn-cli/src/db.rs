@@ -12,16 +12,13 @@
 //! against a production profile unless `--force` is passed, and credentials are
 //! never printed in output or error messages.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::path::Path;
 use std::process::Command;
 
 use diesel::connection::SimpleConnection as _;
 use diesel::{Connection as _, PgConnection, RunQueryDsl as _, sql_query};
 
+use crate::exit::Exit;
 use crate::migrate;
 
 /// `autumn db backup` / `autumn db restore` — logical dump/restore (issue #1595).
@@ -115,19 +112,16 @@ impl std::fmt::Display for DbError {
     }
 }
 
-/// Entry point dispatched from `main`. Prints a credential-safe message and
-/// exits non-zero on failure.
-pub fn run(command: &DbCommand, profile: Option<&str>) {
+/// Entry point dispatched from `main`. A failure carries a credential-safe
+/// message.
+pub fn run(command: &DbCommand, profile: Option<&str>) -> Result<(), Exit> {
     eprintln!("\u{1F342} autumn db\n");
     let result = match command {
         DbCommand::Create => create(profile),
         DbCommand::Drop { force } => drop(profile, *force),
         DbCommand::Reset { force } => reset(profile, *force),
     };
-    if let Err(e) = result {
-        eprintln!("\u{2717} {e}");
-        std::process::exit(1);
-    }
+    result.map_err(|e| Exit::failure(format!("\u{2717} {e}")))
 }
 
 /// `autumn db create` — create the configured database, idempotently.

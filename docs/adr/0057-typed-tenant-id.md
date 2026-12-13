@@ -16,7 +16,7 @@ it in five shapes:
 | `&str` | `TenantInsertable::tenant_values`, `ModelTenantIdMeta::try_set_tenant_id`, cost, bulkhead and cell APIs |
 | `Option<String>` | the `CURRENT_TENANT` task-local, nullable model fields |
 | `Option<&str>` | plugin sandbox capabilities, log context |
-| `""` or `"default"` | the "no tenant" value: `""` in framework tables, `"default"` in `DisplayTenantId` |
+| `""` or `"default"` | the "no tenant" value: `""` in framework tables, `"default"` in broadcast topics (`DisplayTenantId`) |
 
 The compiler cannot tell a tenant id from an email, a slug or a user id. A
 call that swaps two `&str` arguments compiles. The idiomatic-Rust survey of
@@ -94,11 +94,24 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
      `Arc<str>` (the tenant-cell handle, the bulkhead map) or a job row's
      string (job tenant lanes). A `&TenantId` key there would copy the id
      on each call. A caller with a `TenantId` passes `as_str()`.
-   - 3b: `#[model]` and `#[repository]` emit `TenantId` for the generated
-     `tenant_id` field, and `TenantInsertable` / `ModelTenantIdMeta` take
-     `&TenantId`.
+   - 3b: `#[model]` does not generate the `tenant_id` field. The app
+     declares it. So every path that `#[model]` and `#[repository]`
+     generate for a `tenant_scoped` repository accepts
+     `tenant_id: TenantId` (or `Option<TenantId>`) as well as `String`:
+     stamping on insert, the hook drafts, bulk writes, preload, the
+     version history, the ledger and search. A `String` field still
+     compiles, so this stage breaks no app. The templates and examples
+     declare `TenantId`.
 4. **The "no tenant" value.** One spelling, decided with stage 3: framework
    tables keep `""` on disk, and the API shows it as `None`.
+   - 4a: the broadcast topic drops its `default` placeholder. A
+     `tenant_scoped` repository publishes through
+     `tenancy::scoped_topic`: a tenant gives `tenant:{id}:{topic}`, and no
+     tenant (`None` or `""`) gives `{topic}`. Before, a tenant named
+     `default` shared the no-tenant topic. `DisplayTenantId` reads `None` as
+     `""`. An explicit empty tenant in scope (`with_tenant("")`) keeps its
+     own cache slot. The plugin sandbox key segment `-` is an encoding of
+     absence inside a key, not a tenant value, so it stays.
 
 ### Compatibility shims
 
@@ -115,8 +128,8 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
 
 - An app that reads `Tenant(t)` as a `String` gets a compile error, and the
   migration guide gives the one-line fix.
-- Model fields stay `String` until stage 3. A model can opt in now by
-  declaring `tenant_id: TenantId` on a hand-written Diesel struct.
+- A model chooses its field type. `tenant_id: TenantId` is the default in
+  the templates. `tenant_id: String` keeps compiling.
 - The pattern sets the house rule for the next ids (user, job, plugin): a
   non-validating newtype at the edge, a validating refinement where a use
   needs one.

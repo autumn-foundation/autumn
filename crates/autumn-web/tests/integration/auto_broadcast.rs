@@ -121,6 +121,54 @@ mod tests {
     )]
     pub trait NullablePostRepository {}
 
+    // 4. A tenant-scoped model: each record publishes on its tenant's topic.
+    diesel::table! {
+        tenant_broadcast_posts (id) {
+            id -> Int8,
+            title -> Text,
+            tenant_id -> Text,
+        }
+    }
+
+    #[autumn_web::model(table = "tenant_broadcast_posts")]
+    pub struct TenantBroadcastPost {
+        #[id]
+        pub id: i64,
+        pub title: String,
+        #[default]
+        pub tenant_id: autumn_web::tenancy::TenantId,
+    }
+
+    #[cfg(all(feature = "htmx", feature = "maud"))]
+    impl LiveFragment for TenantBroadcastPost {
+        fn dom_id_for(id: i64) -> String {
+            format!("tenant_broadcast_post-{id}")
+        }
+
+        fn dom_id(&self) -> String {
+            Self::dom_id_for(self.id)
+        }
+
+        fn render_fragment(&self) -> Markup {
+            html! { li id=(self.dom_id()) { (self.title) } }
+        }
+
+        fn insert_swap() -> OobSwap {
+            OobSwap::Target(
+                autumn_web::htmx::OobMethod::BeforeEnd,
+                "#tenant-posts-list".to_string(),
+            )
+        }
+    }
+
+    #[autumn_web::repository(
+        TenantBroadcastPost,
+        table = "tenant_broadcast_posts",
+        tenant_scoped,
+        broadcasts = true
+    )]
+    pub trait TenantBroadcastPostRepository {}
+
     // ── Setup ──────────────────────────────────────────────────
 
     async fn setup_db(db: &TestDb) {
@@ -145,6 +193,17 @@ mod tests {
         .execute(&mut *conn)
         .await
         .expect("create nullable_posts table");
+
+        diesel::sql_query(
+            "CREATE TABLE IF NOT EXISTS tenant_broadcast_posts (
+                id BIGSERIAL PRIMARY KEY,
+                title TEXT NOT NULL,
+                tenant_id TEXT NOT NULL
+            )",
+        )
+        .execute(&mut *conn)
+        .await
+        .expect("create tenant_broadcast_posts table");
 
         diesel::sql_query(
             "CREATE TABLE IF NOT EXISTS autumn_repository_commit_hooks (
@@ -371,6 +430,41 @@ mod tests {
         assert!(combined.contains("hx-swap-oob=\"beforeend:#category-posts-list\""));
         assert!(combined.contains(&format!("nullable_post-{}", post_none.id)));
         assert!(combined.contains(&format!("nullable_post-{}", post_some.id)));
+
+        // A tenant-scoped record publishes on `scoped_topic`. A tenant named
+        // `default` gets its own topic, apart from the no-tenant topic.
+        let mut default_tenant_sub = channels.subscribe(&autumn_web::tenancy::scoped_topic(
+            &autumn_web::tenancy::TenantId::new("default"),
+            "tenant_broadcast_posts",
+        ));
+        let mut no_tenant_sub = channels.subscribe("tenant_broadcast_posts");
+        let tenant_repo = PgTenantBroadcastPostRepository::with_pool_untracked(db.pool());
+        let tenant_post = autumn_web::tenancy::with_tenant("default", async {
+            tenant_repo
+                .save(&NewTenantBroadcastPost {
+                    title: "scoped".to_owned(),
+                })
+                .await
+        })
+        .await
+        .expect("save tenant post");
+        assert_eq!(tenant_post.tenant_id, "default");
+        let scoped =
+            tokio::time::timeout(std::time::Duration::from_secs(3), default_tenant_sub.recv())
+                .await
+                .expect("timeout waiting for the tenant broadcast")
+                .expect("recv error")
+                .into_string();
+        assert!(
+            scoped.contains(&format!("tenant_broadcast_post-{}", tenant_post.id)),
+            "{scoped}"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), no_tenant_sub.recv())
+                .await
+                .is_err(),
+            "the no-tenant topic must not receive a tenant's record"
+        );
 
         shutdown.cancel();
     }

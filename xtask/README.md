@@ -51,6 +51,10 @@ A workflow step with logic is a command here, not a `run: |` script.
 | `cargo xtask runner free-disk [--light]` | [`src/host.rs`](src/host.rs) | every heavy job. Linux and macOS. It refuses to run outside CI. `--light` keeps the tool cache and the Docker images. |
 | `cargo xtask nextest archive [--trybuild]` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-build` and `test-archive` |
 | `cargo xtask release package --target <triple>` | [`src/release.rs`](src/release.rs) | `cli-release.yml`: one archive and its checksum for each target |
+| `cargo xtask runner pg-client-16` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-docker`, `generator-conformance.yml` `scaffold-postgres`: put the `PostgreSQL` 16 client first on `PATH` |
+| `cargo xtask runner disk-usage` | [`src/host.rs`](src/host.rs) | `generator-conformance.yml` `compile-and-serve`: the free disk and the size of the shared target dir |
+| `cargo xtask conformance run --test <target> <filter> -- --ignored --exact` | [`src/conformance.rs`](src/conformance.rs) | every gate of `generator-conformance.yml`. It fails when no test passed (#2538). |
+| `cargo xtask conformance prefetch-totp` | [`src/conformance.rs`](src/conformance.rs) | `generator-conformance.yml` `app-variant-conformance`, the `totp` leg |
 
 A job that compiles nothing keeps its steps in YAML: the `test` and
 `trybuild` shards run from an archive, and the gate jobs only read `needs`.

@@ -297,8 +297,9 @@ Document::new("Hello", body)
   page's load event (until then a subresource answer can still replace a
   new visitor's CSRF cookie), and fills
   each slot with the token, the field name and the header name. The answer
-  is `no-store`. A form submit or a writing htmx request that starts before
-  the answer waits for it. An `hx-confirm` question still shows.
+  is `no-store`. A form submit or an htmx request of any verb that starts
+  before the answer waits for it: a read's answer would otherwise set a new
+  cookie after the token arrived. An `hx-confirm` question still shows.
 - The origin mounts `/_autumn/csrf` when `security.csrf.enabled` is on. The
   CSRF layer runs first: it sets the cookie when there is none, so the token
   always matches the cookie. With CSRF off the route is not there, the
