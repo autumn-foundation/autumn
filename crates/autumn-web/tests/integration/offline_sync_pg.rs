@@ -213,3 +213,74 @@ fn assert_sweep_plans_on_the_tombstone_index(conn: &mut diesel::PgConnection) {
         plan.join("\n")
     );
 }
+
+/// An app role that may use the sync tables but does not own them cannot
+/// build the tombstone index. `ensure_schema` still succeeds (the build
+/// failure is a warning on the background thread), no index appears, and
+/// the sweep keeps working on a full scan.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_tombstone_index_build_failure_keeps_sync_working() {
+    use autumn_web::sync::SyncBackend as _;
+    use diesel::connection::SimpleConnection as _;
+    use diesel::prelude::*;
+
+    #[derive(QueryableByName)]
+    struct Present {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        present: bool,
+    }
+
+    let container = Postgres::default()
+        .start()
+        .await
+        .expect("failed to start postgres container");
+    let host = container.get_host().await.expect("host");
+    let port = container.get_host_port_ipv4(5432).await.expect("port");
+    let owner_url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+    let app_url = format!("postgres://sync_app:sync_app@{host}:{port}/postgres");
+
+    tokio::task::spawn_blocking(move || {
+        PgSyncBackend::new(owner_url.clone())
+            .ensure_schema()
+            .expect("owner creates the schema");
+        let mut owner = PgConnection::establish(&owner_url).expect("owner connection");
+        owner
+            .batch_execute(
+                "DROP INDEX autumn_sync_rows_tombstone_version_idx;
+                 CREATE ROLE sync_app LOGIN PASSWORD 'sync_app';
+                 GRANT SELECT, INSERT, UPDATE, DELETE
+                   ON autumn_sync_rows, autumn_sync_applied, autumn_sync_horizons TO sync_app;
+                 GRANT USAGE, SELECT ON SEQUENCE autumn_sync_version_seq TO sync_app;
+                 INSERT INTO autumn_sync_rows
+                   (scope, collection, pk, payload, version, deleted, updated_at, created_version)
+                 SELECT 'tenant-' || (g % 3), 'notes', 'pk-' || g, NULL, g, g % 2 = 0, now(), g
+                 FROM generate_series(1, 20) g;",
+            )
+            .expect("seed an index-less table and an app role");
+
+        let app = PgSyncBackend::new(app_url);
+        app.ensure_schema()
+            .expect("a failed index build must not fail ensure_schema");
+        // The build runs on its own thread; give it time to fail.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let present = diesel::sql_query(
+            "SELECT to_regclass('autumn_sync_rows_tombstone_version_idx') IS NOT NULL AS present",
+        )
+        .get_result::<Present>(&mut owner)
+        .expect("probe the index")
+        .present;
+        assert!(
+            !present,
+            "a role that does not own the table cannot build the index"
+        );
+
+        assert_eq!(
+            app.gc_tombstones(10).expect("the sweep still runs"),
+            5,
+            "versions 2, 4, ..., 10 are the tombstones"
+        );
+    })
+    .await
+    .expect("index build failure test");
+}
