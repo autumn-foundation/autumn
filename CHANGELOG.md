@@ -89,6 +89,23 @@ For a narrative tour of this release, see the
 
 ### Added
 
+- **cli:** `autumn slo replay --log <FILE|->` runs the three burn-rate alerts
+  `autumn slo generate` writes (14.4x over 1h/5m, 6x over 6h/30m, 1x over
+  3d/6h) once a minute over an access log's timestamps, with exact counts and
+  no Prometheus. It prints when each alert would have fired and resolved and
+  its peak burn rate. Exit 2 when a page alert would have fired. See
+  `docs/guide/slo.md` "Replay the alerts against a log".
+
+- **cli:** `autumn canary verdict --by-route --errors` gives every route its
+  own server error test. `--errors` used to refuse `--by-route`, and on the
+  whole log a burst of `5xx` on one quiet route is diluted by every other
+  route: a canary failing 15 of 40 checkouts next to 2,000 healthy item reads
+  passed (`p = 0.028`). Now each `METHOD route` with `--min-requests` statuses
+  in both logs gets a one-sided Fisher exact test next to its latency test,
+  the significance is split over every test (Bonferroni), and the report and
+  the `--rollback` reason name the failing route (`POST /checkout 5xx 37.50%
+  vs stable 0.00%`).
+
 - **cli:** `autumn slo check --log <FILE>` grades every `[[slo]]` table in
   `autumn.toml` against Autumn's access log, with no Prometheus. It counts the
   events the generated rules count (5xx bad for availability and left out of
@@ -493,6 +510,21 @@ For a narrative tour of this release, see the
 
 ### Changed
 
+- **sync:** `PgSyncBackend::ensure_schema` creates a partial index on
+  tombstones, `autumn_sync_rows_tombstone_version_idx`, so
+  `gc_tombstones` no longer reads the whole `autumn_sync_rows` table while
+  it holds the push lock (sweep buffers −88% at 1M and 3M rows). A table
+  made by an earlier release gets it from `CREATE INDEX CONCURRENTLY` on a
+  background thread, which blocks no writes. See
+  `docs/perf/sync-tombstone-gc/`.
+
+- **perf:** [no-plugin] the transactional outbox keeps its per-message
+  statements (write, inbox `seen`, mark sent, nack, dead letter) prepared on
+  each connection instead of preparing and closing them on every run. On
+  Postgres, one outbox message costs 30.5 syscalls instead of 46.0 and 27%
+  fewer instructions (`outbox_relay` bench). SQL text and results are
+  unchanged.
+
 - **app:** an app may register no `.routes()` handlers. `run()` and
   `autumn openapi export` no longer refuse it with "No routes registered".
   A worker or scheduler process, or an app whose services a plugin mounts
@@ -824,6 +856,13 @@ For a narrative tour of this release, see the
   `autumn openapi export` and `autumn routes audit` is the same.
 
 ### Security
+
+- **collab:** `doc_key` puts the tenant in the key inside a tenant scope
+  (`tenant:{tenant}:{table}:{pk}:{column}`). Before, an app with `[tenancy]`
+  and shard-local or per-tenant-database ids opened one live document for
+  tenant A's note 1 and tenant B's note 1, so each tenant read and edited
+  the other's text. Build the key in the handler and move it into the socket
+  closure for `hub.close`; the socket task runs outside the tenant scope.
 
 - **csrf:** with `security.csrf.enabled = true`, a `WebSocket` handshake whose
   `Origin` is neither this app nor an `[cors] allowed_origins` entry now gets
