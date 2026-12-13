@@ -745,13 +745,13 @@ where
         }},
         sqlite => {{
             for index in 0..ids.len() {
-                cached(diesel::sql_query(HOOK_PENDING_INSERT_SQL)
+                diesel::sql_query(HOOK_PENDING_INSERT_SQL)
                     .bind::<diesel::sql_types::Text, _>(ids[index].clone())
                     .bind::<diesel::sql_types::Text, _>(handler_keys[index].clone())
                     .bind::<diesel::sql_types::Text, _>(hook_names[index].clone())
                     .bind::<diesel::sql_types::Text, _>(contexts[index].clone())
                     .bind::<diesel::sql_types::Text, _>(records[index].clone())
-                    .bind::<diesel::sql_types::Text, _>(owners[index].clone()))
+                    .bind::<diesel::sql_types::Text, _>(owners[index].clone())
                     .execute(&mut *conn)
                     .await
                     .map_err(|error| {
@@ -841,12 +841,12 @@ where
         }},
         sqlite => {{
             for index in 0..ids.len() {
-                cached(diesel::sql_query(HOOK_ENQUEUE_INSERT_SQL)
+                diesel::sql_query(HOOK_ENQUEUE_INSERT_SQL)
                     .bind::<diesel::sql_types::Text, _>(ids[index].clone())
                     .bind::<diesel::sql_types::Text, _>(handler_keys[index].clone())
                     .bind::<diesel::sql_types::Text, _>(hook_names[index].clone())
                     .bind::<diesel::sql_types::Text, _>(contexts[index].clone())
-                    .bind::<diesel::sql_types::Text, _>(records[index].clone()))
+                    .bind::<diesel::sql_types::Text, _>(records[index].clone())
                     .execute(&mut *conn)
                     .await
                     .map_err(|error| {
