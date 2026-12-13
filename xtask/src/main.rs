@@ -8,6 +8,7 @@
 
 mod argv;
 mod conformance;
+mod coverage;
 mod docker_sweep;
 mod docs;
 mod feature_lanes;
@@ -115,6 +116,12 @@ enum Command {
     Conformance(conformance::ConformanceStep),
     /// Run the Docker and testcontainer suites of the `test-docker` job.
     DockerSweep,
+    /// Run the instrumented legs of one lane of the `coverage` job of
+    /// `ci.yml`, e.g. `db-ignored`, and write `lcov.info`.
+    Coverage {
+        /// The lane: the `matrix.lane` value of the leg.
+        lane: String,
+    },
     /// Run the suites of one `test-features` leg of `ci.yml`, e.g. `tls`.
     FeatureLane {
         /// The lane: the `matrix.lane` value of the leg.
@@ -203,6 +210,7 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::Conformance(step) => conformance::conformance(step),
         Command::FeatureLane { lane } => feature_lanes::feature_lane(&lane),
         Command::DockerSweep => docker_sweep::docker_sweep(),
+        Command::Coverage { lane } => coverage::coverage(&lane),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
             let name = name.trim_start_matches("check-");

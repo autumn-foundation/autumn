@@ -210,7 +210,9 @@ behaviour is covered by `test` on Linux and Windows, `macos.yml`, plus
 `coverage` is sharded too, into four lanes split by feature set — the thing
 that forces an instrumented rebuild. Each lane reports its own lcov and uploads
 under its own Codecov flag; Codecov merges them per commit. Adding a lane means
-adding a `flags:` value, not just a matrix entry.
+adding a `flags:` value, not just a matrix entry. The legs of each lane and
+their pass-count checks are in `xtask/src/coverage.rs` (`cargo xtask coverage
+<lane>`): add a coverage leg there, not in ci.yml.
 
 Rules that matter when editing tests:
 
