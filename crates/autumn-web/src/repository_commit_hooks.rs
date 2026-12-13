@@ -29,6 +29,7 @@ use sha2::Digest as _;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use crate::db::cached_sql::cached;
 use crate::{AutumnError, AutumnResult};
 
 // The Postgres worker takes `PgPool`; shared code and the `SQLite` worker take `RtPool`.
@@ -85,6 +86,12 @@ const HOOK_AFTER_HOOK_FAILURE_MARK_MAX_ATTEMPTS: usize = 3;
 // `CURRENT_TIMESTAMP` for `NOW()` and drops the `::JSONB` casts (the columns are `TEXT`).
 // Statements that differ in structure (claim, nack, stale recovery, bulk enqueue) are
 // forked at the function level instead.
+//
+// The statements every hooked save runs (enqueue, stage, mark succeeded,
+// finalize) and the dispatcher's ack run through `cached`, so a connection
+// prepares each once and later runs are one round trip. They are constant
+// texts that touch one row by primary key, so a generic plan is the same
+// plan.
 
 #[cfg(not(feature = "sqlite"))]
 const HOOK_SELECT_COLS: &str = "id, handler_key, hook_name, context::TEXT AS context, \
@@ -564,19 +571,21 @@ where
         &record,
     );
 
-    diesel::sql_query(HOOK_ENQUEUE_INSERT_SQL)
-        .bind::<diesel::sql_types::Text, _>(id)
-        .bind::<diesel::sql_types::Text, _>(handler_key)
-        .bind::<diesel::sql_types::Text, _>(hook_name)
-        .bind::<diesel::sql_types::Text, _>(context)
-        .bind::<diesel::sql_types::Text, _>(record)
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| {
-            AutumnError::internal_server_error_msg(format!(
-                "repository commit hook enqueue failed: {error}"
-            ))
-        })?;
+    cached(
+        diesel::sql_query(HOOK_ENQUEUE_INSERT_SQL)
+            .bind::<diesel::sql_types::Text, _>(id)
+            .bind::<diesel::sql_types::Text, _>(handler_key)
+            .bind::<diesel::sql_types::Text, _>(hook_name)
+            .bind::<diesel::sql_types::Text, _>(context)
+            .bind::<diesel::sql_types::Text, _>(record),
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(|error| {
+        AutumnError::internal_server_error_msg(format!(
+            "repository commit hook enqueue failed: {error}"
+        ))
+    })?;
     #[cfg(feature = "sqlite")]
     mark_fleet_hooks(conn).await?;
     Ok(())
@@ -623,20 +632,22 @@ where
     );
     let owner = repository_commit_hook_pending_owner_id();
 
-    diesel::sql_query(HOOK_PENDING_INSERT_SQL)
-        .bind::<diesel::sql_types::Text, _>(id.clone())
-        .bind::<diesel::sql_types::Text, _>(handler_key)
-        .bind::<diesel::sql_types::Text, _>(hook_name)
-        .bind::<diesel::sql_types::Text, _>(context)
-        .bind::<diesel::sql_types::Text, _>(record)
-        .bind::<diesel::sql_types::Text, _>(owner.clone())
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| {
-            AutumnError::internal_server_error_msg(format!(
-                "repository commit hook staging failed: {error}"
-            ))
-        })?;
+    cached(
+        diesel::sql_query(HOOK_PENDING_INSERT_SQL)
+            .bind::<diesel::sql_types::Text, _>(id.clone())
+            .bind::<diesel::sql_types::Text, _>(handler_key)
+            .bind::<diesel::sql_types::Text, _>(hook_name)
+            .bind::<diesel::sql_types::Text, _>(context)
+            .bind::<diesel::sql_types::Text, _>(record)
+            .bind::<diesel::sql_types::Text, _>(owner.clone()),
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(|error| {
+        AutumnError::internal_server_error_msg(format!(
+            "repository commit hook staging failed: {error}"
+        ))
+    })?;
     #[cfg(feature = "sqlite")]
     mark_fleet_hooks(conn).await?;
     Ok((id, owner))
@@ -734,13 +745,13 @@ where
         }},
         sqlite => {{
             for index in 0..ids.len() {
-                diesel::sql_query(HOOK_PENDING_INSERT_SQL)
+                cached(diesel::sql_query(HOOK_PENDING_INSERT_SQL)
                     .bind::<diesel::sql_types::Text, _>(ids[index].clone())
                     .bind::<diesel::sql_types::Text, _>(handler_keys[index].clone())
                     .bind::<diesel::sql_types::Text, _>(hook_names[index].clone())
                     .bind::<diesel::sql_types::Text, _>(contexts[index].clone())
                     .bind::<diesel::sql_types::Text, _>(records[index].clone())
-                    .bind::<diesel::sql_types::Text, _>(owners[index].clone())
+                    .bind::<diesel::sql_types::Text, _>(owners[index].clone()))
                     .execute(&mut *conn)
                     .await
                     .map_err(|error| {
@@ -830,12 +841,12 @@ where
         }},
         sqlite => {{
             for index in 0..ids.len() {
-                diesel::sql_query(HOOK_ENQUEUE_INSERT_SQL)
+                cached(diesel::sql_query(HOOK_ENQUEUE_INSERT_SQL)
                     .bind::<diesel::sql_types::Text, _>(ids[index].clone())
                     .bind::<diesel::sql_types::Text, _>(handler_keys[index].clone())
                     .bind::<diesel::sql_types::Text, _>(hook_names[index].clone())
                     .bind::<diesel::sql_types::Text, _>(contexts[index].clone())
-                    .bind::<diesel::sql_types::Text, _>(records[index].clone())
+                    .bind::<diesel::sql_types::Text, _>(records[index].clone()))
                     .execute(&mut *conn)
                     .await
                     .map_err(|error| {
@@ -874,33 +885,37 @@ where
         AutumnError::internal_server_error_msg(format!("pg pool error: {error}"))
     })?;
 
-    let rows = diesel::sql_query(HOOK_MARK_AFTER_HOOK_SUCCEEDED_SQL)
-        .bind::<diesel::sql_types::Text, _>(context)
-        .bind::<diesel::sql_types::Text, _>(record)
-        .bind::<diesel::sql_types::Text, _>(hook_id)
-        .bind::<diesel::sql_types::Text, _>(owner)
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| {
-            AutumnError::internal_server_error_msg(format!(
-                "repository commit hook after-hook success mark failed: {error}"
-            ))
-        })?;
+    let rows = cached(
+        diesel::sql_query(HOOK_MARK_AFTER_HOOK_SUCCEEDED_SQL)
+            .bind::<diesel::sql_types::Text, _>(context)
+            .bind::<diesel::sql_types::Text, _>(record)
+            .bind::<diesel::sql_types::Text, _>(hook_id)
+            .bind::<diesel::sql_types::Text, _>(owner),
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(|error| {
+        AutumnError::internal_server_error_msg(format!(
+            "repository commit hook after-hook success mark failed: {error}"
+        ))
+    })?;
 
     if rows == 0 {
         return missing_repository_commit_hook_finalization_result(hook_id);
     }
 
-    let rows = diesel::sql_query(HOOK_FINALIZE_AFTER_HOOK_SQL)
-        .bind::<diesel::sql_types::Text, _>(hook_id)
-        .bind::<diesel::sql_types::Text, _>(owner)
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| {
-            AutumnError::internal_server_error_msg(format!(
-                "repository commit hook finalization failed: {error}"
-            ))
-        })?;
+    let rows = cached(
+        diesel::sql_query(HOOK_FINALIZE_AFTER_HOOK_SQL)
+            .bind::<diesel::sql_types::Text, _>(hook_id)
+            .bind::<diesel::sql_types::Text, _>(owner),
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(|error| {
+        AutumnError::internal_server_error_msg(format!(
+            "repository commit hook finalization failed: {error}"
+        ))
+    })?;
 
     if rows == 0 {
         return Err(AutumnError::internal_server_error_msg(format!(
@@ -1669,17 +1684,19 @@ async fn ack_repository_commit_hook_success(
         AutumnError::internal_server_error_msg(format!("commit hook pool error: {error}"))
     })?;
 
-    diesel::sql_query(HOOK_ACK_SUCCESS_SQL)
-        .bind::<diesel::sql_types::Text, _>(hook_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id)
-        .execute(&mut *conn)
-        .await
-        .map(|rows| rows > 0)
-        .map_err(|error| {
-            AutumnError::internal_server_error_msg(format!(
-                "repository commit hook ack failed: {error}"
-            ))
-        })
+    cached(
+        diesel::sql_query(HOOK_ACK_SUCCESS_SQL)
+            .bind::<diesel::sql_types::Text, _>(hook_id)
+            .bind::<diesel::sql_types::Text, _>(worker_id),
+    )
+    .execute(&mut *conn)
+    .await
+    .map(|rows| rows > 0)
+    .map_err(|error| {
+        AutumnError::internal_server_error_msg(format!(
+            "repository commit hook ack failed: {error}"
+        ))
+    })
 }
 
 async fn extend_repository_commit_hook_claim(
