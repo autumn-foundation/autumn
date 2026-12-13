@@ -167,6 +167,69 @@ mod docker {
         assert!(outbox.requeue(&mut conn, &id).await.unwrap());
     }
 
+    /// A message whose attempts crashes or expired leases used up is moved to
+    /// the dead letters without running the handler, and its count stays at
+    /// the limit.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_outbox_attempts_spent_in_crashes_dead_letter_without_running_the_handler() {
+        use diesel_async::RunQueryDsl as _;
+
+        let pool = pool().await;
+        let topic = "pg.crashed";
+        let log = Log::default();
+        let handled = log.clone();
+        let state = TestApp::new()
+            .with_db(pool.clone())
+            .with_outbox(OutboxConfig {
+                max_attempts: 2,
+                ..OutboxConfig::default()
+            })
+            .outbox_handler(topic, move |_, message: OutboxMessage| {
+                let handled = handled.clone();
+                async move {
+                    handled
+                        .lock()
+                        .unwrap()
+                        .push((message.aggregate, message.id));
+                    Ok(())
+                }
+            })
+            .build()
+            .state()
+            .clone();
+
+        let id = write(&state, "crashed", topic).await;
+        // Two earlier claims ended without a mark: a crash or an expired lease.
+        let mut conn = pool.get().await.unwrap();
+        diesel::sql_query("UPDATE autumn_outbox SET attempts = 2 WHERE id = $1")
+            .bind::<diesel::sql_types::Text, _>(&id)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        drop(conn);
+
+        outbox::drain(&state, 10).await.unwrap();
+        assert!(log.lock().unwrap().is_empty(), "the handler does not run");
+
+        let outbox = Outbox::new(&state);
+        let mut conn = pool.get().await.unwrap();
+        let dead = outbox.dead_letters(&mut conn, 1_000).await.unwrap();
+        let letter = dead
+            .iter()
+            .find(|letter| letter.message.id == id)
+            .expect("the message is a dead letter");
+        assert_eq!(letter.message.attempt, 2, "the count stays at the limit");
+        assert!(
+            letter
+                .last_error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("no attempts left")),
+            "last_error: {:?}",
+            letter.last_error
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires Docker (testcontainers)"]
     async fn pg_inbox_reports_a_copy() {
@@ -176,6 +239,71 @@ mod docker {
         let id = uuid::Uuid::new_v4().to_string();
         assert!(!inbox.seen(&mut conn, &id).await.unwrap());
         assert!(inbox.seen(&mut conn, &id).await.unwrap());
+    }
+
+    #[derive(diesel::QueryableByName)]
+    struct PreparedText {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        statement: String,
+    }
+
+    /// The per-message statements (write, inbox, mark sent) are prepared once
+    /// per connection and kept, so later runs skip the prepare round trip.
+    /// An uncached `sql_query` uses the unnamed statement, which
+    /// `pg_prepared_statements` does not list.
+    #[cfg(not(feature = "sqlite"))]
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_outbox_keeps_its_per_message_statements_prepared() {
+        use diesel_async::RunQueryDsl as _;
+        use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+
+        let shared = pool().await;
+        drop(shared);
+        let url = autumn_web::test::TestDb::shared().await.url().to_owned();
+        let manager = AsyncDieselConnectionManager::<autumn_web::db::RuntimeConnection>::new(url);
+        // One connection: every statement below runs on the one we inspect.
+        let pool: PgPool = Pool::builder(manager).max_size(1).build().unwrap();
+        let topic = "pg.prepared";
+        let log = Log::default();
+        let state = relay(&pool, topic, &log);
+
+        for n in 0..3 {
+            let id = write(&state, &format!("prepared-{n}"), topic).await;
+            let mut conn = pool.get().await.unwrap();
+            assert!(
+                !Inbox::new("pg-prepared")
+                    .seen(&mut conn, &id)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert_eq!(outbox::drain(&state, 100).await.unwrap(), 3);
+        assert_eq!(log.lock().unwrap().len(), 3);
+
+        let mut conn = pool.get().await.unwrap();
+        let prepared: Vec<String> =
+            diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+                .load::<PreparedText>(&mut *conn)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| row.statement)
+                .collect();
+        for start in [
+            "INSERT INTO autumn_outbox ",
+            "INSERT INTO autumn_inbox ",
+            "UPDATE autumn_outbox SET dispatched_at = ",
+        ] {
+            let count = prepared
+                .iter()
+                .filter(|statement| statement.starts_with(start))
+                .count();
+            assert_eq!(
+                count, 1,
+                "{start:?} is prepared once and kept: {prepared:#?}"
+            );
+        }
     }
 
     #[derive(diesel::QueryableByName)]
