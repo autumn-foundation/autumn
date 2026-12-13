@@ -144,7 +144,7 @@ Applications that persist the record install an observer:
 
 ```rust,ignore
 let _guard = autumn_web::classify::capture_releases(|record| {
-    autumn_web::reexports::tracing::warn!(?record, "personal data released");
+    tracing::warn!(?record, "personal data released");
 });
 ```
 

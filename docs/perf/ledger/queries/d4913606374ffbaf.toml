@@ -12,7 +12,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/migrate.rs"
+file = "autumn/src/migrate.rs"
 function = "autumn_web::migrate::apply_pending_with_policy"
 
 [plan]

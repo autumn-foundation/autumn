@@ -33,17 +33,13 @@ on:
     paths:
       - ".github/workflows/release-image-boot.yml"
       - "scripts/check-release-image-boot.sh"
-      - "crates/autumn-cli/src/release.rs"
-      - "crates/autumn-cli/src/new.rs"
-      - "crates/autumn-cli/src/templates/**"
-      - "crates/autumn-cli/src/main.rs"
-      - "crates/autumn-cli/src/cli.rs"
-      - "crates/autumn-cli/src/cli/**"
-      - "crates/autumn-cli/Cargo.toml"
-      - "crates/autumn-web/src/**"
-      - "crates/autumn-web/Cargo.toml"
-      - "crates/autumn-ui/**"
-      - "crates/autumn-devtools-core/**"
+      - "autumn-cli/src/release.rs"
+      - "autumn-cli/src/new.rs"
+      - "autumn-cli/src/templates/**"
+      - "autumn-cli/src/main.rs"
+      - "autumn-cli/Cargo.toml"
+      - "autumn/src/**"
+      - "autumn/Cargo.toml"
   pull_request:
     branches: [trunk, trunk-dev]
     # Keep this list in sync with push.paths above — GitHub Actions YAML does
@@ -51,17 +47,13 @@ on:
     paths:
       - ".github/workflows/release-image-boot.yml"
       - "scripts/check-release-image-boot.sh"
-      - "crates/autumn-cli/src/release.rs"
-      - "crates/autumn-cli/src/new.rs"
-      - "crates/autumn-cli/src/templates/**"
-      - "crates/autumn-cli/src/main.rs"
-      - "crates/autumn-cli/src/cli.rs"
-      - "crates/autumn-cli/src/cli/**"
-      - "crates/autumn-cli/Cargo.toml"
-      - "crates/autumn-web/src/**"
-      - "crates/autumn-web/Cargo.toml"
-      - "crates/autumn-ui/**"
-      - "crates/autumn-devtools-core/**"
+      - "autumn-cli/src/release.rs"
+      - "autumn-cli/src/new.rs"
+      - "autumn-cli/src/templates/**"
+      - "autumn-cli/src/main.rs"
+      - "autumn-cli/Cargo.toml"
+      - "autumn/src/**"
+      - "autumn/Cargo.toml"
   schedule:
     # Weekly on Monday at 05:00 UTC — catches base-image / crate rot that does
     # not touch the path-filtered files above.
@@ -131,10 +123,13 @@ jobs:
         # The runner's unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
+                      /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
-      - name: Free disk space
-        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
         continue-on-error: true
 
@@ -184,10 +179,13 @@ jobs:
         # The runner's unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
+                      /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
-      - name: Free disk space
-        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
         continue-on-error: true
 
@@ -217,10 +215,13 @@ jobs:
         # The runner's unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
+                      /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
-      - name: Free disk space
-        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
         continue-on-error: true
 

@@ -172,10 +172,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
+                      /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
 
       - uses: dtolnay/rust-toolchain@1.99.0
-      - name: Free disk space
-        run: cargo xtask runner free-disk --light
       - uses: ./.github/actions/kache
         continue-on-error: true
 
@@ -368,14 +371,14 @@ jobs:
       # semver gate does not fail the rustdoc/dependency build for that feature.
       - name: Install protoc (required for telemetry-otlp)
         # GitHub Releases, not apt: the runner's Ubuntu mirror can fail DNS.
-        uses: taiki-e/install-action@v2.90.13
+        uses: taiki-e/install-action@v2.89.0
         with:
           tool: protoc
       - name: Install cargo-semver-checks
         # Pin @v2 and pass the tool explicitly. The bare @cargo-semver-checks tag form can
         # resolve with an empty tool input and install nothing (broke the Fuzz
         # jobs with `error: no such command: fuzz`). Keep the explicit tool: input.
-        uses: taiki-e/install-action@v2.90.13
+        uses: taiki-e/install-action@v2.89.0
         with:
           tool: cargo-semver-checks
       - name: Check public API SemVer compatibility
@@ -430,7 +433,7 @@ jobs:
       # version is already there, and the auditor this gate trusts must come
       # from the pin, not from a cache entry.
       - uses: ./.github/actions/kache
-      - uses: taiki-e/install-action@v2.90.13
+      - uses: taiki-e/install-action@v2.89.0
         with:
           tool: cargo-deny@0.20.2
       - name: Dependency advisory gate
@@ -572,7 +575,7 @@ jobs:
 
           # Substitute the local path to autumn-web so we test the candidate
           # crate set without workspace path overrides.
-          AUTUMN_WEB_PATH="$(pwd)/crates/autumn-web"
+          AUTUMN_WEB_PATH="$(pwd)/autumn"
           sed -i "s|__AUTUMN_WEB_PATH__|$AUTUMN_WEB_PATH|g" "$SMOKE_DIR/Cargo.toml"
 
           mkdir -p "$SMOKE_DIR/src"

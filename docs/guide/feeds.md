@@ -32,7 +32,7 @@ handler that dates its entries needs no extra crate:
 
 ```toml
 [dependencies]
-autumn-web = "0.12"
+autumn-web = "0.11"
 ```
 
 ## Building a feed

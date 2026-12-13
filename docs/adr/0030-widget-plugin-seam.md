@@ -7,7 +7,7 @@
 
 ## Context
 
-`crates/autumn-web/src/widgets.rs` has about 9,000 lines. The next widgets (date
+`autumn/src/widgets.rs` has about 9,000 lines. The next widgets (date
 picker, data table v2, charts v2, command palette) are large. In core they
 would add compile time, script size and stable API (issue #3400). The
 decision in #3393: core stays small, and large widgets go in plugin crates.

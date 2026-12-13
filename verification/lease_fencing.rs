@@ -4,7 +4,7 @@ verus! {
 
 // Model of one `autumn_lease_locks` row (issue #3053) and of one resource
 // that checks fencing tokens. Each spec fn below names the SQL statement it
-// models in `crates/autumn-web/src/lock/lease.rs`.
+// models in `autumn/src/lock/lease.rs`.
 
 /// One lease row. `generation == 0` means "no row yet".
 pub struct LeaseRow {
@@ -20,18 +20,9 @@ pub struct Resource {
 }
 
 pub enum Op {
-    /// `seen_held` is what the statement's snapshot saw: a held lease that
-    /// had not expired at `now`. The snapshot can be older than the row the
-    /// upsert locks, so the two can disagree.
-    Acquire { now: int, ttl: nat, seen_held: bool },
+    Acquire { now: int, ttl: nat },
     Renew { token: nat, now: int, ttl: nat },
     Release { token: nat },
-}
-
-/// `INSERT .. SELECT .. WHERE NOT EXISTS (<held and live>)`. A poll whose
-/// snapshot sees a live lease inserts no row, so it neither locks nor writes.
-pub open spec fn attempts_acquire(seen_held: bool) -> bool {
-    !seen_held
 }
 
 /// `ON CONFLICT .. DO UPDATE .. WHERE owner IS NULL OR expires_at <= now()`.
@@ -54,7 +45,7 @@ pub open spec fn can_release(row: LeaseRow, token: nat) -> bool {
 /// One statement. A guard that fails leaves the row unchanged.
 pub open spec fn apply(row: LeaseRow, op: Op) -> LeaseRow {
     match op {
-        Op::Acquire { now, ttl, seen_held } => if attempts_acquire(seen_held) && can_acquire(row, now) {
+        Op::Acquire { now, ttl } => if can_acquire(row, now) {
             LeaseRow { generation: row.generation + 1, held: true, expires_at: now + ttl }
         } else {
             row
@@ -75,7 +66,7 @@ pub open spec fn apply(row: LeaseRow, op: Op) -> LeaseRow {
 /// True when `op` grants a new lease (the acquire returns a row).
 pub open spec fn grants(row: LeaseRow, op: Op) -> bool {
     match op {
-        Op::Acquire { now, ttl, seen_held } => attempts_acquire(seen_held) && can_acquire(row, now),
+        Op::Acquire { now, ttl } => can_acquire(row, now),
         _ => false,
     }
 }
@@ -142,19 +133,10 @@ pub proof fn expired_lease_cannot_renew(row: LeaseRow, token: nat, now: int, ttl
     ensures apply(row, Op::Renew { token, now, ttl }) == row
 {}
 
-/// A held, live lease cannot be taken, whatever the snapshot saw.
-pub proof fn live_lease_blocks_acquire(row: LeaseRow, now: int, ttl: nat, seen_held: bool)
+/// A held, live lease cannot be taken.
+pub proof fn live_lease_blocks_acquire(row: LeaseRow, now: int, ttl: nat)
     requires row.held, row.expires_at > now
-    ensures apply(row, Op::Acquire { now, ttl, seen_held }) == row
-{}
-
-/// A poll whose snapshot saw a live lease changes nothing and grants
-/// nothing, even when the lease was freed after the snapshot. The caller
-/// polls again.
-pub proof fn seen_held_acquire_is_a_no_op(row: LeaseRow, now: int, ttl: nat)
-    ensures
-        apply(row, Op::Acquire { now, ttl, seen_held: true }) == row,
-        !grants(row, Op::Acquire { now, ttl, seen_held: true }),
+    ensures apply(row, Op::Acquire { now, ttl }) == row
 {}
 
 // ---- Proofs on a sequence of statements ----

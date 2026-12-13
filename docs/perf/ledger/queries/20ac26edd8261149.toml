@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/repository.rs"
+file = "autumn/src/repository.rs"
 function = "autumn_web::repository::dependent_delete_all"
 
 [plan]

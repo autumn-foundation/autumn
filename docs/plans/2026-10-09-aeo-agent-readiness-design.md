@@ -108,7 +108,7 @@ Ideas, no filter:
 
 ### Module
 
-`crates/autumn-web/src/aeo/` — no new crates in the default build.
+`autumn/src/aeo/` — no new crates in the default build.
 
 | File | Content |
 |---|---|

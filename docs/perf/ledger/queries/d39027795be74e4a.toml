@@ -12,7 +12,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/ledger.rs"
+file = "autumn/src/ledger.rs"
 function = "autumn_web::ledger::append_revision"
 
 [plan]

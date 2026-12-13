@@ -105,7 +105,7 @@ Without JavaScript, CSS shows and places the text. Escape does nothing.
 
 ## Tests
 
-`crates/autumn-web/tests/integration/widgets_tooltip_browser.rs` runs each check in the
+`autumn/tests/integration/widgets_tooltip_browser.rs` runs each check in the
 CSS mode and the Chromium mode:
 
 ```text

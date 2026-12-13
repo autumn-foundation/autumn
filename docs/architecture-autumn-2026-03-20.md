@@ -133,7 +133,7 @@ autumn/
 │           ├── mod.rs
 │           └── request_id.rs     # Request ID middleware
 │
-├── crates/autumn-macros/                # Proc macro crate
+├── autumn-macros/                # Proc macro crate
 │   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs                # Proc macro entry points
@@ -142,7 +142,7 @@ autumn/
 │       ├── model.rs              # #[derive(Model)]
 │       └── routes_macro.rs       # routes![]
 │
-├── crates/autumn-cli/                   # CLI binary
+├── autumn-cli/                   # CLI binary
 │   ├── Cargo.toml
 │   └── src/
 │       ├── main.rs

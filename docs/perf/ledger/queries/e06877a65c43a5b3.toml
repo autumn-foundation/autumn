@@ -16,7 +16,7 @@ findings = [
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/repository.rs"
+file = "autumn/src/repository.rs"
 function = "autumn_web::repository::lock_dependent_children_for_update"
 
 [plan]

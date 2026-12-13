@@ -1,9 +1,9 @@
 # Commit-hook worker: index the stale after-hook recovery
 
 Harness: `extract_sql.py` writes the Postgres SQL that
-`crates/autumn-web/src/repository_commit_hooks.rs` ships as pgbench scripts, and the
+`autumn/src/repository_commit_hooks.rs` ships as pgbench scripts, and the
 queue schema from the shipped migrations (`MIGRATIONS_DIR`, default the full
-framework set `crates/autumn-web/migrations`; `SKIP_MIGRATIONS` leaves migrations out).
+framework set `autumn/migrations`; `SKIP_MIGRATIONS` leaves migrations out).
 `fixture.sql`, `report.sql`, `run.sh [T] [hist]`, `explain.sh`,
 `equivalence.sh` (+ `equivalence_cases.sql`), `write_cost.sh`, `migration.sh`.
 Artifacts: `baseline-<hist>.txt` and `explain-before-<hist>.txt` (the
@@ -47,10 +47,10 @@ The stale after-hook recovery filters
 There are two Postgres migration sets for the queue table, with the same
 version `20260515000000`:
 
-* `crates/autumn-web/repository_commit_hook_migrations` (the standalone set) makes
+* `autumn/repository_commit_hook_migrations` (the standalone set) makes
   `idx_autumn_repository_commit_hooks_pending_recovery` with
   `WHERE status IN ('pending_after_hook', 'after_hook_succeeded')`.
-* `crates/autumn-web/migrations` (`FRAMEWORK_MIGRATIONS`) makes the same name with
+* `autumn/migrations` (`FRAMEWORK_MIGRATIONS`) makes the same name with
   `WHERE status = 'pending_after_hook'`.
 
 An app that registers `FRAMEWORK_MIGRATIONS` runs it first. Diesel then
