@@ -375,7 +375,7 @@ pub struct SearchDocument {
     pub embed_text: Option<String>,
     /// Tenant the record belongs to, when the model is tenant-scoped. Backends
     /// must persist and filter on this so a search never crosses tenants.
-    pub tenant_id: Option<String>,
+    pub tenant_id: Option<crate::tenancy::TenantId>,
 }
 
 impl SearchDocument {
@@ -417,7 +417,7 @@ impl SearchDocument {
     /// Set the owning tenant.
     #[must_use]
     pub fn with_tenant(mut self, tenant_id: impl Into<crate::tenancy::TenantId>) -> Self {
-        self.tenant_id = Some(tenant_id.into().into_string());
+        self.tenant_id = Some(tenant_id.into());
         self
     }
 

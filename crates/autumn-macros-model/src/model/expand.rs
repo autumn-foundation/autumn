@@ -717,7 +717,9 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                     let __autumn_tenant =
                         ::autumn_web::search::SearchTextValue::search_text_value(&self.tenant_id);
                     if !__autumn_tenant.is_empty() {
-                        __autumn_doc.tenant_id = ::core::option::Option::Some(__autumn_tenant);
+                        __autumn_doc.tenant_id = ::core::option::Option::Some(
+                            ::autumn_web::tenancy::TenantId::from(__autumn_tenant),
+                        );
                     }
                 }
             } else {

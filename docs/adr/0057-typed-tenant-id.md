@@ -112,6 +112,11 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
      `""`. An explicit empty tenant in scope (`with_tenant("")`) keeps its
      own cache slot. The plugin sandbox key segment `-` is an encoding of
      absence inside a key, not a tenant value, so it stays.
+   - 4b: the last public fields that name a tenant hold `TenantId`:
+     `SearchDocument`, `LedgerRevision`, the log fields (`LogFields`) and
+     `QuotaExceeded`. An empty id given to the log context reads as no
+     tenant. A ledger revision keeps its stored value, `NULL` or `""`,
+     because its hash tells the two apart.
 
 ### Compatibility shims
 

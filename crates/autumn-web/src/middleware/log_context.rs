@@ -624,7 +624,10 @@ mod tests {
                     .cloned()
                     .expect("expected an event carrying the custom field")
             };
-            assert_eq!(fields.tenant_id.as_deref(), Some("acme"));
+            assert_eq!(
+                fields.tenant_id,
+                Some(crate::tenancy::TenantId::new("acme"))
+            );
             assert_eq!(
                 fields.fields.get("order_id").map(String::as_str),
                 Some("A-1001")

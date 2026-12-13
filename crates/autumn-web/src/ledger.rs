@@ -174,7 +174,10 @@ pub struct LedgerRevision {
     /// Table name of the ledgered model.
     pub table_name: String,
     /// Tenant scope, for revisions written by tenant-scoped repositories.
-    pub tenant_id: Option<String>,
+    ///
+    /// The value as stored. A revision is an audit record, and its hash
+    /// tells a `NULL` tenant from an empty one, so this field keeps both.
+    pub tenant_id: Option<crate::tenancy::TenantId>,
     /// Primary key of the record this revision belongs to.
     pub record_id: i64,
     /// Position of this revision in the record's chain, starting at 1.
@@ -209,7 +212,10 @@ impl LedgerRevision {
         revision_hash(&RevisionHashInput {
             prev_hash: self.prev_hash.as_deref(),
             table_name: &self.table_name,
-            tenant_id: self.tenant_id.as_deref(),
+            tenant_id: self
+                .tenant_id
+                .as_ref()
+                .map(crate::tenancy::TenantId::as_str),
             record_id: self.record_id,
             seq: self.seq,
             op: self.op,
@@ -1649,7 +1655,7 @@ pub async fn read_revisions_page(
         revisions.push(LedgerRevision {
             id: row.id,
             table_name: row.table_name,
-            tenant_id: row.tenant_id,
+            tenant_id: row.tenant_id.map(crate::tenancy::TenantId::from),
             record_id: row.record_id,
             seq: row.seq,
             op,
@@ -5677,7 +5683,7 @@ mod tests {
                     .push(LedgerRevision {
                         id: plan.seq,
                         table_name: append.table_name.to_owned(),
-                        tenant_id: append.tenant_id.map(str::to_owned),
+                        tenant_id: append.tenant_id.map(crate::tenancy::TenantId::from),
                         record_id: append.record_id,
                         seq: plan.seq,
                         op: append.op,
