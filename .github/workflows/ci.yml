@@ -1341,6 +1341,9 @@ jobs:
           df -h
           rm -rf target/tests
 
+  # Each `cargo xtask feature-lane <lane>` step runs the suites listed for
+  # that lane in xtask/src/feature_lanes.rs. A suite marked there with a
+  # pass-count check fails when its filter matches no test.
   test-features:
     name: Test ${{ matrix.lane }}
     needs: [lint, meta]
@@ -1407,24 +1410,14 @@ jobs:
         # `ledger-capture` is off by default, so `cargo test --workspace`
         # never compiles `ledger_capture.rs` or its tests. Its normalization
         # decides each query's fingerprint, and the Ledger profile gate keys
-        # on that fingerprint. `assert_ran`: a filter that matches nothing
+        # on that fingerprint. The pass-count check: a filter that matches nothing
         # exits 0.
-        run: |
-          set -euo pipefail
-          cargo test -p autumn-web --features ledger-capture --lib ledger_capture:: \
-            | tee "${RUNNER_TEMP}/ledger-capture-lib.log"
-          grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/ledger-capture-lib.log" \
-            || { echo "::error::no ledger_capture unit tests ran"; exit 1; }
+        run: cargo xtask feature-lane ledger-capture
       - name: Run ledger-capture unit tests under SQLite (EXPLAIN QUERY PLAN)
         if: matrix.lane == 'ledger-sqlite'
         # The SQLite planner compiles only with `sqlite`. The same features as
         # the capture below, so the step shares its build of autumn-web.
-        run: |
-          set -euo pipefail
-          cargo test -p autumn-web --features "sqlite,test-support,storage,ledger-capture" --lib ledger_capture:: \
-            | tee "${RUNNER_TEMP}/ledger-sqlite-lib.log"
-          grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/ledger-sqlite-lib.log" \
-            || { echo "::error::no ledger_capture unit tests ran"; exit 1; }
+        run: cargo xtask feature-lane ledger-sqlite
       - name: Ledger capture of the SQLite suites, and the ledger gate
         if: matrix.lane == 'ledger-sqlite'
         # The Docker sweep reaches only Postgres. A statement that runs only
@@ -1484,10 +1477,7 @@ jobs:
         # `markdown` + `maud`) nor the `markdown::user_content` doctests. That
         # corpus IS the safety guarantee for user-submitted rich text
         # (issue #1255), so it has to run in a lane that blocks merge.
-        run: |
-          cargo test -p autumn-web --features markdown --test integration_tests rich_text
-          cargo test -p autumn-web --features markdown --lib markdown::
-          cargo test -p autumn-web --features markdown --doc markdown::
+        run: cargo xtask feature-lane markdown
       - name: Run constela-gated tests (generated-UI allowlist)
         if: matrix.lane == 'constela'
         # `constela` is not a default feature, so the `test` job's `cargo test
@@ -1507,12 +1497,7 @@ jobs:
         #
         # `constela_memory` is its own binary (a counting global allocator).
         # It checks that a hostile document uses bounded peak memory (#2626).
-        run: |
-          cargo test -p autumn-web --features constela --lib constela::
-          cargo test -p autumn-web --features constela --doc constela
-          cargo test -p autumn-web --features constela --test integration_tests constela
-          cargo test -p autumn-web --features "constela,markdown" --test integration_tests constela
-          cargo test -p autumn-web --features constela --test constela_memory
+        run: cargo xtask feature-lane constela
       - name: Run inbound-mail-gated tests (untrusted MIME parsing)
         if: matrix.lane == 'inbound-mail'
         # `inbound-mail` and its provider aliases are not default features, so
@@ -1521,9 +1506,7 @@ jobs:
         # (`#![cfg(feature = "inbound-mail")]`). That module parses attacker-
         # controlled RFC 5322 / MIME bodies on an unauthenticated webhook route
         # — hostile-input regressions there have to block merge (issue #1611).
-        run: |
-          cargo test -p autumn-web --features "inbound-mail,inbound-mailgun,inbound-ses,mail" --lib inbound_mail
-          cargo test -p autumn-web --features "inbound-mail,inbound-mailgun,inbound-ses,mail,test-support" --test integration_tests inbound_mail
+        run: cargo xtask feature-lane inbound-mail
       - name: Run i18n-gated tests (translatable model fields)
         if: matrix.lane == 'i18n'
         # `i18n` is not a default feature, so the `test` job's `cargo test
@@ -1535,10 +1518,7 @@ jobs:
         # the (non-blocking, Codecov-driven) coverage job. The Docker-gated
         # round-trip tests in `translatable_model` are swept separately by the
         # `test-docker` job.
-        run: |
-          cargo test -p autumn-web --features i18n --lib i18n::
-          cargo test -p autumn-web --features "i18n,test-support" --test integration_tests translatable
-          cargo test -p autumn-web --features "i18n,test-support" --test integration_tests nul_message_i18n
+        run: cargo xtask feature-lane i18n
       - name: Run plugin-sandbox tests (untrusted-plugin containment)
         if: matrix.lane == 'plugin-sandbox'
         # `plugin-sandbox` is not a default feature, so `cargo test --workspace`
@@ -1552,10 +1532,7 @@ jobs:
         #
         # `test-support` supplies the shared WAT guest corpus; `wat` (a dev
         # dependency) compiles it, so no `wasm32-wasip1` toolchain is needed.
-        run: |
-          cargo test -p autumn-web --features plugin-sandbox --lib plugin_sandbox
-          cargo test -p autumn-web --features "plugin-sandbox,test-support" --test integration_tests plugin_sandbox
-          cargo test -p autumn-web --features plugin-sandbox --doc plugin_sandbox
+        run: cargo xtask feature-lane plugin-sandbox
 
       - name: Run system-test harness (non-browser) tests
         if: matrix.lane == 'system-tests'
@@ -1568,9 +1545,7 @@ jobs:
         # loop, `SystemTest::layer`) stay covered on purpose. The `#[ignore]`d
         # browser tests need Chromium and run in publish-gate.yml's
         # browser-provisioned job.
-        run: |
-          cargo test -p autumn-web --features system-tests --lib system_test::
-          cargo test -p autumn-web --features system-tests --test integration_tests system_test_api
+        run: cargo xtask feature-lane system-tests
       - name: Run redis-TLS-gated tests (rediss:// CryptoProvider guard)
         if: matrix.lane == 'redis-tls'
         # `redis` and `ws` are not `autumn-web` default features. The `test`
@@ -1592,38 +1567,7 @@ jobs:
         # Linux only: the assertions are about process-global state and fork
         # isolation, neither of which is platform-specific, and `rusty_fork`
         # re-execs the test binary — cheapest on the fast runner.
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          cargo test -p autumn-web --features "redis,ws" --lib redis_tls:: \
-            | tee "${RUNNER_TEMP}/redis-tls.log"
-          assert_ran "${RUNNER_TEMP}/redis-tls.log" "autumn-web redis_tls unit tests"
-          cargo test -p autumn-cache-redis --lib \
-            | tee "${RUNNER_TEMP}/cache-redis.log"
-          assert_ran "${RUNNER_TEMP}/cache-redis.log" "autumn-cache-redis unit tests"
-          # Same reasoning, same lane: `redis_page_spans` is the pure
-          # pagination arithmetic behind the job-admin enqueued page (#1186),
-          # and it is `#[cfg(feature = "redis")]` with no Docker, so the
-          # Docker step's `--ignored` run skips it and only the same
-          # unification coincidence runs it today. Same feature set as the
-          # redis_tls run above so both share one autumn-web build.
-          cargo test -p autumn-web --features "redis,ws" --lib job::tests::redis_page_spans \
-            | tee "${RUNNER_TEMP}/redis-page-spans.log"
-          assert_ran "${RUNNER_TEMP}/redis-page-spans.log" "redis_page_spans unit tests"
-          # Issue #3061: the Redis idempotency store on a current-thread
-          # runtime. It used `block_in_place`, which panics there. No Docker:
-          # the store points at a closed port and must fail closed.
-          cargo test -p autumn-web --features "redis,ws" --lib idempotency::tests::redis_store_on_current_thread \
-            | tee "${RUNNER_TEMP}/redis-idempotency-current-thread.log"
-          assert_ran "${RUNNER_TEMP}/redis-idempotency-current-thread.log" "redis idempotency current-thread test"
-          # The Redis PING health indicator (#3059): fake RESP servers, no
-          # Docker. Named here so it does not run only by feature unification.
-          cargo test -p autumn-web --features "redis,ws" --lib redis_health:: \
-            | tee "${RUNNER_TEMP}/redis-health.log"
-          assert_ran "${RUNNER_TEMP}/redis-health.log" "redis_health unit tests"
+        run: cargo xtask feature-lane redis-tls
       - name: Run direct-TLS (HTTPS) tests
         if: matrix.lane == 'tls'
         # `tls` is not a default feature, so the `test` job's workspace `cargo
@@ -1647,74 +1591,17 @@ jobs:
         # checked for a non-zero pass count: `cargo test` exits 0 when a filter
         # matches NOTHING, so a cfg drift that stopped compiling these modules
         # in would otherwise leave this step green with zero HTTPS coverage.
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          cargo test -p autumn-web --features tls --lib tls:: \
-            | tee "${RUNNER_TEMP}/tls-lib.log"
-          assert_ran "${RUNNER_TEMP}/tls-lib.log" "autumn-web tls unit tests"
-          cargo test -p autumn-web --features "tls,ws,test-support" \
-            --test integration_tests tls_serving:: | tee "${RUNNER_TEMP}/tls-serving.log"
-          assert_ran "${RUNNER_TEMP}/tls-serving.log" "tls_serving"
-          cargo test -p autumn-web --features "tls,ws,test-support" \
-            --test integration_tests tls_app_surface:: | tee "${RUNNER_TEMP}/tls-surface.log"
-          assert_ran "${RUNNER_TEMP}/tls-surface.log" "tls_app_surface"
-          # ALPN `h2` negotiation and `wss://` over h2 extended CONNECT (#2321).
-          cargo test -p autumn-web --features "tls,ws,test-support" \
-            --test integration_tests tls_alpn:: | tee "${RUNNER_TEMP}/tls-alpn.log"
-          assert_ran "${RUNNER_TEMP}/tls-alpn.log" "tls_alpn"
-          # The custom-domain SNI resolver + certificate cache (#1635) need
-          # `tls` to compile at all, so the default `test` lane runs only the
-          # feature-free half of `custom_domains`. Run the whole module here.
-          cargo test -p autumn-web --features "tls,ws,test-support" \
-            --test integration_tests custom_domains:: | tee "${RUNNER_TEMP}/custom-domains.log"
-          assert_ran "${RUNNER_TEMP}/custom-domains.log" "custom_domains"
+        run: cargo xtask feature-lane tls
       - name: Run HTTP/3 tests
         if: matrix.lane == 'http3'
         # `http3` is not a default feature, so no other lane compiles the
         # QUIC listener or its suite. The suite talks to the real listener
         # with an in-process h3-quinn client: no Docker, no `curl --http3`.
-        # `assert_ran` fails the step when a filter matches no test.
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          cargo test -p autumn-web --features "http3,test-support" --lib -- http3:: h3_server:: tls::tests::quic \
-            | tee "${RUNNER_TEMP}/http3-lib.log"
-          assert_ran "${RUNNER_TEMP}/http3-lib.log" "autumn-web http3 unit tests"
-          cargo test -p autumn-web --features "http3,test-support" \
-            --test integration_tests http3_serving:: | tee "${RUNNER_TEMP}/http3-serving.log"
-          assert_ran "${RUNNER_TEMP}/http3-serving.log" "http3_serving"
+        # The pass-count check fails the step when a filter matches no test.
+        run: cargo xtask feature-lane http3
       - name: Run iroh tests
         if: matrix.lane == 'iroh'
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          # `mcp` compiles the MCP host guard test. That test and the router
-          # test check a host that the iroh handshake verified. `h3_server::`
-          # is the h3 core that iroh shares with `http3`.
-          cargo test -p autumn-web --features "iroh,test-support,mcp" --lib -- \
-            iroh:: h3_server:: cluster::transport::iroh_transport:: \
-            config::tests::iroh config::tests::cluster_iroh \
-            config::tests::env_override_sets_iroh config::tests::parse_iroh \
-            config::tests::an_empty_relay config::tests::a_bad_iroh_section \
-            router::tests::trusted_host_accepts_a_host_the_transport_verified \
-            mcp::tests::the_host_guard_accepts_a_host_the_transport_verified \
-            | tee "${RUNNER_TEMP}/iroh-lib.log"
-          assert_ran "${RUNNER_TEMP}/iroh-lib.log" "autumn-web iroh unit tests"
-          # `autumn iroh` and `iroh://` URLs in the CLI. No default build has
-          # the CLI's `iroh` feature, so only this lane runs these.
-          cargo test -p autumn-cli --features iroh --bin autumn -- iroh:: \
-            | tee "${RUNNER_TEMP}/iroh-cli.log"
-          assert_ran "${RUNNER_TEMP}/iroh-cli.log" "autumn-cli iroh unit tests"
+        run: cargo xtask feature-lane iroh
       - name: Run ACME-gated tests (certificate provisioning + renewal)
         if: matrix.lane == 'acme'
         # `acme` is not a default feature either, so the `test` job's workspace
@@ -1731,29 +1618,12 @@ jobs:
         # `acme` implies `tls`, so this step deliberately runs only the ACME
         # suites rather than rebuilding and re-running those.
         #
-        # Linux only, and `assert_ran` for the same two reasons the `tls` lane
+        # Linux only, and the pass-count check for the same two reasons the `tls` lane
         # gives: the renewal tests wait on real elapsed time, and `cargo test`
         # exits 0 when a filter matches NOTHING — so a cfg drift that stopped
         # compiling these modules in would otherwise leave this step green with
         # zero ACME coverage.
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          cargo test -p autumn-web --features acme --lib acme:: \
-            | tee "${RUNNER_TEMP}/acme-lib.log"
-          assert_ran "${RUNNER_TEMP}/acme-lib.log" "autumn-web acme unit tests"
-          cargo test -p autumn-web --features acme \
-            --test integration_tests acme_end_to_end:: | tee "${RUNNER_TEMP}/acme-e2e.log"
-          assert_ran "${RUNNER_TEMP}/acme-e2e.log" "acme_end_to_end"
-          # Per-tenant custom-domain issuance, renewal, offboarding and the
-          # retention prune (#1635) — `acme`-gated, so nothing else compiles it.
-          cargo test -p autumn-web --features "acme,test-support" \
-            --test integration_tests custom_domain_issuance:: \
-            | tee "${RUNNER_TEMP}/custom-domain-issuance.log"
-          assert_ran "${RUNNER_TEMP}/custom-domain-issuance.log" "custom_domain_issuance"
+        run: cargo xtask feature-lane acme
       - name: Run real-ACME (Pebble) end-to-end test
         # Issue #1863, deferred from #1608/PR #1858: every ACME test above
         # drives `instant-acme` against `acme_fake_ca`, an in-process stand-in
@@ -1781,40 +1651,14 @@ jobs:
         # test in this filter, and it binds Pebble's fixed HTTP-01 port
         # (5002) directly, so it must not run concurrently with itself.
         if: matrix.lane == 'acme'
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          cargo test -p autumn-web --features acme-pebble \
-            --test integration_tests acme_pebble:: -- --ignored \
-            | tee "${RUNNER_TEMP}/acme-pebble.log"
-          assert_ran "${RUNNER_TEMP}/acme-pebble.log" "acme_pebble"
+        run: cargo xtask feature-lane acme-pebble
       - name: Run SLA-gated tests (business-time obligations)
         if: matrix.lane == 'sla'
         # `sla` (#1826) is not a default feature, so the `test` job compiles
         # none of its suites. The `sim_sla*` modules are determinism tests, so
         # they run at `--test-threads=1`, as in the `test` job's `sim` shard.
-        # `assert_ran`: a filter that matches nothing exits 0.
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          cargo test -p autumn-web --features sla --lib sla:: | tee "${RUNNER_TEMP}/sla-lib.log"
-          assert_ran "${RUNNER_TEMP}/sla-lib.log" "autumn-web sla unit tests"
-          cargo test -p autumn-web --features sla --doc sla
-          cargo test -p autumn-web --features sla --test integration_tests sla_obligation_macro:: \
-            | tee "${RUNNER_TEMP}/sla-macro.log"
-          assert_ran "${RUNNER_TEMP}/sla-macro.log" "sla_obligation_macro"
-          cargo test -p autumn-web --features sla --test integration_tests sim_sla -- --test-threads=1 \
-            | tee "${RUNNER_TEMP}/sim-sla.log"
-          assert_ran "${RUNNER_TEMP}/sim-sla.log" "sim_sla"
-          cargo test -p autumn-web --features sla --test integration_tests compile_fail::obligation \
-            | tee "${RUNNER_TEMP}/sla-compile-fail.log"
-          assert_ran "${RUNNER_TEMP}/sla-compile-fail.log" "obligation_compile_fail_tests"
+        # The pass-count check: a filter that matches nothing exits 0.
+        run: cargo xtask feature-lane sla
       - name: Set up Node for the WebMCP shim cases
         if: matrix.lane == 'webmcp'
         # The free-disk step removes /opt/hostedtoolcache. The shim cases
@@ -1827,24 +1671,11 @@ jobs:
         # `webmcp` (#2619) is off by default. The todo-app example turns it on,
         # so `cargo test --workspace` compiles it today by feature unification.
         # That is accidental. Name it here so the suite stays covered on
-        # purpose. `assert_ran`: a filter that matches nothing exits 0. The
+        # purpose. The pass-count check: a filter that matches nothing exits 0. The
         # browser cases need Chromium and run in publish-gate.yml.
         env:
           AUTUMN_REQUIRE_NODE: "1"
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          cargo test -p autumn-web --features webmcp --lib -- webmcp agent_authority \
-            | tee "${RUNNER_TEMP}/webmcp-lib.log"
-          assert_ran "${RUNNER_TEMP}/webmcp-lib.log" "autumn-web webmcp unit tests"
-          cargo test -p autumn-web --features webmcp --test integration_tests webmcp \
-            | tee "${RUNNER_TEMP}/webmcp-integration.log"
-          assert_ran "${RUNNER_TEMP}/webmcp-integration.log" "webmcp integration tests"
-          grep -q 'shim_behaviour_cases_pass_under_node ... ok' "${RUNNER_TEMP}/webmcp-integration.log" \
-            || { echo "::error::the WebMCP shim cases did not run"; exit 1; }
+        run: cargo xtask feature-lane webmcp
       - name: Run REPL-gated tests (console Rhai prompt)
         if: matrix.lane == 'repl'
         # `repl` (#2148) is off by default, so the `test` job compiles none of
@@ -1852,24 +1683,7 @@ jobs:
         # REPL registration of every `#[model]` and `#[repository]` in that
         # binary. The Docker tests read a live Postgres table; the bare Docker
         # sweep does not build `repl`, so they run here only.
-        run: |
-          set -euo pipefail
-          assert_ran() {
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "$1" \
-              || { echo "::error::no tests ran for $2 — the suite is no longer compiled in"; exit 1; }
-          }
-          cargo test -p autumn-web --features repl --lib repl:: | tee "${RUNNER_TEMP}/repl-lib.log"
-          assert_ran "${RUNNER_TEMP}/repl-lib.log" "autumn-web repl unit tests"
-          # SQLite cannot stop a running statement, so the prompt sets no call
-          # limit there. Only this build compiles that branch.
-          cargo test -p autumn-web --features "repl,sqlite" --lib repl:: \
-            | tee "${RUNNER_TEMP}/repl-sqlite-lib.log"
-          assert_ran "${RUNNER_TEMP}/repl-sqlite-lib.log" "autumn-web repl unit tests on SQLite"
-          cargo test -p autumn-web --features "repl,test-support" --test integration_tests repl_ \
-            -- --include-ignored | tee "${RUNNER_TEMP}/repl-integration.log"
-          assert_ran "${RUNNER_TEMP}/repl-integration.log" "repl integration tests"
-          grep -q 'repl_reads_a_live_table ... ok' "${RUNNER_TEMP}/repl-integration.log" \
-            || { echo "::error::the REPL Docker test did not run"; exit 1; }
+        run: cargo xtask feature-lane repl
 
   # The Docker/testcontainer sweep runs as its own job rather than as the last
   # step of `test` (#1747). As step 16 of that job it inherited a disk already
