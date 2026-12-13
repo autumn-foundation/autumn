@@ -2,14 +2,14 @@
 //!
 //! `crates/autumn-web/src/job/tests.rs`'s job-admin Docker tests are `--lib` unit tests: they
 //! drive crate-private types, so the consolidated `integration_tests` sweep
-//! cannot reach them. The Docker sweep (xtask/src/docker_sweep.rs) names them by two prefix filters
+//! cannot reach them. The Docker sweep (`xtask/src/docker_sweep.rs`) names them by two prefix filters
 //! instead. A test renamed off those prefixes would compile, pass locally, and
 //! never run in CI — the pass-count check beside the invocation only catches
 //! the whole lane going empty, not one test dropping out.
 
 use std::path::{Path, PathBuf};
 
-/// Prefixes the Docker sweep (xtask/src/docker_sweep.rs) passes as libtest filters.
+/// Prefixes the Docker sweep (`xtask/src/docker_sweep.rs`) passes as libtest filters.
 /// The list of runs of the `test-docker` job.
 const SWEEP: &str = "xtask/src/docker_sweep.rs";
 

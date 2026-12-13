@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// Full test paths that the Docker sweep (xtask/src/docker_sweep.rs) passes as libtest filters.
+/// Full test paths that the Docker sweep (`xtask/src/docker_sweep.rs`) passes as libtest filters.
 const CI_FILTERS: [&str; 9] = [
     "migrate::tests::migration_blocked_by_a_held_lock_fails_fast_after_retries",
     "migrate::tests::migration_retry_applies_after_the_lock_is_released",

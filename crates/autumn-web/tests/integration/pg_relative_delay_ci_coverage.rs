@@ -4,7 +4,7 @@
 //! `crates/autumn-web/src/job/tests.rs`'s Postgres relative-delay Docker tests are `--lib`
 //! unit tests: they drive crate-private types (`PgDueAt`, `pg_enqueue_job_at`,
 //! `pg_enqueue_on_conn_at`), so the consolidated `integration_tests` sweep
-//! cannot reach them. The Docker sweep (xtask/src/docker_sweep.rs) names them by full test path
+//! cannot reach them. The Docker sweep (`xtask/src/docker_sweep.rs`) names them by full test path
 //! instead of a shared `pg_` prefix — job/tests.rs carries ~30 other ignored
 //! `pg_*` tests that prefix would also revive. A renamed test would compile,
 //! pass locally, and never run in CI — the pass-count check beside the
@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// Full test paths the Docker sweep (xtask/src/docker_sweep.rs) passes as libtest filters.
+/// Full test paths the Docker sweep (`xtask/src/docker_sweep.rs`) passes as libtest filters.
 const CI_FILTERS: [&str; 3] = [
     "job::tests::pg::pg_relative_delay_computes_run_at_on_the_database_clock",
     "job::tests::pg::pg_on_conn_relative_delay_ignores_how_long_the_transaction_was_already_open",
