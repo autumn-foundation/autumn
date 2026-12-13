@@ -3083,9 +3083,11 @@ jobs:
           cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: parse_canary_verdict \
             | tee "$RUNNER_TEMP/cli-canary-verdict-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-canary-verdict-cov.log"
-          # Same gap for `autumn slo check` (`slo::check::`): the log grader,
-          # the report and the exit codes. Check the count.
-          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: \
+          # Same gap for `autumn slo check` and `autumn slo replay`
+          # (`slo::check::`, `slo::replay::`, plus the replay clap parse test):
+          # the log grader, the alert replay, the reports and the exit codes.
+          # Check the count.
+          cargo llvm-cov --no-report -p autumn-cli --bin autumn -- slo::check:: slo::replay:: parse_slo_replay \
             | tee "$RUNNER_TEMP/cli-slo-check-cov.log"
           grep -Eq "test result: ok\. [1-9][0-9]* passed" "$RUNNER_TEMP/cli-slo-check-cov.log"
           # Same gap for `autumn logs triage` (`logs_triage::`, plus its clap

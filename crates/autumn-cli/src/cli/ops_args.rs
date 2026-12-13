@@ -227,6 +227,25 @@ pub enum SloCommands {
         #[arg(long, value_name = "FILE")]
         log: PathBuf,
     },
+    /// Replay the burn-rate alerts over a request log: when would they fire?
+    ///
+    /// Runs the three alerts `autumn slo generate` writes for each SLO
+    /// (14.4x over 1h/5m, 6x over 6h/30m, 1x over 3d/6h) once a minute over
+    /// the log's timestamps, with exact counts and no Prometheus. Prints when
+    /// each alert would have fired and resolved, and its peak burn rate.
+    /// Exit 0 when no page alert fires, 2 when one does, 1 when the config or
+    /// the log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn slo replay --log incident.log
+    ///   kubectl logs deploy/shop --since=24h | autumn slo replay --log -
+    #[command(verbatim_doc_comment)]
+    Replay {
+        /// The request log. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+    },
 }
 
 #[derive(clap::Args)]
