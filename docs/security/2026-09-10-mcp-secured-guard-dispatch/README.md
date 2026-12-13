@@ -34,7 +34,7 @@ surface calls out.
 
 ## 🧪 Reproduction attempt → negative result
 
-Test: `autumn/tests/integration/mcp_secured_guard.rs`:
+Test: `crates/autumn-web/tests/integration/mcp_secured_guard.rs`:
 - `secured_guard_rejects_an_unauthenticated_mcp_tool_call`
 - `secured_guard_allows_an_authenticated_mcp_tool_call`
 
@@ -60,20 +60,20 @@ before the reproduction attempt below ran for real.)
 ## 🔎 Root cause of the fail-safe behavior
 
 `#[secured]` expands to a hidden `FromRequestParts` parameter inserted ahead
-of the handler's own parameters (`autumn-macros/src/secured.rs`) — it is part
+of the handler's own parameters (`crates/autumn-macros/src/secured.rs`) — it is part
 of the handler's real type signature, not a body statement, so axum resolves
 it during extraction for *any* caller that reaches the handler through the
 router, regardless of how the request was constructed.
 
 `autumn_web::mcp::serve_tools_call` dispatches every `tools/call` through
-`server.dispatch.clone().oneshot(request)` (`autumn/src/mcp.rs:2157`) —
+`server.dispatch.clone().oneshot(request)` (`crates/autumn-web/src/mcp.rs:2157`) —
 `server.dispatch` is documented as "the fully-assembled application router"
 and there is exactly one call site of `McpServer::new`/`build_mcp_router`, so
 there is no registration path (`#[api_doc(mcp)]`, `expose_all_as_mcp()`,
 manual `mount_mcp`) that calls a handler function directly instead of going
 through the real tower/axum `Service` stack.
 
-`mcp::build_request` (`autumn/src/mcp.rs:2700-2824`) reconstructs the
+`mcp::build_request` (`crates/autumn-web/src/mcp.rs:2700-2824`) reconstructs the
 synthetic dispatched request from the caller's own headers via
 `FORWARDED_HEADERS`, explicitly including `Cookie` ("session-based
 `#[secured]` routes / session tenancy") and `Authorization` — so whatever
@@ -90,8 +90,8 @@ of the handler itself, so it has no "wrapped around" surface to skip.
 ## 🩹 Fix
 
 None — no bug found. Regression test added at
-`autumn/tests/integration/mcp_secured_guard.rs`, registered in
-`autumn/tests/integration/mod.rs` under `#[cfg(feature = "mcp")]`. The test
+`crates/autumn-web/tests/integration/mcp_secured_guard.rs`, registered in
+`crates/autumn-web/tests/integration/mod.rs` under `#[cfg(feature = "mcp")]`. The test
 pins the actual mechanism (`isError: true` with no leaked body on rejection;
 the real response on success) so it fails loudly — not vacuously — if a
 future change to MCP dispatch, `#[secured]`'s expansion, or `build_request`'s

@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/derivation.rs"
+file = "crates/autumn-web/src/derivation.rs"
 function = "autumn_web::derivation::lock_state_table"
 
 [plan]

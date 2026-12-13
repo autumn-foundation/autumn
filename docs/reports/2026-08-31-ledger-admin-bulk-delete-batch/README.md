@@ -2,13 +2,13 @@
 
 ## 🎯 Workload
 
-`POST /admin/{slug}/actions` (`autumn-admin-plugin/src/routes.rs`,
+`POST /admin/{slug}/actions` (`crates/autumn-admin-plugin/src/routes.rs`,
 `model_action`) is the admin panel's bulk-action endpoint: it parses a form
 body carrying `action=<name>` plus a **repeated, uncapped** `ids=<id>` field
 (one entry per row an operator selected in the list view), then calls
 `model.execute_action(&pool, &action, ids)`.
 
-[`AdminModel::execute_action`](../../../autumn-admin-plugin/src/traits.rs)
+[`AdminModel::execute_action`](../../../crates/autumn-admin-plugin/src/traits.rs)
 (the default every model gets unless it overrides the method) dispatches
 `"delete"`/`"restore"`/`"purge"` by looping over `ids` and calling the
 model's single-row `delete`/`restore`/`purge` once per id:
@@ -24,7 +24,7 @@ model's single-row `delete`/`restore`/`purge` once per id:
 }
 ```
 
-[`TokenAdminModel`](../../../autumn-admin-plugin/src/tokens.rs) (the
+[`TokenAdminModel`](../../../crates/autumn-admin-plugin/src/tokens.rs) (the
 built-in admin model for scoped API tokens, `/admin/api-tokens/`) doesn't
 override `execute_action`, so it inherits this loop. Its `delete()` is a
 full `pool.get()` + single-row `UPDATE ... WHERE id = $1` round trip
@@ -33,7 +33,7 @@ service tokens in the admin list and clicking "Delete selected" cost one
 statement, and one connection checkout, **per token**, not per click.
 
 **Fixture**: a 50,000-row `api_tokens` table (the real schema from
-`autumn-admin-plugin/tests/token_admin_db.rs`'s `CREATE_TABLE_SQL`, included
+`crates/autumn-admin-plugin/tests/token_admin_db.rs`'s `CREATE_TABLE_SQL`, included
 verbatim so the fixture can't drift from what the admin UI actually
 manages). Skewed `principal_id` cardinality (80% of rows land on 400 repeat
 principals — services with many issued tokens — 20% are one-off long-tail
@@ -114,7 +114,7 @@ via `WHERE id = ANY($1)`."
 
 ## 🔧 Change
 
-`autumn-admin-plugin/src/tokens.rs`: `TokenAdminModel` now overrides
+`crates/autumn-admin-plugin/src/tokens.rs`: `TokenAdminModel` now overrides
 `execute_action`. The `"delete"` branch issues one
 `UPDATE api_tokens SET revoked_at = NOW() AT TIME ZONE 'utc' WHERE id = ANY($1) AND revoked_at IS NULL`
 bound to the full `ids: Vec<i64>`, and returns `ids.len()` — matching the

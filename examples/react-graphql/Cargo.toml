@@ -15,7 +15,7 @@ name = "react-graphql"
 path = "src/main.rs"
 
 [dependencies]
-autumn-web = { path = "../../autumn" }
+autumn-web = { path = "../../crates/autumn-web" }
 # The GraphQL executor. Default features are off: `graphiql`/`playground`
 # ship HTML that loads scripts from a CDN, which the framework's default
 # `script-src 'self'` CSP would block anyway, and `tempfile` is only for
@@ -34,7 +34,7 @@ tracing = "0.1"
 validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
-autumn-web = { path = "../../autumn", features = ["test-support"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["test-support"] }
 example-e2e = { path = "../../example-e2e" }
 tokio = { workspace = true }
 

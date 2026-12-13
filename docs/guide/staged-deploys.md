@@ -338,7 +338,179 @@ async fn handler(canary: CanaryRoute) -> String {
 The extractor never fails — a missing or non-truthy header means
 `routed_to_canary == false`.
 
-### 4. Roll back cleanly
+### 4. Decide from the latency distribution
+
+One percentile hides a lot: a canary can keep stable's p99 while its median
+doubles, or grow a second hump of slow requests under p99.
+`autumn canary verdict` compares the whole latency distribution of two request
+logs and tells you whether the canary is slower:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log
+```
+
+```text
+🍂 Canary verdict
+                requests        p50        p90        p99
+   stable          20000     53.0ms     90.9ms     98.5ms
+   canary           1000     61.0ms     90.9ms     98.5ms
+
+   Slowdown 0.159  (chance allows 0.049 at significance 0.01)
+   Speedup  0.019
+
+   ❌ SLOWER: at some latency, 15.9% fewer of the canary's requests had finished than stable's. Roll back.
+```
+
+Each log line is a number of milliseconds, a JSON access-log line with a
+`duration_ms` field (top level or under `fields`), or a text access-log line
+with `duration_ms: ` (the pretty format) or `duration_ms=`. Point it at the access logs of the two cohorts, or at a
+file of latencies you exported from anywhere else. Each log is streamed into a
+fixed-memory `DdSketch` from `autumn-sketch`, and
+the two are compared with a one-sided Kolmogorov-Smirnov test
+(`autumn_sketch::drift`). A canary that got *faster* never fails it.
+
+The command exits `0` when the canary is not slower, `2` when it is, and `1`
+when a log cannot be read, so a pipeline step can gate on it. `--significance`
+sets the false-alarm rate (default `0.01`). `--rollback` also writes the
+rollback flag below when the canary is slower.
+
+#### Which route got slower?
+
+The whole-log test can miss a slow route that carries little traffic. Here
+`/search` is 2% of requests and ten times slower on the canary, and the
+whole log is still within chance. `--by-route` keeps one sketch per
+`METHOD route` (the `method` and `route` fields of the access log) and tests
+each one on its own:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --by-route
+```
+
+```text
+🍂 Canary verdict by route
+      route             stable   canary p50 stable→canary p99 stable→canary  slowdown   allowed
+   ❌ GET /search           40       40    10.1ms→100.5ms    19.9ms→198.4ms     0.900     0.378
+   ✅ (all routes)        2045     2045     10.9ms→10.9ms    19.9ms→100.5ms     0.018     0.053
+   ✅ GET /items/{id}     2000     2000     10.1ms→10.1ms     19.9ms→19.9ms     0.000     0.053
+   ·  POST /login            5        5     30.0ms→30.0ms     30.0ms→30.0ms   too few         -
+
+   3 key(s) tested at significance 3.33e-3 each (0.01 overall, Bonferroni); keys with fewer than 30 requests on either side are not tested.
+
+   ❌ SLOWER: GET /search. Roll back.
+```
+
+Testing many routes at one significance would call some route slower by
+chance alone, so the significance is split evenly over the keys tested
+(the Bonferroni correction): the chance that any key is called slower when
+none is stays at `--significance`. A route needs `--min-requests` (default
+`30`) in each log to be tested. Past `--max-routes` (default `256`) keys, the
+rest share one `(other routes)` sketch, so a log of raw paths still runs in
+bounded memory. The canary log keeps the routes the stable log kept, so
+`(other routes)` holds the same routes on both sides. Lines without a route, such as bare numbers, are grouped
+under `(no route)`. The exit codes and `--rollback` work as above, and the
+rollback reason names the slower routes.
+
+#### Did the canary fail more requests?
+
+A canary that answers `500` at once is not slower. Its failed requests finish
+*sooner* than stable's, so the latency test passes it. `--errors` also counts
+the `status` field of every access-log line and fails the canary when it
+answers `5xx` more often than stable:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --errors
+```
+
+```text
+🍂 Canary verdict
+                requests        p50        p90        p99
+   stable          20000     33.5ms     55.2ms     83.9ms
+   canary           1000     33.5ms     56.3ms     83.9ms
+
+   Slowdown 0.015  (chance allows 0.053 at significance 0.005)
+   Speedup  0.028
+   5xx      stable 39/20000 (0.19%)  canary 18/1000 (1.80%)
+            p = 7.3e-11  (more errors when p < 0.005)
+   (each test at significance 0.005, 0.01 overall)
+
+   ❌ MORE ERRORS: 1.80% of the canary's requests were 5xx, against 0.19% of stable's. Roll back.
+   ✅ NOT SLOWER: the canary's latencies are within chance of stable's.
+```
+
+The same logs without `--errors` exit `0`. The error test is a one-sided
+Fisher exact test: the chance, if both versions failed at one shared rate,
+that the canary would hold this many of the errors. It is exact at every
+size, so one `500` among a thousand canary requests is within chance and
+eighteen are not, and a canary that fails *less* never fails it. Each test runs at half of
+`--significance`, so the chance of a false alarm from either stays at
+`--significance`. Both logs need a `status` field on their lines; bare
+numbers have none, and the command exits `1`. The exit codes are as above
+(`2` when either test fails), and `--rollback` names every test that failed.
+`--errors` cannot be combined with `--by-route` yet.
+
+#### Which errors are new?
+
+A canary can be as fast as stable and still fail requests stable never
+failed. `autumn logs triage` groups the warnings and errors of a log into
+families and, with `--baseline`, marks the families the baseline lacks:
+
+```bash
+autumn logs triage --log canary.log --baseline stable.log
+```
+
+```text
+canary.log: 4 families in 430 WARN or ERROR events (4032 lines read)
+
+  1. ERROR  shop::users  x193  (44.9%)  baseline 210
+     user <*> not found
+     e.g. user 58272 not found
+     first 2026-12-09T10:16:54Z (line 15), last 2026-12-09T10:58:55Z (line 4030)
+
+  ...
+
+  4. ERROR  shop::checkout  x32  (7.4%)  NEW
+     template render failed: missing field `tax_total` on Order <*>
+     e.g. template render failed: missing field `tax_total` on Order 881
+     first 2026-12-09T10:08:57Z (line 169), last 2026-12-09T10:31:40Z (line 3834)
+
+Verdict: 1 new family not in the baseline.
+```
+
+It reads Autumn's JSON or text log (colours and span prefixes are skipped)
+and keeps `WARN` and `ERROR` events (`--level error` keeps `ERROR` only).
+Every word that holds a digit becomes `<*>`, so ids, UUIDs, durations and
+addresses fold into one template. Templates of the same level and target
+whose word sets overlap by at least `--similarity` (default `0.7`) are one
+family, so a message with an optional suffix such as ` (retrying)` is not
+counted twice. A family is `NEW` when no baseline family of the same level
+and target overlaps it that much.
+
+Panics are grouped by where they happened. With `RUST_BACKTRACE=1`, Autumn's
+panic event carries a `backtrace` field. Its frames are not words of the
+template, because every panic shares most of them. The first frame past the
+panic machinery is the family's panic site, printed under the template:
+
+```text
+  2. ERROR  autumn_web::reporting  x12  (2.8%)  NEW
+     handler panic captured: index out of bounds: the len is <*> but the index is <*>
+     at shop::orders::show::{closure#0}
+```
+
+Two panics at different sites are two families, even with the same message.
+A baseline family matches only when its site is the same. A baseline written
+without `RUST_BACKTRACE` names no site, so its panics are matched by their
+words, and the canary can turn backtraces on without every panic reading as
+new.
+
+The command exits `2` when a baseline is given and the log has a new family,
+`0` otherwise, and `1` when a log cannot be read. Each log keeps at most
+`--max-templates` (default `10000`) distinct templates; past that, events are
+counted but not grouped, a family may be missing on either side, and a
+baseline comparison reports itself incomplete and exits `1`. Without `--baseline` it is a
+quick read of any log: `kubectl logs deploy/shop | autumn logs triage --log -`.
+`--top` (default `20`) bounds the families printed.
+
+### 5. Roll back cleanly
 
 When the controller decides the canary is unhealthy, it triggers a rollback. The
 running replica notices within ~500 ms and runs the **same graceful-shutdown

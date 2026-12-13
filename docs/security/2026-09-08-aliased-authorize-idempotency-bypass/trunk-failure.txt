@@ -3,7 +3,7 @@
 
 running 1 test
 
-thread 'integration::authorization_integration::idempotent_replay_bypasses_aliased_authorize_policy_changes' (8959) panicked at autumn/tests/integration/authorization_integration.rs:495:5:
+thread 'integration::authorization_integration::idempotent_replay_bypasses_aliased_authorize_policy_changes' (8959) panicked at crates/autumn-web/tests/integration/authorization_integration.rs:495:5:
 assertion `left == right` failed: cached idempotency replay must not skip the current #[authorize] policy check, even when #[authorize] is imported under an alias
   left: 200
  right: 403

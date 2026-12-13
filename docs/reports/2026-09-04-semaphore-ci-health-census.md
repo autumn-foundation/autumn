@@ -75,7 +75,7 @@ something this census fabricated a rate for).
   drift check) is a genuine product-side catch in a still-in-progress
   branch — it also failed on ubuntu in the same run, so it says nothing
   macOS-specific and is excluded below. The other 5 are all one of two
-  cross-platform integration tests (`autumn/tests/integration/`, no
+  cross-platform integration tests (`crates/autumn-web/tests/integration/`, no
   platform `cfg`, compiled and run identically on every matrix leg) —
   **except** the dominant signature, `live_upgrade`, whose whole file is
   `#![cfg(unix)]` (`examples/hot-upgrade/tests/live_upgrade.rs:14`) and so
@@ -194,7 +194,7 @@ pattern is consistent with GitHub's shared macOS
 runners being more heavily contended than this sample's ubuntu lane — but
 it is equally consistent with a genuine narrow product race that macOS's
 scheduling merely exposes more reliably. Law 3 applies directly here: I
-read `autumn/src/upgrade.rs`'s handoff design (the listening socket is
+read `crates/autumn-web/src/upgrade.rs`'s handoff design (the listening socket is
 `dup`'d and handed to the successor as its stdin — inetd-style — so the
 same underlying open file description stays live in *some* process
 throughout the cutover; there is no rebind/reopen window in that path as

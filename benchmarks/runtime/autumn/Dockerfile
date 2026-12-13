@@ -10,13 +10,13 @@ RUN apt-get update \
 # Cargo reads every path dependency's manifest, optional ones included, so
 # each crate autumn-web names by path is copied.
 COPY Cargo.toml Cargo.lock /workspace/
-COPY autumn /workspace/autumn
-COPY autumn-edge /workspace/autumn-edge
-COPY autumn-macros /workspace/autumn-macros
-COPY autumn-macros-model /workspace/autumn-macros-model
-COPY autumn-macros-repository /workspace/autumn-macros-repository
-COPY autumn-macros-support /workspace/autumn-macros-support
-COPY autumn-schema-core /workspace/autumn-schema-core
+COPY crates/autumn-web /workspace/crates/autumn-web
+COPY crates/autumn-edge /workspace/crates/autumn-edge
+COPY crates/autumn-macros /workspace/crates/autumn-macros
+COPY crates/autumn-macros-model /workspace/crates/autumn-macros-model
+COPY crates/autumn-macros-repository /workspace/crates/autumn-macros-repository
+COPY crates/autumn-macros-support /workspace/crates/autumn-macros-support
+COPY crates/autumn-schema-core /workspace/crates/autumn-schema-core
 
 COPY benchmarks/runtime/autumn /workspace/benchmarks/runtime/autumn/
 

@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/gdpr/portability/pg.rs"
+file = "crates/autumn-web/src/gdpr/portability/pg.rs"
 function = "autumn_web::gdpr::portability::pg::PgCapsuleStore::insert_all"
 
 [plan]

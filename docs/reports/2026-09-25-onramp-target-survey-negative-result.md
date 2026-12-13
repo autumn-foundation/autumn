@@ -16,7 +16,7 @@ harnesses, issue search, and direct code/doc verification); upgrade was
 checked only for reported problems, not audited to the same depth — and
 that gap is itself named below as unfinished work, not silently folded into
 "surveyed." **One small source change accompanies this report** — see
-**💡 Conclusion** below (`autumn-cli/tests/generate.rs`, adding
+**💡 Conclusion** below (`crates/autumn-cli/tests/generate.rs`, adding
 `autumn-billing` to the plugin scaffold-check harness, Acceptable Outcome
 #3) — everything else follows the process's guidance: "If you cannot
 produce these, the correct outcome is a findings issue or a harness PR, not
@@ -115,7 +115,7 @@ appears at all is that one `members` list entry, confirmed by
 `grep -n "autumn-billing" Cargo.toml`.
 
 `plugin_add_first_party_scaffolds_cargo_check`'s own `FIRST_PARTY_PLUGINS`
-list (`autumn-cli/tests/generate.rs:8886`) is `autumn-admin-plugin`,
+list (`crates/autumn-cli/tests/generate.rs:8886`) is `autumn-admin-plugin`,
 `autumn-cache-redis`, `autumn-media-plugin`, `autumn-search`,
 `autumn-storage-s3` — five entries, and **`autumn-billing` is not among
 them**, so that gate doesn't even scaffold-check it. **Correction (caught by
@@ -138,14 +138,14 @@ and also has no real consumer anywhere in the tree.
 
 **A more concrete finding on `autumn-billing` specifically (caught by Codex
 review on this PR): "no real consumer" undersold it.** `autumn-billing` is
-one of six production entries in `autumn-cli/src/plugin/catalog.rs`'s
+one of six production entries in `crates/autumn-cli/src/plugin/catalog.rs`'s
 `FIRST_PARTY` catalog (`autumn-admin-plugin`, `autumn-billing`,
 `autumn-cache-redis`, `autumn-media-plugin`, `autumn-search`,
-`autumn-storage-s3`), and `autumn-billing/README.md` documents `autumn
+`autumn-storage-s3`), and `crates/autumn-billing/README.md` documents `autumn
 plugin add autumn-billing` as a real, public install path. But the CI
 scaffold-and-`cargo check` coverage described above
 (`plugin_add_first_party_scaffolds_cargo_check`'s `FIRST_PARTY_PLUGINS`,
-`autumn-cli/tests/generate.rs:8886`) only has five entries — `autumn-billing`
+`crates/autumn-cli/tests/generate.rs:8886`) only has five entries — `autumn-billing`
 is the one catalog plugin with a documented install command and **zero**
 CI coverage proving that command still works. That's a harness gap, not
 just a docs/example gap: unlike `autumn-search`'s T3 issue (a missing
@@ -311,7 +311,7 @@ so it runs under `.github/workflows/generator-conformance.yml`'s
 `plugin-install` job, which does have that access — so the fix belongs in
 this PR, verified by that job rather than by hand here. Added
 `autumn-billing` to `FIRST_PARTY_PLUGINS`
-(`autumn-cli/tests/generate.rs:8886`, alphabetical, matching `plugin
+(`crates/autumn-cli/tests/generate.rs:8886`, alphabetical, matching `plugin
 list`'s own order and the catalog's) — a one-line, additive harness change
 per Acceptable Outcome #3 ("the journey wasn't measurable, now it is ... a
 complete deliverable on its own"), local `cargo check -p autumn-cli --test
@@ -325,12 +325,12 @@ on this same PR rather than silent unverified deferral.
 
 **A second, related gap surfaced while fixing the first:**
 `.github/workflows/generator-conformance.yml`'s `pull_request`/`push`
-path filters list `autumn-admin-plugin/**`, `autumn-cache-redis/**`,
-`autumn-media-plugin/**`, `autumn-search/**` and `autumn-storage-s3/**` —
+path filters list `crates/autumn-admin-plugin/**`, `crates/autumn-cache-redis/**`,
+`crates/autumn-media-plugin/**`, `crates/autumn-search/**` and `crates/autumn-storage-s3/**` —
 "a change to any of them can break the mount this workflow is the only
-proof of," per the workflow's own comment — but not `autumn-billing/**`,
+proof of," per the workflow's own comment — but not `crates/autumn-billing/**`,
 so a future change to `autumn-billing`'s own source wouldn't re-trigger
-this gate even with today's fix in place. Added `autumn-billing/**` to
+this gate even with today's fix in place. Added `crates/autumn-billing/**` to
 both path lists (mirroring the other five plugins exactly), closing the
 same class of gap one layer up.
 

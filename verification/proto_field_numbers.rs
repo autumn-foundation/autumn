@@ -4,7 +4,7 @@ verus! {
 
 // Protobuf field numbers of `autumn contracts export --proto`.
 //
-// The runtime is `autumn-cli/src/contracts/proto/lock.rs`. `next_number` is
+// The runtime is `crates/autumn-cli/src/contracts/proto/lock.rs`. `next_number` is
 // the function of the same name. `assign_new` is the loop in `Lock::assign`
 // that gives each new field the next free number above `top`, the largest
 // number the message has used (live, reserved, or set by a tag).

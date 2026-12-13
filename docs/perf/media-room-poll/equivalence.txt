@@ -1,0 +1,4 @@
+deleted: identical (4000 rows)
+left: identical (6500 rows)
+plan with the index:    ->  Bitmap Heap Scan on media_room_participants
+plan without the index: ->  Seq Scan on media_room_participants

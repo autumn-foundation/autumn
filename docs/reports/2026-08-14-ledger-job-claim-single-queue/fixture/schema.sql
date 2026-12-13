@@ -1,4 +1,4 @@
--- autumn_jobs schema, assembled from autumn/migrations/20260513000000_create_job_queue,
+-- autumn_jobs schema, assembled from crates/autumn-web/migrations/20260513000000_create_job_queue,
 -- 20260519000000_add_trace_context_to_jobs, 20260610000000_add_job_uniqueness_concurrency,
 -- 20260611000000_add_pending_unique_key_to_jobs, and 20260628000000_add_queue_to_jobs.
 -- Used to stand up a throwaway Postgres database for the job-claim benchmark without

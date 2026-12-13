@@ -9,17 +9,17 @@
 DROP TABLE IF EXISTS eq_cases, eq_sql, eq_out; DROP SCHEMA IF EXISTS eqa CASCADE; DROP SCHEMA IF EXISTS eqb CASCADE;
 CREATE SCHEMA eqa; CREATE SCHEMA eqb;
 SET search_path = eqa;
-\i ../../autumn/migrations/20260513000000_create_job_queue/up.sql
-\i ../../autumn/migrations/20260519000000_add_trace_context_to_jobs/up.sql
-\i ../../autumn/migrations/20260610000000_add_job_uniqueness_concurrency/up.sql
-\i ../../autumn/migrations/20260611000000_add_pending_unique_key_to_jobs/up.sql
-\i ../../autumn/migrations/20260628000000_add_queue_to_jobs/up.sql
+\i ../../crates/autumn-web/migrations/20260513000000_create_job_queue/up.sql
+\i ../../crates/autumn-web/migrations/20260519000000_add_trace_context_to_jobs/up.sql
+\i ../../crates/autumn-web/migrations/20260610000000_add_job_uniqueness_concurrency/up.sql
+\i ../../crates/autumn-web/migrations/20260611000000_add_pending_unique_key_to_jobs/up.sql
+\i ../../crates/autumn-web/migrations/20260628000000_add_queue_to_jobs/up.sql
 SET search_path = eqb;
-\i ../../autumn/migrations/20260513000000_create_job_queue/up.sql
-\i ../../autumn/migrations/20260519000000_add_trace_context_to_jobs/up.sql
-\i ../../autumn/migrations/20260610000000_add_job_uniqueness_concurrency/up.sql
-\i ../../autumn/migrations/20260611000000_add_pending_unique_key_to_jobs/up.sql
-\i ../../autumn/migrations/20260628000000_add_queue_to_jobs/up.sql
+\i ../../crates/autumn-web/migrations/20260513000000_create_job_queue/up.sql
+\i ../../crates/autumn-web/migrations/20260519000000_add_trace_context_to_jobs/up.sql
+\i ../../crates/autumn-web/migrations/20260610000000_add_job_uniqueness_concurrency/up.sql
+\i ../../crates/autumn-web/migrations/20260611000000_add_pending_unique_key_to_jobs/up.sql
+\i ../../crates/autumn-web/migrations/20260628000000_add_queue_to_jobs/up.sql
 \i after_index.sql
 RESET search_path;
 

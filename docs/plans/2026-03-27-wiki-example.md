@@ -13,14 +13,14 @@
 ## Task 1: Add `conn` parameter to `after_*` hooks (framework change)
 
 **Files:**
-- Modify: `autumn/src/hooks.rs` (after_create, after_update, after_delete signatures)
-- Modify: `autumn-macros/src/repository.rs` (pass conn into after_* calls)
-- Modify: `autumn/tests/hooks_lifecycle.rs` (update test)
-- Modify: `autumn/tests/compile-pass/repository_with_hooks.rs` (if needed)
+- Modify: `crates/autumn-web/src/hooks.rs` (after_create, after_update, after_delete signatures)
+- Modify: `crates/autumn-macros/src/repository.rs` (pass conn into after_* calls)
+- Modify: `crates/autumn-web/tests/hooks_lifecycle.rs` (update test)
+- Modify: `crates/autumn-web/tests/compile-pass/repository_with_hooks.rs` (if needed)
 
 **Step 1: Change `after_create` signature in hooks.rs**
 
-In `autumn/src/hooks.rs`, change:
+In `crates/autumn-web/src/hooks.rs`, change:
 ```rust
 fn after_create(
     &self,
@@ -58,7 +58,7 @@ Simplest: remove the after_* assertions from the unit test (they're covered by c
 
 **Step 3: Update generated repository code**
 
-In `autumn-macros/src/repository.rs`, the `after_create`, `after_update`, and `after_delete` calls happen inside the transaction closure where `conn` is available. Change:
+In `crates/autumn-macros/src/repository.rs`, the `after_create`, `after_update`, and `after_delete` calls happen inside the transaction closure where `conn` is available. Change:
 
 Save body (line ~298):
 ```rust
@@ -104,7 +104,7 @@ Run: `cargo test -p autumn-web --test compile_fail` (compile tests pass)
 **Step 7: Commit**
 
 ```bash
-git add autumn/src/hooks.rs autumn-macros/src/repository.rs autumn/tests/
+git add crates/autumn-web/src/hooks.rs crates/autumn-macros/src/repository.rs crates/autumn-web/tests/
 git commit -m "feat(hooks): add conn parameter to after_* hooks for transactional side-effects"
 ```
 
@@ -138,7 +138,7 @@ version.workspace = true
 publish = false
 
 [dependencies]
-autumn-web = { path = "../../autumn" }
+autumn-web = { path = "../../crates/autumn-web" }
 chrono = { version = "0.4", features = ["serde"] }
 diesel = { version = "2", features = ["postgres", "chrono"] }
 diesel-async = { version = "0.8", features = ["postgres"] }

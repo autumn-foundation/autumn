@@ -1,6 +1,6 @@
 # Job enqueue: index the TTL-window dedup check
 
-Harness: `extract_sql.py` writes the SQL that `autumn/src/job.rs` ships
+Harness: `extract_sql.py` writes the SQL that `crates/autumn-web/src/job/postgres.rs` ships
 (`pg_insert_job` without `telemetry-otlp`, and `pg_evict_expired_unique_key`).
 `gen_pgbench.py` turns it into one pgbench script per job kind. `schema.sql`
 (the shipped `autumn_jobs` migrations), `schema_before.sql` (the same without
@@ -28,7 +28,9 @@ Workload: 2,000 enqueues, seeded: 50% plain, 25% running window, 15% pending
 window, 10% TTL window (the eviction `UPDATE`, then the `INSERT`).
 
 Each call is a custom plan. diesel-async prepares a raw `sql_query` anew on
-every call. pgbench `-M extended` sends an unnamed statement, so it plans the
+every call. (Since #3972 the INSERT is cached, so it may run a generic plan;
+it now ships one text per window for that reason. See
+`../job-enqueue-plan-cache/`.) pgbench `-M extended` sends an unnamed statement, so it plans the
 same way. A custom plan folds `CASE WHEN $8 IS NOT NULL` to one branch.
 
 ## Mechanism

@@ -273,7 +273,7 @@ To check another Redis, register `RedisHealthIndicator` yourself. It needs
 the `redis` feature:
 
 ```toml
-autumn-web = { version = "0.11", features = ["redis"] }
+autumn-web = { version = "0.12", features = ["redis"] }
 ```
 
 ```rust

@@ -39,7 +39,7 @@ Option 1.
   `retention` field gates them, and `scheduler` gates all other tasks.
 - `/actuator/info` shows the role and the set under `role`.
 - `serves_http()` and `runs_workers()` stay on `ProcessRole`. A test fails
-  when `autumn/src/app.rs` uses `runs_workers`.
+  when `crates/autumn-web/src/app.rs` uses `runs_workers`.
 
 Both types are `#[non_exhaustive]`, so a new subsystem can add a field.
 

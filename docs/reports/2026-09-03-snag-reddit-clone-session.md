@@ -156,7 +156,7 @@ charter):
   **no example shipped in this repo actually uses the generated lockout
   feature** (`grep -rl failed_attempts examples/*/src examples/*/migrations`
   matches nothing; the columns exist only in
-  `autumn-cli/src/generate/auth.rs`'s template output). The follow-up
+  `crates/autumn-cli/src/generate/auth.rs`'s template output). The follow-up
   charter below is corrected accordingly.
 - Session cookie carries `Secure` even though the app was driven over
   plain `http://127.0.0.1` — this is `[session] secure = true` by design

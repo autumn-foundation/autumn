@@ -10,7 +10,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HIST="${1:-1000000}"
-MIG="$HERE/../../../autumn/migrations/20261112170000_add_jobs_unique_key_enqueued_index"
+MIG="$HERE/../../../crates/autumn-web/migrations/20261112170000_add_jobs_unique_key_enqueued_index"
 for s in schema_before.sql schema.sql; do
   DB=ledger_jobenqueue_wc_${s%.sql}
   dropdb --if-exists "$DB" 2>/dev/null; createdb "$DB"

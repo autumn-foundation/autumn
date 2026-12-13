@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/job_pg_drain
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 27,747
+blocks allocated: 131
+peak live bytes (whole run): 522,531
+
+         bytes      blocks  site
+
+         8,597          19  autumn_web::job::postgres::pg_claim_next_job_except::{closure#0}
+         8,484          21  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+         4,296          23  autumn_web::job::pg_worker::pg_execute_job::{closure#0}
+         1,746          23  <autumn_web::db::cached_sql::Cached as diesel::query_builder::QueryFragment>::collect_binds
+           851           3  <autumn_web::job::admin::JobAdminMemoryBackend>::record_enqueue_due
+           819           9  job_pg_drain::enqueue_then_drain::{closure#0}
+           736           3  <autumn_web::job::execution::LeaseHeartbeat>::spawn
+           667           4  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
+           369           0  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           263           2  <autumn_web::actuator::registry::JobRegistry>::record_pg_enqueue
+           232           3  autumn_web::job::handler::run_job_handler_inner::{closure#0}
+           160           6  <autumn_web::job::postgres::PgJobRow as diesel::deserialize::FromSqlRow>::build_from_row
+           124           3  <futures_channel::mpsc::Sender>::start_send
+            96           1  autumn_web::job::handler::run_job_handler_inner::{closure#0}::{closure#3}
+            76           0  autumn_web::job::pg_worker::pg_maintenance_loop::{closure#0}
+            60           0  autumn_web::job::pg_runtime::start_postgres_runtime::{closure#4}
+            53           2  <autumn_web::job::admin::JobAdminMemoryBackend>::note_local_claim
+            36           1  <uuid::Uuid as core::fmt::Display>::fmt
+            18           2  <autumn_web::circuit_breaker::CircuitBreakerRegistry>::get_or_create
+            18           0  <autumn_web::actuator::registry::JobRegistry>::record_enqueue_at

@@ -1,0 +1,40 @@
+source: trunk-dev 04f1ffa crates/autumn-web/src/lock/lease.rs
+== ACQUIRE of reports.nightly (held)
+BEGIN
+Insert on public.autumn_lease_locks l (actual rows=0 loops=1)
+  Output: l.generation
+  Conflict Resolution: UPDATE
+  Conflict Arbiter Indexes: autumn_lease_locks_pkey
+  Conflict Filter: ((l.owner IS NULL) OR (l.expires_at <= now()))
+  Rows Removed by Conflict Filter: 1
+  Tuples Inserted: 0
+  Conflicting Tuples: 1
+  Buffers: shared hit=14
+  ->  Result (actual rows=1 loops=1)
+        Output: 'reports.nightly'::text, 'waiter:4242#7'::text, '1'::bigint, (now() + '00:00:30'::interval), now()
+Query Identifier: 4198163611314658153
+Planning:
+  Buffers: shared hit=30
+Planning Time: 0.096 ms
+Execution Time: 0.107 ms
+transaction id assigned by the poll: 11491
+ROLLBACK
+== ACQUIRE of lock.40 (free)
+BEGIN
+Insert on public.autumn_lease_locks l (actual rows=1 loops=1)
+  Output: l.generation
+  Conflict Resolution: UPDATE
+  Conflict Arbiter Indexes: autumn_lease_locks_pkey
+  Conflict Filter: ((l.owner IS NULL) OR (l.expires_at <= now()))
+  Tuples Inserted: 0
+  Conflicting Tuples: 1
+  Buffers: shared hit=15
+  ->  Result (actual rows=1 loops=1)
+        Output: 'lock.40'::text, 'waiter:4242#7'::text, '1'::bigint, (now() + '00:00:30'::interval), now()
+Query Identifier: 4198163611314658153
+Planning:
+  Buffers: shared hit=30
+Planning Time: 0.101 ms
+Execution Time: 0.130 ms
+transaction id assigned by the poll: 11492
+ROLLBACK

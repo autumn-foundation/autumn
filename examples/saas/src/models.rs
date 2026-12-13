@@ -47,7 +47,7 @@ pub struct Project {
     #[id]
     pub id: i64,
     #[default]
-    pub tenant_id: String,
+    pub tenant_id: autumn_web::tenancy::TenantId,
     #[validate(length(min = 1, max = 200))]
     pub name: String,
     #[default]
@@ -75,7 +75,7 @@ pub struct PasswordResetToken {
     #[id]
     pub id: i64,
     #[default]
-    pub tenant_id: String,
+    pub tenant_id: autumn_web::tenancy::TenantId,
     pub user_id: i64,
     pub token_hash: String,
     #[default]

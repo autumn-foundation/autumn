@@ -40,10 +40,10 @@ tenant B.
 
 ## Tests
 
-- `autumn/tests/integration/tenancy_header_trust.rs`
-- `autumn/src/sharding.rs`: `the_routing_key_follows_the_session_tenant`,
+- `crates/autumn-web/tests/integration/tenancy_header_trust.rs`
+- `crates/autumn-web/src/sharding.rs`: `the_routing_key_follows_the_session_tenant`,
   `the_routing_key_needs_a_trusted_proxy`
-- `autumn/src/config.rs`: `env_override_tenancy_header_trust`,
+- `crates/autumn-web/src/config.rs`: `env_override_tenancy_header_trust`,
   `tenancy_defaults_to_the_session_source_with_no_header_trust`
 
 ## Limits

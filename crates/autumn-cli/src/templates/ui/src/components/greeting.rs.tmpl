@@ -1,0 +1,66 @@
+//! A greeting card. Its button loads a reply over htmx.
+
+use autumn_ui::AssetUrls;
+use autumn_ui::fixture::{Catalogue, Fixture, Method, MockRequest};
+use maud::{Markup, html};
+
+/// What the greeting card shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GreetingView {
+    /// The name to greet.
+    pub name: String,
+}
+
+impl GreetingView {
+    /// A view with sample data, for fixtures.
+    #[must_use]
+    pub fn sample() -> Self {
+        Self {
+            name: "Ada".to_owned(),
+        }
+    }
+}
+
+/// The card. Its button asks the app's `GET /hello/{name}` for a reply.
+#[must_use]
+pub fn greeting(view: &GreetingView) -> Markup {
+    html! {
+        section class="rounded border p-4" {
+            p { "Hello, " (view.name) "." }
+            button type="button" hx-get={ "/hello/" (view.name) } hx-target="next output" {
+                "Say hello"
+            }
+            output {}
+        }
+    }
+}
+
+fn sample(_: &dyn AssetUrls) -> Markup {
+    greeting(&GreetingView::sample())
+}
+
+/// What the app's `/hello/{name}` route answers, for the preview.
+fn hello(request: &MockRequest<'_>) -> Markup {
+    let name = request.path_param("name").unwrap_or("you");
+    html! { (format!("Hello, {name}!")) }
+}
+
+/// Add the greeting fixture and its mock route.
+#[must_use]
+pub fn register(catalogue: Catalogue) -> Catalogue {
+    catalogue
+        .fixture(Fixture::fragment("greeting", "Greeting card", sample))
+        .mock(Method::Get, "/hello/{name}", hello)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_greets_by_name() {
+        let html = greeting(&GreetingView::sample()).into_string();
+        assert!(html.contains("Hello, Ada."), "{html}");
+        assert!(html.contains(r#"hx-get="/hello/Ada""#), "{html}");
+    }
+}

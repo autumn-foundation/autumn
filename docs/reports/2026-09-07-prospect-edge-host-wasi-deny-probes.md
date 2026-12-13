@@ -3,7 +3,7 @@
 ## 🎯 Question
 
 `docs/reports/2026-09-06-keystone-wasm-sandbox-host-duplication.md` found that
-`autumn-edge/src/host.rs` (the wasmi sandbox host `autumn/src/plugin_sandbox/host.rs`
+`crates/autumn-edge/src/host.rs` (the wasmi sandbox host `crates/autumn-web/src/plugin_sandbox/host.rs`
 was explicitly "borrowed from") has received **zero commits** since the second
 host landed, while the second host picked up hardening and its own adversarial
 WAT escape-test suite that the first never got. Keystone's memo recommends
@@ -12,7 +12,7 @@ both," but does not do so itself — it is a findings memo, not an assay, and
 correctly declines to implement anything because the question crosses a
 security boundary.
 
-**Falsifiable question:** does `autumn-edge/src/host.rs`'s wasmi shim,
+**Falsifiable question:** does `crates/autumn-edge/src/host.rs`'s wasmi shim,
 *unmodified*, actually deny the same baseline WASI-escape primitives its own
 module doc comment claims (no `path_open`, no socket import satisfied,
 `environ_*`/`args_*` answer empty) when probed with hand-written adversarial
@@ -88,7 +88,7 @@ or the Ledger/Bolt personas it names) — same decider named there.
 - **Conditions:** new tests added to `autumn-edge`, run via `cargo test -p
   autumn-edge --features host`. WAT guests are hand-written (not compiled
   from Rust), matching `plugin_sandbox`'s own evidentiary reasoning in
-  `autumn/src/plugin_sandbox/test_guests.rs` ("evidence that only runs on a
+  `crates/autumn-web/src/plugin_sandbox/test_guests.rs` ("evidence that only runs on a
   CI runner with a wasm toolchain installed is evidence that mostly does not
   run") — compiled at test time by the pure-Rust `wat` crate, added as a new
   `[dev-dependencies]` entry (already a dependency of the sibling `autumn`
@@ -109,18 +109,18 @@ or the Ledger/Bolt personas it names) — same decider named there.
   probes below are designed to read their pass/fail signal entirely from
   *whether instantiation/execution reaches that point*, never from a
   well-formed answer.
-- **Containment:** purely additive test code in `autumn-edge/tests/` and one
+- **Containment:** purely additive test code in `crates/autumn-edge/tests/` and one
   new dev-dependency line, gated behind the existing non-default `host`
   feature. No production code path touched, no change to
-  `autumn-edge/src/host.rs` itself is in scope for this assay (if a kill
+  `crates/autumn-edge/src/host.rs` itself is in scope for this assay (if a kill
   result requires a fix, that is a separate, immediately-flagged follow-up,
   not silently folded into this report).
 - **Prior-art check:** `autumn-edge` has no `tests/` directory today and its
-  in-module `#[cfg(test)]` suite (16 tests, `autumn-edge/src/host.rs`) covers
+  in-module `#[cfg(test)]` suite (16 tests, `crates/autumn-edge/src/host.rs`) covers
   fuel exhaustion, memory limits, KV wiring, and frame parsing — zero
   adversarial WASI-escape guests. **Correction (sixth Codex review round,
   filed against the completed report — see below): this claim was simply
-  wrong.** `autumn-edge/tests/runtime_io.rs` already existed (22 tests,
+  wrong.** `crates/autumn-edge/tests/runtime_io.rs` already existed (22 tests,
   dated before this PR) covering routing, capability gating, credential
   stripping and frame-loop behavior through the crate's public API — real,
   substantial integration coverage this bullet missed entirely. It is not
@@ -128,7 +128,7 @@ or the Ledger/Bolt personas it names) — same decider named there.
   function), so the underlying gap this assay closes is still real, but
   "no `tests/` directory" was a checkable, false statement, not an
   approximation. `plugin_sandbox`'s escape corpus
-  (`autumn/src/plugin_sandbox/test_guests.rs`, `HELLO`/`READ_FILE`/
+  (`crates/autumn-web/src/plugin_sandbox/test_guests.rs`, `HELLO`/`READ_FILE`/
   `ENVIRONMENT`/`ARGUMENTS`/`HOST_COMMAND`/`UNDEFINED_WASI`/…) speaks that
   crate's own JSON-over-NDJSON wire protocol and cannot be pointed at
   `autumn-edge` unmodified — its guests expect to emit a `{"op":"response",…}`
@@ -137,12 +137,12 @@ or the Ledger/Bolt personas it names) — same decider named there.
   host hold its own documented WASI-deny claims under adversarial input."
 
 Pre-registration commit: the commit that added this file to
-`docs/reports/`, before `autumn-edge/tests/host_wasi_deny_probes.rs` or the
+`docs/reports/`, before `crates/autumn-edge/tests/host_wasi_deny_probes.rs` or the
 `wat` dev-dependency existed (`git log --follow -- docs/reports/2026-09-07-prospect-edge-host-wasi-deny-probes.md`).
 
 ## 🧪 Apparatus
 
-`autumn-edge/tests/host_wasi_deny_probes.rs` — six integration tests, gated
+`crates/autumn-edge/tests/host_wasi_deny_probes.rs` — six integration tests, gated
 behind the existing non-default `host` feature, plus one new
 `[dev-dependencies]` line (`wat = "1"`, matching the sibling `autumn` crate's
 identical use for its own escape suite). Each probe is a hand-written WAT
@@ -177,7 +177,7 @@ named in the pre-registration.
   (header/cookie stripping, manifest/artifact integrity, consent surfacing)
   are not covered by this file. Checked individually, not assumed:
   - **R6** (infinite loop) and **R7** (memory bomb) genuinely have
-    dedicated, pre-existing tests in `autumn-edge/src/host.rs`'s own
+    dedicated, pre-existing tests in `crates/autumn-edge/src/host.rs`'s own
     `#[cfg(test)]` suite (`a_runaway_loop_exhausts_its_fuel_and_falls_through`,
     `a_memory_hungry_module_is_refused_instead_of_killing_the_host`) — real
     coverage of those two specific threats, by a different mechanism than
@@ -191,7 +191,7 @@ named in the pre-registration.
     test exists in the pre-existing suite today.
   - **R10** (a slow guest starves the async runtime) has **no mitigation
     mechanism** in `autumn-edge`, dedicated test or otherwise: `grep -rn
-    "spawn_blocking\|Semaphore\|concurrency" autumn-edge/src/` returns
+    "spawn_blocking\|Semaphore\|concurrency" crates/autumn-edge/src/` returns
     nothing, and `EdgeArtifact::run` is a plain synchronous function.
     **Correction (seventh Codex review round):** an earlier version of this
     bullet called this "a real, previously-unstated gap" without checking
@@ -199,7 +199,7 @@ named in the pre-registration.
     path — it doesn't. `grep -rln EdgeArtifact` across the whole tree finds
     exactly three files: `host.rs` itself, this PR's own test file, and
     `examples/edge-greeting/tests/conformance.rs`, whose every test is
-    `#[ignore]`d (needs the `wasm32-wasip1` target). `autumn-edge/src/runtime.rs`
+    `#[ignore]`d (needs the `wasm32-wasip1` target). `crates/autumn-edge/src/runtime.rs`
     — the actual `serve`/`serve_io` production entry points — never calls
     `host::`/`EdgeArtifact` at all. So there is no live starvation path
     today: this is a **requirement for whoever later wires this
@@ -246,7 +246,7 @@ named in the pre-registration.
   executed"` vs. `right: "the capsule exited without answering"`; separately,
   `environ_get` was made to write a real value through its pointer-array
   argument — the same test failed the same way. Both edits were reverted;
-  `git diff --stat autumn-edge/src/host.rs` shows zero net change to that
+  `git diff --stat crates/autumn-edge/src/host.rs` shows zero net change to that
   file in this PR. No such control was run for the four link-time-refusal
   probes — an unresolved import failing to link is `wasmi`'s own behavior,
   not `autumn-edge` code this assay could plausibly edit to fake a pass, so
@@ -305,7 +305,7 @@ named in the pre-registration.
   the same negative control against the *post-fix* probe and confirmed it
   now traps (the seeded sentinel survives an `INVAL`-returning no-op,
   correctly read as a failure); reverted the control immediately after —
-  `git diff --stat autumn-edge/src/host.rs` again shows zero net change to
+  `git diff --stat crates/autumn-edge/src/host.rs` again shows zero net change to
   that file in this PR.
 - **Update (seventh Codex review round) — a real soundness gap in the
   link-refusal probes themselves, found and fixed.** `assert_denied_at_load`
@@ -359,7 +359,7 @@ autumn-edge --features host`: 65 existing library `#[cfg(test)]` tests +
 22 existing `runtime_io` integration tests + 2 doctests — **corrected
 count, sixth Codex review round: an earlier version of this line said "22
 existing tests" total, missing the 65 library tests entirely, the same
-`autumn-edge/tests/runtime_io.rs` oversight as the Prior-art bullet above**
+`crates/autumn-edge/tests/runtime_io.rs` oversight as the Prior-art bullet above**
 — all passing, confirming the new dev-dependency and feature-gated test
 file didn't disturb anything already there). `cargo fmt
 -p autumn-edge` and `cargo clippy -p autumn-edge --features host
@@ -419,7 +419,7 @@ and this assay does not claim it. What it adds to Keystone's memo, precisely:
   `autumn-edge`'s lack of one. Checked directly: `plugin_sandbox` actually
   uses **both** of its own two mechanisms, split by import —
   `path_open`/`sock_send` are explicitly **defined** as deny-stubs
-  (`autumn/src/plugin_sandbox/host.rs`'s `SERVED_IMPORTS`-style table pairs
+  (`crates/autumn-web/src/plugin_sandbox/host.rs`'s `SERVED_IMPORTS`-style table pairs
   each with a `DeniedCapability` and a logged detail message, around
   lines 3555-3597), while `sock_connect` and an arbitrary namespace are
   genuinely undefined and caught by `forbidden_imports`'s pre-instantiation
@@ -476,7 +476,7 @@ cargo clippy -p autumn-edge --features host --all-targets -- -D warnings
 ```
 
 Negative controls (do not merge — for reproducing the falsifiability checks
-only): in `autumn-edge/src/host.rs`,
+only): in `crates/autumn-edge/src/host.rs`,
 1. replace the `.func_wrap(WASI, "environ_sizes_get", write_two_zeroes)`
    registration with a closure that writes a non-zero count, rerun
    `environ_is_actually_empty_not_just_documented`, observe the trap, then

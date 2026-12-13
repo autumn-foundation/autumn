@@ -2,7 +2,7 @@
 # usage: explain.sh <database url>
 # EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS) of the statements one
 # ExperimentService::assign issues through PgExperimentStore, on a fixture the
-# harness (autumn/tests/integration/experiments_assign_connection_profile.rs)
+# harness (crates/autumn-web/tests/integration/experiments_assign_connection_profile.rs)
 # has seeded. Each statement is explained twice: first as the opening
 # statement of a new session, the way the store runs it (each store call
 # opens its own connection), then again on the same session. The difference

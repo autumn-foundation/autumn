@@ -3,7 +3,7 @@
 This is a Ledger run on the request path of A/B experiments. A handler calls
 `Experiments::assign` / `ExperimentService::assign`. The experiment config
 comes from the in-memory snapshot (#3262). Every other store call on the path
-runs `Shared::connect` in `autumn/src/experiments.rs`:
+runs `Shared::connect` in `crates/autumn-web/src/experiments.rs`:
 `diesel::PgConnection::establish` and then `SET statement_timeout`. That
 covers `get_override`, `get_assignment`, `has_assignment_in_group` and
 `record_assignment`. So each call opens a new Postgres session, and drops it
@@ -15,7 +15,7 @@ open. That is a maintainer decision (see "What a fix needs" below).
 
 ## Workload and fixture
 
-`autumn/tests/integration/experiments_assign_connection_profile.rs` sets up
+`crates/autumn-web/tests/integration/experiments_assign_connection_profile.rs` sets up
 the fixture and drives `ExperimentService::assign` on a real
 `PgExperimentStore`. It is the public entry point the `Experiments`
 extractor calls.

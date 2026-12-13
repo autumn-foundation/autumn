@@ -39,8 +39,8 @@ conformance harness, `wasm32-wasip1`.
 
 ### Phase 1: `autumn-edge` (the crate that compiles both ways)
 
-**Files:** `autumn-edge/{Cargo.toml,README.md}`, `autumn-edge/src/*.rs`,
-`autumn-edge/tests/runtime_io.rs`, root `Cargo.toml` members.
+**Files:** `crates/autumn-edge/{Cargo.toml,README.md}`, `crates/autumn-edge/src/*.rs`,
+`crates/autumn-edge/tests/runtime_io.rs`, root `Cargo.toml` members.
 
 - `route.rs` — `EdgeRoute`, `EdgeState`, `EdgeCapability`.
 - `kv.rs` — the `EdgeKv` seam plus `InMemoryEdgeKv` (a `BTreeMap`, for
@@ -69,8 +69,8 @@ feature-additive and cannot turn default features back off.
 
 ### Phase 2: `autumn-macros` — `#[edge]` and `edge_routes![]`
 
-**Files:** `autumn-macros/src/{edge.rs,route.rs,static_route.rs,lib.rs}`,
-`autumn/tests/compile-fail/edge_*.rs`.
+**Files:** `crates/autumn-macros/src/{edge.rs,route.rs,static_route.rs,lib.rs}`,
+`crates/autumn-web/tests/compile-fail/edge_*.rs`.
 
 - `#[edge]` / `#[edge(needs(kv))]` as a marker attribute, with the
   attribute-or-marker duality `#[public]`/`#[secured]` established (expansion
@@ -89,8 +89,8 @@ it emits `::autumn_edge::…` paths as text.
 
 ### Phase 3: `autumn-web`'s `edge` feature
 
-**Files:** `autumn/Cargo.toml`, `autumn/src/{lib.rs,app.rs,edge_support.rs}`,
-`autumn/tests/integration/edge_native.rs`, `deny.toml`.
+**Files:** `crates/autumn-web/Cargo.toml`, `crates/autumn-web/src/{lib.rs,app.rs,edge_support.rs}`,
+`crates/autumn-web/tests/integration/edge_native.rs`, `deny.toml`.
 
 - `edge = ["dep:autumn-edge"]`, non-default and host-only.
 - `pub use autumn_edge as edge`, `CacheEdgeKv`, and
@@ -101,8 +101,8 @@ it emits `::autumn_edge::…` paths as text.
 
 ### Phase 4: `autumn build` / `autumn doctor`
 
-**Files:** `autumn-cli/src/{build.rs,doctor.rs,edge_scan.rs,main.rs}`,
-`autumn-cli/tests/integration/edge.rs`, `skills/doctor/SKILL.md`.
+**Files:** `crates/autumn-cli/src/{build.rs,doctor.rs,edge_scan.rs,main.rs}`,
+`crates/autumn-cli/tests/integration/edge.rs`, `skills/doctor/SKILL.md`.
 
 - A syn-based source scan (no compile) finds `#[edge]` attributes and
   `edge_routes![]` invocations; documented limits in the module docs.

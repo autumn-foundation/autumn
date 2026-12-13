@@ -3,15 +3,15 @@
 Scope: the full authentication pipeline in `autumn-web` and the code emitted by
 `autumn generate auth` —
 
-- `autumn/src/auth.rs` (password hashing, `RequireAuth`, `RequireApiToken`,
+- `crates/autumn-web/src/auth.rs` (password hashing, `RequireAuth`, `RequireApiToken`,
   OAuth2/OIDC, API token stores), `auth/password.rs`, `auth/remember.rs`
-- `autumn/src/session.rs`, `session_redis.rs`, `entropy.rs`
-- `autumn/src/security/` (`csrf.rs`, `config.rs` signing keys, `headers.rs`,
+- `crates/autumn-web/src/session.rs`, `session_redis.rs`, `entropy.rs`
+- `crates/autumn-web/src/security/` (`csrf.rs`, `config.rs` signing keys, `headers.rs`,
   `trusted_proxies.rs`, `submit_token.rs`, `rate_limit.rs` config surface,
-  `captcha.rs`), `autumn/src/step_up.rs`
-- `autumn-cli/src/generate/auth.rs` (generated login / logout / lockout /
+  `captcha.rs`), `crates/autumn-web/src/step_up.rs`
+- `crates/autumn-cli/src/generate/auth.rs` (generated login / logout / lockout /
   forgot- & reset-password / magic-link / TOTP / remember-me / session-tracking
-  handlers), `autumn-cli/src/routes_audit.rs`
+  handlers), `crates/autumn-cli/src/routes_audit.rs`
 
 Method: manual line-by-line review of the above, checked against OWASP ASVS
 session-management / authentication requirements and known attack classes

@@ -555,7 +555,7 @@ mod tests {
 
     /// Baseline (pre-fix) reproduction: a failed `POST /admin/users` returned
     /// `Err(AutumnError::unprocessable_msg(..))` straight from the handler.
-    /// `AutumnError::into_response` (autumn/src/error.rs) always answers
+    /// `AutumnError::into_response` (crates/autumn-web/src/error.rs) always answers
     /// `application/problem+json` — see its own `into_response_has_json_body`
     /// test — so that path never rendered a `<form>` and never carried
     /// forward the username, email or role the administrator had already

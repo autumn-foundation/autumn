@@ -66,7 +66,7 @@ $ ./scripts/pre-push-check.sh
   Cleaning and retrying reproduces the same wall.
 
   Cross-package compile risk for this diff is nil by construction — it adds a
-  private `fn` and one private struct field in `autumn/src/idempotency.rs`,
+  private `fn` and one private struct field in `crates/autumn-web/src/idempotency.rs`,
   plus a new test module — and `cargo clippy -p autumn-web --all-targets`
   (green, above) type-checks every autumn-web test target including the
   consolidated `integration_tests` binary. CI runs the full leg.

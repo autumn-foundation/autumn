@@ -9,6 +9,16 @@ the next release PR conflicts on every file both sides touched (#3705 gave
 #3754 116 conflicts). The `Base branch` workflow fails such a PR. It blocks
 the merge only while a ruleset on `trunk` requires the `Base branch` check.
 
+## Layout
+
+The framework crates live in `crates/`. The `autumn-web` package is
+`crates/autumn-web`; every other crate directory has its package's name. A new
+crate goes in `crates/<name>` and in `members` of the root `Cargo.toml`.
+Examples, benchmarks, `xtask/`, `fuzz/` and `verification/` stay at the root.
+`crates/autumn-cli/tests/integration/crates_layout.rs` fails on a crate at the
+root, a crate in `crates/` that is not a member, and a script, workflow or
+manifest that names a crate by its old root path.
+
 ## Versioning
 
 **Never bump the workspace version** (`version` under `[workspace.package]` in
@@ -40,10 +50,10 @@ from a choice it makes on purpose.
 ## Performance agents (Bolt)
 
 **Do not profile or optimize the `request_pipeline` workload**
-(`autumn/benches/request_pipeline.rs`). It is exhausted: repeated callgrind +
+(`crates/autumn-web/benches/request_pipeline.rs`). It is exhausted: repeated callgrind +
 dhat passes have taken it to the floor, and the remainder is allocator cost
 driven by the tower layer-clone cascade (tracked in #2830). Pick another
-`autumn/benches/*` target instead, and skip building that bench.
+`crates/autumn-web/benches/*` target instead, and skip building that bench.
 
 ## Performance profiles (Bolt and Ledger)
 
@@ -141,9 +151,11 @@ release time.
   none, and on a shard the ci.yml matrix does not list. The pre-push lane
   reuses the same constants, so the two cannot drift.
 - **A CI clippy command stays one string literal on one line** in
-  `lanes.rs`, with `-p autumn-web`, a quoted `--features "…"` list and
+  `lanes.rs`, with `-p <package>`, a quoted `--features "…"` list and
   `-D warnings`. `check-panic-gate.sh` and `check-determinism-gate.sh` read
-  those lines to prove each gated module is linted with its feature on.
+  the `-p autumn-web` lines to prove each gated module is linted with its
+  feature on. A command for another package (`-p autumn-cli`) is not read
+  by those gates.
 - **A new script under `scripts/` needs a header comment.** `cargo xtask list`
   finds scripts by listing the directory and shows that header; a test fails
   on a script without one. No registry to edit.
@@ -324,7 +336,7 @@ added to the step's `--skip` list. The one unconditionally-compiled exception
 As of #1945, ci.yml's "Run Docker-dependent tests" step also runs a bare
 `--ignored` sweep over **`autumn-cli`**'s consolidated `cli_tests` binary, so a
 new house-pattern `#[ignore = "requires Docker (testcontainers)"]` test added
-to *any* module under `autumn-cli/tests/integration/` — new or existing —
+to *any* module under `crates/autumn-cli/tests/integration/` — new or existing —
 executes in CI with no workflow edit, the same guarantee the `autumn` sweep
 above gives. Before this, `cli_tests`'s Docker-gated tests were NOT
 auto-swept; only two filtered invocations ran anything (`offsite`,
@@ -345,7 +357,7 @@ Adding a new cold-start-compile test — to a new module, or an existing
 skipped one — needs BOTH a `--skip <exact test name>` line added to ci.yml's
 sweep AND its own named step in `generator-conformance.yml`, or it runs in
 the (wrong, slow, but not silently dark) Docker step, or never runs at all,
-respectively. `autumn-cli/tests/integration/repo_hygiene.rs`'s
+respectively. `crates/autumn-cli/tests/integration/repo_hygiene.rs`'s
 `cli_tests_cold_start_ignored_tests_are_ci_named` test enforces the
 generator-conformance.yml half for the tests #1945 added; extend its list
 when adding another.
@@ -363,11 +375,11 @@ Put a browser test behind `system-tests`.
 
 Both sweeps run a `--test <binary>` target. A `#[ignore]`d Docker test written
 as a `--lib` unit test — the right home when it drives crate-private types, as
-`autumn/src/job.rs`'s Redis job-admin suite does — is reached by neither, and
-`autumn/src/job.rs` alone carries ~36 such tests that run nowhere. A new `--lib`
+`crates/autumn-web/src/job/tests.rs`'s Redis job-admin suite does — is reached by neither, and
+`crates/autumn-web/src/job/tests.rs` alone carries ~36 such tests that run nowhere. A new `--lib`
 Docker test must be named in ci.yml's "Run Docker-dependent tests" step, behind
 a non-zero-pass-count check (a filter that matches nothing still exits 0).
-`autumn/tests/integration/redis_job_admin_ci_coverage.rs` is the pattern: it
+`crates/autumn-web/tests/integration/redis_job_admin_ci_coverage.rs` is the pattern: it
 fails when an ignored job-admin Redis test stops matching the ci.yml filters.
 
 #### 2. Isolated Integration Tests (Separate Binaries)

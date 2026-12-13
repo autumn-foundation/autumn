@@ -1,0 +1,40 @@
+BEGIN
+                                                                           QUERY PLAN                                                                           
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Update on public.posts  (cost=0.71..16.77 rows=0 width=0) (actual time=0.134..0.135 rows=0 loops=1)
+   Buffers: shared hit=14 read=2 dirtied=1
+   ->  Nested Loop  (cost=0.71..16.77 rows=1 width=20) (actual time=0.042..0.043 rows=1 loops=1)
+         Output: (posts.comment_count + 1), posts.ctid, __autumn_cc_child_t.ctid
+         Inner Unique: true
+         Join Filter: (NOT (posts.tenant_id IS DISTINCT FROM __autumn_cc_child_t.tenant_id))
+         Buffers: shared hit=10
+         ->  Index Scan using posts_pkey on public.posts  (cost=0.29..8.30 rows=1 width=19) (actual time=0.024..0.025 rows=1 loops=1)
+               Output: posts.comment_count, posts.ctid, posts.tenant_id
+               Index Cond: (posts.id = 1)
+               Buffers: shared hit=6
+         ->  Index Scan using comments_pkey on public.comments __autumn_cc_child_t  (cost=0.43..8.45 rows=1 width=11) (actual time=0.015..0.015 rows=1 loops=1)
+               Output: __autumn_cc_child_t.ctid, __autumn_cc_child_t.tenant_id
+               Index Cond: (__autumn_cc_child_t.id = 1099991)
+               Buffers: shared hit=4
+ Query Identifier: 2348905382590245419
+ Planning:
+   Buffers: shared hit=138 read=3
+ Planning Time: 0.643 ms
+ Execution Time: 0.253 ms
+(20 rows)
+
+                                                           QUERY PLAN                                                           
+--------------------------------------------------------------------------------------------------------------------------------
+ Update on public.posts  (cost=0.29..8.31 rows=0 width=0) (actual time=0.022..0.022 rows=0 loops=1)
+   Buffers: shared hit=6
+   ->  Index Scan using posts_pkey on public.posts  (cost=0.29..8.31 rows=1 width=14) (actual time=0.007..0.008 rows=1 loops=1)
+         Output: (comment_count + 1), ctid
+         Index Cond: (posts.id = 1)
+         Filter: (NOT (posts.tenant_id IS DISTINCT FROM 't001'::text))
+         Buffers: shared hit=3
+ Query Identifier: -2917870205398321820
+ Planning Time: 0.040 ms
+ Execution Time: 0.034 ms
+(10 rows)
+
+ROLLBACK

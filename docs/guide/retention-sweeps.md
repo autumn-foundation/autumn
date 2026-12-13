@@ -22,6 +22,10 @@ pub trait SessionRepository {}
 Every hour (the default interval), Autumn hard-deletes rows more than 30 days
 old, measured from `created_at`.
 
+The `retention` key needs autumn-web's `repository-retention` feature. It is
+on by default. A build with `default-features = false` lists it, or the key
+is a compile error.
+
 ## Soft-Delete-Aware
 
 On a `soft_delete` repository, the same `after` policy **soft-deletes**

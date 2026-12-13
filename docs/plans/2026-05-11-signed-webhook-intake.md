@@ -13,8 +13,8 @@
 ### Task 1: RED - Contract Tests
 
 **Files:**
-- Create: `autumn/tests/signed_webhooks.rs`
-- Modify later: `autumn/src/webhook.rs`, `autumn/src/lib.rs`, `autumn/src/prelude.rs`, `autumn/src/security/config.rs`, `autumn/src/config.rs`, `autumn/src/app.rs`, `autumn/src/test.rs`
+- Create: `crates/autumn-web/tests/signed_webhooks.rs`
+- Modify later: `crates/autumn-web/src/webhook.rs`, `crates/autumn-web/src/lib.rs`, `crates/autumn-web/src/prelude.rs`, `crates/autumn-web/src/security/config.rs`, `crates/autumn-web/src/config.rs`, `crates/autumn-web/src/app.rs`, `crates/autumn-web/src/test.rs`
 
 **Steps:**
 1. Add tests for valid Stripe/GitHub/Slack/generic HMAC requests.
@@ -26,8 +26,8 @@
 ### Task 2: GREEN - Core Intake API
 
 **Files:**
-- Create: `autumn/src/webhook.rs`
-- Modify: `autumn/src/lib.rs`, `autumn/src/prelude.rs`
+- Create: `crates/autumn-web/src/webhook.rs`
+- Modify: `crates/autumn-web/src/lib.rs`, `crates/autumn-web/src/prelude.rs`
 
 **Steps:**
 1. Implement provider enum, endpoint config builders, runtime registry, in-memory replay store, verification error type, and `SignedWebhook`.
@@ -42,7 +42,7 @@
 ### Task 3: GREEN - Config and Startup Wiring
 
 **Files:**
-- Modify: `autumn/src/security/config.rs`, `autumn/src/config.rs`, `autumn/src/app.rs`, `autumn/src/test.rs`
+- Modify: `crates/autumn-web/src/security/config.rs`, `crates/autumn-web/src/config.rs`, `crates/autumn-web/src/app.rs`, `crates/autumn-web/src/test.rs`
 
 **Steps:**
 1. Add `security.webhooks.endpoints` config and secret-env resolution.
@@ -69,5 +69,5 @@
 1. Run `cargo fmt`.
 2. Run focused tests: `cargo test -p autumn-web --test signed_webhooks`.
 3. Run example tests: `cargo test -p signed-webhooks-example`.
-4. Scan affected areas for stubs: `rg "TODO|FIXME|Stub:" autumn/src/webhook.rs autumn/tests/signed_webhooks.rs docs/guide/signed-webhooks.md examples/signed-webhooks`.
+4. Scan affected areas for stubs: `rg "TODO|FIXME|Stub:" crates/autumn-web/src/webhook.rs crates/autumn-web/tests/signed_webhooks.rs docs/guide/signed-webhooks.md examples/signed-webhooks`.
 5. Review `git diff --check` and `git diff --stat`.

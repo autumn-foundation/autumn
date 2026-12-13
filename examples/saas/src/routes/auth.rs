@@ -186,7 +186,7 @@ pub async fn signup(
             let err: AutumnError = err.into();
             // A duplicate email hits the `users_email_key` UNIQUE constraint
             // (Postgres's default name for an unnamed `UNIQUE` column, per
-            // `autumn-cli/src/schema/diff.rs`'s own brownfield-introspection
+            // `crates/autumn-cli/src/schema/diff.rs`'s own brownfield-introspection
             // tests); surface the same generic message a failed login does
             // so the form does not enumerate accounts — now as an inline
             // redisplay rather than a full navigation away from the form,

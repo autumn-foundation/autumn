@@ -1,7 +1,7 @@
 # `PgSyncBackend::gc_applied` — negative result (no index)
 
 Ledger run on `DELETE FROM autumn_sync_applied WHERE applied_at < $1`
-(`autumn/src/sync/server.rs`, `gc_applied`). The Ledger catalog flags it as a
+(`crates/autumn-web/src/sync/server.rs`, `gc_applied`). The Ledger catalog flags it as a
 full scan: the table has only its `(scope, device_id, change_id)` primary key.
 The scan is real. **Adding an index does not pay for itself, so none was added.**
 

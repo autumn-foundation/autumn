@@ -13,14 +13,14 @@
 ### Task 1: Add `StaticRouteMeta` and `StaticManifest` types
 
 **Files:**
-- Create: `autumn/src/static_gen/mod.rs`
-- Create: `autumn/src/static_gen/types.rs`
-- Modify: `autumn/src/lib.rs` (add `pub mod static_gen`)
+- Create: `crates/autumn-web/src/static_gen/mod.rs`
+- Create: `crates/autumn-web/src/static_gen/types.rs`
+- Modify: `crates/autumn-web/src/lib.rs` (add `pub mod static_gen`)
 - Test: unit tests inline in `types.rs`
 
 **Step 1: Write the failing test**
 
-Create `autumn/src/static_gen/types.rs` with types and tests:
+Create `crates/autumn-web/src/static_gen/types.rs` with types and tests:
 
 ```rust
 //! Types for hybrid static generation.
@@ -141,7 +141,7 @@ mod tests {
 
 **Step 2: Create the module file**
 
-Create `autumn/src/static_gen/mod.rs`:
+Create `crates/autumn-web/src/static_gen/mod.rs`:
 
 ```rust
 //! Hybrid static site generation support.
@@ -156,7 +156,7 @@ pub use types::{ManifestEntry, StaticManifest, StaticRouteMeta, url_to_file_path
 
 **Step 3: Wire into lib.rs**
 
-Add to `autumn/src/lib.rs` after the `pub mod validation;` line:
+Add to `crates/autumn-web/src/lib.rs` after the `pub mod validation;` line:
 
 ```rust
 pub mod static_gen;
@@ -170,8 +170,8 @@ Expected: All 5 tests PASS
 **Step 5: Commit**
 
 ```bash
-git add autumn/src/static_gen/
-git add autumn/src/lib.rs
+git add crates/autumn-web/src/static_gen/
+git add crates/autumn-web/src/lib.rs
 git commit -m "feat(static-gen): add StaticRouteMeta and StaticManifest types"
 ```
 
@@ -180,14 +180,14 @@ git commit -m "feat(static-gen): add StaticRouteMeta and StaticManifest types"
 ### Task 2: Implement `#[static_get]` proc macro
 
 **Files:**
-- Create: `autumn-macros/src/static_route.rs`
-- Modify: `autumn-macros/src/lib.rs` (add `static_get` entry point)
-- Modify: `autumn/src/lib.rs` (re-export `static_get`)
-- Modify: `autumn/src/prelude.rs` (add `static_get` to prelude)
+- Create: `crates/autumn-macros/src/static_route.rs`
+- Modify: `crates/autumn-macros/src/lib.rs` (add `static_get` entry point)
+- Modify: `crates/autumn-web/src/lib.rs` (re-export `static_get`)
+- Modify: `crates/autumn-web/src/prelude.rs` (add `static_get` to prelude)
 
 **Step 1: Write `static_route.rs`**
 
-Create `autumn-macros/src/static_route.rs`:
+Create `crates/autumn-macros/src/static_route.rs`:
 
 ```rust
 //! `#[static_get]` proc macro implementation.
@@ -283,7 +283,7 @@ pub fn static_get_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
 }
 ```
 
-**Step 2: Register in `autumn-macros/src/lib.rs`**
+**Step 2: Register in `crates/autumn-macros/src/lib.rs`**
 
 Add at top: `mod static_route;`
 
@@ -314,7 +314,7 @@ pub fn static_get(attr: TokenStream, item: TokenStream) -> TokenStream {
 }
 ```
 
-**Step 3: Re-export in `autumn/src/lib.rs`**
+**Step 3: Re-export in `crates/autumn-web/src/lib.rs`**
 
 Add after `pub use autumn_macros::tasks;`:
 
@@ -338,7 +338,7 @@ Add after `pub use autumn_macros::tasks;`:
 pub use autumn_macros::static_get;
 ```
 
-**Step 4: Add to prelude in `autumn/src/prelude.rs`**
+**Step 4: Add to prelude in `crates/autumn-web/src/prelude.rs`**
 
 Change the route macros line to:
 
@@ -354,8 +354,8 @@ Expected: Compiles successfully
 **Step 6: Commit**
 
 ```bash
-git add autumn-macros/src/static_route.rs autumn-macros/src/lib.rs
-git add autumn/src/lib.rs autumn/src/prelude.rs
+git add crates/autumn-macros/src/static_route.rs crates/autumn-macros/src/lib.rs
+git add crates/autumn-web/src/lib.rs crates/autumn-web/src/prelude.rs
 git commit -m "feat(macros): add #[static_get] proc macro"
 ```
 
@@ -364,15 +364,15 @@ git commit -m "feat(macros): add #[static_get] proc macro"
 ### Task 3: Compile-time tests for `#[static_get]`
 
 **Files:**
-- Create: `autumn/tests/compile-pass/static_get_basic.rs`
-- Create: `autumn/tests/compile-fail/static_get_path_params.rs`
-- Create: `autumn/tests/compile-fail/static_get_path_params.stderr`
-- Create: `autumn/tests/compile-fail/static_get_non_async.rs`
-- Create: `autumn/tests/compile-fail/static_get_non_async.stderr`
+- Create: `crates/autumn-web/tests/compile-pass/static_get_basic.rs`
+- Create: `crates/autumn-web/tests/compile-fail/static_get_path_params.rs`
+- Create: `crates/autumn-web/tests/compile-fail/static_get_path_params.stderr`
+- Create: `crates/autumn-web/tests/compile-fail/static_get_non_async.rs`
+- Create: `crates/autumn-web/tests/compile-fail/static_get_non_async.stderr`
 
 **Step 1: Write compile-pass test**
 
-Create `autumn/tests/compile-pass/static_get_basic.rs`:
+Create `crates/autumn-web/tests/compile-pass/static_get_basic.rs`:
 
 ```rust
 use autumn_web::prelude::*;
@@ -391,7 +391,7 @@ fn main() {
 
 **Step 2: Write compile-fail test for path params**
 
-Create `autumn/tests/compile-fail/static_get_path_params.rs`:
+Create `crates/autumn-web/tests/compile-fail/static_get_path_params.rs`:
 
 ```rust
 use autumn_web::prelude::*;
@@ -404,7 +404,7 @@ async fn show() -> &'static str {
 fn main() {}
 ```
 
-Create `autumn/tests/compile-fail/static_get_path_params.stderr`:
+Create `crates/autumn-web/tests/compile-fail/static_get_path_params.stderr`:
 
 ```
 error: static_get does not support path parameters yet. Use #[get] for parameterized routes.
@@ -416,7 +416,7 @@ error: static_get does not support path parameters yet. Use #[get] for parameter
 
 **Step 3: Write compile-fail test for non-async**
 
-Create `autumn/tests/compile-fail/static_get_non_async.rs`:
+Create `crates/autumn-web/tests/compile-fail/static_get_non_async.rs`:
 
 ```rust
 use autumn_web::prelude::*;
@@ -429,7 +429,7 @@ fn about() -> &'static str {
 fn main() {}
 ```
 
-Create `autumn/tests/compile-fail/static_get_non_async.stderr`:
+Create `crates/autumn-web/tests/compile-fail/static_get_non_async.stderr`:
 
 ```
 error: Autumn route handlers must be async functions
@@ -449,11 +449,11 @@ Note: The `.stderr` files may need line/column adjustments after the first run. 
 **Step 5: Commit**
 
 ```bash
-git add autumn/tests/compile-pass/static_get_basic.rs
-git add autumn/tests/compile-fail/static_get_path_params.rs
-git add autumn/tests/compile-fail/static_get_path_params.stderr
-git add autumn/tests/compile-fail/static_get_non_async.rs
-git add autumn/tests/compile-fail/static_get_non_async.stderr
+git add crates/autumn-web/tests/compile-pass/static_get_basic.rs
+git add crates/autumn-web/tests/compile-fail/static_get_path_params.rs
+git add crates/autumn-web/tests/compile-fail/static_get_path_params.stderr
+git add crates/autumn-web/tests/compile-fail/static_get_non_async.rs
+git add crates/autumn-web/tests/compile-fail/static_get_non_async.stderr
 git commit -m "test(macros): compile-time tests for #[static_get]"
 ```
 
@@ -462,12 +462,12 @@ git commit -m "test(macros): compile-time tests for #[static_get]"
 ### Task 4: Extend `routes![]` to collect static metadata
 
 **Files:**
-- Modify: `autumn-macros/src/routes_macro.rs`
-- Modify: `autumn/tests/routes_macro.rs` (add test)
+- Modify: `crates/autumn-macros/src/routes_macro.rs`
+- Modify: `crates/autumn-web/tests/routes_macro.rs` (add test)
 
 **Step 1: Write failing test**
 
-Add to `autumn/tests/routes_macro.rs`:
+Add to `crates/autumn-web/tests/routes_macro.rs`:
 
 ```rust
 #[test]
@@ -501,12 +501,12 @@ For Phase 1, we don't need `routes![]` changes. The `StaticFileLayer` middleware
 ### Task 5: Implement `StaticFileLayer` middleware
 
 **Files:**
-- Create: `autumn/src/static_gen/middleware.rs`
-- Modify: `autumn/src/static_gen/mod.rs` (add `mod middleware; pub use`)
+- Create: `crates/autumn-web/src/static_gen/middleware.rs`
+- Modify: `crates/autumn-web/src/static_gen/mod.rs` (add `mod middleware; pub use`)
 
 **Step 1: Write failing test**
 
-Add tests in `autumn/src/static_gen/middleware.rs`:
+Add tests in `crates/autumn-web/src/static_gen/middleware.rs`:
 
 ```rust
 //! Tower middleware that serves pre-rendered static HTML from a `dist/` directory.
@@ -728,7 +728,7 @@ Expected: All tests pass (types + middleware)
 **Step 4: Commit**
 
 ```bash
-git add autumn/src/static_gen/middleware.rs autumn/src/static_gen/mod.rs
+git add crates/autumn-web/src/static_gen/middleware.rs crates/autumn-web/src/static_gen/mod.rs
 git commit -m "feat(static-gen): add StaticFileLayer middleware with manifest loading"
 ```
 
@@ -737,11 +737,11 @@ git commit -m "feat(static-gen): add StaticFileLayer middleware with manifest lo
 ### Task 6: Integrate `StaticFileLayer` into `AppBuilder::run()`
 
 **Files:**
-- Modify: `autumn/src/app.rs` (detect `dist/`, add middleware, startup reconciliation)
+- Modify: `crates/autumn-web/src/app.rs` (detect `dist/`, add middleware, startup reconciliation)
 
 **Step 1: Write failing test**
 
-Add to `autumn/src/app.rs` tests:
+Add to `crates/autumn-web/src/app.rs` tests:
 
 ```rust
 #[tokio::test]
@@ -817,7 +817,7 @@ async fn build_router_serves_static_files_from_dist() {
 
 Modify `build_router()` signature and add a new variant:
 
-In `autumn/src/app.rs`, add a new function `build_router_with_static()` that accepts an optional `dist_dir`. If provided and a `manifest.json` exists inside it, layer `ServeDir` as a fallback-enabled nest on top of the router:
+In `crates/autumn-web/src/app.rs`, add a new function `build_router_with_static()` that accepts an optional `dist_dir`. If provided and a `manifest.json` exists inside it, layer `ServeDir` as a fallback-enabled nest on top of the router:
 
 ```rust
 /// Build the router, optionally layering static file serving from `dist_dir`.
@@ -873,7 +873,7 @@ Expected: Full test suite passes
 **Step 4: Commit**
 
 ```bash
-git add autumn/src/app.rs
+git add crates/autumn-web/src/app.rs
 git commit -m "feat(static-gen): integrate StaticFileLayer into AppBuilder"
 ```
 
@@ -882,11 +882,11 @@ git commit -m "feat(static-gen): integrate StaticFileLayer into AppBuilder"
 ### Task 7: Integration test — static file serving end-to-end
 
 **Files:**
-- Create: `autumn/tests/static_file_serving.rs`
+- Create: `crates/autumn-web/tests/static_file_serving.rs`
 
 **Step 1: Write integration test**
 
-Create `autumn/tests/static_file_serving.rs`:
+Create `crates/autumn-web/tests/static_file_serving.rs`:
 
 ```rust
 //! Integration test: static file serving from dist/ via the router.
@@ -1062,7 +1062,7 @@ Expected: All 3 tests pass
 **Step 3: Commit**
 
 ```bash
-git add autumn/tests/static_file_serving.rs
+git add crates/autumn-web/tests/static_file_serving.rs
 git commit -m "test(static-gen): integration tests for static file serving"
 ```
 

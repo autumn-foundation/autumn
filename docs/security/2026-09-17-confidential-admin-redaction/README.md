@@ -13,7 +13,7 @@ show for any other model.
 
 ## 🕵️ Threat model (hypothesis)
 
-`autumn/src/confidential.rs`'s own module doc claims a specific
+`crates/autumn-web/src/confidential.rs`'s own module doc claims a specific
 `OPERATOR_BLIND_SINKS` entry for `admin_ui`: "the admin cell renderer
 redacts registered confidential columns, and never offers an editable
 control for one," plus a CSV-export claim that the export "drops
@@ -43,7 +43,7 @@ This exact combination — a `#[confidential]` column driven through
 `templates.rs`'s private render helpers called directly, or through
 `AdminModel` methods called directly the way `custom_admin_model.rs`'s
 other tests do — had no prior test coverage anywhere in the workspace.
-`autumn/tests/integration/confidential_*.rs` cover the crypto core, the
+`crates/autumn-web/tests/integration/confidential_*.rs` cover the crypto core, the
 model layer and the framework-owned sinks (DB, log, capsule, version
 history); `autumn-admin-plugin`'s own test suite
 (`token_admin_db.rs`, `experiment_admin_db.rs`, `custom_admin_model.rs`,
@@ -55,11 +55,11 @@ request through the router.
 
 ## 🧪 Reproduction attempt → negative result
 
-Test: `autumn-admin-plugin/tests/custom_admin_model.rs::confidential_columns_stay_masked_across_the_admin_http_surface`,
+Test: `crates/autumn-admin-plugin/tests/custom_admin_model.rs::confidential_columns_stay_masked_across_the_admin_http_surface`,
 added alongside a new `admin_sealed_notes` fixture table, an
 `AdminSealedNote` model (`#[confidential(blind_index)]` on `sealed_body`,
 registering it in this test binary's `inventory` registry exactly as
-`autumn/tests/integration/confidential_model.rs` does) and a hand-rolled
+`crates/autumn-web/tests/integration/confidential_model.rs` does) and a hand-rolled
 `SealedNoteAdminModel: AdminModel` reading that table — same shape as the
 file's existing `WidgetAdminModel`, so it runs on both backends via
 `autumn_web::backend_select!`. Seeds one row with a *real* `Sealed`
@@ -100,12 +100,12 @@ response already gates on `confidential::is_confidential_column_name`
 `#[model]` populates, independent of how the `AdminModel` implementing the
 route was itself written):
 
-- `render_cell_value` (list view) — `autumn-admin-plugin/src/templates.rs:2000`
-- `render_detail_value` (detail view) — `autumn-admin-plugin/src/templates.rs:2135`
-- `render_readonly_display` (create-only field on edit) — `autumn-admin-plugin/src/templates.rs:2178`
-- `render_form_widget` (edit/create form control) — `autumn-admin-plugin/src/templates.rs:2236`
-- `AdminModel::csv_export_columns` default impl — `autumn-admin-plugin/src/traits.rs:623`
-- `model_export_csv`'s own re-filter, for a model that overrides `csv_export_columns()` — `autumn-admin-plugin/src/routes.rs:1311`
+- `render_cell_value` (list view) — `crates/autumn-admin-plugin/src/templates.rs:2000`
+- `render_detail_value` (detail view) — `crates/autumn-admin-plugin/src/templates.rs:2135`
+- `render_readonly_display` (create-only field on edit) — `crates/autumn-admin-plugin/src/templates.rs:2178`
+- `render_form_widget` (edit/create form control) — `crates/autumn-admin-plugin/src/templates.rs:2236`
+- `AdminModel::csv_export_columns` default impl — `crates/autumn-admin-plugin/src/traits.rs:623`
+- `model_export_csv`'s own re-filter, for a model that overrides `csv_export_columns()` — `crates/autumn-admin-plugin/src/routes.rs:1311`
 
 All six sites check by column **name**, not by anything the `AdminField`
 the route handler supplied carries (unlike `#[encrypted]` redaction, which
@@ -130,17 +130,17 @@ and `registered_confidential_column_names()` — no asymmetry there either.
 ## 🩹 Fix
 
 None — no bug found. Regression test added at
-`autumn-admin-plugin/tests/custom_admin_model.rs`
+`crates/autumn-admin-plugin/tests/custom_admin_model.rs`
 (`confidential_columns_stay_masked_across_the_admin_http_surface`), which
 needs no new CI wiring: it lives in the same test binary
 (`custom_admin_model`) `.github/workflows/ci.yml` already names for both
 the Postgres/Docker lane (line ~1368) and the SQLite lane (line ~1973),
-confirmed by `autumn-admin-plugin/tests/ci_coverage.rs`'s own
+confirmed by `crates/autumn-admin-plugin/tests/ci_coverage.rs`'s own
 `every_ignored_test_binary_is_named_in_ci` check, which still passes
 unchanged. This closes the coverage gap so a future change to any of the
 six redaction sites above — or a seventh one added later without the same
 check — fails this test loudly instead of shipping unverified, the way
-`autumn/tests/integration/confidential_threat_model.rs` guards the
+`crates/autumn-web/tests/integration/confidential_threat_model.rs` guards the
 framework-owned sinks.
 
 ## 🔁 Review round (Codex)

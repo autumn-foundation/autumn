@@ -13,7 +13,7 @@ name = "escape-hatches"
 path = "src/main.rs"
 
 [dependencies]
-autumn-web = { path = "../../autumn" }
+autumn-web = { path = "../../crates/autumn-web" }
 axum = { workspace = true }
 diesel = { version = "2", features = ["postgres"] }
 diesel-async = { version = "0.10", features = ["postgres", "deadpool"] }
@@ -31,7 +31,7 @@ tower-http = { workspace = true, features = ["fs", "set-header"] }
 tracing = "0.1"
 
 [dev-dependencies]
-autumn-web = { path = "../../autumn", features = ["test-support"] }
+autumn-web = { path = "../../crates/autumn-web", features = ["test-support"] }
 example-e2e = { path = "../../example-e2e" }
 futures = { workspace = true }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

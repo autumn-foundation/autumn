@@ -7,29 +7,29 @@ name: Kani proofs
 #
 # This is not a required check yet. A red run shows a broken proof, but it does
 # not block a merge. The `paths` below name each file that holds a harness;
-# `autumn-cli/tests/integration/resilience_hygiene.rs` fails when a harness is
+# `crates/autumn-cli/tests/integration/resilience_hygiene.rs` fails when a harness is
 # added to a file that is not listed, so a change to proven code always runs
 # its proof. The weekly run catches a dependency or toolchain change.
 
 on:
   pull_request:
     paths:
-      - "autumn/src/admission.rs"
-      - "autumn/src/backoff.rs"
-      - "autumn/src/custom_domain.rs"
-      - "autumn/src/outbox.rs"
-      - "autumn/src/range.rs"
-      - "autumn/src/time_math.rs"
+      - "crates/autumn-web/src/admission.rs"
+      - "crates/autumn-web/src/backoff.rs"
+      - "crates/autumn-web/src/custom_domain.rs"
+      - "crates/autumn-web/src/outbox.rs"
+      - "crates/autumn-web/src/range.rs"
+      - "crates/autumn-web/src/time_math.rs"
       - ".github/workflows/kani.yml"
   push:
     branches: [trunk, trunk-dev]
     paths:
-      - "autumn/src/admission.rs"
-      - "autumn/src/backoff.rs"
-      - "autumn/src/custom_domain.rs"
-      - "autumn/src/outbox.rs"
-      - "autumn/src/range.rs"
-      - "autumn/src/time_math.rs"
+      - "crates/autumn-web/src/admission.rs"
+      - "crates/autumn-web/src/backoff.rs"
+      - "crates/autumn-web/src/custom_domain.rs"
+      - "crates/autumn-web/src/outbox.rs"
+      - "crates/autumn-web/src/range.rs"
+      - "crates/autumn-web/src/time_math.rs"
       - ".github/workflows/kani.yml"
   schedule:
     # Mondays 05:41 UTC, after the Verus run.

@@ -23,12 +23,12 @@ of a real accepted TCP connection.
 
 Concretely: `#[throttle(key = "ip")]`'s gate reads
 `ConnectInfo<SocketAddr>` from the request's extensions
-(`autumn-macros/src/throttle.rs`), which axum normally populates from the
+(`crates/autumn-macros/src/throttle.rs`), which axum normally populates from the
 real accepted connection. A `tools/call` dispatch never goes through that
 accept path — `mcp::apply_replay_extensions` builds the request's extensions
 by hand. If that hand-built request carried no resolvable peer identity, the
 existing fail-open branch in `__check_throttle`
-(`autumn/src/security/rate_limit.rs`) — `extract_throttle_key` returning
+(`crates/autumn-web/src/security/rate_limit.rs`) — `extract_throttle_key` returning
 `None` for "an in-process caller with no identifiable peer (SSG, tests
 without ConnectInfo)" — would silently bypass the bucket for *every*
 MCP-routed call to an IP-keyed throttle, regardless of how many times the
@@ -53,7 +53,7 @@ does not, by itself, cover this one.
 
 ## 🧪 Reproduction attempt → negative result
 
-Test: `autumn/tests/integration/mcp_throttle_guard.rs`:
+Test: `crates/autumn-web/tests/integration/mcp_throttle_guard.rs`:
 - `throttle_denies_the_mcp_call_that_exceeds_the_per_ip_limit`
 - `throttle_keys_independently_per_ip_over_mcp_dispatch`
 - `throttle_denies_the_mcp_call_via_default_config_connect_info`
@@ -91,15 +91,15 @@ Two independent forwarding paths keep the real caller identity intact across
 MCP dispatch, so the SSG/no-peer fail-open branch in `__check_throttle` is
 never reached for a normal MCP client:
 
-1. `mcp::FORWARDED_HEADERS` (`autumn/src/mcp.rs:96-110`) copies
+1. `mcp::FORWARDED_HEADERS` (`crates/autumn-web/src/mcp.rs:96-110`) copies
    `x-forwarded-for` and `x-real-ip` verbatim from the `/mcp` envelope onto
    the synthetic dispatched request — the same headers
    `Limiter::extract_key`'s `client_ip` resolver already trusts for a direct
    HTTP call when `trust_forwarded_headers`/`trusted_proxies` is configured.
-2. `mcp::apply_replay_extensions` (`autumn/src/mcp.rs:2038-2089`) separately
+2. `mcp::apply_replay_extensions` (`crates/autumn-web/src/mcp.rs:2038-2089`) separately
    inserts `ConnectInfo(ctx.peer)` — the **envelope's own real TCP peer**,
    captured from the actual `/mcp` connection's `ConnectInfo` extractor at
-   `autumn/src/mcp.rs:1180-1222` — onto the dispatched request's extensions.
+   `crates/autumn-web/src/mcp.rs:1180-1222` — onto the dispatched request's extensions.
    So even an app that keys `#[throttle]` on `ConnectInfo` directly (rather
    than trusting forwarded headers) still sees a real, resolvable peer: the
    MCP caller's own connection to `/mcp`, not an absent or synthetic one.
@@ -111,7 +111,7 @@ request at all (SSG pre-rendering, or a test that doesn't set up
 `ConnectInfo`/forwarded headers) — never a real MCP client hitting `/mcp`
 over a real connection.
 
-The comment at `autumn/src/mcp.rs:2073-2077` also confirms the adjacent
+The comment at `crates/autumn-web/src/mcp.rs:2073-2077` also confirms the adjacent
 design decision doesn't reopen this: `RateLimitEnvelopeCounted` (set when the
 `/mcp` envelope itself is rate-limited) is deliberately scoped to the shared
 *global default* limiter bucket only — "User/per-route limiters (path
@@ -122,8 +122,8 @@ replay" — so a strict per-route budget is never silently relaxed to the
 ## 🩹 Fix
 
 None — no bug found. Regression test added at
-`autumn/tests/integration/mcp_throttle_guard.rs`, registered in
-`autumn/tests/integration/mod.rs` under `#[cfg(feature = "mcp")]`. The tests
+`crates/autumn-web/tests/integration/mcp_throttle_guard.rs`, registered in
+`crates/autumn-web/tests/integration/mod.rs` under `#[cfg(feature = "mcp")]`. The tests
 pin the actual mechanism (the 3rd call from one identity is denied with the
 real 429 surfaced, not swallowed; a distinct identity gets an independent
 budget — proven once through forwarded headers and once through a raw

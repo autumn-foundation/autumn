@@ -12,7 +12,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/version_history.rs"
+file = "crates/autumn-web/src/version_history.rs"
 function = "autumn_web::version_history::append_version_history"
 
 [plan]

@@ -7,6 +7,9 @@
 //! - [`aliases`]: every capability page carries the word readers search by.
 //! - [`guide_index`]: every guide page listed in the index that owns it.
 //! - [`routes`]: every documented `/actuator/…` path is one the framework mounts.
+//! - [`paths`]: every path into this checkout the docs name is one git tracks.
+//! - [`crate_imports`]: no Rust fence imports a re-exported crate the reader's
+//!   app does not depend on.
 //!
 //! A ported gate replaces its script only once it gives the same result on
 //! the tree, with the script's self-test carried over as `#[test]`s. See
@@ -14,9 +17,11 @@
 
 pub mod aliases;
 pub mod corpus;
+pub mod crate_imports;
 pub mod guide_index;
 pub mod links;
 pub mod markdown;
+pub mod paths;
 mod re;
 pub mod routes;
 
@@ -102,6 +107,20 @@ pub const GATES: &[Gate] = &[
         run: |root, mut out| routes::run(root, &mut out),
         corpus: Some(routes::sorted_corpus),
         list: Some(routes::surface),
+    },
+    Gate {
+        name: "docs-paths",
+        about: "Repository-path gate: every `crates/…`, `examples/…` or `scripts/…` path the reader-facing docs name is tracked.",
+        run: |root, mut out| paths::run(root, &mut out),
+        corpus: Some(routes::sorted_corpus),
+        list: None,
+    },
+    Gate {
+        name: "docs-crate-imports",
+        about: "Crate-import gate: no Rust fence in the reader-facing docs imports a crate `autumn_web` re-exports that the reader's app does not depend on.",
+        run: |root, mut out| crate_imports::run(root, &mut out),
+        corpus: Some(crate_imports::sorted_corpus),
+        list: Some(crate_imports::surface),
     },
 ];
 

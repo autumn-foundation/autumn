@@ -103,14 +103,14 @@ failure directly rather than trusting the red X:
 
 ```
 error[E0599]: no method named `instantiate` found for struct `wasmi::Linker<T>` in the current scope
-  --> autumn-edge/src/host.rs:245:14
+  --> crates/autumn-edge/src/host.rs:245:14
 ...
 error[E0603]: module `core` is private
    --> ... wasmi::core::TrapCode ...
 ```
 
 `wasmi` 2.0 is a complete interpreter rewrite per its own migration guide
-(new IR, new executor, `Linker` API changes); `autumn-edge/src/host.rs`'s
+(new IR, new executor, `Linker` API changes); `crates/autumn-edge/src/host.rs`'s
 plugin-sandbox host code uses exactly the APIs that moved. This is real
 migration work, not a Ballast-sized change, and carries no forcing fact (no
 advisory requires 2.0 — `cargo deny check advisories` is 0-unwaived at
@@ -122,7 +122,7 @@ record, though this pass did not pull its job log the way it did for
 
 **`css-inline` reachability, assessed but not resolved.** `css-inline` is
 used in exactly one place in this codebase:
-`autumn/src/mail.rs` (the `mail` feature, HTML-email CSS inlining).
+`crates/autumn-web/src/mail.rs` (the `mail` feature, HTML-email CSS inlining).
 GHSA-jh54-c7gc-mvcc's fix is that `class` attribute values weren't
 HTML-escaped on output. Whether this is reachable depends on whether any
 app built on Autumn ever interpolates caller-controlled data into a `class`
@@ -211,7 +211,7 @@ cargo deny --config deny-sqlite.toml check licenses sources
 cargo deny check bans
 
 # wasmi failure reproduction
-# (Dependabot's own CI runs: see run 37385797488, job logs for autumn-edge/src/host.rs:245 E0599/E0603)
+# (Dependabot's own CI runs: see run 37385797488, job logs for crates/autumn-edge/src/host.rs:245 E0599/E0603)
 
 # Dependabot queue (via GitHub MCP)
 # search_pull_requests: repo:autumn-foundation/autumn is:open author:app/dependabot
@@ -240,7 +240,7 @@ cargo deny check bans
    `deny.toml`'s `[graph]` section) before reporting a comparison.
 3. **`wasmi` 2.0.0 and `croner` 4.0.1 migrations**: real engineering work,
    scoped but not attempted this pass. `wasmi`'s break is pinned to exactly
-   two call sites in `autumn-edge/src/host.rs` (`Linker::instantiate`,
+   two call sites in `crates/autumn-edge/src/host.rs` (`Linker::instantiate`,
    `wasmi::core::TrapCode`); `croner`'s is less precisely diagnosed (CI logs
    not pulled this pass, only its own changelog's documented breaking
    changes). Once scoped and migrated, both PRs should close with a

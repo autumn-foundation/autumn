@@ -14,7 +14,7 @@ findings = [
 notes = "Reads every row on purpose: each decision loads the whole table, which holds one row per slot range (a few rows). The table lock serializes the decisions."
 
 [[site]]
-file = "autumn/src/db/fleet_ownership.rs"
+file = "crates/autumn-web/src/db/fleet_ownership.rs"
 function = "autumn_web::db::fleet_ownership::PgSlotOwnership::decide"
 
 [plan]

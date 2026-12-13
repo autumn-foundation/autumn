@@ -408,7 +408,7 @@ mod tests {
     // get RYWW's pin-checking for free — it opts in explicitly in `conn()`.
     // These tests exercise that opt-in against the same public `is_pinned`
     // task-local the framework's own generated code and RYW middleware use
-    // (see `autumn/src/read_your_writes.rs`), without needing a live pool —
+    // (see `crates/autumn-web/src/read_your_writes.rs`), without needing a live pool —
     // the full write-then-read path is covered by
     // `tests/system/smoke.rs::bookmarks_distributed_read_your_own_write_after_create`.
 

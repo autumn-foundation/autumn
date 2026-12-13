@@ -3,12 +3,12 @@
 **Class:** cross-tenant read through an authenticated surface, via a
 framework cache key missing the tenant
 **Surface:** `autumn_web::cache::{cache_fragment, cache_fragment_global,
-cache_fragment_in, cache_fragment_global_in}` (`autumn/src/cache/fragment.rs`)
+cache_fragment_in, cache_fragment_global_in}` (`crates/autumn-web/src/cache/fragment.rs`)
 **Entry point:** any HTTP route rendering a Maud fragment cached by
 `(identity, version)`
 **Affected:** `autumn-web` every release that shipped fragment caching
 (#1040) through 0.7.0
-**Status:** fixed — `autumn/src/cache/fragment.rs`
+**Status:** fixed — `crates/autumn-web/src/cache/fragment.rs`
 
 ## 🎯 Surface
 
@@ -71,13 +71,13 @@ viewer-dependent variants (a vote state), never about cross-tenant collision.
 
 ## 🧪 Reproduction
 
-Test: `autumn/tests/cache_fragment_tenant_scope.rs::fragment_cache_leaks_across_tenants_on_first_row_collision`
+Test: `crates/autumn-web/tests/cache_fragment_tenant_scope.rs::fragment_cache_leaks_across_tenants_on_first_row_collision`
 
 ```
 cargo test -p autumn-web --test cache_fragment_tenant_scope -- --nocapture
 ```
 
-Isolated as its own `[[test]]` binary (`autumn/Cargo.toml`), not part of the
+Isolated as its own `[[test]]` binary (`crates/autumn-web/Cargo.toml`), not part of the
 consolidated `integration_tests` binary — `cache_fragment_global` reads and
 writes the **process-global** cache backend, which `TestApp::build` clears
 unconditionally and which a concurrently running consolidated-binary test
@@ -101,7 +101,7 @@ commit from the test commit and running against the same working tree (see
 `trunk-failure.txt` for the full run):
 
 ```
-thread 'fragment_cache_leaks_across_tenants_on_first_row_collision' panicked at autumn/tests/cache_fragment_tenant_scope.rs:171:5:
+thread 'fragment_cache_leaks_across_tenants_on_first_row_collision' panicked at crates/autumn-web/tests/cache_fragment_tenant_scope.rs:171:5:
 tenant B received tenant A's cached fragment: "<p>tenant-a-private-sentinel</p>" (cache_fragment_global's key never carried the resolved tenant, and both tenants' first row is id=1, lock_version=1)
 test fragment_cache_leaks_across_tenants_on_first_row_collision ... FAILED
 
@@ -119,7 +119,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 ## 🔎 Root cause
 
-`autumn/src/cache/fragment.rs`, `cache_fragment` (pre-fix):
+`crates/autumn-web/src/cache/fragment.rs`, `cache_fragment` (pre-fix):
 
 ```rust
 let identity = identity.to_string();
@@ -149,7 +149,7 @@ namespace the handler's own tenant-correct query has no say over.
 
 ## 🩹 Fix
 
-`autumn/src/cache/fragment.rs`: `tenant_key_component()` reads
+`crates/autumn-web/src/cache/fragment.rs`: `tenant_key_component()` reads
 `crate::tenancy::CURRENT_TENANT.try_with(Clone::clone)` and returns
 `Option<String>` — preserving the task-local's own `None`/`Some`
 discriminant rather than collapsing it to a string. A new `fragment_key()`
@@ -196,7 +196,7 @@ MATCH "{namespace}:*"` (Redis) / prefix match (`MokaCache`) is unaffected —
 namespace-based invalidation still reaches every tenant's entries for that
 namespace.
 
-This mirrors the 2026-09-05 fix to `#[cached]` (`autumn-macros/src/cached.rs`):
+This mirrors the 2026-09-05 fix to `#[cached]` (`crates/autumn-macros/src/cached.rs`):
 fold the ambient `CURRENT_TENANT` in at the primitive, so every caller gets
 tenant isolation for free rather than needing to remember to thread a
 tenant discriminator through `identity` by hand — and, like that fix,
@@ -237,7 +237,7 @@ own content — confirmed by the green run above.
 - `cache_fragment` / `cache_fragment_in` — fixed directly.
 - `cache_fragment_global` / `cache_fragment_global_in` — fixed transitively
   (call through to the above; no separate key construction).
-- `CacheResponseLayer` (`autumn/src/cache/layer.rs`) keys whole-response
+- `CacheResponseLayer` (`crates/autumn-web/src/cache/layer.rs`) keys whole-response
   caching purely by URI (`format!("http:{}", req.uri())`), with the same
   absence of a tenant component. **Not additionally fixed here** —
   `fragment-caching.md` itself already discloses this, rather than silently
@@ -250,8 +250,8 @@ own content — confirmed by the green run above.
   a materially different, already-flagged risk shape from this issue's
   "the documented Quick Start is unsafe with no warning," and is better
   suited to its own investigation rather than folded into this fix.
-- `#[cached]` (`autumn-macros/src/cached.rs`) — already fixed 2026-09-05;
-  confirmed still folding `CURRENT_TENANT` in (`autumn-macros/src/cached.rs`
+- `#[cached]` (`crates/autumn-macros/src/cached.rs`) — already fixed 2026-09-05;
+  confirmed still folding `CURRENT_TENANT` in (`crates/autumn-macros/src/cached.rs`
   around the `__autumn_tenant_key_component` binding).
 - **Known limitation, NOT fixed here — `CURRENT_TENANT` is never scoped on
   `tenancy.public_paths` routes, even when a handler independently resolves a
@@ -277,20 +277,20 @@ own content — confirmed by the green run above.
   materially larger, more architecturally significant change than this PR's
   key fix. Flagged for a maintainer decision on prioritizing a dedicated
   `tenancy_middleware` fix; not folded into this PR.
-- `get_or_compute` / `get_or_compute_with` (`autumn/src/cache/read_through.rs`)
+- `get_or_compute` / `get_or_compute_with` (`crates/autumn-web/src/cache/read_through.rs`)
   — take a caller-supplied key directly (no macro/helper builds it), the same
   "raw primitive, caller's responsibility" shape as `cache_fragment`'s
   pre-fix state. Grepped every direct caller outside the `#[cached]` macro
-  expansion: `autumn-cache-redis/src/lib.rs` (its own doctests/unit tests) and
-  `autumn/src/actuator.rs` (a metrics-counter unit test) — no production
-  request-path caller in `autumn/src` or the shipped plugins. Not in scope
+  expansion: `crates/autumn-cache-redis/src/lib.rs` (its own doctests/unit tests) and
+  `crates/autumn-web/src/actuator.rs` (a metrics-counter unit test) — no production
+  request-path caller in `crates/autumn-web/src` or the shipped plugins. Not in scope
   for this fix (no demonstrated documented-usage vulnerability —
   `cache-stampede.md` does not show a tenant-scoped example), but worth a
   human look if a future guide starts recommending it for tenant-scoped
   reads.
 - Feature gates: `cache_fragment`/`cache_fragment_global` are behind `maud`
   (default-on) and read `crate::tenancy::CURRENT_TENANT`, which compiles
-  unconditionally (`autumn/src/tenancy.rs` has no feature gate) — the fix
+  unconditionally (`crates/autumn-web/src/tenancy.rs` has no feature gate) — the fix
   applies identically whether or not `[tenancy]` is enabled at runtime
   (`CURRENT_TENANT` is simply always `None` when it isn't).
 

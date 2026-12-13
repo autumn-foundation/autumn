@@ -64,5 +64,5 @@ N/A (not a pursue verdict).
 git fetch --unshallow origin
 git log --since=2026-07-28 --format='%an' | sort | uniq -c | sort -rn
 git log --since=2026-07-28 --format='%h %ad %s' --date=short -i --grep='oom\|out of memory\|linker\|LNK\|no space'
-wc -l autumn/src/{job,config,app,router}.rs
+wc -l crates/autumn-web/src/{job,config,app,router}.rs
 ```

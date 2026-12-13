@@ -7,7 +7,7 @@ suppression
 `#[patch]` / `#[delete]`) over HTTP
 **Affected:** `autumn-web` 0.7.0 and every earlier release that shipped the
 idempotency middleware
-**Status:** fixed — `autumn/src/idempotency.rs`
+**Status:** fixed — `crates/autumn-web/src/idempotency.rs`
 
 ## 🕵️ Threat model
 
@@ -33,7 +33,7 @@ convention rather than a secret.
 
 ## 🔎 Root cause
 
-`autumn/src/idempotency.rs::build_storage_key` namespaced the cache slot by
+`crates/autumn-web/src/idempotency.rs::build_storage_key` namespaced the cache slot by
 
 * `method`,
 * `target` (path **+ query**),
@@ -41,7 +41,7 @@ convention rather than a secret.
 * the client-supplied `Idempotency-Key`.
 
 The tenant resolved by the framework's own `tenancy_middleware`
-(`autumn/src/tenancy.rs`) was not a component, and for `header`, `subdomain`
+(`crates/autumn-web/src/tenancy.rs`) was not a component, and for `header`, `subdomain`
 and `jwt` tenancy it is not recoverable from `target` either — the tenant
 header and the `Host` are deliberately excluded from the key (a
 client-controlled header must not let a retry force a fresh miss). For a
@@ -49,21 +49,21 @@ token-authenticated API there is no cookie session, so the principal digest is
 the same constant for every caller.
 
 Every macro-generated route carries
-`RouteIdempotency::ReplayThroughInner` (`autumn-macros/src/route.rs`), so a
+`RouteIdempotency::ReplayThroughInner` (`crates/autumn-macros/src/route.rs`), so a
 cache hit is replayed *through* the route's own guards. Those guards check
 roles and scopes; none of them checks tenant identity. The handler — and
 therefore every `tenant_scoped` repository predicate inside it — never runs.
 
 The router already recognises this exact hazard class for *app-supplied* tenant
 resolution. `custom_layers_require_fail_closed_idempotency`
-(`autumn/src/router.rs`) forces the fail-closed (409) idempotency layer as soon
+(`crates/autumn-web/src/router.rs`) forces the fail-closed (409) idempotency layer as soon
 as the app registers any opaque `AppBuilder::layer` / `static_gate` layer:
 
 > "an auth/tenant layer in either slot must force fail-closed replay so a
 > cached mutation can't be served to a different principal carrying the same
 > Idempotency-Key"
 
-and `autumn/tests/integration/idempotency_middleware.rs` asserts it
+and `crates/autumn-web/tests/integration/idempotency_middleware.rs` asserts it
 (`test_app_wide_generated_route_fails_closed_for_opaque_tenant_scope`). The
 framework's *own* tenancy layer is not a custom layer, so that protection never
 engaged for the documented way to do multi-tenancy. The same asymmetry shows up
@@ -72,7 +72,7 @@ user's response` was asserted for sessions and never for tenants.
 
 ## 🧪 Reproduction
 
-`autumn/tests/integration/idempotency_tenant_scope.rs`
+`crates/autumn-web/tests/integration/idempotency_tenant_scope.rs`
 
 ```bash
 cargo test -p autumn-web --test integration_tests idempotency_tenant_scope
@@ -159,7 +159,7 @@ first-class pattern, and it ships in the same PR as the fix above, so it was
 closed before merge rather than filed as a separate issue.
 
 **Reproduction:** `session_tenancy_alias_uses_finalized_tenant_after_switch` in
-`autumn/tests/integration/idempotency_tenant_scope.rs`. Red run:
+`crates/autumn-web/tests/integration/idempotency_tenant_scope.rs`. Red run:
 `session-alias-follow-up-red.txt` (`left: "switched-2"`, `right: "switched-1"`
 — the retry re-executed the handler). Green run:
 `session-alias-follow-up-green.txt`.
@@ -194,12 +194,12 @@ present — the retry misses both the (tenantless) primary and the
 (tenant-shaped) alias, and re-executes the login mutation.
 
 **Reproduction:** `session_tenancy_public_path_alias_stays_tenantless` in
-`autumn/tests/integration/idempotency_tenant_scope.rs`. Red run:
+`crates/autumn-web/tests/integration/idempotency_tenant_scope.rs`. Red run:
 `session-alias-public-path-red.txt` (`left: "logged-in-2"`, `right:
 "logged-in-1"`). Green run: `session-alias-public-path-green.txt`.
 
 **Fix:** `DeferredIdempotencyCommit::add_session_alias`
-(`autumn/src/idempotency.rs`) now only honors a `tenant_override` when
+(`crates/autumn-web/src/idempotency.rs`) now only honors a `tenant_override` when
 `state.key_context.tenant` — the tenant captured for the *primary* key of the
 request that produced this commit — is `Some`. A tenantless primary (exempt
 path, tenancy disabled, or a non-session source) forces the override back to
@@ -212,7 +212,7 @@ primary key already carries a tenant, and the override still applies.
 
 A third Codex pass caught that `with_tenancy_session_key` — the setter Follow-up
 1 added — was `pub(crate)`. `SessionLayer`, [`tenancy_middleware`] and
-`IdempotencyLayer` are all public building blocks; `autumn/tests/integration/
+`IdempotencyLayer` are all public building blocks; `crates/autumn-web/tests/integration/
 idempotency_middleware.rs`'s own tests already compose them directly as plain
 tower layers instead of going through `AppBuilder`
 (`test_session_rotation_replays_for_old_and_new_cookie_scopes` is exactly this
@@ -227,7 +227,7 @@ for a documented composition path `AppBuilder` isn't required for.
 integration test crate, like any external consumer, only sees `autumn-web`'s
 public API. See `session-alias-manual-composition-red.txt`. Green:
 `manually_composed_stack_uses_finalized_tenant_after_switch` in
-`autumn/tests/integration/idempotency_tenant_scope.rs`, composing
+`crates/autumn-web/tests/integration/idempotency_tenant_scope.rs`, composing
 `SessionLayer` + `tenancy_middleware` + `IdempotencyLayer` by hand (see
 `session-alias-manual-composition-green.txt`).
 
@@ -237,7 +237,7 @@ manual composition must set for session-sourced tenancy, mirroring
 `with_signing_keys`). No existing signature changed — this is a pure addition,
 the same shape as those two methods.
 
-[`tenancy_middleware`]: ../../../autumn/src/tenancy.rs
+[`tenancy_middleware`]: ../../../crates/autumn-web/src/tenancy.rs
 
 ## Residual, tracked separately: alias not lock-protected before session persistence
 

@@ -176,7 +176,7 @@ than by branch name:
   `claude/tender-galileo-6f3dr7`, `claude/epic-clarke-8nbaes`,
   `claude/brave-goldberg-gyr60j` (both signatures), `claude/busy-cerf-9zos9k`
   — each failing `Lint` with either `` error: function `minio_image` is
-  never used `` (`autumn-cli/tests/integration/offsite_backup.rs:216`) or
+  never used `` (`crates/autumn-cli/tests/integration/offsite_backup.rs:216`) or
   `` error: constant `MINIO_IMAGE` is never used ``
   (`examples/reddit-clone/tests/avatar_s3_integration.rs:22`). (The branch
   names `fix/reddit-clone-minio-*` and `fix/minio-quay-registry` were also
@@ -296,7 +296,7 @@ The escape's two signatures:
 ```
 get_job_logs(run_id=34726714162, failed_only=true, return_content=true)
 # → error: function `minio_image` is never used
-#   --> autumn-cli/tests/integration/offsite_backup.rs:216:4
+#   --> crates/autumn-cli/tests/integration/offsite_backup.rs:216:4
 
 get_job_logs(run_id=34710860744, failed_only=true, return_content=true)
 # → error: constant `MINIO_IMAGE` is never used

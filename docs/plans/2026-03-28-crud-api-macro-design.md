@@ -134,7 +134,7 @@ pub async fn bookmark_api_delete(
 
 ### Scope
 
-All changes in `autumn-macros/src/repository.rs`:
+All changes in `crates/autumn-macros/src/repository.rs`:
 
 1. **Parse `api` parameter** — add `api_path: Option<String>` to `RepoConfig`, parse `api = "/path"` alongside `hooks` and `table`.
 2. **Generate handler functions** — when `api_path` is `Some`, emit 5 `quote!` blocks with the handler functions.

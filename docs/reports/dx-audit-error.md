@@ -2,7 +2,7 @@
 
 > **Resolved.** `AutumnError::internal_server_error` and
 > `AutumnError::internal_server_error_msg` already exist
-> (autumn/src/error.rs), matching `not_found`/`bad_request`/`unprocessable`.
+> (crates/autumn-web/src/error.rs), matching `not_found`/`bad_request`/`unprocessable`.
 
 ## Experience (Walkthrough)
 

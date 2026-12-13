@@ -267,7 +267,7 @@ async fn main() {
 
 `ErrorPageRenderer` is the original tier-1 install in the framework — the
 shape the others were modelled on. See its
-[trait docs](../../autumn/src/error_pages/renderer.rs) for the full method
+[trait docs](../../crates/autumn-web/src/error_pages/renderer.rs) for the full method
 surface.
 
 `ErrorContext` gives you the status code, request path, request ID, and
@@ -328,7 +328,7 @@ async fn main() {
 
 This is the tier-3 distribution pattern. See
 [`extensibility.md`](extensibility.md) for the full picture, and
-[`autumn/src/plugin.rs`](../../autumn/src/plugin.rs) for naming conventions
+[`crates/autumn-web/src/plugin.rs`](../../crates/autumn-web/src/plugin.rs) for naming conventions
 on first-party (`autumn-<name>-plugin`) vs third-party
 (`autumn-plugin-<name>`) plugin crates.
 

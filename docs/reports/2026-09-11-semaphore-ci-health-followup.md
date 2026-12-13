@@ -63,7 +63,7 @@ inspection:
   34467823999 (`vesper/bugbash-2635-api-token-error-response`) fails
   `Test (windows-latest)`, `Test (macos-latest)`, `Test (ubuntu-latest)` and
   `SQLite runtime (feature=sqlite)` simultaneously, all at the same panic —
-  `autumn/src/auth.rs:5019:9`, test
+  `crates/autumn-web/src/auth.rs:5019:9`, test
   `auth::api_token_tests::api_token_error_response_reclassifies_cancelled_statements`.
   A single test failing identically across every OS is the signature of a
   real defect in the branch's own change, not environment flakiness — and
@@ -127,8 +127,8 @@ that signature.
 **`job_tracking_stores_integration::postgres_backend_persists_tracked_job_and_expires_it`:
 a plausible mechanism, not yet a rendered verdict — and the leading
 candidate changed twice under review.** Read against
-`autumn/tests/integration/job_tracking_stores_integration.rs` and
-`autumn/src/job_tracking.rs` rather than guessed from the panic text alone.
+`crates/autumn-web/tests/integration/job_tracking_stores_integration.rs` and
+`crates/autumn-web/src/job_tracking.rs` rather than guessed from the panic text alone.
 The test configures a 1-second TTL, sleeps a fixed 1200ms (`Instant`-backed,
 so it cannot fire early — at least 1200ms of real host time genuinely
 elapses), then asserts `expires_at <= NOW()`, evaluated by Postgres.
@@ -165,12 +165,12 @@ this hypothesis either way.
 "production never makes the cross-process comparison" was flatly wrong —
 a separate production code path makes exactly that comparison,
 deliberately.** `pg_cleanup_expired_tracking_rows`
-(`autumn/src/job.rs:9333-9358`), run periodically off a
+(`crates/autumn-web/src/job.rs:9333-9358`), run periodically off a
 `tracking_cleanup_interval.tick()`, executes `DELETE FROM
 autumn_job_tracking WHERE expires_at <= NOW()` — Postgres's own `NOW()`
 against an `expires_at` stamped by the app's `SystemClock`, the same
 cross-process shape this test's assertion uses. The codebase's own test
-comments (`autumn/src/job.rs:16704-16707`) already document this choice
+comments (`crates/autumn-web/src/job.rs:16704-16707`) already document this choice
 explicitly ("`pg_cleanup_expired_tracking_rows` compares against
 Postgres's real `NOW()`"), so it is deliberate design, not an oversight —
 this test independently re-derives a comparison the product already makes
@@ -185,12 +185,12 @@ documents `web` and `worker` as separate process roles sharing one
 Postgres backend; a `web` replica's `job::enqueue_tracked` can stamp
 `expires_at` from its own `SystemClock` while a *different* `worker`
 replica's `mark_running`/`settle_success` later calls
-`PgJobTrackingStore::update` (`autumn/src/job_tracking.rs:1896-1902`)
+`PgJobTrackingStore::update` (`crates/autumn-web/src/job_tracking.rs:1896-1902`)
 using that host's own `self.clock.now()` — genuine cross-host skew, the
 same shape as the cleanup sweep, no clock step required. Only this test's
 own `combined`-role (single-process) shape makes the read path same-clock;
 a discrete clock step is not the only way it can disagree with an
-`expires_at` stamped elsewhere. `autumn/src/time.rs:105-108`'s point about
+`expires_at` stamped elsewhere. `crates/autumn-web/src/time.rs:105-108`'s point about
 wall-clock comparisons lacking a monotonic guarantee still applies and
 still matters for the single-host clock-step case, but it is not the only
 source of read-path risk. A backward clock step, or ordinary web/worker
@@ -328,7 +328,7 @@ The new finding:
 ```
 get_job_logs(job_id=103013664273, return_content=true)
 # → integration::job_tracking_stores_integration::postgres_backend_persists_tracked_job_and_expires_it ... FAILED
-# → panicked at autumn/tests/integration/job_tracking_stores_integration.rs:264:5:
+# → panicked at crates/autumn-web/tests/integration/job_tracking_stores_integration.rs:264:5:
 #   record should be past its configured TTL
 ```
 

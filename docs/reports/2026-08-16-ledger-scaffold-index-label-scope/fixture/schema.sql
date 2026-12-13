@@ -1,6 +1,6 @@
 -- Schema mirrors exactly what `autumn generate model Post title:String` +
 -- `autumn generate scaffold Comment body:Text post:references` emit for an
--- app (autumn-cli/src/generate/scaffold.rs's
+-- app (crates/autumn-cli/src/generate/scaffold.rs's
 -- `scaffold_references_field_emits_fk_column_constraint_and_index` test
 -- pins the migration DDL this reproduces): a parent table with a string
 -- display column (issue #1146 resolves `title` as the display column via

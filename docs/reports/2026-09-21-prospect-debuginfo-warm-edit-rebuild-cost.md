@@ -34,7 +34,7 @@ diff as it does for a from-scratch build."
 **Falsifiable question:** does a `[profile.dev]` debuginfo reduction change
 warm/incremental Rust-route-edit rebuild wall-clock time — the same change
 class the `RustRouteEditHello` dev-loop gate measures
-(`autumn-cli/src/dev_loop_bench.rs:106-110`, budget p50 ≤3,000ms / p95
+(`crates/autumn-cli/src/dev_loop_bench.rs:106-110`, budget p50 ≤3,000ms / p95
 ≤5,000ms / max ≤10,000ms) — by an amount that would matter to the pending
 decision, or is the cold-start win a one-time, cold-build-only effect with no
 bearing on the far more frequent warm-edit loop?
@@ -606,7 +606,7 @@ this in prose and never measured it for `limited` specifically, see the
 correction in **📊 Assay** — and this assay adds a validated, large
 recurring warm-edit win; both are measurements of the *same* rustc setting,
 confirmed via `rustc -C help`): the change itself is the one line Onramp's
-report already scoped (`autumn-cli/src/templates/Cargo.toml.tmpl`,
+report already scoped (`crates/autumn-cli/src/templates/Cargo.toml.tmpl`,
 `Cargo.api.toml.tmpl`), plus the still-open items neither report has closed:
 
 - Gap 1 (still open, either report): re-measure against the actual
@@ -639,7 +639,7 @@ report already scoped (`autumn-cli/src/templates/Cargo.toml.tmpl`,
   wrongly treated a green run of it as validation.** Its `measure` job (not
   gated to PRs; scheduled/manual only) calls `autumn dev-loop-bench` without
   `--dry-run`, which reaches `dev_loop_bench::run`'s live branch — but that
-  branch calls `build_placeholder_results` (`autumn-cli/src/dev_loop_bench.rs:455-459`),
+  branch calls `build_placeholder_results` (`crates/autumn-cli/src/dev_loop_bench.rs:455-459`),
   which computes every change class's stats from `compute_stats(&[])` (zero
   samples, so every field is `0`) and therefore always passes every budget.
   The live HTTP-polling measurement driver referenced in that function's own

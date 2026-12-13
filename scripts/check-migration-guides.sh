@@ -2158,7 +2158,7 @@ fi
 # not an entry here, so it is not classified. TEMPLATE.md gives every change its
 # own ATX heading; reviewers remain the backstop.
 # ---------------------------------------------------------------------------
-CODEMOD_REGISTRY="${CODEMOD_REGISTRY:-autumn-cli/src/upgrade/migrations.rs}"
+CODEMOD_REGISTRY="${CODEMOD_REGISTRY:-crates/autumn-cli/src/upgrade/migrations.rs}"
 codemod_ids="$defs_dir/codemod.ids"
 : >"$codemod_ids"
 if [[ -e "$CODEMOD_REGISTRY" ]]; then

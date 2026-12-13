@@ -123,7 +123,7 @@ expanded names) — detailed next.
   (ubuntu-latest)` and `Test (windows-latest)` — completed with conclusion
   `failure` before that supersession, on the identical test on both
   platforms: `starters::tests::embedded_cms_matches_example_cms`
-  (`autumn-cli/src/starters/mod.rs:664:13`), `` assertion `left == right`
+  (`crates/autumn-cli/src/starters/mod.rs:664:13`), `` assertion `left == right`
   failed: drift between embedded cms starter and examples/cms at
   src/routes/front.rs ``. This is a repo-hygiene drift-check asserting the
   embedded CMS starter template matches `examples/cms`'s actual source; it

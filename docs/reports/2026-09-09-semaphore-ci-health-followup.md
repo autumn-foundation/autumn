@@ -89,7 +89,7 @@ than trusting the run-level conclusion:
   2. **`cache_stampede::swr_serves_stale_and_refreshes_in_background` —
      second hit, exact same assertion as the first.** Run 34297324354
      (branch `dependabot/cargo/validator-0.21.0`), job `Test (macos-latest)`:
-     `autumn/tests/integration/cache_stampede.rs:501:6`, `"background refresh
+     `crates/autumn-web/tests/integration/cache_stampede.rs:501:6`, `"background refresh
      must publish the new value after it finishes computing"` — the identical
      panic site as the single occurrence logged 2026-09-03. Six days apart,
      same platform, same line: this is now a confirmed-repeat signature, not

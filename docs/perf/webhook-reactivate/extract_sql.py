@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the SQL that autumn/src/webhook_outbound/sql_store.rs ships, as the
+"""Write the SQL that crates/autumn-web/src/webhook_outbound/sql_store.rs ships, as the
 files the harness runs: schema.sql, reactivate.sql and two pgbench delivery
 scripts (a first-attempt success, and a 500 then a success on attempt 2).
 
@@ -12,7 +12,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 import os
 SRC = pathlib.Path(os.environ.get(
-    "SQL_STORE_RS", ROOT / "autumn/src/webhook_outbound/sql_store.rs")).read_text()
+    "SQL_STORE_RS", ROOT / "crates/autumn-web/src/webhook_outbound/sql_store.rs")).read_text()
 
 
 def rust_str(name):

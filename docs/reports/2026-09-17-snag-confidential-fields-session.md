@@ -24,7 +24,7 @@ below uses the `sqlite` backend instead, which needs no Docker.
 
 1. Built the claims inventory from `docs/guide/confidential-fields.md` (the
    admin sink table, the "what the build refuses" table, the envelope/key
-   derivation spec) and cross-read it against `autumn/src/confidential.rs`'s
+   derivation spec) and cross-read it against `crates/autumn-web/src/confidential.rs`'s
    own module docs and `OPERATOR_BLIND_SINKS`/`OPERATOR_VISIBLE` constants —
    the two are meant to agree, and `confidential_threat_model` already pins
    that agreement in CI.
@@ -63,7 +63,7 @@ below uses the `sqlite` backend instead, which needs no Docker.
    the unit level (single connection, single owner, hand-rolled query), never
    through the actual generated, sanctioned entry point against real
    multi-owner data.
-6. Closed that gap with a driven probe: `autumn/tests/confidential_repository_bidx.rs`,
+6. Closed that gap with a driven probe: `crates/autumn-web/tests/confidential_repository_bidx.rs`,
    a real (tempfile) `SQLite` pool, a real `#[model]`/`#[repository]` pair,
    200 owners in two plaintext-sharing clusters, real `save()` inserts, and
    the actual generated `find_by_body_bidx(&self, ...)` call — not a
@@ -82,7 +82,7 @@ blind-index finder isolates owners correctly against real data, including
 the adversarial same-plaintext-different-owner case. **Solid area.**
 
 **Filed as a test-gap regression, not a bug report** (Acceptable Outcome #4):
-`autumn/tests/confidential_repository_bidx.rs`, wired as its own `[[test]]`
+`crates/autumn-web/tests/confidential_repository_bidx.rs`, wired as its own `[[test]]`
 target (`cargo test -p autumn-web --features "sqlite,test-support" --test
 confidential_repository_bidx`) rather than into the consolidated
 `integration_tests` binary — the `sqlite` feature flips

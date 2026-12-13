@@ -71,7 +71,7 @@ optimize against them. Keep the boundary explicit:
 `scripts/prepare_agent_workspace.sh <framework> <dest-dir>` to assemble only the
 builder-visible materials into a clean directory, and point the agent there.
 
-**Autumn caveat.** Autumn's app needs a path-dependency on the in-repo `autumn/`
+**Autumn caveat.** Autumn's app needs a path-dependency on the in-repo `crates/autumn-web/`
 crate, so the agent works inside a clone of this framework repo rather than an
 isolated workspace. That clone MUST exclude
 `benchmarks/agentic-habit-tracker/hidden/` and

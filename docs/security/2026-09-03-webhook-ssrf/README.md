@@ -9,7 +9,7 @@ job → `deliver_webhook_job`, the framework's own delivery of a
 `WebhookSubscription::target_url`
 **Affected:** `autumn-web` 0.7.0 and every earlier release that shipped
 `webhook_outbound`
-**Status:** fixed — `autumn/src/webhook_outbound.rs`, `autumn/src/http_client.rs`
+**Status:** fixed — `crates/autumn-web/src/webhook_outbound.rs`, `crates/autumn-web/src/http_client.rs`
 
 ## 🕵️ Threat model
 
@@ -39,7 +39,7 @@ validate or restrict the destination before dialing it.
 ## 🔎 Root cause
 
 Autumn ships a real SSRF-safe outbound path: `Client::get_ssrf_safe`
-(`autumn/src/http_client.rs`) resolves the destination host, rejects the
+(`crates/autumn-web/src/http_client.rs`) resolves the destination host, rejects the
 request if *any* resolved address is on the built-in
 private/loopback/link-local/CGNAT/cloud-metadata deny-list
 (`is_blocked_ip`), and pins the connection to the validated address set so a
@@ -77,7 +77,7 @@ one call the public API had no way to opt into it for.
 
 ## 🧪 Reproduction
 
-`autumn/src/webhook_outbound.rs::tests::deliver_webhook_job_refuses_ssrf_target_url`
+`crates/autumn-web/src/webhook_outbound.rs::tests::deliver_webhook_job_refuses_ssrf_target_url`
 
 ```bash
 cargo test -p autumn-web --lib webhook_outbound::tests::deliver_webhook_job_refuses_ssrf_target_url
@@ -97,13 +97,13 @@ SSRF-blocked destination.
 
 Two changes, both additive:
 
-1. **`autumn/src/http_client.rs`** — `RequestBuilder::ssrf_safe()`: a new
+1. **`crates/autumn-web/src/http_client.rs`** — `RequestBuilder::ssrf_safe()`: a new
    public chainable builder method that sets the same `ssrf_safe` flag
    `get_ssrf_safe` sets, usable after `Client::post`/`put`/`patch`/`delete`,
    not just `get`. `Client::get_ssrf_safe` is refactored to call it
    (`self.build_request(Method::GET, url.into()).ssrf_safe()`) — byte-identical
    behavior, no signature change.
-2. **`autumn/src/webhook_outbound.rs`** — `deliver_webhook_job`'s delivery
+2. **`crates/autumn-web/src/webhook_outbound.rs`** — `deliver_webhook_job`'s delivery
    request chains `.ssrf_safe()` before `.send()`.
 
 Delivery to a blocked destination now fails closed with
@@ -136,7 +136,7 @@ config alias:
   not attacker-controlled the way `target_url` is; out of scope for this
   finding (a compromised config is a different threat model).
 * **`http_client.rs` `follow_redirects`/`pin_to`/plain `get`/`post`/etc.
-  call sites inside `autumn/src`** — none dial a subscriber/request-supplied
+  call sites inside `crates/autumn-web/src`** — none dial a subscriber/request-supplied
   URL directly; every other in-framework caller either targets a
   `[http.client.base_urls]` alias or an app-configured upstream.
 * **MCP outbound tool calls** — `mcp.rs` dispatches back into the app's own

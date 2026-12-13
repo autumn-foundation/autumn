@@ -60,7 +60,7 @@ The concrete definition of "breaking" matches the Rust API guidelines and the
   `#[cached]`). Macro *input syntax* is part of the API contract; the
   generated code is not.
 - The `AutumnConfig` TOML schema and all `AUTUMN_*` environment variables
-  documented in [`autumn/src/config.rs`](autumn/src/config.rs).
+  documented in [`crates/autumn-web/src/config.rs`](crates/autumn-web/src/config.rs).
 - The HTTP surface mounted automatically by [`AppBuilder::run`][]:
   `/health`, `/live`, `/ready`, `/startup`, `/actuator/*`, `/static/**`.
   Their *paths* are stable. Response *shapes* for non-actuator endpoints
@@ -158,7 +158,7 @@ the public API.
 Plugins get a contract of their own, narrower and more strongly enforced than
 the crate-wide promise above. Every plugin-facing API is declared **stable** or
 **experimental** in
-[`autumn_web::plugin_contract::PLUGIN_SURFACES`](autumn/src/plugin_contract.rs),
+[`autumn_web::plugin_contract::PLUGIN_SURFACES`](crates/autumn-web/src/plugin_contract.rs),
 rendered in [`docs/plugins.md`](docs/plugins.md#the-plugin-api-contract), and
 kept honest by three gates:
 
@@ -400,7 +400,7 @@ a major-release event.
 ### Config-key deprecations
 
 Config key deprecations (TOML schema and `AUTUMN_*` env vars) are tracked in
-`DEPRECATED_CONFIG_KEYS` in `autumn/src/config.rs`. Each entry records the
+`DEPRECATED_CONFIG_KEYS` in `crates/autumn-web/src/config.rs`. Each entry records the
 dotted key path, the replacement key path, `since` (the minor version that
 introduced the deprecation), and `remove_in` (the first major version that
 removes it).
@@ -412,7 +412,7 @@ the signal changes. Use `autumn doctor` to check for deprecated config keys
 without starting the full application; the `deprecated_keys` check appears in
 plain-text and `--json` output.
 
-A CI guard (`autumn/tests/schema_drift_guard.rs`) enforces that any key
+A CI guard (`crates/autumn-web/tests/integration/schema_drift_guard.rs`) enforces that any key
 removed from the compiled schema has a corresponding entry in the registry.
 Regenerate its snapshot after schema changes:
 

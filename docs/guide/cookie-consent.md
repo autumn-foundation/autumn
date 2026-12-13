@@ -163,7 +163,7 @@ const CONSENT_POLICY_VERSION: u32 = 1;
 
 autumn_web::app()
     .routes(routes![index, consent_accept, consent_reject, consent_manage])
-    .layer(axum::middleware::from_fn(move |req, next| async move {
+    .layer(autumn_web::reexports::axum::middleware::from_fn(move |req, next| async move {
         autumn_web::consent::inject_consent_banner(
             req,
             next,

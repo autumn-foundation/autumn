@@ -118,7 +118,7 @@ MinIO/Docker-Hub entry's own precedent.
 hit again, on the exact same assertion as its one prior occurrence.** Run
 34934228774 (branch `claude/wizardly-wright-pkv2ly`, job `Test (Docker)`,
 completed 2026-09-15T07:08:43Z): `test result: FAILED. 378 passed; 1 failed`,
-panic at `autumn/tests/integration/job_tracking_stores_integration.rs:264:5`:
+panic at `crates/autumn-web/tests/integration/job_tracking_stores_integration.rs:264:5`:
 `"record should be past its configured TTL"` — identical panic site and
 message to the 2026-09-11 first occurrence (run 34517281816). Per this
 ledger's own stated policy for this entry ("escalate to a rerun campaign
@@ -184,7 +184,7 @@ disguise" this role exists to refuse. Recommendation, unchanged in kind from
 the `live_upgrade`/`cache_stampede` entries but now newly applicable to this
 one too: this needs its own rerun harness — a `--test-threads=1` (or
 otherwise isolated) loop of
-`autumn/tests/integration/job_tracking_stores_integration.rs`'s
+`crates/autumn-web/tests/integration/job_tracking_stores_integration.rs`'s
 `postgres_backend_persists_tracked_job_and_expires_it` against a real
 testcontainers Postgres, ≥20 iterations, to get a same-commit rerun rate
 before any fix is attempted. Unlike the macOS cluster, this one doesn't need

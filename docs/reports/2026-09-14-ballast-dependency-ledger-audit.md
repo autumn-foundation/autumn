@@ -59,8 +59,8 @@ current upstream state (not taken on faith from the pin comment):
 | RUSTSEC-2026-0253 | `lru` (via `aws-sdk-s3`) | pinned `aws-sdk-s3` 1.122.0; 1.123.0+ needs `rust-version` 1.91.0/1.94.1 > our 1.88.0 floor | confirmed via `cargo info aws-sdk-s3@1.123.0`/`@1.146.1`: still 1.91.0 / 1.94.1 respectively; 1.122.0 is still the newest MSRV-compatible release | No |
 
 **Correction, twice over**: the first draft claimed this `git log` came back
-empty; it does not — `git log --since=2026-09-08 -- autumn-storage-s3/
-autumn-media-plugin/` returns a real commit and needed inspecting, not
+empty; it does not — `git log --since=2026-09-08 -- crates/autumn-storage-s3/
+crates/autumn-media-plugin/` returns a real commit and needed inspecting, not
 waving off. The second draft inspected it, but from a **shallow clone**
 (this session's checkout was `git clone --depth`-limited), which made
 `a4c8fb5` (the actual commit, PR #2700) look unreachable and made an
@@ -77,12 +77,12 @@ git-history-rewrite finding is removed (was follow-up 8 in an earlier
 revision) and any push notification claiming it stands corrected here.
 
 With full history restored, `a4c8fb5` is the real, relevant commit: it
-touches `autumn-media-plugin/` (room-heartbeat feature, config validation,
-docs) but not `autumn-storage-s3/` at all, and its only change to
+touches `crates/autumn-media-plugin/` (room-heartbeat feature, config validation,
+docs) but not `crates/autumn-storage-s3/` at all, and its only change to
 `storage.rs` is a visibility fix (`fn is_tigris_endpoint` →
 `pub(crate) fn`), unrelated to caching. Confirmed directly against current
 file content too: `grep -n "pop(\|LruCache\|CacheKey"
-autumn-storage-s3/src/lib.rs` returns nothing — Autumn's own code never
+crates/autumn-storage-s3/src/lib.rs` returns nothing — Autumn's own code never
 touches `lru` directly. `lru` is pulled in purely as a transitive dependency
 of `aws-sdk-s3`'s own internal S3 Express session cache (both crates'
 `Cargo.toml`s pin `aws-sdk-s3 >= 1.122` specifically to get `lru >=

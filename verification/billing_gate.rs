@@ -59,7 +59,7 @@ fn comes_first(a: &GateView, b: &GateView) -> (r: bool)
     a.event > b.event || (a.event == b.event && a.id <= b.id)
 }
 
-/// Models the selection in `best_satisfying` in `autumn-billing/src/gate.rs`.
+/// Models the selection in `best_satisfying` in `crates/autumn-billing/src/gate.rs`.
 pub fn best_satisfying(views: &Vec<GateView>) -> (r: Option<usize>)
     ensures selected(views@, views@.len() as int, r)
 {

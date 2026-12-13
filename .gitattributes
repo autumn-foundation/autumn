@@ -7,12 +7,12 @@
 # A scaffolded script template ends in `.sh.tmpl`, so `*.sh` misses it.
 # `autumn release init` embeds it with include_str! and writes it out as a
 # bash script; a CRLF checkout would ship a script bash cannot run.
-autumn-cli/src/templates/**/*.sh.tmpl text eol=lf
+crates/autumn-cli/src/templates/**/*.sh.tmpl text eol=lf
 
 # Force LF for embedded Markdown content used via include_str! so that
 # git autocrlf on Windows does not corrupt the frontmatter delimiters.
 examples/wiki/content/*.md text eol=lf
-autumn/src/**/*.md text eol=lf
+crates/autumn-web/src/**/*.md text eol=lf
 
 # Every built-in starter is embedded via include_dir! and compared byte-for-byte
 # against its rendered form under examples/; force LF on both sides so Windows
@@ -23,18 +23,18 @@ autumn/src/**/*.md text eol=lf
 # failing `Test (windows-latest)` on its first CI run — which is exactly what
 # `cms` did. The examples/ side stays per-directory, since examples/ holds
 # plenty of trees that are not starters.
-autumn-cli/src/starters/** text eol=lf
+crates/autumn-cli/src/starters/** text eol=lf
 examples/saas/** text eol=lf
 examples/cms/** text eol=lf
 
 # Golden snapshots are compared byte-for-byte against generator output
 # (which always emits LF); force LF so Windows autocrlf does not fail the
 # comparison on checkout (same rationale as the saas rules above).
-autumn-cli/tests/golden/** text eol=lf
+crates/autumn-cli/tests/golden/** text eol=lf
 
 # The wire-type golden table is compared byte for byte with the macro's
 # output, which writes LF.
-autumn-macros/tests/golden/** text eol=lf
+crates/autumn-macros/tests/golden/** text eol=lf
 
 # A committed wire-contract bundle is compared byte for byte with a fresh
 # export, which writes LF. Force LF so a Windows checkout gives the same bytes.
@@ -49,11 +49,17 @@ fuzz/corpus/** binary
 examples/react-graphql/schema.graphql text eol=lf
 
 # Vendored test fixture (#3398): minified, not reviewed as a diff.
-autumn/tests/fixtures/axe-core/axe.min.js -diff linguist-vendored
+crates/autumn-web/tests/fixtures/axe-core/axe.min.js -diff linguist-vendored
 
 # Shipped assets are embedded with include_bytes!/include_str! and served under
 # a content-hashed URL. Force LF so a Windows checkout ships the same bytes,
 # hash and size budget as Linux.
-autumn/vendor/*.js text eol=lf
-autumn/src/ui/**/*.css text eol=lf
+crates/autumn-web/vendor/*.js text eol=lf
+crates/autumn-web/src/ui/**/*.css text eol=lf
+crates/autumn-ui/src/**/*.css text eol=lf
+crates/autumn-ui/vendor/*.js text eol=lf
 examples/mesh-catalog/tests/proto_consumer/** text eol=lf
+
+# The devtools wire-contract fixture is compared byte for byte with the
+# serialized protocol, so a Windows checkout must keep its LF endings.
+crates/autumn-devtools-core/tests/fixtures/*.json text eol=lf

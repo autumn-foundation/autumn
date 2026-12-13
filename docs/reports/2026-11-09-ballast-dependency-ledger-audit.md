@@ -17,7 +17,7 @@ resolving three of last pass's open follow-ups without any Ballast action.
 
 Policy: two stale advisory-waiver `review-by` dates repaired with corrected
 reachability evidence (RUSTSEC-2023-0071, RUSTSEC-2026-0387) across
-`deny.toml`, `deny-sqlite.toml`, `autumn-cli/src/templates/deny.toml.tmpl`,
+`deny.toml`, `deny-sqlite.toml`, `crates/autumn-cli/src/templates/deny.toml.tmpl`,
 `fuzz/deny.toml`, and `docs/guide/supply-chain.md`. Secondary: Dependabot
 queue triage (no Ballast merges this pass — the queue resolved itself via a
 human PR; see Evidence) and CI-health re-check.
@@ -48,10 +48,10 @@ A forked investigation (kept out of this report's main thread; full findings
 recorded in the commit) read the actual code and ran a rehearsal:
 
 - **Every RSA use in this codebase is public-key *verify* only.**
-  `autumn/src/inbound_mail.rs`'s `verify_rsa_signature` (SNS signing-cert
+  `crates/autumn-web/src/inbound_mail.rs`'s `verify_rsa_signature` (SNS signing-cert
   check, `inbound-ses` feature, opt-in) calls
   `RsaPublicKey::from_public_key_der` + `.verify(...)` — no private key.
-  `autumn/src/auth.rs`'s JWKS verification path (`jwt` feature, default-on)
+  `crates/autumn-web/src/auth.rs`'s JWKS verification path (`jwt` feature, default-on)
   only restricts which algorithms a JWKS *public* key may verify; a
   crate-wide grep for `EncodingKey::from_rsa*` or `jsonwebtoken::encode`
   with an RSA key found zero hits outside one test fixture using
@@ -118,7 +118,7 @@ Actions, not a Rust crate), is blocked by an unrelated pre-existing test
 failure, not by the bump.** `Test (Docker)`'s job log shows exactly one
 failure: `integration::repository_dependent_ordering::
 cascaded_child_commit_hook_runs_once_per_child_on_delete_many`, an
-`assert_eq!` mismatch inside `autumn/tests/integration/
+`assert_eq!` mismatch inside `crates/autumn-web/tests/integration/
 repository_dependent_ordering.rs:887` — a repository-cascade-hook ordering
 test with no connection to Node.js tooling. **Last pass's CI-health finding
 (every "Test suite" shard reported `skipped` under Dependabot's restricted
@@ -162,7 +162,7 @@ underneath was unchanged, so the only forcing fact was the date itself.
 ## 🔧 Change
 
 - `deny.toml`, `deny-sqlite.toml`, `fuzz/deny.toml`,
-  `autumn-cli/src/templates/deny.toml.tmpl`: rewrote the RUSTSEC-2023-0071
+  `crates/autumn-cli/src/templates/deny.toml.tmpl`: rewrote the RUSTSEC-2023-0071
   waiver's comment and `reason` string with the verify-only reachability
   verdict (file:line evidence), the rehearsal's finding (rsa 0.10.0 final
   exists but is blocked from both consumers by named, specific reasons), and

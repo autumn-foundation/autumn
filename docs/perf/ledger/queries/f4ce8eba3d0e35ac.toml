@@ -10,7 +10,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/scheduler.rs"
+file = "crates/autumn-web/src/scheduler.rs"
 function = "autumn_web::scheduler::create_tick_table"
 
 [plan]

@@ -542,7 +542,7 @@ calls=2000   buffers=9683     DELETE FROM "posts" WHERE ("posts"."id" = $1)
 
 -- statement-count claim: 2000 ids submitted, DELETE FROM posts calls=2000 buffers=9683 --
 
-thread 'integration::admin_generator_bulk_delete_profile::admin_generator_bulk_delete_batches_the_default_execute_action' (13034) panicked at autumn-cli/tests/integration/admin_generator_bulk_delete_profile.rs:463:5:
+thread 'integration::admin_generator_bulk_delete_profile::admin_generator_bulk_delete_batches_the_default_execute_action' (13034) panicked at crates/autumn-cli/tests/integration/admin_generator_bulk_delete_profile.rs:463:5:
 assertion `left == right` failed: the batched execute_action must issue exactly one DELETE statement for the whole bulk action, not one per id
   left: 2000
  right: 1

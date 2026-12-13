@@ -12,9 +12,9 @@
 # on the same number as everyone else who touched the tree that day. The
 # damage is already visible in this repo --
 #
-#   autumn/migrations/20260513000000_create_job_queue     (framework)
+#   crates/autumn-web/migrations/20260513000000_create_job_queue     (framework)
 #   examples/reddit-clone/.../20260513000001_create_autumn_jobs   (+1 by hand)
-#   autumn/migrations/20260702000000_create_job_tracking  (framework)
+#   crates/autumn-web/migrations/20260702000000_create_job_tracking  (framework)
 #   examples/reddit-clone/.../20260702000001_create_tags          (+1 by hand)
 #
 # -- those `...0001` suffixes are collisions someone dodged manually, and
@@ -247,10 +247,10 @@ for entry in "${entries[@]}"; do
   pairs+=("$version $entry")
 done
 
-# A built-in starter under `autumn-cli/src/starters/<name>/migrations/` is a
+# A built-in starter under `crates/autumn-cli/src/starters/<name>/migrations/` is a
 # TEMPLATE, and each one is a byte-for-byte mirror of its committed example
 # (pinned by `embedded_<name>_matches_example_<name>` in
-# `autumn-cli/src/starters/mod.rs`). The two are the same migration, and they
+# `crates/autumn-cli/src/starters/mod.rs`). The two are the same migration, and they
 # never coexist in one database: scaffolding copies the template into a new
 # project which then owns the only instance. So a starter/example pair sharing
 # a version is the intended state, not the collision this check exists to
@@ -270,8 +270,8 @@ is_starter_mirror_of() {
 
   # Exactly one side must be a starter and the other its example.
   case "$a:$b" in
-    autumn-cli/src/starters/*:examples/*) starter="$a"; example="$b" ;;
-    examples/*:autumn-cli/src/starters/*) starter="$b"; example="$a" ;;
+    crates/autumn-cli/src/starters/*:examples/*) starter="$a"; example="$b" ;;
+    examples/*:crates/autumn-cli/src/starters/*) starter="$b"; example="$a" ;;
     *) return 1 ;;
   esac
 
@@ -283,7 +283,7 @@ is_starter_mirror_of() {
   # waved through even though those two really can coexist in one database and
   # really are a collision. The pair is only "one migration in two copies" when
   # the example is the starter's own rendered form.
-  local starter_project="${starter#autumn-cli/src/starters/}"
+  local starter_project="${starter#crates/autumn-cli/src/starters/}"
   starter_project="${starter_project%%/*}"
   local example_project="${example#examples/}"
   example_project="${example_project%%/*}"

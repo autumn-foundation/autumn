@@ -1,0 +1,11 @@
+//! Every fixture loads under the default policy: no inline style or script,
+//! each class styled, each `/static/` file present and each htmx URL
+//! answered by a mock route.
+
+#[test]
+fn every_fixture_passes_the_catalogue_check() {
+    let static_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../static");
+    if let Err(problems) = autumn_ui::check::catalogue(&{{crate_name}}_ui::catalogue(), static_dir) {
+        panic!("{}", autumn_ui::check::report(&problems));
+    }
+}

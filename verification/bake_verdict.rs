@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The shadow of one bake sample (`autumn-cli/src/deploy/bake.rs`, issue #3069).
+/// The shadow of one bake sample (`crates/autumn-cli/src/deploy/bake.rs`, issue #3069).
 /// `responses` and `errors` are cumulative counters since the process started.
 /// `errors` counts 5xx responses. `restarts` is systemd `NRestarts`; the
 /// runtime maps an unknown count to "no change".

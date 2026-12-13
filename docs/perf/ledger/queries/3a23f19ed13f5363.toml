@@ -14,11 +14,11 @@ findings = []
 notes = "The Docker sweep never runs a successful delivery on the Postgres store, so no capture holds this statement. This profile was rendered by ledger_catalog.py from a capture record written by hand: the normalized text (its SHA-256 prefix is the fingerprint) and EXPLAIN (GENERIC_PLAN, COSTS OFF) with and without enable_seqscan on Postgres 16. Workload numbers: docs/perf/webhook-reactivate."
 
 [[site]]
-file = "autumn/src/webhook_outbound/sql_store.rs"
+file = "crates/autumn-web/src/webhook_outbound/sql_store.rs"
 function = "autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore::update_subscription"
 
 [[site]]
-file = "autumn/src/webhook_outbound/sql_store.rs"
+file = "crates/autumn-web/src/webhook_outbound/sql_store.rs"
 function = "autumn_web::webhook_outbound::sql_store::log_with_outcome"
 
 [plan]

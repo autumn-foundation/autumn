@@ -1,8 +1,8 @@
 # `PgSyncBackend::apply_push` — push batching perf record
 
 Ledger run profiling `POST /sync/push` (`PgSyncBackend::apply_push`,
-`autumn/src/sync/server.rs`) against a production-shaped fixture. See
-`autumn/tests/integration/offline_sync_push_batching_perf.rs` for the harness
+`crates/autumn-web/src/sync/server.rs`) against a production-shaped fixture. See
+`crates/autumn-web/tests/integration/offline_sync_push_batching_perf.rs` for the harness
 and fixture generator.
 
 ## Reproduce
@@ -44,7 +44,7 @@ confirms they're individually trivial (`Index Scan`, 3 and 7 buffers,
 
 ## After (batched) — `after.txt`
 
-`PgSyncBackend::apply_push` (`autumn/src/sync/server.rs`) now issues exactly
+`PgSyncBackend::apply_push` (`crates/autumn-web/src/sync/server.rs`) now issues exactly
 6 statements per push, independent of `n`: one batched dedup lookup
 (`change_id = ANY($3)`), one batched `FOR UPDATE` fetch over the batch's
 distinct `(collection, pk)` pairs, one batched version draw

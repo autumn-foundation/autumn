@@ -1,5 +1,5 @@
 -- Single-call EXPLAIN for the CURRENT `DbSuppressionStore::is_suppressed`
--- query (autumn/src/mail.rs, before this change) — the query
+-- query (crates/autumn-web/src/mail.rs, before this change) — the query
 -- `send_list_mail` issues once PER RECIPIENT in its suppression loop.
 --
 -- Two representative cases: a recipient who really did unsubscribe (hit)

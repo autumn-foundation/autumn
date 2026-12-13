@@ -4,7 +4,7 @@ verus! {
 
 // Background task placement (issue #3545, ADR 0039).
 //
-// The runtime is `background::place` in `autumn/src/background.rs`. A task
+// The runtime is `background::place` in `crates/autumn-web/src/background.rs`. A task
 // names a capability: a built-in one, or a plugin capability with a built-in
 // parent. The role gives two values for that built-in capability:
 //

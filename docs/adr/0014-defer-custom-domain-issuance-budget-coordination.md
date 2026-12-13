@@ -54,12 +54,12 @@ Reproduce with the commands in **Reproduce** below.
 
 1. **The correctness gap is real and already scoped**, not hypothetical.
    #2644 (filed 2026-09-09 by the maintainer, "filed rather than fixed")
-   documents four concrete failure modes against `autumn/src/custom_domain.rs`'s
+   documents four concrete failure modes against `crates/autumn-web/src/custom_domain.rs`'s
    `IssuanceLimiter`, which keeps both its per-domain and global attempt
    windows in a plain in-process `RwLock<Attempts>` (`HashMap<String, Vec<i64>>`
    plus a `Vec<i64>`), rebuilt empty on every process start — `app.rs`
    constructs a fresh `IssuanceLimiter` at both of its call sites
-   (`autumn/src/app.rs:10126,10200`, one for the one-shot retention pruner,
+   (`crates/autumn-web/src/app.rs:10126,10200`, one for the one-shot retention pruner,
    one for the running web app's custom-domain task).
 2. **Three of the four failure modes are single-instance bugs, not
    multi-replica ones.** Restart-resets-the-window (item 1), tick-start
@@ -69,7 +69,7 @@ Reproduce with the commands in **Reproduce** below.
    independent of how many replicas exist. Only item 2 ("each replica has
    its own [budget]") is inherently about fleet size.
 3. **The minimal fix already has a ready-built seam — for the per-domain
-   half.** `CustomDomainStore` (`autumn/src/custom_domain.rs:666`) is
+   half.** `CustomDomainStore` (`crates/autumn-web/src/custom_domain.rs:666`) is
    already a pluggable trait with `MemoryCustomDomainStore` and
    `FsCustomDomainStore` implementations, writing one durable record per
    domain. Durable-state option 1 in #2644 — "the `CustomDomainStore` seam
@@ -104,7 +104,7 @@ Reproduce with the commands in **Reproduce** below.
    "the first mandatory externalization target is session state," with the
    rest of Category 3 following as evidence of real need arrives, not as a
    single simultaneous mandate the ADR's date already forces.
-   `autumn/src/security/rate_limit.rs` is the proof that rollout happens:
+   `crates/autumn-web/src/security/rate_limit.rs` is the proof that rollout happens:
    its `"redis"` backend, documented as "share the budget across all pods,"
    *is* ADR 0004's Category-3 answer, built once a real fleet-wide need
    existed for that specific counter — durable-state option 3 for
@@ -155,7 +155,7 @@ Reproduce with the commands in **Reproduce** below.
    in any rolling 3-hour window — the same window Let's Encrypt measures
    its 300-orders-per-account limit over. `FsAcmeStore` keeps the ACME
    account (`account.json`) under each replica's own local `cache_dir`
-   (`autumn/src/acme/store.rs:1-9,128-134`), and `docs/guide/tls.md:426-445`
+   (`crates/autumn-web/src/acme/store.rs:1-9,128-134`), and `docs/guide/tls.md:426-445`
    says that store is local disk by default — "to run ACME across replicas
    at all, `cache_dir` must be on storage every replica shares." So the
    "two replicas sum to 150+150=300, the account's entire quota" arithmetic
@@ -404,13 +404,13 @@ any of the following occurs:
 # https://github.com/autumn-foundation/autumn/issues/2644
 
 # The in-process-only limiter state
-sed -n '1890,1920p' autumn/src/custom_domain.rs
+sed -n '1890,1920p' crates/autumn-web/src/custom_domain.rs
 
 # Where it is constructed fresh per process, at boot
-grep -n "IssuanceLimiter::new" autumn/src/app.rs
+grep -n "IssuanceLimiter::new" crates/autumn-web/src/app.rs
 
 # The already-pluggable persistence seam option 1 would extend
-sed -n '666,700p' autumn/src/custom_domain.rs
+sed -n '666,700p' crates/autumn-web/src/custom_domain.rs
 
 # ADR 0004's Category 3 classification and its own over-externalization risk
 grep -n "Shared Mutable Runtime State\|over-externalizing\|pluggable external backends" \
@@ -421,22 +421,22 @@ grep -n "Shared Mutable Runtime State\|over-externalizing\|pluggable external ba
 sed -n '1,20p' docs/adr/0010-app-facing-distributed-lock.md
 
 # The one correctly-pluggable precedent for a real fleet-wide need
-grep -n '"memory"\|"redis"\|RedisStore' autumn/src/security/rate_limit.rs
+grep -n '"memory"\|"redis"\|RedisStore' crates/autumn-web/src/security/rate_limit.rs
 
 # The fleet lease is keyed per-hostname, not per-tick: it stops two replicas
 # racing the SAME domain, not two replicas issuing for DIFFERENT domains at
 # the same time (why the revisit trigger below needs no overlap requirement)
-grep -n "tick_key\|One replica per hostname" autumn/src/acme/tenant_domains.rs
+grep -n "tick_key\|One replica per hostname" crates/autumn-web/src/acme/tenant_domains.rs
 
 # forget() clears only per-domain history; remove_if deletes the whole
 # per-domain record outright, so a global window derived from per-domain
 # records would silently drop an offboarded domain's still-counting attempts
-grep -n "fn forget" -A 3 autumn/src/custom_domain.rs
-grep -n "pub async fn remove_if" autumn/src/custom_domain.rs
+grep -n "fn forget" -A 3 crates/autumn-web/src/custom_domain.rs
+grep -n "pub async fn remove_if" crates/autumn-web/src/custom_domain.rs
 
 # The shipped default: 50/hour means 150 orders per process per 3-hour
 # window — two replicas already sum to Let's Encrypt's entire 300 limit
-grep -n "fn default_custom_domains_global_per_hour" -A 3 autumn/src/config.rs
+grep -n "fn default_custom_domains_global_per_hour" -A 3 crates/autumn-web/src/config.rs
 
 # But custom domains are documented single-host only, for a reason (HTTP-01
 # token-map/cert-store locality) unrelated to the issuance budget — the N=2
@@ -446,27 +446,27 @@ grep -n "single-host\|single host\|token map" docs/guide/tls.md
 # new_order (the call Let's Encrypt counts) happens BEFORE HTTP-01 validation
 # — so a misconfigured multi-replica attempt still spends real quota even
 # though it then fails validation and issues nothing
-sed -n '99,118p' autumn/src/acme/tenant_domains.rs
+sed -n '99,118p' crates/autumn-web/src/acme/tenant_domains.rs
 
 # The ACME account is per-replica local disk by default, not fleet-shared —
 # so the "N replicas sum to one account's limit" arithmetic needs a shared
 # cache_dir; separate cache_dirs give separate accounts, each under its own
 # 300/3h cap, which the default global_per_hour=50 (150/3h) stays under alone
-sed -n '1,9p' autumn/src/acme/store.rs
-sed -n '128,134p' autumn/src/acme/store.rs
+sed -n '1,9p' crates/autumn-web/src/acme/store.rs
+sed -n '128,134p' crates/autumn-web/src/acme/store.rs
 sed -n '426,445p' docs/guide/tls.md
 
 # CustomDomainRegistry is a third per-process piece (beyond the token map and
 # cert store): a one-time boot-time hydration with no cross-replica sync
 grep -n "fn is_hydrated\|hydrated:\|fn hydrate_index\|pub async fn load\b" \
-  autumn/src/custom_domain.rs
+  crates/autumn-web/src/custom_domain.rs
 
 # check() and record_attempt() are two separate calls with a real awaited
 # gap between them (try_acquire, record_issuing_for) that the per-hostname
 # lease does not close for two DIFFERENT hostnames — the check-then-act race
 # a correct option 3 must close with an atomic reservation, not just storage
 grep -n "self.limiter.check\|self.limiter.record_attempt\|record_issuing_for" \
-  autumn/src/acme/tenant_domains.rs
+  crates/autumn-web/src/acme/tenant_domains.rs
 
 # Negative search: no other hand-rolled, non-pluggable "shared state" limiter
 # masquerading as cross-replica-safe was found in this pass. Each of these is
@@ -474,7 +474,7 @@ grep -n "self.limiter.check\|self.limiter.record_attempt\|record_issuing_for" \
 # instance of this problem:
 grep -rln "struct.*Limiter\|struct.*Budget\|struct.*Quota" --include=*.rs . \
   | grep -v '/tests/\|test.rs\|target/'
-sed -n '1,20p' autumn/src/plugin_sandbox/capability/quota.rs   # per-request/per-plugin, correctly process-scoped
+sed -n '1,20p' crates/autumn-web/src/plugin_sandbox/capability/quota.rs   # per-request/per-plugin, correctly process-scoped
 
 # Sole-maintainer / no-second-team baseline this ADR reuses from ADR 0012.
 # IMPORTANT: a shallow clone reports only its fetched slice — unshallow first,

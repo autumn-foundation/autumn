@@ -1,7 +1,7 @@
 //! Scheduler tick election with the durable tick record (#3052).
 //!
 //! Three replicas race for one tick of one task. Statements
-//! (`PostgresTickSchedulerCoordinator`, `autumn/src/scheduler.rs`):
+//! (`PostgresTickSchedulerCoordinator`, `crates/autumn-web/src/scheduler.rs`):
 //!
 //! - prune: `DELETE FROM autumn_scheduler_ticks WHERE expires_at < now()`.
 //! - claim: `INSERT … expires_at = now() + hold ON CONFLICT DO NOTHING

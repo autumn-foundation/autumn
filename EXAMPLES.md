@@ -377,6 +377,24 @@ Boots with no database; the companion narrative is `docs/guide/wire-contracts.md
 
 ---
 
+### `examples/todo-app-ui` — UI Crate Preview
+
+<!-- catalog:example name=todo-app-ui tier=experimental -->
+
+| Field | Value |
+|-------|-------|
+| **Persona** | Designer or front-end developer who iterates on pages and states without a database or an app build |
+| **Journey** | UI crate: keep the markup in a crate that depends on `autumn-ui` and `maud` only, list each state as a fixture and each htmx endpoint as a mock route, and run `autumn dev --ui` |
+| **Key capabilities** | `autumn_ui::fixture::{Catalogue, Fixture, Mock}`, `autumn_ui::preview::run`, `autumn dev --ui`, `autumn dev --with-ui` |
+| **Prerequisites** | Rust 1.97.0+. No database, no config file |
+| **Run command** | `cd examples/todo-app && autumn dev --ui`, or `cargo run -p todo-app-ui` |
+| **Success proof** | `http://127.0.0.1:7878/` lists the todo fixtures, and adding a todo appends it through the mock route; `cargo test -p todo-app-ui` renders every fixture and mock |
+| **Rationale for the tier** | It is a UI crate, not an Autumn server: it has no routes for a posture baseline or a Chromium smoke of the fleet. Its tests run in the ordinary `cargo test --workspace` lane. |
+
+The companion narrative is `docs/guide/ui-preview.md`.
+
+---
+
 ## Excluded Examples
 
 Excluded examples are intentionally kept out of the workspace and the normal

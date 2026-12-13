@@ -14,7 +14,7 @@ findings = [
 notes = ""
 
 [[site]]
-file = "autumn/src/repository.rs"
+file = "crates/autumn-web/src/repository.rs"
 function = "autumn_web::repository::dependent_restrict"
 
 [plan]

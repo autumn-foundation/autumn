@@ -2,7 +2,7 @@
 
 ## Problem restated
 
-`autumn/src/router.rs`'s static-first middleware derives each cached response's
+`crates/autumn-web/src/router.rs`'s static-first middleware derives each cached response's
 `Content-Type` at *request* time, from the request route plus the served on-disk
 file name. `static_gen::url_to_file_path` collapses every non-root route to
 `<route>/index.html`, so the route's semantic type is thrown away at generation

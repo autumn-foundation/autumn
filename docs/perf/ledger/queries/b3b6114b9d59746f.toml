@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/sync/server.rs"
+file = "crates/autumn-web/src/sync/server.rs"
 function = "autumn_web::sync::server::PgSyncBackend::gc_tombstones"
 
 [plan]

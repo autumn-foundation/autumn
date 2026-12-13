@@ -5,8 +5,8 @@ verus! {
 // The replica scope of a fleet sidecar engine (ADR 0040 §3).
 //
 // The runtime is `ScopedDestination::admit` in
-// `autumn/src/replication/destination.rs` and `sidecar_root` in
-// `autumn/src/db/fleet.rs`. A sidecar of the database with the replica
+// `crates/autumn-web/src/replication/destination.rs` and `sidecar_root` in
+// `crates/autumn-web/src/db/fleet.rs`. A sidecar of the database with the replica
 // prefix `p` gets the scope `p/<engine>`. The scope admits a key only when
 // the key starts with `p/<engine>/` and has more after it. An engine name and
 // a tenant id hold no `/`. The reserved names `generations`, `epochs` and

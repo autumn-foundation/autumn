@@ -13,10 +13,10 @@
 ### Task 1: Public Broadcast API and Channel Metrics
 
 **Files:**
-- Modify: `autumn/src/channels.rs`
-- Modify: `autumn/src/state.rs`
-- Modify: `autumn/src/lib.rs`
-- Modify: `autumn/src/prelude.rs`
+- Modify: `crates/autumn-web/src/channels.rs`
+- Modify: `crates/autumn-web/src/state.rs`
+- Modify: `crates/autumn-web/src/lib.rs`
+- Modify: `crates/autumn-web/src/prelude.rs`
 
 **Step 1: Write failing tests**
 
@@ -43,8 +43,8 @@ Run: `cargo test -p autumn-web channels::tests --features ws`
 ### Task 2: SSE Subscription Helper
 
 **Files:**
-- Modify: `autumn/src/sse.rs`
-- Modify: `autumn/src/channels.rs`
+- Modify: `crates/autumn-web/src/sse.rs`
+- Modify: `crates/autumn-web/src/channels.rs`
 
 **Step 1: Write failing test**
 
@@ -67,10 +67,10 @@ Run: `cargo test -p autumn-web sse::tests --features ws`
 ### Task 3: Config-Backed Channel Backend Selection
 
 **Files:**
-- Modify: `autumn/src/config.rs`
-- Modify: `autumn/src/app.rs`
-- Modify: `autumn/src/channels.rs`
-- Modify: `autumn/src/actuator.rs`
+- Modify: `crates/autumn-web/src/config.rs`
+- Modify: `crates/autumn-web/src/app.rs`
+- Modify: `crates/autumn-web/src/channels.rs`
+- Modify: `crates/autumn-web/src/actuator.rs`
 
 **Step 1: Write failing tests**
 
@@ -98,7 +98,7 @@ Run: `cargo test -p autumn-web config::tests::channels actuator::tests::configpr
 ### Task 4: Actuator Channels Endpoint
 
 **Files:**
-- Modify: `autumn/src/actuator.rs`
+- Modify: `crates/autumn-web/src/actuator.rs`
 
 **Step 1: Write failing test**
 
@@ -144,7 +144,7 @@ Run: `cargo test -p autumn-web --doc --features ws,redis` and `cargo check -p ws
 
 **Step 1: Scan for stubs**
 
-Run: `rg -n "TODO|FIXME|Stub:" autumn/src docs/guide examples/ws-echo`
+Run: `rg -n "TODO|FIXME|Stub:" crates/autumn-web/src docs/guide examples/ws-echo`
 
 **Step 2: Format**
 

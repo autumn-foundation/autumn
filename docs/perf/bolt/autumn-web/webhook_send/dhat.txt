@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/webhook_send
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 35,797
+blocks allocated: 115
+peak live bytes (whole run): 168,835
+
+         bytes      blocks  site
+
+        16,384           2  <hyper::proto::h1::io::Buffered>::poll_read_from_io
+        11,171          36  autumn_web::http_client::send_one::{closure#0}
+         1,312           2  <http::header::map::HeaderMap>::try_reserve
+         1,159           8  webhook_send::send_one::{closure#0}
+           928           2  <tower::util::map_future::MapFuture as tower_service::Service>::call
+           905          11  <autumn_web::http_client::RequestBuilder>::header
+           872          11  autumn_web::http_client::with_caller_headers
+           656           2  <http::header::map::HeaderMap>::try_reserve_one
+           448           2  hyper::body::chan::channel
+           440           5  <http::extensions::Extensions>::insert
+           288           1  <hyper_util::client::legacy::pool::PoolInner>::put
+           192           2  autumn_web::http_client::log_request
+           128           1  autumn_web::http_client::read_body_in_span::{closure#0}
+           128           1  <http_body_util::collected::Collected>::push_frame
+            94           3  autumn_web::http_client::url_host
+            94           3  autumn_web::http_client::throttle_host
+            60           4  <http::header::name::HeaderName>::from_bytes
+            57           2  <http::header::map::Entry>::or_insert_with
+            56           2  autumn_web::http_client::host_of
+            44           2  <http::header::value::HeaderValue as core::convert::From>::from

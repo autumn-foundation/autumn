@@ -106,8 +106,8 @@ The loop is still there; it just no longer issues anything. Two queries,
 budget of two, clean build.
 
 Both halves are compiled in CI as trybuild fixtures — see
-`autumn/tests/compile-fail/query_budget_n_plus_one.rs` and
-`autumn/tests/compile-pass/query_budget_valid.rs`.
+`crates/autumn-web/tests/compile-fail/query_budget_n_plus_one.rs` and
+`crates/autumn-web/tests/compile-pass/query_budget_valid.rs`.
 
 ---
 
@@ -350,7 +350,7 @@ rustc — they are only meaningful inside an annotated function.
 the route macro in either order. The same holds for `#[secured]`, `#[step_up]`,
 `#[authorize]`, and `#[throttle]`, which wrap the body in an `async` block the
 analysis walks through — pinned by the trybuild fixtures in
-`autumn/tests/compile-pass/`:
+`crates/autumn-web/tests/compile-pass/`:
 
 ```rust
 #[get("/posts")]          // route macro outermost — preferred

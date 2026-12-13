@@ -1,4 +1,4 @@
--- Literal SQL from autumn/src/job.rs pg_claim_sql() (single-queue worker: $2 = ['default'])
+-- Literal SQL from crates/autumn-web/src/job.rs pg_claim_sql() (single-queue worker: $2 = ['default'])
 EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT TEXT)
 UPDATE autumn_jobs
 SET status = 'running', started_at = NOW(), claimed_by = 'worker-bench', claimed_at = NOW(),

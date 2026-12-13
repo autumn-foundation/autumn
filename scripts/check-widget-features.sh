@@ -30,7 +30,7 @@ export CARGO_TERM_COLOR=never
 
 FAMILIES=(widgets-search widgets-social widgets-workflow widgets-charts)
 # Files that the family gates touch. A warning in one of these fails the run.
-WATCHED='--> autumn/src/(widgets/|ui/widgets_css\.rs|htmx\.rs|stories/|commentable\.rs|prelude\.rs|route_listing\.rs)'
+WATCHED='--> crates/(autumn-ui/src/(widgets_css\.rs|widgets/|a11y\.rs|links\.rs|csrf\.rs)|autumn-web/src/(widgets/|htmx\.rs|stories/|commentable\.rs|prelude\.rs|route_listing\.rs))'
 
 LOG=$(mktemp)
 trap 'rm -f "$LOG"' EXIT
@@ -80,9 +80,9 @@ echo "All ${#COMBOS[@]} widget feature combinations compile."
 # ── Phase 2: the specs pass with every family off ────────────────────────────
 
 # The `default` list of autumn-web, without the widget families.
-defaults=$(grep -E '^default = \[' autumn/Cargo.toml | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g')
+defaults=$(grep -E '^default = \[' crates/autumn-web/Cargo.toml | sed -E 's/^default = \[(.*)\]/\1/; s/[" ]//g')
 if [[ -z "$defaults" ]]; then
-  echo "::error::could not read the default feature list from autumn/Cargo.toml"
+  echo "::error::could not read the default feature list from crates/autumn-web/Cargo.toml"
   exit 1
 fi
 no_families=$(tr ',' '\n' <<<"$defaults" | grep -vE '^widgets-' | paste -sd, -)

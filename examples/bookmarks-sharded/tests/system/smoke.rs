@@ -114,7 +114,7 @@ async fn bookmarks_sharded_boots_and_fans_out_across_shards() {
 /// `ShardedDb` hashes the tenant id onto a shard the same way for every
 /// request — no cache, no staleness — so the create and the list below
 /// should always land on the same shard by construction (see
-/// `autumn/src/sharding.rs`'s `HashShardRouter`). This is a deterministic
+/// `crates/autumn-web/src/sharding.rs`'s `HashShardRouter`). This is a deterministic
 /// pass/fail, not a timing race: shard0 and shard1 here are two wholly
 /// independent testcontainer databases, so if routing were ever
 /// inconsistent for the same tenant, the created bookmark would never

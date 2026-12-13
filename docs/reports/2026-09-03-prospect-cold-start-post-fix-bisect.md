@@ -18,7 +18,7 @@ features/deps in that window."
 any single non-fix commit measurably add compile-time weight to the no-DB
 daemon feature set (`autumn-web --no-default-features --features
 maud,htmx,tailwind,cache-moka,http-client,reporting`, i.e. exactly
-`DAEMON_NO_DB_FEATURES` from `autumn-cli/src/new.rs`) — enough to plausibly
+`DAEMON_NO_DB_FEATURES` from `crates/autumn-cli/src/new.rs`) — enough to plausibly
 account for a material share of the shortfall between the fix's own
 confirmed relative saving and the real CI trajectory (**correction, see
 below: ~15,051ms is CI's own observed saving, not the gap to explain — but
@@ -157,7 +157,7 @@ report's entire apparatus reuses one warm `target/` directory across the
 whole chronological walk, clearing only workspace-crate artifacts between
 checkpoints — a deliberate design choice (see Apparatus) to keep external
 dependency compiles warm, matching how CI's `Swatinem/rust-cache` persists
-*something* across weekly runs. But per `autumn-cli/src/cold_start_driver.rs`
+*something* across weekly runs. But per `crates/autumn-cli/src/cold_start_driver.rs`
 (`compile_cold`, confirmed by reading it directly) and
 `.github/workflows/cold-start-latency.yml`, what the CI gate actually
 measures is different in kind, not just in what it additionally includes:
@@ -221,7 +221,7 @@ per-commit correction below) changes the list:
   What `bc99a4b8` actually adds `serde_urlencoded` to is `reqwest
   v0.13.4`, a wholly different resolved version pulled in only by
   `autumn-cli`'s dev-dependencies, never built by `cargo build -p
-  autumn-web`. Compounding that: `autumn/Cargo.toml` (`autumn-web`'s own
+  autumn-web`. Compounding that: `crates/autumn-web/Cargo.toml` (`autumn-web`'s own
   manifest) already lists `serde_urlencoded = "0.7"` as a **direct**
   dependency regardless of `reqwest` at all. None of that is touched by
   `bc99a4b8`. My first correction (`abea7490`) was itself wrong to keep
@@ -243,7 +243,7 @@ workspace's `syn = { features = [...] }` declaration from `["full"]` to
 `["full", "visit-mut"]`, and `9c1ede1e` extends it again to `["full",
 "visit", "visit-mut"]` — confirmed via `git show <sha> -- Cargo.toml` on
 both. `autumn-macros` declares `syn.workspace = true` (confirmed:
-`autumn-macros/Cargo.toml`) and is compiled by the timed command, so both
+`crates/autumn-macros/Cargo.toml`) and is compiled by the timed command, so both
 commits force a real `syn` recompile under a newly-expanded feature set —
 two more confirmed cases, found by a completely different method than
 the `Cargo.lock` audit above, which missed both.
@@ -368,10 +368,10 @@ carried into the Verdict.
 - **A seventh limitation, also confirmed (Codex P2 on `269afeb8`): the
   timed feature set isn't an exact match for what CI's own scaffold
   builds, either.** `DAEMON_NO_DB_FEATURES` (this report's feature list)
-  omits `flash`, and `autumn-cli/src/new.rs` writes the generated app's
+  omits `flash`, and `crates/autumn-cli/src/new.rs` writes the generated app's
   `autumn-web` dependency line with `default-features = false, features =
   [DAEMON_NO_DB_FEATURES]` accordingly — but the generated scaffold's
-  *own* `Cargo.toml` (`autumn-cli/src/templates/Cargo.toml.tmpl`)
+  *own* `Cargo.toml` (`crates/autumn-cli/src/templates/Cargo.toml.tmpl`)
   separately declares `default = ["flash"]` / `flash =
   ["autumn-web/flash"]`, and `cold_start_driver.rs`'s `cold_build` runs a
   bare `cargo build` with no `--no-default-features` flag of its own.
@@ -637,7 +637,7 @@ live report needs the map:
   nothing to say about the individual per-checkpoint deltas already
   sitting in the Assay table, each a standalone two-point measurement.
   `6a6610c4` (+4,990ms) is exactly such a measurement, and its own
-  `Cargo.toml`/`Cargo.lock` diff touches nothing but `autumn/src/search.rs`
+  `Cargo.toml`/`Cargo.lock` diff touches nothing but `crates/autumn-web/src/search.rs`
   — no dependency-cache caveat applies to it at all. The real reason it
   (and every other individual delta in the table) can't be confidently
   named as a cause is the **noise/calibration problem already established

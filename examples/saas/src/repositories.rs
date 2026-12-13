@@ -49,7 +49,7 @@ pub trait ProjectRepository {
 /// build-time coherence gate proves against every `ProjectRepository` write.
 #[autumn_web::cached(ttl = "30s", key(tenant_id), reads(Project), result)]
 pub async fn cached_project_count(
-    tenant_id: String,
+    tenant_id: autumn_web::tenancy::TenantId,
     repo: &PgProjectRepository,
 ) -> autumn_web::AutumnResult<i64> {
     // `tenant_id` is the cache key, not a query input: the tenant_scoped

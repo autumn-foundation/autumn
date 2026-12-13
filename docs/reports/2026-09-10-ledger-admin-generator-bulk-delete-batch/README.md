@@ -2,13 +2,13 @@
 
 ## 🎯 Workload
 
-`POST /admin/{slug}/actions` (`autumn-admin-plugin/src/routes.rs`,
+`POST /admin/{slug}/actions` (`crates/autumn-admin-plugin/src/routes.rs`,
 `model_action`) is the admin panel's bulk-action endpoint: it parses a form
 body carrying `action=<name>` plus a **repeated, uncapped** `ids=<id>` field
 (one entry per row an operator selected in the list view), then calls
 `model.execute_action(&pool, &action, ids)`.
 
-[`AdminModel::execute_action`](../../../autumn-admin-plugin/src/traits.rs)
+[`AdminModel::execute_action`](../../../crates/autumn-admin-plugin/src/traits.rs)
 (the default every model gets unless it overrides the method) dispatches
 `"delete"` by looping over `ids` and calling the model's single-row
 `delete` once per id:
@@ -34,7 +34,7 @@ one of those fixes was a hand-written override on a single, framework-internal
 model. But **every app that runs `autumn generate admin`** — the code
 generator every user of this framework reaches for to get an admin panel over
 their own models — still hits the unfixed trait default: `render_admin_file`
-(`autumn-cli/src/generate/admin.rs`) never emitted an `execute_action`
+(`crates/autumn-cli/src/generate/admin.rs`) never emitted an `execute_action`
 override at all. This is the generator every real user app's admin panel
 comes from, so this gap is the one that actually matters at scale — not a
 third bespoke model, the template itself.
@@ -111,7 +111,7 @@ separate ones.
 `for id in ids { self.delete(&pool, id).await?; }` loop (traits.rs) — one DB
 round trip *and* one connection checkout per id. Every `AdminModel` that
 `autumn generate admin` produces inherits this because `render_admin_file`
-(`autumn-cli/src/generate/admin.rs`) never emits an `execute_action`
+(`crates/autumn-cli/src/generate/admin.rs`) never emits an `execute_action`
 override. The fix is mechanical and generator-level: emit one alongside
 `delete()` in the template, batching the `"delete"` action into a single
 `DELETE ... WHERE id = ANY($1)`, so every future `autumn generate admin` run
@@ -119,7 +119,7 @@ gets it for free."
 
 ## 🔧 Change
 
-`autumn-cli/src/generate/admin.rs`, `render_admin_file`: the generated
+`crates/autumn-cli/src/generate/admin.rs`, `render_admin_file`: the generated
 `impl AdminModel for {Model}Admin` now also emits an `execute_action`
 override. The `"delete"` branch issues one
 `DELETE FROM {plural} WHERE id = ANY($1)` bound to the full `ids: Vec<i64>`
@@ -141,12 +141,12 @@ replaces (see ✅ Equivalence).
 `{Model}Admin` never declares soft delete (the generator never emits
 `supports_soft_delete()`), so `actions()` only ever offers `"delete"`; any
 other action name falls through to the shared
-`dispatch_restore_purge_or_unhandled` helper (`autumn-admin-plugin/src/traits.rs`)
+`dispatch_restore_purge_or_unhandled` helper (`crates/autumn-admin-plugin/src/traits.rs`)
 — previously usable only from *within* the `autumn-admin-plugin` crate
 (`TokenAdminModel`/`FeatureFlagAdminModel` call it via `crate::traits::...`).
 Generated code lives in a downstream app, so this PR also re-exports
 `dispatch_restore_purge_or_unhandled` from the crate root and `prelude`
-(`autumn-admin-plugin/src/lib.rs`) — a purely additive export, not a
+(`crates/autumn-admin-plugin/src/lib.rs`) — a purely additive export, not a
 signature change, letting generated code reach the exact same shared
 fallback the framework's own hand-written overrides use instead of
 duplicating its match arms.
@@ -162,7 +162,7 @@ change does not retroactively touch.
 Tool: `pg_stat_statements` (`calls`, `shared_blks_hit + shared_blks_read`),
 reset before the run. Full statement dumps in `baseline/output.txt`
 (captured against the pre-fix `render_admin_file`, same commit tree with
-only `autumn-cli/src/generate/admin.rs` reverted) and `after/output.txt`
+only `crates/autumn-cli/src/generate/admin.rs` reverted) and `after/output.txt`
 (captured against the fix, same fixture, same session — same Postgres
 17-alpine instance, same 50,000-row seed, same 2,000-id selection).
 
@@ -255,7 +255,7 @@ and index-scan setup avoided 1,999 times over), not a write-cost one.
 
 ```bash
 # Full harness (both directions require checking out the respective commit
-# of autumn-cli/src/generate/admin.rs):
+# of crates/autumn-cli/src/generate/admin.rs):
 cargo test -p autumn-cli --test cli_tests -- --ignored \
   admin_generator_bulk_delete_batches_the_default_execute_action \
   --nocapture --test-threads=1

@@ -10,7 +10,7 @@
 **Architecture:**
 1. In `InMemoryExperimentStore::set_variants` and `PgExperimentStore::set_variants`, add checks verifying that no variants being removed have active assignments. For PostgreSQL, add a concurrency guard (`WHERE NOT EXISTS`) and verify experiment existence if no rows are affected.
 2. In `MaintenanceService::gate_request`, perform segment-aware prefix comparison: if the health prefix is `/` or empty, match `/` exactly. Otherwise, match the prefix exactly or as a slash-separated parent path segment.
-3. In `autumn-macros/src/feature_flag.rs`, move the `IdempotencyReplayResponse` check and replay code block inside the `flags.enabled` branch of the generated `from_request_parts` implementation.
+3. In `crates/autumn-macros/src/feature_flag.rs`, move the `IdempotencyReplayResponse` check and replay code block inside the `flags.enabled` branch of the generated `from_request_parts` implementation.
 
 **Tech Stack:** Rust (2024 edition), Axum, Tower, Diesel, PostgreSQL.
 
@@ -22,7 +22,7 @@
 - Modify: [experiments.rs](file:///c:/Users/markm/autumn/autumn/src/experiments.rs)
 
 **Step 1: Write the failing test**
-In `autumn/src/experiments.rs` tests module:
+In `crates/autumn-web/src/experiments.rs` tests module:
 ```rust
     #[test]
     fn set_weights_rejects_deleting_assigned_variant() {
@@ -123,7 +123,7 @@ Run: `cargo test --lib -- experiments::tests::set_weights_rejects_deleting_assig
 Expected: PASS.
 
 **Step 5: Commit**
-`git add autumn/src/experiments.rs`
+`git add crates/autumn-web/src/experiments.rs`
 `git commit -m "fix: guard set_weights against removing assigned variants"`
 
 ---
@@ -134,7 +134,7 @@ Expected: PASS.
 - Modify: [maintenance.rs](file:///c:/Users/markm/autumn/autumn/src/middleware/maintenance.rs)
 
 **Step 1: Write the failing test**
-Add two tests in `autumn/src/middleware/maintenance.rs` tests module:
+Add two tests in `crates/autumn-web/src/middleware/maintenance.rs` tests module:
 ```rust
     #[tokio::test]
     async fn maintenance_on_root_health_prefix_passes_only_root() {
@@ -195,7 +195,7 @@ Run: `cargo test --lib -- middleware::maintenance::tests`
 Expected: PASS.
 
 **Step 5: Commit**
-`git add autumn/src/middleware/maintenance.rs`
+`git add crates/autumn-web/src/middleware/maintenance.rs`
 `git commit -m "fix: segment-aware and root-safe maintenance bypass prefix matching"`
 
 ---
@@ -207,7 +207,7 @@ Expected: PASS.
 - Modify: [feature_flags_integration.rs](file:///c:/Users/markm/autumn/autumn/tests/feature_flags_integration.rs)
 
 **Step 1: Write the failing test**
-In `autumn/tests/feature_flags_integration.rs`:
+In `crates/autumn-web/tests/feature_flags_integration.rs`:
 - Add handler `macro_gated_idempotent_handler`.
 - Add test `feature_flag_checked_before_idempotency_replay`.
 
@@ -256,7 +256,7 @@ Run: `cargo test --test feature_flags_integration`
 Expected: FAIL (retried request returns 200 "handler ran" via idempotency replay instead of 404).
 
 **Step 3: Write minimal implementation**
-Modify the generated `FromRequestParts` implementation in `autumn-macros/src/feature_flag.rs`:
+Modify the generated `FromRequestParts` implementation in `crates/autumn-macros/src/feature_flag.rs`:
 ```rust
             async fn from_request_parts(
                 parts: &mut ::autumn_web::reexports::http::request::Parts,
@@ -289,7 +289,7 @@ Run: `cargo test --test feature_flags_integration`
 Expected: PASS.
 
 **Step 5: Commit**
-`git add autumn-macros/src/feature_flag.rs autumn/tests/feature_flags_integration.rs`
+`git add crates/autumn-macros/src/feature_flag.rs crates/autumn-web/tests/feature_flags_integration.rs`
 `git commit -m "fix: move idempotency replay check after feature flag gate check"`
 
 ---

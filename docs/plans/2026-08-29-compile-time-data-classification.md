@@ -67,7 +67,7 @@ of what can reach that sink.
 
 **White (facts).** `#[model]` already carries per-field attributes and already
 rewrites field types for `#[encrypted]` via `#[diesel(serialize_as/deserialize_as)]`.
-`Json` is a single wrapper in `autumn/src/extract.rs` with one `IntoResponse`
+`Json` is a single wrapper in `crates/autumn-web/src/extract.rs` with one `IntoResponse`
 impl. `inventory` is already a dependency and already backs two manifests.
 `trybuild` compile-fail/compile-pass fixtures already exist with `.stderr`
 snapshots. Rust 1.88 has `diagnostic::on_unimplemented` (1.78) and
@@ -100,7 +100,7 @@ the AC evidence table.
 
 ## 5. Design
 
-### 5.1 `autumn/src/classify/` (new, unconditional module)
+### 5.1 `crates/autumn-web/src/classify/` (new, unconditional module)
 
 - `Classification::PersonalData` — the single tier.
 - `Classified<T, F: ClassifiedField>` — the taint. `Clone`, `PartialEq`, `Eq`,

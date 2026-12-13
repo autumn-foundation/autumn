@@ -20,7 +20,7 @@ Implement database statement timeouts (`database.statement_timeout`) and slow-qu
 
 ## Proposed Changes
 
-### Component: Core Configuration (`autumn/src/config.rs`)
+### Component: Core Configuration (`crates/autumn-web/src/config.rs`)
 
 We will add two new configuration parameters under `DatabaseConfig` and implement robust string-based duration parsing to support values like `"500ms"`, `"5s"`, `"1m"`, `"1h"`, and plain integers (treated as milliseconds).
 
@@ -33,7 +33,7 @@ We will add two new configuration parameters under `DatabaseConfig` and implemen
 
 ---
 
-### Component: Database Connections & Extractor (`autumn/src/db.rs`)
+### Component: Database Connections & Extractor (`crates/autumn-web/src/db.rs`)
 
 We will introduce the route-level override extractor, extend `DbState` with getters for timeouts, and apply `SET statement_timeout` inside connection checkouts. We will also implement the instrumented query runner with SQL scrubbing.
 
@@ -47,7 +47,7 @@ We will introduce the route-level override extractor, extend `DbState` with gett
 
 ---
 
-### Component: Application State (`autumn/src/state.rs`)
+### Component: Application State (`crates/autumn-web/src/state.rs`)
 
 We will implement `DbState` getters on `AppState` by fetching the configured values from the active `AutumnConfig` extension.
 
@@ -56,7 +56,7 @@ We will implement `DbState` getters on `AppState` by fetching the configured val
 
 ---
 
-### Component: Macros (`autumn-macros/src/repository.rs`)
+### Component: Macros (`crates/autumn-macros/src/repository.rs`)
 
 We will update the repository generator macro to inject telemetry metadata into the generated repository structs and wrap query execution inside the instrumented telemetry helper.
 
@@ -67,7 +67,7 @@ We will update the repository generator macro to inject telemetry metadata into 
 
 ---
 
-### Component: Metrics & Actuator (`autumn/src/middleware/metrics.rs` & `autumn/src/actuator.rs`)
+### Component: Metrics & Actuator (`crates/autumn-web/src/middleware/metrics.rs` & `crates/autumn-web/src/actuator.rs`)
 
 We will update `MetricsCollector` to track and report database query durations sharded by route and operation, and expose them inside `/actuator/metrics` and the Prometheus exporter `/actuator/prometheus`.
 
@@ -81,7 +81,7 @@ We will update `MetricsCollector` to track and report database query durations s
 
 ---
 
-### Component: Error Handling (`autumn/src/error.rs`)
+### Component: Error Handling (`crates/autumn-web/src/error.rs`)
 
 We will map Postgres SQLState `"57014"` to an RFC 7807 problem detail error.
 

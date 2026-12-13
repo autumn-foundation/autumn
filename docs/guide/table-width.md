@@ -180,7 +180,7 @@ warning so the cost stays visible.
 
 Autumn holds itself to the default. Every Diesel declaration the framework and
 its plugins ship stays at 32 columns or fewer. So does every migration table
-that no declaration maps. That covers `autumn/migrations*`, `autumn-billing`,
+that no declaration maps. That covers `crates/autumn-web/migrations*`, `autumn-billing`,
 `autumn-media-plugin`, the CLI starters and the examples. No Autumn crate
 turns on `64-column-tables` or `128-column-tables`. The `lint` job runs
 `autumn schema width .` over the whole repository and fails the build when

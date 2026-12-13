@@ -292,7 +292,7 @@ the attribute, where the bad name is written.
 ### An unreachable state
 
 `Refunded` is a variant no transition targets, so no order can ever be in it
-([`autumn/tests/compile-fail/lifecycle_unreachable_state.rs`](../../autumn/tests/compile-fail/lifecycle_unreachable_state.rs)):
+([`crates/autumn-web/tests/compile-fail/lifecycle_unreachable_state.rs`](../../crates/autumn-web/tests/compile-fail/lifecycle_unreachable_state.rs)):
 
 ```rust
 #[lifecycle(
@@ -322,7 +322,7 @@ error: state `Refunded` is unreachable from initial state `Pending` of lifecycle
 ### A non-terminal dead-end
 
 `OnHold` can be entered but never left, so an order that reaches it is stuck
-([`autumn/tests/compile-fail/lifecycle_dead_end_state.rs`](../../autumn/tests/compile-fail/lifecycle_dead_end_state.rs)):
+([`crates/autumn-web/tests/compile-fail/lifecycle_dead_end_state.rs`](../../crates/autumn-web/tests/compile-fail/lifecycle_dead_end_state.rs)):
 
 ```rust
 #[lifecycle(
@@ -351,7 +351,7 @@ error: state `OnHold` is a non-terminal dead-end of lifecycle `OrderState`: no d
 ```
 
 A sound lifecycle compiles clean — see
-[`autumn/tests/compile-pass/lifecycle_valid.rs`](../../autumn/tests/compile-pass/lifecycle_valid.rs),
+[`crates/autumn-web/tests/compile-pass/lifecycle_valid.rs`](../../crates/autumn-web/tests/compile-pass/lifecycle_valid.rs),
 and [`examples/invoice`](../../examples/invoice) for the same thing in a
 runnable app: `InvoiceState` declares `Draft → Issued → Paid`, with `Void` as a
 second terminal, and drives it through the generated typestate.

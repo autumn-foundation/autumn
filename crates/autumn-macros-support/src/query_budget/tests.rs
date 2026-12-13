@@ -1,0 +1,7783 @@
+use super::expand::query_budget_macro;
+use super::shape::Shape;
+use super::surface::{CARRIER_METHODS, ELEMENT_METHODS, SCALAR_METHODS};
+use proc_macro2::TokenStream;
+use syn::ItemFn;
+
+use quote::ToTokens as _;
+
+/// Expand `#[query_budget(attr)]` over `item` and return the generated code
+/// as a string.
+fn expand(attr: &str, item: &str) -> String {
+    let attr: TokenStream = attr.parse().expect("attr parses");
+    let item: TokenStream = item.parse().expect("item parses");
+    query_budget_macro(attr, item).to_string()
+}
+
+/// The `compile_error!` messages the expansion emitted, concatenated.
+///
+/// Walks the token stream rather than the stringified output: the
+/// diagnostics themselves contain quoted attribute examples, so substring
+/// scanning for the closing quote is not reliable.
+fn error_of(attr: &str, item: &str) -> Option<String> {
+    let attr: TokenStream = attr.parse().expect("attr parses");
+    let item: TokenStream = item.parse().expect("item parses");
+    let out = query_budget_macro(attr, item);
+    let mut messages = Vec::new();
+    collect_compile_errors(&out, &mut messages);
+    (!messages.is_empty()).then(|| messages.join("\n---\n"))
+}
+
+/// The generated marker const, sliced out of a full expansion. The
+/// handler's own attributes stay on the handler, so a test that asks what
+/// the *const* carries must not look at the whole stream.
+fn marker_const_of(expansion: &str) -> &str {
+    let doc_hidden = expansion
+        .find("# [doc (hidden)]")
+        .expect("expansion contains a marker const");
+    // The const's own attributes (`#[cfg(...)]`) precede `#[doc(hidden)]`,
+    // so start just past the handler body's closing brace.
+    let start = expansion[..doc_hidden]
+        .rfind('}')
+        .map_or(doc_hidden, |brace| brace + 1);
+    &expansion[start..]
+}
+
+/// Expand and return the rendered token stream, asserting it carries no
+/// compile error. Used by tests that assert on what expansion *emits*
+/// rather than on whether it rejects.
+fn expand_ok(attr: &str, item: &str) -> String {
+    let attr_ts: TokenStream = attr.parse().expect("attr parses");
+    let item_ts: TokenStream = item.parse().expect("item parses");
+    let out = query_budget_macro(attr_ts, item_ts);
+    let mut messages = Vec::new();
+    collect_compile_errors(&out, &mut messages);
+    assert!(
+        messages.is_empty(),
+        "expected a clean expansion, got: {}",
+        messages.join("\n---\n")
+    );
+    out.to_string()
+}
+
+fn collect_compile_errors(tokens: &TokenStream, out: &mut Vec<String>) {
+    let mut saw_marker = false;
+    for tt in tokens.clone() {
+        match tt {
+            proc_macro2::TokenTree::Ident(ident) => {
+                saw_marker = ident == "compile_error";
+            }
+            proc_macro2::TokenTree::Group(group) => {
+                if saw_marker {
+                    if let Some(proc_macro2::TokenTree::Literal(lit)) =
+                        group.stream().into_iter().next()
+                        && let Ok(text) = syn::parse2::<syn::LitStr>(lit.to_token_stream())
+                    {
+                        out.push(text.value());
+                    }
+                    saw_marker = false;
+                } else {
+                    collect_compile_errors(&group.stream(), out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The emitted item alone — the expansion with any trailing
+/// `compile_error!` diagnostics cut off, since those quote our own
+/// attribute names and would defeat a "did it leak?" substring check.
+fn emitted_item(attr: &str, item: &str) -> String {
+    let out = expand(attr, item);
+    out.find(":: core :: compile_error")
+        .map_or_else(|| out.clone(), |idx| out[..idx].to_string())
+}
+
+fn assert_clean(attr: &str, item: &str) {
+    if let Some(err) = error_of(attr, item) {
+        panic!("expected a clean expansion, got compile error: {err}");
+    }
+}
+
+fn assert_error_contains(attr: &str, item: &str, needles: &[&str]) {
+    let err = error_of(attr, item)
+        .unwrap_or_else(|| panic!("expected a compile error, expansion was clean"));
+    for needle in needles {
+        assert!(
+            err.contains(needle),
+            "diagnostic {err:?} does not mention {needle:?}"
+        );
+    }
+}
+
+// ── Flat handlers ────────────────────────────────────────────────
+
+#[test]
+fn flat_handler_under_budget_compiles_clean() {
+    assert_clean(
+        "3",
+        r"
+            async fn list(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.select(Post::as_select()).load(&mut *db).await?;
+                let count: i64 = posts::table.count().get_result(&mut *db).await?;
+                Ok(render(&posts, count))
+            }
+            ",
+    );
+}
+
+#[test]
+fn flat_handler_over_budget_is_rejected() {
+    assert_error_contains(
+        "1",
+        r"
+            async fn list(mut db: Db) -> AutumnResult<Markup> {
+                let a = posts::table.load(&mut *db).await?;
+                let b = tags::table.load(&mut *db).await?;
+                Ok(render(&a, &b))
+            }
+            ",
+        &["query_budget(1)", "2"],
+    );
+}
+
+#[test]
+fn zero_budget_rejects_any_query() {
+    assert_error_contains(
+        "0",
+        r"
+            async fn list(mut db: Db) -> AutumnResult<Markup> {
+                let a = posts::table.load(&mut *db).await?;
+                Ok(render(&a))
+            }
+            ",
+        &["query_budget(0)"],
+    );
+}
+
+#[test]
+fn handler_with_no_queries_fits_a_zero_budget() {
+    assert_clean(
+        "0",
+        r"
+            async fn about() -> Markup {
+                render_about()
+            }
+            ",
+    );
+}
+
+// ── The classic N+1 ──────────────────────────────────────────────
+
+#[test]
+fn query_in_a_for_loop_over_runtime_rows_is_rejected() {
+    assert_error_contains(
+        "3",
+        r"
+            async fn list(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.load(&mut *db).await?;
+                for p in &posts {
+                    let author = users::table.filter(users::id.eq(p.author_id))
+                        .first(&mut *db).await?;
+                    render_row(&author);
+                }
+                Ok(render(&posts))
+            }
+            ",
+        &["loop", "first"],
+    );
+}
+
+#[test]
+fn query_in_an_iterator_closure_is_rejected() {
+    assert_error_contains(
+        "3",
+        r"
+            async fn list(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.load(&mut *db).await?;
+                let authors = posts.iter().map(|p| {
+                    users::table.filter(users::id.eq(p.author_id)).first(&mut *db)
+                }).collect::<Vec<_>>();
+                Ok(render(&authors))
+            }
+            ",
+        &["closure"],
+    );
+}
+
+#[test]
+fn repository_future_built_in_a_closure_is_rejected_even_without_await() {
+    // `join_all(futures)` is the N+1 in functional clothing: the query is
+    // committed to where the future is built, not where it is driven.
+    assert_error_contains(
+        "2",
+        r"
+            async fn index(repo: PgAuthorRepository, posts: Vec<Post>) -> AutumnResult<usize> {
+                let pending: Vec<_> = posts.iter().map(|p| repo.find_by_id(p.author_id)).collect();
+                Ok(pending.len())
+            }
+            ",
+        &["closure"],
+    );
+}
+
+#[test]
+fn a_deferred_repository_future_is_counted_once() {
+    let handler = r"
+            async fn show(repo: PgPostRepository) -> AutumnResult<usize> {
+                let pending = repo.find_all();
+                let rows = pending.await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn query_in_a_while_loop_is_rejected() {
+    assert_error_contains(
+        "2",
+        r"
+            async fn drain(mut db: Db) -> AutumnResult<()> {
+                while has_more() {
+                    let _ = posts::table.load(&mut *db).await?;
+                }
+                Ok(())
+            }
+            ",
+        &["loop"],
+    );
+}
+
+#[test]
+fn loop_without_a_query_is_free() {
+    assert_clean(
+        "1",
+        r"
+            async fn list(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.load(&mut *db).await?;
+                let mut titles = Vec::new();
+                for p in &posts {
+                    titles.push(p.title.clone());
+                }
+                Ok(render(&titles))
+            }
+            ",
+    );
+}
+
+#[test]
+fn const_bounded_loop_multiplies_instead_of_going_unbounded() {
+    let handler = r"
+            async fn warm(mut db: Db) -> AutumnResult<()> {
+                for _ in 0..3 {
+                    let _ = posts::table.load(&mut *db).await?;
+                }
+                Ok(())
+            }
+            ";
+    assert_clean("3", handler);
+    assert_error_contains("2", handler, &["3"]);
+}
+
+// ── Branches take the worst path, not the sum ────────────────────
+
+#[test]
+fn if_else_branches_take_the_maximum() {
+    let handler = r"
+            async fn show(mut db: Db, flag: bool) -> AutumnResult<Markup> {
+                if flag {
+                    let a = posts::table.load(&mut *db).await?;
+                    Ok(render(&a))
+                } else {
+                    let b = tags::table.load(&mut *db).await?;
+                    Ok(render(&b))
+                }
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn match_arms_take_the_maximum() {
+    let handler = r"
+            async fn show(mut db: Db, kind: Kind) -> AutumnResult<Markup> {
+                match kind {
+                    Kind::One => {
+                        let a = posts::table.load(&mut *db).await?;
+                        Ok(render(&a))
+                    }
+                    Kind::Two => {
+                        let a = posts::table.load(&mut *db).await?;
+                        let b = tags::table.load(&mut *db).await?;
+                        Ok(render2(&a, &b))
+                    }
+                }
+            }
+            ";
+    assert_clean("2", handler);
+    assert_error_contains("1", handler, &["2"]);
+}
+
+// ── Repository + preload surface ─────────────────────────────────
+
+#[test]
+fn repository_chain_counts_as_one_query() {
+    assert_clean(
+        "1",
+        r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+                let rows = repo.find_all().await?;
+                Ok(render(&rows))
+            }
+            ",
+    );
+}
+
+#[test]
+fn repository_builder_prefix_is_not_a_query() {
+    assert_clean(
+        "1",
+        r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+                let rows = repo.on_primary().find_all().await?;
+                Ok(render(&rows))
+            }
+            ",
+    );
+}
+
+// ── `LazyDb::checkout` (#2264, Codex review round 3) ───────────────
+
+#[test]
+fn lazy_db_checkout_is_free_and_the_checked_out_db_is_tracked() {
+    // The documented idiom: `checkout()` itself costs nothing, and the
+    // `Db` it returns is still tracked, so the one real query after it
+    // is exactly the handler's whole cost.
+    assert_clean(
+        "1",
+        r#"
+            async fn post_comment(lazy_db: LazyDb, form: Form<CommentForm>) -> AutumnResult<&'static str> {
+                let mut db = lazy_db.checkout().await?;
+                posts::table.load(&mut *db).await?;
+                Ok("posted")
+            }
+            "#,
+    );
+}
+
+#[test]
+fn a_repositorys_own_checkout_method_is_still_counted() {
+    // A `*Repository` is a tracked handle by the same suffix rule as
+    // `PgPostRepository` elsewhere in this file, and "checkout" is a
+    // real domain verb some repository might expose (a Stripe
+    // checkout-completed reconciliation, a cart checkout, ...) —
+    // unrelated to `LazyDb::checkout`'s connection handoff. Zeroing its
+    // cost just because the method name matches would let a real query
+    // dodge the budget (Codex review, PR #2762, round 3).
+    assert_error_contains(
+        "0",
+        r"
+            async fn checkout(repo: CartRepository) -> AutumnResult<Receipt> {
+                let receipt = repo.checkout().await?;
+                Ok(receipt)
+            }
+            ",
+        &["1"],
+    );
+}
+
+#[test]
+fn shadowing_a_lazy_db_with_a_repository_still_counts_its_checkout() {
+    // A shadow replaces the `LazyDb` kind. The new value is a plain
+    // handle, so its `checkout` is a query.
+    assert_error_contains(
+        "0",
+        r"
+            async fn h(lazy_db: LazyDb, repo: CartRepository) -> AutumnResult<Receipt> {
+                let lazy_db = repo;
+                let receipt = lazy_db.checkout().await?;
+                Ok(receipt)
+            }
+            ",
+        &["1"],
+    );
+}
+
+#[test]
+fn a_lazy_db_assigned_through_deferred_initialisation_stays_tracked() {
+    // An assignment stores the `LazyDb` kind like a `let` does (Codex
+    // review, PR #2762, round 4).
+    assert_clean(
+        "1",
+        r"
+            async fn h(lazy_db: LazyDb) -> AutumnResult<Markup> {
+                let selected;
+                selected = lazy_db;
+                let mut db = selected.checkout().await?;
+                let rows = posts::table.load(&mut *db).await?;
+                Ok(render(&rows))
+            }
+            ",
+    );
+}
+
+#[test]
+fn a_lazy_db_selected_through_a_conditional_stays_tracked() {
+    // `expr_is_lazy_db` must mirror `expr_is_handle`'s `Expr::If`/
+    // `Expr::Match`/`Expr::Block` arms, not just `Expr::Path`/`Assign`:
+    // `let selected = if flag { first } else { second };` is sound to
+    // treat as `LazyDb` on *any* arm being one, the same way
+    // `expr_is_handle` already does for a generic handle — real Rust
+    // requires every arm of a value-producing `if` to share one type, so
+    // if either arm is `LazyDb`, both are (Codex review, PR #2762,
+    // round 5).
+    assert_clean(
+        "1",
+        r"
+            async fn h(first: LazyDb, second: LazyDb, flag: bool) -> AutumnResult<Markup> {
+                let selected = if flag { first } else { second };
+                let mut db = selected.checkout().await?;
+                let rows = posts::table.load(&mut *db).await?;
+                Ok(render(&rows))
+            }
+            ",
+    );
+}
+
+#[test]
+fn a_lazy_db_unwrapped_from_a_result_still_tracks_its_checked_out_db() {
+    // A handler that catches extraction failure itself —
+    // `lazy_db: Result<LazyDb, AutumnError>` — is a signature shape
+    // `type_is_lazy_db` already recognizes (mirroring how `type_is_handle`
+    // treats `Result<Db, E>`), so `method_chain`'s root-based cost
+    // exemption already fired for `lazy_db.expect(...).checkout()`
+    // before this fix. But `expr_is_lazy_db` had no `Expr::MethodCall`
+    // arm at all, so `awaited_expr_is_fresh_handle`'s `HANDLE_TRANSITIONS`
+    // check — looking at `checkout`'s *immediate* receiver,
+    // `lazy_db.expect(...)`, not the outer chain's root — never
+    // recognized it as `LazyDb`, so `db` was never tracked as a handle
+    // and every query through it, including this N+1 loop, went
+    // uncounted (Codex review, PR #2762, round 6). Asserts the loop is
+    // now caught rather than that the whole handler is clean, so this
+    // fails loudly if the fix regresses instead of silently compiling.
+    assert_error_contains(
+        "1",
+        r#"
+            async fn h(lazy_db: Result<LazyDb, AutumnError>, ids: Vec<i64>) -> AutumnResult<Markup> {
+                let mut db = lazy_db.expect("lazy db").checkout().await?;
+                for id in &ids {
+                    posts::table.find(*id).first(&mut *db).await?;
+                }
+                Ok(render(&()))
+            }
+            "#,
+        &["loop", "first"],
+    );
+}
+
+#[test]
+fn a_lazy_db_nested_in_an_arbitrary_wrapper_is_not_exempt() {
+    // `type_is_lazy_db`'s generic-argument peering is a *whitelist*
+    // (`LAZY_DB_WRAPPERS`), unlike `type_is_handle`'s own unrestricted
+    // version: `Cart<LazyDb>` still makes `cart` a generic handle (that
+    // broader, pre-existing behaviour is untouched), but must not make
+    // it specifically `LazyDb` — `Cart` may define its own domain
+    // `checkout()`, unrelated to a connection handoff (Codex review,
+    // PR #2762, round 7).
+    assert_error_contains(
+        "0",
+        r"
+            async fn h(cart: Cart<LazyDb>) -> AutumnResult<Receipt> {
+                let receipt = cart.checkout().await?;
+                Ok(receipt)
+            }
+            ",
+        &["1"],
+    );
+}
+
+#[test]
+fn preload_costs_one_query_per_association() {
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+                let posts = repo.find_all().await?;
+                let posts = repo.preload(posts, Post::preload().author().tags()).await?;
+                Ok(render(&posts))
+            }
+            ";
+    assert_clean("3", handler);
+    assert_error_contains("2", handler, &["3"]);
+}
+
+/// The AC's worked example: the N+1 red build becomes green by replacing
+/// the per-row lookup with a `preload`.
+#[test]
+fn preload_turns_the_red_build_green() {
+    assert_error_contains(
+        "2",
+        r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+                let posts = repo.find_all().await?;
+                let mut authors = Vec::new();
+                for p in &posts {
+                    authors.push(repo.find_author(p.author_id).await?);
+                }
+                Ok(render(&posts, &authors))
+            }
+            ",
+        &["loop"],
+    );
+    assert_clean(
+        "2",
+        r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+                let posts = repo.find_all().await?;
+                let posts = repo.preload(posts, Post::preload().author()).await?;
+                for p in &posts {
+                    let _ = p.author()?;
+                }
+                Ok(render(&posts))
+            }
+            ",
+    );
+}
+
+// ── Opaque surfaces are reported, never silently ignored ─────────
+
+#[test]
+fn free_function_receiving_the_handle_is_reported() {
+    assert_error_contains(
+        "5",
+        r"
+            async fn show(mut db: Db) -> AutumnResult<Markup> {
+                let links = load_links(&mut db, 1).await?;
+                Ok(render(&links))
+            }
+            ",
+        &["load_links"],
+    );
+}
+
+#[test]
+fn dropping_the_handle_is_not_a_query() {
+    assert_clean(
+        "1",
+        r"
+            async fn show(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.load(&mut *db).await?;
+                drop(db);
+                Ok(render(&posts))
+            }
+            ",
+    );
+}
+
+#[test]
+fn macro_body_carrying_the_handle_is_reported() {
+    assert_error_contains(
+        "5",
+        r"
+            async fn show(mut db: Db) -> AutumnResult<Markup> {
+                Ok(html! { div { (fetch_title(&mut db).await?) } })
+            }
+            ",
+        &["macro"],
+    );
+}
+
+#[test]
+fn macro_body_without_the_handle_is_free() {
+    assert_clean(
+        "1",
+        r#"
+            async fn show(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.load(&mut *db).await?;
+                Ok(html! { div { "hello" } })
+            }
+            "#,
+    );
+}
+
+#[test]
+fn transaction_closure_body_is_counted_once() {
+    assert_clean(
+        "3",
+        r"
+            async fn apply(mut db: Db) -> AutumnResult<()> {
+                db.transaction(|conn| async move {
+                    let _ = posts::table.load(&mut *conn).await?;
+                    let _ = tags::table.load(&mut *conn).await?;
+                    Ok(())
+                }).await?;
+                Ok(())
+            }
+            ",
+    );
+}
+
+// ── Escape hatches ───────────────────────────────────────────────
+
+#[test]
+fn unbounded_budget_accepts_a_looping_query() {
+    assert_clean(
+        r#"unbounded, reason = "admin backfill, bounded by an operator-supplied page size""#,
+        r"
+            async fn backfill(mut db: Db, ids: Vec<i64>) -> AutumnResult<()> {
+                for id in ids {
+                    let _ = posts::table.filter(posts::id.eq(id)).first(&mut *db).await?;
+                }
+                Ok(())
+            }
+            ",
+    );
+}
+
+#[test]
+fn query_cost_annotation_declares_an_opaque_statement() {
+    let handler = r"
+            async fn show(mut db: Db) -> AutumnResult<Markup> {
+                #[query_cost(2)]
+                let links = load_links(&mut db, 1).await?;
+                Ok(render(&links))
+            }
+            ";
+    assert_clean("2", handler);
+    assert_error_contains("1", handler, &["2"]);
+}
+
+#[test]
+fn query_exempt_annotation_drops_a_statement_from_the_ledger() {
+    assert_clean(
+        "1",
+        r#"
+            async fn show(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.load(&mut *db).await?;
+                #[query_exempt(reason = "cache-only helper, verified query-free")]
+                let extra = helper(&mut db).await?;
+                Ok(render(&posts, &extra))
+            }
+            "#,
+    );
+}
+
+#[test]
+fn inner_annotations_are_stripped_from_the_emitted_function() {
+    let out = emitted_item(
+        "2",
+        r"
+            async fn show(mut db: Db) -> AutumnResult<Markup> {
+                #[query_cost(2)]
+                let links = load_links(&mut db, 1).await?;
+                Ok(render(&links))
+            }
+            ",
+    );
+    assert!(
+        !out.contains("query_cost"),
+        "inner annotation leaked into the emitted function: {out}"
+    );
+}
+
+// ── Emitted artefacts ────────────────────────────────────────────
+
+#[test]
+fn emits_a_static_budget_marker_const() {
+    let out = expand(
+        "3",
+        r"
+            async fn list(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.load(&mut *db).await?;
+                Ok(render(&posts))
+            }
+            ",
+    );
+    assert!(
+        out.contains("__AUTUMN_QUERY_BUDGET_list"),
+        "no marker const emitted: {out}"
+    );
+    assert!(
+        out.contains("StaticQueryBudget"),
+        "marker is untyped: {out}"
+    );
+}
+
+#[test]
+fn a_method_taking_self_gets_no_marker_const() {
+    // An associated const the trait never declared is not a legal item in a
+    // trait impl, so the marker is withheld there. The analysis still runs.
+    let out = expand(
+        "1",
+        r"
+            async fn load(&self, repo: PgPostRepository) -> AutumnResult<usize> {
+                Ok(repo.find_all().await?.len())
+            }
+            ",
+    );
+    assert!(
+        !out.contains("__AUTUMN_QUERY_BUDGET_load"),
+        "marker const emitted for a method with a self receiver: {out}"
+    );
+    assert_error_contains(
+        "0",
+        r"
+            async fn load(&self, repo: PgPostRepository) -> AutumnResult<usize> {
+                Ok(repo.find_all().await?.len())
+            }
+            ",
+        &["query_budget(0)"],
+    );
+}
+
+#[test]
+fn a_literal_loop_bound_shows_its_multiplier_in_the_ledger() {
+    assert_error_contains(
+        "2",
+        r"
+            async fn warm(repo: PgPostRepository) -> AutumnResult<()> {
+                for _ in 0..3 {
+                    let _ = repo.find_all().await?;
+                }
+                Ok(())
+            }
+            ",
+        &["find_all", "3"],
+    );
+}
+
+#[test]
+fn the_original_function_is_always_emitted_even_when_over_budget() {
+    let out = expand(
+        "0",
+        r"
+            async fn list(mut db: Db) -> AutumnResult<Markup> {
+                let posts = posts::table.load(&mut *db).await?;
+                Ok(render(&posts))
+            }
+            ",
+    );
+    assert!(out.contains("async fn list"), "handler was dropped: {out}");
+}
+
+// ── Attribute parsing ────────────────────────────────────────────
+
+// ── Regressions from the #1667 review sweep ──────────────────────
+
+#[test]
+fn a_query_in_a_while_condition_is_loop_resident() {
+    // The condition re-runs every iteration, so a drain loop whose only
+    // query is in the condition is still an N+1.
+    assert_error_contains(
+        "1",
+        r"
+            async fn drain(repo: PgJobRepository) -> AutumnResult<()> {
+                while let Some(job) = repo.next_pending().await? {
+                    handle(job);
+                }
+                Ok(())
+            }
+            ",
+        &["loop"],
+    );
+}
+
+#[test]
+fn match_guards_sum_because_a_failing_guard_falls_through() {
+    assert_error_contains(
+        "1",
+        r"
+            async fn show(repo: PgPostRepository, k: Kind) -> AutumnResult<usize> {
+                match k {
+                    _ if repo.count_a().await? > 0 => Ok(1),
+                    _ if repo.count_b().await? > 0 => Ok(2),
+                    _ => Ok(0),
+                }
+            }
+            ",
+        &["2"],
+    );
+}
+
+#[test]
+fn a_handle_held_in_a_field_is_still_tracked() {
+    // `self.repo` / `ctx.repo` — a service method's queries would otherwise
+    // be invisible to the analysis.
+    assert_error_contains(
+        "1",
+        r"
+            async fn load(&self, ids: Vec<i64>) -> AutumnResult<()> {
+                for id in ids {
+                    let _ = self.repo.find_by_id(id).await?;
+                }
+                Ok(())
+            }
+            ",
+        &["loop"],
+    );
+}
+
+#[test]
+fn a_handle_reached_through_a_conventional_accessor_is_tracked() {
+    assert_error_contains(
+        "1",
+        r"
+            async fn index(app: AppState, ids: Vec<i64>) -> AutumnResult<()> {
+                for id in ids {
+                    let _ = app.db().find_by_id(id).await?;
+                }
+                Ok(())
+            }
+            ",
+        &["loop"],
+    );
+}
+
+#[test]
+fn a_tuple_binding_keeps_the_handle_tracked() {
+    assert_error_contains(
+        "0",
+        r"
+            async fn show(handle: Db, id: i64) -> AutumnResult<usize> {
+                let (conn, key) = (handle, id);
+                Ok(conn.posts().find_all().await?.len())
+            }
+            ",
+        &["query_budget(0)"],
+    );
+}
+
+#[test]
+fn a_handle_wrapped_in_a_context_struct_is_still_reported() {
+    assert_error_contains(
+        "0",
+        r"
+            async fn show(mut db: Db) -> AutumnResult<usize> {
+                Ok(load_all(Ctx { db: &mut db }).await?)
+            }
+            ",
+        &["load_all"],
+    );
+}
+
+#[test]
+fn a_terminal_builder_name_that_is_awaited_is_a_query() {
+    // A user finder may share a builder's name; awaiting it means it ran.
+    assert_error_contains(
+        "0",
+        r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                Ok(repo.published().scoped().await?.len())
+            }
+            ",
+        &["query_budget(0)"],
+    );
+}
+
+#[test]
+fn a_finder_ahead_of_preload_is_its_own_query() {
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let posts = repo
+                    .recent_page(1)
+                    .preload(rows, Post::preload().author())
+                    .await?;
+                Ok(posts.len())
+            }
+            ";
+    assert_clean("2", handler);
+    assert_error_contains("1", handler, &["2"]);
+}
+
+#[test]
+fn batch_walkers_are_unbounded_not_one_query() {
+    // `find_in_batches` walks the whole table through a keyset cursor.
+    assert_error_contains(
+        "50",
+        r"
+            async fn export(repo: PgPostRepository) -> AutumnResult<()> {
+                let mut batches = repo.find_in_batches(1000);
+                while let Some(chunk) = batches.next_batch().await? {
+                    write_chunk(chunk);
+                }
+                Ok(())
+            }
+            ",
+        &["find_in_batches"],
+    );
+}
+
+// ── The real framework surface, as the examples actually write it ──
+
+#[test]
+fn autumn_transaction_api_counts_its_body_once() {
+    // `Db::tx` is autumn's transaction API — `db.transaction(...)` does not
+    // exist. Getting this wrong made every transactional handler unbuildable.
+    assert_clean(
+        "3",
+        r"
+            async fn create(mut db: Db) -> AutumnResult<()> {
+                let id = db.tx(move |conn| {
+                    async move {
+                        let created = diesel::insert_into(collections::table)
+                            .values(&new)
+                            .get_result(conn)
+                            .await?;
+                        let _ = diesel::insert_into(links::table).values(&l).execute(conn).await?;
+                        Ok(created.id)
+                    }
+                    .scope_boxed()
+                })
+                .await?;
+                Ok(())
+            }
+            ",
+    );
+}
+
+#[test]
+fn a_helper_handed_the_transaction_connection_is_reported() {
+    // The closure parameter is a handle, so an opaque call inside the
+    // transaction body cannot slip through uncounted.
+    assert_error_contains(
+        "5",
+        r"
+            async fn create(mut db: Db) -> AutumnResult<()> {
+                db.tx(move |conn| async move { write_audit(conn).await?; Ok(()) }.scope_boxed())
+                    .await?;
+                Ok(())
+            }
+            ",
+        &["write_audit"],
+    );
+}
+
+#[test]
+fn an_associated_fn_handed_the_handle_is_reported() {
+    // `Post::published(&mut db)` and `ReportBuilder::build(&mut db)` have the
+    // same shape. Nothing local tells a one-query finder from a helper that
+    // loops, so both are opaque (#2316).
+    for call in ["Post::published(&mut db)", "ReportBuilder::build(&mut db)"] {
+        let handler = format!(
+            "async fn index(mut db: Db) -> AutumnResult<usize> {{
+                    let rows = {call}.await?;
+                    Ok(rows.len())
+                }}"
+        );
+        let name = call.split('(').next().unwrap_or_default();
+        let name = name.rsplit("::").next().unwrap_or_default();
+        assert_error_contains("50", &handler, &[name]);
+    }
+}
+
+#[test]
+fn an_associated_fn_with_a_declared_cost_is_counted_as_declared() {
+    // The migration path for a model finder: declare its cost.
+    let handler = r"
+            async fn index(mut db: Db, page: PageRequest) -> AutumnResult<usize> {
+                #[query_cost(1)]
+                let posts = Post::published(&mut db).await?;
+                #[query_cost(1)]
+                let page = Todo::page(&page, &mut db).await?;
+                Ok(posts.len() + page.len())
+            }
+            ";
+    assert_clean("2", handler);
+    assert_error_contains("1", handler, &["2"]);
+}
+
+#[test]
+fn a_macro_that_drives_futures_without_an_await_token_is_reported() {
+    // `tokio::join!` polls both futures, but its tokens carry no `await`.
+    // An await-only test scores this zero and the two queries vanish —
+    // a false negative, which the soundness contract forbids (#1667 review).
+    let handler = r"
+            async fn dashboard(repo: PgPostRepository) -> AutumnResult<usize> {
+                let (a, b) = tokio::join!(repo.find_one(), repo.find_two());
+                Ok(a? + b?)
+            }
+            ";
+    assert_error_contains("0", handler, &["join"]);
+    // And it stays reported however generous the budget: the body is
+    // opaque, so no finite ceiling can be proven from it.
+    assert_error_contains("5", handler, &["join"]);
+}
+
+#[test]
+fn a_template_that_passes_a_handle_to_a_helper_still_compiles() {
+    // The counterpart to the test above: `&repo` is an *argument* here,
+    // never a receiver, and a sync helper cannot issue an async query.
+    // Reporting this would make `html!` unusable.
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+                let posts = repo.find_all().await?;
+                Ok(html! { @for p in &posts { (render_row(p, &repo)) } })
+            }
+            ";
+    assert_clean("1", handler);
+}
+
+#[test]
+fn a_cfg_attr_on_the_handler_is_not_replayed_onto_the_marker_const() {
+    // `#[cfg_attr(feature = "x", tracing::instrument)]` names an attribute
+    // written for a *function*. Copying it verbatim onto the generated
+    // `const` fails to compile once the feature is on (#1667 review), so
+    // only plain `cfg` is replayed.
+    let handler = r#"
+            #[cfg_attr(feature = "tracing", tracing::instrument)]
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let posts = repo.find_all().await?;
+                Ok(posts.len())
+            }
+            "#;
+    // Assert on the marker const alone — the function itself keeps its
+    // `cfg_attr`, which is correct and would otherwise mask the check.
+    let expansion = expand_ok("1", handler);
+    let marker = marker_const_of(&expansion);
+    assert!(
+        !marker.contains("instrument"),
+        "marker const replayed a cfg_attr payload: {marker}"
+    );
+
+    // A plain `cfg`, by contrast, still gates the const so it cannot
+    // outlive the function it describes.
+    let gated = r#"
+            #[cfg(feature = "db")]
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let posts = repo.find_all().await?;
+                Ok(posts.len())
+            }
+            "#;
+    let gated_expansion = expand_ok("1", gated);
+    assert!(
+        marker_const_of(&gated_expansion).contains("cfg"),
+        "plain cfg was dropped from the marker const: {gated_expansion}"
+    );
+}
+
+#[test]
+fn an_annotated_local_still_binds_its_handle() {
+    // The annotation declares what the *statement* costs. It must not also
+    // erase the fact that `shard` is a handle, or every query through the
+    // alias becomes invisible — including one in a loop (#1667 review).
+    let handler = r#"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                #[query_exempt(reason = "selects a shard, issues nothing")]
+                let shard = repo.for_shard(1);
+                let rows = shard.find_all().await?;
+                Ok(rows.len())
+            }
+            "#;
+    // The exempt statement costs nothing, but the query through the alias
+    // is still counted — so a budget of 0 is rejected and 1 is clean.
+    assert_error_contains("0", handler, &["1"]);
+    assert_clean("1", handler);
+
+    // And the alias is still a handle inside a loop, so the N+1 is caught.
+    let n_plus_one = r#"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                #[query_exempt(reason = "selects a shard, issues nothing")]
+                let shard = repo.for_shard(1);
+                let posts = shard.find_all().await?;
+                let mut n = 0;
+                for post in &posts {
+                    n += shard.find_by_id(post.author_id).await?;
+                }
+                Ok(n)
+            }
+            "#;
+    assert_error_contains("5", n_plus_one, &["loop"]);
+}
+
+#[test]
+fn a_future_driving_macro_is_reported_even_when_the_handle_is_an_argument() {
+    // The receiver-shaped test this replaced saw no `db.method()` here and
+    // scored it zero, although `join!` polls two model-finder futures
+    // (#1667 review, round two).
+    let handler = r"
+            async fn dashboard(mut db: Db) -> AutumnResult<usize> {
+                let (posts, todos) = tokio::join!(Post::published(&mut db), Todo::page(&page, &mut db));
+                Ok(posts?.len() + todos?.len())
+            }
+            ";
+    assert_error_contains("0", handler, &["join"]);
+    assert_error_contains("9", handler, &["join"]);
+}
+
+#[test]
+fn an_option_combinator_closure_parameter_is_not_a_handle() {
+    // `unwrap_or_else` runs its closure at most once, but its parameter is
+    // the contained error — not a connection. Treating it as a handle made
+    // `error.to_string()` count as a query (#1667 review, round two).
+    let handler = r"
+            async fn index(flag: bool) -> AutumnResult<String> {
+                let result: Result<String, String> = Err(String::new());
+                Ok(result.unwrap_or_else(|error| error.to_string()))
+            }
+            ";
+    assert_clean("0", handler);
+}
+
+#[test]
+fn a_transaction_callback_parameter_is_still_a_handle() {
+    // The counterpart to the test above: `tx` really does hand its closure
+    // a connection, so a query through it is still counted.
+    let handler = r"
+            async fn index(mut db: Db) -> AutumnResult<usize> {
+                let n = db.tx(|conn| async move { conn.find_all().await }).await?;
+                Ok(n)
+            }
+            ";
+    // 1 for the `tx` call itself, 1 for the query through `conn`.
+    assert_error_contains("1", handler, &["2"]);
+    assert_clean("2", handler);
+}
+
+#[test]
+fn an_assignment_propagates_handle_identity() {
+    // `active = repo` aliases the handle exactly as a `let` would. Without
+    // tracking it the loop below issues one query per id and scores zero
+    // (#1667 review, round three).
+    let handler = r"
+            async fn index(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> {
+                let mut active;
+                active = repo;
+                let mut n = 0;
+                for id in &ids {
+                    n += active.find_by_id(*id).await?;
+                }
+                Ok(n)
+            }
+            ";
+    assert_error_contains("9", handler, &["loop"]);
+}
+
+#[test]
+fn shadowing_a_handle_clears_its_identity() {
+    // `let repo = repo.find_all().await?;` rebinds the name to a `Vec`.
+    // Keeping the old identity scored `repo.len()` as another query and
+    // reported handing the rows to a renderer as a handle escape.
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let repo = repo.find_all().await?;
+                Ok(repo.len())
+            }
+            ";
+    assert_clean("1", handler);
+    // The one query is still counted — the shadow clears identity, it does
+    // not erase what already ran.
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn a_shadow_inside_a_block_does_not_leak_out_of_it() {
+    // The guard on the fix above: clearing a name must be lexically scoped,
+    // or an inner shadow would stop the *outer* handle being counted —
+    // trading a false positive for a false negative.
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                {
+                    let repo = 1;
+                    let _ = repo;
+                }
+                let rows = repo.find_all().await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn an_executor_name_without_a_handle_is_not_a_query() {
+    // `load` / `execute` are diesel executor names, but on a chain with no
+    // database in sight they are just ordinary async APIs. Counting them by
+    // name alone spent the budget on unrelated calls (#1667 review, round
+    // three).
+    let handler = r"
+            async fn index(store: ObjectStore, client: HttpClient) -> AutumnResult<usize> {
+                let blob = store.load(1).await?;
+                let resp = client.execute(blob).await?;
+                Ok(resp.len())
+            }
+            ";
+    assert_clean("0", handler);
+}
+
+#[test]
+fn a_diesel_executor_handed_the_connection_is_still_a_query() {
+    // The counterpart: provenance is the connection in the call, and when
+    // it is there the round trip is still counted.
+    let handler = r"
+            async fn index(mut db: Db) -> AutumnResult<usize> {
+                let rows = posts::table.filter(posts::published.eq(true)).load(&mut db).await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn a_conditionally_selected_handle_is_still_a_handle() {
+    // Every arm yields a repository, so the loop below is an N+1. Scoring
+    // the initialiser "not a handle" loses every query through the binding
+    // (#1667 review, round four).
+    let handler = r"
+            async fn index(repo: PgPostRepository, replica: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> {
+                let active = if primary { repo } else { replica };
+                let mut n = 0;
+                for id in &ids {
+                    n += active.find_by_id(*id).await?;
+                }
+                Ok(n)
+            }
+            ";
+    assert_error_contains("9", handler, &["loop"]);
+
+    // `match` selects a handle the same way.
+    let via_match = r"
+            async fn index(repo: PgPostRepository, replica: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> {
+                let active = match mode { Mode::Primary => repo, Mode::Replica => replica };
+                let mut n = 0;
+                for id in &ids {
+                    n += active.find_by_id(*id).await?;
+                }
+                Ok(n)
+            }
+            ";
+    assert_error_contains("9", via_match, &["loop"]);
+}
+
+#[test]
+fn rebinding_a_handle_through_a_conditional_keeps_it_tracked() {
+    // The regression guard for the shadowing fix: clearing on a
+    // non-handle initialiser must not swallow `let repo = if … { repo }`,
+    // where the name genuinely still holds a handle.
+    let handler = r"
+            async fn index(repo: PgPostRepository, replica: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> {
+                let repo = if primary { repo } else { replica };
+                let mut n = 0;
+                for id in &ids {
+                    n += repo.find_by_id(*id).await?;
+                }
+                Ok(n)
+            }
+            ";
+    assert_error_contains("9", handler, &["loop"]);
+}
+
+#[test]
+fn a_closure_parameter_shadows_an_outer_handle_name() {
+    // `|repo|` binds a row, not the repository. Analysing the body against
+    // the outer identity counted `len()` as a query and then reported it as
+    // unbounded for sitting in a closure (#1667 review, round four).
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let rows = repo.find_all().await?;
+                Ok(rows.iter().map(|repo| repo.len()).sum())
+            }
+            ";
+    assert_clean("1", handler);
+}
+
+#[test]
+fn a_closure_parameter_shadow_does_not_leak_past_the_closure() {
+    // The counterpart: clearing the name inside the closure must not stop
+    // the real handle being counted afterwards.
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let rows = repo.find_all().await?;
+                let n: usize = rows.iter().map(|repo| repo.len()).sum();
+                let more = repo.find_all().await?;
+                Ok(n + more.len())
+            }
+            ";
+    assert_clean("2", handler);
+    assert_error_contains("1", handler, &["2"]);
+}
+
+#[test]
+fn an_iife_binds_its_parameters_from_its_arguments() {
+    // The `#[cached]` shortcut looked through the closure without binding
+    // parameters, so the handle arrived under a new name and vanished
+    // (#1667 review, round five).
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let rows = (|active| async move { active.find_all().await })(repo).await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_error_contains("0", handler, &["1"]);
+    assert_clean("1", handler);
+}
+
+#[test]
+fn a_for_loop_pattern_inherits_the_iterables_provenance() {
+    // `for active in [repo]` yields a handle under a new name; leaving it
+    // untracked made the body's finder free.
+    //
+    // A literal array carries a const bound, so this loop is *bounded* —
+    // one iteration, one query. The point is that the query is seen at
+    // all, not that it is unbounded.
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let mut n = 0;
+                for active in [repo] {
+                    n += active.find_all().await?.len();
+                }
+                Ok(n)
+            }
+            ";
+    assert_error_contains("0", handler, &["find_all"]);
+    assert_clean("1", handler);
+}
+
+#[test]
+fn a_loop_pattern_does_not_leak_past_the_loop() {
+    // Counterpart: the loop variable's identity is scoped to the loop.
+    let handler = r"
+            async fn index(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> {
+                for repo in &ids {
+                    let _ = repo;
+                }
+                let rows = repo.find_all().await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn a_handle_assigned_inside_a_branch_survives_the_branch() {
+    // A block scopes its own `let`s, not an assignment to a name declared
+    // outside it, so the alias lasts after the branch (#1667 review,
+    // round five).
+    let handler = r"
+            async fn index(repo: PgPostRepository, replica: PgPostRepository) -> AutumnResult<usize> {
+                let active;
+                if flag {
+                    active = repo;
+                } else {
+                    active = replica;
+                }
+                let rows = active.find_all().await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_error_contains("0", handler, &["1"]);
+    assert_clean("1", handler);
+}
+
+#[test]
+fn a_let_inside_a_branch_is_still_scoped_to_it() {
+    // The guard on the fix above: a `let` really is block-scoped, so an
+    // inner shadow must not strip the outer handle afterwards.
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                if flag {
+                    let repo = 1;
+                    let _ = repo;
+                }
+                let rows = repo.find_all().await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn a_split_builder_chain_counts_the_same_as_a_joined_one() {
+    // Extracting a sub-expression to a `let` changes no SQL, so it must not
+    // change the count.
+    let joined = r"
+            async fn stats(repo: PgBookmarkRepository) -> AutumnResult<usize> {
+                let rows = repo.count_grouped_by_tag().order_by_aggregate_desc().limit(5).load().await?;
+                Ok(rows.len())
+            }
+            ";
+    let split = r"
+            async fn stats(repo: PgBookmarkRepository) -> AutumnResult<usize> {
+                let q = repo.count_grouped_by_tag().order_by_aggregate_desc();
+                let rows = q.limit(5).load().await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_clean("1", joined);
+    assert_clean("1", split);
+}
+
+#[test]
+fn an_immediately_invoked_closure_is_seen_through() {
+    // `#[cached]` expanding first wraps the body in `(|| async move {…})()`.
+    // Rejecting that would blame a closure the user never wrote.
+    assert_clean(
+        "1",
+        r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                (|| async move { Ok(repo.find_all().await?.len()) })().await
+            }
+            ",
+    );
+}
+
+#[test]
+fn a_template_that_merely_names_the_handle_is_free() {
+    // Passing `&repo` to a render helper from inside `html!` is ordinary
+    // style; only an awaited macro body can be hiding a query.
+    assert_clean(
+        "1",
+        r#"
+            async fn index(repo: PgPostRepository) -> AutumnResult<Markup> {
+                let posts = repo.find_all().await?;
+                tracing::debug!(count = posts.len(), handle = ?repo, "loaded");
+                Ok(html! { @for p in &posts { (render_row(p, &repo)) } })
+            }
+            "#,
+    );
+}
+
+#[test]
+fn an_at_most_once_combinator_closure_is_not_per_element() {
+    assert_clean(
+        "1",
+        r"
+            async fn show(repo: PgPostRepository, cached: Option<Vec<Post>>) -> AutumnResult<usize> {
+                let rows = cached.unwrap_or_else(|| repo.find_all_blocking());
+                Ok(rows.len())
+            }
+            ",
+    );
+}
+
+#[test]
+fn an_extractor_generic_is_not_a_handle_by_name_suffix() {
+    // `Form<NewRepo>` is a form, not a database handle.
+    assert_clean(
+        "0",
+        r"
+            async fn create(form: Form<NewRepo>) -> AutumnResult<Markup> {
+                Ok(render(&form))
+            }
+            ",
+    );
+}
+
+#[test]
+fn a_query_cost_on_the_loop_statement_bounds_it() {
+    // The documented way to bound a loop the analysis cannot size.
+    assert_clean(
+        "10",
+        r"
+            async fn refresh(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<()> {
+                #[query_cost(10)]
+                for id in ids {
+                    let _ = repo.find_by_id(id).await?;
+                }
+                Ok(())
+            }
+            ",
+    );
+}
+
+#[test]
+fn a_loop_diagnostic_never_names_the_culprit_twice() {
+    let err = error_of(
+        "1",
+        r"
+            async fn index(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<()> {
+                for id in ids { let _ = repo.find_by_id(id).await?; }
+                Ok(())
+            }
+            ",
+    )
+    .expect("over-budget loop is rejected");
+    assert!(
+        !err.contains("a database query (a database query)"),
+        "culprit is named twice: {err}"
+    );
+    assert!(err.contains("find_by_id"), "culprit is not named: {err}");
+}
+
+#[test]
+fn diagnostics_point_at_the_guide() {
+    let err = error_of(
+        "0",
+        r"
+            async fn index(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<()> {
+                for id in ids { let _ = repo.find_by_id(id).await?; }
+                Ok(())
+            }
+            ",
+    )
+    .expect("over-budget loop is rejected");
+    assert!(
+        err.contains("docs/guide/query-budgets.md"),
+        "diagnostic does not link the guide: {err}"
+    );
+}
+
+// ── Annotation hygiene ───────────────────────────────────────────
+
+#[test]
+fn match_arm_annotations_are_read_and_stripped() {
+    let handler = r"
+            async fn show(repo: PgPostRepository, k: Kind) -> AutumnResult<usize> {
+                match k {
+                    #[query_cost(3)]
+                    Kind::A => repo.find_all().await?.len(),
+                    Kind::B => repo.count().await? as usize,
+                }
+            }
+            ";
+    assert_error_contains("1", handler, &["3"]);
+    let out = emitted_item("3", handler);
+    assert!(
+        !out.contains("query_cost"),
+        "match-arm annotation leaked to rustc: {out}"
+    );
+}
+
+#[test]
+fn query_exempt_without_a_reason_is_an_error() {
+    assert_error_contains(
+        "1",
+        r"
+            async fn show(mut db: Db) -> AutumnResult<usize> {
+                #[query_exempt]
+                let extra = helper(&mut db).await?;
+                Ok(extra)
+            }
+            ",
+        &["reason"],
+    );
+}
+
+#[test]
+fn contradictory_annotations_on_one_statement_are_an_error() {
+    assert_error_contains(
+        "5",
+        r#"
+            async fn show(mut db: Db) -> AutumnResult<usize> {
+                #[query_cost(1)]
+                #[query_exempt(reason = "also this")]
+                let extra = helper(&mut db).await?;
+                Ok(extra)
+            }
+            "#,
+        &["more than one query annotation"],
+    );
+}
+
+#[test]
+fn a_stray_annotation_on_the_handler_gets_our_own_diagnostic() {
+    let item = r"
+            #[query_cost(1)]
+            async fn show(mut db: Db) -> AutumnResult<usize> { Ok(0) }
+            ";
+    assert_error_contains("1", item, &["not the handler itself"]);
+    let out = emitted_item("1", item);
+    assert!(
+        !out.contains("query_cost"),
+        "stray annotation leaked to rustc: {out}"
+    );
+}
+
+#[test]
+fn a_bad_budget_argument_still_strips_body_annotations() {
+    // Otherwise one typo yields our diagnostic plus an "unknown attribute"
+    // error per annotation in the body.
+    let out = emitted_item(
+        "bogus",
+        r#"
+            async fn show(mut db: Db) -> AutumnResult<usize> {
+                #[query_exempt(reason = "checked")]
+                let x = helper(&mut db);
+                Ok(0)
+            }
+            "#,
+    );
+    assert!(
+        !out.contains("query_exempt"),
+        "annotations survived a bad budget argument: {out}"
+    );
+}
+
+#[test]
+fn an_out_of_range_budget_names_the_attribute() {
+    assert_error_contains("99999999999999999999", "async fn f() {}", &["query_budget"]);
+    assert_error_contains("-1", "async fn f() {}", &["query_budget"]);
+}
+
+#[test]
+fn a_cfg_gated_handler_carries_its_cfg_onto_the_marker() {
+    let out = expand(
+        "0",
+        r#"
+            #[cfg(feature = "reports")]
+            async fn report() -> usize { 0 }
+            "#,
+    );
+    let marker = out
+        .find("__AUTUMN_QUERY_BUDGET_report")
+        .expect("marker emitted");
+    assert!(
+        out[..marker].contains("cfg (feature = \"reports\")"),
+        "marker is not cfg-gated with its handler: {out}"
+    );
+}
+
+#[test]
+fn a_raw_identifier_handler_records_its_plain_name() {
+    let out = expand("0", "async fn r#type() -> usize { 0 }");
+    assert!(
+        out.contains(r#""type""#),
+        "raw-identifier prefix leaked into the record: {out}"
+    );
+}
+
+#[test]
+fn an_unrecognised_expression_naming_the_handle_is_reported() {
+    // The catch-all must not be fail-open: soundness cannot depend on which
+    // `syn` version parsed the body.
+    assert_error_contains(
+        "5",
+        r"
+            async fn show(mut db: Db) -> AutumnResult<usize> {
+                let x = const { helper(&mut db) };
+                Ok(0)
+            }
+            ",
+        &["helper"],
+    );
+}
+
+// ── Binding environment matrix (#2316) ──────────────────────────
+
+/// The cost a test expects the analysis to prove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Expect {
+    Exact(u32),
+    Unbounded,
+}
+
+impl Expect {
+    /// Add `extra` to an exact cost.
+    const fn plus(self, extra: u32) -> Self {
+        match self {
+            Self::Exact(n) => Self::Exact(n + extra),
+            Self::Unbounded => Self::Unbounded,
+        }
+    }
+}
+
+/// How many times a wrapped body runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Runs {
+    /// Exactly once.
+    Once,
+    /// Zero or one times.
+    AtMostOnce,
+    /// Zero or more times: a query in it is unbounded.
+    Many,
+}
+
+/// One way to wrap a body. `extra` is the cost the wrapper adds.
+struct Construct {
+    name: &'static str,
+    wrap: fn(&str) -> String,
+    extra: u32,
+    runs: Runs,
+}
+
+const CONSTRUCTS: &[Construct] = &[
+    Construct {
+        name: "function body",
+        wrap: |b| b.to_string(),
+        extra: 0,
+        runs: Runs::Once,
+    },
+    Construct {
+        name: "block",
+        wrap: |b| format!("{{ {b} }}"),
+        extra: 0,
+        runs: Runs::Once,
+    },
+    Construct {
+        name: "labeled block",
+        wrap: |b| format!("'outer: {{ {b} }}"),
+        extra: 0,
+        runs: Runs::Once,
+    },
+    Construct {
+        name: "if arm",
+        wrap: |b| format!("if flag {{ {b} }}"),
+        extra: 0,
+        runs: Runs::AtMostOnce,
+    },
+    Construct {
+        name: "match arm",
+        wrap: |b| format!("match mode {{ Mode::A => {{ {b} }} _ => {{}} }}"),
+        extra: 0,
+        runs: Runs::AtMostOnce,
+    },
+    Construct {
+        name: "loop body",
+        wrap: |b| format!("for _id in &ids {{ {b} }}"),
+        extra: 0,
+        runs: Runs::Many,
+    },
+    Construct {
+        name: "closure body",
+        wrap: |b| format!("let _f = || {{ {b} }};"),
+        extra: 0,
+        runs: Runs::Many,
+    },
+    Construct {
+        name: "IIFE",
+        wrap: |b| format!("(|| {{ {b} }})();"),
+        extra: 0,
+        runs: Runs::Once,
+    },
+    Construct {
+        name: "async block",
+        wrap: |b| format!("let _fut = async {{ {b} }};"),
+        extra: 0,
+        runs: Runs::AtMostOnce,
+    },
+    Construct {
+        name: "tx callback",
+        wrap: |b| format!("let _ = db.tx(|_conn| async move {{ {b} }});"),
+        extra: 1,
+        runs: Runs::AtMostOnce,
+    },
+];
+
+/// One query built through `active`.
+const USE_ACTIVE: &str = "let _ = active.find_all();";
+
+/// Each form binds `active` to the handle `repo`, then runs `{Q}` in the
+/// binding's scope. The cost is the form's own cost with one query.
+const BINDING_FORMS: &[(&str, &str, Expect)] = &[
+    ("let", "let active = repo; {Q}", Expect::Exact(1)),
+    (
+        "typed let",
+        "let active: PgPostRepository = make(); {Q}",
+        Expect::Exact(1),
+    ),
+    (
+        "annotated let",
+        r#"#[query_exempt(reason = "alias")] let active = repo; {Q}"#,
+        Expect::Exact(1),
+    ),
+    (
+        "assignment",
+        "let active; active = repo; {Q}",
+        Expect::Exact(1),
+    ),
+    (
+        "annotated assignment",
+        r#"let active; #[query_exempt(reason = "alias")] active = repo; {Q}"#,
+        Expect::Exact(1),
+    ),
+    (
+        "tuple let",
+        "let (active, _k) = (repo, 1); {Q}",
+        Expect::Exact(1),
+    ),
+    (
+        "nested tuple let",
+        "let ((_k, active), _j) = ((1, repo), 2); {Q}",
+        Expect::Exact(1),
+    ),
+    (
+        "let-else",
+        "let Some(active) = Some(repo) else { return Ok(0); }; {Q}",
+        Expect::Exact(1),
+    ),
+    (
+        "if let",
+        "if let Some(active) = Some(repo) { {Q} }",
+        Expect::Exact(1),
+    ),
+    (
+        "while let",
+        "let mut slot = Some(repo); while let Some(active) = slot.take() { {Q} }",
+        Expect::Unbounded,
+    ),
+    (
+        "match arm",
+        "match repo { active => { {Q} } }",
+        Expect::Exact(1),
+    ),
+    (
+        "match arm with guard",
+        "match Some(repo) { Some(active) if flag => { {Q} } _ => {} }",
+        Expect::Exact(1),
+    ),
+    (
+        "for pattern",
+        "for active in [repo] { {Q} }",
+        Expect::Exact(1),
+    ),
+    (
+        "closure param",
+        "[repo].iter().for_each(|active| { {Q} });",
+        Expect::Unbounded,
+    ),
+    (
+        "typed closure param",
+        "let _g = |active: &PgPostRepository| { {Q} };",
+        Expect::Unbounded,
+    ),
+    ("IIFE param", "(|active| { {Q} })(repo);", Expect::Exact(1)),
+    (
+        "tx callback param",
+        "let _ = db.tx(|active| async move { {Q} });",
+        Expect::Exact(2),
+    ),
+];
+
+/// A handler around `body`, with every name the matrix uses in scope.
+fn matrix_handler(body: &str) -> String {
+    format!(
+        "async fn h(repo: PgPostRepository, mut db: Db, ids: Vec<i64>, flag: bool, \
+             mode: Mode) -> AutumnResult<usize> {{ {body} Ok(0) }}"
+    )
+}
+
+/// `None` when the analysis proves `expect`, else a line saying why not.
+fn check(handler: &str, expect: Expect) -> Option<String> {
+    match expect {
+        Expect::Exact(n) => {
+            if let Some(err) = error_of(&n.to_string(), handler) {
+                return Some(format!("expected {n}, got an error: {err}"));
+            }
+            if n > 0 && error_of(&(n - 1).to_string(), handler).is_none() {
+                return Some(format!("expected {n}, but budget {} passes", n - 1));
+            }
+            None
+        }
+        Expect::Unbounded => error_of("50", handler)
+            .is_none()
+            .then(|| "expected unbounded, but budget 50 passes".to_string()),
+    }
+}
+
+/// Check each `(name, body, expect)` in the matrix handler.
+fn check_cases(cases: &[(&str, &str, Expect)]) {
+    let mut failures = Vec::new();
+    for (name, body, expect) in cases {
+        let handler = matrix_handler(body);
+        if let Some(why) = check(&handler, *expect) {
+            failures.push(format!("{name}: {why}\n  {handler}"));
+        }
+    }
+    assert_matrix(&failures);
+}
+
+fn assert_matrix(failures: &[String]) {
+    assert!(
+        failures.is_empty(),
+        "{} matrix cell(s) failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn every_binding_form_tracks_the_handle_in_every_construct() {
+    let mut failures = Vec::new();
+    for (form, template, form_cost) in BINDING_FORMS {
+        let body = template.replace("{Q}", USE_ACTIVE);
+        for c in CONSTRUCTS {
+            let expect = if c.runs == Runs::Many {
+                Expect::Unbounded
+            } else {
+                form_cost.plus(c.extra)
+            };
+            let handler = matrix_handler(&(c.wrap)(&body));
+            if let Some(why) = check(&handler, expect) {
+                failures.push(format!("{form} in {}: {why}\n  {handler}", c.name));
+            }
+        }
+    }
+    assert_matrix(&failures);
+}
+
+/// Each form rebinds `repo` to a plain value inside its own scope, then
+/// runs `{S}` there. `{S}` must be free.
+const SHADOW_FORMS: &[(&str, &str)] = &[
+    ("let", "let repo = 1; {S}"),
+    (
+        "let-else",
+        "let Some(repo) = Some(1) else { return Ok(0); }; {S}",
+    ),
+    ("if let", "if let Some(repo) = Some(1) { {S} }"),
+    ("while let", "while let Some(repo) = stack.pop() { {S} }"),
+    ("match arm", "match 1 { repo => { {S} } }"),
+    ("for pattern", "for repo in &ids { {S} }"),
+    ("closure param", "ids.iter().for_each(|repo| { {S} });"),
+    ("IIFE param", "(|repo| { {S} })(1);"),
+];
+
+/// Free when `repo` is plain; a query when `repo` is still the handle.
+const USE_SHADOW: &str = "let _ = repo.len();";
+
+#[test]
+fn an_inner_shadow_never_strips_the_outer_handle() {
+    // Inside the scope, `repo.len()` is free. After it, the real handle is
+    // still a handle. The "function body" construct is left out: there, a
+    // `let` shadow really does last to the end of the function.
+    let mut failures = Vec::new();
+    for (form, template) in SHADOW_FORMS {
+        let body = template.replace("{S}", USE_SHADOW);
+        for c in CONSTRUCTS.iter().filter(|c| c.name != "function body") {
+            let handler = matrix_handler(&format!(
+                "let mut stack = vec![1]; {} let _ = repo.find_all();",
+                (c.wrap)(&body)
+            ));
+            if let Some(why) = check(&handler, Expect::Exact(1 + c.extra)) {
+                failures.push(format!("{form} in {}: {why}\n  {handler}", c.name));
+            }
+        }
+    }
+    assert_matrix(&failures);
+}
+
+#[test]
+fn a_scope_never_undoes_an_assignment_made_through_it() {
+    // `active` is declared outside; the scope assigns it. The handle must
+    // survive the scope.
+    let mut failures = Vec::new();
+    for c in CONSTRUCTS {
+        let handler = matrix_handler(&format!(
+            "let active; {} {USE_ACTIVE}",
+            (c.wrap)("active = repo;")
+        ));
+        if let Some(why) = check(&handler, Expect::Exact(1 + c.extra)) {
+            failures.push(format!("{}: {why}\n  {handler}", c.name));
+        }
+    }
+    assert_matrix(&failures);
+}
+
+#[test]
+fn a_clearing_assignment_strips_the_handle_only_on_paths_that_run_it() {
+    // Where the scope always runs, the handle is gone after it. Where it
+    // may not run, the other path keeps the handle, so the query counts.
+    let mut failures = Vec::new();
+    for c in CONSTRUCTS {
+        let handler = matrix_handler(&format!(
+            "let mut active = repo; {} {USE_ACTIVE}",
+            (c.wrap)("active = Vec::new();")
+        ));
+        let expect = Expect::Exact(u32::from(c.runs != Runs::Once) + c.extra);
+        if let Some(why) = check(&handler, expect) {
+            failures.push(format!("{}: {why}\n  {handler}", c.name));
+        }
+    }
+    assert_matrix(&failures);
+}
+
+#[test]
+fn a_handle_assigned_late_in_a_loop_reaches_the_next_iteration() {
+    // First pass: `cur` is plain. Second pass: it is the handle. The
+    // analysis must see the second pass.
+    let handler = matrix_handler(
+        "let mut cur = Vec::new(); for _id in &ids { let _ = cur.find_all(); cur = repo; }",
+    );
+    assert_error_contains("50", &handler, &["loop"]);
+}
+
+#[test]
+fn exit_edges_carry_their_bindings_to_where_they_land() {
+    // Each exit skips a clearing assignment. The state at the exit must
+    // reach the code after the construct.
+    let cases = [
+        (
+            "continue",
+            "let mut active = Vec::new(); \
+                 for _id in &ids { active = repo; if flag { continue; } active = Vec::new(); }",
+        ),
+        (
+            "break",
+            "let mut active = Vec::new(); \
+                 for _id in &ids { active = repo; if flag { break; } active = Vec::new(); }",
+        ),
+        (
+            "labeled block break",
+            "let mut active = repo; 'a: { if flag { break 'a; } active = Vec::new(); }",
+        ),
+        (
+            "return from a closure",
+            "let mut active = Vec::new(); \
+                 let _f = || { active = repo; if flag { return; } active = Vec::new(); };",
+        ),
+        (
+            "? in an async block",
+            "let mut active = Vec::new(); \
+                 let _fut = async { active = repo; check()?; active = Vec::new(); Ok(()) };",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, body) in cases {
+        let handler = matrix_handler(&format!("{body} {USE_ACTIVE}"));
+        if let Some(why) = check(&handler, Expect::Exact(1)) {
+            failures.push(format!("{name}: {why}\n  {handler}"));
+        }
+    }
+    assert_matrix(&failures);
+}
+
+#[test]
+fn bindings_follow_only_the_paths_that_run() {
+    let cases: &[(&str, &str, Expect)] = &[
+        // The right side of `||` may not run, so its clearing assignment
+        // must not strip the handle on the other path.
+        (
+            "short-circuit right side",
+            "let mut slot = Some(repo); let _ = flag || { slot = None; true }; \
+                 if let Some(r) = slot { let _ = r.find_all(); }",
+            Expect::Exact(1),
+        ),
+        // A branch that always leaves does not reach the next statement,
+        // so its bindings do not apply there.
+        (
+            "diverging if branch",
+            "let mut slot = None; if flag { slot = Some(repo); return Ok(0); } \
+                 if let Some(r) = slot { let _ = r.find_all(); }",
+            Expect::Exact(0),
+        ),
+        (
+            "diverging match arm",
+            "let mut slot = None; \
+                 match mode { Mode::A => { slot = Some(repo); return Ok(0); } _ => {} } \
+                 if let Some(r) = slot { let _ = r.find_all(); }",
+            Expect::Exact(0),
+        ),
+    ];
+    check_cases(cases);
+}
+
+// ── Early exits (#2316) ──────────────────────────────────────────
+
+#[test]
+fn early_exits_count_each_path_on_its_own() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "early return",
+            "if flag { return Ok(repo.find_cached().await?.len()); }
+                 let _ = repo.find_fresh().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "early return in a nested block",
+            "{ if flag { return Ok(repo.find_cached().await?.len()); } }
+                 let _ = repo.find_fresh().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "both arms return",
+            "if flag { return Ok(repo.a().await?.len()); } else { return Ok(repo.b().await?.len()); }",
+            Expect::Exact(1),
+        ),
+        (
+            "match arm returns",
+            "let row = match repo.find(1).await? { Some(r) => r, None => return Ok(0) };
+                 let _ = repo.more(row).await?;",
+            Expect::Exact(2),
+        ),
+        (
+            "let-else returns",
+            "let Some(row) = repo.find(1).await? else { return Ok(repo.fallback().await?.len()); };
+                 let _ = repo.more(row).await?;",
+            Expect::Exact(2),
+        ),
+        (
+            "return in a tx callback leaves the callback only",
+            "let _ = db.tx(|c| async move { if flag { return c.a().await; } c.b().await }).await?;
+                 let _ = repo.after().await?;",
+            Expect::Exact(3),
+        ),
+        (
+            // The `return` leaves on the pass that takes it.
+            "return in a bounded loop",
+            "for _ in 0..2 { if flag { return Ok(repo.a().await?.len()); } }",
+            Expect::Exact(1),
+        ),
+        (
+            "annotated return keeps its exit",
+            "if flag { #[query_cost(1)] return Ok(load(&mut db).await?); }
+                 let _ = repo.a().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "question mark sums",
+            "let _ = repo.a().await?; let _ = repo.b().await?;",
+            Expect::Exact(2),
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn a_break_never_hides_the_cost_after_its_target() {
+    // Soundness guards. The number is the real maximum. The analysis must
+    // reject any budget below it.
+    let cases: &[(&str, &str, u32)] = &[
+        (
+            "labeled block break",
+            "'a: { if flag { let _ = repo.x().await?; break 'a; } }
+                 let _ = repo.y().await?;",
+            2,
+        ),
+        (
+            "break out of a bounded loop",
+            "for _ in 0..2 { if flag { let _ = repo.a().await?; break; } }
+                 let _ = repo.b().await?;",
+            2,
+        ),
+        (
+            "labeled break out of two loops",
+            "'o: for _ in 0..2 { for _ in 0..2 { let _ = repo.a().await?; break 'o; } }
+                 let _ = repo.b().await?;",
+            2,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, body, real_max) in cases {
+        let handler = matrix_handler(body);
+        if error_of(&(real_max - 1).to_string(), &handler).is_none() {
+            failures.push(format!(
+                "{name}: budget {} passes\n  {handler}",
+                real_max - 1
+            ));
+        }
+    }
+    assert_matrix(&failures);
+}
+
+// ── Containers (#2316) ───────────────────────────────────────────
+
+#[test]
+fn a_container_of_handles_yields_handles() {
+    // Rule: a value built from a handle carries it. Iterating, indexing,
+    // destructuring, unwrapping or reading a field of it gives a handle.
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "array local, then for",
+            "let repos = [repo]; for active in repos { let _ = active.find_all(); }",
+            Expect::Unbounded,
+        ),
+        (
+            "vec! local, then for",
+            "let repos = vec![repo]; for active in &repos { let _ = active.find_all(); }",
+            Expect::Unbounded,
+        ),
+        (
+            "iterator adapter closure",
+            "let repos = vec![repo]; repos.iter().for_each(|r| { let _ = r.find_all(); });",
+            Expect::Unbounded,
+        ),
+        (
+            "index",
+            "let repos = [repo]; let _ = repos[0].find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "tuple field",
+            "let pair = (repo, 1); let _ = pair.0.find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "Option, then if let",
+            "let maybe = Some(repo); if let Some(r) = maybe { let _ = r.find_all(); }",
+            Expect::Exact(1),
+        ),
+        (
+            "Option, then unwrap",
+            "let maybe = Some(repo); let _ = maybe.unwrap().find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "qualified vec! path",
+            "let repos = std::vec![repo]; let _ = repos[0].find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "question mark on an Option local",
+            "let maybe = Some(repo); let r = maybe?; let _ = r.find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "question mark after ok_or",
+            "let maybe = Some(repo); let _ = maybe.ok_or(1)?.find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "element taken by into_iter().last()",
+            "let repos = vec![repo]; let _ = repos.into_iter().last().unwrap().find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "element taken by unwrap_or_default",
+            "let maybe = Some(repo); let _ = maybe.unwrap_or_default().find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "slice pattern, then if let",
+            "let repos = vec![repo]; if let [r, ..] = &repos[..] { let _ = r.find_all(); }",
+            Expect::Exact(1),
+        ),
+        (
+            "smart pointer around a handle",
+            "let shared = std::sync::Arc::new(repo); let _ = shared.find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "a self method on the container is free",
+            "let repos = vec![repo]; let _ = repos.into_iter().count();",
+            Expect::Exact(0),
+        ),
+        (
+            "helper handed the container",
+            "let repos = vec![repo]; let _ = audit(&repos);",
+            Expect::Unbounded,
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn a_container_rule_keeps_ordinary_shapes_precise() {
+    let cases: &[(&str, &str, Expect)] = &[
+        // Each future is counted where it is built. The array of futures
+        // carries no further query.
+        (
+            "join_all over an array of query futures",
+            "let _ = futures::future::join_all([repo.recent(10), repo.popular(10)]).await;",
+            Expect::Exact(2),
+        ),
+        // A struct or tuple literal records what each part holds.
+        (
+            "plain sibling field of a context struct",
+            "let ctx = PageCtx { repo: &repo, ids: &ids }; \
+                 let _ = ctx.repo.recent(10); let _ = render(ctx.ids);",
+            Expect::Exact(1),
+        ),
+        (
+            "plain sibling field of a tuple",
+            "let deps = (repo, ids); let _ = render(&deps.1);",
+            Expect::Exact(0),
+        ),
+        (
+            "a handle assigned into a field",
+            "let mut deps = (Vec::new(), 1); deps.0 = repo; let _ = deps.0.find_all();",
+            Expect::Exact(1),
+        ),
+        // The parts of `st` are not known, so the part is opaque: the
+        // query is reported rather than counted.
+        (
+            "a handle assigned into a nested field",
+            "let mut st = State::default(); st.inner.repo = repo; \
+                 let _ = st.inner.repo.find_all();",
+            Expect::Unbounded,
+        ),
+        (
+            "json! naming a handle without await",
+            r#"let _ = serde_json::json!({ "name": repo.name });"#,
+            Expect::Exact(0),
+        ),
+        (
+            "row struct named like a handle inside a Vec",
+            "let rows: Vec<PostDb> = load_rows(); let _ = render(&rows);",
+            Expect::Exact(0),
+        ),
+        (
+            "rest pattern over a tuple literal",
+            "match (&repo, ids) { (.., list) => { let _ = render(list); } }",
+            Expect::Exact(0),
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn the_soundness_review_shapes_are_counted() {
+    let cases: &[(&str, &str, Expect)] = &[
+        // Only `Some`/`Ok`/`Err` are free constructors. A user wrapper
+        // handed the handle is opaque.
+        (
+            "newtype wrapper handed the handle",
+            "let _ = PostQueries(&mut db).recent();",
+            Expect::Unbounded,
+        ),
+        (
+            "uppercase local closure handed the handle",
+            "let Fetch = |c| load(c); let _ = Fetch(&mut db);",
+            Expect::Unbounded,
+        ),
+        // A value of a handle type built in place is a handle.
+        (
+            "tuple struct of a handle type",
+            "let r = PgPostRepository(make_pool()); let _ = r.find_all();",
+            Expect::Exact(1),
+        ),
+        (
+            "struct literal of a handle type",
+            "let r = PgPostRepository { pool: make_pool() }; let _ = r.find_all();",
+            Expect::Exact(1),
+        ),
+        // A path that ends with no exit still paid for what ran before.
+        (
+            "empty match after a query",
+            "let never: Infallible = repo.find_all().await?; match never {}",
+            Expect::Exact(1),
+        ),
+        // A failing guard falls through to the next arm with its bindings.
+        (
+            "binding made in a failing guard",
+            "let mut r = None; \
+                 match ids.len() { _ if { r = Some(&repo); false } => {} \
+                 _ => { let _ = r.unwrap().find_all(); } }",
+            Expect::Exact(1),
+        ),
+        // A callback given by path is opaque.
+        (
+            "fn path handed to an adapter on a container",
+            "let repos = vec![repo]; let _ = repos.iter().map(PgPostRepository::find_all);",
+            Expect::Unbounded,
+        ),
+        (
+            "fn path handed to a transaction",
+            "let _ = db.tx(do_work);",
+            Expect::Unbounded,
+        ),
+        (
+            "tx_immediate counts its callback",
+            "let _ = db.tx_immediate(|c| async move { let _ = c.a(); let _ = c.b(); });",
+            Expect::Exact(3),
+        ),
+        // `vec!` is read like an array.
+        (
+            "futures built inside vec!",
+            "for f in vec![repo.find_all(), repo.find_recent()] { let _ = f; }",
+            Expect::Exact(2),
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn question_mark_on_a_result_handle_gives_the_handle() {
+    let handler = r"
+            async fn h(conn: Result<Db, DbError>) -> AutumnResult<usize> {
+                let mut db = conn?;
+                Ok(posts::table.load(&mut *db).await?.len())
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn an_err_payload_keeps_a_handle_on_the_error_side() {
+    // `Result<(), Db>` holds its handle in `Err`.
+    let handler = r"
+            async fn h(result: Result<(), Db>) -> AutumnResult<usize> {
+                if let Err(mut db) = result {
+                    let _ = posts::table.load(&mut *db).await?;
+                }
+                Ok(0)
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn a_method_on_a_user_struct_holding_a_handle_is_reported() {
+    // `clear` here is the user's method, not `Vec::clear`.
+    let handler = matrix_handler("let ctx = Ctx { repo }; ctx.clear().await;");
+    assert_error_contains("50", &handler, &["clear"]);
+}
+
+#[test]
+fn a_user_struct_stays_opaque_through_any_binding() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "alias",
+            "let ctx = Ctx { repo }; let alias = ctx; let _ = alias.clear();",
+            Expect::Unbounded,
+        ),
+        (
+            "IIFE parameter",
+            "(|c| { let _ = c.clear(); })(Ctx { repo });",
+            Expect::Unbounded,
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn a_nested_container_keeps_its_shape() {
+    // An element of `Vec<Vec<Repo>>` is a `Vec`, so a method on it may run
+    // a query per repository. The shape is not tracked past one level,
+    // so every method on a nested container is reported.
+    for body in [
+        "let repos = groups.remove(0); repos.refresh_all().await?;",
+        "groups[0].refresh_all().await?;",
+    ] {
+        let handler = format!(
+            "async fn h(mut groups: Vec<Vec<PgPostRepository>>) -> AutumnResult<usize> {{
+                    {body}
+                    Ok(0)
+                }}"
+        );
+        // `remove` or `refresh_all`: every method on it is reported.
+        assert_error_contains("50", &handler, &["is called on a container"]);
+    }
+    // An array of user structs: every method on an element is reported.
+    let holders = matrix_handler("let cs = [Ctx { repo }]; let _ = cs[0].clear();");
+    assert_error_contains("50", &holders, &["clear"]);
+}
+
+#[test]
+fn a_smart_pointer_around_a_container_is_a_container() {
+    let handler = r"
+            async fn h(repos: Arc<Vec<PgPostRepository>>) -> AutumnResult<usize> {
+                for repo in &*repos { let _ = repo.find_all().await?; }
+                Ok(0)
+            }
+            ";
+    assert_error_contains("50", handler, &["loop"]);
+}
+
+#[test]
+fn a_user_value_stays_opaque_through_its_own_methods() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "exempted clone",
+            r#"let ctx = Ctx { repo };
+                   #[query_exempt(reason = "clone is pure")]
+                   let alias = ctx.clone();
+                   let _ = alias.clear();"#,
+            Expect::Unbounded,
+        ),
+        (
+            "exempted tuple-struct wrapper",
+            r#"#[query_exempt(reason = "wraps only")]
+                   let ctx = Ctx(repo);
+                   let _ = ctx.clear();"#,
+            Expect::Unbounded,
+        ),
+        (
+            "clearing the last tracked part",
+            "let mut ctx = Ctx { slot: Some(repo) }; ctx.slot = None; let _ = render(&ctx);",
+            Expect::Exact(0),
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn storing_a_handle_makes_the_receiver_hold_it() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "exempted push into a plain Vec",
+            r#"let mut repos = Vec::new();
+                   #[query_exempt(reason = "pure container operation")]
+                   repos.push(repo);
+                   for r in repos { let _ = r.find_all(); }"#,
+            Expect::Unbounded,
+        ),
+        (
+            "exempted helper filling a &mut argument",
+            r#"let mut repos = Vec::new();
+                   #[query_exempt(reason = "fills only")]
+                   fill(&mut repos, &repo);
+                   for r in repos { let _ = r.find_all(); }"#,
+            Expect::Unbounded,
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn a_container_method_must_exist_on_that_container() {
+    // `ok` is a `Result` method, not a `Vec` one: here it is an extension
+    // trait method, which may query.
+    let handler = r"
+            async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> {
+                repos.ok().await;
+                Ok(0)
+            }
+            ";
+    assert_error_contains("50", handler, &["ok"]);
+}
+
+#[test]
+fn a_value_from_a_closed_scope_keeps_its_handle() {
+    // Each initializer gives the handle through a name that its own
+    // scope declares, or through a `break` value.
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "block local",
+            "let alias = { let moved = repo; moved }; let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "unsafe block local",
+            "let alias = unsafe { let moved = &repo; moved }; let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "if arm local",
+            "let alias = if flag { let m = &repo; m } else { let n = &repo; n }; \
+                 let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "match arm binding",
+            "let alias = match Some(&repo) { Some(r) => r, None => return Ok(0) }; \
+                 let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "assignment from a block local",
+            "let other = 1; let mut alias = &other; alias = { let m = &repo; m }; \
+                 let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "nested block locals",
+            "let alias = { let b = { let m = &repo; m }; b }; let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "labeled block break value",
+            "let alias = 'pick: { let m = &repo; if flag { break 'pick m; } m }; \
+                 let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "loop break value",
+            "let alias = loop { let m = &repo; break m; }; let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "loop break value of a container",
+            "let list = loop { break vec![&repo]; }; let _ = list[0].find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "labeled block whose break alone gives the handle",
+            "let other = 1; let alias = 'pick: { if flag { break 'pick &repo; } &other }; \
+                 let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "labeled break out of an inner loop",
+            "let alias = 'outer: loop { for _id in &ids { break 'outer &repo; } }; \
+                 let _ = alias.find_all().await?;",
+            Expect::Exact(1),
+        ),
+        // A shadowed name joins both bindings: the safe side.
+        (
+            "plain block value",
+            "let n = { let m = 1; m }; let _ = n + 1;",
+            Expect::Exact(0),
+        ),
+    ];
+    check_cases(cases);
+}
+
+/// The `#[query_budget]` functions in a file, with the attribute
+/// arguments taken off.
+fn budgeted_fns(path: &std::path::Path) -> Vec<(TokenStream, ItemFn)> {
+    let src = std::fs::read_to_string(path).expect("fixture reads");
+    let file: syn::File = syn::parse_str(&src).expect("fixture parses");
+    file.items
+        .into_iter()
+        .filter_map(|item| {
+            let syn::Item::Fn(mut func) = item else {
+                return None;
+            };
+            let at = func
+                .attrs
+                .iter()
+                .position(|a| a.path().is_ident("query_budget"))?;
+            let args = match func.attrs.remove(at).meta {
+                syn::Meta::List(list) => list.tokens,
+                _ => TokenStream::new(),
+            };
+            Some((args, func))
+        })
+        .collect()
+}
+
+/// A fast copy of the trybuild check for the budget fixtures: a
+/// compile-pass fixture and the example expand clean, and each
+/// compile-fail diagnostic is in its `.stderr` file. Trybuild takes about
+/// twenty minutes, so this finds a regression first.
+#[test]
+fn every_budget_fixture_expands_as_trybuild_expects() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tests = root.join("crates/autumn-web/tests");
+    if !tests.is_dir() {
+        // A packaged crate has no workspace.
+        return;
+    }
+    let fixtures = |dir: &str| -> Vec<std::path::PathBuf> {
+        let mut paths: Vec<_> = std::fs::read_dir(tests.join(dir))
+            .expect("fixture dir reads")
+            .map(|e| e.expect("entry reads").path())
+            .filter(|p| {
+                p.extension().is_some_and(|x| x == "rs")
+                    && p.to_string_lossy().contains("query_budget")
+            })
+            .collect();
+        paths.sort();
+        paths
+    };
+    let mut pass = fixtures("compile-pass");
+    pass.push(root.join("examples/bookmarks/src/routes/bookmarks.rs"));
+    let fail = fixtures("compile-fail");
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for (path, must_pass) in pass
+        .iter()
+        .map(|p| (p, true))
+        .chain(fail.iter().map(|p| (p, false)))
+    {
+        let stderr = std::fs::read_to_string(path.with_extension("stderr")).unwrap_or_default();
+        for (args, func) in budgeted_fns(path) {
+            checked += 1;
+            let mut messages = Vec::new();
+            collect_compile_errors(
+                &query_budget_macro(args, func.to_token_stream()),
+                &mut messages,
+            );
+            let name = format!("{}::{}", path.display(), func.sig.ident);
+            if must_pass && !messages.is_empty() {
+                failures.push(format!("{name}: expected clean, got {messages:?}"));
+            }
+            let missing: Vec<&str> = messages
+                .iter()
+                .flat_map(|m| m.lines())
+                .filter(|line| !must_pass && !stderr.contains(line))
+                .collect();
+            if !missing.is_empty() {
+                failures.push(format!("{name}: not in .stderr: {missing:?}"));
+            }
+        }
+    }
+    assert!(checked > 20, "only {checked} budget fixtures found");
+    assert_matrix(&failures);
+}
+
+#[test]
+fn an_executor_call_does_not_store_its_connection() {
+    // `execute` uses the connection and gives it back. It is one query,
+    // and `Query` does not hold the connection after it.
+    let handler = "async fn h(lazy_db: LazyDb) -> Result<(), ()> { \
+                       let mut db = lazy_db.checkout().await?; \
+                       Query.execute(&mut db).await?; \
+                       let q = Query; q.execute(&mut db).await?; q.execute(&mut db).await }";
+    assert_eq!(check(handler, Expect::Exact(3)), None);
+}
+
+/// Check each `(name, handler, expect)`.
+fn check_handlers(cases: &[(&str, &str, Expect)]) {
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|(name, handler, expect)| {
+            check(handler, *expect).map(|why| format!("{name}: {why}\n  {handler}"))
+        })
+        .collect();
+    assert_matrix(&failures);
+}
+
+#[test]
+fn a_container_layer_is_kept_through_results_and_slices() {
+    check_handlers(&[
+        (
+            "Err side of a Result with a handle on both sides",
+            "async fn h(result: Result<PgPostRepository, PgPostRepository>) \
+                 -> AutumnResult<usize> { \
+                 if let Err(repo) = result { let _ = repo.find_all().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "Ok side of a Result with a handle on both sides",
+            "async fn h(result: Result<PgPostRepository, PgPostRepository>) \
+                 -> AutumnResult<usize> { let repo = result?; let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a chunk of a container of handles is a container",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let chunk = repos.chunks(repos.len()).next().unwrap(); \
+                 chunk.refresh_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a window of a container of handles is a container",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 for w in repos.windows(2) { w.refresh_all().await?; break; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "both map_or_else arguments are callbacks",
+            "async fn h(result: Result<(), PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = result.map_or_else(query_error, |_| 0); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "append of a Vec of handles keeps a flat Vec",
+            "async fn h(mut left: Vec<PgPostRepository>, mut right: Vec<PgPostRepository>) \
+                 -> AutumnResult<usize> { #[query_cost(0)] left.append(&mut right); \
+                 #[query_cost(0)] left.append(&mut right); \
+                 let _ = left[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        // `extend` is a trait method that a user trait can take over: handed
+        // a handle, it is opaque.
+        (
+            "extend handed an Option of a handle is opaque",
+            "async fn h(extra: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); left.extend(extra); \
+                 let _ = left[0].find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "extend with a map of handles gives tuples",
+            "async fn h(mut left: Vec<PgPostRepository>, extra: HashMap<i64, PgPostRepository>) \
+                 -> AutumnResult<usize> { left.extend(extra); left[0].refresh_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn code_that_never_runs_binds_nothing() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "a loop with a zero literal bound",
+            "let mut slot = None; for _ in 0..0 { slot = Some(&repo); } render(slot);",
+            Expect::Exact(0),
+        ),
+        (
+            "a statement after an unconditional break",
+            "let mut slot = None; for _id in &ids { break; slot = Some(&repo); } render(slot);",
+            Expect::Exact(0),
+        ),
+        (
+            "a statement after a return",
+            "let mut slot = None; if flag { return Ok(0); slot = Some(&repo); } render(slot);",
+            Expect::Exact(0),
+        ),
+        // Guards: code that may run still binds.
+        (
+            "a statement before a conditional break",
+            "let mut slot = None; for _id in &ids { slot = Some(&repo); if flag { break; } } \
+                 render(slot);",
+            Expect::Unbounded,
+        ),
+        (
+            "a loop with a literal bound of one",
+            "let mut slot = None; for _ in 0..1 { slot = Some(&repo); } render(slot);",
+            Expect::Unbounded,
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn option_and_result_combinators_run_their_callback_once() {
+    check_handlers(&[
+        (
+            "Option::map runs its closure once",
+            "async fn h(maybe: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = maybe.map(|r| r.find_all()); Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "Result::and_then runs its closure once",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.ok().and_then(|r| r.find_all()); Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a function passed to or_else is reported",
+            "async fn h(result: Result<(), PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = result.or_else(recover); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a function passed to is_some_and is reported",
+            "async fn h(maybe: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = maybe.is_some_and(check); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "unwrap_or does not store its argument",
+            "async fn h(maybe: Option<PgPostRepository>, fallback: PgPostRepository) \
+                 -> AutumnResult<usize> { let repo = maybe.unwrap_or(fallback); \
+                 let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "resize stores its argument",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut list = vec![]; list.resize(2, &repo); render(list); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "replace stores its argument",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = Some(1); slot.replace(&repo); render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        // Guard: an iterator's `map` still runs per element.
+        (
+            "Iterator::map runs its closure per element",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = repos.iter().map(|r| r.find_all()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn a_callback_result_keeps_its_handle() {
+    check_handlers(&[
+        (
+            "map over plain ids that builds holders",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let ctxs = ids.into_iter().map(|_| Ctx { repo: repo.clone() }) \
+                 .collect::<Vec<_>>(); ctxs[0].clear().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map over plain ids that gives handles",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let repos: Vec<_> = ids.iter().map(|_| &repo).collect(); \
+                 for r in &repos { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "get_or_insert_with stores the callback result",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; slot.get_or_insert_with(|| Ctx { repo }); \
+                 slot.unwrap().clear().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "resize_with stores the callback result",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut list = vec![]; list.resize_with(2, || &repo); render(list); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        // Guards: a plain mapping stays plain.
+        (
+            "map over plain ids that gives plain values",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let next: Vec<i64> = ids.iter().map(|id| id + 1).collect(); \
+                 let wrapped = ids.iter().map(|id| Some(*id)).collect::<Vec<_>>(); \
+                 render(wrapped); let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn a_bounded_loop_whose_every_pass_leaves_does_not_fall_through() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "every pass returns",
+            "for _ in 0..1 { let _ = repo.a().await?; return Ok(0); } let _ = repo.b().await?;",
+            Expect::Exact(1),
+        ),
+        // Guard: a pass that may go on still reaches the code after.
+        (
+            "a pass that may go on",
+            "for _ in 0..1 { let _ = repo.a().await?; if flag { return Ok(0); } } \
+                 let _ = repo.b().await?;",
+            Expect::Exact(2),
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn every_callback_output_keeps_its_handle() {
+    let over = |body: &str| {
+        format!(
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>, flag: bool) \
+                 -> AutumnResult<usize> {{ {body} Ok(0) }}"
+        )
+    };
+    let each = "for r in &repos { let _ = r.find_all().await?; }";
+    let cases = [
+        (
+            "map_while",
+            format!("let repos: Vec<_> = ids.iter().map_while(|_| Some(&repo)).collect(); {each}"),
+            Expect::Unbounded,
+        ),
+        (
+            // `find_map` borrows the iterator: a trait method may run in
+            // its place and call the closure that holds the handle.
+            "find_map",
+            "let found = ids.iter().find_map(|_| Some(&repo)); \
+                 let _ = found.unwrap().find_all().await?;"
+                .to_string(),
+            Expect::Unbounded,
+        ),
+        (
+            "fold",
+            format!(
+                "let repos = ids.iter().fold(Vec::new(), |mut v, _| {{ v.push(&repo); v }}); {each}"
+            ),
+            Expect::Unbounded,
+        ),
+        (
+            "bool::then",
+            "let maybe = flag.then(|| &repo); let _ = maybe.unwrap().find_all().await?;"
+                .to_string(),
+            Expect::Exact(1),
+        ),
+        (
+            "unwrap_or_else on a plain Option",
+            "let r = None.unwrap_or_else(|| &repo); let _ = r.find_all().await?;".to_string(),
+            Expect::Exact(1),
+        ),
+        (
+            "explicit return in a map closure",
+            format!(
+                "let repos: Vec<_> = ids.iter().map(|_| {{ if flag {{ return &repo; }} \
+                     panic!() }}).collect(); {each}"
+            ),
+            Expect::Unbounded,
+        ),
+        (
+            "explicit return from an inner scope",
+            format!(
+                "let repos: Vec<_> = ids.iter().map(|_| {{ if flag {{ let r = &repo; return r; }} \
+                     panic!() }}).collect(); {each}"
+            ),
+            Expect::Unbounded,
+        ),
+        // Guard: a plain fold stays plain.
+        (
+            "plain fold",
+            "let n = ids.iter().fold(0, |acc, id| acc + id); render(n);".to_string(),
+            Expect::Exact(0),
+        ),
+    ];
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|(name, body, expect)| {
+            let handler = over(body);
+            check(&handler, *expect).map(|why| format!("{name}: {why}\n  {handler}"))
+        })
+        .collect();
+    assert_matrix(&failures);
+}
+
+#[test]
+fn a_return_in_a_loop_does_not_reach_the_code_after_it() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "return in a loop over rows",
+            "for _id in &ids { if flag { return Ok(repo.a().await?.len()); } } \
+                 let _ = repo.b().await?;",
+            Expect::Exact(1),
+        ),
+        (
+            "return in a bounded loop",
+            "for _ in 0..2 { if flag { let _ = repo.a().await?; return Ok(0); } } \
+                 let _ = repo.b().await?;",
+            Expect::Exact(1),
+        ),
+        // Guards: a `break` and every pass still reach the code after.
+        (
+            "break in a bounded loop",
+            "for _ in 0..3 { if flag { let _ = repo.a().await?; break; } } \
+                 let _ = repo.b().await?;",
+            Expect::Exact(2),
+        ),
+        (
+            "every pass of a bounded loop",
+            "for _ in 0..3 { let _ = repo.a().await?; } let _ = repo.b().await?;",
+            Expect::Exact(4),
+        ),
+        (
+            "passes before a break",
+            "for _ in 0..3 { let _ = repo.a().await?; if flag { break; } } \
+                 let _ = repo.b().await?;",
+            Expect::Exact(4),
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn zip_and_chain_keep_the_handles_of_either_side() {
+    check_handlers(&[
+        (
+            "a zip item is a tuple",
+            "async fn h(repos: Vec<PgPostRepository>, others: Vec<PgPostRepository>) \
+                 -> AutumnResult<usize> { \
+                 let pair = repos.into_iter().zip(others).next().unwrap(); \
+                 pair.refresh_both().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "zip with handles on the argument side",
+            "async fn h(ids: Vec<i64>, repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let pair = ids.iter().zip(&repos).next().unwrap(); \
+                 pair.refresh_both().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "chain with handles on the argument side",
+            "async fn h(ids: Vec<i64>, repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let all: Vec<_> = Vec::new().into_iter().chain(repos.into_iter()).collect(); \
+                 let _ = all[0].find_all().await?; render(ids); Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "chain of plain values stays plain",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let all: Vec<i64> = ids.iter().chain(ids.iter()).copied().collect(); \
+                 render(all); let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn closures_by_name_user_methods_and_bool_then_keep_their_kind() {
+    check_handlers(&[
+        (
+            "a closure bound to a name and mapped",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let make = |_| repo.clone(); let repos = ids.into_iter().map(make) \
+                 .collect::<Vec<_>>(); for r in &repos { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a closure bound to a name and called",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let make = || repo.clone(); let r = make(); r.refresh().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a user method with a std scalar name on a holder",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let ctx = Ctx { repo }; \
+                 #[query_exempt(reason = \"pure builder\")] let alias = ctx.clear(); \
+                 alias.refresh().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "bool::then on a bool parameter",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let maybe = flag.then(|| &repo); let _ = maybe.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "bool::then on a comparison",
+            "async fn h(repo: PgPostRepository, n: i64) -> AutumnResult<usize> { \
+                 let maybe = (n > 3).then(|| &repo); let _ = maybe.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        // Guard: `then` on an unknown receiver gives no `Option` shape.
+        (
+            "then on an unknown receiver",
+            "async fn h(repo: PgPostRepository, ids: Stream) -> AutumnResult<usize> { \
+                 let out = ids.then(|_| &repo); let _ = out.map(|r| r.find_all()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn transactions_need_a_handle_and_insert_results_follow_the_type() {
+    check_handlers(&[
+        (
+            "a transaction name on a user value",
+            "async fn h(repo: PgPostRepository, runner: Runner) -> AutumnResult<usize> { \
+                 runner.tx_immediate(|| repo.find_all()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            // The transaction is 1, and its callback runs once.
+            "a transaction on a handle still runs once",
+            "async fn h(mut db: Db) -> AutumnResult<usize> { \
+                 db.tx_immediate(|c| async move { let _ = c.find_all().await; }).await; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "a transaction function with no connection",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 maybe_immediate_transaction(|| repo.find_all()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "Vec::insert borrows the Vec",
+            "async fn h(mut repos: Vec<PgPostRepository>, repo: PgPostRepository) \
+                 -> AutumnResult<usize> { let done = repos.insert(0, repo); render(done); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "HashSet::insert and remove borrow the set",
+            "async fn h(mut repos: HashSet<PgPostRepository>, repo: PgPostRepository) \
+                 -> AutumnResult<usize> { let a = repos.insert(repo); \
+                 let b = repos.remove(&repo); render(a); render(b); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        // Guard: `Option::insert` gives the part.
+        (
+            "Option::insert borrows the Option",
+            "async fn h(mut slot: Option<PgPostRepository>, repo: PgPostRepository) \
+                 -> AutumnResult<usize> { let r = slot.insert(repo); \
+                 let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn closures_errors_and_tuple_items_keep_their_handles() {
+    check_handlers(&[
+        (
+            "a closure that captures a handle, handed to a helper",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 drive(|| &repo).await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map_err gives a handle on the error side",
+            "async fn h(repo: PgPostRepository, result: Result<i64, Error>) \
+                 -> AutumnResult<usize> { let mapped = result.map_err(|_| &repo); \
+                 let r = mapped.unwrap_err(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an enumerate item is a tuple",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let pair = repos.into_iter().enumerate().next().unwrap(); \
+                 pair.refresh().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a map item is a tuple",
+            "async fn h(repos: HashMap<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let pair = repos.into_iter().next().unwrap(); pair.refresh().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        // Guard: a map's values are handles.
+        (
+            "a map value is a handle",
+            "async fn h(repos: HashMap<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let r = repos.into_values().last().unwrap(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn rest_slices_and_accessor_captures_keep_their_handles() {
+    check_handlers(&[
+        (
+            "a rest binding is a subslice",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let [tail @ ..] = repos.as_slice() else { return Ok(0) }; \
+                 tail.refresh_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a closure that captures a handle through a field",
+            "async fn h(state: AppState) -> AutumnResult<usize> { \
+                 drive(|| state.repo.clone()).await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a closure that captures a handle through an accessor call",
+            "async fn h(state: AppState) -> AutumnResult<usize> { \
+                 drive(|| state.db()).await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        // Guards: one element of a slice is a handle, and a closure
+        // parameter's field is not a capture.
+        (
+            "a slice element is a handle",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let [first, ..] = &repos[..] else { return Ok(0) }; \
+                 let _ = first.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a closure parameter's field",
+            "async fn h(rows: Vec<Row>) -> AutumnResult<usize> { \
+                 let ids: Vec<i64> = rows.iter().map(|row| row.id).collect(); render(ids); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn while_conditions_tuple_parts_and_stored_futures() {
+    check_handlers(&[
+        (
+            "the condition-false path of a while",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 while repo.ready().await? { return Ok(0); } let _ = repo.load().await?; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "a tuple bound to a name keeps its parts",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pair = (repo, 7); let (_, id) = pair; render(id); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a stored query future is not a handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut futures = Vec::new(); futures.push(repo.find_all()); \
+                 join_all(futures).await; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        // Guards: the tuple's handle part is still a handle, and a
+        // while whose body goes on is unbounded.
+        (
+            "the handle part of a tuple bound to a name",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pair = (repo, 7); let (r, _) = pair; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a while whose body goes on",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 while repo.ready().await? { let _ = repo.load().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn conditional_std_methods_and_mapped_options() {
+    check_handlers(&[
+        (
+            "Option::cloned does not exist on an Option of a value",
+            "async fn h(maybe: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 maybe.cloned().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "Option::as_deref needs a Deref value",
+            "async fn h(maybe: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 maybe.as_deref().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "Result::copied does not exist on a Result of a value",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 result.copied().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an Option mapped to a plain value",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let status = Some(repo).map(|_| 1); render(status); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "an iterator mapped to a plain value",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let ids: Vec<_> = repos.into_iter().map(|_| 1).collect(); render(ids); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        // Guards: `cloned` on an `Option` of a reference is known, and a
+        // `Result` mapped on its `Ok` side keeps its `Err` side.
+        (
+            "first().cloned() on a Vec of handles borrows it",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let r = repos.as_slice().first().cloned().unwrap(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "into_iter().max_by_key() on a Vec of handles gives a part",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let r = repos.into_iter().max_by_key(|r| r.id).unwrap(); \
+                 let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "as_ref().cloned() on an Option of a handle borrows it",
+            "async fn h(maybe: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 let r = maybe.as_ref().cloned().unwrap(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an iterator mapped to its own handles",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let all: Vec<_> = repos.iter().map(|r| r).collect(); \
+                 for r in &all { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an iterator of containers mapped to clones",
+            "async fn h(groups: Vec<Vec<PgPostRepository>>) -> AutumnResult<usize> { \
+                 let all: Vec<_> = groups.iter().map(|g| g.clone()).collect(); \
+                 all[0].refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a Result mapped on its Ok side keeps its Err side",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let mapped = result.map(|_| 1); render(mapped); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn fold_accumulators_result_sides_and_ok_or() {
+    check_handlers(&[
+        (
+            "a fold accumulator seeded with a handle",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let _ = ids.iter().fold(repo, |repo, _| { drive(&repo); repo }); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a fold accumulator that gains a handle in its callback",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let _ = ids.iter().fold(Vec::new(), |mut v, _| { drive(&v); v.push(&repo); v }); \
+                 Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "Err of a Result with a handle on the Ok side only, in if let",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 if let Err(e) = result { render(e); } Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "Err of a Result with a handle on the Ok side only, in match",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 match result { Ok(r) => { let _ = r.find_all().await?; } Err(e) => render(e) } \
+                 Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "ok_or puts a handle on the Err side",
+            "async fn h(repo: PgPostRepository, maybe: Option<i64>) -> AutumnResult<usize> { \
+                 let result = maybe.ok_or(&repo); let r = result.unwrap_err(); \
+                 let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "ok_or_else puts its callback output on the Err side",
+            "async fn h(repo: PgPostRepository, maybe: Option<i64>) -> AutumnResult<usize> { \
+                 let result = maybe.ok_or_else(|| &repo); let r = result.unwrap_err(); \
+                 let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        // Guard: `Ok(r)` on such a Result is still the handle.
+        (
+            "Ok of a Result with a handle on the Ok side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 if let Ok(r) = result { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn iterator_adapters_keep_a_layer_and_and_then_replaces() {
+    check_handlers(&[
+        (
+            "filter_map gives an iterator, not a handle",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mapped = ids.iter().filter_map(|_| Some(&repo)); \
+                 mapped.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "flat_map gives an iterator, not a handle",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mapped = ids.iter().flat_map(|_| vec![&repo]); \
+                 mapped.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "filter_map over a closure that returns the handle's result",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mapped = ids.iter().filter_map(|_| repo.cached_one()); \
+                 mapped.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map_while gives an iterator, not a handle",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mapped = ids.iter().map_while(|_| Some(&repo)); \
+                 mapped.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "Option::and_then to a plain value",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let status = Some(repo).and_then(|_| Some(1)); render(status); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        // Guards: the items are still handles, and `and_then` keeps
+        // what its closure returns.
+        (
+            "a filter_map item is a handle",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 for r in ids.iter().filter_map(|_| Some(&repo)) { let _ = r.find_all().await?; } \
+                 Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "Option::and_then to the handle",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let r = Some(1).and_then(|_| Some(&repo)).unwrap(); \
+                 let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn option_fallback_arguments_keep_their_handles() {
+    check_handlers(&[
+        (
+            "None.or(Some(repo))",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let slot = None.or(Some(repo)); let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "None.unwrap_or(repo)",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let r = None.unwrap_or(repo); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "None.xor(Some(repo))",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let slot = None.xor(Some(repo)); let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        // Guard: a plain fallback stays plain.
+        (
+            "None.unwrap_or(0)",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let n = None.unwrap_or(0); render(n); let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn transactions_need_a_connection_and_shadowable_methods_are_reported() {
+    check_handlers(&[
+        (
+            "a transaction name on a repository-named user type",
+            "async fn h(repo: PgPostRepository, runner: RunnerRepository) \
+                 -> AutumnResult<usize> { runner.tx_immediate(|| repo.find_all()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a transaction on an accessor connection runs once",
+            "async fn h(state: AppState) -> AutumnResult<usize> { \
+                 state.db().tx(|c| async move { let _ = c.find_all().await; }).await; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "a nested transaction on the callback connection runs once",
+            "async fn h(mut db: Db) -> AutumnResult<usize> { \
+                 db.tx(|c| async move { c.tx(|d| async move { let _ = d.find_all().await; }).await; }) \
+                 .await; Ok(0) }",
+            Expect::Exact(3),
+        ),
+        (
+            "a transaction name on a LazyDb comes from a user trait",
+            "async fn h(repo: PgPostRepository, lazy: LazyDb) -> AutumnResult<usize> { \
+                 lazy.tx(|| repo.find_all()).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a transaction on a checked-out connection runs once",
+            "async fn h(lazy: LazyDb) -> AutumnResult<usize> { \
+                 let mut db = lazy.checkout().await?; \
+                 db.tx(|c| async move { let _ = c.find_all().await; }).await; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "a slice method reached through a Vec may be shadowed",
+            "async fn h(mut repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 repos.sort().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "clone depends on the element being Clone",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 repos.clone().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a slice method reached through an array may be shadowed",
+            "async fn h(repos: [PgPostRepository; 2]) -> AutumnResult<usize> { \
+                 repos.first().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        // Guards: a Vec's own methods and a slice's methods stay known.
+        (
+            "Vec::remove borrows the Vec",
+            "async fn h(mut repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let r = repos.remove(0); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a slice's first borrows the slice",
+            "async fn h(repos: &[PgPostRepository]) -> AutumnResult<usize> { \
+                 let r = repos.first().unwrap(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "as_slice then first borrows the Vec",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let r = repos.as_slice().first().unwrap(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn stores_through_entries_and_bool_then_runs_once() {
+    check_handlers(&[
+        (
+            "a store through a map entry",
+            "async fn h(repo: PgPostRepository, mut map: HashMap<i64, PgPostRepository>) \
+                 -> AutumnResult<usize> { let mut fresh = HashMap::new(); \
+                 fresh.entry(1).or_insert(repo); \
+                 for r in fresh.into_values() { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a store through a map entry, with no loop",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut fresh = HashMap::new(); fresh.entry(1).or_insert(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a store into an element of a container nests it",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut lists = vec![Vec::new()]; lists[0].push(repo); \
+                 lists[0].refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "bool::then runs its closure at most once",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let _ = flag.then(|| repo.find_all()); Ok(0) }",
+            Expect::Exact(1),
+        ),
+        // Guard: `then` on an unknown receiver may run many times.
+        (
+            "then on an unknown receiver",
+            "async fn h(repo: PgPostRepository, s: Stream) -> AutumnResult<usize> { \
+                 let _ = s.then(|_| repo.find_all()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn result_callbacks_take_their_side_and_map_or_gives_its_output() {
+    check_handlers(&[
+        (
+            "map_err takes the error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.map_err(|e| { render(&e); e }); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "is_err_and takes the error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.is_err_and(|e| render(&e)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "map_or_else's default takes the error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.map_or_else(|e| render(&e), |_| 0); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "map_or gives what its default and callback give",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let status = Some(repo).map_or(0, |_| 1); render(status); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "fold gives its accumulator",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = repos.into_iter().fold(0, |n, _| n + 1); render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        // Guards: the side that holds the handle is still a handle.
+        (
+            "map takes the value side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.map(|r| render(&r)); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map_err on a Result whose error is a handle",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = result.map_err(|e| render(&e)); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map_or_else's callback takes the value side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.map_or_else(|_| 0, |r| render(&r)); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map_or that gives the element",
+            "async fn h(repo: PgPostRepository, other: PgPostRepository) -> AutumnResult<usize> { \
+                 let r = Some(repo).map_or(other, |r| r); render(&r); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "fold that gives the element",
+            "async fn h(repos: Vec<PgPostRepository>, first: PgPostRepository) -> AutumnResult<usize> { \
+                 let r = repos.into_iter().fold(first, |_, r| r); render(&r); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn iterator_extrema_give_an_option() {
+    check_handlers(&[
+        (
+            "max_by_key gives an Option",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let selected = repos.into_iter().max_by_key(|_| 0); selected.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "min_by_key gives an Option",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let selected = repos.into_iter().min_by_key(|_| 0); selected.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "max_by gives an Option",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let selected = repos.into_iter().max_by(|_, _| Ordering::Equal); selected.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "min_by gives an Option",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let selected = repos.into_iter().min_by(|_, _| Ordering::Equal); selected.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "reduce gives an Option",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let selected = repos.into_iter().reduce(|a, _| a); selected.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "max gives an Option",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let selected = repos.into_iter().max(); selected.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "max by reference gives an Option",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let selected = repos.iter().max_by_key(|_| 0); selected.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: the Some side of max_by_key is a handle",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 if let Some(r) = repos.into_iter().max_by_key(|_| 0) { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: max_by_key then unwrap is a handle",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = repos.into_iter().max_by_key(|_| 0).unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: reduce then unwrap is a handle",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = repos.into_iter().reduce(|a, _| a).unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn constructors_iifes_async_blocks_and_mut_aliases_keep_handles() {
+    check_handlers(&[
+        (
+            "an awaited handle constructor is opaque",
+            "async fn h(db: Db) -> AutumnResult<usize> { \
+                 let repo = PgPostRepository::new(&mut db).await; let _ = repo; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an immediately invoked closure gives its output",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let r = (|x| x)(repo); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an awaited async block gives its output",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let r = async { &repo }.await; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a store through a mutable alias",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = Vec::new(); let slot = &mut repos; slot.push(repo); for r in repos { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a store through a chain of mutable aliases",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = Vec::new(); let a = &mut repos; let b = a; b.push(repo); for r in repos { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a mutable alias handed to a function",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = Vec::new(); let slot = &mut repos; fill(slot, &repo); for r in repos { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an awaited closure that gives an async block",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let r = (|| async { &repo })().await; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        // As with `saved.value = Some(repo);`: the field's shape is not known,
+        // so `unwrap` on it is reported.
+        (
+            "a field assignment through a mutable alias",
+            "async fn h(repo: PgPostRepository, mut saved: Saved) -> AutumnResult<usize> { \
+                 let slot = &mut saved; slot.value = Some(repo); let _ = saved.value.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a field assignment through a chain of mutable aliases",
+            "async fn h(repo: PgPostRepository, mut saved: Saved) -> AutumnResult<usize> { \
+                 let a = &mut saved; let b = a; b.value = Some(repo); let _ = saved.value.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a store through an alias that may point to either of two places",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut a = Vec::new(); let mut b = Vec::new(); let mut slot = &mut a; if flag { slot = &mut b; } slot.push(repo); for r in b { let _ = r.find_all().await?; } let _ = a; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a plain store through a mutable alias is free",
+            "async fn h(ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mut out = Vec::new(); let slot = &mut out; slot.push(1); for i in out { let _ = i; } Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a deferred constructor future is opaque when awaited",
+            "async fn h(db: Db) -> AutumnResult<usize> { \
+                 let pending = PgPostRepository::new(&mut db); let repo = pending.await; let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a deferred accessor future stays free",
+            "async fn h(ctx: Ctx) -> AutumnResult<usize> { \
+                 let pending = ctx.conn(); let db = pending.await?; let _ = db; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a constructor that is not awaited is free",
+            "async fn h(db: Db) -> AutumnResult<usize> { \
+                 let repo = PgPostRepository::new(db); let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn wrapped_connections_and_result_sides() {
+    check_handlers(&[
+        (
+            "checkout on a Result of LazyDb is opaque",
+            "async fn h(lazy: Result<LazyDb, Error>) -> AutumnResult<usize> { \
+                 let c = lazy.checkout().await; let _ = c; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "checkout on an Option of LazyDb is opaque",
+            "async fn h(lazy: Option<LazyDb>) -> AutumnResult<usize> { \
+                 let c = lazy.checkout().await; let _ = c; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: checkout after expect is free",
+            "async fn h(lazy: Result<LazyDb, Error>) -> AutumnResult<usize> { \
+                 let db = lazy.expect(\"db\").checkout().await?; let _ = db; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a Db unwrapped from an Option is a connection",
+            "async fn h(maybe: Option<Db>) -> AutumnResult<usize> { \
+                 let db = maybe.unwrap(); let _ = db.tx(|conn| conn.find_all()).await; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "a Db taken from a Result with ? is a connection",
+            "async fn h(res: Result<Db, Error>) -> AutumnResult<usize> { \
+                 let db = res?; let _ = db.tx(|conn| conn.find_all()).await; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "tx on a repository may hand its callback a connection",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let _ = repo.tx(|conn| conn.find_all()).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "err takes the error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let e = result.err().unwrap(); render(&e); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: ok takes the value side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.ok().unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn awaits_deref_stores_result_maps_and_inspect() {
+    check_handlers(&[
+        (
+            "a stored async block gives its output when awaited",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = async { &repo }; let r = pending.await; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an async block in a container is opaque when awaited",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let wrapped = Some(async { &repo }); let r = wrapped.unwrap().await; let _ = r; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a deferred constructor in a container is opaque when awaited",
+            "async fn h(db: Db) -> AutumnResult<usize> { \
+                 let pending = PgPostRepository::new(&mut db); let wrapped = Some(pending); let repo = wrapped.unwrap().await; let _ = repo; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a deferred query future is counted once",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = repo.find_all(); let _ = pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a deferred accessor future in a let chain stays free",
+            "async fn h(ctx: Ctx) -> AutumnResult<usize> { \
+                 let pending = ctx.conn(); let again = pending; let db = again.await?; let _ = db; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a dereference assignment reaches the referent",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut saved = None; let slot = &mut saved; *slot = Some(repo); let _ = saved.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "map on a Result drops the handle side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let status = result.map(|_| 1); render(status); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "map_err on a Result keeps the handle side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let kept = result.map_err(|_| 1); render(kept); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map_err on a Result drops a plain value side",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let status = result.map_err(|_| 1); render(status); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "inspect on an Option is a known method",
+            "async fn h(maybe: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 let kept = maybe.inspect(|_| {}); let _ = kept.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "inspect_err on a Result is a known method",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let kept = result.inspect_err(|_| {}); let _ = kept.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn once_callbacks_take_named_functions_and_unwrap_err_takes_its_side() {
+    check_handlers(&[
+        (
+            "inspect_err with a named function is opaque",
+            "async fn h(result: Result<(), PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = result.inspect_err(refresh_repository); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map_err with a named function is opaque",
+            "async fn h(result: Result<(), PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = result.map_err(refresh_repository); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "or_else with a named function is opaque",
+            "async fn h(result: Result<(), PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = result.or_else(refresh_repository); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "is_err_and with a named function is opaque",
+            "async fn h(result: Result<(), PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = result.is_err_and(refresh_repository); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "unwrap_err takes the error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let e = result.unwrap_err(); render(&e); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "expect_err takes the error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let e = result.expect_err(\"no\"); render(&e); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: unwrap_err on a handle error side is a handle",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = result.unwrap_err().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: unwrap takes the value side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn extend_is_a_trait_method_and_opaque() {
+    check_handlers(&[
+        (
+            "extend on a Vec of handles is opaque",
+            "async fn h(mut repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 repos.extend().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "extend on a map of handles is opaque",
+            "async fn h(mut repos: HashMap<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 repos.extend().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: extend on a plain Vec is free",
+            "async fn h(ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mut all = Vec::new(); all.extend(ids); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn awaited_values_keep_their_handles() {
+    check_handlers(&[
+        (
+            "a LazyDb taken from a container still gives a tracked connection",
+            "async fn h(lazy: LazyDb) -> AutumnResult<usize> { \
+                 let lazy = [lazy].into_iter().last().unwrap(); let mut db = lazy.checkout().await?; let _ = db.find_all().await?; let _ = db.find_all().await?; Ok(0) }",
+            Expect::Exact(3),
+        ),
+        (
+            "an annotated awaited constructor gives a handle",
+            "async fn h(db: Db) -> AutumnResult<usize> { \
+                 #[query_cost(1)] let repo = PgPostRepository::new(&mut db).await; let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "an annotated awaited deferred constructor gives a handle",
+            "async fn h(db: Db) -> AutumnResult<usize> { \
+                 let pending = PgPostRepository::new(&mut db); #[query_cost(1)] let repo = pending.await; let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: a LazyDb checkout stays free",
+            "async fn h(lazy: LazyDb) -> AutumnResult<usize> { \
+                 let mut db = lazy.checkout().await?; let _ = db.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn result_sides_hold_through_adapters_and_fallbacks() {
+    check_handlers(&[
+        (
+            "unwrap_or on a Result takes the value side",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = result.unwrap_or(0); render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "unwrap_or_default on a Result takes the value side",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = result.unwrap_or_default(); render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "unwrap_or_else on a Result takes the value side and its callback output",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = result.unwrap_or_else(|_| 0); render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "map_err takes the error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.map_err(|e| render(e)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: unwrap_or_else that gives the error handle",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = result.unwrap_or_else(|r| r); render(n); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: map after as_ref takes the handle side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let _ = result.as_ref().map(|r| render(r)); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn checkout_needs_a_direct_lazy_db_and_aliases_keep_sides() {
+    check_handlers(&[
+        (
+            "checkout through another method is not free",
+            "async fn h(lazy: LazyDb) -> AutumnResult<usize> { \
+                 let _ = lazy.wrap().checkout().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: checkout directly on a LazyDb is free",
+            "async fn h(lazy: LazyDb) -> AutumnResult<usize> { \
+                 let _ = lazy.checkout().await?; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "an alias of a Result keeps its sides",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let alias = result; let _ = alias.map_err(|e| render(e)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: an alias of a Result keeps its handle side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let alias = result; let _ = alias.map(|r| render(r)); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn patterns_and_typed_locals_keep_result_sides() {
+    check_handlers(&[
+        (
+            "a match keeps the error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 match result { Ok(_) => {} Err(e) => render(e) } Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a match over as_ref keeps the handle side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 match result.as_ref() { Ok(r) => render(r), Err(_) => {} } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a typed local Result records its sides",
+            "async fn h(x: i64) -> AutumnResult<usize> { \
+                 let result: Result<PgPostRepository, Error> = make(x); let error = result.unwrap_err(); render(error); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a typed local Option of Db records its inner shape",
+            "async fn h(x: i64) -> AutumnResult<usize> { \
+                 let maybe: Option<Db> = make(x); let db = maybe.unwrap(); let _ = db.tx(|conn| conn.find_all()).await; Ok(0) }",
+            Expect::Exact(2),
+        ),
+    ]);
+}
+
+#[test]
+fn stored_closure_futures_and_wrapper_adapters_keep_metadata() {
+    check_handlers(&[
+        (
+            "a stored closure call that gives an async block keeps its output",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = (|| async { &repo })(); let r = pending.await; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a Db unwrapped from an Option is a connection",
+            "async fn h(maybe: Option<Db>) -> AutumnResult<usize> { \
+                 let db = maybe.unwrap(); let _ = db.tx(|conn| conn.find_all()).await; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "as_ref through a reference alias borrows the Option",
+            "async fn h(maybe: Option<Db>) -> AutumnResult<usize> { \
+                 let alias = &maybe; let db = alias.as_ref().unwrap(); let _ = db.tx(|conn| conn.find_all()).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn short_circuit_exits_and_adapter_aliases() {
+    check_handlers(&[
+        (
+            "a short-circuit side that returns binds nothing after it",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut slot = None; let _ = flag || { slot = Some(&repo); return Ok(0); }; render(slot); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a short-circuit side that falls through binds after it",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut slot = None; let _ = flag || { slot = Some(&repo); true }; render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an alias of an adapter keeps the Result sides",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let alias = result.map(|r| r); let _ = alias.map_err(|e| render(e)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn try_for_each_gives_its_residual() {
+    check_handlers(&[
+        (
+            // `try_for_each` borrows the iterator: a trait method may run
+            // in its place and call the closure that holds the handle.
+            "try_for_each borrows the iterator",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let failed = ids.into_iter().try_for_each(|_| Err::<(), _>(&repo)); let r = failed.unwrap_err(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: try_for_each with a plain callback is plain",
+            "async fn h(ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let done = ids.into_iter().try_for_each(|_| Ok::<(), i64>(())); render(done); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn std_methods_need_their_arity_and_constructors_their_path() {
+    check_handlers(&[
+        (
+            "a container method with the wrong arity is opaque",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 repos.push().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a len with an argument is opaque",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = repos.len(1); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "push borrows the Vec",
+            "async fn h(repos: Vec<PgPostRepository>, repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut all = repos; all.push(repo); let _ = all.len(); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a Vec insert with one argument is opaque",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 repos.insert(1).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an Option take with an argument is opaque",
+            "async fn h(maybe: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 maybe.take(1).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a set insert borrows the set",
+            "async fn h(ids: HashSet<i64>, repos: HashSet<PgPostRepository>) -> AutumnResult<usize> { \
+                 let mut all = repos; let _ = all.insert(1); let _ = ids; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a Vec insert borrows the Vec",
+            "async fn h(repos: Vec<PgPostRepository>, repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut all = repos; all.insert(0, repo); let _ = all.len(); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a qualified Some is not Option::Some",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let _ = Factory::Some(&repo).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: Option::Some is a constructor",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let maybe = Option::Some(&repo); let _ = maybe.is_some_and(|_| true); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn deferred_builders_and_named_transaction_callbacks() {
+    check_handlers(&[
+        (
+            "a deferred builder awaited later costs one",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = repo.scoped(); let _ = pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a deferred builder copied, then awaited, costs one",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = repo.scoped(); let again = pending; let _ = again.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a builder refined then run is one query",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let q = repo.scoped(); let _ = q.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a named free-function transaction callback does not leak the connection flag",
+            "async fn h(db: Db, repo: PgPostRepository) -> AutumnResult<usize> { \
+                 #[query_cost(1)] let _ = scoped_transaction(&mut db, run); \
+                 let _ = (|r| r.tx(|c| c.find_all()))(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a named transaction callback does not leak the connection flag",
+            "async fn h(db: Db, repo: PgPostRepository) -> AutumnResult<usize> { \
+                 #[query_cost(1)] let _ = db.tx(run); let _ = (|r| r.tx(|c| c.find_all()))(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn closure_references_and_declared_types() {
+    check_handlers(&[
+        (
+            "a callback closure behind &mut is still a closure",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let _ = Some(&repo).map(&mut |r| r.find_all()).unwrap().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a loop callback behind & is still a closure",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 repos.into_iter().for_each(&|r: PgPostRepository| { let _ = r.find_all(); }); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a typed handle keeps its type when reassigned",
+            "async fn h(x: i64) -> AutumnResult<usize> { \
+                 let mut repo: PgPostRepository = make(x); repo = make(x); let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an inferred handle keeps its kind when reassigned",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut alias = repo; alias = make_repository(); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an inferred container keeps its kind when reassigned",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut all = vec![repo]; all = make_repositories(); for r in all { let _ = r.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a typed Result keeps its sides when reassigned",
+            "async fn h(x: i64) -> AutumnResult<usize> { \
+                 let mut result: Result<PgPostRepository, Error> = make(x); result = make(x); let e = result.unwrap_err(); render(e); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn transformed_results_keep_their_sides() {
+    check_handlers(&[
+        (
+            "a mapped Result keeps its error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let mapped = result.map(|r| r); let _ = mapped.map_err(|e| render(e)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a map_err Result keeps its value side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let mapped = result.map_err(|e| e); let _ = mapped.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a mapped Result keeps its handle side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let mapped = result.map(|r| r); let _ = mapped.map(|r| render(r)); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a Result mapped to plain drops the handle",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let ids = result.map(|_| 1); let _ = ids.map(|n| render(n)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn while_conditions_guards_and_closure_parameters() {
+    check_handlers(&[
+        (
+            "a while condition that returns never runs the body",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 while { return Ok(repo.a().await?); } { let _ = repo.b().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a while condition that falls through runs the body",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 while flag { let _ = repo.b().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "each match body pays only the guards tried before it",
+            "async fn h(repo: PgPostRepository, x: i64) -> AutumnResult<usize> { \
+                 let _ = match x { _ if repo.a().await? => repo.b().await?, _ if repo.c().await? => plain(), _ => plain() }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: a later arm pays every guard before it",
+            "async fn h(repo: PgPostRepository, x: i64) -> AutumnResult<usize> { \
+                 let _ = match x { _ if repo.a().await? => plain(), _ if repo.c().await? => plain(), _ => repo.b().await? }; Ok(0) }",
+            Expect::Exact(3),
+        ),
+        (
+            "a called closure binds each parameter to its own argument",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let n = (|_repo, n| n)(repo, 1); render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a called closure gives the handle argument back",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let r = (|r, _n| r)(repo, 1); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn diverging_guards_and_compound_assignments() {
+    check_handlers(&[
+        (
+            "a match guard that returns ends the match",
+            "async fn h(repo: PgPostRepository, x: i64) -> AutumnResult<usize> { \
+                 let _ = match x { _ if { return Ok(repo.a().await?); } => repo.b().await?, _ => repo.c().await? }; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a refutable arm with a returning guard leaves later arms reachable",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let _ = match x { Some(_) if { return Ok(repo.a().await?); } => 0, None => repo.c().await? }; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a compound assignment stores a handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut ctx = Holder::default(); ctx += repo; let _ = ctx.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a plain compound assignment is free",
+            "async fn h(x: i64) -> AutumnResult<usize> { \
+                 let mut n = 0; n += x; render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn typed_tuple_patterns_and_result_chains() {
+    check_handlers(&[
+        (
+            "a typed tuple pattern gives each part its own type",
+            "async fn h(x: i64) -> AutumnResult<usize> { \
+                 let (db, n): (Db, i64) = make(x); render(n); let _ = db; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a typed tuple pattern keeps the handle part",
+            "async fn h(x: i64) -> AutumnResult<usize> { \
+                 let (db, n): (Db, i64) = make(x); let _ = n; let _ = db.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "and_then keeps a plain error side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let mapped = result.and_then(|r| Ok::<_, Error>(r)); let _ = mapped.map_err(|e| render(e)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "or_else keeps the value side",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let mapped = result.or_else(|e| Err::<PgPostRepository, _>(e)); let _ = mapped.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: and_then that returns the handle as an error",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let mapped = result.and_then(|r| Err::<i64, _>(r)); let _ = mapped.map_err(|e| render(e)); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn result_constructors_give_their_sides() {
+    check_handlers(&[
+        (
+            "an Ok constructor gives a plain error side",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let result = Ok::<PgPostRepository, Error>(repo); let _ = result.map_err(|e| render(e)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "an Err constructor gives a plain value side",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let result = Err::<i64, PgPostRepository>(repo); let _ = result.map(|n| render(n)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: an Ok constructor keeps the handle on its value side",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let result = Ok::<PgPostRepository, Error>(repo); let _ = result.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a user function named Ok is not a constructor",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let result = factory::Ok(repo); let _ = result.map_err(|e| e.run()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn typed_tuple_parameters_pair_parts_with_types() {
+    check_handlers(&[
+        (
+            "a typed tuple parameter gives each part its own type",
+            "async fn h((repo, n): (PgPostRepository, i64)) -> AutumnResult<usize> { \
+                 render(n); let _ = repo; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a typed tuple parameter keeps the handle part",
+            "async fn h((repo, n): (PgPostRepository, i64)) -> AutumnResult<usize> { \
+                 let _ = n; let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn ref_mut_aliases_shadowed_captures_and_awaited_constructors() {
+    check_handlers(&[
+        (
+            "a ref mut binding is a mutable alias",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = Vec::new(); { let ref mut alias = repos; #[query_cost(0)] alias.push(repo); } \
+                 let _ = repos[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a ref mut match arm is a mutable alias",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = Vec::new(); match repos { ref mut alias => { #[query_cost(0)] alias.push(repo); } } \
+                 let _ = repos[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a closure local shadows an outer handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let callback = || { let repo = 1; repo }; render(callback); let _ = repo; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a nested closure parameter shadows an outer handle",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let callback = || ids.iter().map(|repo| repo + 1).count(); render(callback); let _ = repo; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a closure that reads the handle before it shadows it",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let callback = || { let n = repo.len(); let repo = 1; n + repo }; render(callback); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a let initializer reads the outer handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let callback = || { let repo = repo; repo }; render(callback); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a macro in a closure names the handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let callback = || vec![repo.clone()]; render(callback); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an awaited smart-pointer new is a user function",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let _ = Arc::new(&repo).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an awaited Some is a user function",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let _ = Some(&repo).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a smart-pointer new that is not awaited stays free",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let shared = Arc::new(repo); let _ = shared; Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn branch_futures_returning_loops_and_overloaded_assignments() {
+    check_handlers(&[
+        (
+            "an if that picks a query future is a known future",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let pending = if flag { repo.find(1) } else { repo.find(2) }; pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a match that picks a query future is a known future",
+            "async fn h(repo: PgPostRepository, n: i64) -> AutumnResult<usize> { \
+                 let pending = match n { 0 => repo.find(1), _ => repo.find(2) }; pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an if that picks a builder chain costs 1 when awaited",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let pending = if flag { repo.scoped() } else { repo.scoped() }; pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an if that picks an opaque value is not a known future",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let pending = if flag { repo.find(1) } else { Wrapper::of(&repo) }; pending.await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a loop pass that returns does not bind after the loop",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mut slot = None; for _ in &ids { slot = Some(&repo); return Ok(0); } render(slot); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a loop pass that breaks binds after the loop",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mut slot = None; for _ in &ids { slot = Some(&repo); break; } render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a loop pass that continues binds after the loop",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mut slot = None; for _ in &ids { slot = Some(&repo); continue; } render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an overloaded operator keeps the handle kind",
+            "async fn h(repo: PgPostRepository, factory: Factory, key: i64) -> AutumnResult<usize> { \
+                 let mut alias = repo; alias = factory + key; let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a name of unknown kind keeps the handle kind",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut alias = repo; let other = make(); alias = other; let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a constructor of an opaque value keeps the handle kind",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = Some(repo); slot = Some(make()); let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a literal still clears",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = Some(&repo); slot = None; render(slot); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn nested_ref_mut_turbofish_sides_and_mixed_deferred_queries() {
+    check_handlers(&[
+        (
+            "guard: a nested ref mut binding aliases its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut holder = Holder::default(); let Holder(ref mut bucket) = holder; \
+                 *bucket += repo; let _ = holder.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a nested ref mut in an if let aliases its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = Some(Holder::default()); if let Some(ref mut inner) = slot { *inner += repo; } \
+                 let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a turbofish constructor keeps its side types",
+            "async fn h() -> AutumnResult<usize> { \
+                 let mut r = Ok::<(), PgPostRepository>(()); r = make_result(); \
+                 let repo = r.unwrap_err(); let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a turbofish constructor keeps a plain side plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let r = Ok::<PgPostRepository, Error>(repo); let _ = r.map_err(|e| render(e)); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a mixed builder and query pick costs one",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let pending = if flag { repo.scoped() } else { repo.find(1) }; pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a mixed match pick costs one",
+            "async fn h(repo: PgPostRepository, n: i64) -> AutumnResult<usize> { \
+                 let pending = match n { 0 => repo.scoped(), _ => repo.find(1) }; pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a directly awaited if of builder chains costs one",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let _ = (if flag { repo.scoped() } else { repo.scoped() }).await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a directly awaited mixed if costs one",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let _ = (if flag { repo.scoped() } else { repo.find(1) }).await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn deferred_constructors_and_break_bindings() {
+    check_handlers(&[
+        (
+            "guard: a stored smart-pointer new is not a known future",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = Arc::new(&repo); pending.await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a stored Some is not a known future",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = Some(&repo); pending.await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a break binding does not reach the next pass",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>, flag: bool) -> AutumnResult<usize> { \
+                 let mut slot = None; for _ in &ids { if flag { slot = Some(&repo); break; } render(slot); } Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a break binding reaches the code after the loop",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>, flag: bool) -> AutumnResult<usize> { \
+                 let mut slot = None; for _ in &ids { if flag { slot = Some(&repo); break; } } render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a continue binding reaches the next pass",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>, flag: bool) -> AutumnResult<usize> { \
+                 let mut slot = None; for _ in &ids { if flag { slot = Some(&repo); continue; } render(slot); } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a labeled break binds after the outer loop",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let mut slot = None; 'outer: for _ in &ids { for _ in &ids { slot = Some(&repo); break 'outer; } } \
+                 render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a while that ends by its condition binds after the loop",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut slot = None; while { slot = Some(&repo); flag } {} render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn turbofish_container_constructors_keep_their_type() {
+    check_handlers(&[
+        (
+            "guard: a turbofish Vec keeps its element type",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = Vec::<PgPostRepository>::new(); repos = make(); \
+                 let _ = repos[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a turbofish map keeps its value type",
+            "async fn h() -> AutumnResult<usize> { \
+                 let mut repos = HashMap::<i64, PgPostRepository>::with_capacity(4); repos = make(); \
+                 let _ = repos[&1].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a turbofish None keeps its type",
+            "async fn h() -> AutumnResult<usize> { \
+                 let mut slot = None::<PgPostRepository>; slot = make(); \
+                 let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a turbofish Vec of plain values stays plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut ids = Vec::<i64>::new(); ids = make(); render(ids); let _ = repo; Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn conditional_aliases_declared_clears_and_disjoint_guards() {
+    check_handlers(&[
+        (
+            "guard: a typed alias picked by an if aliases both places",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); let mut right = Vec::new(); \
+                 { let target: &mut Vec<PgPostRepository> = if flag { &mut left } else { &mut right }; #[query_cost(0)] target.push(repo); } \
+                 let _ = left[0].find_all().await?; let _ = right; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an alias picked by a match aliases every arm",
+            "async fn h(repo: PgPostRepository, n: i64) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); let mut right = Vec::new(); \
+                 { let target = match n { 0 => &mut left, _ => &mut right }; #[query_cost(0)] target.push(repo); } \
+                 let _ = right[0].find_all().await?; let _ = left; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a typed alias of one place aliases it",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); \
+                 { let target: &mut Vec<PgPostRepository> = &mut left; #[query_cost(0)] target.push(repo); } \
+                 let _ = left[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "None clears a declared Option",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot: Option<PgPostRepository> = Some(repo); slot = None; render(slot); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: an opaque value keeps a declared Option",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot: Option<PgPostRepository> = None; slot = make(); \
+                 let _ = slot.unwrap().find_all().await?; let _ = repo; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a guard on a disjoint pattern is not charged",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let _ = match x { std::option::Option::Some(_) if repo.a().await? => plain(), std::option::Option::None => repo.b().await?, Some(_) => plain() }; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a guard on an overlapping pattern is charged",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let _ = match x { Some(_) if repo.a().await? => plain(), _ => repo.b().await? }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: constant patterns may overlap",
+            "async fn h(repo: PgPostRepository, x: i64) -> AutumnResult<usize> { \
+                 let _ = match x { A if repo.a().await? => plain(), B => repo.b().await?, _ => plain() }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: equal literals overlap",
+            "async fn h(repo: PgPostRepository, x: i64) -> AutumnResult<usize> { \
+                 let _ = match x { 1 if repo.a().await? => plain(), 0x1 => repo.b().await?, _ => plain() }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "different literals are disjoint",
+            "async fn h(repo: PgPostRepository, x: i64) -> AutumnResult<usize> { \
+                 let _ = match x { 1 if repo.a().await? => plain(), 2 => repo.b().await?, _ => plain() }; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn constant_patterns_awaited_drop_and_diverging_iterables() {
+    check_handlers(&[
+        (
+            "guard: a lowercase name pattern may be a constant",
+            "async fn h(repo: PgPostRepository, x: u8) -> AutumnResult<usize> { \
+                 match x { foo if { return Ok(0); } => (), _ => { let _ = repo.find_all().await?; } } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a mut binding pattern always matches",
+            "async fn h(repo: PgPostRepository, x: u8) -> AutumnResult<usize> { \
+                 match x { mut y if { return Ok(0); } => { y += 1; } _ => { let _ = repo.find_all().await?; } } Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: an awaited drop is a user function",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 drop(repo).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a stored drop that is awaited is a user function",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = drop(repo); pending.await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "drop that is not awaited stays free",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 drop(repo); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a for iterable that returns skips the body",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 for _ in { return repo.a().await; } { repo.b().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn loop_break_aliases_and_qualified_variants() {
+    check_handlers(&[
+        (
+            "guard: an alias a loop breaks with aliases its place",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); \
+                 { let target: &mut Vec<PgPostRepository> = loop { break &mut left; }; #[query_cost(0)] target.push(repo); } \
+                 let _ = left[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an alias a labeled block breaks with aliases its place",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); let mut right = Vec::new(); \
+                 { let target: &mut Vec<PgPostRepository> = 'pick: { if flag { break 'pick &mut left; } &mut right }; \
+                 #[query_cost(0)] target.push(repo); } \
+                 let _ = left[0].find_all().await?; let _ = right; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: differently qualified variants may be the same",
+            "async fn h(repo: PgPostRepository, x: E) -> AutumnResult<usize> { \
+                 let _ = match x { a::E::V(_) if repo.a().await? => plain(), b::E::V(_) => repo.b().await?, _ => plain() }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: user variants of one written owner may alias",
+            "async fn h(repo: PgPostRepository, x: E) -> AutumnResult<usize> { \
+                 let _ = match x { E::V(_) if repo.a().await? => plain(), E::W(_) => repo.b().await?, _ => plain() }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: re-exported variant names may alias in guard groups",
+            "async fn h(repo: PgPostRepository, x: E) -> AutumnResult<usize> { \
+                 let _ = match x { m::A(_) if repo.a().await? => (), m::B(_) if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+    ]);
+}
+
+#[test]
+fn disjoint_guard_bindings_and_clears_through_aliases() {
+    check_handlers(&[
+        (
+            "a guard binding does not reach a disjoint arm",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let mut slot = None; \
+                 match x { std::option::Option::Some(_) if { slot = Some(&repo); false } => (), std::option::Option::None => render(slot), Some(_) => () } Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a guard binding reaches an overlapping arm",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let mut slot = None; \
+                 match x { Some(_) if { slot = Some(&repo); false } => (), _ => render(slot) } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a known value clears through a single alias",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = Some(repo); { let target = &mut slot; *target = None; } render(slot); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: an alias of two places does not clear either",
+            "async fn h(repo: PgPostRepository, other: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut left = Some(repo); let mut right = Some(other); \
+                 { let target = if flag { &mut left } else { &mut right }; *target = None; } render(left); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an alias of a part does not clear the whole",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut pair = (Some(repo), None); { let target = &mut pair.1; *target = None; } render(pair); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an opaque value through an alias keeps the handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = Some(repo); { let target = &mut slot; *target = make(); } render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn part_alias_writes_unsafe_and_method_aliases() {
+    check_handlers(&[
+        (
+            "guard: a write through a part alias keeps the owner a container",
+            "async fn h(first: PgPostRepository, second: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = vec![first]; { let target = &mut repos[0]; *target = second; } \
+                 repos.refresh_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a write through a whole alias stores the value",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; { let target = &mut slot; *target = Some(repo); } \
+                 let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an alias from an unsafe block aliases its place",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); \
+                 { let target: &mut Vec<PgPostRepository> = unsafe { &mut left }; #[query_cost(0)] target.push(repo); } \
+                 let _ = left[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an alias from a mut method aliases its receiver",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut left = vec![make()]; { let target = left.get_mut(0).unwrap(); *target = repo; } \
+                 let _ = left[0].find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn only_std_names_are_trusted() {
+    check_handlers(&[
+        (
+            "guard: a user type named Vec gets no std methods",
+            "async fn h(repos: custom::Vec<PgPostRepository>, repo: PgPostRepository) -> AutumnResult<usize> { \
+                 repos.push(repo).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a std path to Vec keeps its methods",
+            "async fn h(repos: std::vec::Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = repos.into_iter().count(); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a user constructor path named Vec is not std",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = custom::Vec::<PgPostRepository>::new(); repos.push(repo).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a local macro named vec is opaque",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 macro_rules! vec { ($r:expr) => { $r.find_all().await? }; } let _ = vec![repo]; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a qualified user vec macro is opaque",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let _ = custom::vec![repo]; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a std path to vec stays a vector",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let repos = std::vec![repo]; let _ = repos; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a local macro named format is opaque",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 macro_rules! format { ($r:expr) => { $r.find_all().await? }; } let _ = format!(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a user function named drop is opaque",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 custom::drop(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a local function named drop is opaque",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 fn drop(r: PgPostRepository) { let _ = r; } drop(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "std::mem::drop stays free",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 std::mem::drop(repo); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn awaited_container_methods_are_application_methods() {
+    check_handlers(&[
+        (
+            "guard: an awaited container method is an application method",
+            "async fn h(mut repos: Vec<PgPostRepository>, repo: PgPostRepository) -> AutumnResult<usize> { \
+                 repos.push(repo).await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a stored container method result that is awaited",
+            "async fn h(mut repos: Vec<PgPostRepository>, repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = repos.push(repo); pending.await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an awaited len on handles is an application method",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = repos.len().await; Ok(n) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a self container method that is not awaited stays free",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = repos.into_iter().count(); render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a future taken out of an Option is still a future",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = Some(repo.find_all()); let _ = slot.take().unwrap().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn question_mark_sides_and_call_borrows() {
+    check_handlers(&[
+        (
+            "? on a Result takes its Ok side",
+            "async fn h(result: Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = result?; render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: ? on a Result of a handle gives the handle",
+            "async fn h(result: Result<PgPostRepository, Error>) -> AutumnResult<usize> { \
+                 let repo = result?; let _ = repo.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an alias an invoked closure gives back aliases its place",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); \
+                 { let target: &mut Vec<PgPostRepository> = (|x| x)(&mut left); #[query_cost(0)] target.push(repo); } \
+                 let _ = left[0].find_all().await?; Ok(0) }",
+            // A call may give back a part, so `left` nests the handle.
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a function given a mut borrow may give it back",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); \
+                 { let target: &mut Vec<PgPostRepository> = pick(&mut left); #[query_cost(0)] target.push(repo); } \
+                 let _ = left[0].find_all().await?; Ok(0) }",
+            // A call may give back a part, so `left` nests the handle.
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an entry value aliases its map",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut groups = HashMap::new(); \
+                 { let list: &mut Vec<PgPostRepository> = groups.entry(1).or_default(); list.push(repo); } \
+                 render(groups); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn wrapped_async_outputs_and_iterator_borrows() {
+    check_handlers(&[
+        (
+            "guard: a block-wrapped async block keeps its output",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = { async move { repo } }; let alias = pending.await; \
+                 let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an if of async blocks keeps their output",
+            "async fn h(repo: PgPostRepository, other: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let pending = if flag { async move { repo } } else { async move { other } }; \
+                 let alias = pending.await; let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an iterator element borrows its container",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; { let target = slots.iter_mut().next().unwrap(); *target = Some(repo); } \
+                 render(slots); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a for element borrows its container",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; for target in slots.iter_mut() { *target = Some(repo.clone()); } \
+                 render(slots); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a callback element borrows its container",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; slots.iter_mut().for_each(|t| *t = Some(repo.clone())); \
+                 render(slots); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a for element over a mut borrow borrows its container",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; for target in &mut slots { *target = Some(repo.clone()); } \
+                 render(slots); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn stored_async_closures_keep_their_output() {
+    check_handlers(&[
+        (
+            "guard: a stored async closure keeps its output",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let make = move || async move { repo }; let alias = make().await; \
+                 let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a stored closure of plain values stays plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let make = || async { 1 }; let n = make().await; render(n); let _ = repo; Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn loop_builders_labeled_breaks_and_clear() {
+    check_handlers(&[
+        (
+            "a loop that breaks with a builder costs one when awaited",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = loop { break repo.scoped(); }; pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a loop that breaks with a builder and another future is not known",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let pending = loop { if flag { break repo.scoped(); } break repo.find(1); }; pending.await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a labeled break with an opaque value does not clear",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut slot = Some(repo); slot = 'pick: { if flag { break 'pick make(); } None }; \
+                 let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a labeled break with a builder is pending",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let pending = 'pick: { if flag { break 'pick repo.scoped(); } repo.scoped() }; pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "clear borrows a container",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = vec![repo]; repos.clear(); render(repos); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: declared stores after clear keep the element type",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = vec![repo]; #[query_cost(0)] repos.clear(); \
+                 #[query_cost(0)] repos.push(make_repo()); \
+                 let _ = repos[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: clear through an alias does not clear the owner",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut left = vec![repo]; let mut right = Vec::new(); \
+                 { let target = if flag { &mut left } else { &mut right }; target.clear(); } render(left); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn part_alias_stores_nest_and_qualified_none_clears() {
+    check_handlers(&[
+        (
+            "guard: a store through a part alias nests the owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; \
+                 { let target: &mut Option<PgPostRepository> = &mut slots[0]; target.insert(repo); } \
+                 slots[0].refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a store through a typed whole alias keeps the owner a carrier",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut repos = Vec::new(); \
+                 { let slot: &mut Vec<PgPostRepository> = &mut repos; #[query_cost(0)] slot.push(repo); } \
+                 let _ = repos[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a qualified None clears a declared Option",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot: Option<PgPostRepository> = Some(repo); slot = std::option::Option::None; \
+                 render(slot); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a user None path stays opaque",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot: Option<PgPostRepository> = Some(repo); slot = custom::None; \
+                 render(slot); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn only_std_result_has_sides_and_unsafe_builders() {
+    check_handlers(&[
+        (
+            "guard: a user Result type has no known sides",
+            "async fn h(result: custom::Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 if let custom::Result::Ok(repo) = result { let _ = repo.find_all().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a std Result keeps its sides",
+            "async fn h(result: std::result::Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 if let Ok(n) = result { render(n); } Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "an unsafe block of a builder costs one when awaited",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = unsafe { repo.scoped() }; pending.await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn block_wrapped_holders_and_exclusive_guards() {
+    check_handlers(&[
+        (
+            "guard: a block-wrapped closure that captures a handle holds it",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let make = { move || repo }; let alias = make(); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an if of holders holds",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let ctx = if flag { Ctx { repo } } else { Ctx::empty() }; render(ctx); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an unsafe block of nested values is nested",
+            "async fn h(lists: Vec<Vec<PgPostRepository>>) -> AutumnResult<usize> { \
+                 let inner = unsafe { lists }; inner.refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guards on exclusive std variants are not summed",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let _ = match x { std::option::Option::Some(_) if repo.a().await? => (), std::option::Option::None if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: guards on bare variant names add up",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let _ = match x { Some(_) if repo.a().await? => (), None if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: guards on overlapping patterns are summed",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let _ = match x { Some(_) if repo.a().await? => (), Some(_) if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: a keyless guard adds to a variant guard",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let _ = match x { y if repo.a().await? => { let _ = y; } Some(_) if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: variants of different owners add up",
+            "async fn h(repo: PgPostRepository, x: E) -> AutumnResult<usize> { \
+                 let _ = match x { a::E::V(_) if repo.a().await? => (), b::E::W(_) if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+    ]);
+}
+
+#[test]
+fn destructuring_assignments_bind_fields() {
+    check_handlers(&[
+        (
+            "guard: a struct destructuring assignment binds its fields",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; Ctx { repo: slot } = Ctx { repo: Some(repo) }; \
+                 let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a tuple-struct destructuring assignment binds its fields",
+            "async fn h(w: (Option<PgPostRepository>, i64)) -> AutumnResult<usize> { \
+                 let mut slot = None; Wrapper(slot, _) = w; \
+                 let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a destructuring assignment from a name binds its fields",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let ctx = Ctx { repo: Some(repo), n: 1 }; let mut slot = None; Ctx { repo: slot, .. } = ctx; \
+                 let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a plain field of a destructuring assignment stays plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut n = 0; Ctx { n, .. } = Ctx { repo: Some(repo), n: 1 }; render(n); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn evaluation_order_and_method_argument_borrows() {
+    check_handlers(&[
+        (
+            "guard: a for element is read after its iterable runs",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut rows = Vec::new(); for row in { rows.push(repo); rows } { row.find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a method result borrows its mut arguments",
+            "async fn h(repo: PgPostRepository, picker: Picker) -> AutumnResult<usize> { \
+                 let mut left = Vec::new(); \
+                 { let target: &mut Vec<PgPostRepository> = picker.pick(&mut left); #[query_cost(0)] target.push(repo); } \
+                 render(left); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a store reads its argument after the argument runs",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Vec::new(); let mut dest = Vec::new(); \
+                 dest.push({ source.push(repo); source.pop().unwrap() }); render(dest); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a call stores into a mut argument after the arguments run",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Vec::new(); let mut dest = Vec::new(); \
+                 fill(&mut dest, { source.push(repo); source.pop().unwrap() }); render(dest); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn writes_through_temporary_borrows() {
+    check_handlers(&[
+        (
+            "guard: a write through a temporary borrow reaches its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; *slots.get_mut(0).unwrap() = Some(repo); render(slots); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a store through a temporary borrow reaches its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut lists = vec![Vec::new()]; lists.get_mut(0).unwrap().push(repo); render(lists); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a field write through a temporary borrow reaches its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut ctxs = vec![Ctx::default()]; ctxs.last_mut().unwrap().repo = Some(repo); render(ctxs); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn destructured_borrows_closure_params_and_chain_store_order() {
+    check_handlers(&[
+        (
+            "guard: a destructured borrow keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None, None]; { let (left, _) = slots.split_at_mut(1); left[0] = Some(repo); } \
+                 render(slots); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an invoked closure parameter borrows its mut argument",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut list = Vec::new(); (|slot: &mut Vec<PgPostRepository>| slot.push(repo))(&mut list); \
+                 render(list); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: each store in a chain follows its own arguments",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); let mut dest = Vec::new(); \
+                 dest.insert(0, source.unwrap()).clone_from(&{ source = None; 1 }); render(dest); Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn imported_variant_spellings_are_not_std() {
+    check_handlers(&[
+        (
+            "guard: renamed imports of one variant overlap",
+            "async fn h(repo: PgPostRepository, x: E) -> AutumnResult<usize> { \
+                 use E::V as Some; use E::V as Ok; \
+                 let _ = match x { Some(_) if repo.a().await? => (), Ok(_) if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: an imported None spelling is not std",
+            "async fn h(repo: PgPostRepository, x: E) -> AutumnResult<usize> { \
+                 use E::V as None; \
+                 let _ = match x { None if repo.a().await? => (), Some(_) if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: a local Option enum is not std",
+            "async fn h(repo: PgPostRepository, x: Option) -> AutumnResult<usize> { \
+                 enum Option { Some(i64), None } \
+                 let _ = match x { Option::Some(_) if repo.a().await? => (), Option::None if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: a glob import may give a std spelling",
+            "async fn h(repo: PgPostRepository, x: E) -> AutumnResult<usize> { \
+                 use E::*; \
+                 let _ = match x { Some(_) if repo.a().await? => (), None if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: an imported Some is not a std constructor",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 use custom::Many::Item as Some; \
+                 let many = Some(repo); let _ = many.map(|r| r.find_all()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an imported Arc is not a std smart pointer",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 use custom::Arc; \
+                 let shared = Arc::new(repo); shared.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: bare variant names may be module aliases",
+            "async fn h(repo: PgPostRepository, x: E) -> AutumnResult<usize> { \
+                 let _ = match x { Some(_) if repo.a().await? => (), Ok(_) if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "std variants without imports stay exclusive",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 let _ = match x { core::option::Option::Some(_) if repo.a().await? => (), core::option::Option::None if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn stored_closures_store_their_captures() {
+    check_handlers(&[
+        (
+            "guard: a capturing closure fills a mutable argument",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut list = Vec::new(); \
+                 let mut fill = |slot: &mut Vec<PgPostRepository>| slot.push(repo.clone()); \
+                 fill(&mut list); list[0].find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a capturing closure fills a borrowed argument",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut list = Vec::new(); let target = &mut list; \
+                 let mut fill = |slot: &mut Vec<PgPostRepository>| slot.push(repo.clone()); \
+                 fill(target); list[0].find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a closure without a handle leaves its argument plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut list: Vec<i64> = Vec::new(); \
+                 let mut fill = |slot: &mut Vec<i64>| slot.push(1); \
+                 fill(&mut list); render(list); let _ = repo; Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn try_blocks_and_aggregate_borrows() {
+    check_handlers(&[
+        (
+            "guard: a question mark leaves the try block only",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; \
+                 let _: Result<(), ()> = try { slot = Some(repo); Err(())?; slot = None; }; \
+                 slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: code after a try block runs after its question mark",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let _: Result<(), ()> = try { Err(())?; loop {} }; \
+                 repo.a().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a return in a try block leaves the function",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let _: Result<(), ()> = try { if flag { return Ok(0); } }; \
+                 repo.a().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a tuple keeps the borrow of its part",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let refs = (&mut slot,); *refs.0 = Some(repo); drop(refs); \
+                 slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an array keeps the borrows of its elements",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut a = None; let mut b = None; let refs = [&mut a, &mut b]; \
+                 *refs[1] = Some(repo); drop(refs); b.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a field taken from a tuple keeps its borrow",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let refs = (&mut slot,); let target = refs.0; \
+                 *target = Some(repo); drop(target); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a field taken from a struct keeps its borrow",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let refs = Refs { a: &mut slot }; let target = refs.a; \
+                 *target = Some(repo); drop(target); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a raw pointer keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = &raw mut slot; \
+                 unsafe { *target = Some(repo); } slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: addr_of_mut keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = std::ptr::addr_of_mut!(slot); \
+                 unsafe { *target = Some(repo); } slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a bare addr_of_mut keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = addr_of_mut!(slot); \
+                 unsafe { *target = Some(repo); } slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a struct update keeps the borrows of its base",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let base = Ctx { slot: &mut slot, n: 0 }; \
+                 let refs = Ctx { n: 1, ..base }; *refs.slot = Some(repo); drop(refs); \
+                 slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a tuple write does not clear its target",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = Some(repo); let refs = (&mut slot, 1); *refs.0 = None; drop(refs); \
+                 slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn later_parts_do_not_erase_earlier_reads() {
+    check_handlers(&[
+        (
+            "guard: a later argument does not erase an earlier one",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); \
+                 helper(source.unwrap(), { source = None; }).await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a later method argument does not erase an earlier one",
+            "async fn h(repo: PgPostRepository, svc: Service) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); \
+                 svc.helper(source.unwrap(), { source = None; }).await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a method argument does not erase its receiver",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); \
+                 source.unwrap().find_all_by({ source = None; 1 }).await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an assignment runs its value before its place",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); let mut rows = vec![Vec::new()]; \
+                 rows[{ source = None; 0 }] = source.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an assignment reads its value before its place runs",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); let mut slots = vec![None]; \
+                 slots[{ source = None; 0 }] = source; \
+                 slots[0].as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a later method argument does not erase what an earlier one gained",
+            "async fn h(repo: PgPostRepository, sink: Sink) -> AutumnResult<usize> { \
+                 let mut source = None; \
+                 sink.consume({ source = Some(repo); source.unwrap() }, { source = None }).await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an invoked closure takes each argument as it ran",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = None; \
+                 (|r, _| async move { r.find_all().await })\
+                 ({ source = Some(repo); source.unwrap() }, { source = None }).await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an explicit reborrow points to its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; \
+                 { let target = &mut *slots.get_mut(0).unwrap(); *target = Some(repo); } \
+                 slots[0].as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a borrow keeps its owner through a question mark",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; let target = pick(&mut slots)?; \
+                 *target = Some(repo); slots[0].as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a borrow keeps its owner through an await",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; let target = pick(&mut slots).await; \
+                 *target = Some(repo); slots[0].as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a clear in one statement still holds in the next",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); source = None; render(source); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn only_the_std_err_binds_a_plain_error() {
+    check_handlers(&[
+        (
+            "guard: a handle type's own Err variant binds the handle",
+            "async fn h(repo: TaggedRepository) -> AutumnResult<usize> { \
+                 match repo { TaggedRepository::Err(r) => { r.find_all().await?; } _ => {} } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an imported Err variant binds the handle",
+            "async fn h(repo: TaggedRepository) -> AutumnResult<usize> { \
+                 use TaggedRepository::Err; \
+                 match repo { Err(r) => { r.find_all().await?; } _ => {} } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "the std Err of a handle result binds the error",
+            "async fn h(res: Result<PgPostRepository, AppError>) -> AutumnResult<usize> { \
+                 match res { Err(e) => render(e), Ok(_) => () } Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn annotations_with_local_names_are_not_trusted() {
+    check_handlers(&[
+        (
+            "guard: an imported Result has no std sides",
+            "async fn h(other: custom::Result<i64, PgPostRepository>) -> AutumnResult<usize> { \
+                 use custom::Result; \
+                 let r: Result<i64, PgPostRepository> = other; \
+                 match r { Result::Ok(x) => { x.find_all().await?; } _ => {} } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an imported Vec alias is not a plain std type",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 use custom::Vec; \
+                 let v: Vec<i64> = vec![repo]; v[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a glob import untrusts annotations",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 use custom::*; \
+                 let v: Vec<i64> = vec![repo]; v[0].find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a local union with a std name is not plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 union Vec { inner: *const PgPostRepository } \
+                 let hidden: Vec = Vec { inner: &repo as *const _ }; \
+                 unsafe { (&*hidden.inner).find_all().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a local const with a std variant name is not std",
+            "async fn h(repo: PgPostRepository, x: Option<i64>) -> AutumnResult<usize> { \
+                 const None: Option<i64> = Some(1); \
+                 let _ = match x { std::option::Option::Some(_) if repo.a().await? => (), \
+                 None if repo.b().await? => (), _ => () }; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "a parameter type is read outside the body's imports",
+            "async fn h(res: Result<PgPostRepository, AppError>) -> AutumnResult<usize> { \
+                 use custom::Result; \
+                 match res { Err(e) => render(e), Ok(_) => () } Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a qualified type with a std name is not plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let hidden: custom::Vec<i64> = custom::Vec { inner: repo, value: 0 }; \
+                 hidden.inner.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a std path annotation stays plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let v: std::vec::Vec<i64> = vec![1]; render(v); let _ = repo; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a std annotation stays plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let v: Vec<i64> = vec![1]; render(v); let _ = repo; Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn try_block_values_keep_handles() {
+    check_handlers(&[
+        (
+            "guard: a try block's borrow keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let wrapped: Result<_, ()> = try { &mut slot }; \
+                 let target = wrapped?; *target = Some(repo); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a try block's value keeps its handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let wrapped: Result<_, ()> = try { repo }; let alias = wrapped?; \
+                 alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an unannotated try block's value keeps its handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let wrapped = try { repo }; let alias = wrapped?; alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn compound_assignments_casts_and_ranges() {
+    check_handlers(&[
+        (
+            "guard: a compound assignment may run its value first",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); let mut totals = vec![0]; \
+                 totals[{ source = None; 0 }] += source.unwrap().count().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a compound assignment may run its place first",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = None; let mut totals = vec![Total::default()]; \
+                 totals[{ source = Some(repo); 0 }] += source.unwrap().count().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a pointer cast keeps the handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let ptr = &repo as *const PgPostRepository; \
+                 unsafe { (&*ptr).find_all().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a dereferenced holder keeps its handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let ctx = Ctx { inner: repo }; let borrowed = &ctx; \
+                 (*borrowed).inner.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a dereferenced carrier keeps its handles",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let borrowed = &repos; (*borrowed).refresh_all().await; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a range keeps the handle",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let wrapped = repo..; wrapped.start.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn async_blocks_keep_their_borrows() {
+    check_handlers(&[
+        (
+            "guard: an awaited async block keeps its borrow",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = async { &mut slot }.await; \
+                 *target = Some(repo); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an async block's returned borrow is kept",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let mut slot = None; let mut other = None; \
+                 let target = async { if flag { return &mut slot; } &mut other }.await; \
+                 *target = Some(repo); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an async block's local borrow is kept",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = async { let r = &mut slot; r }.await; \
+                 *target = Some(repo); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn aggregate_reads_and_moved_borrows() {
+    check_handlers(&[
+        (
+            "guard: a later tuple element does not erase an earlier one",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); \
+                 let wrapped = (source.unwrap(), { source = None; 0 }); \
+                 wrapped.0.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a later struct field does not erase an earlier one",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); \
+                 let wrapped = Ctx { db: source.unwrap(), n: { source = None; 0 } }; \
+                 wrapped.db.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a raw pointer parameter is a handle",
+            "async fn h(ptr: *const PgPostRepository) -> AutumnResult<usize> { \
+                 unsafe { (&*ptr).find_all().await?; } Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a closure returning a captured borrow keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let alias = &mut slot; let make = move || alias; \
+                 let target = make(); *target = Some(repo); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a vec of raw pointers keeps their owners",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let refs = vec![&raw mut slot]; let target = refs[0]; \
+                 unsafe { *target = Some(repo); } slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a range of borrows keeps their owners",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let mut other = None; let refs = (&mut slot)..(&mut other); \
+                 let target = refs.start; *target = Some(repo); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a repeated raw pointer keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let refs = [&raw mut slot; 2]; let target = refs[1]; \
+                 unsafe { *target = Some(repo); } slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an invoked closure's result keeps an earlier argument",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); \
+                 let alias = (|r, _| r)(source.unwrap(), { source = None; 0 }); \
+                 alias.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a later vec element does not erase an earlier one",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(Ctx { inner: Some(repo) }); \
+                 let wrapped = vec![source.unwrap(), { source = None; Ctx { inner: None } }]; \
+                 wrapped[0].inner.as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a range end does not erase its start",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(Ctx { inner: Some(repo) }); \
+                 let wrapped = (source.unwrap())..({ source = None; Ctx { inner: None } }); \
+                 wrapped.start.inner.as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a later plain vec element does not erase an earlier read",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); \
+                 let wrapped = vec![source.unwrap(), { source = None; make() }]; \
+                 wrapped[0].find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a plain range end does not erase its start's read",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut source = Some(repo); \
+                 let wrapped = (source.unwrap())..({ source = None; make() }); \
+                 wrapped.start.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a borrow moved out by a dereference keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let boxed = Box::new(&mut slot); let target = *boxed; \
+                 *target = Some(repo); slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn index_reads_its_base_first() {
+    check_handlers(&[(
+        "guard: an index does not erase what its base read",
+        "async fn h(repo: PgPostRepository, list: Repos) -> AutumnResult<usize> { \
+             let mut source = Some(&repo); \
+             let alias = &source.unwrap()[{ source = None; 0 }]; \
+             alias.find_all().await?; let _ = list; Ok(0) }",
+        Expect::Exact(1),
+    )]);
+}
+
+#[test]
+fn option_insert_and_map_or_else() {
+    check_handlers(&[
+        (
+            "guard: Option::insert borrows its receiver",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = slot.insert(None); *target = Some(repo); \
+                 slot.unwrap().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: make_contiguous borrows its receiver",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = VecDeque::from([None]); let slice = slots.make_contiguous(); \
+                 slice[0] = Some(repo); slots[0].as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: as_mut_slice borrows its receiver",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = vec![None]; let slice = slots.as_mut_slice(); \
+                 slice[0] = Some(repo); slots[0].as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a mutable callback parameter borrows the receiver",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = HashMap::new(); slots.insert(0, None); \
+                 slots.retain(|_, slot| { *slot = Some(&repo); true }); \
+                 slots[&0].unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a lock guard borrows its lock",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let slots = Mutex::new(None); \
+                 { let mut target = slots.lock().unwrap(); *target = Some(repo); } \
+                 let r = slots.lock().unwrap().clone().unwrap(); r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a write guard borrows its lock",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let slots = RwLock::new(None); \
+                 { let mut target = slots.write().await; *target = Some(repo); } \
+                 let r = slots.read().await.clone().unwrap(); r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "map_or_else runs one of its callbacks",
+            "async fn h(res: Result<&PgPostRepository, &PgPostRepository>) -> AutumnResult<usize> { \
+                 let _fut = res.map_or_else(|r| r.find_all(), |r| r.find_all()); Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn pointer_methods_keep_their_referents() {
+    check_handlers(&[
+        (
+            "a raw pointer cast keeps its referent",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = (&raw mut slot).cast::<Option<PgPostRepository>>(); unsafe { *target = Some(repo); } let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a pointer offset keeps its referent",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = (&mut slot as *mut Option<PgPostRepository>).add(0); unsafe { *target = Some(repo); } let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a method on a borrow keeps its referent",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = (&mut slot).as_deref_mut_like(); *target = Some(repo); let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a pointer from a call keeps its referent",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slot = None; let target = std::ptr::from_mut(&mut slot).cast::<Option<PgPostRepository>>(); unsafe { *target = Some(repo); } let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an UnsafeCell pointer points into the cell",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let cell = UnsafeCell::new(None); let ptr = cell.get(); unsafe { *ptr = Some(repo); } let r = unsafe { (&*cell.get()).as_ref().unwrap() }; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a Cell pointer points into the cell",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let cell = Cell::new(None); let ptr = cell.as_ptr(); unsafe { *ptr = Some(repo); } let r = cell.take().unwrap(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a plain method result on a plain place stays plain",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let n = ids.len(); repo.a().await?; Ok(n) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an Arc clone shares its source",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let slot = Arc::new(Mutex::new(None)); let twin = slot.clone(); *twin.lock().unwrap() = Some(repo); let _ = slot.lock().unwrap().take().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a string copy does not point into its source",
+            "async fn h(repo: PgPostRepository, name: String) -> AutumnResult<usize> { \
+                 let mut copy = name.to_string(); copy += repo; render(&name); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a const raw pointer to a cell keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let cell = UnsafeCell::new(None); let ptr = UnsafeCell::raw_get(&raw const cell); unsafe { *ptr = Some(repo); } let r = unsafe { (&*cell.get()).as_ref().unwrap() }; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "addr_of keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let cell = UnsafeCell::new(None); let ptr = UnsafeCell::raw_get(addr_of!(cell)); unsafe { *ptr = Some(repo); } let r = unsafe { (&*cell.get()).as_ref().unwrap() }; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a shared borrow cast to a pointer keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let cell = UnsafeCell::new(None); let ptr = UnsafeCell::raw_get(&cell as *const _); unsafe { *ptr = Some(repo); } let r = unsafe { (&*cell.get()).as_ref().unwrap() }; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a shared borrow of a cell keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let cell = UnsafeCell::new(None); let view = &cell; let ptr = view.get(); unsafe { *ptr = Some(repo); } let r = unsafe { (&*cell.get()).as_ref().unwrap() }; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a shared view of plain data stays plain",
+            "async fn h(repo: PgPostRepository, names: Vec<String>) -> AutumnResult<usize> { \
+                 let view = &names; render(view); repo.a().await?; Ok(names.len()) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a shared ref binding keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let slots = Mutex::new(None); let ref alias = slots; *alias.lock().unwrap() = Some(repo); let _ = slots.lock().unwrap().as_ref().unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a shared ref in a pattern keeps its owner",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pair = (UnsafeCell::new(None), 0); let (ref cell, _) = pair; unsafe { *cell.get() = Some(repo); } let r = unsafe { (&*pair.0.get()).as_ref().unwrap() }; let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn operators_on_handles_and_exits_in_arguments() {
+    check_handlers(&[
+        (
+            "an overloaded operator handed the handle is reported",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = repo + (); pending.await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an overloaded unary operator handed the handle is reported",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let pending = -repo; pending.await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a comparison returns a bool, not a future",
+            "async fn h(repo: PgPostRepository, other: PgPostRepository) -> AutumnResult<usize> { \
+                 let _ = repo == other; Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "plain arithmetic is not reported",
+            "async fn h(repo: PgPostRepository, n: usize) -> AutumnResult<usize> { \
+                 let m = n + 1; repo.a().await?; Ok(m) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a fold accumulator from a plain seed is plain",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let n = repos.into_iter().fold(0, |n, _| n + 1); Ok(n) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a fold element is still a handle",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = repos.into_iter().fold((), |_, r| r + ()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a fold accumulator seeded with the handle is a handle",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let _ = ids.iter().fold(repo, |acc, _| acc + ()); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a fold accumulator the closure makes a handle is a handle",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let _ = repos.into_iter().fold(None, |acc, r| { let _ = acc + (); Some(r) }); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a return in an immediate closure argument skips the code after the call",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 (|_| ())(if flag { return Ok(repo.a().await?); } else { 0 }); repo.b().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a return in a vec! element skips the code after it",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let _ = vec![if flag { return Ok(repo.a().await?); } else { 0 }]; repo.b().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a fold seeded with the handle gives it",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let r = ids.iter().fold(repo, |acc, _| acc); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an earlier method in a chain runs before an argument returns",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let ctx = Ctx { repo }; ctx.refresh_all().get(return Ok(0)); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an earlier query in a chain runs before an argument returns",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let _ = repo.find_all().await?.get(if flag { return Ok(0) } else { 0 }); repo.b().await?; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "guard: a method whose argument returns does not run",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let _ = repo.find(return Ok(0)).await?; Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn impl_connections_and_exits_in_arguments() {
+    check_handlers(&[
+        (
+            "a Db transaction runs its callback once",
+            "async fn h(mut conn: Db) -> AutumnResult<usize> { \
+                 conn.transaction(|c| async move { let _ = posts::table.load(&mut *c).await?; Ok(()) }).await?; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "an impl AsyncConnection transaction runs its callback once",
+            "async fn h(mut conn: impl AsyncConnection) -> AutumnResult<usize> { \
+                 conn.transaction(|c| async move { let _ = posts::table.load(&mut *c).await?; Ok(()) }).await?; Ok(0) }",
+            Expect::Exact(2),
+        ),
+        (
+            "a return in a call argument skips the code after the call",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 consume(if flag { return Ok(repo.a().await?); } else { 0 }); repo.b().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a return in a method argument skips the code after the call",
+            "async fn h(repo: PgPostRepository, flag: bool, sink: Sink) -> AutumnResult<usize> { \
+                 sink.consume(if flag { return Ok(repo.a().await?); } else { 0 }); repo.b().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+    ]);
+}
+
+#[test]
+fn shadowing_items_are_scoped_to_their_block() {
+    check_handlers(&[
+        (
+            "an import in an inner block does not reach later statements",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 { use custom::Some; } let slot = Some(repo); let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "a glob import in a branch does not reach later statements",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 if flag { use custom::*; } let slot = Some(repo); let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an import shadows its own block",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 { use custom::Some; let slot = Some(repo); let _ = slot.unwrap().find_all().await?; } Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an import shadows its whole block, before it too",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let slot = Some(repo); use custom::Some; let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a value from a block with an import keeps the import",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let slot = { use custom::Some; Some(repo) }; let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an import in one branch does not reach its sibling",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let slot = if flag { use custom::Some; None } else { Some(repo) }; let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: an import reaches its own branch's value",
+            "async fn h(repo: PgPostRepository, flag: bool) -> AutumnResult<usize> { \
+                 let slot = if flag { use custom::Some; Some(repo) } else { None }; let _ = slot.unwrap().find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a body alias of a std module is not std",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 use custom_helpers as mem; mem::drop(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a body alias named std is not std",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 use custom_helpers as std; std::mem::drop(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: std::mem::drop is std",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 std::mem::drop(repo); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a drop under a path not rooted at std is not std",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 mem::drop(repo); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a bare drop is std",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 drop(repo); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: core::mem::drop is std",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 core::mem::drop(repo); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a type path not rooted at std is not std",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let wrapped: vec::Vec<i64> = vec::Vec { repo }; let _ = wrapped.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a type path rooted at std is std",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let ids: std::vec::Vec<i64> = repos.into_iter().map(|r| r.id).collect(); render(ids); Ok(0) }",
+            Expect::Exact(0),
+        ),
+    ]);
+}
+
+#[test]
+fn exempt_methods_keep_their_handle() {
+    check_handlers(&[
+        (
+            "an exempt method handed the handle may give it back",
+            "async fn h(repo: PgPostRepository, helper: Helper) -> AutumnResult<usize> { \
+                 #[query_exempt(reason = \"identity only\")] let alias = make_helper().identity(repo); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a scalar method handed the handle borrows its receiver",
+            "async fn h(repo: PgPostRepository, repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let found = repos.as_slice().contains(&repo); render(found); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: a plain method handed only plain values gives a plain value",
+            "async fn h(repo: PgPostRepository, helper: Helper, n: usize) -> AutumnResult<usize> { \
+                 let m = helper.double(n); repo.a().await?; Ok(m) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an exempt unknown method on a container may give a part",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 #[query_exempt(reason = \"identity only\")] let alias = repos.into_repo(); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an exempt user method with a scalar name may give the handle back",
+            "async fn h(repo: PgPostRepository, helper: Helper) -> AutumnResult<usize> { \
+                 #[query_exempt(reason = \"identity only\")] let alias = make_helper().len(repo); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn exempt_calls_keep_their_handle() {
+    check_handlers(&[
+        (
+            "an exempt helper may give its handle back",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 #[query_exempt(reason = \"identity only\")] let alias = identity(repo); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an exempt path helper may give its handle back",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 #[query_exempt(reason = \"identity only\")] let alias = util::identity(&repo); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "guard: an annotated awaited finder gives rows",
+            "async fn h(mut db: Db) -> AutumnResult<usize> { \
+                 #[query_cost(1)] let posts = Post::published(&mut db).await?; render(&posts); Ok(0) }",
+            Expect::Exact(1),
+        ),
+        (
+            "guard: a helper handed only plain values gives a plain value",
+            "async fn h(repo: PgPostRepository, ids: Vec<i64>) -> AutumnResult<usize> { \
+                 let n = count(&ids); repo.a().await?; Ok(n) }",
+            Expect::Exact(1),
+        ),
+        (
+            "an exempt store through an entry reaches its map",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let mut slots = HashMap::new(); #[query_exempt(reason = \"storage only\")] slots.entry(0).or_insert(repo); let _ = slots[&0].find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "split_off borrows the Vec of handles",
+            "async fn h(mut repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let mut rest = repos.split_off(1); let r = rest.pop().unwrap(); let _ = r.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "the result of std::mem::drop is plain",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let done = std::mem::drop(repo); consume(done); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: the result of a bare drop may be a user function's",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 let done = drop(repo); consume(done); Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "a BinaryHeap annotation of plain parts is plain",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let ids: BinaryHeap<i64> = repos.into_iter().map(|r| r.id).collect(); render(ids); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "a LinkedList annotation of plain parts is plain",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let ids: LinkedList<i64> = repos.into_iter().map(|r| r.id).collect(); render(ids); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "guard: a Vec annotation of plain parts is plain",
+            "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                 let ids: Vec<i64> = repos.into_iter().map(|r| r.id).collect(); render(ids); Ok(0) }",
+            Expect::Exact(0),
+        ),
+        (
+            "an exempt operator may give its handle back",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 #[query_exempt(reason = \"identity only\")] let alias = repo + (); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an exempt unary operator may give its handle back",
+            "async fn h(repo: PgPostRepository) -> AutumnResult<usize> { \
+                 #[query_exempt(reason = \"identity only\")] let alias = -repo; let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "get_or_insert borrows the Option",
+            "async fn h(repo: PgPostRepository, mut slot: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 let alias = slot.get_or_insert(repo); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+        (
+            "an exempt unknown container method may give a part",
+            "async fn h(repo: PgPostRepository, mut slot: Option<PgPostRepository>) -> AutumnResult<usize> { \
+                 #[query_exempt(reason = \"ext\")] let alias = slot.custom_ext(repo); let _ = alias.find_all().await?; Ok(0) }",
+            Expect::Unbounded,
+        ),
+    ]);
+}
+
+#[test]
+fn each_container_type_has_its_own_methods() {
+    // `(parameter type, call)`: the type has no such method, so an
+    // extension trait gives it, and it may query.
+    let missing = [
+        ("VecDeque<PgPostRepository>", "repos.sort()"),
+        ("LinkedList<PgPostRepository>", "repos.get(0)"),
+        ("BinaryHeap<PgPostRepository>", "repos.insert(0)"),
+        ("Vec<PgPostRepository>", "repos.push_back()"),
+        ("[PgPostRepository; 2]", "repos.push()"),
+        ("&[PgPostRepository]", "repos.clear()"),
+        ("BTreeMap<i64, PgPostRepository>", "repos.reserve(1)"),
+        ("BTreeSet<PgPostRepository>", "repos.drain()"),
+        ("BTreeMap<i64, PgPostRepository>", "repos.capacity()"),
+        ("LinkedList<PgPostRepository>", "repos.capacity()"),
+    ];
+    // The type has the method and it takes `self`, so it issues nothing.
+    // A method that borrows is reported: see
+    // `a_container_method_that_borrows_may_be_a_trait_method`.
+    let present = [
+        ("Vec<PgPostRepository>", "repos.into_iter().count()"),
+        ("VecDeque<PgPostRepository>", "repos.into_iter().count()"),
+        ("LinkedList<PgPostRepository>", "repos.into_iter().count()"),
+        ("BinaryHeap<PgPostRepository>", "repos.into_iter().count()"),
+        ("[PgPostRepository; 2]", "repos.into_iter().count()"),
+        ("HashSet<PgPostRepository>", "repos.into_iter().count()"),
+        ("BTreeSet<PgPostRepository>", "repos.into_iter().count()"),
+        (
+            "HashMap<i64, PgPostRepository>",
+            "repos.into_values().count()",
+        ),
+        (
+            "BTreeMap<i64, PgPostRepository>",
+            "repos.into_keys().count()",
+        ),
+        ("Option<PgPostRepository>", "repos.is_some_and(|_| false)"),
+        (
+            "Result<PgPostRepository, AppError>",
+            "repos.is_ok_and(|_| false)",
+        ),
+    ];
+    let handler = |ty: &str, call: &str| {
+        format!(
+            "async fn h(mut repos: {ty}, other: PgPostRepository) -> AutumnResult<usize> \
+                 {{ let _ = {call}; Ok(0) }}"
+        )
+    };
+    // An element taken by a `self` method is a handle.
+    let deque = "async fn h(repos: VecDeque<PgPostRepository>, more: VecDeque<PgPostRepository>) \
+                     -> AutumnResult<usize> { \
+                     let repo = repos.into_iter().last().unwrap(); let _ = repo.find_all().await?; \
+                     let other = more.into_iter().max_by_key(|r| r.id).unwrap(); \
+                     let _ = other.find_all().await?; Ok(0) }";
+    let mut failures = Vec::new();
+    for (ty, call) in missing {
+        if check(&handler(ty, call), Expect::Unbounded).is_some() {
+            failures.push(format!("{ty}: `{call}` is not reported"));
+        }
+    }
+    for (ty, call) in present {
+        if let Some(why) = check(&handler(ty, call), Expect::Exact(0)) {
+            failures.push(format!("{ty}: `{call}`: {why}"));
+        }
+    }
+    if let Some(why) = check(deque, Expect::Exact(2)) {
+        failures.push(format!("VecDeque element: {why}"));
+    }
+    let map = "async fn h(repos: HashMap<i64, PgPostRepository>) -> AutumnResult<usize> \
+                   { let repo = repos.into_values().last().unwrap(); let _ = repo.find_all().await?; Ok(0) }";
+    if let Some(why) = check(map, Expect::Exact(1)) {
+        failures.push(format!("HashMap element: {why}"));
+    }
+    // `refresh_all` is not an `Option` method.
+    let unknown = "async fn h(mut repos: VecDeque<PgPostRepository>) -> AutumnResult<usize> \
+                       { let _ = repos.remove(0).refresh_all().await; Ok(0) }";
+    if check(unknown, Expect::Unbounded).is_some() {
+        failures.push("VecDeque: `remove(0).refresh_all()` is not reported".to_string());
+    }
+    assert_matrix(&failures);
+}
+
+#[test]
+fn a_container_method_that_borrows_may_be_a_trait_method() {
+    // Rust looks for a `self` method before a `&self` method, and for a
+    // `&self` method before a `&mut self` method. An application trait
+    // method `len(self)` on `Vec<PgPostRepository>` runs in place of
+    // `Vec::len`. So a std method that borrows its receiver proves
+    // nothing on a container of handles.
+    let borrows = [
+        ("Vec<PgPostRepository>", "repos.len()"),
+        ("Vec<PgPostRepository>", "repos.push(other)"),
+        ("Vec<PgPostRepository>", "repos.as_slice().len()"),
+        ("Option<PgPostRepository>", "repos.is_some()"),
+        ("Option<PgPostRepository>", "repos.as_ref()"),
+        ("Option<PgPostRepository>", "repos.take()"),
+        ("Result<PgPostRepository, AppError>", "repos.is_ok()"),
+        ("HashMap<i64, PgPostRepository>", "repos.get(&1)"),
+        (
+            "Vec<PgPostRepository>",
+            "repos.into_iter().any(|r| r.id == 1)",
+        ),
+        ("Vec<PgPostRepository>", "repos.into_iter().next()"),
+        // Through a reference, a trait on `&Option<_>` comes first.
+        ("Option<PgPostRepository>", "(&repos).map(|r| r.id)"),
+    ];
+    // A `self` method cannot be taken over: an inherent method comes
+    // before a trait method, and two trait methods with one name do
+    // not compile.
+    let owns = [
+        (
+            "Vec<PgPostRepository>",
+            "repos.into_iter().map(|r| r.id).count()",
+        ),
+        (
+            "Vec<PgPostRepository>",
+            "repos.into_iter().for_each(|r| { let _ = r.id; })",
+        ),
+        ("Option<PgPostRepository>", "repos.map(|r| r.id)"),
+        (
+            "Option<PgPostRepository>",
+            "repos.is_some_and(|r| r.id == 1)",
+        ),
+        ("Result<PgPostRepository, AppError>", "repos.ok()"),
+        (
+            "HashMap<i64, PgPostRepository>",
+            "repos.into_values().count()",
+        ),
+    ];
+    let handler = |ty: &str, call: &str| {
+        format!(
+            "async fn h(mut repos: {ty}, other: PgPostRepository) -> AutumnResult<usize> \
+                 {{ let _ = {call}; Ok(0) }}"
+        )
+    };
+    let mut failures = Vec::new();
+    for (ty, call) in borrows {
+        if check(&handler(ty, call), Expect::Unbounded).is_some() {
+            failures.push(format!("{ty}: `{call}` is not reported"));
+        }
+    }
+    for (ty, call) in owns {
+        if let Some(why) = check(&handler(ty, call), Expect::Exact(0)) {
+            failures.push(format!("{ty}: `{call}`: {why}"));
+        }
+    }
+    // A container of plain values has no handle to give a trait.
+    let plain = "async fn h(ids: Vec<i64>) -> AutumnResult<usize> { \
+                     let _ = ids.len(); let _ = ids.iter().any(|i| *i == 1); Ok(0) }";
+    if let Some(why) = check(plain, Expect::Exact(0)) {
+        failures.push(format!("Vec<i64>: {why}"));
+    }
+    assert_matrix(&failures);
+}
+
+#[test]
+fn a_container_of_handles_is_read_without_borrowing() {
+    let mut failures = Vec::new();
+    // The guide's ways to read a container without a borrowing method.
+    let reads = [
+        (
+            "Vec<PgPostRepository>",
+            "let _ = repos[0].find_all().await?;",
+            1,
+        ),
+        (
+            "Vec<PgPostRepository>",
+            "let rest = &repos[1..]; let _ = rest[0].find_all().await?;",
+            1,
+        ),
+        (
+            "Vec<PgPostRepository>",
+            "let [first, ..] = &repos[..] else { return Ok(0) }; \
+                 let _ = first.find_all().await?;",
+            1,
+        ),
+        (
+            "Option<PgPostRepository>",
+            "if let Some(r) = &repos { let _ = r.find_all().await?; }",
+            1,
+        ),
+        (
+            "Vec<PgPostRepository>",
+            "for r in &repos { let _ = r.id; }",
+            0,
+        ),
+    ];
+    for (ty, body, n) in reads {
+        let handler = format!("async fn h(repos: {ty}) -> AutumnResult<usize> {{ {body} Ok(0) }}");
+        if let Some(why) = check(&handler, Expect::Exact(n)) {
+            failures.push(format!("{ty}: `{body}`: {why}"));
+        }
+    }
+    // A declared cost and a std type keep the result plain: the compiler
+    // checks that `n` is a `usize`.
+    let typed = "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                     #[query_cost(0)] let n: usize = repos.len(); \
+                     let [repo, ..] = &repos[..] else { return Ok(n) }; \
+                     Ok(n + repo.find_all().await?.len()) }";
+    if let Some(why) = check(typed, Expect::Exact(1)) {
+        failures.push(format!("typed len: {why}"));
+    }
+    // Without the type, the result may hold handles.
+    let untyped = "async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> { \
+                       #[query_cost(0)] let n = repos.len(); Ok(n + 1) }";
+    if check(untyped, Expect::Unbounded).is_some() {
+        failures.push("untyped len: `n + 1` is not reported".to_string());
+    }
+    assert_matrix(&failures);
+}
+
+#[test]
+fn a_state_or_extension_extractor_of_a_repository_is_a_handle() {
+    let one = |sig: &str, body: &str| {
+        format!("async fn h({sig}) -> AutumnResult<usize> {{ {body} Ok(0) }}")
+    };
+    let mut failures = Vec::new();
+    let handles = [
+        ("State(repo): State<PgPostRepository>", "repo"),
+        ("repo: State<PgPostRepository>", "repo"),
+        ("Extension(repo): Extension<PgPostRepository>", "repo"),
+        ("repo: Extension<PgPostRepository>", "repo"),
+        ("State(repo): State<Arc<PgPostRepository>>", "repo"),
+        ("State(repo): State<Arc<dyn PostRepository>>", "repo"),
+        ("repo: axum::extract::State<PgPostRepository>", "repo"),
+        ("State(db): State<Db>", "db"),
+    ];
+    for (sig, name) in handles {
+        let counted = one(sig, &format!("let _ = {name}.find_all().await?;"));
+        if let Some(why) = check(&counted, Expect::Exact(1)) {
+            failures.push(format!("`{sig}`: {why}"));
+        }
+        let looped = one(
+            sig,
+            &format!("for id in ids() {{ let _ = {name}.find(id).await?; }}"),
+        );
+        if check(&looped, Expect::Unbounded).is_some() {
+            failures.push(format!("`{sig}`: a loop of queries is not reported"));
+        }
+    }
+    // Guards: a request body named like a repository is not a handle, and
+    // an application state struct stays outside the analysis.
+    let plain = [
+        (
+            "Json(body): Json<CreateRepository>",
+            "let _ = body.validate();",
+        ),
+        (
+            "Form(body): Form<NewRepository>",
+            "let _ = body.validate();",
+        ),
+        ("State(app): State<AppState>", "let _ = app.config();"),
+    ];
+    for (sig, body) in plain {
+        if let Some(why) = check(&one(sig, body), Expect::Exact(0)) {
+            failures.push(format!("`{sig}`: {why}"));
+        }
+    }
+    assert_matrix(&failures);
+}
+
+#[test]
+fn every_known_container_method_has_a_result_class() {
+    // A known method whose result is not classed would give a plain
+    // value, and a part taken through it would be lost.
+    let shapes = [
+        Shape::Bool,
+        Shape::Db,
+        Shape::Vec,
+        Shape::Array,
+        Shape::Slice,
+        Shape::Deque,
+        Shape::List,
+        Shape::Heap,
+        Shape::Iter,
+        Shape::IterRef,
+        Shape::Opt,
+        Shape::OptRef,
+        Shape::Res,
+        Shape::Map,
+        Shape::SortedMap,
+        Shape::Set,
+        Shape::SortedSet,
+        Shape::Tuple,
+    ];
+    let unclassed: Vec<&str> = shapes
+        .iter()
+        .flat_map(|shape| shape.methods().iter().copied())
+        .filter(|m| {
+            !SCALAR_METHODS.contains(m)
+                && !CARRIER_METHODS.contains(m)
+                && !ELEMENT_METHODS.contains(m)
+        })
+        .collect();
+    assert!(
+        unclassed.is_empty(),
+        "unclassed container methods: {unclassed:?}"
+    );
+}
+
+#[test]
+fn a_short_circuit_and_a_labeled_exit_keep_their_paths() {
+    let cases: &[(&str, &str, Expect)] = &[
+        // When `flag` is true the right side is skipped and the query runs.
+        (
+            "short-circuit right side that returns",
+            "let _ = flag || { return Ok(0); }; let _ = repo.find_all();",
+            Expect::Exact(1),
+        ),
+        // `continue 'outer` lands at the outer loop's head, not after the
+        // inner loop, so `slot` there is still plain.
+        (
+            "labeled continue skips the code after the inner loop",
+            "'outer: for _id in &ids { \
+                     let mut slot = None; \
+                     loop { if flag { slot = Some(&repo); continue 'outer; } break; } \
+                     let _ = render(slot); \
+                 }",
+            Expect::Exact(0),
+        ),
+        // The closure turns each handle into a user value.
+        (
+            "map closure producing user values",
+            "let contexts = vec![repo].into_iter().map(|r| Ctx { repo: r }).collect::<Vec<_>>(); \
+                 let _ = contexts[0].clear();",
+            Expect::Unbounded,
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn nested_values_survive_blocks_patterns_and_callbacks() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "block-bodied map closure",
+            "let contexts = vec![repo].into_iter() \
+                     .map(|r| { let ctx = Ctx { repo: r }; ctx }).collect::<Vec<_>>(); \
+                 let _ = contexts[0].clear();",
+            Expect::Unbounded,
+        ),
+        (
+            "struct pattern over a struct literal",
+            "let Ctx { repos } = Ctx { repos: vec![repo] }; let _ = repos.refresh_all();",
+            Expect::Unbounded,
+        ),
+        (
+            "tuple-struct pattern over a user value",
+            r#"#[query_exempt(reason = "wraps only")]
+                   let ctx = Ctx(vec![repo]);
+                   let Ctx(repos) = ctx;
+                   let _ = repos.refresh_all();"#,
+            Expect::Unbounded,
+        ),
+        // `runner` is not known to be an `Option` or a `Result`, so its
+        // `unwrap_or_else` may call the closure many times.
+        (
+            "at-most-once name on an unknown receiver",
+            "let _ = runner.unwrap_or_else(|| repo.find_all());",
+            Expect::Unbounded,
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn a_continue_does_not_end_a_loop() {
+    let cases: &[(&str, &str, Expect)] = &[(
+        "code after loop { continue; }",
+        "loop { continue; } let _ = repo.find_all();",
+        Expect::Exact(0),
+    )];
+    check_cases(cases);
+}
+
+#[test]
+fn a_pass_that_leaves_the_loop_is_paid_once() {
+    let cases: &[(&str, &str, Expect)] = &[
+        (
+            "bounded loop that breaks on its first pass",
+            "for _ in 0..3 { let _ = repo.find_all().await?; break; }",
+            Expect::Exact(1),
+        ),
+        (
+            "bounded loop that returns on its first pass",
+            "for _ in 0..3 { let _ = repo.find_all().await?; return Ok(1); }",
+            Expect::Exact(1),
+        ),
+        (
+            "loop over rows that breaks after the query",
+            "for _id in &ids { let _ = repo.find_all().await?; break; }",
+            Expect::Exact(1),
+        ),
+        (
+            "loop over rows with a query only on the exit path",
+            "for _id in &ids { if flag { let _ = repo.find_all().await?; break; } }",
+            Expect::Exact(1),
+        ),
+        (
+            "bounded loop with a query before a conditional break",
+            "for _ in 0..3 { let _ = repo.find_all().await?; if flag { break; } }",
+            Expect::Exact(3),
+        ),
+        (
+            "bounded loop with a query after a conditional continue",
+            "for _ in 0..3 { if flag { continue; } let _ = repo.find_all().await?; }",
+            Expect::Exact(3),
+        ),
+        (
+            "loop over rows with a query before a conditional break",
+            "for _id in &ids { let _ = repo.find_all().await?; if flag { break; } }",
+            Expect::Unbounded,
+        ),
+        (
+            "loop over rows with a query on the continue path",
+            "for _id in &ids { if flag { let _ = repo.find_all().await?; continue; } break; }",
+            Expect::Unbounded,
+        ),
+    ];
+    check_cases(cases);
+}
+
+#[test]
+fn a_map_of_handles_is_a_container() {
+    let handler = r"
+            async fn h(repos: HashMap<i64, PgPostRepository>) -> AutumnResult<usize> {
+                for repo in repos.into_values() { let _ = repo.find_all().await?; }
+                Ok(0)
+            }
+            ";
+    assert_error_contains("50", handler, &["loop"]);
+}
+
+#[test]
+fn only_the_last_argument_is_a_callback() {
+    let cases: &[(&str, &str, Expect)] = &[(
+        "tx_with options",
+        "let opts = TxOptions::default(); \
+             let _ = db.tx_with(opts, |c| async move { let _ = c.a(); });",
+        Expect::Exact(2),
+    )];
+    check_cases(cases);
+}
+
+#[test]
+fn a_labeled_break_lands_on_its_own_loop() {
+    let cases: &[(&str, &str, Expect)] = &[(
+        "code after an inner loop that always breaks out",
+        "'outer: loop { loop { break 'outer; } let _ = repo.find_all(); }",
+        Expect::Exact(0),
+    )];
+    check_cases(cases);
+}
+
+#[test]
+fn a_std_type_annotation_marks_a_binding_plain() {
+    // `Vec<i64>` is checked by rustc and cannot hold a handle.
+    let handler = matrix_handler(
+        "let repos = vec![repo]; \
+             let ids: Vec<i64> = repos.into_iter().map(|r| r.id).collect(); \
+             let _ = render(ids);",
+    );
+    assert_clean("0", &handler);
+    // A `_` leaves the type open, so the container rule still applies.
+    let open = matrix_handler(
+        "let repos = vec![repo]; \
+             let ids: Vec<_> = repos.into_iter().map(|r| r.id).collect(); \
+             let _ = render(ids);",
+    );
+    assert_error_contains("50", &open, &["render"]);
+}
+
+#[test]
+fn a_result_of_a_container_of_handles_is_a_container() {
+    let handler = r"
+            async fn h(result: Result<Vec<PgPostRepository>, Error>) -> AutumnResult<usize> {
+                let repos = result?;
+                for repo in repos { let _ = repo.find_all().await?; }
+                Ok(0)
+            }
+            ";
+    // The `Result` wraps a container, so its parts keep the nested shape
+    // and the method on each one is reported.
+    assert_error_contains("50", handler, &["find_all"]);
+}
+
+#[test]
+fn an_unknown_method_on_a_container_of_handles_is_reported() {
+    // An extension-trait method may run a query per element.
+    let handler = r"
+            async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> {
+                repos.refresh_all().await?;
+                Ok(0)
+            }
+            ";
+    assert_error_contains("50", handler, &["refresh_all"]);
+    // A known std method that borrows the container is reported too: a
+    // trait method may run in its place.
+    let borrows = r"
+            async fn h(mut repos: Vec<PgPostRepository>, extra: PgPostRepository) -> AutumnResult<usize> {
+                repos.push(extra);
+                Ok(0)
+            }
+            ";
+    assert_error_contains("50", borrows, &["push"]);
+    // Known methods that take `self` stay free.
+    let known = r"
+            async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> {
+                let ids: Vec<i64> = repos.into_iter().map(|r| r.id).collect();
+                Ok(ids.len())
+            }
+            ";
+    assert_clean("0", known);
+}
+
+#[test]
+fn a_trait_object_repository_is_a_handle() {
+    let handler = r"
+            async fn h(repo: Arc<dyn PostRepository>, other: impl PostRepository) -> AutumnResult<usize> {
+                Ok(repo.find_all().await?.len() + other.find_all().await?.len())
+            }
+            ";
+    assert_clean("2", handler);
+    assert_error_contains("1", handler, &["2"]);
+}
+
+#[test]
+fn a_signature_collection_of_handles_is_a_container() {
+    let handler = r"
+            async fn h(repos: Vec<PgPostRepository>) -> AutumnResult<usize> {
+                for r in &repos { let _ = r.find_all().await?; }
+                Ok(0)
+            }
+            ";
+    assert_error_contains("50", handler, &["loop"]);
+    // The rule does not depend on how the handle type is named.
+    let only_counts = r"
+            async fn h(
+                repos: Vec<PgPostRepository>,
+                slots: Option<PgPostRepository>,
+                dbs: Vec<Db>,
+                maybe_db: Option<Db>,
+                arc_repo: std::sync::Arc<PgPostRepository>,
+            ) -> AutumnResult<usize> {
+                Ok(repos.into_iter().count() + usize::from(slots.is_some_and(|_| true))
+                    + dbs.into_iter().count() + usize::from(maybe_db.is_some_and(|_| true)))
+            }
+            ";
+    assert_clean("0", only_counts);
+    let through_arc = r"
+            async fn h(arc_repo: std::sync::Arc<PgPostRepository>) -> AutumnResult<usize> {
+                Ok(arc_repo.find_all().await?.len())
+            }
+            ";
+    assert_clean("1", through_arc);
+    assert_error_contains("0", through_arc, &["1"]);
+}
+
+#[test]
+fn an_err_pattern_binds_the_error_not_the_handle() {
+    // `Result<Db, E>` is a handle. `Ok(db)` binds the handle; `Err(e)` binds
+    // the error, so `e.to_string()` is not a query.
+    let handler = r"
+            async fn h(conn: Result<Db, DbError>) -> AutumnResult<usize> {
+                match conn {
+                    Ok(db) => { let _ = db.find_all(); }
+                    Err(e) => { let _ = e.to_string(); }
+                }
+                Ok(0)
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn an_annotation_on_an_assignment_statement_is_read() {
+    // `syn` hangs a statement attribute on the left operand of `=`, `+=`
+    // or `as`. The annotation must still replace the statement's cost.
+    for stmt in [
+        "links = load_links(&mut db).await?;",
+        "total += load_links(&mut db).await?.len();",
+    ] {
+        let handler = format!(
+            "async fn h(mut db: Db) -> AutumnResult<usize> {{
+                    let mut links = Vec::new();
+                    let mut total = 0;
+                    #[query_cost(2)]
+                    {stmt}
+                    Ok(links.len() + total)
+                }}"
+        );
+        assert_clean("2", &handler);
+        assert_error_contains("1", &handler, &["2"]);
+    }
+}
+
+// ── Round-six threads on #2315 ───────────────────────────────────
+
+#[test]
+fn round_six_annotated_assignment_keeps_the_alias() {
+    let handler = r#"
+            async fn h(repo: PgPostRepository) -> AutumnResult<usize> {
+                let active;
+                #[query_exempt(reason = "alias only")]
+                active = repo;
+                Ok(active.find_all().await?.len())
+            }
+            "#;
+    assert_error_contains("0", handler, &["1"]);
+    assert_clean("1", handler);
+}
+
+#[test]
+fn round_six_match_arm_pattern_binds_the_handle() {
+    let handler = r"
+            async fn h(repo: PgPostRepository) -> AutumnResult<usize> {
+                Ok(match repo { active => active.find_all().await?.len() })
+            }
+            ";
+    assert_error_contains("0", handler, &["1"]);
+    assert_clean("1", handler);
+}
+
+#[test]
+fn round_six_collection_local_keeps_provenance() {
+    let handler = r"
+            async fn h(repo: PgPostRepository) -> AutumnResult<usize> {
+                let repos = [repo];
+                for active in repos { active.find_all().await?; }
+                Ok(0)
+            }
+            ";
+    assert_error_contains("50", handler, &["loop"]);
+}
+
+// ── Seeded N+1 corpus (the issue's success metric) ───────────────
+
+/// Handlers seeded with a known N+1, one per shape the bug takes in real
+/// code. Every one must be flagged at build time; the issue's bar is 95%
+/// with zero false negatives.
+const SEEDED_N_PLUS_ONE: &[(&str, &str)] = &[
+    (
+        "for over a vec",
+        r"async fn h(repo: PgPostRepository) -> R {
+                let posts = repo.find_all().await?;
+                for p in posts { let _ = repo.find_author(p.author_id).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "for over a slice reference",
+        r"async fn h(mut db: Db, posts: Vec<Post>) -> R {
+                for p in &posts {
+                    let _ = users::table.filter(users::id.eq(p.author_id)).first(&mut *db).await?;
+                }
+                Ok(())
+            }",
+    ),
+    (
+        "while loop",
+        r"async fn h(mut db: Db) -> R {
+                while has_more() { let _ = posts::table.load(&mut *db).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "bare loop",
+        r"async fn h(repo: PgPostRepository) -> R {
+                loop { let _ = repo.find_all().await?; }
+            }",
+    ),
+    (
+        "while let over a worklist",
+        r"async fn h(repo: PgPostRepository, mut stack: Vec<i64>) -> R {
+                while let Some(id) = stack.pop() { let _ = repo.find_by_id(id).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "map closure building futures",
+        r"async fn h(repo: PgPostRepository, posts: Vec<Post>) -> R {
+                let futs: Vec<_> = posts.iter().map(|p| repo.find_by_id(p.author_id)).collect();
+                Ok(futs.len())
+            }",
+    ),
+    (
+        "join_all over a map closure",
+        r"async fn h(repo: PgPostRepository, posts: Vec<Post>) -> R {
+                let rows = join_all(posts.iter().map(|p| repo.find_by_id(p.author_id))).await;
+                Ok(rows.len())
+            }",
+    ),
+    (
+        "for_each closure",
+        r"async fn h(mut db: Db, posts: Vec<Post>) -> R {
+                posts.iter().for_each(|p| { let _ = posts::table.first(&mut *db); });
+                Ok(())
+            }",
+    ),
+    (
+        "filter_map closure",
+        r"async fn h(repo: PgPostRepository, posts: Vec<Post>) -> R {
+                let rows: Vec<_> = posts.iter().filter_map(|p| repo.find_by_id(p.id).ok()).collect();
+                Ok(rows.len())
+            }",
+    ),
+    (
+        "nested loops",
+        r"async fn h(repo: PgPostRepository, groups: Vec<Vec<i64>>) -> R {
+                for g in groups { for id in g { let _ = repo.find_by_id(id).await?; } }
+                Ok(())
+            }",
+    ),
+    (
+        "loop inside a branch",
+        r"async fn h(repo: PgPostRepository, flag: bool, ids: Vec<i64>) -> R {
+                if flag { for id in ids { let _ = repo.find_by_id(id).await?; } }
+                Ok(())
+            }",
+    ),
+    (
+        "loop inside a match arm",
+        r"async fn h(repo: PgPostRepository, kind: Kind, ids: Vec<i64>) -> R {
+                match kind {
+                    Kind::One => { for id in ids { let _ = repo.find_by_id(id).await?; } }
+                    Kind::Two => {}
+                }
+                Ok(())
+            }",
+    ),
+    (
+        "loop nested inside a closure",
+        r"async fn h(repo: PgPostRepository, ids: Vec<i64>) -> R {
+                let f = || { for id in ids { let _ = repo.find_by_id(id); } };
+                Ok(())
+            }",
+    ),
+    (
+        "loop over an enumerate adapter",
+        r"async fn h(repo: PgPostRepository, posts: Vec<Post>) -> R {
+                for (i, p) in posts.iter().enumerate() { let _ = repo.find_by_id(p.id).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "loop over a function result",
+        r"async fn h(repo: PgPostRepository) -> R {
+                for id in ids_to_refresh() { let _ = repo.find_by_id(id).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "opaque helper handed the handle",
+        r"async fn h(mut db: Db) -> R {
+                let links = load_links(&mut db, 1).await?;
+                Ok(links.len())
+            }",
+    ),
+    (
+        "opaque helper called in a loop",
+        r"async fn h(mut db: Db, ids: Vec<i64>) -> R {
+                for id in ids { let _ = load_links(&mut db, id).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "query hidden in a macro body",
+        r"async fn h(mut db: Db) -> R {
+                Ok(html! { div { (fetch_title(&mut db).await?) } })
+            }",
+    ),
+    (
+        "query in a loop inside a nested block",
+        r"async fn h(repo: PgPostRepository, ids: Vec<i64>) -> R {
+                { { for id in ids { let _ = repo.find_by_id(id).await?; } } }
+                Ok(())
+            }",
+    ),
+    (
+        "try_for_each closure",
+        r"async fn h(repo: PgPostRepository, posts: Vec<Post>) -> R {
+                posts.iter().try_for_each(|p| repo.find_by_id(p.id))?;
+                Ok(())
+            }",
+    ),
+    (
+        "query in the iterator expression of an inner loop",
+        r"async fn h(repo: PgPostRepository, ids: Vec<i64>) -> R {
+                for id in ids {
+                    for row in repo.find_children(id).await? { let _ = row; }
+                }
+                Ok(())
+            }",
+    ),
+    (
+        "query in a while-loop condition",
+        r"async fn h(repo: PgJobRepository) -> R {
+                while let Some(job) = repo.next_pending().await? { handle(job); }
+                Ok(())
+            }",
+    ),
+    (
+        "query behind a repository field on self",
+        r"async fn h(&self, ids: Vec<i64>) -> R {
+                for id in ids { let _ = self.repo.find_by_id(id).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "query behind a conventional accessor",
+        r"async fn h(app: AppState, ids: Vec<i64>) -> R {
+                for id in ids { let _ = app.db().find_by_id(id).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "keyset batch walker",
+        r"async fn h(repo: PgPostRepository) -> R {
+                let mut b = repo.find_in_batches(1000);
+                while let Some(c) = b.next_batch().await? { write(c); }
+                Ok(())
+            }",
+    ),
+    (
+        "handle laundered through a tuple binding",
+        r"async fn h(handle: Db, ids: Vec<i64>) -> R {
+                let (conn, _) = (handle, 1);
+                for id in ids { let _ = posts::table.find(id).first(&mut *conn).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "handle wrapped in a context struct",
+        r"async fn h(mut db: Db) -> R { Ok(load_all(Ctx { db: &mut db }).await?) }",
+    ),
+    (
+        "helper handed the transaction connection",
+        r"async fn h(mut db: Db) -> R {
+                db.tx(move |conn| async move { write_audit(conn).await?; Ok(()) }.scope_boxed()).await?;
+                Ok(())
+            }",
+    ),
+    (
+        "model static finder in a loop",
+        r"async fn h(mut db: Db, ids: Vec<i64>) -> R {
+                for id in ids { let _ = Post::find(id, &mut db).await?; }
+                Ok(())
+            }",
+    ),
+    (
+        "preload spec passed as an opaque variable",
+        r"async fn h(repo: PgPostRepository, spec: Spec) -> R {
+                let posts = repo.find_all().await?;
+                let posts = repo.preload(posts, spec).await?;
+                Ok(posts.len())
+            }",
+    ),
+];
+
+/// Handlers that are genuinely within budget. None may be flagged — a false
+/// positive here is what pushes developers to blanket-`unbounded` the app.
+const CLEAN_CORPUS: &[(&str, &str, &str)] = &[
+    (
+        "single finder",
+        "1",
+        r"async fn h(repo: PgPostRepository) -> R { Ok(repo.find_all().await?.len()) }",
+    ),
+    (
+        "finder plus one batched association",
+        "2",
+        r"async fn h(repo: PgPostRepository) -> R {
+                let posts = repo.find_all().await?;
+                let posts = repo.preload(posts, Post::preload().author()).await?;
+                Ok(posts.len())
+            }",
+    ),
+    (
+        "loop that issues nothing",
+        "1",
+        r"async fn h(repo: PgPostRepository) -> R {
+                let posts = repo.find_all().await?;
+                let mut n = 0;
+                for p in &posts { n += p.title.len(); }
+                Ok(n)
+            }",
+    ),
+    (
+        "branches take the worst arm",
+        "1",
+        r"async fn h(repo: PgPostRepository, flag: bool) -> R {
+                if flag { Ok(repo.find_all().await?.len()) } else { Ok(repo.count().await? as usize) }
+            }",
+    ),
+    (
+        "literal loop bound within budget",
+        "3",
+        r"async fn h(repo: PgPostRepository) -> R {
+                let mut n = 0;
+                for _ in 0..3 { n += repo.find_all().await?.len(); }
+                Ok(n)
+            }",
+    ),
+    (
+        "transaction body counted once",
+        "3",
+        r"async fn h(mut db: Db) -> R {
+                db.transaction(|conn| async move {
+                    let _ = posts::table.load(&mut *conn).await?;
+                    let _ = tags::table.load(&mut *conn).await?;
+                    Ok(())
+                }).await?;
+                Ok(0)
+            }",
+    ),
+    (
+        "closure with no query",
+        "1",
+        r"async fn h(repo: PgPostRepository) -> R {
+                let posts = repo.find_all().await?;
+                let titles: Vec<_> = posts.iter().map(|p| p.title.clone()).collect();
+                Ok(titles.len())
+            }",
+    ),
+    (
+        "builder chain is one query",
+        "1",
+        r"async fn h(repo: PgPostRepository) -> R {
+                Ok(repo.on_primary().scoped().find_all().await?.len())
+            }",
+    ),
+    (
+        "raw diesel executor",
+        "1",
+        r"async fn h(mut db: Db) -> R {
+                let posts = posts::table.select(Post::as_select()).load(&mut *db).await?;
+                Ok(posts.len())
+            }",
+    ),
+    (
+        "no database at all",
+        "0",
+        r"async fn h() -> R { Ok(render_static()) }",
+    ),
+    (
+        "macro body that never names the handle",
+        "1",
+        r#"async fn h(mut db: Db) -> R {
+                let posts = posts::table.load(&mut *db).await?;
+                Ok(html! { div { "hello" } })
+            }"#,
+    ),
+    (
+        "dropping the handle mid-handler",
+        "1",
+        r"async fn h(mut db: Db) -> R {
+                let posts = posts::table.load(&mut *db).await?;
+                drop(db);
+                Ok(posts.len())
+            }",
+    ),
+];
+
+/// Handler shapes taken from the shipped example apps. These are the code
+/// the framework's own docs teach, so a rejection here is the failure mode
+/// that makes teams blanket-`unbounded` an app.
+const EXAMPLE_APP_CORPUS: &[(&str, &str, &str)] = &[
+    (
+        "wiki: transactional create (db.tx + scope_boxed)",
+        "3",
+        r"async fn create(mut db: Db, form: Form<NewCollection>) -> R {
+                let id = db.tx(move |conn| {
+                    async move {
+                        let created = diesel::insert_into(collections::table)
+                            .values(&form.0)
+                            .returning(Collection::as_returning())
+                            .get_result(conn)
+                            .await?;
+                        diesel::insert_into(links::table).values(&rows).execute(conn).await?;
+                        Ok(created.id)
+                    }
+                    .scope_boxed()
+                })
+                .await?;
+                Ok(id)
+            }",
+    ),
+    (
+        "blog: model static finder, cost declared",
+        "1",
+        r"async fn index(mut db: Db) -> R {
+                #[query_cost(1)]
+                let posts = Post::published(&mut db).await?;
+                Ok(posts.len())
+            }",
+    ),
+    (
+        "todo-app: paginated model finder, cost declared",
+        "1",
+        r"async fn list(page: PageRequest, mut db: Db) -> R {
+                #[query_cost(1)]
+                let page = Todo::page(&page, &mut db).await?;
+                Ok(page.len())
+            }",
+    ),
+    (
+        "bookmarks: grouped aggregate builder chain",
+        "1",
+        r"async fn stats(repo: PgBookmarkRepository) -> R {
+                Ok(repo.count_grouped_by_tag().order_by_aggregate_desc().limit(5).load().await?.len())
+            }",
+    ),
+    (
+        "reddit: repository preload with two associations",
+        "3",
+        r"async fn front(repo: PgPostRepository) -> R {
+                let hot = repo.hot_posts(20).await?;
+                let hot = repo.on_primary().preload(hot, Post::preload().author().subreddit()).await?;
+                Ok(hot.len())
+            }",
+    ),
+    (
+        "reddit: template naming the repository handle",
+        "1",
+        r#"async fn front(repo: PgPostRepository) -> R {
+                let posts = repo.find_all().await?;
+                tracing::debug!(?repo, "rendered");
+                Ok(html! { @for p in &posts { (render_row(p, &repo)) } })
+            }"#,
+    ),
+    (
+        "any app: drop the handle mid-handler, then render",
+        "1",
+        r"async fn show(mut db: Db) -> R {
+                let posts = posts::table.load(&mut *db).await?;
+                drop(db);
+                Ok(html! { div { (posts.len()) } })
+            }",
+    ),
+];
+
+#[test]
+fn example_app_handler_shapes_are_not_false_positives() {
+    let flagged: Vec<(&str, String)> = EXAMPLE_APP_CORPUS
+        .iter()
+        .filter_map(|(name, budget, handler)| error_of(budget, handler).map(|err| (*name, err)))
+        .collect();
+
+    assert!(
+        flagged.is_empty(),
+        "handler shapes the example apps actually use were rejected: {flagged:#?}"
+    );
+}
+
+#[test]
+fn seeded_n_plus_one_corpus_is_caught_at_build_time() {
+    // Deliberately generous: the budget is high enough that only an
+    // *unbounded* path can trip it, so every catch here is the analysis
+    // recognising unbounded growth rather than arithmetic overrun.
+    let missed: Vec<&str> = SEEDED_N_PLUS_ONE
+        .iter()
+        .filter(|(_, handler)| error_of("50", handler).is_none())
+        .map(|(name, _)| *name)
+        .collect();
+
+    assert!(
+        missed.is_empty(),
+        "{} of {} seeded N+1 handlers compiled clean (false negatives): {missed:?}",
+        missed.len(),
+        SEEDED_N_PLUS_ONE.len()
+    );
+}
+
+#[test]
+fn every_seeded_diagnostic_names_the_offending_call_site() {
+    // AC2 asks for more than a rejection: the developer must be told which
+    // call is the problem.
+    let anonymous: Vec<&str> = SEEDED_N_PLUS_ONE
+        .iter()
+        .filter(|(_, handler)| {
+            let Some(err) = error_of("50", handler) else {
+                return true;
+            };
+            // Every diagnostic quotes the offending call, association, or
+            // expression form in backticks alongside the fix.
+            !err.contains('`') || !err.contains("docs/guide/query-budgets.md")
+        })
+        .map(|(name, _)| *name)
+        .collect();
+
+    assert!(
+        anonymous.is_empty(),
+        "diagnostics that name no call site or omit the guide link: {anonymous:?}"
+    );
+}
+
+#[test]
+fn clean_corpus_has_no_false_positives() {
+    let flagged: Vec<(&str, String)> = CLEAN_CORPUS
+        .iter()
+        .filter_map(|(name, budget, handler)| error_of(budget, handler).map(|err| (*name, err)))
+        .collect();
+
+    assert!(
+        flagged.is_empty(),
+        "in-budget handlers were rejected: {flagged:#?}"
+    );
+}
+
+#[test]
+fn empty_attribute_is_an_error() {
+    assert_error_contains("", "async fn f() {}", &["query_budget"]);
+}
+
+#[test]
+fn non_numeric_attribute_is_an_error() {
+    assert_error_contains("\"three\"", "async fn f() {}", &["query_budget"]);
+}
+
+#[test]
+fn unknown_keyword_attribute_is_an_error() {
+    assert_error_contains("infinite", "async fn f() {}", &["unbounded"]);
+}
+
+#[test]
+fn attribute_on_a_non_function_is_an_error() {
+    assert_error_contains("1", "struct S;", &["function"]);
+}

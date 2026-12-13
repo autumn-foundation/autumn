@@ -29,7 +29,7 @@
 
 ## 🎯 Workload
 
-`Mailer::send_list_mail` (autumn/src/mail.rs) — the path `Mailer::send` takes
+`Mailer::send_list_mail` (crates/autumn-web/src/mail.rs) — the path `Mailer::send` takes
 whenever a message has `list_unsubscribe` set (`#[mailer(list_unsubscribe)]`
 or `MailBuilder::list_unsubscribe`, e.g. a weekly digest or product-update
 newsletter). Before delivering anything it resolves, for every address in
@@ -37,7 +37,7 @@ newsletter). Before delivering anything it resolves, for every address in
 production by `db_suppression::DbSuppressionStore` against the
 `mail_unsubscribes` table that `autumn generate mailer --list-unsubscribe`
 provisions (schema pinned by
-`autumn/tests/integration/mail_unsubscribe.rs::newsletter_unsubscribe_end_to_end_db_backed`,
+`crates/autumn-web/tests/integration/mail_unsubscribe.rs::newsletter_unsubscribe_end_to_end_db_backed`,
 one of the testcontainer-managed DB tests CI sweeps automatically per
 CLAUDE.md's Docker-dependent-test rule).
 
@@ -146,7 +146,7 @@ per chunk instead of once.
 ## 💡 Hypothesis
 
 "The handler issues one `SELECT` per parent row instead of one batched
-load." `send_list_mail`'s suppression loop (autumn/src/mail.rs, before this
+load." `send_list_mail`'s suppression loop (crates/autumn-web/src/mail.rs, before this
 change) called `SuppressionStore::is_suppressed(subscriber, list_id)` once
 per entry in `mail.to`, sequentially, awaiting each round trip before
 starting the next. `DbSuppressionStore::is_suppressed` is a single-row
@@ -158,7 +158,7 @@ trip that a single batched query does not.
 
 ## 🔧 Change
 
-One change: `autumn/src/mail.rs`.
+One change: `crates/autumn-web/src/mail.rs`.
 
 - `SuppressionStore` (the list-unsubscribe trait, not the separate
   bounce/complaint `suppression::SuppressionStore`) gained
@@ -267,7 +267,7 @@ single-send recipient count instead of left tight.
 - Existing tests pass **unchanged**: full `mail::` unit suite (130 tests,
   `cargo test -p autumn-web --lib --features db,mail mail::`) and the
   Docker-backed `newsletter_unsubscribe_end_to_end_db_backed` integration
-  test (`autumn/tests/integration/mail_unsubscribe.rs`, real
+  test (`crates/autumn-web/tests/integration/mail_unsubscribe.rs`, real
   `DbSuppressionStore` against a testcontainers Postgres) both pass with no
   expectation changes.
 

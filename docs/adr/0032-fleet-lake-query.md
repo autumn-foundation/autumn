@@ -133,12 +133,12 @@ effective time.
 
 ## Evidence
 
-- `autumn/src/db/fleet_lake/tests.rs`: aggregate equals `fleet.each` with no
+- `crates/autumn-web/src/db/fleet_lake/tests.rs`: aggregate equals `fleet.each` with no
   volume; row, marker and purge exclusion; the row-without-marker window;
   point in time; schema union; refused writes; scratch removal; one listing.
-- `autumn/tests/sqlite_fleet.rs`
+- `crates/autumn-web/tests/sqlite_fleet.rs`
   `the_lake_matches_across_tenants_with_no_volume`: the lake equals
   `CrossShard` / `across_tenants()` count, rows and per-tenant counts.
-- `autumn-cli/tests/integration/fleet_cli.rs` `fleet_lake_*`: the CLI.
+- `crates/autumn-cli/tests/integration/fleet_cli.rs` `fleet_lake_*`: the CLI.
 - `verification/fleet_lake.rs`: the inclusion rule, the aggregate, and that
   the lake writes nothing under the fleet root.

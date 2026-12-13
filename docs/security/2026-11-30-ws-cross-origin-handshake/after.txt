@@ -1,0 +1,10 @@
+$ cargo test -p autumn-web --features ws --test integration_tests -- ws_cross_site_hijack csrf ws_integration ws_realtime method_override security::
+test integration::security::ws_cross_site_hijack::a_cors_allowed_origin_opens_the_socket_and_others_do_not ... ok
+test integration::security::ws_cross_site_hijack::a_cross_site_page_cannot_open_the_victims_socket ... ok
+test integration::security::ws_cross_site_hijack::a_non_browser_client_without_origin_still_opens_the_socket ... ok
+test integration::security::ws_cross_site_hijack::the_apps_own_page_still_opens_the_socket ... ok
+test integration::security::ws_cross_site_hijack::with_csrf_off_the_handshake_is_not_checked ... ok
+test result: ok. 76 passed; 0 failed; 0 ignored; 0 measured; 2954 filtered out; finished in 15.42s
+
+$ cargo test -p autumn-web --features ws --lib -- security::csrf
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 8817 filtered out; finished in 0.07s

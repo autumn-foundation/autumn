@@ -66,6 +66,8 @@ Open <http://127.0.0.1:3000>.
 
 ### Prove it works
 
+<!-- repo-path-allow: examples/escape-hatches/exports — the H8 command below creates it at run time -->
+
 ```bash
 T='authorization: Bearer dev-scanner-token'
 J='content-type: application/json'

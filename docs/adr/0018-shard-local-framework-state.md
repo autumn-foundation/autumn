@@ -7,7 +7,7 @@
 
 ## Context
 
-Autumn routes tenant data to shards (`autumn/src/sharding.rs`). Framework
+Autumn routes tenant data to shards (`crates/autumn-web/src/sharding.rs`). Framework
 state stayed on one control database. That gives two problems (issue #3072):
 
 1. **Shared failure.** The control database is one failure domain for the
@@ -32,7 +32,7 @@ The state of each framework table before this ADR:
    default stays `false`, so no current app changes.
 2. **Schema from the same files.** At boot, the Postgres job runtime applies
    the `autumn_jobs` migrations to each shard primary. The SQL is
-   `include_str!` of the files in `autumn/migrations/`. Each file is
+   `include_str!` of the files in `crates/autumn-web/migrations/`. Each file is
    idempotent (`IF NOT EXISTS`). Thus the shard table cannot drift from the
    control table. A unit test fails when a new `autumn_jobs` migration is not
    in the list. The outbox and the lease lock use the same runtime-DDL
@@ -82,7 +82,7 @@ The state of each framework table before this ADR:
 
 ## Evidence
 
-- `autumn/tests/integration/shard_local_jobs.rs`: a rolled-back shard
+- `crates/autumn-web/tests/integration/shard_local_jobs.rs`: a rolled-back shard
   transaction leaves no job and no data. A committed one leaves both, on the
   shard only. The shard's worker runs the job.
 

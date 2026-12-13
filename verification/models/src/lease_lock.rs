@@ -2,7 +2,7 @@
 //! `docs/adr/0015-fencing-lease-lock.md`).
 //!
 //! Two holders race for one lock name. A resource stores the last admitted
-//! token. Statements (`autumn/src/lock/lease.rs`):
+//! token. Statements (`crates/autumn-web/src/lock/lease.rs`):
 //!
 //! - acquire: upsert that sets `generation = generation + 1` only `WHERE
 //!   owner IS NULL OR expires_at <= now()`.

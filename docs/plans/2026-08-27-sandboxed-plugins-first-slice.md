@@ -159,12 +159,12 @@ One frame in, one frame out, then the instance is dropped.
 
 | Path | What |
 |------|------|
-| `autumn/src/plugin_sandbox/manifest.rs` | manifest types, parse, fail-closed validation |
-| `autumn/src/plugin_sandbox/artifact.rs` | container encode/decode + digest verification |
-| `autumn/src/plugin_sandbox/wire.rs` | frames, header canonicalization, credential stripping |
-| `autumn/src/plugin_sandbox/host.rs` | engine, per-request store, WASI deny-shim, denial ledger, limits |
-| `autumn/src/plugin_sandbox/plugin.rs` | `SandboxedPlugin: Plugin` — mounts the prefix, declares routes, logs the grant |
-| `autumn-cli/src/plugin_sandbox.rs` | `plugin package`, `plugin inspect`, `plugin-check --sandbox-artifact` |
+| `crates/autumn-web/src/plugin_sandbox/manifest.rs` | manifest types, parse, fail-closed validation |
+| `crates/autumn-web/src/plugin_sandbox/artifact.rs` | container encode/decode + digest verification |
+| `crates/autumn-web/src/plugin_sandbox/wire.rs` | frames, header canonicalization, credential stripping |
+| `crates/autumn-web/src/plugin_sandbox/host.rs` | engine, per-request store, WASI deny-shim, denial ledger, limits |
+| `crates/autumn-web/src/plugin_sandbox/plugin.rs` | `SandboxedPlugin: Plugin` — mounts the prefix, declares routes, logs the grant |
+| `crates/autumn-cli/src/plugin_sandbox.rs` | `plugin package`, `plugin inspect`, `plugin-check --sandbox-artifact` |
 | `docs/guide/sandboxed-plugins.md` | authoring → packaging → installing, and the trust model |
 
 Behind a non-default `plugin-sandbox` feature on `autumn-web`, so the default

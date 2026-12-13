@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "autumn/src/money/ledger.rs"
+file = "crates/autumn-web/src/money/ledger.rs"
 function = "autumn_web::money::ledger::sum_postings_by_account"
 
 [plan]
