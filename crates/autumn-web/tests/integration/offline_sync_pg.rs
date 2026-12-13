@@ -75,12 +75,6 @@ async fn pg_tombstone_index_backs_the_gc_sweep() {
         valid: bool,
     }
     #[derive(QueryableByName)]
-    struct PlanLine {
-        #[diesel(sql_type = diesel::sql_types::Text)]
-        #[diesel(column_name = "QUERY PLAN")]
-        line: String,
-    }
-    #[derive(QueryableByName)]
     struct Count {
         #[diesel(sql_type = diesel::sql_types::BigInt)]
         n: i64,
@@ -116,9 +110,11 @@ async fn pg_tombstone_index_backs_the_gc_sweep() {
 
         ensure_schema_does_not_wait_on_an_index_build(&url);
 
-        // A table from an earlier release: no tombstone index, rows already in it.
+        // A table from an earlier release: no tombstone index (nor, older still, a
+        // pull index), rows already in it.
         conn.batch_execute(
             "DROP INDEX autumn_sync_rows_tombstone_version_idx;
+             DROP INDEX autumn_sync_rows_scope_version_idx;
              INSERT INTO autumn_sync_rows
                (scope, collection, pk, payload, version, deleted, updated_at, created_version)
              SELECT 'tenant-' || (g % 20), 'notes', 'pk-' || g,
@@ -143,21 +139,18 @@ async fn pg_tombstone_index_backs_the_gc_sweep() {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
 
-        let plan: Vec<String> = diesel::sql_query(
-            "EXPLAIN (COSTS OFF) DELETE FROM autumn_sync_rows \
-             WHERE deleted AND version <= 100 RETURNING scope, version",
+        let pull_index = diesel::sql_query(
+            "SELECT to_regclass('autumn_sync_rows_scope_version_idx') IS NOT NULL AS valid",
         )
-        .load::<PlanLine>(&mut conn)
-        .expect("explain the sweep")
-        .into_iter()
-        .map(|row| row.line)
-        .collect();
+        .get_result::<Valid>(&mut conn)
+        .expect("probe the pull index")
+        .valid;
         assert!(
-            plan.iter()
-                .any(|line| line.contains("autumn_sync_rows_tombstone_version_idx")),
-            "the sweep must read the tombstone index, got:\n{}",
-            plan.join("\n")
+            pull_index,
+            "a missing pull index is recreated on an existing table"
         );
+
+        assert_sweep_plans_on_the_tombstone_index(&mut conn);
 
         let removed = backend.gc_tombstones(100).expect("gc_tombstones");
         assert_eq!(removed, 10, "versions 10, 20, ..., 100 are the tombstones");
@@ -192,4 +185,31 @@ fn ensure_schema_does_not_wait_on_an_index_build(url: &str) {
         .expect("ensure_schema waited on the index build's lock");
     second.expect("ensure schema while a build runs");
     builder.batch_execute("ROLLBACK").expect("release the lock");
+}
+
+/// The sweep's plan, for a selective bound, reads the tombstone index.
+fn assert_sweep_plans_on_the_tombstone_index(conn: &mut diesel::PgConnection) {
+    use diesel::prelude::*;
+
+    #[derive(QueryableByName)]
+    struct PlanLine {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        #[diesel(column_name = "QUERY PLAN")]
+        line: String,
+    }
+    let plan: Vec<String> = diesel::sql_query(
+        "EXPLAIN (COSTS OFF) DELETE FROM autumn_sync_rows \
+         WHERE deleted AND version <= 100 RETURNING scope, version",
+    )
+    .load::<PlanLine>(conn)
+    .expect("explain the sweep")
+    .into_iter()
+    .map(|row| row.line)
+    .collect();
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("autumn_sync_rows_tombstone_version_idx")),
+        "the sweep must read the tombstone index, got:\n{}",
+        plan.join("\n")
+    );
 }
