@@ -3760,6 +3760,8 @@ autumn canary verdict --baseline stable.log --candidate canary.log --rollback
 significance is split over the routes tested), so one slow low-traffic route
 is named instead of averaged away; `--min-requests` (default 30) and
 `--max-routes` (default 256) bound what is tested and kept.
+Add `--errors` to give each route its own 5xx test as well, so a burst of
+server errors on one quiet route is named instead of diluted by the rest.
 
 **New errors** — `autumn logs triage --log canary.log --baseline stable.log`
 groups WARN/ERROR events into families (digit-holding words masked, templates

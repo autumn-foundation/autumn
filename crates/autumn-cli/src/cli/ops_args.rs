@@ -90,6 +90,8 @@ pub enum CanaryCommands {
     ///       --by-route
     ///   autumn canary verdict --baseline stable.log --candidate canary.log \
     ///       --errors
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --by-route --errors
     #[command(verbatim_doc_comment)]
     Verdict {
         /// Request log of the stable version.
@@ -125,8 +127,10 @@ pub enum CanaryCommands {
         /// Also fail when the canary answers 5xx more often than stable (a
         /// one-sided Fisher exact test on the `status` fields). A canary that
         /// fails fast looks faster, so latency alone passes it. The
-        /// significance is split over the two tests.
-        #[arg(long, conflicts_with = "by_route")]
+        /// significance is split over the two tests. With --by-route, each
+        /// route gets its own error test too, so a burst of 5xx on one quiet
+        /// route is not diluted by the rest.
+        #[arg(long)]
         errors: bool,
     },
 }

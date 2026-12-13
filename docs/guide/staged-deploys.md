@@ -446,7 +446,38 @@ eighteen are not, and a canary that fails *less* never fails it. Each test runs 
 `--significance`. Both logs need a `status` field on their lines; bare
 numbers have none, and the command exits `1`. The exit codes are as above
 (`2` when either test fails), and `--rollback` names every test that failed.
-`--errors` cannot be combined with `--by-route` yet.
+
+#### Which route fails more?
+
+A burst of `5xx` on one quiet route is diluted by every other route in the
+whole-log error test. Here both versions fail 1% of `GET /items/{id}`, and the
+canary also fails 15 of its 40 checkouts, fast. `--errors` alone sees 20 against
+35 errors in 2,045 requests (`p = 0.028`) and exits `0`. With `--by-route` as
+well, every route gets its own error test:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --by-route --errors
+```
+
+```text
+🍂 Canary verdict by route
+      route             stable   canary p50 stable→canary p99 stable→canary  slowdown   allowed   5xx stable→canary     5xx p
+   ❌ POST /checkout        40       40     30.3ms→30.3ms     40.0ms→40.0ms     0.000     0.400          0/40→15/40    6.1e-6
+   ✅ (all routes)        2045     2045     10.9ms→10.9ms     30.3ms→30.3ms     0.000     0.056     20/2045→35/2045     0.028
+   ✅ GET /items/{id}     2000     2000     10.1ms→10.1ms     19.9ms→19.9ms     0.000     0.057     20/2000→20/2000     0.563
+   ·  POST /login            5        5     30.0ms→30.0ms     30.0ms→30.0ms   too few         -                   -   too few
+
+   6 test(s) (3 latency, 3 5xx) at significance 1.67e-3 each (0.01 overall, Bonferroni); keys with fewer than 30 requests (or statuses) on either side are not tested.
+
+   ❌ MORE ERRORS: POST /checkout. Roll back.
+   ✅ NOT SLOWER: no route's latencies moved further than chance allows.
+```
+
+A route gets an error test when it has `--min-requests` lines with a `status`
+in each log. The significance is split over every latency test and every error
+test, so the chance of a false alarm from any of them stays at
+`--significance`. The exit codes and `--rollback` work as above, and the
+rollback reason names each route and what it failed on.
 
 #### Which errors are new?
 
