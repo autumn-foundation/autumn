@@ -20,18 +20,7 @@
           "scopes": [],
           "policy": false,
           "source": "user",
-          "location": "examples/todo-app/src/routes/todos.rs:385",
-          "provenance": "provable"
-        },
-        {
-          "path": "/_autumn/csrf",
-          "method": "GET",
-          "name": "csrf_token",
-          "classification": "framework",
-          "roles": [],
-          "scopes": [],
-          "policy": false,
-          "source": "framework",
+          "location": "examples/todo-app/src/routes/todos.rs:333",
           "provenance": "provable"
         },
         {
@@ -237,28 +226,6 @@
           "provenance": "provable"
         },
         {
-          "path": "/static/js/autumn-csrf.3add0c2a.js",
-          "method": "GET",
-          "name": "autumn_csrf",
-          "classification": "framework",
-          "roles": [],
-          "scopes": [],
-          "policy": false,
-          "source": "framework",
-          "provenance": "provable"
-        },
-        {
-          "path": "/static/js/autumn-csrf.js",
-          "method": "GET",
-          "name": "autumn_csrf",
-          "classification": "framework",
-          "roles": [],
-          "scopes": [],
-          "policy": false,
-          "source": "framework",
-          "provenance": "provable"
-        },
-        {
           "path": "/static/js/autumn-htmx-csrf.ba2cd05f.js",
           "method": "GET",
           "name": "htmx_csrf",
@@ -273,28 +240,6 @@
           "path": "/static/js/autumn-htmx-csrf.js",
           "method": "GET",
           "name": "htmx_csrf",
-          "classification": "framework",
-          "roles": [],
-          "scopes": [],
-          "policy": false,
-          "source": "framework",
-          "provenance": "provable"
-        },
-        {
-          "path": "/static/js/autumn-theme.94efecd9.js",
-          "method": "GET",
-          "name": "autumn_theme",
-          "classification": "framework",
-          "roles": [],
-          "scopes": [],
-          "policy": false,
-          "source": "framework",
-          "provenance": "provable"
-        },
-        {
-          "path": "/static/js/autumn-theme.js",
-          "method": "GET",
-          "name": "autumn_theme",
           "classification": "framework",
           "roles": [],
           "scopes": [],
@@ -432,7 +377,7 @@
           "scopes": [],
           "policy": false,
           "source": "user",
-          "location": "examples/todo-app/src/routes/todos.rs:395",
+          "location": "examples/todo-app/src/routes/todos.rs:343",
           "provenance": "provable"
         },
         {
@@ -444,7 +389,7 @@
           "scopes": [],
           "policy": false,
           "source": "user",
-          "location": "examples/todo-app/src/routes/todos.rs:533",
+          "location": "examples/todo-app/src/routes/todos.rs:468",
           "provenance": "provable"
         },
         {
@@ -468,7 +413,7 @@
           "scopes": [],
           "policy": false,
           "source": "user",
-          "location": "examples/todo-app/src/routes/todos.rs:559",
+          "location": "examples/todo-app/src/routes/todos.rs:494",
           "provenance": "provable"
         },
         {
@@ -492,7 +437,7 @@
           "scopes": [],
           "policy": false,
           "source": "user",
-          "location": "examples/todo-app/src/routes/todos.rs:523",
+          "location": "examples/todo-app/src/routes/todos.rs:458",
           "provenance": "provable"
         },
         {
@@ -504,7 +449,7 @@
           "scopes": [],
           "policy": false,
           "source": "user",
-          "location": "examples/todo-app/src/routes/todos.rs:641",
+          "location": "examples/todo-app/src/routes/todos.rs:575",
           "provenance": "provable"
         },
         {
@@ -516,7 +461,7 @@
           "scopes": [],
           "policy": false,
           "source": "user",
-          "location": "examples/todo-app/src/routes/todos.rs:477",
+          "location": "examples/todo-app/src/routes/todos.rs:425",
           "provenance": "provable"
         },
         {
@@ -528,7 +473,7 @@
           "scopes": [],
           "policy": false,
           "source": "user",
-          "location": "examples/todo-app/src/routes/todos.rs:607",
+          "location": "examples/todo-app/src/routes/todos.rs:542",
           "provenance": "provable"
         }
       ]
@@ -641,11 +586,6 @@
           "mtls_required": false
         },
         {
-          "path": "/_autumn/csrf",
-          "method": "GET",
-          "mtls_required": false
-        },
-        {
           "path": "/_autumn/jobs/{token}",
           "method": "GET",
           "mtls_required": false
@@ -736,32 +676,12 @@
           "mtls_required": false
         },
         {
-          "path": "/static/js/autumn-csrf.3add0c2a.js",
-          "method": "GET",
-          "mtls_required": false
-        },
-        {
-          "path": "/static/js/autumn-csrf.js",
-          "method": "GET",
-          "mtls_required": false
-        },
-        {
           "path": "/static/js/autumn-htmx-csrf.ba2cd05f.js",
           "method": "GET",
           "mtls_required": false
         },
         {
           "path": "/static/js/autumn-htmx-csrf.js",
-          "method": "GET",
-          "mtls_required": false
-        },
-        {
-          "path": "/static/js/autumn-theme.94efecd9.js",
-          "method": "GET",
-          "mtls_required": false
-        },
-        {
-          "path": "/static/js/autumn-theme.js",
           "method": "GET",
           "mtls_required": false
         },

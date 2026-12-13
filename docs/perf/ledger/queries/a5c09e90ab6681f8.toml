@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/scheduler.rs"
+file = "autumn/src/scheduler.rs"
 function = "autumn_web::scheduler::PostgresTickSchedulerCoordinator::try_acquire_for_period"
 
 [plan]

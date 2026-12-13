@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-autumn-web = { path = "../../crates/autumn-web" }
+autumn-web = { path = "../../autumn" }
 
 [dev-dependencies]
 example-e2e = { path = "../../example-e2e" }

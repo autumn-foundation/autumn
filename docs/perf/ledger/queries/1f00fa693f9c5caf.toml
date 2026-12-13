@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/mail.rs"
+file = "autumn/src/mail.rs"
 function = "autumn_web::mail::DbSuppressionStore::is_suppressed_many"
 
 [plan]

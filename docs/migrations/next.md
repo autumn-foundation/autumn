@@ -103,7 +103,7 @@ is a configuration or behaviour change, it is only reachable inside a macro, …
 For a change `autumn upgrade` *does* rewrite, use `auto` (safe by construction:
 renames and import moves) or `review` (rewritten, every site flagged for a
 human) instead, and name the shipped codemod id from
-`crates/autumn-cli/src/upgrade/migrations.rs` in this paragraph.}
+`autumn-cli/src/upgrade/migrations.rs` in this paragraph.}
 
 Every breaking change carries this label — `scripts/check-migration-guides.sh`
 fails without it, and fails an `auto`/`review` label that names no shipped
@@ -136,8 +136,8 @@ Everything here is addressed to someone maintaining an `autumn-plugin-*` /
   `lockstep_range(env!("CARGO_PKG_VERSION"))` if the plugin releases in
   lockstep with the framework) and re-run
   `autumn plugin-check --plugin-name <your-plugin>`. The examples in the
-  `Plugin::contract` and `plugin_contract` rustdoc now name `"0.12"`, the
-  series 0.12.0 opened; copy the shape, not the literal.
+  `Plugin::contract` and `plugin_contract` rustdoc now name `"0.11"`, the
+  series 0.11.0 opened; copy the shape, not the literal.
 
 ## Compiler error cheat sheet
 
@@ -176,7 +176,7 @@ appeared so users can see how much warning they had.
 ### Config-key removals
 
 Config keys removed in this major release were registered in
-`DEPRECATED_CONFIG_KEYS` (`crates/autumn-web/src/config.rs`) with `remove_in = "{X+1}.0.0"`.
+`DEPRECATED_CONFIG_KEYS` (`autumn/src/config.rs`) with `remove_in = "{X+1}.0.0"`.
 Startup issued a `WARN` log entry for each deprecated key detected in the config
 (via `since = "{X.Y}"`), and `autumn doctor` surfaced them in the
 `deprecated_keys` check.

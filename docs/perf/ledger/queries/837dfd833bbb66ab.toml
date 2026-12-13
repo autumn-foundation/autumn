@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/outbox.rs"
+file = "autumn/src/outbox.rs"
 function = "autumn_web::outbox::Outbox::dead_letters"
 
 [plan]

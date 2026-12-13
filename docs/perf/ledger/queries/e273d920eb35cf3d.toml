@@ -16,11 +16,11 @@ findings = [
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/experiments.rs"
+file = "autumn/src/experiments.rs"
 function = "autumn_web::experiments::PgExperimentStore::set_variants"
 
 [[site]]
-file = "crates/autumn-web/src/experiments.rs"
+file = "autumn/src/experiments.rs"
 function = "autumn_web::experiments::PgExperimentStore::upsert"
 
 [plan]

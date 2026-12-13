@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/webhook_outbound/sql_store.rs"
+file = "autumn/src/webhook_outbound/sql_store.rs"
 function = "autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore::load_logs"
 
 [plan]

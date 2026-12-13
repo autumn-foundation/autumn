@@ -152,7 +152,7 @@ pub async fn signup(
             async move {
                 // A duplicate email hits the `users_email_key` UNIQUE
                 // constraint (Postgres's default name for an unnamed
-                // `UNIQUE` column, per `crates/autumn-cli/src/schema/diff.rs`'s own
+                // `UNIQUE` column, per `autumn-cli/src/schema/diff.rs`'s own
                 // brownfield-introspection tests); classified here (rather
                 // than folded into the blanket `?` below) so the handler can
                 // redisplay the signup form inline instead of navigating to
@@ -202,7 +202,7 @@ pub async fn signup(
 
                 diesel::insert_into(memberships::table)
                     .values(&InsertMembership {
-                        tenant_id: autumn_web::tenancy::TenantId::from(org.id.to_string()),
+                        tenant_id: org.id.to_string(),
                         user_id: user.id,
                         role: role.as_str().to_owned(),
                     })
@@ -244,7 +244,7 @@ struct InsertOrganization {
 #[derive(diesel::Insertable)]
 #[diesel(table_name = memberships)]
 struct InsertMembership {
-    tenant_id: autumn_web::tenancy::TenantId,
+    tenant_id: String,
     user_id: i64,
     role: String,
 }
@@ -383,7 +383,7 @@ pub async fn login(
         ));
     };
 
-    establish_session(&session, user.id, active.tenant_id.as_str(), role).await;
+    establish_session(&session, user.id, &active.tenant_id, role).await;
     Ok(Redirect::to(safe_next(form.next.as_deref())).into_response())
 }
 

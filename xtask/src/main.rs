@@ -7,13 +7,10 @@
 //! `docs/adr/0033-xtask-for-repo-tooling.md`.
 
 mod argv;
-mod conformance;
 mod docs;
-mod host;
 mod lanes;
 #[cfg(test)]
 mod plugin_spawns;
-mod release;
 mod runner;
 mod scripts;
 
@@ -99,18 +96,6 @@ enum Command {
         #[arg(long)]
         list: bool,
     },
-    /// Prepare a hosted CI runner. Each step refuses to run outside CI.
-    #[command(subcommand)]
-    Runner(host::RunnerStep),
-    /// Build the nextest archives that the CI test shards run from.
-    #[command(subcommand)]
-    Nextest(host::NextestStep),
-    /// Pack a CLI archive of `cli-release.yml` with its checksum.
-    #[command(subcommand)]
-    Release(release::ReleaseStep),
-    /// Run a generator conformance gate of `generator-conformance.yml`.
-    #[command(subcommand)]
-    Conformance(conformance::ConformanceStep),
 }
 
 #[derive(Debug, Args)]
@@ -165,9 +150,7 @@ impl LaneOptions {
 }
 
 fn main() -> ExitCode {
-    // Not `stdout().lock()`: a command that tees a child's output writes to
-    // stdout from a reader thread, and a lock held here would block it.
-    match dispatch(Cli::parse(), &mut std::io::stdout()) {
+    match dispatch(Cli::parse(), &mut std::io::stdout().lock()) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
@@ -188,10 +171,6 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
             run_lane(root, &lane, &options, out)
         }
         Command::PrePush { options } => run_lane(root, &lanes::pre_push(), &options, out),
-        Command::Runner(step) => host::runner(step),
-        Command::Nextest(step) => host::nextest(step),
-        Command::Release(step) => release::release(step),
-        Command::Conformance(step) => conformance::conformance(step),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
             let name = name.trim_start_matches("check-");

@@ -14,7 +14,7 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/derivation.rs"
+file = "autumn/src/derivation.rs"
 function = "autumn_web::derivation::mark_complete"
 
 [plan]

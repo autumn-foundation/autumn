@@ -301,17 +301,17 @@ fn a_wrapped_command_is_one_command() {
 fn the_corpus_reaches_surfaces_a_docs_view_misses() {
     let here = corpus(crate::repo_root()).unwrap();
     for path in [
-        "crates/autumn-cli/src/templates/README.md.tmpl",
+        "autumn-cli/src/templates/README.md.tmpl",
         ".claude/skills/run-autumn/SKILL.md",
         "examples/wiki/content/configuration.md",
-        "crates/autumn-admin-plugin/README.md",
+        "autumn-admin-plugin/README.md",
     ] {
         assert!(here.iter().any(|p| p == path), "`{path}` is in the corpus");
     }
     for path in [
-        "crates/autumn-web/vendor/README.md",
+        "autumn/vendor/README.md",
         "benchmarks/runtime/README.md",
-        "crates/autumn-cli/src/starters/saas/README.md",
+        "autumn-cli/src/starters/saas/README.md",
     ] {
         assert!(
             !here.iter().any(|p| p == path),

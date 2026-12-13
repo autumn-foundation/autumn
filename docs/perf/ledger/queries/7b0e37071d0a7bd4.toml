@@ -14,11 +14,11 @@ findings = []
 notes = ""
 
 [[site]]
-file = "crates/autumn-web/src/notifications.rs"
+file = "autumn/src/notifications.rs"
 function = "autumn_web::notifications::DbNotificationStore::list"
 
 [[site]]
-file = "crates/autumn-web/src/notifications.rs"
+file = "autumn/src/notifications.rs"
 function = "autumn_web::notifications::DbNotificationStore::unread_count"
 
 [plan]

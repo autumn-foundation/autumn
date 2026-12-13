@@ -177,7 +177,7 @@ let (community, created) = repo
     .find_or_create_by_slug(slug.clone(), &new_sub)
     .await?;
 if created {
-    autumn_web::reexports::tracing::info!(%slug, "created new community");
+    tracing::info!(%slug, "created new community");
 }
 ```
 

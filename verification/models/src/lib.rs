@@ -6,11 +6,11 @@
 //! counterexample, so the check can fail.
 //!
 //! - [`job_claim`]: claim, heartbeat, recovery and settle of a durable job
-//!   (`crates/autumn-web/src/job/`, `docs/adr/0016-durable-job-claim-lease.md`).
+//!   (`autumn/src/job.rs`, `docs/adr/0016-durable-job-claim-lease.md`).
 //! - [`tick_election`]: the scheduler tick record
-//!   (`crates/autumn-web/src/scheduler.rs`, #3052).
+//!   (`autumn/src/scheduler.rs`, #3052).
 //! - [`lease_lock`]: acquire, renew and expire of `LeaseLock`, with fencing
-//!   (`crates/autumn-web/src/lock/lease.rs`, `docs/adr/0015-fencing-lease-lock.md`).
+//!   (`autumn/src/lock/lease.rs`, `docs/adr/0015-fencing-lease-lock.md`).
 //!
 //! [`Variant`]: job_claim::Variant
 

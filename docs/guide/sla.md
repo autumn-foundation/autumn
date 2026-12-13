@@ -12,7 +12,7 @@ full quarter of business time forward in less than one second, with no
 > **Status:** opt-in. Enable the `sla` Cargo feature. Issue #1826.
 >
 > ```toml
-> autumn-web = { version = "0.12", features = ["sla"] }
+> autumn-web = { version = "0.11", features = ["sla"] }
 > ```
 
 ---
@@ -33,7 +33,7 @@ let sla = SlaPlugin::new()
     .calendar("support", support)
     .on_breach("first_response", |state, breach| async move {
         // `breach` is a typed `SlaBreach`.
-        autumn_web::reexports::tracing::warn!(key = %breach.key, due = %breach.due_at, "SLA breached");
+        tracing::warn!(key = %breach.key, due = %breach.due_at, "SLA breached");
         Ok(())
     });
 
@@ -287,7 +287,7 @@ async fn first_response_breaches_after_the_holiday(mut sim: Sim) {
 }
 ```
 
-`crates/autumn-web/tests/integration/sim_sla.rs` runs a full quarter of a support desk:
+`autumn/tests/integration/sim_sla.rs` runs a full quarter of a support desk:
 182 tickets, three holidays and a daylight-saving change. It checks each
 deadline against a minute-by-minute oracle. It takes about 0.25 s of wall
 time.

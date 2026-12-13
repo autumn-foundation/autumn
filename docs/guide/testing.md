@@ -329,7 +329,7 @@ no one-container-per-test overhead.
 ```toml
 # Cargo.toml  — use the same version as your [dependencies] entry
 [dev-dependencies]
-autumn-web = { version = "0.12", features = ["test-support"] }
+autumn-web = { version = "0.11", features = ["test-support"] }
 serde_json = "1"
 ```
 
@@ -679,12 +679,12 @@ use autumn_web::time::{Clock, SignedDuration, TickingClock, Timestamp};
 use std::time::Duration;
 
 #[get("/token")]
-async fn check_token(clock: Clock) -> autumn_web::reexports::axum::http::StatusCode {
+async fn check_token(clock: Clock) -> axum::http::StatusCode {
     let issued: Timestamp = "2025-01-01T00:00:00Z".parse().unwrap();
     if clock.now() < issued + SignedDuration::from_hours(30 * 24) {
-        autumn_web::reexports::axum::http::StatusCode::OK
+        axum::http::StatusCode::OK
     } else {
-        autumn_web::reexports::axum::http::StatusCode::UNAUTHORIZED
+        axum::http::StatusCode::UNAUTHORIZED
     }
 }
 

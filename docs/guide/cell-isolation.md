@@ -130,7 +130,7 @@ write:
 
 ```rust,ignore
 use autumn_web::prelude::*;
-use autumn_web::reexports::scoped_futures::ScopedFutureExt;
+use scoped_futures::ScopedFutureExt;
 
 async fn sign_up(mut db: ShardedDb, args: Welcome) -> AutumnResult<()> {
     db.tx(|conn| async move {
@@ -208,7 +208,7 @@ let router = CellRouter::new(vec![
 ])
 .expect("every slot has one cell");
 
-let url = router.url_for(&TenantId::new("acme"), "/orders?page=2");
+let url = router.url_for("acme", "/orders?page=2");
 ```
 
 Give empty `slots` to every cell to split the slots evenly in order. Use

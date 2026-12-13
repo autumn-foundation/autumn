@@ -150,10 +150,10 @@ or failed verification) · `2` usage/IO error.
 
 Files:
 
-- `crates/autumn-cli/src/posture/{mod,model,diff,ack,render,verify}.rs` — the engine.
-- `crates/autumn-cli/src/templates/.github/workflows/posture-gate.yml.tmpl` — scaffolded
+- `autumn-cli/src/posture/{mod,model,diff,ack,render,verify}.rs` — the engine.
+- `autumn-cli/src/templates/.github/workflows/posture-gate.yml.tmpl` — scaffolded
   by `autumn new`, adopted by `autumn upgrade --apply`.
-- `crates/autumn-cli/tests/fixtures/posture/*.json` + `tests/integration/posture_gate.rs`
+- `autumn-cli/tests/fixtures/posture/*.json` + `tests/integration/posture_gate.rs`
   — the seeded red/green falsifiability suite.
 - `scripts/check-posture-gate.sh` + a publish-gate job — autumn's own example app.
 - `docs/guide/posture-gate.md` — usage, escape hatch, deploy verification.
