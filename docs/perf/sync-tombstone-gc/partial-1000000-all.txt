@@ -1,0 +1,91 @@
+psql:measure.sql:6: NOTICE:  extension "pg_stat_statements" already exists, skipping
+=== variant partial rows 1000000 up_to 9223372036854775807
+ heap_blocks | total_size |                                                             index_blocks                                                             
+-------------+------------+--------------------------------------------------------------------------------------------------------------------------------------
+       69812 | 652 MB     | autumn_sync_rows_pkey=8143 blocks, autumn_sync_rows_scope_version_idx=5224 blocks, autumn_sync_rows_tombstone_version_idx=275 blocks
+(1 row)
+
+ live_rows | tombstones | tombstones_to_drop | at_boundary 
+-----------+------------+--------------------+-------------
+   1000000 |     100298 |             100298 |           0
+(1 row)
+
+ n_live_tup | n_dead_tup 
+------------+------------
+     999694 |      27294
+(1 row)
+
+psql:measure.sql:20: NOTICE:  table "push_plan" does not exist, skipping
+ changes | pushes | deletes 
+---------+--------+---------
+   32144 |   1373 |    3197
+(1 row)
+
+=== pushes (pg_stat_statements)
+ calls | rows  | total_buffers | shared_blks_read | temp_blks_written | wal_bytes |                       query                        
+-------+-------+---------------+------------------+-------------------+-----------+----------------------------------------------------
+  1373 | 25693 |        163958 |            30068 |                 0 | 168809321 | PREPARE fetch_rows(text, text[], text[]) AS SELECT
+  1373 | 32144 |        458008 |              492 |                 0 |  73554653 | PREPARE upsert_rows(text, text[], text[], jsonb[],
+(2 rows)
+
+push_wal_bytes 243554256
+=== pulls (pg_stat_statements)
+ calls |  rows  | total_buffers | shared_blks_read |                       query                        
+-------+--------+---------------+------------------+----------------------------------------------------
+ 60000 |      0 |        120000 |                0 | PREPARE horizon(text) AS SELECT horizon AS version
+ 60000 | 418679 |        493974 |              171 | PREPARE pull(text, bigint, bigint) AS SELECT colle
+(2 rows)
+
+ tombstones_to_drop_now 
+------------------------
+                 103495
+(1 row)
+
+=== EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS) of the gc_tombstones DELETE
+                                                                             QUERY PLAN                                                                             
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.autumn_sync_rows  (cost=1939.56..77962.84 rows=105196 width=6) (actual time=19.020..931.462 rows=103495 loops=1)
+   Output: scope, version
+   Buffers: shared hit=230336 read=51889 dirtied=51606 written=34825
+   I/O Timings: shared read=104.697 write=102.356
+   ->  Bitmap Heap Scan on public.autumn_sync_rows  (cost=1939.56..77962.84 rows=105196 width=6) (actual time=18.997..332.868 rows=103495 loops=1)
+         Output: ctid
+         Recheck Cond: ((autumn_sync_rows.version <= '9223372036854775807'::bigint) AND autumn_sync_rows.deleted)
+         Heap Blocks: exact=51603
+         Buffers: shared read=51886 written=34823
+         I/O Timings: shared read=104.687 write=102.350
+         ->  Bitmap Index Scan on autumn_sync_rows_tombstone_version_idx  (cost=0.00..1913.26 rows=105196 width=0) (actual time=10.799..10.800 rows=103495 loops=1)
+               Index Cond: (autumn_sync_rows.version <= '9223372036854775807'::bigint)
+               Buffers: shared read=283 written=3
+               I/O Timings: shared read=0.692 write=0.018
+ Query Identifier: -7432186069522977091
+ Planning Time: 0.095 ms
+ Execution Time: 937.145 ms
+(17 rows)
+
+ pg_sleep 
+----------
+ 
+(1 row)
+
+=== sweep (pg_stat_statements)
+ calls |  rows  | total_buffers | shared_blks_hit | shared_blks_read | temp_blks_written | wal_bytes |                            query                             
+-------+--------+---------------+-----------------+------------------+-------------------+-----------+--------------------------------------------------------------
+     1 | 103495 |        258876 |          206990 |            51886 |               429 | 389117121 | PREPARE gc(bigint) AS DELETE FROM autumn_sync_rows WHERE del
+(1 row)
+
+gc_wal_bytes 390535080
+ seq_scan | seq_tup_read | idx_scan | idx_tup_fetch 
+----------+--------------+----------+---------------
+        0 |            0 |        1 |        103495
+(1 row)
+
+              indexrelname              | idx_scan | idx_tup_read 
+----------------------------------------+----------+--------------
+ autumn_sync_rows_pkey                  |        0 |            0
+ autumn_sync_rows_scope_version_idx     |        0 |            0
+ autumn_sync_rows_tombstone_version_idx |        1 |       103495
+(3 rows)
+
+dropped_rows 103495 dropped_md5 50d40c90fdbf169bb8eba4c95792ea08
+survivors_md5 0a29a41d7d76e34d57740754c8d4bbb3

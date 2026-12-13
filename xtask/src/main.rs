@@ -9,6 +9,7 @@
 mod argv;
 mod conformance;
 mod docs;
+mod feature_lanes;
 mod host;
 mod lanes;
 #[cfg(test)]
@@ -111,6 +112,11 @@ enum Command {
     /// Run a generator conformance gate of `generator-conformance.yml`.
     #[command(subcommand)]
     Conformance(conformance::ConformanceStep),
+    /// Run the suites of one `test-features` leg of `ci.yml`, e.g. `tls`.
+    FeatureLane {
+        /// The lane: the `matrix.lane` value of the leg.
+        lane: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -192,6 +198,7 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::Nextest(step) => host::nextest(step),
         Command::Release(step) => release::release(step),
         Command::Conformance(step) => conformance::conformance(step),
+        Command::FeatureLane { lane } => feature_lanes::feature_lane(&lane),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
             let name = name.trim_start_matches("check-");

@@ -36,10 +36,10 @@ const UNMATCHED: &str = "_unmatched";
 
 /// One request read from the log.
 #[derive(Debug, Clone, PartialEq)]
-struct Request {
-    route: String,
-    status: u16,
-    ms: f64,
+pub struct Request {
+    pub route: String,
+    pub status: u16,
+    pub ms: f64,
 }
 
 /// The events one SLO counted.
@@ -189,15 +189,30 @@ pub fn grade(slos: &[Slo], reader: impl BufRead) -> std::io::Result<Report> {
 
 /// Adds one request to one SLO, with the scope of the Prometheus rules.
 fn count(grade: &mut Grade, request: &Request) {
-    let server_error = request.status >= 500;
+    let Some(bad) = classify(&grade.slo, request) else {
+        return;
+    };
     let tally = &mut grade.tally;
-    match &grade.slo.sli {
+    tally.total += 1;
+    tally.bad += u64::from(bad);
+    if let Sli::Latency { .. } = grade.slo.sli {
+        for (within, &bound) in tally.within.iter_mut().zip(&LATENCY_BUCKETS_MS) {
+            *within += u64::from(!over(request, bound));
+        }
+    }
+}
+
+/// Whether `request` is a bad event of `slo`, or `None` when it is out of
+/// the SLO's scope. The scope is the one the generated Prometheus rules use.
+#[must_use]
+pub fn classify(slo: &Slo, request: &Request) -> Option<bool> {
+    let server_error = request.status >= 500;
+    match &slo.sli {
         Sli::Availability { route } => {
             if route.as_deref().is_some_and(|r| r != request.route) {
-                return;
+                return None;
             }
-            tally.total += 1;
-            tally.bad += u64::from(server_error);
+            Some(server_error)
         }
         Sli::Latency {
             route,
@@ -207,21 +222,23 @@ fn count(grade: &mut Grade, request: &Request) {
                 .as_deref()
                 .map_or(request.route != UNMATCHED, |r| r == request.route);
             if !in_scope || server_error {
-                return;
+                return None;
             }
-            tally.total += 1;
-            #[allow(clippy::cast_precision_loss, reason = "bounds are at most 10 000")]
-            let over = |bound: u64| request.ms > bound as f64;
-            tally.bad += u64::from(over(*threshold_ms));
-            for (within, &bound) in tally.within.iter_mut().zip(&LATENCY_BUCKETS_MS) {
-                *within += u64::from(!over(bound));
-            }
+            Some(over(request, *threshold_ms))
         }
     }
 }
 
+/// Whether `request` took longer than `bound` milliseconds.
+fn over(request: &Request, bound: u64) -> bool {
+    #[allow(clippy::cast_precision_loss, reason = "bounds are at most 10 000")]
+    let bound = bound as f64;
+    request.ms > bound
+}
+
 /// The route, status and latency of one access-log line.
-fn parse_request(line: &str) -> Option<Request> {
+#[must_use]
+pub fn parse_request(line: &str) -> Option<Request> {
     let ms = latency_ms(line).filter(|ms| ms.is_finite() && *ms >= 0.0)?;
     let (route, status) = if line.starts_with('{') {
         let value: serde_json::Value = serde_json::from_str(line).ok()?;
@@ -348,7 +365,7 @@ fn percent(part: u64, whole: u64) -> String {
 }
 
 /// The SLI and its route, for the report.
-struct Scope<'a>(&'a Slo);
+pub struct Scope<'a>(pub &'a Slo);
 
 impl fmt::Display for Scope<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -373,21 +390,46 @@ impl fmt::Display for Scope<'_> {
 /// standard input). Returns the process exit code.
 #[must_use]
 pub fn run(log: &Path) -> i32 {
+    load_slos().map_or(1, |slos| run_with(&slos, log))
+}
+
+/// The validated `[[slo]]` tables of `autumn.toml`, or `None` after the
+/// error is printed.
+#[must_use]
+pub fn load_slos() -> Option<Vec<Slo>> {
     let config = match autumn_web::config::AutumnConfig::load_lenient_unknown_roots() {
         Ok(config) => config,
         Err(e) => {
             eprintln!("Error: failed to load configuration: {e}");
-            return 1;
+            return None;
         }
     };
-    let slos = match autumn_web::slo::validate(&config.slo) {
-        Ok(slos) => slos,
+    match autumn_web::slo::validate(&config.slo) {
+        Ok(slos) => Some(slos),
         Err(e) => {
             eprintln!("Error: {e}");
-            return 1;
+            None
         }
-    };
-    run_with(&slos, log)
+    }
+}
+
+/// Reads the log at `log` (`-` is standard input) with `read`. Returns the
+/// name of the source for the report and what `read` returned.
+pub fn read_log<T, E: From<std::io::Error>>(
+    log: &Path,
+    read: impl FnOnce(&mut dyn BufRead) -> Result<T, E>,
+) -> (String, Result<T, E>) {
+    if log == Path::new("-") {
+        (
+            "standard input".to_owned(),
+            read(&mut std::io::stdin().lock()),
+        )
+    } else {
+        let result = std::fs::File::open(log)
+            .map_err(E::from)
+            .and_then(|file| read(&mut std::io::BufReader::new(file)));
+        (log.display().to_string(), result)
+    }
 }
 
 /// [`run`] with the SLOs already read.
@@ -397,16 +439,7 @@ pub fn run_with(slos: &[Slo], log: &Path) -> i32 {
         eprintln!("Error: autumn.toml declares no [[slo]] table; see docs/guide/slo.md");
         return 1;
     }
-    let (source, report) = if log == Path::new("-") {
-        (
-            "standard input".to_owned(),
-            grade(slos, std::io::stdin().lock()),
-        )
-    } else {
-        let report =
-            std::fs::File::open(log).and_then(|file| grade(slos, std::io::BufReader::new(file)));
-        (log.display().to_string(), report)
-    };
+    let (source, report) = read_log(log, |reader| grade(slos, reader));
     let report = match report {
         Ok(report) => report,
         Err(e) => {

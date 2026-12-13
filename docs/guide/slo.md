@@ -206,6 +206,47 @@ The thresholds are exact decimals. The generator uses integer math, so 14.4 ×
 When the objective is low (for example 90 %), 14.4× the budget is more than
 100 %. The fast page can then never fire. The generator writes a warning.
 
+### Replay the alerts against a log
+
+An alert's tuning only shows during an incident, and by the time you ask
+"would it have paged?", Prometheus may no longer hold that day. The access
+log often does. Replay the three alerts over it:
+
+```bash
+autumn slo replay --log incident.log
+kubectl logs deploy/shop --since=24h | autumn slo replay --log -
+```
+
+```text
+🍂 SLO alert replay: incident.log (7200 request(s), 2026-12-13 09:00Z to 2026-12-13 11:00Z, 2h0m)
+
+   api  availability (all routes), objective 99.9%, 7200 event(s), 300 bad
+     page    14.4x 1h/5m   FIRED 2026-12-13 10:12Z, resolved 2026-12-13 10:25Z (13m), peak 83.3x
+     page       6x 6h/30m  FIRED 2026-12-13 10:11Z, resolved 2026-12-13 10:50Z (39m), peak 62.5x (log shorter than 6h then)
+     ticket     1x 3d/6h   not evaluated: the log is shorter than 6h
+
+📟 A page alert would have fired.
+```
+
+The command counts each SLO's bad and all events per minute, with the scope
+`autumn slo check` uses, and evaluates every alert once a minute the way the
+rule does, at the end of each minute: the error ratio over the long window
+and over the short window must both be above the threshold. The counts are exact integers. Each line
+needs a timestamp (the `timestamp` field of a JSON event, or the leading
+timestamp of a text event); a request without one is counted and left out.
+Lines may come out of order, as `kubectl logs` across pods gives them.
+
+The log is taken as the app's whole history, as right after a deploy. A
+window counts only the minutes the log holds. An alert is evaluated from the
+minute its short window is covered, and a firing that started before its long
+window was covered says so. The replay covers at most 31 days of log.
+
+The exit code is 0 when no `page` alert would have fired, 2 when one would
+have, and 1 when `autumn.toml` or the log cannot be read or the log holds no
+timestamped request. Run it on a load-test log to check that an injected
+fault pages, or on last week's log to see how many pages a new objective
+would have sent.
+
 ---
 
 ## The dashboard

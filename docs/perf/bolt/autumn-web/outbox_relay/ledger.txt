@@ -1,0 +1,16 @@
+# Ledger profile: autumn-web/outbox_relay
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: pg_stat_statements, reset before each run; buffers = shared hit + read
+# command: "$BIN" --messages 200  # and again with {n}=0, subtracted
+
+statements per iteration: 3.02
+rows per iteration: 4.00
+shared buffers per iteration: 46.86
+temp blocks written per iteration: 0.00
+
+   calls     rows   buffers  statement
+
+    0.01     1.00     21.94  UPDATE autumn_outbox SET claim_token = $1, locked_until = $2, attempts = attempts + $6 WHERE seq IN ( SELECT o.seq FROM autumn_outbox o WHERE o.dispatched_at IS NULL AND o.dead_at IS NULL AND o.availa
+    1.00     1.00     12.64  UPDATE autumn_outbox SET dispatched_at = $1, claim_token = $4, locked_until = $5, last_error = $6 WHERE seq = $2 AND claim_token = $3
+    1.00     1.00      6.40  INSERT INTO autumn_outbox (id, aggregate, topic, payload, created_at, available_at) VALUES ($1, $2, $3, $4, $5, $6)
+    1.00     1.00      5.87  INSERT INTO autumn_inbox (consumer, message_id, seen_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
