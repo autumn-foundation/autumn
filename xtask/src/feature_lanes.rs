@@ -371,11 +371,22 @@ pub fn feature_lane(name: &str) -> Result<ExitCode> {
         scratch = smop::fs::temp_dir()?;
         scratch.path().to_path_buf()
     };
+    run_lane(name, runs, &dir)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Runs `runs` in order, with the log of each in `dir`. It stops at the
+/// first failure.
+///
+/// # Errors
+///
+/// Returns an error for a failed run or a failed check.
+pub fn run_lane(name: &str, runs: &[Run], dir: &Path) -> Result<()> {
     for (index, run) in runs.iter().enumerate() {
         let log = dir.join(format!("{name}-{index}.log"));
         run_one(run, &log)?;
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 
 fn run_one(run: &Run, log: &Path) -> Result<()> {
@@ -440,6 +451,30 @@ mod tests {
         let count = names.len();
         names.dedup();
         assert_eq!(names.len(), count);
+    }
+
+    #[test]
+    fn an_unknown_lane_names_the_lanes() {
+        let err = feature_lane("no-such-lane").expect_err("unknown");
+        assert!(err.to_string().contains("tls"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lane_runs_in_order_and_stops_at_a_failure() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let runs = [
+            ran(r#"sh -c "echo 'test result: ok. 1 passed'""#, "first"),
+            exit("sh -c false"),
+            ran(r#"sh -c "echo 'test result: ok. 1 passed'""#, "never"),
+        ];
+        assert!(run_lane("demo", &runs, dir.path()).is_err());
+        assert!(dir.path().join("demo-0.log").is_file());
+        assert!(
+            !dir.path().join("demo-2.log").exists(),
+            "it stops at the failure"
+        );
+        run_lane("ok", &runs[..1], dir.path()).expect("one passed");
     }
 
     #[test]
