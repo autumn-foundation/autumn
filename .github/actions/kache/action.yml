@@ -6,7 +6,7 @@ description: >
   configures kunobi-ninja/kache-action and Swatinem/rust-cache.
 
 # macOS uses Swatinem/rust-cache, not kache. The macOS test archive is bound by
-# the runner's memory and disk (see `test-archive` in ci.yml), and kache adds
+# the runner's memory and disk (see `macos-archive` in macos.yml), and kache adds
 # a daemon and a second copy of every artifact in its store beside target/.
 # rust-cache keeps one target/ directory and nothing else. On macOS the `s3`
 # and `warm` inputs have no effect, and the cache is the GitHub Actions cache.
