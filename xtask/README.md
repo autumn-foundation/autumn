@@ -56,6 +56,7 @@ A workflow step with logic is a command here, not a `run: |` script.
 | `cargo xtask conformance run --test <target> <filter> -- --ignored --exact` | [`src/conformance.rs`](src/conformance.rs) | every gate of `generator-conformance.yml`. It fails when no test passed (#2538). |
 | `cargo xtask conformance prefetch-totp` | [`src/conformance.rs`](src/conformance.rs) | `generator-conformance.yml` `app-variant-conformance`, the `totp` leg |
 | `cargo xtask feature-lane <lane>` | [`src/feature_lanes.rs`](src/feature_lanes.rs) | `ci.yml` `test-features`: the suites of one leg. A suite with a pass-count check fails when its filter matches no test. |
+| `cargo xtask docker-sweep` | [`src/docker_sweep.rs`](src/docker_sweep.rs) | `ci.yml` `test-docker`: every Docker and testcontainer suite, with the pass-count checks |
 
 A job that compiles nothing keeps its steps in YAML: the `test` and
 `trybuild` shards run from an archive, and the gate jobs only read `needs`.

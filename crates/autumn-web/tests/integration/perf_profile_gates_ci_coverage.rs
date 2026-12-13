@@ -40,15 +40,22 @@ fn bolt_gate_runs_in_ci() {
 #[test]
 fn docker_sweep_builds_with_ledger_capture_and_gates_it() {
     let ci = ci();
-    let sweep = ci
+    let runs = std::fs::read_to_string(workspace_root().join("xtask/src/docker_sweep.rs"))
+        .expect("read xtask/src/docker_sweep.rs");
+    let sweep = runs
         .lines()
         .find(|l| {
-            l.contains("--test integration_tests -- \\") && l.contains("cargo test -p autumn-web")
+            l.contains("--test integration_tests -- --ignored")
+                && l.contains("cargo test -p autumn-web")
         })
-        .expect("ci.yml has the integration_tests Docker sweep");
+        .expect("xtask/src/docker_sweep.rs has the integration_tests Docker sweep");
     assert!(
         sweep.contains("ledger-capture"),
         "the Docker sweep must build with `ledger-capture`: {sweep}"
+    );
+    assert!(
+        ci.contains("run: cargo xtask docker-sweep"),
+        "the Docker step must run `cargo xtask docker-sweep`"
     );
     assert!(
         ci.contains("AUTUMN_LEDGER_CAPTURE_DIR: ${{ runner.temp }}/ledger-capture"),

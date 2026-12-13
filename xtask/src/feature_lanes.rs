@@ -28,6 +28,8 @@ pub enum Check {
     Passed,
     /// One passed test or more, and this line in the output.
     PassedWith(&'static str),
+    /// Exactly this many passed tests in one result line.
+    PassedExactly(u64),
 }
 
 /// One `cargo test` call of a lane.
@@ -41,7 +43,7 @@ pub struct Run {
     pub label: &'static str,
 }
 
-const fn exit(line: &'static str) -> Run {
+pub const fn exit(line: &'static str) -> Run {
     Run {
         line,
         check: Check::Exit,
@@ -49,7 +51,7 @@ const fn exit(line: &'static str) -> Run {
     }
 }
 
-const fn ran(line: &'static str, label: &'static str) -> Run {
+pub const fn ran(line: &'static str, label: &'static str) -> Run {
     Run {
         line,
         check: Check::Passed,
@@ -57,10 +59,19 @@ const fn ran(line: &'static str, label: &'static str) -> Run {
     }
 }
 
-const fn ran_with(line: &'static str, label: &'static str, needle: &'static str) -> Run {
+pub const fn ran_with(line: &'static str, label: &'static str, needle: &'static str) -> Run {
     Run {
         line,
         check: Check::PassedWith(needle),
+        label,
+    }
+}
+
+/// A run that needs exactly `count` passed tests.
+pub const fn ran_exactly(line: &'static str, label: &'static str, count: u64) -> Run {
+    Run {
+        line,
+        check: Check::PassedExactly(count),
         label,
     }
 }
@@ -342,6 +353,10 @@ pub fn verdict(check: Check, label: &str, output: &str) -> Option<String> {
         Check::Exit => return None,
         Check::Passed => None,
         Check::PassedWith(needle) => Some(needle),
+        Check::PassedExactly(count) => {
+            return (!result_counts(output).contains(&count))
+                .then(|| format!("{label}: expected {count} passed tests in one result line"));
+        }
     };
     if passed(output) == 0 {
         return Some(format!(
@@ -351,6 +366,11 @@ pub fn verdict(check: Check, label: &str, output: &str) -> Option<String> {
     needle
         .filter(|needle| !output.contains(needle))
         .map(|needle| format!("{label}: `{needle}` is not in the output"))
+}
+
+/// The passed count of each `test result: ok.` line of `output`.
+pub fn result_counts(output: &str) -> Vec<u64> {
+    output.lines().map(passed).filter(|n| *n > 0).collect()
 }
 
 /// Runs every suite of `lane`.
@@ -491,6 +511,16 @@ mod tests {
         assert!(verdict(Check::Passed, "tls", one).is_none());
         let message = verdict(Check::Passed, "tls", none).expect("fails");
         assert!(message.starts_with("no tests ran for tls"), "{message}");
+    }
+
+    #[test]
+    fn an_exact_count_needs_one_matching_result_line() {
+        let check = Check::PassedExactly(4);
+        assert!(verdict(check, "pg", "test result: ok. 4 passed; 0 failed\n").is_none());
+        let three = verdict(check, "pg", "test result: ok. 3 passed\n").expect("fails");
+        assert!(three.contains("expected 4"), "{three}");
+        assert!(verdict(check, "pg", "test result: ok. 40 passed\n").is_some());
+        assert!(verdict(check, "pg", "").is_some());
     }
 
     #[test]

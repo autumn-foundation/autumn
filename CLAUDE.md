@@ -294,6 +294,10 @@ The default approach for new tests is to add them to the consolidated binary so 
 
 ##### Docker / testcontainer DB tests run automatically in CI
 
+The step runs `cargo xtask docker-sweep`. Its commands, `--skip` lists and
+pass-count checks are in `xtask/src/docker_sweep.rs`: where this section says
+ci.yml's step or its `--skip` list, edit that file.
+
 The CI "Run Docker-dependent tests" step — since #1747 a step of the Linux-only
 `Test (Docker)` job (`test-docker`) rather than the last step of
 `Test (ubuntu-latest)`, so it gets a runner whose disk it is the only claimant
@@ -377,10 +381,10 @@ Both sweeps run a `--test <binary>` target. A `#[ignore]`d Docker test written
 as a `--lib` unit test — the right home when it drives crate-private types, as
 `crates/autumn-web/src/job/tests.rs`'s Redis job-admin suite does — is reached by neither, and
 `crates/autumn-web/src/job/tests.rs` alone carries ~36 such tests that run nowhere. A new `--lib`
-Docker test must be named in ci.yml's "Run Docker-dependent tests" step, behind
-a non-zero-pass-count check (a filter that matches nothing still exits 0).
+Docker test must be named in `xtask/src/docker_sweep.rs`, behind a
+pass-count check (a filter that matches nothing still exits 0).
 `crates/autumn-web/tests/integration/redis_job_admin_ci_coverage.rs` is the pattern: it
-fails when an ignored job-admin Redis test stops matching the ci.yml filters.
+fails when an ignored job-admin Redis test stops matching the sweep filters.
 
 #### 2. Isolated Integration Tests (Separate Binaries)
 
