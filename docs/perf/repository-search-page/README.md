@@ -57,3 +57,23 @@ export PGDATABASE=rsp_320000
 ./explain.sh before > explain-before-320000.txt
 ./explain.sh after  > explain-after-320000.txt
 ```
+
+## Result
+
+Workload totals (`run.sh`, `pg_stat_statements` shared hit + read; table
+blocks from `pg_statio_user_tables`):
+
+| rows | statements | buffers before | buffers after | delta | heap blocks | temp blocks written |
+|--:|--:|--:|--:|--:|--:|--:|
+| 20,000 | 890 → 600 | 4,611,794 | 3,641,384 | −21.0% | 814,458 → 415,326 (−49.0%) | 0 → 0 |
+| 80,000 | 894 → 600 | 16,090,563 | 14,833,822 | −7.8% | 2,401,721 → 1,208,788 (−49.7%) | 0 → 0 |
+| 320,000 | 897 → 600 | 63,814,718 | 58,974,239 | −7.6% | 9,563,910 → 4,808,037 (−49.7%) | 0 → 28,285 |
+
+The page statements read the same buffers before and after. The window adds
+no buffer reads. Above about 100,000 matches, its tuplestore outgrows the
+default 4 MB `work_mem` and spills. At 320,000 rows that is up to 816 temp
+blocks (6.5 MB) for a word in 95% of the rows. The `COUNT` it replaces read
+1,089,784 shared buffers for that search (`sizes-320000.txt`).
+
+`equivalence.sh` checks every workload search plus 15 edge cases. The
+results are byte-identical at all three sizes.

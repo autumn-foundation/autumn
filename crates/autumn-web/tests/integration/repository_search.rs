@@ -360,3 +360,75 @@ async fn test_search_migration_backfill() {
         .await
         .unwrap();
 }
+
+/// `search_page` reads its page and the match total in one statement on
+/// Postgres, with a COUNT only for a page past the end. Every page, the last
+/// partial page, a page past the end, and a query with no match must report
+/// the same total the matches really have, and the pages must tile the full
+/// ranked `search` result in order.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn search_page_total_holds_on_every_page_and_past_the_end() {
+    let (pool, _container) = setup_pool().await;
+    let repo = build_repo(pool);
+
+    // 7 matching rows ("harbor"), with ranks that tie (same text) so the
+    // id tiebreak decides their order, plus 3 rows that do not match.
+    for i in 0..7 {
+        let title = if i % 2 == 0 {
+            "harbor harbor lights".to_string()
+        } else {
+            format!("harbor note {i}")
+        };
+        repo.save(&NewSearchRecord {
+            title,
+            body: "ships come in".to_string(),
+        })
+        .await
+        .unwrap();
+    }
+    for i in 0..3 {
+        repo.save(&NewSearchRecord {
+            title: format!("unrelated {i}"),
+            body: "mountain trail".to_string(),
+        })
+        .await
+        .unwrap();
+    }
+
+    let all = repo.search("harbor").await.unwrap();
+    assert_eq!(all.len(), 7);
+    let all_ids: Vec<i64> = all.iter().map(|r| r.id).collect();
+
+    let mut paged_ids = Vec::new();
+    for page in 1..=3 {
+        let req = autumn_web::pagination::PageRequest::new(page, 3);
+        let got = repo.search_page("harbor", &req).await.unwrap();
+        assert_eq!(got.total_elements, 7, "page {page} total");
+        assert_eq!(got.total_pages, 3, "page {page} total_pages");
+        paged_ids.extend(got.content.iter().map(|r| r.id));
+    }
+    assert_eq!(
+        paged_ids, all_ids,
+        "pages must tile the ranked result in order"
+    );
+
+    // Past the end: no row to carry the total, so the COUNT fallback runs.
+    for page in [4, 50] {
+        let req = autumn_web::pagination::PageRequest::new(page, 3);
+        let got = repo.search_page("harbor", &req).await.unwrap();
+        assert!(got.content.is_empty(), "page {page} is past the end");
+        assert_eq!(
+            got.total_elements, 7,
+            "page {page} past the end keeps the total"
+        );
+    }
+
+    // No match: the first page is empty and the total is 0, on any page.
+    for page in [1, 2] {
+        let req = autumn_web::pagination::PageRequest::new(page, 3);
+        let got = repo.search_page("zeppelin", &req).await.unwrap();
+        assert!(got.content.is_empty());
+        assert_eq!(got.total_elements, 0, "no-match page {page} total");
+    }
+}

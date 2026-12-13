@@ -1,0 +1,77 @@
+variant=after rows=20000 word=fosu
+14390|11021
+5351|11021
+15498|11021
+18535|11021
+2904|11021
+19300|11021
+17495|11021
+16615|11021
+10007|11021
+7698|11021
+6463|11021
+3516|11021
+2965|11021
+142|11021
+19624|11021
+18846|11021
+14542|11021
+13531|11021
+19324|11021
+18364|11021
+--- EXECUTE page_plain(english, fosu, 20, 0)
+Limit  (cost=10104.57..10104.62 rows=20 width=20) (actual time=62.154..64.210 rows=20 loops=1)
+  Output: posts.id, (count(*) OVER (?)), (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+  Buffers: shared hit=87551
+  ->  Sort  (cost=10104.57..10132.15 rows=11035 width=20) (actual time=62.153..64.206 rows=20 loops=1)
+        Output: posts.id, (count(*) OVER (?)), (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+        Sort Key: (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text))) DESC, posts.id DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=87551
+        ->  WindowAgg  (cost=1000.00..9810.93 rows=11035 width=20) (actual time=60.658..63.459 rows=11021 loops=1)
+              Output: posts.id, count(*) OVER (?), (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+              Buffers: shared hit=87551
+              ->  Gather  (cost=1000.00..9672.99 rows=11035 width=12) (actual time=0.206..61.037 rows=11021 loops=1)
+                    Output: posts.id, (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+                    Workers Planned: 1
+                    Workers Launched: 1
+                    Buffers: shared hit=87551
+                    ->  Parallel Seq Scan on public.posts  (cost=0.00..7569.49 rows=6491 width=12) (actual time=0.249..57.243 rows=5510 loops=2)
+                          Output: posts.id, ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text))
+                          Filter: ((posts.deleted_at IS NULL) AND (posts.search_vector @@ websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+                          Rows Removed by Filter: 4490
+                          Buffers: shared hit=87551
+                          Worker 0:  actual time=0.457..56.627 rows=5298 loops=1
+                            Buffers: shared hit=41859
+Query Identifier: -3296679256007682191
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.229 ms
+Execution Time: 64.292 ms
+--- EXECUTE page_tenant(english, fosu, t01, 20, 0)
+Limit  (cost=4569.38..4569.43 rows=20 width=20) (actual time=23.700..23.704 rows=20 loops=1)
+  Output: posts.id, (count(*) OVER (?)), (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+  Buffers: shared hit=18142
+  ->  Sort  (cost=4569.38..4574.54 rows=2066 width=20) (actual time=23.699..23.701 rows=20 loops=1)
+        Output: posts.id, (count(*) OVER (?)), (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+        Sort Key: (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text))) DESC, posts.id DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        Buffers: shared hit=18142
+        ->  WindowAgg  (cost=48.88..4514.40 rows=2066 width=20) (actual time=23.398..23.543 rows=2085 loops=1)
+              Output: posts.id, count(*) OVER (?), (ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+              Buffers: shared hit=18142
+              ->  Bitmap Heap Scan on public.posts  (cost=48.88..4488.58 rows=2066 width=12) (actual time=0.490..23.066 rows=2085 loops=1)
+                    Output: posts.id, ts_rank_cd(posts.search_vector, websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text))
+                    Recheck Cond: (posts.tenant_id = 't01'::text)
+                    Filter: ((posts.deleted_at IS NULL) AND (posts.search_vector @@ websearch_to_tsquery(('english'::cstring)::regconfig, 'fosu'::text)))
+                    Rows Removed by Filter: 1659
+                    Heap Blocks: exact=2175
+                    Buffers: shared hit=18142
+                    ->  Bitmap Index Scan on idx_posts_tenant_id  (cost=0.00..48.37 rows=3744 width=0) (actual time=0.264..0.265 rows=4058 loops=1)
+                          Index Cond: (posts.tenant_id = 't01'::text)
+                          Buffers: shared hit=5
+Query Identifier: -1473093206277961223
+Planning:
+  Buffers: shared hit=15
+Planning Time: 0.277 ms
+Execution Time: 23.887 ms
