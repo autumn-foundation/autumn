@@ -214,6 +214,12 @@ pub fn run(args: &ScrubArgs) -> Result<(), Exit> {
 /// The exit for a failed scrub. An unclassified column also prints a config
 /// stanza on stdout, after the message, so the message is printed here.
 fn scrub_exit(error: &ScrubError) -> Exit {
+    // A malformed `.env` prints the same line as every other `autumn db` command.
+    if let ScrubError::Backup(backup) = error
+        && let super::backup::BackupError::Dotenv(dotenv) = backup.as_ref()
+    {
+        return dotenv.clone().into();
+    }
     let message = format!("\u{2717} {error}");
     let ScrubError::Unclassified { columns } = error else {
         return Exit::failure(message);
