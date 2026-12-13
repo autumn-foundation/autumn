@@ -75,6 +75,8 @@ mod collab_model;
 mod collab_offline_merge;
 #[cfg(all(feature = "collab", feature = "presence"))]
 mod collab_session;
+#[cfg(all(feature = "collab", feature = "presence"))]
+mod collab_tenant_scope;
 #[cfg(feature = "db")]
 mod commentable;
 mod commit_hook_drain;

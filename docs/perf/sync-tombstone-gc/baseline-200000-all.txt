@@ -1,0 +1,84 @@
+psql:measure.sql:6: NOTICE:  extension "pg_stat_statements" already exists, skipping
+=== variant baseline rows 200000 up_to 9223372036854775807
+ heap_blocks | total_size |                                   index_blocks                                    
+-------------+------------+-----------------------------------------------------------------------------------
+       13748 | 128 MB     | autumn_sync_rows_pkey=1555 blocks, autumn_sync_rows_scope_version_idx=1061 blocks
+(1 row)
+
+ live_rows | tombstones | tombstones_to_drop | at_boundary 
+-----------+------------+--------------------+-------------
+    200000 |      19886 |              19886 |           0
+(1 row)
+
+ n_live_tup | n_dead_tup 
+------------+------------
+     200000 |       5509
+(1 row)
+
+psql:measure.sql:20: NOTICE:  table "push_plan" does not exist, skipping
+ changes | pushes | deletes 
+---------+--------+---------
+    6384 |    344 |     587
+(1 row)
+
+=== pushes (pg_stat_statements)
+ calls | rows | total_buffers | shared_blks_read | temp_blks_written | wal_bytes |                       query                        
+-------+------+---------------+------------------+-------------------+-----------+----------------------------------------------------
+   344 | 5094 |         32450 |                2 |                 0 |  33623753 | PREPARE fetch_rows(text, text[], text[]) AS SELECT
+   344 | 6384 |         89574 |              122 |                 0 |  16879124 | PREPARE upsert_rows(text, text[], text[], jsonb[],
+(2 rows)
+
+push_wal_bytes 50749096
+=== pulls (pg_stat_statements)
+ calls | rows  | total_buffers | shared_blks_read |                       query                        
+-------+-------+---------------+------------------+----------------------------------------------------
+ 60000 |     0 |        120000 |                0 | PREPARE horizon(text) AS SELECT horizon AS version
+ 60000 | 84094 |        247606 |                7 | PREPARE pull(text, bigint, bigint) AS SELECT colle
+(2 rows)
+
+ tombstones_to_drop_now 
+------------------------
+                  20473
+(1 row)
+
+=== EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS) of the gc_tombstones DELETE
+                                                             QUERY PLAN                                                             
+------------------------------------------------------------------------------------------------------------------------------------
+ Delete on public.autumn_sync_rows  (cost=0.00..16564.74 rows=19980 width=6) (actual time=0.023..91.624 rows=20473 loops=1)
+   Output: scope, version
+   Buffers: shared hit=59584 dirtied=7059
+   ->  Seq Scan on public.autumn_sync_rows  (cost=0.00..16564.74 rows=19980 width=6) (actual time=0.008..32.706 rows=20473 loops=1)
+         Output: ctid
+         Filter: (autumn_sync_rows.deleted AND (autumn_sync_rows.version <= '9223372036854775807'::bigint))
+         Rows Removed by Filter: 180817
+         Buffers: shared hit=14016
+ Query Identifier: 1354291067594208877
+ Planning Time: 0.068 ms
+ Execution Time: 92.656 ms
+(11 rows)
+
+ pg_sleep 
+----------
+ 
+(1 row)
+
+=== sweep (pg_stat_statements)
+ calls | rows  | total_buffers | shared_blks_hit | shared_blks_read | temp_blks_written | wal_bytes |                            query                             
+-------+-------+---------------+-----------------+------------------+-------------------+-----------+--------------------------------------------------------------
+     1 | 20473 |         54962 |           54962 |                0 |                 0 |  79965168 | PREPARE gc(bigint) AS DELETE FROM autumn_sync_rows WHERE del
+(1 row)
+
+gc_wal_bytes 80245336
+ seq_scan | seq_tup_read | idx_scan | idx_tup_fetch 
+----------+--------------+----------+---------------
+        3 |       489832 |     1319 |          1844
+(1 row)
+
+            indexrelname            | idx_scan | idx_tup_read 
+------------------------------------+----------+--------------
+ autumn_sync_rows_pkey              |        0 |            0
+ autumn_sync_rows_scope_version_idx |     1319 |         1844
+(2 rows)
+
+dropped_rows 20473 dropped_md5 10670bfea0e15da7eff83f617979eaa7
+survivors_md5 dba7cbd3d9a6644d842ed24c19e2060a

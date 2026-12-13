@@ -483,6 +483,12 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 return Err(exit::Exit::silent(code));
             }
         }
+        Commands::Slo(SloCommands::Replay { log }) => {
+            let code = slo::replay::run(&log);
+            if code != 0 {
+                return Err(exit::Exit::silent(code));
+            }
+        }
         Commands::Console {
             profile,
             package,

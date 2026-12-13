@@ -56,6 +56,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::OutboxConfig;
 use crate::db::RuntimeConnection;
+use crate::db::cached_sql::cached;
 use crate::entropy::Entropy;
 use crate::events::Event;
 use crate::time::{ClockSource, Timestamp};
@@ -277,6 +278,12 @@ pub(crate) async fn tables_exist(
 // `sql()` turns them into `SQLite` `?` placeholders and drops the row-lock
 // clause. `SQLite` has one writer, so one `UPDATE ... RETURNING` claim is
 // atomic there.
+//
+// The per-message statements below (write, inbox, mark sent, nack, dead
+// letter) run through `cached`, so the connection prepares each one once and
+// later runs are one round trip. They are constant texts with point lookups,
+// so a generic plan is the same plan. The claim is not cached: it runs once
+// per batch, and its plan depends on the backlog.
 
 const INSERT_SQL: &str = "INSERT INTO autumn_outbox \
      (id, aggregate, topic, payload, created_at, available_at) \
@@ -841,16 +848,18 @@ async fn insert_message_with_id(
     payload: &Value,
 ) -> AutumnResult<String> {
     let now = to_millis(clock.now());
-    diesel::sql_query(sql(INSERT_SQL))
-        .bind::<Text, _>(&id)
-        .bind::<Text, _>(aggregate.unwrap_or(&id))
-        .bind::<Text, _>(topic)
-        .bind::<Text, _>(payload.to_string())
-        .bind::<BigInt, _>(now)
-        .bind::<BigInt, _>(now)
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| sql_error("outbox write", &error))?;
+    cached(
+        diesel::sql_query(sql(INSERT_SQL))
+            .bind::<Text, _>(&id)
+            .bind::<Text, _>(aggregate.unwrap_or(&id))
+            .bind::<Text, _>(topic)
+            .bind::<Text, _>(payload.to_string())
+            .bind::<BigInt, _>(now)
+            .bind::<BigInt, _>(now),
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(|error| sql_error("outbox write", &error))?;
     #[cfg(feature = "sqlite")]
     mark_fleet_outbox(conn).await?;
     Ok(id)
@@ -891,13 +900,15 @@ impl Inbox {
     ///
     /// Returns an error when the insert fails.
     pub async fn seen(&self, conn: &mut RuntimeConnection, message_id: &str) -> AutumnResult<bool> {
-        let inserted = diesel::sql_query(sql(INBOX_INSERT_SQL))
-            .bind::<Text, _>(&self.consumer)
-            .bind::<Text, _>(message_id)
-            .bind::<BigInt, _>(to_millis(crate::time::ambient_now()))
-            .execute(conn)
-            .await
-            .map_err(|error| sql_error("inbox", &error))?;
+        let inserted = cached(
+            diesel::sql_query(sql(INBOX_INSERT_SQL))
+                .bind::<Text, _>(&self.consumer)
+                .bind::<Text, _>(message_id)
+                .bind::<BigInt, _>(to_millis(crate::time::ambient_now())),
+        )
+        .execute(conn)
+        .await
+        .map_err(|error| sql_error("inbox", &error))?;
         Ok(inserted == 0)
     }
 }
@@ -1504,13 +1515,15 @@ async fn mark_sent(
     let mut conn = pool.get().await.map_err(|error| {
         AutumnError::service_unavailable_msg(format!("outbox mark: no connection: {error}"))
     })?;
-    diesel::sql_query(sql(MARK_SENT_SQL))
-        .bind::<BigInt, _>(to_millis(state.clock().now()))
-        .bind::<BigInt, _>(seq)
-        .bind::<Text, _>(claim_token)
-        .execute(&mut conn)
-        .await
-        .map_err(|error| sql_error("outbox mark", &error))?;
+    cached(
+        diesel::sql_query(sql(MARK_SENT_SQL))
+            .bind::<BigInt, _>(to_millis(state.clock().now()))
+            .bind::<BigInt, _>(seq)
+            .bind::<Text, _>(claim_token),
+    )
+    .execute(&mut conn)
+    .await
+    .map_err(|error| sql_error("outbox mark", &error))?;
     Ok(())
 }
 
@@ -1524,15 +1537,19 @@ async fn dead_letter_exhausted(
     let mut conn = pool.get().await.map_err(|error| {
         AutumnError::service_unavailable_msg(format!("outbox dead letter: no connection: {error}"))
     })?;
-    diesel::sql_query(sql(EXHAUSTED_SQL))
-        .bind::<Integer, _>(i32::try_from(relay.config.max_attempts).unwrap_or(i32::MAX))
-        .bind::<Text, _>("no attempts left: earlier attempts ended in a crash or an expired lease")
-        .bind::<BigInt, _>(to_millis(state.clock().now()))
-        .bind::<BigInt, _>(seq)
-        .bind::<Text, _>(claim_token)
-        .execute(&mut conn)
-        .await
-        .map_err(|error| sql_error("outbox dead letter", &error))?;
+    cached(
+        diesel::sql_query(sql(EXHAUSTED_SQL))
+            .bind::<Integer, _>(i32::try_from(relay.config.max_attempts).unwrap_or(i32::MAX))
+            .bind::<Text, _>(
+                "no attempts left: earlier attempts ended in a crash or an expired lease",
+            )
+            .bind::<BigInt, _>(to_millis(state.clock().now()))
+            .bind::<BigInt, _>(seq)
+            .bind::<Text, _>(claim_token),
+    )
+    .execute(&mut conn)
+    .await
+    .map_err(|error| sql_error("outbox dead letter", &error))?;
     Ok(())
 }
 
@@ -1552,15 +1569,17 @@ async fn nack(
     let mut conn = pool.get().await.map_err(|error| {
         AutumnError::service_unavailable_msg(format!("outbox nack: no connection: {error}"))
     })?;
-    diesel::sql_query(sql(NACK_SQL))
-        .bind::<Text, _>(error.to_string())
-        .bind::<BigInt, _>(now.saturating_add(i64::try_from(delay).unwrap_or(i64::MAX)))
-        .bind::<Nullable<BigInt>, _>(dead.then_some(now))
-        .bind::<BigInt, _>(seq)
-        .bind::<Text, _>(claim_token)
-        .execute(&mut conn)
-        .await
-        .map_err(|error| sql_error("outbox nack", &error))?;
+    cached(
+        diesel::sql_query(sql(NACK_SQL))
+            .bind::<Text, _>(error.to_string())
+            .bind::<BigInt, _>(now.saturating_add(i64::try_from(delay).unwrap_or(i64::MAX)))
+            .bind::<Nullable<BigInt>, _>(dead.then_some(now))
+            .bind::<BigInt, _>(seq)
+            .bind::<Text, _>(claim_token),
+    )
+    .execute(&mut conn)
+    .await
+    .map_err(|error| sql_error("outbox nack", &error))?;
     Ok(())
 }
 

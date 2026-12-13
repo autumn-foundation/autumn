@@ -13,6 +13,10 @@ notes = ""
 file = "crates/autumn-web/src/outbox.rs"
 function = "autumn_web::outbox::tables_exist"
 
+[[site]]
+file = "crates/autumn-web/src/sync/server.rs"
+function = "autumn_web::sync::server::pg_relation_exists"
+
 [plan]
 status = "ok"
 method = "EXPLAIN (GENERIC_PLAN, COSTS OFF)"

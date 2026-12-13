@@ -90,6 +90,8 @@ pub enum CanaryCommands {
     ///       --by-route
     ///   autumn canary verdict --baseline stable.log --candidate canary.log \
     ///       --errors
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --by-route --errors
     #[command(verbatim_doc_comment)]
     Verdict {
         /// Request log of the stable version.
@@ -125,8 +127,10 @@ pub enum CanaryCommands {
         /// Also fail when the canary answers 5xx more often than stable (a
         /// one-sided Fisher exact test on the `status` fields). A canary that
         /// fails fast looks faster, so latency alone passes it. The
-        /// significance is split over the two tests.
-        #[arg(long, conflicts_with = "by_route")]
+        /// significance is split over the two tests. With --by-route, each
+        /// route gets its own error test too, so a burst of 5xx on one quiet
+        /// route is not diluted by the rest.
+        #[arg(long)]
         errors: bool,
     },
 }
@@ -219,6 +223,25 @@ pub enum SloCommands {
     ///   kubectl logs deploy/shop | autumn slo check --log -
     #[command(verbatim_doc_comment)]
     Check {
+        /// The request log. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+    },
+    /// Replay the burn-rate alerts over a request log: when would they fire?
+    ///
+    /// Runs the three alerts `autumn slo generate` writes for each SLO
+    /// (14.4x over 1h/5m, 6x over 6h/30m, 1x over 3d/6h) once a minute over
+    /// the log's timestamps, with exact counts and no Prometheus. Prints when
+    /// each alert would have fired and resolved, and its peak burn rate.
+    /// Exit 0 when no page alert fires, 2 when one does, 1 when the config or
+    /// the log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   autumn slo replay --log incident.log
+    ///   kubectl logs deploy/shop --since=24h | autumn slo replay --log -
+    #[command(verbatim_doc_comment)]
+    Replay {
         /// The request log. `-` reads standard input.
         #[arg(long, value_name = "FILE")]
         log: PathBuf,
