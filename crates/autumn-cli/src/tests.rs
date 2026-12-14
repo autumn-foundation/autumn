@@ -400,6 +400,72 @@ fn parse_canary_verdict_errors_flag() {
 }
 
 #[test]
+fn parse_canary_watch_defaults_and_options() {
+    let cli = Cli::try_parse_from([
+        "autumn",
+        "canary",
+        "watch",
+        "--baseline",
+        "stable.log",
+        "--candidate",
+        "-",
+    ])
+    .unwrap();
+    let Commands::Canary(CanaryCommands::Watch {
+        baseline,
+        candidate,
+        significance,
+        slow_quantile,
+        accuracy,
+        max_requests,
+        warmup,
+        rollback,
+    }) = cli.command
+    else {
+        panic!("expected canary watch");
+    };
+    assert_eq!(warmup, 0);
+    assert_eq!(baseline, PathBuf::from("stable.log"));
+    assert_eq!(candidate, PathBuf::from("-"));
+    assert!((significance - 0.01).abs() < f64::EPSILON);
+    assert!((slow_quantile - 0.95).abs() < f64::EPSILON);
+    assert!((accuracy - 0.01).abs() < f64::EPSILON);
+    assert!(max_requests.is_none());
+    assert!(!rollback);
+    let cli = Cli::try_parse_from([
+        "autumn",
+        "canary",
+        "watch",
+        "--baseline",
+        "stable.log",
+        "--candidate",
+        "canary.log",
+        "--max-requests",
+        "5000",
+        "--slow-quantile",
+        "0.99",
+        "--warmup",
+        "50",
+        "--rollback",
+    ])
+    .unwrap();
+    let Commands::Canary(CanaryCommands::Watch {
+        max_requests,
+        warmup,
+        slow_quantile,
+        rollback,
+        ..
+    }) = cli.command
+    else {
+        panic!("expected canary watch");
+    };
+    assert_eq!(max_requests, Some(5000));
+    assert_eq!(warmup, 50);
+    assert!((slow_quantile - 0.99).abs() < f64::EPSILON);
+    assert!(rollback);
+}
+
+#[test]
 fn parse_logs_triage_defaults_and_options() {
     let cli = Cli::try_parse_from(["autumn", "logs", "triage", "--log", "app.log"]).unwrap();
     let Commands::Logs(LogsCommands::Triage {

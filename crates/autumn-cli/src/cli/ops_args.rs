@@ -133,6 +133,59 @@ pub enum CanaryCommands {
         #[arg(long)]
         errors: bool,
     },
+    /// Watch the canary's log as it is written and stop it as soon as it is
+    /// shown slower or failing more than stable, with anytime-valid tests.
+    ///
+    /// Re-running `verdict` on a growing log every minute raises the chance
+    /// of a false alarm with every look. `watch` reads the canary's log as a
+    /// stream (`-` reads standard input) and counts each request as slow
+    /// (longer than stable's --slow-quantile latency) and as failed (`5xx`,
+    /// when stable's log has `status`). Each count is tested against an
+    /// upper confidence bound on stable's rate with a mixture likelihood
+    /// ratio, so the chance that a canary drawn from stable's distribution
+    /// ever raises the alarm, however long the stream, stays under
+    /// --significance. Exits 2 on the alarm (at the line that raised it), 0
+    /// when the stream ends or --max-requests is reached without one, 1
+    /// when a log cannot be read.
+    ///
+    /// # Examples
+    ///
+    ///   kubectl logs -f deploy/shop-canary | \
+    ///       autumn canary watch --baseline stable.log --candidate - --rollback
+    ///   autumn canary watch --baseline stable.log --candidate canary.log \
+    ///       --max-requests 5000 --warmup 50 --slow-quantile 0.99
+    #[command(verbatim_doc_comment)]
+    Watch {
+        /// Request log of the stable version. Read twice, so it must be a
+        /// file.
+        #[arg(long, value_name = "FILE")]
+        baseline: PathBuf,
+        /// Request log of the canary. `-` reads standard input.
+        #[arg(long, value_name = "FILE")]
+        candidate: PathBuf,
+        /// The chance that a canary drawn from stable's distribution ever
+        /// raises the alarm over the whole stream.
+        #[arg(long, value_name = "ALPHA", default_value_t = 0.01)]
+        significance: f64,
+        /// Stable's latency quantile above which a canary request counts as
+        /// slow.
+        #[arg(long, value_name = "Q", default_value_t = 0.95)]
+        slow_quantile: f64,
+        /// Relative accuracy of the sketch that finds stable's quantile.
+        #[arg(long, value_name = "FRACTION", default_value_t = 0.01)]
+        accuracy: f64,
+        /// Stop without an alarm after this many canary requests.
+        #[arg(long, value_name = "N")]
+        max_requests: Option<u64>,
+        /// Read the first N canary requests without testing them, so a cold
+        /// start (empty caches, a pool still filling) is not judged.
+        #[arg(long, value_name = "N", default_value_t = 0)]
+        warmup: u64,
+        /// On the alarm, also write the rollback flag (as `autumn canary
+        /// rollback` does) so the canary replica drains.
+        #[arg(long)]
+        rollback: bool,
+    },
 }
 
 /// Subcommands for `autumn logs`.

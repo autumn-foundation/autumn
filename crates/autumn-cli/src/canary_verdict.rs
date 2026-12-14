@@ -41,6 +41,7 @@ use autumn_sketch::quantiles::DdSketch;
 
 pub mod errors;
 pub mod routes;
+pub mod watch;
 
 /// The exit code for a canary that is significantly slower, or fails
 /// significantly more requests.

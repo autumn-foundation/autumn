@@ -332,6 +332,31 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     return Err(exit::Exit::silent(code));
                 }
             }
+            CanaryCommands::Watch {
+                baseline,
+                candidate,
+                significance,
+                slow_quantile,
+                accuracy,
+                max_requests,
+                warmup,
+                rollback,
+            } => {
+                let code = canary_verdict::watch::run(&canary_verdict::watch::WatchOptions {
+                    baseline: &baseline,
+                    candidate: &candidate,
+                    significance,
+                    slow_quantile,
+                    accuracy,
+                    max_requests,
+                    warmup,
+                    rollback,
+                    flag_file: None,
+                });
+                if code != 0 {
+                    return Err(exit::Exit::silent(code));
+                }
+            }
         },
         Commands::Logs(LogsCommands::Triage {
             log,
