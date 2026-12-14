@@ -114,7 +114,7 @@ fn reexported(lib_rs: &str) -> BTreeSet<String> {
 }
 
 /// `diesel-async` and `diesel_async` are one crate.
-fn norm(name: &str) -> String {
+pub fn norm(name: &str) -> String {
     name.replace('-', "_")
 }
 
@@ -144,10 +144,10 @@ fn opener(line: &str) -> Option<(u8, usize, &str)> {
 }
 
 /// A fenced block: its info string and its `(line number, line)` pairs.
-type Fence = (String, Vec<(usize, String)>);
+pub type Fence = (String, Vec<(usize, String)>);
 
 /// Every fenced block of `text`. Block-quote markers are removed first.
-fn fences(text: &str) -> Vec<Fence> {
+pub fn fences(text: &str) -> Vec<Fence> {
     let mut out = Vec::new();
     // The open fence's marker, run length, info string and body.
     let mut open: Option<(u8, usize, Fence)> = None;
