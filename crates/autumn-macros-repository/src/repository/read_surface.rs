@@ -1391,173 +1391,201 @@ pub(super) fn emit_read_surface(
                 let limit = req.limit();
                 let offset = req.offset();
 
-                let total = ::autumn_web::backend_select! {
+                let (total, ids) = ::autumn_web::backend_select! {
                     pg => {{
-                        let language = <#model_name as ::autumn_web::repository::AutumnSearchableModel>::SEARCH_LANGUAGE;
-                        let mut count_sql = format!(
-                            "SELECT COUNT(*) AS count FROM \"{}\" WHERE search_vector @@ websearch_to_tsquery($1::regconfig, $2)",
-                            #table_name
-                        );
-                        if #config_soft_delete {
-                            count_sql.push_str(" AND deleted_at IS NULL");
-                        }
-                        if let ::core::option::Option::Some(ref _t) = tenant_id {
-                            count_sql.push_str(" AND tenant_id = $3");
+                        // The page carries the match total as COUNT(*) OVER (), so the
+                        // match set is read once. `OFFSET 0` keeps the subquery from
+                        // being pulled up: the window then holds only (id, score) and the
+                        // sort stays a top-N heapsort. A page past the end has no row to
+                        // carry the total, so it falls back to a COUNT; an empty first
+                        // page means no match at all.
+                        #[derive(::autumn_web::reexports::diesel::QueryableByName)]
+                        struct SearchPageRow {
+                            #[diesel(sql_type = ::autumn_web::reexports::diesel::sql_types::BigInt)]
+                            id: i64,
+                            #[diesel(sql_type = ::autumn_web::reexports::diesel::sql_types::BigInt)]
+                            total: i64,
                         }
 
-                        if #config_tenant_scoped {
-                            if let ::core::option::Option::Some(ref t) = tenant_id {
-                                ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
-                                    .get_result::<SearchCount>(&mut conn)
-                                    .await?
-                                    .count
-                            } else {
-                                ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                    .get_result::<SearchCount>(&mut conn)
-                                    .await?
-                                    .count
+                        let language = <#model_name as ::autumn_web::repository::AutumnSearchableModel>::SEARCH_LANGUAGE;
+                        let rows: ::std::vec::Vec<SearchPageRow> = {
+                            let mut select_sql = format!(
+                                "SELECT id, COUNT(*) OVER ()::bigint AS total FROM (SELECT id, ts_rank_cd(search_vector, websearch_to_tsquery($1::regconfig, $2)) AS score FROM \"{}\" WHERE search_vector @@ websearch_to_tsquery($1::regconfig, $2)",
+                                #table_name
+                            );
+                            if #config_soft_delete {
+                                select_sql.push_str(" AND deleted_at IS NULL");
                             }
-                        } else {
-                            ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                .get_result::<SearchCount>(&mut conn)
-                                .await?
-                                .count
-                        }
-                    }},
-                    sqlite => {{
-                        #sqlite_fts_setup
-                        match __autumn_fts_match_opt {
-                            // Fail-closed: no usable tokens ⇒ zero total, no query.
-                            ::core::option::Option::None => 0_i64,
-                            ::core::option::Option::Some(__autumn_match) => {
-                                let mut count_sql = ::std::format!(
-                                    "SELECT COUNT(*) AS count FROM \"{tbl}\" JOIN \"{tbl}__fts\" ON \"{tbl}__fts\".rowid = \"{tbl}\".id WHERE \"{tbl}__fts\" MATCH $1",
-                                    tbl = #table_name
+                            if let ::core::option::Option::Some(ref _t) = tenant_id {
+                                select_sql.push_str(" AND tenant_id = $3");
+                                select_sql.push_str(" OFFSET 0) AS hits ORDER BY score DESC, id DESC");
+                                select_sql.push_str(" LIMIT $4 OFFSET $5");
+                            } else {
+                                select_sql.push_str(" OFFSET 0) AS hits ORDER BY score DESC, id DESC");
+                                select_sql.push_str(" LIMIT $3 OFFSET $4");
+                            }
+
+                            if #config_tenant_scoped {
+                                if let ::core::option::Option::Some(ref t) = tenant_id {
+                                    ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                        .load::<SearchPageRow>(&mut conn)
+                                        .await?
+                                } else {
+                                    ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                        .load::<SearchPageRow>(&mut conn)
+                                        .await?
+                                }
+                            } else {
+                                ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                    .load::<SearchPageRow>(&mut conn)
+                                    .await?
+                            }
+                        };
+                        let total = match rows.first() {
+                            ::core::option::Option::Some(row) => row.total,
+                            ::core::option::Option::None if offset == 0 => 0,
+                            ::core::option::Option::None => {
+                                let mut count_sql = format!(
+                                    "SELECT COUNT(*) AS count FROM \"{}\" WHERE search_vector @@ websearch_to_tsquery($1::regconfig, $2)",
+                                    #table_name
                                 );
                                 if #config_soft_delete {
-                                    count_sql.push_str(&::std::format!(" AND \"{tbl}\".deleted_at IS NULL", tbl = #table_name));
+                                    count_sql.push_str(" AND deleted_at IS NULL");
                                 }
                                 if let ::core::option::Option::Some(ref _t) = tenant_id {
-                                    count_sql.push_str(&::std::format!(" AND \"{tbl}\".tenant_id = $2", tbl = #table_name));
+                                    count_sql.push_str(" AND tenant_id = $3");
                                 }
 
                                 if #config_tenant_scoped {
                                     if let ::core::option::Option::Some(ref t) = tenant_id {
                                         ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
                                             .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
                                             .get_result::<SearchCount>(&mut conn)
                                             .await?
                                             .count
                                     } else {
                                         ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
                                             .get_result::<SearchCount>(&mut conn)
                                             .await?
                                             .count
                                     }
                                 } else {
                                     ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
                                         .get_result::<SearchCount>(&mut conn)
                                         .await?
                                         .count
                                 }
                             }
-                        }
-                    }},
-                };
-
-                let ids = ::autumn_web::backend_select! {
-                    pg => {{
-                        let language = <#model_name as ::autumn_web::repository::AutumnSearchableModel>::SEARCH_LANGUAGE;
-                        let mut select_sql = format!(
-                            "SELECT id FROM \"{}\" WHERE search_vector @@ websearch_to_tsquery($1::regconfig, $2)",
-                            #table_name
-                        );
-                        if #config_soft_delete {
-                            select_sql.push_str(" AND deleted_at IS NULL");
-                        }
-                        if let ::core::option::Option::Some(ref _t) = tenant_id {
-                            select_sql.push_str(" AND tenant_id = $3");
-                            select_sql.push_str(" ORDER BY ts_rank_cd(search_vector, websearch_to_tsquery($1::regconfig, $2)) DESC, id DESC");
-                            select_sql.push_str(" LIMIT $4 OFFSET $5");
-                        } else {
-                            select_sql.push_str(" ORDER BY ts_rank_cd(search_vector, websearch_to_tsquery($1::regconfig, $2)) DESC, id DESC");
-                            select_sql.push_str(" LIMIT $3 OFFSET $4");
-                        }
-
-                        if #config_tenant_scoped {
-                            if let ::core::option::Option::Some(ref t) = tenant_id {
-                                ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                    .load::<SearchId>(&mut conn)
-                                    .await?
-                            } else {
-                                ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                    .load::<SearchId>(&mut conn)
-                                    .await?
-                            }
-                        } else {
-                            ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                .load::<SearchId>(&mut conn)
-                                .await?
-                        }
+                        };
+                        let ids: ::std::vec::Vec<SearchId> =
+                            rows.into_iter().map(|row| SearchId { id: row.id }).collect();
+                        (total, ids)
                     }},
                     sqlite => {{
-                        #sqlite_fts_setup
-                        match __autumn_fts_match_opt {
-                            // Fail-closed: no usable tokens ⇒ empty page, no query.
-                            ::core::option::Option::None => ::std::vec::Vec::<SearchId>::new(),
-                            ::core::option::Option::Some(__autumn_match) => {
-                                let mut select_sql = ::std::format!(
-                                    "SELECT \"{tbl}\".id FROM \"{tbl}\" JOIN \"{tbl}__fts\" ON \"{tbl}__fts\".rowid = \"{tbl}\".id WHERE \"{tbl}__fts\" MATCH $1",
-                                    tbl = #table_name
-                                );
-                                if #config_soft_delete {
-                                    select_sql.push_str(&::std::format!(" AND \"{tbl}\".deleted_at IS NULL", tbl = #table_name));
-                                }
-                                let __autumn_order = ::std::format!(
-                                    " ORDER BY bm25(\"{tbl}__fts\", {weights}), \"{tbl}\".id DESC",
-                                    tbl = #table_name, weights = __autumn_bm25_weights
-                                );
-                                if let ::core::option::Option::Some(ref _t) = tenant_id {
-                                    select_sql.push_str(&::std::format!(" AND \"{tbl}\".tenant_id = $2", tbl = #table_name));
-                                    select_sql.push_str(&__autumn_order);
-                                    select_sql.push_str(" LIMIT $3 OFFSET $4");
-                                } else {
-                                    select_sql.push_str(&__autumn_order);
-                                    select_sql.push_str(" LIMIT $2 OFFSET $3");
-                                }
+                        let total = {
+                            #sqlite_fts_setup
+                            match __autumn_fts_match_opt {
+                                // Fail-closed: no usable tokens ⇒ zero total, no query.
+                                ::core::option::Option::None => 0_i64,
+                                ::core::option::Option::Some(__autumn_match) => {
+                                    let mut count_sql = ::std::format!(
+                                        "SELECT COUNT(*) AS count FROM \"{tbl}\" JOIN \"{tbl}__fts\" ON \"{tbl}__fts\".rowid = \"{tbl}\".id WHERE \"{tbl}__fts\" MATCH $1",
+                                        tbl = #table_name
+                                    );
+                                    if #config_soft_delete {
+                                        count_sql.push_str(&::std::format!(" AND \"{tbl}\".deleted_at IS NULL", tbl = #table_name));
+                                    }
+                                    if let ::core::option::Option::Some(ref _t) = tenant_id {
+                                        count_sql.push_str(&::std::format!(" AND \"{tbl}\".tenant_id = $2", tbl = #table_name));
+                                    }
 
-                                if #config_tenant_scoped {
-                                    if let ::core::option::Option::Some(ref t) = tenant_id {
-                                        ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                    if #config_tenant_scoped {
+                                        if let ::core::option::Option::Some(ref t) = tenant_id {
+                                            ::autumn_web::reexports::diesel::sql_query(count_sql)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
+                                                .get_result::<SearchCount>(&mut conn)
+                                                .await?
+                                                .count
+                                        } else {
+                                            ::autumn_web::reexports::diesel::sql_query(count_sql)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                                .get_result::<SearchCount>(&mut conn)
+                                                .await?
+                                                .count
+                                        }
+                                    } else {
+                                        ::autumn_web::reexports::diesel::sql_query(count_sql)
                                             .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                            .load::<SearchId>(&mut conn)
+                                            .get_result::<SearchCount>(&mut conn)
                                             .await?
+                                            .count
+                                    }
+                                }
+                            }
+                        };
+                        let ids = {
+                            #sqlite_fts_setup
+                            match __autumn_fts_match_opt {
+                                // Fail-closed: no usable tokens ⇒ empty page, no query.
+                                ::core::option::Option::None => ::std::vec::Vec::<SearchId>::new(),
+                                ::core::option::Option::Some(__autumn_match) => {
+                                    let mut select_sql = ::std::format!(
+                                        "SELECT \"{tbl}\".id FROM \"{tbl}\" JOIN \"{tbl}__fts\" ON \"{tbl}__fts\".rowid = \"{tbl}\".id WHERE \"{tbl}__fts\" MATCH $1",
+                                        tbl = #table_name
+                                    );
+                                    if #config_soft_delete {
+                                        select_sql.push_str(&::std::format!(" AND \"{tbl}\".deleted_at IS NULL", tbl = #table_name));
+                                    }
+                                    let __autumn_order = ::std::format!(
+                                        " ORDER BY bm25(\"{tbl}__fts\", {weights}), \"{tbl}\".id DESC",
+                                        tbl = #table_name, weights = __autumn_bm25_weights
+                                    );
+                                    if let ::core::option::Option::Some(ref _t) = tenant_id {
+                                        select_sql.push_str(&::std::format!(" AND \"{tbl}\".tenant_id = $2", tbl = #table_name));
+                                        select_sql.push_str(&__autumn_order);
+                                        select_sql.push_str(" LIMIT $3 OFFSET $4");
+                                    } else {
+                                        select_sql.push_str(&__autumn_order);
+                                        select_sql.push_str(" LIMIT $2 OFFSET $3");
+                                    }
+
+                                    if #config_tenant_scoped {
+                                        if let ::core::option::Option::Some(ref t) = tenant_id {
+                                            ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                                .load::<SearchId>(&mut conn)
+                                                .await?
+                                        } else {
+                                            ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                                .load::<SearchId>(&mut conn)
+                                                .await?
+                                        }
                                     } else {
                                         ::autumn_web::reexports::diesel::sql_query(select_sql)
                                             .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
@@ -1566,16 +1594,10 @@ pub(super) fn emit_read_surface(
                                             .load::<SearchId>(&mut conn)
                                             .await?
                                     }
-                                } else {
-                                    ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                        .load::<SearchId>(&mut conn)
-                                        .await?
                                 }
                             }
-                        }
+                        };
+                        (total, ids)
                     }},
                 };
 
@@ -1747,85 +1769,108 @@ pub(super) fn emit_read_surface(
                 let limit = req.limit();
                 let offset = req.offset();
 
-                // ── COUNT (owner-filtered) ──
-                let total = ::autumn_web::backend_select! {
+                // ── ranked id page and its total (owner-filtered) ──
+                let (total, ids) = ::autumn_web::backend_select! {
                     pg => {{
-                        let language = <#model_name as ::autumn_web::repository::AutumnSearchableModel>::SEARCH_LANGUAGE;
-                        let mut count_sql = format!(
-                            "SELECT COUNT(*) AS count FROM \"{}\" WHERE search_vector @@ websearch_to_tsquery($1::regconfig, $2)",
-                            #table_name
-                        );
-                        if #config_soft_delete {
-                            count_sql.push_str(" AND deleted_at IS NULL");
-                        }
-                        if #config_tenant_scoped {
-                            if let ::core::option::Option::Some(ref _t) = tenant_id {
-                                count_sql.push_str(" AND tenant_id = $3");
-                                count_sql.push_str(#owner_and_p4);
-                            } else {
-                                count_sql.push_str(#owner_and_p3);
-                            }
-                        } else {
-                            count_sql.push_str(#owner_and_p3);
+                        // The page carries the match total as COUNT(*) OVER (), so the
+                        // match set is read once. `OFFSET 0` keeps the subquery from
+                        // being pulled up: the window then holds only (id, score) and the
+                        // sort stays a top-N heapsort. A page past the end has no row to
+                        // carry the total, so it falls back to a COUNT; an empty first
+                        // page means no match at all.
+                        #[derive(::autumn_web::reexports::diesel::QueryableByName)]
+                        struct SearchPageRow {
+                            #[diesel(sql_type = ::autumn_web::reexports::diesel::sql_types::BigInt)]
+                            id: i64,
+                            #[diesel(sql_type = ::autumn_web::reexports::diesel::sql_types::BigInt)]
+                            total: i64,
                         }
 
-                        if #config_tenant_scoped {
-                            if let ::core::option::Option::Some(ref t) = tenant_id {
-                                ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
-                                    .get_result::<SearchCount>(&mut conn)
-                                    .await?
-                                    .count
-                            } else {
-                                ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
-                                    .get_result::<SearchCount>(&mut conn)
-                                    .await?
-                                    .count
+                        let language = <#model_name as ::autumn_web::repository::AutumnSearchableModel>::SEARCH_LANGUAGE;
+                        let rows: ::std::vec::Vec<SearchPageRow> = {
+                            let mut select_sql = format!(
+                                "SELECT id, COUNT(*) OVER ()::bigint AS total FROM (SELECT id, ts_rank_cd(search_vector, websearch_to_tsquery($1::regconfig, $2)) AS score FROM \"{}\" WHERE search_vector @@ websearch_to_tsquery($1::regconfig, $2)",
+                                #table_name
+                            );
+                            if #config_soft_delete {
+                                select_sql.push_str(" AND deleted_at IS NULL");
                             }
-                        } else {
-                            ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
-                                .get_result::<SearchCount>(&mut conn)
-                                .await?
-                                .count
-                        }
-                    }},
-                    sqlite => {{
-                        #sqlite_fts_setup
-                        match __autumn_fts_match_opt {
-                            // Fail-closed: no usable tokens ⇒ zero total, no query.
-                            ::core::option::Option::None => 0_i64,
-                            ::core::option::Option::Some(__autumn_match) => {
-                                let mut count_sql = ::std::format!(
-                                    "SELECT COUNT(*) AS count FROM \"{tbl}\" JOIN \"{tbl}__fts\" ON \"{tbl}__fts\".rowid = \"{tbl}\".id WHERE \"{tbl}__fts\" MATCH $1",
-                                    tbl = #table_name
+                            if #config_tenant_scoped {
+                                if let ::core::option::Option::Some(ref _t) = tenant_id {
+                                    select_sql.push_str(" AND tenant_id = $3");
+                                    select_sql.push_str(#owner_and_p4);
+                                    select_sql.push_str(" OFFSET 0) AS hits ORDER BY score DESC, id DESC");
+                                    select_sql.push_str(" LIMIT $5 OFFSET $6");
+                                } else {
+                                    select_sql.push_str(#owner_and_p3);
+                                    select_sql.push_str(" OFFSET 0) AS hits ORDER BY score DESC, id DESC");
+                                    select_sql.push_str(" LIMIT $4 OFFSET $5");
+                                }
+                            } else {
+                                select_sql.push_str(#owner_and_p3);
+                                select_sql.push_str(" OFFSET 0) AS hits ORDER BY score DESC, id DESC");
+                                select_sql.push_str(" LIMIT $4 OFFSET $5");
+                            }
+
+                            if #config_tenant_scoped {
+                                if let ::core::option::Option::Some(ref t) = tenant_id {
+                                    ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                        .load::<SearchPageRow>(&mut conn)
+                                        .await?
+                                } else {
+                                    ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                        .load::<SearchPageRow>(&mut conn)
+                                        .await?
+                                }
+                            } else {
+                                ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                    .load::<SearchPageRow>(&mut conn)
+                                    .await?
+                            }
+                        };
+                        let total = match rows.first() {
+                            ::core::option::Option::Some(row) => row.total,
+                            ::core::option::Option::None if offset == 0 => 0,
+                            ::core::option::Option::None => {
+                                let mut count_sql = format!(
+                                    "SELECT COUNT(*) AS count FROM \"{}\" WHERE search_vector @@ websearch_to_tsquery($1::regconfig, $2)",
+                                    #table_name
                                 );
                                 if #config_soft_delete {
-                                    count_sql.push_str(&::std::format!(" AND \"{tbl}\".deleted_at IS NULL", tbl = #table_name));
+                                    count_sql.push_str(" AND deleted_at IS NULL");
                                 }
                                 if #config_tenant_scoped {
                                     if let ::core::option::Option::Some(ref _t) = tenant_id {
-                                        count_sql.push_str(&::std::format!(" AND \"{tbl}\".tenant_id = $2", tbl = #table_name));
-                                        count_sql.push_str(#owner_sqlite_p3);
+                                        count_sql.push_str(" AND tenant_id = $3");
+                                        count_sql.push_str(#owner_and_p4);
                                     } else {
-                                        count_sql.push_str(#owner_sqlite_p2);
+                                        count_sql.push_str(#owner_and_p3);
                                     }
                                 } else {
-                                    count_sql.push_str(#owner_sqlite_p2);
+                                    count_sql.push_str(#owner_and_p3);
                                 }
 
                                 if #config_tenant_scoped {
                                     if let ::core::option::Option::Some(ref t) = tenant_id {
                                         ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
                                             .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
                                             .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
                                             .get_result::<SearchCount>(&mut conn)
@@ -1833,7 +1878,8 @@ pub(super) fn emit_read_surface(
                                             .count
                                     } else {
                                         ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
                                             .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
                                             .get_result::<SearchCount>(&mut conn)
                                             .await?
@@ -1841,121 +1887,125 @@ pub(super) fn emit_read_surface(
                                     }
                                 } else {
                                     ::autumn_web::reexports::diesel::sql_query(count_sql)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
+                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
                                         .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
                                         .get_result::<SearchCount>(&mut conn)
                                         .await?
                                         .count
                                 }
                             }
-                        }
-                    }},
-                };
-
-                // ── ranked id SELECT (owner-filtered) ──
-                let ids = ::autumn_web::backend_select! {
-                    pg => {{
-                        let language = <#model_name as ::autumn_web::repository::AutumnSearchableModel>::SEARCH_LANGUAGE;
-                        let mut select_sql = format!(
-                            "SELECT id FROM \"{}\" WHERE search_vector @@ websearch_to_tsquery($1::regconfig, $2)",
-                            #table_name
-                        );
-                        if #config_soft_delete {
-                            select_sql.push_str(" AND deleted_at IS NULL");
-                        }
-                        if #config_tenant_scoped {
-                            if let ::core::option::Option::Some(ref _t) = tenant_id {
-                                select_sql.push_str(" AND tenant_id = $3");
-                                select_sql.push_str(#owner_and_p4);
-                                select_sql.push_str(" ORDER BY ts_rank_cd(search_vector, websearch_to_tsquery($1::regconfig, $2)) DESC, id DESC");
-                                select_sql.push_str(" LIMIT $5 OFFSET $6");
-                            } else {
-                                select_sql.push_str(#owner_and_p3);
-                                select_sql.push_str(" ORDER BY ts_rank_cd(search_vector, websearch_to_tsquery($1::regconfig, $2)) DESC, id DESC");
-                                select_sql.push_str(" LIMIT $4 OFFSET $5");
-                            }
-                        } else {
-                            select_sql.push_str(#owner_and_p3);
-                            select_sql.push_str(" ORDER BY ts_rank_cd(search_vector, websearch_to_tsquery($1::regconfig, $2)) DESC, id DESC");
-                            select_sql.push_str(" LIMIT $4 OFFSET $5");
-                        }
-
-                        if #config_tenant_scoped {
-                            if let ::core::option::Option::Some(ref t) = tenant_id {
-                                ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                    .load::<SearchId>(&mut conn)
-                                    .await?
-                            } else {
-                                ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                    .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                    .load::<SearchId>(&mut conn)
-                                    .await?
-                            }
-                        } else {
-                            ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(language)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(query)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                .load::<SearchId>(&mut conn)
-                                .await?
-                        }
+                        };
+                        let ids: ::std::vec::Vec<SearchId> =
+                            rows.into_iter().map(|row| SearchId { id: row.id }).collect();
+                        (total, ids)
                     }},
                     sqlite => {{
-                        #sqlite_fts_setup
-                        match __autumn_fts_match_opt {
-                            // Fail-closed: no usable tokens ⇒ empty page, no query.
-                            ::core::option::Option::None => ::std::vec::Vec::<SearchId>::new(),
-                            ::core::option::Option::Some(__autumn_match) => {
-                                let mut select_sql = ::std::format!(
-                                    "SELECT \"{tbl}\".id FROM \"{tbl}\" JOIN \"{tbl}__fts\" ON \"{tbl}__fts\".rowid = \"{tbl}\".id WHERE \"{tbl}__fts\" MATCH $1",
-                                    tbl = #table_name
-                                );
-                                if #config_soft_delete {
-                                    select_sql.push_str(&::std::format!(" AND \"{tbl}\".deleted_at IS NULL", tbl = #table_name));
+                        let total = {
+                            #sqlite_fts_setup
+                            match __autumn_fts_match_opt {
+                                // Fail-closed: no usable tokens ⇒ zero total, no query.
+                                ::core::option::Option::None => 0_i64,
+                                ::core::option::Option::Some(__autumn_match) => {
+                                    let mut count_sql = ::std::format!(
+                                        "SELECT COUNT(*) AS count FROM \"{tbl}\" JOIN \"{tbl}__fts\" ON \"{tbl}__fts\".rowid = \"{tbl}\".id WHERE \"{tbl}__fts\" MATCH $1",
+                                        tbl = #table_name
+                                    );
+                                    if #config_soft_delete {
+                                        count_sql.push_str(&::std::format!(" AND \"{tbl}\".deleted_at IS NULL", tbl = #table_name));
+                                    }
+                                    if #config_tenant_scoped {
+                                        if let ::core::option::Option::Some(ref _t) = tenant_id {
+                                            count_sql.push_str(&::std::format!(" AND \"{tbl}\".tenant_id = $2", tbl = #table_name));
+                                            count_sql.push_str(#owner_sqlite_p3);
+                                        } else {
+                                            count_sql.push_str(#owner_sqlite_p2);
+                                        }
+                                    } else {
+                                        count_sql.push_str(#owner_sqlite_p2);
+                                    }
+
+                                    if #config_tenant_scoped {
+                                        if let ::core::option::Option::Some(ref t) = tenant_id {
+                                            ::autumn_web::reexports::diesel::sql_query(count_sql)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
+                                                .get_result::<SearchCount>(&mut conn)
+                                                .await?
+                                                .count
+                                        } else {
+                                            ::autumn_web::reexports::diesel::sql_query(count_sql)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
+                                                .get_result::<SearchCount>(&mut conn)
+                                                .await?
+                                                .count
+                                        }
+                                    } else {
+                                        ::autumn_web::reexports::diesel::sql_query(count_sql)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                            .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
+                                            .get_result::<SearchCount>(&mut conn)
+                                            .await?
+                                            .count
+                                    }
                                 }
-                                let __autumn_order = ::std::format!(
-                                    " ORDER BY bm25(\"{tbl}__fts\", {weights}), \"{tbl}\".id DESC",
-                                    tbl = #table_name, weights = __autumn_bm25_weights
-                                );
-                                if #config_tenant_scoped {
-                                    if let ::core::option::Option::Some(ref _t) = tenant_id {
-                                        select_sql.push_str(&::std::format!(" AND \"{tbl}\".tenant_id = $2", tbl = #table_name));
-                                        select_sql.push_str(#owner_sqlite_p3);
-                                        select_sql.push_str(&__autumn_order);
-                                        select_sql.push_str(" LIMIT $4 OFFSET $5");
+                            }
+                        };
+                        let ids = {
+                            #sqlite_fts_setup
+                            match __autumn_fts_match_opt {
+                                // Fail-closed: no usable tokens ⇒ empty page, no query.
+                                ::core::option::Option::None => ::std::vec::Vec::<SearchId>::new(),
+                                ::core::option::Option::Some(__autumn_match) => {
+                                    let mut select_sql = ::std::format!(
+                                        "SELECT \"{tbl}\".id FROM \"{tbl}\" JOIN \"{tbl}__fts\" ON \"{tbl}__fts\".rowid = \"{tbl}\".id WHERE \"{tbl}__fts\" MATCH $1",
+                                        tbl = #table_name
+                                    );
+                                    if #config_soft_delete {
+                                        select_sql.push_str(&::std::format!(" AND \"{tbl}\".deleted_at IS NULL", tbl = #table_name));
+                                    }
+                                    let __autumn_order = ::std::format!(
+                                        " ORDER BY bm25(\"{tbl}__fts\", {weights}), \"{tbl}\".id DESC",
+                                        tbl = #table_name, weights = __autumn_bm25_weights
+                                    );
+                                    if #config_tenant_scoped {
+                                        if let ::core::option::Option::Some(ref _t) = tenant_id {
+                                            select_sql.push_str(&::std::format!(" AND \"{tbl}\".tenant_id = $2", tbl = #table_name));
+                                            select_sql.push_str(#owner_sqlite_p3);
+                                            select_sql.push_str(&__autumn_order);
+                                            select_sql.push_str(" LIMIT $4 OFFSET $5");
+                                        } else {
+                                            select_sql.push_str(#owner_sqlite_p2);
+                                            select_sql.push_str(&__autumn_order);
+                                            select_sql.push_str(" LIMIT $3 OFFSET $4");
+                                        }
                                     } else {
                                         select_sql.push_str(#owner_sqlite_p2);
                                         select_sql.push_str(&__autumn_order);
                                         select_sql.push_str(" LIMIT $3 OFFSET $4");
                                     }
-                                } else {
-                                    select_sql.push_str(#owner_sqlite_p2);
-                                    select_sql.push_str(&__autumn_order);
-                                    select_sql.push_str(" LIMIT $3 OFFSET $4");
-                                }
 
-                                if #config_tenant_scoped {
-                                    if let ::core::option::Option::Some(ref t) = tenant_id {
-                                        ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                            .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                            .load::<SearchId>(&mut conn)
-                                            .await?
+                                    if #config_tenant_scoped {
+                                        if let ::core::option::Option::Some(ref t) = tenant_id {
+                                            ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(t)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                                .load::<SearchId>(&mut conn)
+                                                .await?
+                                        } else {
+                                            ::autumn_web::reexports::diesel::sql_query(select_sql)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
+                                                .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
+                                                .load::<SearchId>(&mut conn)
+                                                .await?
+                                        }
                                     } else {
                                         ::autumn_web::reexports::diesel::sql_query(select_sql)
                                             .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
@@ -1965,17 +2015,10 @@ pub(super) fn emit_read_surface(
                                             .load::<SearchId>(&mut conn)
                                             .await?
                                     }
-                                } else {
-                                    ::autumn_web::reexports::diesel::sql_query(select_sql)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::Text, _>(__autumn_match)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(owner_id)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(limit)
-                                        .bind::<::autumn_web::reexports::diesel::sql_types::BigInt, _>(offset)
-                                        .load::<SearchId>(&mut conn)
-                                        .await?
                                 }
                             }
-                        }
+                        };
+                        (total, ids)
                     }},
                 };
 

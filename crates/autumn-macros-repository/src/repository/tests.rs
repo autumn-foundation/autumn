@@ -6257,6 +6257,61 @@ fn repository_macro_searchable_forks_sqlite_fts5() {
 }
 
 #[test]
+fn repository_search_page_reads_page_and_total_in_one_pg_statement() {
+    // On Postgres the ranked page carries the match total as COUNT(*) OVER (),
+    // so search_page reads the match set once. The COUNT stays only as the
+    // fallback for a page past the end, which has no row to carry the total.
+    // The owner-scoped variant does the same, with the owner filter inside the
+    // subquery.
+    for (label, attr) in [
+        ("searchable", quote! { Post, searchable }),
+        (
+            "tenant",
+            quote! { Post, tenant_scoped, soft_delete, searchable },
+        ),
+        ("owner", quote! { Post, owner = author_id, searchable }),
+    ] {
+        let generated = repository_macro(attr, quote! { pub trait PostRepository {} }).to_string();
+        let method = if label == "owner" {
+            "async fn search_page_scoped"
+        } else {
+            "async fn search_page"
+        };
+        let pos = generated.find(method).expect("search_page impl present");
+        let body = &generated[pos..(pos + 30000).min(generated.len())];
+        let pg_end = body.find("sqlite =>").expect("sqlite arm present");
+        let pg = &body[..pg_end];
+        assert!(
+            pg.contains(
+                "SELECT id, COUNT(*) OVER ()::bigint AS total FROM (SELECT id, \
+                 ts_rank_cd(search_vector, websearch_to_tsquery($1::regconfig, $2)) AS score FROM"
+            ),
+            "`{label}`: the pg page must carry the total as a window count: {pg}"
+        );
+        assert!(
+            pg.contains("\" OFFSET 0) AS hits ORDER BY score DESC, id DESC\""),
+            "`{label}`: the pg page must keep the subquery fenced and the id tiebreak: {pg}"
+        );
+        assert!(
+            pg.contains("None if offset == 0 => 0"),
+            "`{label}`: an empty first page must report zero without a COUNT: {pg}"
+        );
+        let fallback = pg
+            .find("SELECT COUNT(*) AS count")
+            .expect("the COUNT fallback must remain for a page past the end");
+        assert!(
+            fallback > pg.find("None if offset == 0").expect("empty-page arm"),
+            "`{label}`: the COUNT must run only in the past-the-end arm: {pg}"
+        );
+        assert_eq!(
+            pg.matches("ORDER BY ts_rank_cd").count(),
+            0,
+            "`{label}`: search_page must not run the old separate ranked id SELECT: {pg}"
+        );
+    }
+}
+
+#[test]
 fn repository_macro_tenant_scoped_searchable_filters_tenant_in_both_arms() {
     // #1910: tenant isolation is load-bearing — BOTH the pg (tsvector) and
     // sqlite (FTS5) arms must carry the `tenant_id = $n` predicate so a search
@@ -9165,7 +9220,11 @@ fn repository_expansion_stays_within_budget() {
         // about 90 bytes. Understood and intended.
         ("soft_delete", quote! { Post, soft_delete }, 90_000),
         ("tenant_scoped", quote! { Post, tenant_scoped }, 103_000),
-        ("searchable", quote! { Post, searchable }, 98_000),
+        // Raised from 98_000: on Postgres `search_page` reads its page and
+        // total in one statement, so it emits a `SearchPageRow` struct and
+        // keeps the COUNT as the past-the-end fallback (98,366 bytes).
+        // Understood and intended.
+        ("searchable", quote! { Post, searchable }, 101_000),
         ("versioned", quote! { Post, versioned = true }, 128_000),
         // Raised from 201_000 (#2490): `ledger_as_of_at`/`ledger_diff_at`
         // moved off a full-chain `ledger_revisions` read onto two new
