@@ -1704,7 +1704,9 @@ fn generator_conformance_ci_gate_is_configured() {
 #[test]
 fn cli_tests_docker_ignored_tests_are_ci_swept() {
     let root = workspace_root();
-    let ci_path = root.join(".github/workflows/ci.yml");
+    // ci.yml's `test-docker` job runs `cargo xtask docker-sweep`, whose runs
+    // are listed in this file.
+    let ci_path = root.join("xtask/src/docker_sweep.rs");
     let ci_yml = std::fs::read_to_string(&ci_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", ci_path.display()));
 
@@ -1725,7 +1727,7 @@ fn cli_tests_docker_ignored_tests_are_ci_swept() {
     assert!(
         invocation
             .contains("cargo test -p autumn-cli --test cli_tests -- --ignored --test-threads=1"),
-        "ci.yml must run a BARE `--ignored` sweep over `cli_tests` so a newly-added \
+        "the Docker sweep must run a BARE `--ignored` sweep over `cli_tests` so a newly-added \
          Docker `#[ignore]`d test runs automatically; see issue #1945",
     );
 }

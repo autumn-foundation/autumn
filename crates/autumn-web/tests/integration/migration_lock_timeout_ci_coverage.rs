@@ -1,12 +1,12 @@
 //! The migration `lock_timeout` Docker tests must stay named in CI (#3057).
 //!
 //! They are `--lib` tests in `crates/autumn-web/src/migrate.rs`, so the consolidated
-//! `integration_tests` sweep does not reach them. ci.yml names each one by
+//! `integration_tests` sweep does not reach them. The Docker sweep names each one by
 //! full path. A renamed test would compile, pass locally, and never run in CI.
 
 use std::path::{Path, PathBuf};
 
-/// Full test paths that ci.yml's Docker step passes as libtest filters.
+/// Full test paths that the Docker sweep (`xtask/src/docker_sweep.rs`) passes as libtest filters.
 const CI_FILTERS: [&str; 9] = [
     "migrate::tests::migration_blocked_by_a_held_lock_fails_fast_after_retries",
     "migrate::tests::migration_retry_applies_after_the_lock_is_released",
@@ -33,8 +33,8 @@ fn migration_lock_timeout_tests_are_named_in_ci() {
     let source = std::fs::read_to_string(root.join("crates/autumn-web/src/migrate.rs"))
         .expect("read migrate.rs")
         .replace("\r\n", "\n");
-    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
-        .expect("read ci.yml")
+    let ci = std::fs::read_to_string(root.join("xtask/src/docker_sweep.rs"))
+        .expect("read the Docker sweep")
         .replace("\r\n", "\n");
     let tests_start = source
         .find("\nmod tests {\n")
@@ -45,11 +45,11 @@ fn migration_lock_timeout_tests_are_named_in_ci() {
         let name = filter.rsplit("::").next().expect("filter has a test name");
         assert!(
             tests.contains(&format!("async fn {name}(")),
-            "migrate.rs `mod tests` has no test `{name}`. Update CI_FILTERS and ci.yml"
+            "migrate.rs `mod tests` has no test `{name}`. Update CI_FILTERS and the Docker sweep"
         );
         assert!(
             ci.contains(filter),
-            "ci.yml no longer passes the `{filter}` libtest filter"
+            "xtask/src/docker_sweep.rs no longer passes the `{filter}` libtest filter"
         );
     }
 }

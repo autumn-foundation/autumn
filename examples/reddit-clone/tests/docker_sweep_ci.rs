@@ -1,39 +1,46 @@
 //! The app's `#[ignore]`d Docker tests must run in CI (issue #2454).
 //!
 //! `cargo test --workspace` compiles them but skips them.
-//! The ci.yml Docker step must run them with a bare `--ignored`.
-//! Then a new test needs no workflow edit.
+//! The Docker sweep (`cargo xtask docker-sweep`) must run them with a bare
+//! `--ignored`. Then a new test needs no edit to the sweep.
 
 use std::path::Path;
 
-fn ci_yml() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
+fn read(relative: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(relative);
     // A Windows checkout may use CRLF line endings.
     std::fs::read_to_string(path)
-        .expect("read ci.yml")
+        .unwrap_or_else(|e| panic!("read {relative}: {e}"))
         .replace("\r\n", "\n")
 }
 
-/// The reddit-clone run in the step: its subshell, log check and error line.
-fn sweep(ci: &str) -> Option<String> {
-    let start = ci.find("cargo test -p reddit-clone --lib --tests")?;
-    let begin = ci[..start].rfind("(\n").unwrap_or(start);
-    let end = ci[start..].find("exit 1; }")? + start;
-    Some(ci[begin..end].to_owned())
+/// The reddit-clone run of the sweep: its command, check and label.
+fn sweep(runs: &str) -> Option<String> {
+    let start = runs.find("cargo test -p reddit-clone --lib --tests")?;
+    let begin = runs[..start].rfind("ran(").unwrap_or(start);
+    let end = runs[start..].find("),")? + start;
+    Some(runs[begin..end].to_owned())
 }
 
 #[test]
 fn ci_runs_the_ignored_tests_of_this_app() {
-    let ci = ci_yml();
-    let sweep = sweep(&ci).expect("ci.yml must run `cargo test -p reddit-clone --lib --tests`");
+    let ci = read(".github/workflows/ci.yml");
+    assert!(
+        ci.contains("run: cargo xtask docker-sweep"),
+        "ci.yml must run `cargo xtask docker-sweep`"
+    );
+    let runs = read("xtask/src/docker_sweep.rs");
+    let sweep =
+        sweep(&runs).expect("the Docker sweep must run `cargo test -p reddit-clone --lib --tests`");
 
+    // `ran(` is the pass-count check: a run that matches no test fails.
     for needle in [
+        "ran(",
         "--ignored",
         "--test-threads=1",
-        "set -o pipefail",
-        "tee ",
-        "grep -qE",
-        "no reddit-clone Docker test ran",
+        "reddit-clone Docker",
     ] {
         assert!(sweep.contains(needle), "sweep lacks `{needle}`:\n{sweep}");
     }
