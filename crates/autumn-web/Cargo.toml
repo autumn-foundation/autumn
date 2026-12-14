@@ -655,7 +655,7 @@ nix = { version = "0.32.0", features = ["fs", "dir", "resource", "time"] }
 [target.'cfg(loom_models)'.dependencies]
 # `futures` adds `loom::future::block_on`, which drives the async circuit
 # breaker inside a model.
-loom = { version = "0.7.2", features = ["futures"] }
+loom = { version = "0.7.3", features = ["futures"] }
 
 [target.'cfg(shuttle_models)'.dependencies]
 shuttle = "0.9.6"
@@ -709,7 +709,7 @@ time = { workspace = true }
 tokio-tungstenite = "0.30.0"
 # HTTP/2 client for the `tls_alpn` suite (#2321); already in the lockfile.
 h2 = "0.4"
-loom = "0.7.2"
+loom = "0.7.3"
 temp-env = { version = "0.3.6", features = ["async_closure"] }
 rustversion = "1"
 rusty-fork = "0.3.1"

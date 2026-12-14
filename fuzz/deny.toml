@@ -31,12 +31,7 @@ no-default-features = false
 unmaintained = "all"
 unsound = "all"
 yanked = "warn"
-ignore = [
-    # RUSTSEC-2026-0441 — pin-utils is unmaintained. It comes from
-    # loom 0.7.2, through autumn-web's `cfg(loom_models)` model checks. No
-    # loom release drops it. Review-by: 2026-12-05.
-    { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained; via loom 0.7.2 (cfg(loom_models) only), same as root deny.toml; no release drops it; review-by 2026-12-05" },
-]
+ignore = []
 
 [bans]
 multiple-versions = "allow"

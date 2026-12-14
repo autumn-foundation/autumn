@@ -446,23 +446,20 @@ one in the same crate — still fails, and the gate itself stays on. The id and
 the rationale are committed to your repository, so the decision is reviewable
 in a pull request rather than living in someone's memory.
 
-Your generated `deny.toml` has one waiver. Apps generated before autumn-web
-moved to `jsonwebtoken` 12 also carry `RUSTSEC-2023-0071` (`rsa` 0.9) and
-`RUSTSEC-2026-0387` (`crypto-bigint` 0.5). Upgrade `autumn-web`, re-run the
-audit, and delete the two waivers once cargo-deny reports them unused.
+Your generated `deny.toml` waives nothing, and a freshly scaffolded app's CI
+is green on day one. Autumn's CI generates each app flavor and audits it with
+that policy on every run, so a framework dependency that brings a new
+advisory into every app fails Autumn's build before it reaches yours.
+
+Older apps carry waivers that no longer match anything. Apps generated before
+autumn-web moved to `jsonwebtoken` 12 have `RUSTSEC-2023-0071` (`rsa` 0.9)
+and `RUSTSEC-2026-0387` (`crypto-bigint` 0.5). Apps generated before
+autumn-web asked for `loom` 0.7.3 have `RUSTSEC-2026-0441` (`pin-utils`).
+Upgrade `autumn-web` (and run `cargo update -p wasmtimer` in a
+`--bundled-pg` app), re-run the audit, and delete each waiver once cargo-deny
+reports it unused.
 cargo-deny's "this waiver is unused" warning tells you when one of *your*
 waivers has gone stale.
-
-The waiver, `RUSTSEC-2026-0441`, is for `pin-utils`, which is
-unmaintained: no one fixes a new bug in it. It reaches the graph through
-`loom`, which `autumn-web` names only for its own `cfg(loom_models)` model
-checks. A normal build never compiles it, but cargo-deny audits every target.
-No `loom` release drops it yet.
-
-That waiver is why a freshly scaffolded app's CI is green on day one instead
-of red on the first push. Autumn's CI generates each app flavor and audits it with
-that policy on every run. The shipped waiver set cannot stop covering the
-scaffold without a red build.
 
 Never disable the gate to get green. `continue-on-error: true`, `|| true`, and
 deleting the step all turn a security control into a decoration. Autumn's own
