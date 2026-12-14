@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/repository_ledgered_save
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 175,398
+blocks allocated: 1,350
+peak live bytes (whole run): 100,297
+
+         bytes      blocks  site
+
+        84,793         452  autumn_web::ledger::append_revision::{closure#0}
+        20,570         138  autumn_web::version_history::append_version_history::{closure#0}
+        16,896           8  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built
+         6,931          49  <diesel::pg::query_builder::PgQueryBuilder as diesel::query_builder::QueryBuilder>::push_sql
+         4,600          92  futures_channel::mpsc::channel
+         3,478          40  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
+         3,441           0  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+         3,376           6  <diesel::connection::statement_cache::StatementCache>::cached_statement_non_generic
+         3,290          24  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+         2,609         126  autumn_web::ledger::write_canonical
+         2,361          30  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
+         2,208           2  <repository_ledgered_save::PgBenchInvoiceRepository as repository_ledgered_save::BenchInvoiceRepository>::update::{closure#0}
+         2,088          24  <repository_ledgered_save::BenchInvoice>::__autumn_commit_hook_to_value
+         1,856          16  <(alloc::vec::Vec, alloc::vec::Vec) as core::iter::traits::collect::default_extend::SpecExtend>::extend
+         1,784          45  <futures_channel::mpsc::Sender>::start_send
+         1,656          23  <futures_channel::mpsc::UnboundedSender>::do_send_nb
+         1,437         107  <str>::replace
+         1,344           8  <diesel_async::pg::AsyncPgConnection>::run_with_connection_future
+         1,316          19  <diesel::query_builder::bind_collector::RawBytesBindCollector as diesel::query_builder::bind_collector::BindCollector>::push_bound_value
+         1,152           5  serde_json::ser::to_string

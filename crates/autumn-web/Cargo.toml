@@ -867,6 +867,15 @@ name = "repository_commit_hooks"
 harness = false
 required-features = ["postgres"]
 
+# Creates and updates rows through a `#[repository(ledgered = true)]`
+# repository on Postgres: per write, the version-history insert and the
+# ledger's chain read, revision insert and high-water upsert. Needs a TLS-free
+# Postgres in DATABASE_URL. See the file header.
+[[bench]]
+name = "repository_ledgered_save"
+harness = false
+required-features = ["postgres"]
+
 # Real DB-backed CRUD workload for profilers, driving the `#[repository]`
 # macro's generated save/find_by_id/page methods against a live Postgres
 # connection — the query-building/row-mapping layer `request_pipeline`
