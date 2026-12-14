@@ -1181,6 +1181,71 @@ fn assert_partitions_complete(os: &str, list: &[String]) {
     );
 }
 
+/// macos.yml runs the macOS suite outside the pull request path: every
+/// night, on each pull request into trunk, and on demand. It builds on the
+/// 14 GB Intel image and shards the same lanes as the `test` job.
+fn assert_macos_workflow_runs_the_suite(root: &std::path::Path) {
+    let wf = std::fs::read_to_string(root.join(".github/workflows/macos.yml"))
+        .expect("read macos.yml")
+        .replace("\r\n", "\n");
+    for needle in [
+        "  schedule:\n    - cron: ",
+        "  pull_request:\n    branches: [trunk]\n",
+        "  workflow_dispatch:\n",
+    ] {
+        assert!(wf.contains(needle), "macos.yml must contain `{needle}`");
+    }
+
+    let build = ci_job(&wf, "macos-archive");
+    for needle in [
+        "runs-on: macos-15-intel",
+        // A cold macOS build fills the disk, and the runner is lost with no log.
+        "- name: Free disk space (macOS)",
+        "run: cargo xtask nextest archive",
+        "name: workspace-tests-${{ runner.os }}",
+    ] {
+        assert!(
+            build.contains(needle),
+            "`macos-archive` must contain `{needle}`"
+        );
+    }
+
+    let test = ci_job(&wf, "macos-test");
+    let shards = test_matrix_shards(test);
+    assert_eq!(
+        shards.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["macos-15-intel"],
+        "`macos-test` must shard on the image that built the archive; got {shards:?}"
+    );
+    for (os, list) in &shards {
+        assert_partitions_complete(os, list);
+    }
+    for needle in [
+        "needs: [macos-archive]",
+        r#"--partition "count:${{ matrix.shard }}""#,
+        "-E 'not (test(compile_fail::) | test(sim_))'",
+        "-E 'test(sim_)' --test-threads 1",
+        "export AUTUMN_SIM_LIVENESS_BUDGET_SECS=",
+        "--workspace-remap . --extract-to . --extract-overwrite",
+        "name: workspace-tests-${{ runner.os }}",
+        "run: cargo fetch --locked",
+        "--no-tests=fail",
+    ] {
+        assert!(
+            test.contains(needle),
+            "`macos-test` must contain `{needle}`"
+        );
+    }
+
+    let gate = ci_job(&wf, "macos-gate");
+    assert!(
+        gate.contains("needs: [macos-archive, macos-test]")
+            && gate.contains("if: ${{ !cancelled() }}")
+            && gate.contains(r#"[ "$r" = "success" ]"#),
+        "`macos-gate` must fail unless the build and every shard succeeded"
+    );
+}
+
 /// The `test` job runs the default lane as `--partition count:k/N` slices of
 /// one `cargo nextest archive --workspace` build per OS, plus a `sim` shard.
 ///
@@ -1208,8 +1273,8 @@ fn test_shards_partition_the_workspace_nextest_archive() {
     let shards = test_matrix_shards(job);
     assert_eq!(
         shards.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["macos-15-intel", "ubuntu-latest", "windows-latest"],
-        "`test` must shard every OS; got {shards:?}"
+        ["ubuntu-latest", "windows-latest"],
+        "`test` must shard Linux and Windows; macOS is in macos.yml; got {shards:?}"
     );
     for (os, list) in &shards {
         assert_partitions_complete(os, list);
@@ -1255,8 +1320,8 @@ fn test_shards_partition_the_workspace_nextest_archive() {
         );
     }
     assert!(
-        ci_job(&ci, "test-archive").contains("os: [macos-15-intel, windows-latest]"),
-        "`test-archive` must build macOS (on the 14 GB Intel image) and Windows"
+        ci_job(&ci, "test-archive").contains("os: [windows-latest]"),
+        "`test-archive` must build Windows"
     );
     // The `integration_tests` rustc needs about 13.5 GB: it must compile
     // alone on macOS. The same rustc on the 16 GB Linux runner: beside other
@@ -1276,12 +1341,7 @@ fn test_shards_partition_the_workspace_nextest_archive() {
         alone < archive,
         "`cargo xtask nextest archive` must build `integration_tests` before the workspace archive"
     );
-    // A cold macOS build fills the disk, and the runner is lost with no log.
-    assert!(
-        ci_job(&ci, "test-archive")
-            .contains("- name: Free disk space (macOS)\n        if: runner.os == 'macOS'\n"),
-        "`test-archive` must free disk space on macOS before the build"
-    );
+    assert_macos_workflow_runs_the_suite(&root);
 
     let doctest = ci_job(&ci, "doctest");
     assert!(

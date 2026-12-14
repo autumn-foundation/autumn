@@ -92,3 +92,37 @@ locally with the same filter and partition.
   extracts it, about 6 minutes on Linux. That is the price of not compiling.
 - Change a slice count for all slices of that OS at once. `repo_hygiene`
   fails on a gap.
+
+## Amendment 1 (2026-12-13): the macOS suite leaves the pull request path
+
+### Context
+
+The macOS archive builds on `macos-15-intel` (4 cores, 14 GB). The rustc of
+`integration_tests` peaks at about 13.5 GB, and the free arm64 runner
+(`macos-latest`) has 7 GB, so no other free macOS runner can do this build.
+On the runs of 2026-12-12 and 2026-12-13 the macOS build took 91 minutes,
+against 30 to 38 for Linux and Windows. The `test` shards and `coverage`
+wait for every archive, so each pull request took about 2h45m, and about
+70 minutes of that was the wait for macOS alone.
+
+Two outside facts make the Intel image a poor gate. Rust demoted
+`x86_64-apple-darwin` to Tier 2 with host tools in 1.90. GitHub retires its
+last Intel macOS image in fall 2027.
+
+### Decision
+
+- `ci.yml` builds and tests on Linux and Windows only. `test-archive` is
+  Windows only.
+- `macos.yml` builds the macOS archive and runs the same shards: `1/4` to
+  `4/4` and `sim`. It runs every night on trunk-dev, on each pull request
+  into trunk, and on demand. `macOS test suite` is its stable check name.
+- `doctest` still runs on `macos-latest` on every pull request, and
+  `cli-release.yml` still builds both macOS binaries.
+
+### Consequences
+
+- A pull request no longer waits for macOS. A macOS-only break shows up in
+  the next nightly run, or on the release pull request at the latest. To
+  test a branch on macOS before merge, run `macOS` from the Actions tab.
+- Before fall 2027, the macOS suite needs a runner with 14 GB or more (a
+  paid larger runner), or an `integration_tests` that compiles in 7 GB.

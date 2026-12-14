@@ -906,8 +906,9 @@ jobs:
   #     with SIGBUS, and `pass_b` lost its log to "No space left on device".
   #     That is the failure #3534 fixed by building only this target.
   #
-  # `test-archive` does the same for macOS and Windows (one archive each). It
-  # is a job of its own so that `trybuild` waits only for Linux.
+  # `test-archive` does the same for Windows. It is a job of its own so that
+  # `trybuild` waits only for Linux. macos.yml builds and runs the macOS
+  # archive outside this workflow.
   #
   # Three things make an archive runnable on another runner, and all are
   # handled here rather than left to luck:
@@ -919,7 +920,7 @@ jobs:
   #      runners always use the same path per OS. The self-hosted pool does
   #      not: each runner slot has its own work dir. So `test-build` publishes
   #      its path as a job output, and a Linux shard on a different path builds
-  #      locally instead. macOS and Windows always run GitHub-hosted.
+  #      locally instead. Windows always runs GitHub-hosted.
   #   2. trybuild reads the feature set to build its fixtures with from
   #      `target/debug/.fingerprint`, next to the test binary. A plain archive
   #      leaves that directory out, and trybuild then quietly builds every
@@ -959,8 +960,8 @@ jobs:
       - uses: taiki-e/install-action@v2.90.13
         with:
           tool: cargo-nextest@0.9.149
-      # Build `integration_tests` first and alone, as `test-archive` does
-      # on macOS. Its rustc peaks at about 13.2 GB on Linux too, and this
+      # Build `integration_tests` first and alone, as macos.yml does on
+      # macOS. Its rustc peaks at about 13.2 GB on Linux too, and this
       # runner has 16 GB. With other rustc processes beside it, the host
       # reclaims the runner mid-build: exit 143, "The runner has received
       # a shutdown signal", about 25 minutes in, with no error from cargo.
@@ -994,56 +995,27 @@ jobs:
   test-archive:
     name: Build tests (${{ matrix.os }})
     needs: [lint, meta]
-    # The macOS leg is CI's critical path (about 1h30m cold, against 23m for
-    # the same build on Linux). It is not the linker: measured on run 14519
-    # (Xcode 26.6, 3 cores, 7 GB), the build's 409 links took 1478s in total
-    # with Xcode's ld-prime and 1956s with the toolchain's rust-lld on the same
-    # objects, so ld-prime stays. What the run did show is memory: swap was in
-    # use 10 minutes in and reached 3.3 GB by the end.
-    #
-    # macOS builds on `macos-15-intel` (4 cores, 14 GB), not `macos-latest`
-    # (arm64, 3 cores, 7 GB). The rustc of `integration_tests` alone peaks at
-    # about 13.5 GB, with or without debug info and at any codegen-units. On
-    # 7 GB the runner swaps until GitHub loses it: "The hosted runner lost
-    # communication with the server". The `test` macOS shards run on the
-    # same image, because the archive holds x86_64 binaries.
-    #
-    # The macOS build runs at cargo's default, one job per core. A cap of two
-    # jobs, set when this leg ran on the 7 GB arm64 runner, left half of the
-    # 4-core runner idle. The archive step still builds `integration_tests`
-    # first and alone, so its rustc never shares the runner's memory with
-    # another compile.
+    # macOS is not here. Its suite is in macos.yml: every night, on each pull
+    # request into trunk, and on demand. Its build took about 1h30m on the
+    # only free runner with enough memory, and every pull request waited for
+    # it. See docs/adr/0036-partitioned-test-job-from-nextest-archives.md,
+    # amendment 1.
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.0
-      # A cold build of every workspace test, and the restored cache,
-      # fill the macOS runner's disk, as `test-build` notes for
-      # Linux. The runner then stops answering: "The hosted runner lost
-      # communication with the server", with no log. Remove what a Rust
-      # build does not use: other Xcodes, simulators and SDKs. Keep the
-      # selected Xcode: ld-prime is in it.
-      - name: Free disk space (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: cargo xtask runner free-disk
       - uses: ./.github/actions/kache
         continue-on-error: true
         with:
-          # See `test-build`. On macOS the composite uses rust-cache, not
-          # kache; see .github/actions/kache.
+          # See `test-build`.
           shared-key: workspace-test
       - uses: taiki-e/install-action@v2.90.13
         with:
           tool: cargo-nextest@0.9.149
-      # On macOS, build `integration_tests` first and alone. Its rustc
-      # needs about 13.5 GB of the runner's 14 GB, so no other compile may
-      # run beside it. `--workspace` keeps the feature set of the archive
-      # below, which then reuses the binary.
       - name: Archive the workspace test build
         run: cargo xtask nextest archive
       - uses: actions/upload-artifact@v7
@@ -1056,9 +1028,9 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.shard }})
-    # `test-archive` too, so the Linux shards also wait for macOS and Windows
-    # to build: `needs` is per job, not per matrix entry. Linux is not the
-    # critical path, so that wait costs no wall-clock.
+    # `test-archive` too, so the Linux shards also wait for Windows to build:
+    # `needs` is per job, not per matrix entry. Linux is not the critical
+    # path, so that wait costs no wall-clock.
     needs: [lint, meta, test-build, test-archive]
     strategy:
       fail-fast: false
@@ -1066,8 +1038,9 @@ jobs:
         # `k/N` shards run `--partition count:k/N` of the default lane. The
         # partitions of one OS must cover 1..N exactly, or a slice of the suite
         # runs nowhere: `repo_hygiene` checks it. `sim` runs the `sim_` lane.
-        # Slices are sized from run 14466's `Run tests` step: macOS took
-        # 1h58m, Windows 48m, ubuntu 32m, compile included.
+        # Slices are sized from run 14466's `Run tests` step: Windows took
+        # 48m, ubuntu 32m, compile included. The macOS shards are in
+        # macos.yml.
         include:
           - { os: ubuntu-latest, shard: "1/2" }
           - { os: ubuntu-latest, shard: "2/2" }
@@ -1076,11 +1049,6 @@ jobs:
           - { os: windows-latest, shard: "2/3" }
           - { os: windows-latest, shard: "3/3" }
           - { os: windows-latest, shard: sim }
-          - { os: macos-15-intel, shard: "1/4" }
-          - { os: macos-15-intel, shard: "2/4" }
-          - { os: macos-15-intel, shard: "3/4" }
-          - { os: macos-15-intel, shard: "4/4" }
-          - { os: macos-15-intel, shard: sim }
     runs-on: ${{ matrix.os == 'ubuntu-latest' && fromJSON(needs.meta.outputs.heavy_runs_on) || matrix.os }}
     env:
       # True when this runner checked out at the path the archive was compiled
