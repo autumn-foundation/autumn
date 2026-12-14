@@ -107,3 +107,18 @@ Revisit this decision if any of the following occurs:
   ≥3 times within a rolling 90 days despite the existing parallelism cap.
 - A dated product commitment requires publishing one of these subsystems
   independently, as happened with `autumn-harvest`.
+
+## Amendment 1 (2026-12-14): one trigger fired, answered without a split
+
+- The CI resource trigger fired in November: 3 Linux `Build tests` jobs were
+  OOM-killed in 14 trunk-dev builds (2026-11-16 → 11-30). #3846 answered it
+  by building the `integration_tests` binary first and alone, not by
+  splitting the crate. 0 kills in the 65 finished builds since
+  (`docs/reports/2026-12-14-keystone-decision-review.md`).
+- The default path ran: all four files were split into same-crate topic
+  modules in ordinary PRs, with no public API change — `config.rs` (#3905),
+  `app.rs` (#3906), `job.rs` (#3925), `router.rs` (#3930).
+- The second-maintainer trigger has not fired: 92% of trunk-dev commits
+  since 2026-09-15 are one human author.
+
+Status stays Deferred for a crate-boundary split. Same triggers.
