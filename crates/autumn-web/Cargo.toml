@@ -476,7 +476,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 # HTTP/3 (`http3` feature): the h3 protocol, its quinn transport, and quinn.
 # quinn takes `rustls-aws-lc-rs`, the backend of `tls_provider`.
 h3 = { version = "0.0.8", optional = true }
-h3-quinn = { version = "0.0.10", optional = true }
+h3-quinn = { version = "0.0.12", optional = true }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs", "log"], optional = true }
 # iroh (`iroh` feature). No default features: no portmapper, no metrics.
 # `tls-aws-lc-rs` matches the provider of `tls_provider`, which the endpoint
