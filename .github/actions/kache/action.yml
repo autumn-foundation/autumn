@@ -139,6 +139,8 @@ runs:
     # 116 GiB runner out of disk. kache allows shared hardlinks for a target
     # tree that is used once, which a fresh GitHub-hosted checkout is. A
     # self-hosted slot keeps its work dir between jobs, so it keeps copies.
+    # kache v2.0.0 ignored KACHE_SHARED_HARDLINK_RESTORES (still 94% copies),
+    # so the version below must be one that reads it.
     # The recovery floor lets kache evict store entries that target/ does not
     # hold when free disk falls below it. kache turns recovery off in CI by
     # default.
@@ -154,7 +156,8 @@ runs:
     - if: runner.os != 'macOS'
       uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029
       with:
-        version: v2.0.0
+        # v2.5.1 or later: KACHE_SHARED_HARDLINK_RESTORES needs it.
+        version: v2.5.1
         cache-key-prefix: ${{ steps.key.outputs.prefix }}
         save-cache: ${{ steps.backend.outputs.save }}
         s3-bucket: ${{ steps.backend.outputs.s3 == 'true' && env.AUTUMN_KACHE_S3_BUCKET || '' }}
