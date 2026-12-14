@@ -44,7 +44,7 @@ Cargo file, and about half changed autumn-web or autumn-macros source.
 - Every workflow job that used `Swatinem/rust-cache` uses the local composite
   action `.github/actions/kache` instead. It is the one place the repo
   configures `kunobi-ninja/kache-action`: the pinned action commit, kache
-  v2.0.0, `cache-c-cpp` (except on Windows), the Windows cache directory, and
+  v2.5.1, `cache-c-cpp` (except on Windows), the Windows cache directory, and
   no PR comments.
 - The primary store is an S3-compatible bucket (S3 or R2). Every job, branch
   and PR reads one content-addressed store, so a crate compiled anywhere is a
