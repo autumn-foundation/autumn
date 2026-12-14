@@ -8,6 +8,7 @@
 //! leave the leg green and measure nothing. `$PG_FEATURES` and
 //! `$NO_JWT_PUSH` in a run are the feature lists below.
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
@@ -774,14 +775,20 @@ pub fn no_jwt_push(manifest: &str) -> Result<String> {
 /// Returns an error for an unknown lane, or when a run fails or a check does
 /// not hold.
 pub fn coverage(name: &str) -> Result<ExitCode> {
-    let Some((_, runs)) = LANES.iter().find(|(lane, _)| *lane == name) else {
-        let names: Vec<_> = LANES.iter().map(|(lane, _)| *lane).collect();
+    run_lane_of(LANES, name, crate::repo_root())
+}
+
+/// Run lane `name` of `lanes`, with `$NO_JWT_PUSH` read from the
+/// autumn-web manifest under `root`.
+fn run_lane_of(lanes: &[(&str, &[Run])], name: &str, root: &Path) -> Result<ExitCode> {
+    let Some((_, runs)) = lanes.iter().find(|(lane, _)| *lane == name) else {
+        let names: Vec<_> = lanes.iter().map(|(lane, _)| *lane).collect();
         bail!(
             "no coverage lane `{name}`; the lanes are {}",
             names.join(", ")
         );
     };
-    let manifest = std::fs::read_to_string(crate::repo_root().join("crates/autumn-web/Cargo.toml"))
+    let manifest = std::fs::read_to_string(root.join("crates/autumn-web/Cargo.toml"))
         .context("reading crates/autumn-web/Cargo.toml")?;
     let no_jwt_push = no_jwt_push(&manifest)?;
     let vars = [
@@ -858,6 +865,23 @@ mod tests {
                 .split(',')
                 .any(|feature| matches!(feature, "jwt" | "push"))
         );
+    }
+
+    #[test]
+    fn a_lane_runs_with_both_feature_lists_expanded() {
+        let root = smop::fs::temp_dir().expect("temp dir");
+        let manifest = root.path().join("crates/autumn-web/Cargo.toml");
+        std::fs::create_dir_all(manifest.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(&manifest, "[features]\ndefault = [\"db\", \"jwt\"]\n").expect("write");
+        let probe: &[Run] = &[
+            exit("test db = $NO_JWT_PUSH"),
+            exit(r#"sh -c "echo ,$PG_FEATURES, | grep -q ,db,""#),
+        ];
+        let lanes: &[(&str, &[Run])] = &[("probe", probe)];
+        assert!(run_lane_of(lanes, "probe", root.path()).is_ok());
+        let failing: &[Run] = &[exit("test jwt = $NO_JWT_PUSH")];
+        assert!(run_lane_of(&[("probe", failing)], "probe", root.path()).is_err());
+        assert!(run_lane_of(lanes, "probe", &root.path().join("missing")).is_err());
     }
 
     #[test]
