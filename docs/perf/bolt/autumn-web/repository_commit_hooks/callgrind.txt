@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/repository_commit_hooks
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          28,342    8.2%  __memcpy_avx_unaligned_erms
+          20,574    5.9%  _int_free
+          14,660    4.2%  malloc
+          12,053    3.5%  _int_malloc
+          10,772    3.1%  free
+           7,885    2.3%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+           6,537    1.9%  <tokio_postgres::connection::Connection>::poll_message
+           6,047    1.7%  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
+           5,371    1.5%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+           5,131    1.5%  core::ptr::drop_glue
+           5,078    1.5%  serde_json::ser::format_escaped_str
+           4,617    1.3%  <deadpool::managed::pool::Pool>::get::{closure#0}
+           4,156    1.2%  tokio_postgres::query::encode_bind
+           4,135    1.2%  <alloc::raw_vec::RawVecInner>::finish_grow
+           4,124    1.2%  <futures_channel::mpsc::UnboundedReceiver>::next_message
+           3,793    1.1%  <tokio::runtime::io::registration::Registration>::poll_ready
+           3,604    1.0%  core::str::converts::from_utf8
+           3,592    1.0%  <postgres_protocol::message::backend::Message>::parse
+           3,272    0.9%  <tokio_postgres::client::Responses>::poll_next
+           3,138    0.9%  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           3,078    0.9%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           3,011    0.9%  __rustc::__rdl_alloc
+           2,988    0.9%  <bytes::bytes_mut::BytesMut>::split_to
+           2,969    0.9%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
+           2,794    0.8%  malloc_consolidate
+           2,736    0.8%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+           2,658    0.8%  <tokio::io::poll_evented::PollEvented>::poll_read
+           2,587    0.7%  <tokio::runtime::time::wheel::Wheel>::next_expiration
+           2,431    0.7%  <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::fold
+           2,214    0.6%  <tokio::runtime::scheduler::current_thread::Context>::run_task
+
+         346,865  100.0%  TOTAL

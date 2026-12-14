@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/repository_commit_hooks
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 61,711
+blocks allocated: 372
+peak live bytes (whole run): 136,012
+
+         bytes      blocks  site
+
+        27,555         148  autumn_web::repository_commit_hooks::drain_ready_repository_commit_hooks::{closure#0}
+         8,448           4  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built
+         2,688           4  autumn_web::repository_commit_hooks::start_repository_commit_hook_pending_finalizer_heartbeat
+         2,390          12  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+         1,942          24  <autumn_web::db::cached_sql::Cached as diesel::query_builder::QueryFragment>::collect_binds
+         1,821           9  <diesel::pg::query_builder::PgQueryBuilder as diesel::query_builder::QueryBuilder>::push_sql
+         1,800          36  futures_channel::mpsc::channel
+         1,534           4  <diesel_async::stmt_cache::QueryFragmentHelper as diesel::connection::statement_cache::QueryFragmentForCachedStatement>::construct_sql
+         1,516           0  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+         1,328           5  <diesel::connection::statement_cache::StatementCache>::cached_statement_non_generic
+         1,208           4  <repository_commit_hooks::PgBenchOrderRepository as repository_commit_hooks::BenchOrderRepository>::save::{closure#0}
+         1,024           6  autumn_web::repository_commit_hooks::serialize_repository_commit_hook_payloads
+         1,009           5  <repository_commit_hooks::PgBenchOrderRepository as repository_commit_hooks::BenchOrderRepository>::save::{closure#0}::{closure#0}::{closure#0}
+           722           7  <repository_commit_hooks::BenchOrder>::__autumn_commit_hook_to_value
+           672           4  <diesel_async::pg::AsyncPgConnection>::run_with_connection_future
+           648           9  <futures_channel::mpsc::UnboundedSender>::do_send_nb
+           604           6  tokio_postgres::query::encode_bind
+           537           6  autumn_web::repository_commit_hooks::registered_handler_keys
+           530          13  <futures_channel::mpsc::Sender>::start_send
+           489           1  <diesel_async::pg::serialize::ToSqlHelper as postgres_types::ToSql>::to_sql_checked
