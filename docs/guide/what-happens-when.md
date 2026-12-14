@@ -230,6 +230,9 @@ status code you chose in the extractor.
 
 ### Using the `Valid<T>` extractor
 
+`validator` is a direct dependency of your app here; see
+[the `validator` dependency](forms.md#the-validator-dependency).
+
 ```rust
 use autumn_web::prelude::*;
 use validator::Validate;

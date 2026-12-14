@@ -285,3 +285,14 @@ probe	docs/guide/cloud-native.md
 # which is a phrasing question about the word "health" — a different class,
 # owned by `health-indicators.md` as much as by this page, and it gets its own
 # change on its own evidence.
+
+# A form fence copied into an `autumn new` app fails with `E0432: unresolved
+# import validator`: the scaffold does not depend on the crate, and the
+# re-exports do not satisfy the derive's `::validator` paths. Nine
+# `#[derive(Validate)]` fences on five guide pages assume it. Before the
+# heading "The `validator` dependency" in forms.md, "validator" landed on
+# downloads.md, i18n.md and runtime-config.md, and "validator dependency"
+# landed nowhere; the only `validator = …` line in the guide was a sentence in
+# generators.md's flag table that gives no version.
+validator	docs/guide/forms.md
+validator dependency	docs/guide/forms.md
