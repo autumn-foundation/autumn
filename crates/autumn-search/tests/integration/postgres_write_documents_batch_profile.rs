@@ -386,8 +386,15 @@ async fn write_documents_batch_profile() {
                AND d.deleted_at > '2020-01-01'::timestamptz) \
          ON CONFLICT (index_name, record_id) DO UPDATE SET \
            tenant_id = EXCLUDED.tenant_id, language = EXCLUDED.language, \
-           fields = EXCLUDED.fields, content = EXCLUDED.content, \
-           search_vector = EXCLUDED.search_vector, embedding = EXCLUDED.embedding, \
+           fields = CASE WHEN autumn_search_documents.fields IS DISTINCT FROM EXCLUDED.fields \
+             THEN EXCLUDED.fields ELSE autumn_search_documents.fields END, \
+           content = CASE WHEN autumn_search_documents.content IS DISTINCT FROM EXCLUDED.content \
+             THEN EXCLUDED.content ELSE autumn_search_documents.content END, \
+           search_vector = CASE WHEN autumn_search_documents.search_vector \
+             IS DISTINCT FROM EXCLUDED.search_vector \
+             THEN EXCLUDED.search_vector ELSE autumn_search_documents.search_vector END, \
+           embedding = CASE WHEN autumn_search_documents.embedding IS DISTINCT FROM EXCLUDED.embedding \
+             THEN EXCLUDED.embedding ELSE autumn_search_documents.embedding END, \
            updated_at = NOW() \
            WHERE autumn_search_documents.updated_at <= '2020-01-01'::timestamptz",
     );

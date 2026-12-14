@@ -1,0 +1,18 @@
+reindex fixture=sr_100000 variant=keep changed=20% reindexes=2000
+wal_bytes_lsn=199611760
+ calls | buffers | disk  | dirtied | temp | wal_records | wal_fpi | wal_bytes 
+-------+---------+-------+---------+------+-------------+---------+-----------
+  2000 |  400842 | 29731 |   25599 |    0 |      110584 |   23976 | 198623044
+(1 row)
+
+ n_tup_upd | n_tup_hot_upd | n_dead_tup 
+-----------+---------------+------------
+      2000 |           501 |       2000
+(1 row)
+
+ heap  |  idx   | toast | toast_idx 
+-------+--------+-------+-----------
+ 12725 | 340862 | 20078 |     27126
+(1 row)
+
+toast_bytes=1508851712 gin_bytes=207142912

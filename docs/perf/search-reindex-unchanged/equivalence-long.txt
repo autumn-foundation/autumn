@@ -1,0 +1,22 @@
+baseline: 100001 docs, content md5 8544f50e40d27ad0d0cc346b57ef44c2, touched 21105, tombstones 0
+keep: 100001 docs, content md5 b2ec4d7be2f19698b0ee409ea139e439, touched 21105, tombstones 0
+edge rows (record_id, tenant, language, embedding, tsvector md5):
+  baseline:
+    1 NULL english NULL 92e36b14a24b3aefc9c5dbb2c4491f63
+    2 NULL english NULL 3d3e2d16e611d193f57ab04f36d0fd98
+    3 NULL simple NULL 58acace974fa89cd3c14d9a134f866f1
+    4 NULL english NULL 78b077c310c76be406a25cd2fad535b8
+    5 NULL english {-0,1} c7afd5e559c56bf8f92845f69a633f8a
+    6 NULL english NULL 2878ebb33965a53cb447bb584868ee5b
+    200001 NULL english NULL dd6fb4bf9a37e6c5d2cbbe9eeb6c981b
+  keep:
+    1 NULL english NULL 92e36b14a24b3aefc9c5dbb2c4491f63
+    2 NULL english NULL 3d3e2d16e611d193f57ab04f36d0fd98
+    3 NULL simple NULL 58acace974fa89cd3c14d9a134f866f1
+    4 NULL english NULL 78b077c310c76be406a25cd2fad535b8
+    5 NULL english {0,1} c7afd5e559c56bf8f92845f69a633f8a
+    6 NULL english NULL 2878ebb33965a53cb447bb584868ee5b
+    200001 NULL english NULL dd6fb4bf9a37e6c5d2cbbe9eeb6c981b
+baseline excluding record 5: e59197a988281acf7878b36e17802ead
+keep excluding record 5: e59197a988281acf7878b36e17802ead
+-0 vs 0 equal by =: t

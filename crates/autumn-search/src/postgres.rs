@@ -391,13 +391,10 @@ impl PostgresSearchStore {
         // pgvector-mode reader silently ranks on. `None` width means the
         // column is absent and must stay out of the column list entirely.
         let vector_width = self.vector_column_width();
-        let (vec_column, vec_update) = if vector_width.is_some() {
-            (
-                ", embedding_vec",
-                ", embedding_vec = EXCLUDED.embedding_vec",
-            )
+        let (vec_column, vec_update): (&str, String) = if vector_width.is_some() {
+            (", embedding_vec", keep_unchanged("embedding_vec"))
         } else {
-            ("", "")
+            ("", String::new())
         };
 
         // Every supplied document is validated BEFORE `dedupe_by_id`
@@ -601,7 +598,7 @@ impl PostgresSearchStore {
                 binds.push(Bound::Ids(record_ids));
             }
 
-            let sql = upsert_sql(&rows, vec_column, vec_update, ids_param, watermark_param);
+            let sql = upsert_sql(&rows, vec_column, &vec_update, ids_param, watermark_param);
 
             bind_all(
                 diesel::sql_query(sql).into_boxed::<autumn_web::RuntimeBackend>(),
@@ -935,6 +932,31 @@ struct UpsertRow {
     record_id_param: String,
 }
 
+/// The `DO UPDATE` assignment for a large document column: `, col = <new>`,
+/// where `<new>` is the stored value when it equals the incoming one.
+///
+/// A reindex rewrites every column, and most reindexes change nothing a
+/// search reads: a repository update to a column outside the index, or a
+/// backfill run over an index that is already current. These columns are
+/// usually stored out of line in TOAST. A fresh value from `EXCLUDED` is
+/// stored there again, so the new row version writes new chunks, and
+/// Postgres sees a new
+/// `search_vector` datum, so the update is never HOT and the GIN index takes
+/// every lexeme of the document again. The stored datum carries its old TOAST
+/// pointer, so keeping it writes no TOAST and lets the update be HOT.
+///
+/// The row still gets a new version and `updated_at = NOW()`, which the
+/// backfill watermark relies on. Only how an equal value is stored changes.
+/// Equality is the column type's `=`: for the `DOUBLE PRECISION[]` and
+/// `vector` embeddings that treats `-0.0` and `0.0` as equal, which no
+/// distance or score can tell apart.
+fn keep_unchanged(column: &str) -> String {
+    format!(
+        ", {column} = CASE WHEN {DOCUMENTS_TABLE}.{column} IS DISTINCT FROM EXCLUDED.{column} \
+         THEN EXCLUDED.{column} ELSE {DOCUMENTS_TABLE}.{column} END"
+    )
+}
+
 /// The document upsert for a whole batch of rows in ONE statement, optionally
 /// guarded by a watermark in parameter slot `watermark_param`. `ids_param`
 /// names the slot bound to the array of every row's `record_id`, consulted
@@ -1010,12 +1032,12 @@ fn upsert_sql(
          {values_source} \
          ON CONFLICT (index_name, record_id) DO UPDATE SET \
            tenant_id = EXCLUDED.tenant_id, \
-           language = EXCLUDED.language, \
-           fields = EXCLUDED.fields, \
-           content = EXCLUDED.content, \
-           search_vector = EXCLUDED.search_vector, \
-           embedding = EXCLUDED.embedding{vec_update}, \
-           updated_at = NOW(){guard}"
+           language = EXCLUDED.language{fields}{content}{search_vector}{embedding}{vec_update}, \
+           updated_at = NOW(){guard}",
+        fields = keep_unchanged("fields"),
+        content = keep_unchanged("content"),
+        search_vector = keep_unchanged("search_vector"),
+        embedding = keep_unchanged("embedding"),
     );
 
     if watermark_param.is_some() {
@@ -2495,6 +2517,56 @@ mod tests {
         assert_eq!(multi.matches("$3::timestamptz").count(), 3, "{multi}");
         assert!(multi.contains("record_id = $4"), "{multi}");
         assert!(multi.contains("record_id = $9"), "{multi}");
+    }
+
+    #[test]
+    fn an_upsert_keeps_each_large_column_that_did_not_change() {
+        // A reindex that changes nothing a search reads must not store new
+        // copies of the large columns: each one keeps its stored datum when it
+        // equals the incoming value. `updated_at` still moves on every write,
+        // because the backfill watermark compares against it.
+        let row = UpsertRow {
+            columns: "$1, $4, $5, $2, $6::jsonb, $7, to_tsvector('simple', ''), \
+                      $8::double precision[], $9::vector"
+                .to_owned(),
+            record_id_param: "$4".to_owned(),
+        };
+        let vec_update = keep_unchanged("embedding_vec");
+        for sql in [
+            upsert_sql(
+                std::slice::from_ref(&row),
+                ", embedding_vec",
+                &vec_update,
+                10,
+                None,
+            ),
+            upsert_sql(
+                std::slice::from_ref(&row),
+                ", embedding_vec",
+                &vec_update,
+                10,
+                Some(3),
+            ),
+        ] {
+            for column in [
+                "fields",
+                "content",
+                "search_vector",
+                "embedding",
+                "embedding_vec",
+            ] {
+                assert!(
+                    sql.contains(&format!(
+                        "{column} = CASE WHEN {DOCUMENTS_TABLE}.{column} IS DISTINCT FROM \
+                         EXCLUDED.{column} THEN EXCLUDED.{column} ELSE {DOCUMENTS_TABLE}.{column} END"
+                    )),
+                    "{column} must keep its stored value when unchanged: {sql}"
+                );
+            }
+            assert!(sql.contains("tenant_id = EXCLUDED.tenant_id"), "{sql}");
+            assert!(sql.contains("language = EXCLUDED.language"), "{sql}");
+            assert!(sql.contains("updated_at = NOW()"), "{sql}");
+        }
     }
 
     #[test]
