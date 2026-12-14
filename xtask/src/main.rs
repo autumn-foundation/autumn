@@ -228,7 +228,6 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::DockerSweep => docker_sweep::docker_sweep(),
         Command::Coverage { lane } => coverage::coverage(&lane),
         Command::Journey { phase } => journey::journey(phase),
-    },
         Command::Sqlite { suite } => sqlite_runtime::sqlite(&suite),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
