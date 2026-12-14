@@ -31,7 +31,10 @@ no-default-features = false
 unmaintained = "all"
 unsound = "all"
 yanked = "warn"
-ignore = []
+ignore = [
+    # No advisory is waived. Keep the list multi-line: the advisory gate's
+    # self-test (scripts/check-advisories.sh) inserts a waiver after this line.
+]
 
 [bans]
 multiple-versions = "allow"
