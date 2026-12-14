@@ -1327,7 +1327,12 @@
     display: inline-block;
 }
 
+/* `margin: auto` is the browser's own default, which centers a modal
+   dialog. It is restated so that a CSS reset in a cascade layer (Tailwind's
+   preflight sets `margin: 0` on every element) cannot pin the dialog to the
+   top-left corner. */
 .autumn-modal {
+    margin: auto;
     padding: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius);
