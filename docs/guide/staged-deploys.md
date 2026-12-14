@@ -479,6 +479,73 @@ test, so the chance of a false alarm from any of them stays at
 `--significance`. The exit codes and `--rollback` work as above, and the
 rollback reason names each route and what it failed on.
 
+#### Stop a bad canary while it bakes
+
+`verdict` judges two finished logs. Rerunning it on the canary's growing log
+every minute is a new test at each look, and each look is another chance of a
+false alarm: given enough looks, a healthy canary is rolled back by chance.
+`autumn canary watch` reads the canary's log as it is written and stops at
+the line where the canary is shown worse:
+
+```bash
+kubectl logs -f deploy/shop-canary | \
+    autumn canary watch --baseline stable.log --candidate -
+if [ "${PIPESTATUS[1]}" -eq 2 ]; then
+    kubectl exec deploy/shop-canary -- \
+        autumn canary rollback --reason "canary watch alarm" --by ci-controller
+fi
+```
+
+The rollback runs inside the canary, because the replica watches its own
+`tmp/autumn-canary-rollback.json`. `--rollback` writes that file in the
+directory the command runs in, so use it only when the watch itself runs in
+the canary's working directory.
+
+```text
+🍂 Canary watch
+   stable   3000 requests, p95 0.3ms, 5xx 0/3000
+   canary   28 requests read
+   slow     canary 5/28 (17.86%)  stable allows 8.36%  evidence 1.7
+   5xx      canary 3/28 (10.71%)  stable allows 0.20%  evidence 1734.2
+   (alarm at evidence 400, chance of a false alarm at most 0.01 over the whole stream, 2 test(s))
+   (28 canary line(s) held no latency)
+
+   ❌ MORE ERRORS after 28 canary requests: 3/28 (10.71%) answered 5xx, stable allows 0.20%. Roll back.
+```
+
+That is `examples/hello` with one route changed to answer `500` for one name
+in ten, its JSON log piped into the command while traffic ran. It stopped 28
+requests in. The unchanged stable build, watched for 2,000 requests, raised
+no alarm. (The lines with no latency are the app's other log events; they are
+skipped.)
+
+Each canary request is *slow* when it takes longer than stable's
+`--slow-quantile` latency (p95 by default) and *failed* when it answers
+`5xx` (tested only when stable's log has `status`). For each, the command
+keeps a likelihood ratio of "the canary's rate is higher" against stable's
+rate, mixed over a grid of higher rates, and raises the alarm when it reaches
+`1 / alpha`. For a canary no worse than stable that ratio is a nonnegative
+supermartingale, so it ever reaches `1 / alpha` with probability at most
+`alpha` (Ville's inequality), however long the stream and however often it
+is read. Stable's rates are estimates, so the tests use an upper confidence
+bound on each (the one-sided DKW bound for the slow rate, the Chernoff bound
+for the error rate); a longer stable log gives a tighter bound and a faster
+alarm. `--significance` (default `0.01`) is split evenly over the tests, half
+to the bound and half to the stream.
+
+The tests treat the canary's requests as independent draws. Its first
+requests are not: they are often slow while caches and pools fill, and a
+burst of them can raise the slow alarm. `--warmup N` reads the first `N`
+canary requests without testing them.
+
+The command exits `2` at the line that raised the alarm (`--rollback` also
+writes the local flag with the reason), `0` when the stream ends or `--max-requests` is
+reached without an alarm, and `1` when a log cannot be read. The stable log
+is read twice, so it must be a file. An exit `0` means the canary was not
+shown worse in what was read, not that it was shown as good: give it a
+`--max-requests` that matches the bake, then run `verdict` on the whole log
+for the distribution-wide answer.
+
 #### Which errors are new?
 
 A canary can be as fast as stable and still fail requests stable never

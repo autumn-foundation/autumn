@@ -3763,6 +3763,15 @@ is named instead of averaged away; `--min-requests` (default 30) and
 Add `--errors` to give each route its own 5xx test as well, so a burst of
 server errors on one quiet route is named instead of diluted by the rest.
 
+**Watch** — `kubectl logs -f deploy/shop-canary | autumn canary watch
+--baseline stable.log --candidate -` stops a bad canary at the line where it
+is shown slower (more requests above stable's `--slow-quantile`, default p95)
+or failing more (`5xx`). The tests are anytime-valid: a healthy canary raises
+the alarm with chance at most `--significance` however long the stream. Exits
+2 on the alarm, 0 at the end of the stream or `--max-requests`. On exit 2 run
+`autumn canary rollback` inside the canary (`kubectl exec`); `--rollback`
+writes the flag only in the directory the watch runs in.
+
 **New errors** — `autumn logs triage --log canary.log --baseline stable.log`
 groups WARN/ERROR events into families (digit-holding words masked, templates
 of one level and target merged at `--similarity`, default 0.7) and exits 2
