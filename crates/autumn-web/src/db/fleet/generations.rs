@@ -1482,6 +1482,15 @@ impl<E: FleetEngine> DatabaseFleet<E> {
 
     /// Whether `db` was retired by a lapse of this host's lease, and not by
     /// a newer epoch. Its writes are still this host's to ship.
+    /// Whether this host knows a newer epoch than the one `db` opened under
+    /// for its slot: a replicator or a ship saw it at the destination.
+    fn fenced(&self, db: &FleetDatabase<E>) -> bool {
+        let Some((ownership, epoch)) = self.ownership().zip(db.epoch) else {
+            return false;
+        };
+        ownership.fence_floor(db.key.routing_slot()) > epoch.get()
+    }
+
     fn lapsed(&self, db: &FleetDatabase<E>) -> bool {
         let Some((ownership, epoch)) = self.ownership().zip(db.epoch) else {
             return false;
@@ -1885,7 +1894,7 @@ impl<E: FleetEngine> FleetLifecycle<E> for GenerationShipper<E> {
                 name: db.key().name(),
                 detail: detail.to_owned(),
             };
-            match (late, fleet, &runtime) {
+            match (late, fleet.as_ref(), &runtime) {
                 (false, Some(fleet), Some(runtime)) => {
                     let target = ShipTarget::of(db, Arc::clone(&slot));
                     runtime
@@ -1901,6 +1910,12 @@ impl<E: FleetEngine> FleetLifecycle<E> for GenerationShipper<E> {
             // A newer epoch owns the replica: the data is not this host's.
             Err(error @ FleetError::Fenced { .. }) => {
                 tracing::warn!(database = %db.key(), %error, "fleet generation ship at close refused");
+            }
+            // The host learned of the newer epoch before this ship, so the
+            // fence stopped the writes before it listed the markers. The
+            // data is not this host's either.
+            Err(error) if fleet.as_ref().is_some_and(|fleet| fleet.fenced(db)) => {
+                tracing::warn!(database = %db.key(), %error, "fleet generation ship at close refused: a newer epoch owns the slot");
             }
             Err(error) => {
                 tracing::warn!(database = %db.key(), %error, "fleet generation ship at close did not ship");
