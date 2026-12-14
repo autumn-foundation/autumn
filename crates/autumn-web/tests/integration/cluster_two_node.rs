@@ -61,10 +61,16 @@ where
 ///
 /// Intervals are short enough to converge quickly and still satisfy the
 /// `suspicion_timeout_ms >= 3 x push_interval_ms` validation rule.
-fn cluster_config(seed_peers: Vec<String>) -> ClusterConfig {
+///
+/// Each test passes its own cluster name. The tests share one secret and run
+/// side by side in one process under `cargo test`, and a node keeps dialing a
+/// departed peer's address. Once the OS hands that ephemeral port to another
+/// test's node, a shared name would let the two tests' clusters merge.
+fn cluster_config(cluster_name: &str, seed_peers: Vec<String>) -> ClusterConfig {
     ClusterConfig {
         enabled: true,
         secret: Some(secrecy::SecretString::from(SECRET.to_owned())),
+        cluster_name: cluster_name.to_owned(),
         bind_addr: "127.0.0.1:0".to_owned(),
         seed_peers,
         push_interval_ms: 200,
@@ -285,9 +291,12 @@ async fn tcp_two_nodes_converge_and_counter_replicates() {
     let shutdown = CancellationToken::new();
 
     let app_a = TestApp::new()
-        .config(app_config(cluster_config(Vec::new())))
+        .config(app_config(cluster_config(
+            "tcp_two_nodes_converge_and_counter_replicates",
+            Vec::new(),
+        )))
         .build();
-    let config_a = cluster_config(Vec::new());
+    let config_a = cluster_config("tcp_two_nodes_converge_and_counter_replicates", Vec::new());
     install_from_config(app_a.state(), &config_a, &shutdown).expect("node A must install");
     let handle_a = app_a
         .state()
@@ -296,7 +305,10 @@ async fn tcp_two_nodes_converge_and_counter_replicates() {
 
     // Seed B from A's OBSERVED bound address — no hardcoded ports anywhere.
     let seed = handle_a.local_addr().to_string();
-    let config_b = cluster_config(vec![seed.clone()]);
+    let config_b = cluster_config(
+        "tcp_two_nodes_converge_and_counter_replicates",
+        vec![seed.clone()],
+    );
     let app_b = TestApp::new().config(app_config(config_b.clone())).build();
     install_from_config(app_b.state(), &config_b, &shutdown).expect("node B must install");
     let handle_b = app_b
@@ -340,7 +352,7 @@ async fn tcp_survivor_converges_after_peer_cancelled() {
     let shutdown_a = CancellationToken::new();
     let shutdown_b = CancellationToken::new();
 
-    let config_a = cluster_config(Vec::new());
+    let config_a = cluster_config("tcp_survivor_converges_after_peer_cancelled", Vec::new());
     let app_a = TestApp::new().config(app_config(config_a.clone())).build();
     install_from_config(app_a.state(), &config_a, &shutdown_a).expect("node A must install");
     let handle_a = app_a
@@ -348,7 +360,10 @@ async fn tcp_survivor_converges_after_peer_cancelled() {
         .extension::<ClusterHandle>()
         .expect("node A must expose a ClusterHandle");
 
-    let config_b = cluster_config(vec![handle_a.local_addr().to_string()]);
+    let config_b = cluster_config(
+        "tcp_survivor_converges_after_peer_cancelled",
+        vec![handle_a.local_addr().to_string()],
+    );
     let app_b = TestApp::new().config(app_config(config_b.clone())).build();
     install_from_config(app_b.state(), &config_b, &shutdown_b).expect("node B must install");
     let handle_b = app_b
@@ -412,7 +427,10 @@ async fn tcp_clean_leave_converges_before_the_suspicion_timeout() {
 
     let config_a = ClusterConfig {
         suspicion_timeout_ms: 6_000,
-        ..cluster_config(Vec::new())
+        ..cluster_config(
+            "tcp_clean_leave_converges_before_the_suspicion_timeout",
+            Vec::new(),
+        )
     };
     let app_a = TestApp::new().config(app_config(config_a.clone())).build();
     install_from_config(app_a.state(), &config_a, &shutdown_a).expect("node A must install");
@@ -423,7 +441,10 @@ async fn tcp_clean_leave_converges_before_the_suspicion_timeout() {
 
     let config_b = ClusterConfig {
         suspicion_timeout_ms: 6_000,
-        ..cluster_config(vec![handle_a.local_addr().to_string()])
+        ..cluster_config(
+            "tcp_clean_leave_converges_before_the_suspicion_timeout",
+            vec![handle_a.local_addr().to_string()],
+        )
     };
     let app_b = TestApp::new().config(app_config(config_b.clone())).build();
     install_from_config(app_b.state(), &config_b, &shutdown_b).expect("node B must install");
@@ -481,7 +502,7 @@ async fn full_app_two_nodes_health_and_counter_via_http() {
     let shutdown_cluster_b = CancellationToken::new();
     let http_shutdown = CancellationToken::new();
 
-    let config_a = cluster_config(Vec::new());
+    let config_a = cluster_config("full_app_two_nodes_health_and_counter_via_http", Vec::new());
     let app_a = TestApp::new().config(app_config(config_a.clone())).build();
     let state_a = app_a.state().clone();
     install_from_config(&state_a, &config_a, &shutdown_cluster_a).expect("node A must install");
@@ -489,7 +510,10 @@ async fn full_app_two_nodes_health_and_counter_via_http() {
         .extension::<ClusterHandle>()
         .expect("node A must expose a ClusterHandle");
 
-    let config_b = cluster_config(vec![handle_a.local_addr().to_string()]);
+    let config_b = cluster_config(
+        "full_app_two_nodes_health_and_counter_via_http",
+        vec![handle_a.local_addr().to_string()],
+    );
     let app_b = TestApp::new().config(app_config(config_b.clone())).build();
     let state_b = app_b.state().clone();
     install_from_config(&state_b, &config_b, &shutdown_cluster_b).expect("node B must install");
@@ -594,15 +618,24 @@ async fn install_rejects_an_invalid_or_secretless_section() {
 
     let secretless = ClusterConfig {
         secret: None,
-        ..cluster_config(Vec::new())
+        ..cluster_config(
+            "install_rejects_an_invalid_or_secretless_section",
+            Vec::new(),
+        )
     };
     // A section that would flap: one delayed push evicts a healthy peer.
     let flapping = ClusterConfig {
         suspicion_timeout_ms: 300,
-        ..cluster_config(Vec::new())
+        ..cluster_config(
+            "install_rejects_an_invalid_or_secretless_section",
+            Vec::new(),
+        )
     };
     // A seed peer nobody can dial.
-    let unseedable = cluster_config(vec!["127.0.0.1:0".to_owned()]);
+    let unseedable = cluster_config(
+        "install_rejects_an_invalid_or_secretless_section",
+        vec!["127.0.0.1:0".to_owned()],
+    );
 
     for (label, config) in [
         ("an enabled section with no secret", secretless),
@@ -635,7 +668,7 @@ async fn install_rejects_an_invalid_or_secretless_section() {
 /// have an `AppState` each.
 #[tokio::test]
 async fn install_refuses_a_second_node_on_one_state() {
-    let config = cluster_config(Vec::new());
+    let config = cluster_config("install_refuses_a_second_node_on_one_state", Vec::new());
     let app = TestApp::new().config(app_config(config.clone())).build();
     let shutdown = CancellationToken::new();
 
@@ -709,7 +742,10 @@ async fn install_refuses_a_collision_on_the_membership_component_name() {
 
         let config = ClusterConfig {
             bind_addr: bind_addr.to_string(),
-            ..cluster_config(Vec::new())
+            ..cluster_config(
+                "install_refuses_a_collision_on_the_membership_component_name",
+                Vec::new(),
+            )
         };
         let app = TestApp::new().config(app_config(config.clone())).build();
         let shutdown = CancellationToken::new();
