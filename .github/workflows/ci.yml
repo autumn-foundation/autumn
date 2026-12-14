@@ -957,6 +957,10 @@ jobs:
           # kache saves even when a later step fails, so a red job still
           # warms the next run.
           shared-key: workspace-test
+          # No prefetch. On 2026-12-13 it put 1,642 entries in the local
+          # store and 1 of them served a compile. A compile still reads the
+          # S3 store on demand.
+          warm: false
       - uses: taiki-e/install-action@v2.90.13
         with:
           tool: cargo-nextest@0.9.149
