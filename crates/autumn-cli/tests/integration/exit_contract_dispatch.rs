@@ -178,3 +178,51 @@ fn a_returned_code_is_the_exit_code() {
         describe(&output)
     );
 }
+
+#[test]
+fn new_daemon_with_a_plugin_exits_1() {
+    assert_stderr(
+        &["new", "x", "--daemon", "--with", "foo"],
+        1,
+        "Error: incompatible options: --daemon scaffolds a database-free app, so --with is \
+         not supported. Plugins enable the database features again. Use --bundled-pg for a \
+         daemon with a managed Postgres, or remove --with\n",
+    );
+}
+
+#[test]
+fn slo_replay_without_slos_exits_1() {
+    assert_stderr(
+        &["slo", "replay", "--log", "missing.log"],
+        1,
+        "Error: autumn.toml declares no [[slo]] table; see docs/guide/slo.md\n",
+    );
+}
+
+#[test]
+fn routes_posture_digest_of_a_missing_manifest_exits_2() {
+    let (_dir, output) = autumn(&["routes", "posture", "digest", "--manifest", "missing.json"]);
+    assert_eq!(output.status.code(), Some(2), "{}", describe(&output));
+    assert!(
+        stderr(&output).starts_with("\u{2717} cannot read missing.json: "),
+        "{}",
+        describe(&output)
+    );
+}
+
+#[test]
+fn check_a11y_with_violations_exits_1() {
+    let (_dir, output) = autumn(&[
+        "check",
+        "--a11y",
+        "--html",
+        "<html><body><img src=\"x.png\"></body></html>",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+}
+
+#[test]
+fn serve_status_of_a_stopped_app_exits_3() {
+    let (_dir, output) = autumn(&["serve", "status"]);
+    assert_eq!(output.status.code(), Some(3), "{}", describe(&output));
+}
