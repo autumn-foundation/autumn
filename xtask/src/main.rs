@@ -20,6 +20,7 @@ mod plugin_spawns;
 mod release;
 mod runner;
 mod scripts;
+mod sqlite_runtime;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -131,6 +132,12 @@ enum Command {
         #[arg(value_enum)]
         phase: journey::Phase,
     },
+    /// Run one scripted step of the `sqlite-runtime` job of `ci.yml`, e.g.
+    /// `fleet` or `sqlite-only`.
+    Sqlite {
+        /// The suite.
+        suite: String,
+    },
     /// Run the suites of one `test-features` leg of `ci.yml`, e.g. `tls`.
     FeatureLane {
         /// The lane: the `matrix.lane` value of the leg.
@@ -221,6 +228,8 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::DockerSweep => docker_sweep::docker_sweep(),
         Command::Coverage { lane } => coverage::coverage(&lane),
         Command::Journey { phase } => journey::journey(phase),
+    },
+        Command::Sqlite { suite } => sqlite_runtime::sqlite(&suite),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
             let name = name.trim_start_matches("check-");

@@ -38,8 +38,8 @@
 //! ```
 //!
 //! The database-backed test is `#[ignore]`d, so a default
-//! `cargo test --workspace` never starts a database. Each lane names the target
-//! in `.github/workflows/ci.yml`.
+//! `cargo test --workspace` never starts a database. Each lane names the target:
+//! `xtask/src/sqlite_runtime.rs` and `xtask/src/docker_sweep.rs`.
 
 use autumn_admin_plugin::{
     AdminError, AdminField, AdminFieldKind, AdminFuture, AdminModel, AdminPlugin, ListParams,

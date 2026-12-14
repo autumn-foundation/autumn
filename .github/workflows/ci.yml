@@ -2020,17 +2020,8 @@ jobs:
         # step.
         env:
           SQLITE_ONLY_FEATURES: sqlite,maud,htmx,tailwind,cache-moka,http-client,reporting,flash,ws,presence,collab,storage,variants,multipart,i18n,openapi,mcp,webmcp,csv,markdown,constela,pdf,oauth2,webauthn,redis,mail,inbound-ses,inbound-mailgun,offline-sync,seed,embed-assets,tls,acme,http3,iroh,sla,system-info,edge,plugin-sandbox,sim-testing,telemetry-otlp,repl,ledger-profile,alerts,experiments,feature-flags,job-tracking,nested-form,slo,upgrade,wizard,widgets-search,widgets-social,widgets-workflow,widgets-charts,jwt,push,cluster,plugin-conformance,runtime-config,axum-ws,repository-api,repository-retention,repository-position
-        run: |
-          cargo clippy -p autumn-web --no-default-features --features "$SQLITE_ONLY_FEATURES" --lib -- -D warnings
-          tree="${RUNNER_TEMP}/sqlite-only-tree.txt"
-          cargo tree -p autumn-web --no-default-features --features "$SQLITE_ONLY_FEATURES" \
-            -e normal,build --prefix none --format '{p}' > "$tree"
-          grep -q '^libsqlite3-sys ' "$tree" \
-            || { echo "::error::the SQLite-only tree has no libsqlite3-sys; the check is broken"; exit 1; }
-          if grep -E '^(pq-sys|pq-src|tokio-postgres|tokio-postgres-rustls|postgresql_embedded) ' "$tree"; then
-            echo "::error::a SQLite-only build links a Postgres crate (#2605)"
-            exit 1
-          fi
+        run: cargo xtask sqlite sqlite-only
+
       - name: Clippy (autumn-web lib, sim-testing op-driver)
         # `sim-testing` (W6 PR2, issue #1797) promotes `proptest` to a library
         # dependency for `sim::op` — lint it here (alongside the sqlite lib
@@ -2068,12 +2059,8 @@ jobs:
         # Issue #2697. These tests need the `mail` feature.
         # The bare `--lib` step above does not enable it.
         # A filter that matches nothing exits 0, so the step checks the pass count.
-        run: |
-          set -o pipefail
-          cargo test -p autumn-web --features "sqlite,mail" --lib \
-            mail::db_suppression:: | tee "${RUNNER_TEMP}/mail-suppression-sqlite.log"
-          grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/mail-suppression-sqlite.log" \
-            || { echo "::error::no mail suppression sqlite tests ran"; exit 1; }
+        run: cargo xtask sqlite mail-suppression
+
       - name: Build autumn-admin-plugin under the sqlite backend
         # Issue #2108. The plugin has no `sqlite` feature of its own — a
         # manifest edge would flip the backend for the whole workspace, and
@@ -2097,57 +2084,31 @@ jobs:
         # The pass count is checked, because `-- --ignored` exits 0 when NO
         # test matches. Drop the `#[ignore]` and this step would report green
         # with nothing run — and it is the only place the SQLite arms execute.
-        run: |
-          set -o pipefail
-          cargo test -p autumn-admin-plugin --features autumn-web/sqlite \
-            --test custom_admin_model -- --ignored \
-            | tee "${RUNNER_TEMP}/admin-plugin-sqlite.log"
-          grep -qE 'test result: ok\. [1-9][0-9]* passed' \
-            "${RUNNER_TEMP}/admin-plugin-sqlite.log" \
-            || { echo "::error::no admin-plugin sqlite test ran — the #[ignore] or the target name changed"; exit 1; }
+        run: cargo xtask sqlite admin-plugin
+
       - name: Run the autumn-cli declarative-schema suite under sqlite
         # Issue #1975. The SQLite arm of `autumn schema` (`schema pull`
         # introspection, `schema migrate`, the recreate emitter) compiles only
         # with `--no-default-features --features sqlite`. No other job builds
         # it. No Docker: the tests use a temporary SQLite file. The pass count
         # is checked, because a filter that matches nothing exits 0.
-        run: |
-          set -o pipefail
-          cargo test -p autumn-cli --no-default-features --features sqlite \
-            --bin autumn schema:: | tee "${RUNNER_TEMP}/cli-schema-sqlite-unit.log"
-          cargo test -p autumn-cli --no-default-features --features sqlite \
-            --test cli_tests schema_ | tee "${RUNNER_TEMP}/cli-schema-sqlite-it.log"
-          for log in cli-schema-sqlite-unit cli-schema-sqlite-it; do
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/${log}.log" \
-              || { echo "::error::no autumn-cli sqlite schema test ran (${log})"; exit 1; }
-          done
+        run: cargo xtask sqlite cli-schema
+
       - name: Run the autumn fleet CLI suite under sqlite
         # Issue #3232. This job runs the SQLite tests of `autumn fleet`. Each
         # test makes a fleet in a temporary directory, so no Docker. Linux
         # only: `sqlite-fleet-windows` covers the Windows delete and restore
         # paths in autumn-web. A filter that matches nothing exits 0, so the
         # step checks the pass count.
-        run: |
-          set -o pipefail
-          cargo test -p autumn-cli --no-default-features --features sqlite \
-            --bin autumn fleet::imp::tests | tee "${RUNNER_TEMP}/cli-fleet-unit.log"
-          cargo test -p autumn-cli --no-default-features --features sqlite \
-            --test cli_tests fleet_cli | tee "${RUNNER_TEMP}/cli-fleet-it.log"
-          for log in cli-fleet-unit cli-fleet-it; do
-            grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/${log}.log" \
-              || { echo "::error::no autumn fleet test ran (${log})"; exit 1; }
-          done
+        run: cargo xtask sqlite fleet
+
       - name: Run the autumn migrate suite under sqlite
         # Issues #2058 and #3536. `autumn migrate` and `migrate down` against a
         # temporary SQLite file, and the scope directories (`migrations-control/`,
         # `migrations-shards/`). No Docker. The step checks the pass count,
         # because a filter that matches nothing exits 0.
-        run: |
-          set -o pipefail
-          cargo test -p autumn-cli --no-default-features --features sqlite \
-            --test cli_tests migrate_sqlite | tee "${RUNNER_TEMP}/cli-migrate-sqlite-it.log"
-          grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/cli-migrate-sqlite-it.log" \
-            || { echo "::error::no autumn migrate sqlite test ran"; exit 1; }
+        run: cargo xtask sqlite migrate
+
       - name: Clippy autumn-search under the sqlite backend
         # Issue #2539 §5. The Postgres store binds a `BIGINT[]`, which SQLite
         # does not have, so the crate did not compile under the flip. It now

@@ -59,6 +59,7 @@ A workflow step with logic is a command here, not a `run: |` script.
 | `cargo xtask docker-sweep` | [`src/docker_sweep.rs`](src/docker_sweep.rs) | `ci.yml` `test-docker`: every Docker and testcontainer suite, with the pass-count checks |
 | `cargo xtask coverage <lane>` | [`src/coverage.rs`](src/coverage.rs) | `ci.yml` `coverage`: the instrumented legs of one lane, with the pass-count checks, then `lcov.info` |
 | `cargo xtask journey <phase>` | [`src/journey/`](src/journey/mod.rs) | `ci.yml` `windows-tier1`: one step of the Windows Tier 1 journey, e.g. `daemon`. The phases run in order and share paths through `GITHUB_ENV`. |
+| `cargo xtask sqlite <suite>` | [`src/sqlite_runtime.rs`](src/sqlite_runtime.rs) | `ci.yml` `sqlite-runtime`: one scripted step, with its pass-count checks. `sqlite-only` runs clippy on the `SQLITE_ONLY_FEATURES` graph and refuses a Postgres crate in its tree. |
 
 A job that compiles nothing keeps its steps in YAML: the `test` and
 `trybuild` shards run from an archive, and the gate jobs only read `needs`.
