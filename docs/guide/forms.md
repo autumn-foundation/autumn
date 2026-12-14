@@ -41,7 +41,9 @@ the errors next to the right fields. Everything else follows from that.
 
 A `Changeset<T>` is the value that makes it possible — the submitted data
 *plus* the per-field errors, together. `ChangesetForm<T>` is the extractor that
-produces one:
+produces one. The `validator` crate it uses must be a direct dependency of your
+app, on autumn-web's release line; see
+[the `validator` dependency](#the-validator-dependency).
 
 ```rust,ignore
 use autumn_web::prelude::*;
@@ -429,6 +431,26 @@ core control. See [Widget Packs](widget-packs.md#bind-a-form-input).
 Autumn validates with the [`validator`](https://docs.rs/validator) crate:
 `#[validate(...)]` attributes on the struct, `#[derive(Validate)]` to run them.
 Where the *result* goes is what differs.
+
+### The `validator` dependency
+
+`#[derive(Validate)]` expands to paths that start at `::validator`, so your app
+needs the crate as a direct dependency. The re-exports
+(`autumn_web::prelude::Validate`, `autumn_web::reexports::validator`) bring the
+derive into scope but do not satisfy those paths. `autumn new` does not add the
+crate; `autumn generate scaffold` does. Pin the release line autumn-web builds
+against:
+
+```toml
+[dependencies]
+validator = { version = "0.21", features = ["derive"] }
+```
+
+| What `Cargo.toml` has | What the compiler says |
+|---|---|
+| No `validator` line | `E0432: unresolved import validator`, then ``cannot find attribute `validate` `` |
+| No `validator` line, `Validate` imported from `autumn_web` | ``E0433: cannot find `validator` in the crate root``, pointing at the derive |
+| `validator` on another line, such as `"0.20"` | ``E0599: the method `into_changeset` exists for struct `TodoForm`, but its trait bounds were not satisfied``. Your `Validate` is a different trait from the one autumn-web implements `IntoChangeset` for. |
 
 ### `ChangesetForm<T>` — for pages a human is looking at
 
