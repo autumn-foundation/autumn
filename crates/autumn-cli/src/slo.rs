@@ -1235,5 +1235,6 @@ pub fn run_generate(args: &GenerateArgs) {
 }
 
 pub mod check;
+pub mod replay;
 #[cfg(test)]
 mod tests;

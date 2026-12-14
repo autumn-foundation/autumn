@@ -759,7 +759,11 @@ fn is_public_path(path: &str, config: &crate::config::AutumnConfig) -> bool {
         || path == config.health.ready_path
         || path == config.health.startup_path;
 
-    user_paths_match || redirect_match || probe_match || actuator_match
+    // The CSRF token route serves a page with no session yet, such as a public edge login
+    // page, and holds no tenant data. It is mounted only while CSRF is on.
+    let csrf_match = config.security.csrf.enabled && path == crate::security::csrf_route::CSRF_PATH;
+
+    user_paths_match || redirect_match || probe_match || actuator_match || csrf_match
 }
 
 /// Strips a leading `/{locale}` segment from `path` when locale-prefix
@@ -1688,6 +1692,20 @@ mod tests {
         assert!(is_public_path("/metrics", &c));
         // But the root itself does not exempt the whole app.
         assert!(!is_public_path("/dashboard", &c));
+    }
+
+    /// The CSRF token route serves a page that has no session yet, such as a
+    /// public edge login page, so it is exempt while CSRF is on. It holds no
+    /// tenant data. With CSRF off the route is not mounted and not exempt.
+    #[test]
+    fn csrf_token_route_is_public_while_csrf_is_on() {
+        let path = crate::security::csrf_route::CSRF_PATH;
+        let mut c = crate::config::AutumnConfig::default();
+        c.security.csrf.enabled = true;
+        assert!(is_public_path(path, &c));
+        assert!(!is_public_path(&format!("{path}/more"), &c));
+        c.security.csrf.enabled = false;
+        assert!(!is_public_path(path, &c));
     }
 
     /// The `OpenAPI`/docs spec path is NOT auto-exempted: its real mounted path

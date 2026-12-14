@@ -181,8 +181,8 @@ so it is usually automatic:
 | Job | OS | What it runs |
 | --- | --- | --- |
 | `test-build` | Linux | `cargo nextest archive --workspace` once, writing two archives: every test binary (for `test`) and `--test integration_tests` only (for `trybuild`) |
-| `test-archive` | macOS, Windows | `cargo nextest archive --workspace` once per OS, for `test` |
-| `test` | all 3 | from the archive: the default lane (everything but `compile_fail::` and `sim_`) as `--partition count:k/N` slices, plus one `sim` shard per OS running `sim_` one test at a time |
+| `test-archive` | Windows | `cargo nextest archive --workspace`, for `test` |
+| `test` | Linux, Windows | from the archive: the default lane (everything but `compile_fail::` and `sim_`) as `--partition count:k/N` slices, plus one `sim` shard per OS running `sim_` one test at a time |
 | `doctest` | all 3 | `cargo test --workspace --doc` (nextest does not run doctests) |
 | `trybuild` | Linux | `compile_fail::*` only, split into four shards, run with `cargo nextest run --archive-file` |
 | `test-features` | Linux | one job per non-default feature set (markdown, i18n, tls, …) |
@@ -195,11 +195,17 @@ so it is usually automatic:
 `#[ignore]`d and need the `system-tests` feature, so no other job runs them.
 See CONTRIBUTING.md "Widget browser gate".
 
-Only `test` and `doctest` run on all three OSes. `trybuild` and `test-features` are Linux
+`macos` (own workflow, `macos.yml`) builds the macOS archive and runs the
+same `test` shards on `macos-15-intel`: every night, on each pull request into
+`trunk`, and on demand. It is not on the pull request path, because the
+macOS build alone took about 90 minutes. See ADR 0036, amendment 1.
+
+Only `doctest` runs on all three OSes on every pull request. `trybuild` and `test-features` are Linux
 only: a trybuild golden is pinned to the rustc *version*, not the OS (the same
 `.stderr` file served all three legs), and a feature lane asks whether a
 feature's own suite passes rather than whether a platform works. Cross-platform
-behaviour is covered by `test` on all three, plus `Windows Tier 1 journey`.
+behaviour is covered by `test` on Linux and Windows, `macos.yml`, plus
+`Windows Tier 1 journey`.
 
 `coverage` is sharded too, into four lanes split by feature set — the thing
 that forces an instrumented rebuild. Each lane reports its own lcov and uploads

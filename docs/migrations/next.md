@@ -82,32 +82,38 @@ Repeat the block below for each breaking change. Keep changes grouped by
 area (routing / config / database / …) so readers can skip to what they
 care about.
 
-### Tenancy: a broadcast with no tenant uses the bare topic
+### Tenancy: public tenant fields hold `TenantId`
 
-**Why:** the fourth stage of [ADR 0057](../adr/0057-typed-tenant-id.md).
-A `tenant_scoped` repository published a record with no tenant on
-`tenant:default:{topic}`. A real tenant named `default` published on the same
-topic. Now no tenant gives `{topic}`, and a tenant always gives
-`tenant:{id}:{topic}`.
+**Why:** the last stage of [ADR 0057](../adr/0057-typed-tenant-id.md). The
+remaining public fields that name a tenant take the same type as the
+`Tenant` extractor.
 
-**You are affected if you subscribe** to a `tenant:default:…` topic, or call
-`DisplayTenantId::tenant_id_str` on a `None` tenant and expect `"default"`.
-It now returns `""`.
+**You are affected if you read or build** `SearchDocument::tenant_id`,
+`LedgerRevision::tenant_id`, `LogFields::tenant_id` or
+`tenant_cell::QuotaExceeded::tenant_id`. Their JSON shape does not change.
+`set_tenant_id("")` now leaves the log context's tenant unset, as no tenant.
+
+| Field | Before | After |
+| --- | --- | --- |
+| `SearchDocument::tenant_id` | `Option<String>` | `Option<TenantId>` |
+| `LedgerRevision::tenant_id` | `Option<String>` | `Option<TenantId>` |
+| `LogFields::tenant_id` | `Option<String>` | `Option<TenantId>` |
+| `QuotaExceeded::tenant_id` | `String` | `TenantId` |
 
 **Before (`{X.Y}`):**
 
 ```rust,ignore
-let topic = format!("tenant:{}:posts", tenant.tenant_id_str()); // "tenant:default:posts" with no tenant
+let tenant: Option<&str> = document.tenant_id.as_deref();
 ```
 
 **After (`{(X+1).0}`):**
 
 ```rust,ignore
-let topic = autumn_web::tenancy::scoped_topic(&tenant, "posts"); // "posts" with no tenant
+let tenant: Option<&str> = document.tenant_id.as_ref().map(TenantId::as_str);
 ```
 
-**Automation:** `manual` — topic strings are runtime values that no codemod
-can find. Build each topic with `scoped_topic`.
+**Automation:** `manual` — the compiler names each site. `TenantId` has no
+`Deref`, so `as_deref()` becomes `as_ref().map(TenantId::as_str)`.
 
 ### {Area}: {Short description}
 

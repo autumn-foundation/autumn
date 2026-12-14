@@ -810,7 +810,10 @@ async fn the_document_source_projects_a_model_table_generically() {
     assert_eq!(document.id, 1);
     assert_eq!(document.field("title"), Some("Rust"));
     assert_eq!(document.field("body"), Some("a rust web framework"));
-    assert_eq!(document.tenant_id.as_deref(), Some("acme"));
+    assert_eq!(
+        document.tenant_id,
+        Some(autumn_web::tenancy::TenantId::new("acme"))
+    );
     // `body` is the `#[searchable(embed)]` field.
     assert_eq!(document.embed_text.as_deref(), Some("a rust web framework"));
 }

@@ -360,6 +360,16 @@ fn parse_slo_check_reads_the_log_path() {
 }
 
 #[test]
+fn parse_slo_replay_reads_the_log_path() {
+    let cli = Cli::try_parse_from(["autumn", "slo", "replay", "--log", "incident.log"]).unwrap();
+    let Commands::Slo(SloCommands::Replay { log }) = cli.command else {
+        panic!("expected slo replay");
+    };
+    assert_eq!(log, PathBuf::from("incident.log"));
+    assert!(Cli::try_parse_from(["autumn", "slo", "replay"]).is_err());
+}
+
+#[test]
 fn parse_canary_verdict_errors_flag() {
     let base = [
         "autumn",
@@ -380,7 +390,13 @@ fn parse_canary_verdict_errors_flag() {
     let with = base.iter().copied().chain(["--errors"]);
     assert!(errors_of(Cli::try_parse_from(with).unwrap()));
     let both = base.iter().copied().chain(["--errors", "--by-route"]);
-    assert!(Cli::try_parse_from(both).is_err());
+    let Commands::Canary(CanaryCommands::Verdict {
+        errors, by_route, ..
+    }) = Cli::try_parse_from(both).unwrap().command
+    else {
+        panic!("expected canary verdict");
+    };
+    assert!(errors && by_route);
 }
 
 #[test]

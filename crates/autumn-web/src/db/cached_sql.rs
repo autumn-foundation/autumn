@@ -5,13 +5,14 @@
 //! is two round trips and three protocol messages for one statement. A query
 //! wrapped in [`cached`] is cached like a DSL query, keyed by its SQL text and
 //! bind types, so the second and later runs on a connection are one round
-//! trip.
+//! trip. On `SQLite` the connection keeps the compiled statement instead of
+//! compiling the text again.
 //!
 //! Only wrap a query whose SQL text comes from a fixed set: every distinct
 //! text stays in the connection's statement cache for the connection's life.
 
 use diesel::QueryResult;
-use diesel::pg::Pg;
+use diesel::backend::Backend;
 use diesel::query_builder::{AstPass, Query, QueryFragment, QueryId};
 
 /// A raw SQL query whose prepared statement is cached. See [`cached`].
@@ -29,8 +30,8 @@ pub const fn cached<Q>(query: Q) -> Cached<Q> {
     Cached(query)
 }
 
-impl<Q: QueryFragment<Pg>> QueryFragment<Pg> for Cached<Q> {
-    fn walk_ast<'b>(&'b self, pass: AstPass<'_, 'b, Pg>) -> QueryResult<()> {
+impl<DB: Backend, Q: QueryFragment<DB>> QueryFragment<DB> for Cached<Q> {
+    fn walk_ast<'b>(&'b self, pass: AstPass<'_, 'b, DB>) -> QueryResult<()> {
         self.0.walk_ast(pass)
     }
 
@@ -38,7 +39,7 @@ impl<Q: QueryFragment<Pg>> QueryFragment<Pg> for Cached<Q> {
     // per call. The text of a `Cached` query does not (see `cached`), and the
     // cache key is the text itself (`QueryId` is not static), so two
     // different texts never share a statement.
-    fn is_safe_to_cache_prepared(&self, _backend: &Pg) -> QueryResult<bool> {
+    fn is_safe_to_cache_prepared(&self, _backend: &DB) -> QueryResult<bool> {
         Ok(true)
     }
 }
@@ -55,9 +56,10 @@ impl<Q: Query> Query for Cached<Q> {
 
 impl<Q> diesel::query_dsl::RunQueryDslSupport for Cached<Q> {}
 
-#[cfg(test)]
+#[cfg(all(test, feature = "postgres"))]
 mod tests {
     use super::*;
+    use diesel::pg::Pg;
     use diesel::sql_types::{BigInt, Text};
 
     #[test]

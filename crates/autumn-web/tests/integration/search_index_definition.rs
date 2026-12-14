@@ -298,7 +298,10 @@ fn index_definition_carries_the_repositorys_tenant_scoping() {
         tenant_id: "acme".to_owned(),
     }
     .search_document();
-    assert_eq!(doc.tenant_id.as_deref(), Some("acme"));
+    assert_eq!(
+        doc.tenant_id,
+        Some(autumn_web::tenancy::TenantId::new("acme"))
+    );
 }
 
 #[test]

@@ -125,6 +125,16 @@ snapshot, renews the presence lease, forwards every broadcast to the socket
 and every socket message to the hub.
 
 > [!IMPORTANT]
+> **One key, one record, across every tenant.** The hub keeps one live
+> document per key. Inside a tenant scope `doc_key` puts the tenant in the
+> key (`tenant:{tenant}:notes:1:body`), because a sharded or
+> per-tenant-database app gives each tenant its own id sequence and two
+> tenants each have a note `1`. Build the key in the handler, where the
+> tenancy middleware has set the scope, and move it into the socket closure
+> for `hub.close`: the socket runs on its own task, outside that scope. A key
+> you build yourself must name the tenant the same way.
+
+> [!IMPORTANT]
 > **Route auth is not record auth.** The hub applies no ownership check of
 > its own: anyone who reaches the socket can edit the document the handler
 > opens. Authorize the record in the handler, as above, and mark the route

@@ -814,7 +814,10 @@ async fn a_head_written_with_chrono_time_text_verifies_against_the_jiff_row() {
         autumn_web::ledger::revision_hash(&autumn_web::ledger::RevisionHashInput {
             prev_hash: head.prev_hash.as_deref(),
             table_name: "lgo_stamps",
-            tenant_id: head.tenant_id.as_deref(),
+            tenant_id: head
+                .tenant_id
+                .as_ref()
+                .map(autumn_web::tenancy::TenantId::as_str),
             record_id: stamp.id,
             seq: head.seq,
             op: head.op,

@@ -3760,6 +3760,8 @@ autumn canary verdict --baseline stable.log --candidate canary.log --rollback
 significance is split over the routes tested), so one slow low-traffic route
 is named instead of averaged away; `--min-requests` (default 30) and
 `--max-routes` (default 256) bound what is tested and kept.
+Add `--errors` to give each route its own 5xx test as well, so a burst of
+server errors on one quiet route is named instead of diluted by the rest.
 
 **New errors** — `autumn logs triage --log canary.log --baseline stable.log`
 groups WARN/ERROR events into families (digit-holding words masked, templates
@@ -3789,11 +3791,14 @@ sli = "availability"      # or "latency" (needs threshold_ms, a bucket bound)
 autumn slo generate --selector 'job="shop"'   # writes deploy/slo/ (6 files)
 autumn slo generate --check                   # CI: fail on drift
 autumn slo check --log access.log             # grade each SLO on a log; exit 2 on a miss
+autumn slo replay --log incident.log          # when would the burn-rate alerts have fired? exit 2 on a page
 ```
 
 `autumn slo check` counts the events the generated rules count, from the
 access log, and prints the budget spent and, for latency SLOs, the tightest
-`threshold_ms` the traffic meets.
+`threshold_ms` the traffic meets. `autumn slo replay` runs the three
+burn-rate alerts once a minute over the log's timestamps and prints when each
+would have fired and resolved.
 
 The files are Prometheus burn-rate rules and alerts (14.4x over 1h/5m, 6x over
 6h/30m, 1x over 3d/6h), a `PrometheusRule`, a Grafana dashboard, an Argo

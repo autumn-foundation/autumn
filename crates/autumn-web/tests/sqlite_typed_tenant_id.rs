@@ -77,7 +77,7 @@ fn a_typed_tenant_field_scopes_the_search_index() {
         title: "t".to_owned(),
         tenant_id: TenantId::new("acme"),
     };
-    assert_eq!(row.search_document().tenant_id.as_deref(), Some("acme"));
+    assert_eq!(row.search_document().tenant_id, Some(TenantId::new("acme")));
 }
 
 #[autumn_web::model(table = "typed_notes")]

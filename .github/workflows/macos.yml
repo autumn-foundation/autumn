@@ -1,0 +1,163 @@
+name: macOS
+
+# The workspace test suite on macOS. It is not part of ci.yml.
+#
+# The only free macOS runner with enough memory for this build is
+# `macos-15-intel` (4 cores, 14 GB). The rustc of `integration_tests` alone
+# peaks at about 13.5 GB, so the arm64 `macos-latest` runner (3 cores, 7 GB)
+# swaps until GitHub loses it. On `macos-15-intel` one build takes about
+# 1h30m, against about 32m on Linux and 38m on Windows (runs of 2026-12-12 and
+# 2026-12-13). While it was in ci.yml, every pull request waited about 70
+# minutes more for it, and nothing else in the run was as slow.
+#
+# This workflow runs:
+#
+#   - every night, on the default branch (trunk-dev),
+#   - on each pull request into trunk (the release pull request),
+#   - on demand (workflow_dispatch), on any branch.
+#
+# ci.yml still runs the doctests on `macos-latest` (arm64) on every pull
+# request, and cli-release.yml still builds both macOS binaries for each
+# release. See docs/adr/0036-partitioned-test-job-from-nextest-archives.md,
+# amendment 1.
+#
+# GitHub retires its last Intel macOS image in fall 2027. Before then, this
+# workflow needs a runner with 14 GB or more, or a smaller `integration_tests`.
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  pull_request:
+    branches: [trunk]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # The same stack as ci.yml. See the note there.
+  RUST_MIN_STACK: 8388608
+  # The composite uses rust-cache on macOS, so these have no effect today.
+  # They are here so that the action gets the same env as in ci.yml.
+  AUTUMN_KACHE_S3_BUCKET: ${{ vars.AUTUMN_KACHE_S3_BUCKET || secrets.AUTUMN_KACHE_S3_BUCKET }}
+  AUTUMN_KACHE_S3_ENDPOINT: ${{ vars.AUTUMN_KACHE_S3_ENDPOINT || secrets.AUTUMN_KACHE_S3_ENDPOINT }}
+  AUTUMN_KACHE_S3_REGION: ${{ vars.AUTUMN_KACHE_S3_REGION || secrets.AUTUMN_KACHE_S3_REGION }}
+  AUTUMN_KACHE_S3_READ_ACCESS_KEY_ID: ${{ secrets.AUTUMN_KACHE_S3_READ_ACCESS_KEY_ID }}
+  AUTUMN_KACHE_S3_READ_SECRET_ACCESS_KEY: ${{ secrets.AUTUMN_KACHE_S3_READ_SECRET_ACCESS_KEY }}
+  AUTUMN_KACHE_S3_WRITE_ACCESS_KEY_ID: ${{ github.ref_protected && secrets.AUTUMN_KACHE_S3_WRITE_ACCESS_KEY_ID || '' }}
+  AUTUMN_KACHE_S3_WRITE_SECRET_ACCESS_KEY: ${{ github.ref_protected && secrets.AUTUMN_KACHE_S3_WRITE_SECRET_ACCESS_KEY || '' }}
+
+jobs:
+  macos-archive:
+    name: Build tests (macos-15-intel)
+    # It is not the linker: measured on run 14519 (Xcode 26.6, 3 cores,
+    # 7 GB), the build's 409 links took 1478s in total with Xcode's ld-prime
+    # and 1956s with the toolchain's rust-lld on the same objects, so ld-prime
+    # stays.
+    #
+    # The build runs at cargo's default, one job per core. The archive step
+    # builds `integration_tests` first and alone, so its rustc never shares
+    # the runner's memory with another compile.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99.0
+      # A cold build of every workspace test, and the restored cache, fill
+      # the runner's disk. The runner then stops answering: "The hosted
+      # runner lost communication with the server", with no log. Remove what
+      # a Rust build does not use: other Xcodes, simulators and SDKs. Keep
+      # the selected Xcode: ld-prime is in it.
+      - name: Free disk space (macOS)
+        shell: bash
+        run: cargo xtask runner free-disk
+      - uses: ./.github/actions/kache
+        continue-on-error: true
+        with:
+          # On macOS the composite uses rust-cache, not kache; see
+          # .github/actions/kache.
+          shared-key: workspace-test
+      - uses: taiki-e/install-action@v2.90.13
+        with:
+          tool: cargo-nextest@0.9.149
+      - name: Archive the workspace test build
+        run: cargo xtask nextest archive
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workspace-tests-${{ runner.os }}
+          path: ${{ runner.temp }}/nextest-archive/workspace-tests.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  macos-test:
+    name: Test (macos-15-intel, ${{ matrix.shard }})
+    needs: [macos-archive]
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same lanes as the `test` job in ci.yml. The `k/N` partitions
+        # must cover 1..N exactly: `repo_hygiene` checks it. The shards run on
+        # the image that built the archive, because it holds x86_64 binaries.
+        include:
+          - { os: macos-15-intel, shard: "1/4" }
+          - { os: macos-15-intel, shard: "2/4" }
+          - { os: macos-15-intel, shard: "3/4" }
+          - { os: macos-15-intel, shard: "4/4" }
+          - { os: macos-15-intel, shard: sim }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        # `autumn-edge`'s JS host suite (`tests/js_host.rs`) runs under Node.
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: taiki-e/install-action@v2.90.13
+        with:
+          tool: cargo-nextest@0.9.149
+      - uses: actions/download-artifact@v8
+        with:
+          name: workspace-tests-${{ runner.os }}
+          path: ${{ runner.temp }}/nextest-archive
+      - name: Fetch the locked dependencies
+        # Tests that run `cargo` themselves need the registry.
+        run: cargo fetch --locked
+      - name: Run the shard
+        # See the `test` job in ci.yml for the two lanes, and for why `sim_`
+        # runs one test at a time with the liveness watchdog armed.
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.shard }}" = sim ]; then
+            export AUTUMN_SIM_LIVENESS_BUDGET_SECS=63072000
+            lane=(-E 'test(sim_)' --test-threads 1)
+          else
+            lane=(-E 'not (test(compile_fail::) | test(sim_))'
+                  --partition "count:${{ matrix.shard }}")
+          fi
+          cargo nextest run \
+            --archive-file "${RUNNER_TEMP}/nextest-archive/workspace-tests.tar.zst" \
+            --workspace-remap . --extract-to . --extract-overwrite \
+            --profile ci --no-tests=fail "${lane[@]}"
+
+  macos-gate:
+    name: macOS test suite
+    # One stable check name for the release pull request. It fails if the
+    # build or any shard failed or was cancelled.
+    needs: [macos-archive, macos-test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check shard results
+        run: |
+          results='${{ join(needs.*.result, ' ') }}'
+          echo "shard results: $results"
+          for r in $results; do
+            [ "$r" = "success" ] || { echo "::error::a macOS shard did not succeed ($results)"; exit 1; }
+          done

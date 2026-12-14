@@ -6,7 +6,7 @@ description: >
   configures kunobi-ninja/kache-action and Swatinem/rust-cache.
 
 # macOS uses Swatinem/rust-cache, not kache. The macOS test archive is bound by
-# the runner's memory and disk (see `test-archive` in ci.yml), and kache adds
+# the runner's memory and disk (see `macos-archive` in macos.yml), and kache adds
 # a daemon and a second copy of every artifact in its store beside target/.
 # rust-cache keeps one target/ directory and nothing else. On macOS the `s3`
 # and `warm` inputs have no effect, and the cache is the GitHub Actions cache.
@@ -131,6 +131,25 @@ runs:
           echo "save=$SAVE" >> "$GITHUB_OUTPUT"
           echo "kache: S3 off for this job, or no S3 remote or read key; using the GitHub Actions cache"
         fi
+    # A GitHub-hosted Linux runner has ext4, with no reflink. There kache
+    # copies each restored artifact into target/ unless shared hardlink
+    # restores are on, so a warm build keeps every artifact twice: once in the
+    # store and once in target/. On 2026-12-13 one `Build tests
+    # (ubuntu-latest)` restored 46.2 GiB, 43.4 GiB of it by copy, and ran the
+    # 116 GiB runner out of disk. kache allows shared hardlinks for a target
+    # tree that is used once, which a fresh GitHub-hosted checkout is. A
+    # self-hosted slot keeps its work dir between jobs, so it keeps copies.
+    # The recovery floor lets kache evict store entries that target/ does not
+    # hold when free disk falls below it. kache turns recovery off in CI by
+    # default.
+    - if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        set -euo pipefail
+        {
+          echo "KACHE_SHARED_HARDLINK_RESTORES=true"
+          echo "KACHE_AUTO_RECOVER_MIN_FREE_BYTES=20GiB"
+        } >> "$GITHUB_ENV"
     # v1 as of 2026-09-25.
     - if: runner.os != 'macOS'
       uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029

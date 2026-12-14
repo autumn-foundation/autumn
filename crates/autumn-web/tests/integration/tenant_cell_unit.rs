@@ -154,7 +154,7 @@ fn quota_gate_one_over_one_under() {
     assert_eq!(
         err,
         QuotaExceeded {
-            tenant_id: "t".to_string(),
+            tenant_id: autumn_web::tenancy::TenantId::new("t"),
             requested: 600,
             in_use: 600,
             quota: 1000,

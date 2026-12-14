@@ -201,6 +201,26 @@ fn a_malformed_dotenv_exits_1_and_names_the_line() {
     }
 }
 
+/// `db scrub` reads `.env` after it scans `src/`, and prints the same `.env`
+/// line as the other `autumn db` commands.
+#[test]
+fn db_scrub_with_a_malformed_dotenv_prints_the_shared_dotenv_line() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(dir.path().join("src")).expect("mkdir src");
+    std::fs::write(dir.path().join(".env"), "BAD LINE\n").expect("write .env");
+    let output = autumn_in(dir.path(), &["db", "scrub", "--check"], "");
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    let err = stderr(&output);
+    assert!(
+        err.starts_with("\u{1F342} autumn db scrub\n\n")
+            && err.contains("\n  \u{274C} .env: ")
+            && err.ends_with(".env:1: expected KEY=VALUE, found `BAD LINE`\n"),
+        "{}",
+        describe(&output)
+    );
+    assert!(output.stdout.is_empty(), "{}", describe(&output));
+}
+
 #[test]
 fn db_retention_purge_against_prod_is_refused() {
     let (_dir, output) = autumn(&["db", "retention", "--purge", "--profile", "prod"]);

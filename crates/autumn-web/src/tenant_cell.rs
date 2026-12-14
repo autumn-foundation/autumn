@@ -280,7 +280,7 @@ impl TenantCellStructuralOverhead {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuotaExceeded {
     /// The tenant whose quota was exceeded.
-    pub tenant_id: String,
+    pub tenant_id: crate::tenancy::TenantId,
     /// Bytes the caller attempted to charge.
     pub requested: usize,
     /// Bytes already tracked for the tenant when the request was made.
@@ -369,7 +369,7 @@ impl TenantCellInner {
             let next = current.saturating_add(n);
             if next > quota {
                 return Err(QuotaExceeded {
-                    tenant_id: self.tenant_id.clone(),
+                    tenant_id: crate::tenancy::TenantId::from(self.tenant_id.as_str()),
                     requested: n,
                     in_use: current,
                     quota,
