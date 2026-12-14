@@ -163,7 +163,7 @@ chromiumoxide = { version = "0.9", default-features = false }
 # `html` feature (azul CSS layout + rust-fontconfig system-font scanning) —
 # only the core PDF object/page writer and the base-14 built-in fonts are
 # used. See `crates/autumn-web/src/pdf.rs`.
-printpdf = { version = "0.12", default-features = false }
+printpdf = { version = "0.13", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 # Proc macro
