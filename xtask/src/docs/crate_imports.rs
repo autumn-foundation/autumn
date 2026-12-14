@@ -21,6 +21,23 @@
 //! to add `diesel`, `diesel-async` and `serde`, so a fence that uses them is
 //! not reported. A crate no page tells the reader to add is reported.
 //!
+//! An announcement reaches the pages of its own audience. The `skills/` pages
+//! are read by an agent that also reads the guides, so every announcement
+//! counts for them. A guide reader never sees `skills/`, so an announcement
+//! there does not count for the other pages: `skills/autumn-web/SKILL.md`
+//! was the only page that told anyone to add `validator`, and the forms
+//! guide derived `Validate` with no word about it.
+//!
+//! # Derives
+//!
+//! A derive names its crate without a path. `#[derive(Validate)]` expands to
+//! `impl ::validator::Validate`, so it fails with `E0433: cannot find
+//! `validator` in the crate root` in an app that only has `autumn-web`, even
+//! though the prelude brings the `Validate` name into scope. The re-export
+//! path cannot help, because the expansion names the crate root. A fence that
+//! derives one of [`DERIVES`] names that crate, unless the fence points the
+//! derive at the re-export (`#[validate(crate = "autumn_web::reexports::validator")]`).
+//!
 //! # Corpus
 //!
 //! The reader-facing pages, as [`super::routes::corpus`] lists them, so the
@@ -47,9 +64,18 @@ their own file. Write the path through the framework's re-export instead:
 
     use autumn_web::reexports::scoped_futures::ScopedFutureExt;
 
-or, if the crate really must be a direct dependency, show the `cargo add` or
-`[dependencies]` line on a page.
+or, if the crate really must be a direct dependency (a derive such as
+`#[derive(Validate)]` names `::validator` at the root, so it must be), show
+the `cargo add` or `[dependencies]` line on a page outside `skills/`.
 ";
+
+/// Derive macros whose expansion names their crate at the root, with the
+/// crate and the attribute that points the expansion elsewhere.
+pub const DERIVES: &[(&str, &str, &str)] = &[
+    ("Validate", "validator", "#[validate(crate"),
+    ("Serialize", "serde", "#[serde(crate"),
+    ("Deserialize", "serde", "#[serde(crate"),
+];
 
 const REEXPORTS: &str = "crates/autumn-web/src/lib.rs";
 const SCAFFOLD: &str = "crates/autumn-cli/src/templates/Cargo.toml.tmpl";
@@ -81,6 +107,8 @@ pub struct Defect {
     pub page: String,
     pub line: usize,
     pub krate: String,
+    /// The derive that names the crate, when the line names it no other way.
+    pub derive: Option<String>,
 }
 
 /// The result of one run.
@@ -323,21 +351,34 @@ pub fn check_pages(
     reexports: &BTreeSet<String>,
     scaffold_deps: &BTreeSet<String>,
 ) -> Report {
-    let mut announced = scaffold_deps.clone();
-    for (_, text) in pages {
-        announced_in(text, &mut announced);
+    let mut for_guides = scaffold_deps.clone();
+    let mut for_skills = scaffold_deps.clone();
+    for (page, text) in pages {
+        if !is_skill(page) {
+            announced_in(text, &mut for_guides);
+        }
+        announced_in(text, &mut for_skills);
     }
-    let unannounced: BTreeSet<String> = reexports
-        .iter()
-        .filter(|c| !announced.contains(*c))
-        .cloned()
-        .collect();
+    let missing = |announced: &BTreeSet<String>| -> BTreeSet<String> {
+        reexports
+            .iter()
+            .filter(|c| !announced.contains(*c))
+            .cloned()
+            .collect()
+    };
+    let skills_unannounced = missing(&for_skills);
     let mut report = Report {
         corpus: pages.len(),
-        unannounced,
+        unannounced: missing(&for_guides),
         ..Report::default()
     };
     for (page, text) in pages {
+        let unannounced = if is_skill(page) {
+            &skills_unannounced
+        } else {
+            &report.unannounced
+        };
+        let mut defects = Vec::new();
         for (info, body) in fences(text) {
             if !is_rust(&info) {
                 continue;
@@ -346,6 +387,12 @@ pub fn check_pages(
             // re-export (`use autumn_web::reexports::axum;`) is a valid root
             // for the rest of the fence.
             let local = reexports_in_scope(&body);
+            // Derives the fence points away from the crate root.
+            let redirected: Vec<&str> = DERIVES
+                .iter()
+                .filter(|(_, _, attr)| body.iter().any(|(_, l)| l.contains(attr)))
+                .map(|(d, _, _)| *d)
+                .collect();
             // Open braces of a multi-line `use a::{ … }`: the lines inside
             // name paths below `a`, not crate roots.
             let mut group = 0_usize;
@@ -373,21 +420,57 @@ pub fn check_pages(
                 } else {
                     code
                 };
-                if let Some(k) = report
-                    .unannounced
+                if let Some(k) = unannounced
                     .iter()
                     .find(|k| !local.contains(*k) && names(roots, k))
                 {
-                    report.defects.push(Defect {
+                    defects.push(Defect {
                         page: page.clone(),
                         line: line_no,
                         krate: k.clone(),
+                        derive: None,
+                    });
+                } else if let Some((d, k, _)) = derived(code)
+                    .find(|(d, k, _)| unannounced.contains(*k) && !redirected.contains(d))
+                {
+                    defects.push(Defect {
+                        page: page.clone(),
+                        line: line_no,
+                        krate: (*k).to_owned(),
+                        derive: Some((*d).to_owned()),
                     });
                 }
             }
         }
+        report.defects.extend(defects);
     }
     report
+}
+
+/// True for a page of the agent skills, which has its own audience.
+fn is_skill(page: &str) -> bool {
+    page.starts_with("skills/")
+}
+
+/// The [`DERIVES`] entries a `#[derive(…)]` on `code` names, by last path
+/// segment: `Validate`, `validator::Validate` and `::validator::Validate`.
+fn derived(
+    code: &str,
+) -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    let items: Vec<String> = code
+        .trim()
+        .strip_prefix("#[derive(")
+        .and_then(|rest| rest.rsplit_once(")]"))
+        .map(|(inner, _)| {
+            inner
+                .split(',')
+                .map(|i| i.trim().rsplit("::").next().unwrap_or("").to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    DERIVES
+        .iter()
+        .filter(move |(d, _, _)| items.iter().any(|i| i == d))
 }
 
 /// Run the check over the tree at `root`.
@@ -443,11 +526,18 @@ pub fn run(root: &Path, out: &mut impl Write) -> Result<bool> {
     )?;
     writeln!(out, "checked: {} fenced Rust lines", report.checked)?;
     for d in &report.defects {
-        writeln!(
-            out,
-            "{}:{}: `{}` is not a dependency of the reader's app; write `autumn_web::reexports::{}`",
-            d.page, d.line, d.krate, d.krate
-        )?;
+        match &d.derive {
+            None => writeln!(
+                out,
+                "{}:{}: `{}` is not a dependency of the reader's app; write `autumn_web::reexports::{}`",
+                d.page, d.line, d.krate, d.krate
+            )?,
+            Some(derive) => writeln!(
+                out,
+                "{}:{}: `#[derive({})]` expands to `::{}`, which is not a dependency of the reader's app; show the dependency line",
+                d.page, d.line, derive, d.krate
+            )?,
+        }
     }
     writeln!(out, "\ndefects: {}", report.defects.len())?;
     if report.defects.is_empty() {
@@ -499,7 +589,8 @@ mod tests {
             vec![Defect {
                 page: "docs/guide/tx.md".into(),
                 line: 5,
-                krate: "scoped_futures".into()
+                krate: "scoped_futures".into(),
+                derive: None,
             }]
         );
     }
@@ -607,6 +698,83 @@ mod tests {
             .map(|d| (d.line, d.krate.as_str()))
             .collect();
         assert_eq!(found, vec![(5, "http")]);
+    }
+
+    fn derive_defects(pages: &[(&str, &str)]) -> Vec<(String, usize, Option<String>)> {
+        let pages: Vec<(String, String)> = pages
+            .iter()
+            .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
+            .collect();
+        check_pages(&pages, &set(&["validator", "serde"]), &set(&["autumn_web"]))
+            .defects
+            .into_iter()
+            .map(|d| (d.page, d.line, d.derive))
+            .collect()
+    }
+
+    const DERIVE_FENCE: &str = "```rust\nuse autumn_web::prelude::*;\n\n#[derive(Clone, Validate)]\nstruct F {\n    #[validate(length(min = 1))]\n    t: String,\n}\n```\n";
+
+    #[test]
+    fn a_derive_names_its_crate_although_no_path_does() {
+        assert_eq!(
+            derive_defects(&[("docs/guide/forms.md", DERIVE_FENCE)]),
+            vec![(
+                "docs/guide/forms.md".to_owned(),
+                4,
+                Some("Validate".to_owned())
+            )]
+        );
+    }
+
+    #[test]
+    fn a_qualified_derive_is_read_by_its_last_segment() {
+        let found = derive_defects(&[(
+            "a.md",
+            "```rust\n#[derive(Clone, ::validator::Validate)]\nstruct F;\n```\n",
+        )]);
+        assert_eq!(
+            found,
+            vec![("a.md".to_owned(), 2, Some("Validate".to_owned()))]
+        );
+    }
+
+    #[test]
+    fn a_derive_pointed_at_the_reexport_passes() {
+        let fence = DERIVE_FENCE.replace(
+            "struct F",
+            "#[validate(crate = \"autumn_web::reexports::validator\")]\nstruct F",
+        );
+        assert!(derive_defects(&[("a.md", &fence)]).is_empty());
+    }
+
+    #[test]
+    fn a_dependency_line_on_a_guide_announces_the_derive_crate() {
+        let toml = "```toml\n[dependencies]\nvalidator = { version = \"0.21\", features = [\"derive\"] }\n```\n";
+        assert!(
+            derive_defects(&[
+                ("docs/guide/forms.md", DERIVE_FENCE),
+                ("docs/guide/x.md", toml)
+            ])
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_skill_announcement_reaches_skills_but_not_guides() {
+        let toml = "```toml\n[dependencies]\nvalidator = \"0.21\"\n```\n";
+        let found = derive_defects(&[
+            ("skills/autumn-web/SKILL.md", toml),
+            ("skills/autumn-web/forms.md", DERIVE_FENCE),
+            ("docs/guide/forms.md", DERIVE_FENCE),
+        ]);
+        assert_eq!(
+            found,
+            vec![(
+                "docs/guide/forms.md".to_owned(),
+                4,
+                Some("Validate".to_owned())
+            )]
+        );
     }
 
     #[test]
