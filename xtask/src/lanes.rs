@@ -121,6 +121,18 @@ fn docs_crate_imports() -> Step {
 /// `cargo xtask check docs-crate-imports`.
 const DOCS_CRATE_IMPORTS: &str = "cargo xtask check docs-crate-imports";
 
+/// The dependency-pin docs gate, shared by the lint and pre-push lanes.
+fn docs_dep_pins() -> Step {
+    Step::cmd(
+        "docs-dep-pins",
+        "Third-party pins in the docs match [workspace.dependencies]",
+        DOCS_DEP_PINS,
+    )
+}
+
+/// `cargo xtask check docs-dep-pins`.
+const DOCS_DEP_PINS: &str = "cargo xtask check docs-dep-pins";
+
 impl Step {
     /// A step from a command line written as one string.
     ///
@@ -288,6 +300,10 @@ pub fn lint() -> Lane {
             // `autumn new` app does not depend on (E0432 in the reader's own
             // file). No build. See xtask/src/docs/crate_imports.rs.
             docs_crate_imports().in_shard(GATES),
+            // A third-party pin on another line than the framework's gives the
+            // app a second copy of the crate, whose traits autumn_web does not
+            // implement. No build. See xtask/src/docs/dep_pins.rs.
+            docs_dep_pins().in_shard(GATES),
             Step::cmd("clippy-workspace", "Clippy", CLIPPY_WORKSPACE).in_shard("clippy-workspace"),
             Step::cmd(
                 "clippy-gated",
@@ -403,6 +419,7 @@ pub fn pre_push() -> Lane {
             sqlite_unification(),
             bin_names(),
             docs_crate_imports(),
+            docs_dep_pins(),
             // A note written into CHANGELOG.md instead of `changelog.d/` is
             // cheapest to fix before the push.
             Step::script(

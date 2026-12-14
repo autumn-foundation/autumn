@@ -23,6 +23,7 @@ mod dump_mode_spawn_exit_status;
 mod edge;
 mod exit_contract_build;
 mod exit_contract_db;
+mod exit_contract_dispatch;
 mod exit_contract_fleet;
 mod exit_contract_openapi;
 mod exit_contract_routes_audit;

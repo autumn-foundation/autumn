@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/repository_ledgered_save
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          69,400    7.2%  sha2::sha256::soft::unroll::compress
+          58,754    6.1%  _int_free
+          46,807    4.8%  __memcpy_avx_unaligned_erms
+          40,770    4.2%  malloc
+          36,733    3.8%  _int_malloc
+          29,606    3.1%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+          29,542    3.0%  free
+          16,149    1.7%  tokio_postgres::query::encode
+          15,707    1.6%  <alloc::raw_vec::RawVecInner>::finish_grow
+          14,731    1.5%  <tokio_postgres::connection::Connection>::poll_message
+          14,678    1.5%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+          11,448    1.2%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+          10,461    1.1%  core::ptr::drop_glue
+          10,040    1.0%  <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::fold
+           9,445    1.0%  <futures_channel::mpsc::UnboundedReceiver>::next_message
+           8,858    0.9%  <tokio::runtime::io::registration::Registration>::poll_ready
+           8,688    0.9%  <postgres_protocol::message::backend::Message>::parse
+           8,262    0.9%  __rustc::__rdl_alloc
+           7,940    0.8%  <tokio_postgres::client::Responses>::poll_next
+           7,811    0.8%  <str>::replace
+           7,680    0.8%  <core::str::pattern::CharSearcher as core::str::pattern::Searcher>::next_match
+           7,582    0.8%  realloc
+           7,432    0.8%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           7,165    0.7%  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           6,944    0.7%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
+           6,890    0.7%  malloc_consolidate
+           6,855    0.7%  <bytes::bytes_mut::BytesMut>::split_to
+           6,830    0.7%  <tokio::runtime::time::wheel::Wheel>::next_expiration
+           6,737    0.7%  <diesel::query_builder::bind_collector::RawBytesBindCollector as diesel::query_builder::bind_collector::BindCollector>::push_bound_value
+           6,647    0.7%  _int_realloc
+
+         969,877  100.0%  TOTAL

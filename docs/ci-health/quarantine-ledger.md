@@ -164,6 +164,14 @@ quarantine, per the rule above.
   (fleet_replication.rs:3326) in 44829112191. Windows only, timing-shaped
   assertions. Same next step as above: a Windows timing log around open and
   close. Diagnose-by 2026-12-14.
+- **Review 2026-12-14**: no `block_in_place` panic and none of the three
+  tests above in the 161 finished Windows fleet jobs from 2026-12-01 to
+  2026-12-14. All 3 failures in that window were the `moves` tests in
+  `fleet_ownership.rs`, diagnosed and fixed (see the closed entry
+  `db::fleet_ownership::tests::fleet::moves::*`). Those tests ran on a
+  running tokio clock with a 20 s local lease. Check whether the `fleet.rs`
+  tests that failed in November depend on the running clock the same way
+  (min-residency and wait-policy timers). Diagnose-by 2026-12-28.
 - **Linked issue/PR**: none.
 - **Skip mechanism**: none; the test still runs.
 
@@ -246,6 +254,87 @@ quarantine, per the rule above.
 - **Skip mechanism**: none; the test still runs.
 
 ## Closed entries
+
+### `db::fleet::generations_tests::a_fenced_close_keeps_no_record`: `left: 1, right: 0` on `unshipped_generations` (closed: product bug, fixed)
+
+- **Observed**: `SQLite runtime (feature=sqlite)` on PR #4031 (head
+  6b1c1d2, job 151594641785, 2026-12-14). The test does not touch that PR's
+  diff, and it passed on trunk-dev a08fb95. It finished about 15 s into a
+  45 s run of 9,084 tests.
+- **Owner**: Semaphore (CI-health routine).
+- **Failure signature**: `generations_tests.rs:1269`, `assertion left ==
+  right failed, left: 1, right: 0`: the close of a fenced database kept its
+  generation as unshipped work.
+- **Mechanism (confirmed)**: async race in the product. An open starts a
+  worker that first writes the epoch marker through the fence. The test
+  writes epoch marker 9, then closes. Normally the worker's marker write ends
+  before marker 9 exists, and the close's ship meets marker 9 and fails
+  `Fenced`, which keeps nothing. When the worker is late, its write sees
+  marker 9 first. Its fence hook raises the slot's fence floor and drops the
+  range. The close's ship is then stopped (`Rejected`, "writes ... are
+  stopped") before it lists the markers. `on_close` kept every error except
+  `Fenced`, so it kept a record of data that belongs to the newer epoch.
+  Verdict: the product. The close's outcome depended on which task saw the
+  marker first.
+- **Fix**: `on_close` treats any failed ship as a fence when the host's fence
+  floor for the slot is above the database's epoch (`fenced`, next to
+  `lapsed`). New test `a_close_after_the_host_learned_of_a_fence_keeps_no_record`
+  orders the events directly: marker 9, `lose`, close.
+- **Measurement**: a 500 ms sleep before the worker's marker write turns
+  `a_fenced_close_keeps_no_record` red 1/1 with the CI signature. With the
+  sleep and the fix, all 47 generations tests pass. Without the fix, the new
+  test is red 20/20. With the fix, `db::fleet` passes the rerun protocol (see
+  the PR).
+- **Reproduce**: add `std::thread::sleep(Duration::from_millis(500))` at the
+  start of the `spawn_blocking` closure in `mark_epoch`, then run
+  `db::fleet::generations_tests::a_fenced_close_keeps_no_record`.
+
+### `db::fleet_ownership::tests::fleet::moves::*`: `NotOwner` on the host's own slot, or `settle` 0 (closed: test clock, fixed)
+
+- **Observed**: 3 of the 161 `SQLite fleet (windows-latest)` jobs that
+  finished from 2026-12-01 to 2026-12-14 (29 more could not be read from the
+  API), all on trunk-dev, all in the `moves` tests, step "Fleet unit tests":
+  run 47676788202 (77dccd9, 2026-12-06, 5 tests), run 48320158327 (04f1ffa,
+  2026-12-09, 1 test), run 48895483877 (3214c60, 2026-12-11, 2 tests). The
+  failing tests in one run all panicked within the same 0.1 s, about two
+  minutes into a 150-180 s run. The same filter takes 8.6 s on Linux.
+- **Owner**: Semaphore (CI-health routine).
+- **Failure signatures**: `called Result::unwrap() on an Err value:
+  NotOwner { name: "tenant:t4", slot: 9877 }` from `create`/`open` on the
+  destination host, which holds that slot; and `assertion left == right
+  failed, left: 0, right: 1` on `settle(...)`, because
+  `replica_bound` is `None` on a host that does not serve the slot.
+- **Mechanism (confirmed)**: time dependence in the test harness. A test
+  host claims its ranges once, in `host_with`, and runs no renew loop. The
+  local lease ends `TTL - TTL/3` (20 s) after the claim on the tokio clock,
+  and these tests ran on a running clock, so the lease was 20 s of wall time.
+  A test that took longer than that on a loaded Windows runner lost its own
+  slots. Verdict: the test, not the product. A host that cannot renew must
+  stop serving at that point (module docs, "Clocks"), and production renews
+  from `spawn_ownership` every `TTL/3`.
+- **Fix**: every test in `mod fleet` runs with
+  `#[tokio::test(start_paused = true)]` (25 tests changed; 3 already were).
+  The lease then ends only when a test advances the tokio clock. `host_with`
+  asserts that the clock is paused, so a new host test on a running clock
+  fails at once, every time (`a_host_on_a_running_clock_is_refused`).
+- **Measurement**: controlled stall, one variable. With a 21 s
+  `std::thread::sleep` after the claim: running clock, open fails
+  `NotOwner { name: "tenant:t4", slot: 9877 }` (the CI signature); paused
+  clock, the full move and `settle` pass. With a 21 s `tokio::time::advance`
+  on the paused clock, open fails `NotOwner` and `settle` gives 0 (the second
+  CI signature), so the lease check still holds. After the fix: `db::fleet`
+  (516 tests) passes 50/50 at 4 threads and 20/20 pinned to one core at 64
+  threads. Revert check: removing the epoch comparison from
+  `ReplicaBound::coverage` turns
+  `the_move_rule_loses_no_row_when_the_destination_rewinds` red.
+- **Reproduce**: `RERUN_FEATURES="sqlite,test-support"
+  scripts/rerun-protocol.sh 50 4 autumn-web db::fleet`. Stall check: add
+  `std::thread::sleep(Duration::from_secs(21))` after `two_hosts` in a
+  `moves` test and run it with `#[tokio::test]` (red) and
+  `start_paused = true` (green).
+- **Not covered**: the older Windows fleet failures in `fleet.rs` and
+  `fleet_replication.rs` listed under the `close_if_unused_spares...` entry.
+  They are other tests with other signatures.
 
 ### `sqlite_commit_hook_worker::cross_tenant_hooks_never_leak_across_tenants_on_sqlite`: `database table is locked: hook_notes` (closed: test fixture, fixed)
 

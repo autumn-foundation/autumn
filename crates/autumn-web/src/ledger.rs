@@ -2490,8 +2490,10 @@ async fn read_chain_state(
             mark_recorded_at: Option<Timestamp>,
         }
 
-        let row: Row = diesel::sql_query(
-            "SELECT clock_timestamp() AS db_now, \
+        // Read once per ledgered write: keep the statement prepared.
+        let row: Row = crate::db::cached_sql::cached(
+            diesel::sql_query(
+                "SELECT clock_timestamp() AS db_now, \
                     __head.seq AS head_seq, \
                     __head.hash AS head_hash, \
                     __head.recorded_at AS head_recorded_at, \
@@ -2508,10 +2510,11 @@ async fn read_chain_state(
              LEFT JOIN _autumn_ledger_high_water AS __mark \
              ON __mark.table_name = $1 AND __mark.record_id = $2 \
              AND __mark.tenant_key = COALESCE($3::text, '')",
+            )
+            .bind::<Text, _>(table_name)
+            .bind::<BigInt, _>(record_id)
+            .bind::<Nullable<Text>, _>(tenant_id),
         )
-        .bind::<Text, _>(table_name)
-        .bind::<BigInt, _>(record_id)
-        .bind::<Nullable<Text>, _>(tenant_id)
         .get_results::<Row>(conn)
         .await
         .map_err(crate::AutumnError::from)?
@@ -2895,33 +2898,38 @@ pub async fn append_revision(
         })
     })?;
 
-    diesel::sql_query(REVISION_INSERT_SQL)
-        .bind::<Text, _>(append.table_name)
-        .bind::<Nullable<Text>, _>(append.tenant_id)
-        .bind::<BigInt, _>(append.record_id)
-        .bind::<BigInt, _>(planned.seq)
-        .bind::<Text, _>(append.op.as_str())
-        .bind::<Text, _>(append.actor)
-        .bind::<Nullable<Text>, _>(append.request_id)
-        .bind::<Text, _>(planned.snapshot.as_str())
-        .bind::<Instant, _>(crate::db::SqlTimestamp(planned.valid_from))
-        .bind::<Instant, _>(crate::db::SqlTimestamp(planned.recorded_at))
-        .bind::<Nullable<Text>, _>(planned.prev_hash.as_deref())
-        .bind::<Text, _>(planned.hash.as_str())
-        .execute(&mut *conn)
-        .await
-        .map_err(crate::AutumnError::from)?;
+    // Each ledgered write runs these two statements: keep them prepared.
+    crate::db::cached_sql::cached(
+        diesel::sql_query(REVISION_INSERT_SQL)
+            .bind::<Text, _>(append.table_name)
+            .bind::<Nullable<Text>, _>(append.tenant_id)
+            .bind::<BigInt, _>(append.record_id)
+            .bind::<BigInt, _>(planned.seq)
+            .bind::<Text, _>(append.op.as_str())
+            .bind::<Text, _>(append.actor)
+            .bind::<Nullable<Text>, _>(append.request_id)
+            .bind::<Text, _>(planned.snapshot.as_str())
+            .bind::<Instant, _>(crate::db::SqlTimestamp(planned.valid_from))
+            .bind::<Instant, _>(crate::db::SqlTimestamp(planned.recorded_at))
+            .bind::<Nullable<Text>, _>(planned.prev_hash.as_deref())
+            .bind::<Text, _>(planned.hash.as_str()),
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(crate::AutumnError::from)?;
 
-    diesel::sql_query(HIGH_WATER_UPSERT_SQL)
-        .bind::<Text, _>(append.table_name)
-        .bind::<Nullable<Text>, _>(append.tenant_id)
-        .bind::<BigInt, _>(append.record_id)
-        .bind::<BigInt, _>(planned.seq)
-        .bind::<Text, _>(planned.hash.as_str())
-        .bind::<Instant, _>(crate::db::SqlTimestamp(planned.recorded_at))
-        .execute(conn)
-        .await
-        .map_err(crate::AutumnError::from)?;
+    crate::db::cached_sql::cached(
+        diesel::sql_query(HIGH_WATER_UPSERT_SQL)
+            .bind::<Text, _>(append.table_name)
+            .bind::<Nullable<Text>, _>(append.tenant_id)
+            .bind::<BigInt, _>(append.record_id)
+            .bind::<BigInt, _>(planned.seq)
+            .bind::<Text, _>(planned.hash.as_str())
+            .bind::<Instant, _>(crate::db::SqlTimestamp(planned.recorded_at)),
+    )
+    .execute(conn)
+    .await
+    .map_err(crate::AutumnError::from)?;
 
     Ok(())
 }

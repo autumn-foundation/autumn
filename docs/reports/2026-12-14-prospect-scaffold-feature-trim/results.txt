@@ -1,0 +1,5 @@
+A1 rc=0 wall=299s unstripped=45603968 stripped=34022376 sha=5c5680cbd0e1a01f at=2026-12-14T09:16:02Z
+B1 rc=0 wall=155s unstripped=37846104 stripped=28276224 sha=8a6cb4488e7139f4 at=2026-12-14T09:22:51Z
+C1 rc=0 wall=81s unstripped=22063416 stripped=16317328 sha=8ea2ebf2d093f080 at=2026-12-14T09:24:15Z
+A2 rc=0 wall=1s unstripped=45603968 stripped=34022376 sha=5c5680cbd0e1a01f at=2026-12-14T09:24:16Z
+A3 rc=0 wall=154s unstripped=45603968 stripped=34022376 sha=5c5680cbd0e1a01f at=2026-12-14T09:26:58Z

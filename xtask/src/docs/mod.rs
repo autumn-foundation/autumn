@@ -10,6 +10,8 @@
 //! - [`paths`]: every path into this checkout the docs name is one git tracks.
 //! - [`crate_imports`]: no Rust fence imports a re-exported crate the reader's
 //!   app does not depend on.
+//! - [`dep_pins`]: every third-party crate the docs pin is on the release line
+//!   the framework builds against.
 //!
 //! A ported gate replaces its script only once it gives the same result on
 //! the tree, with the script's self-test carried over as `#[test]`s. See
@@ -18,6 +20,7 @@
 pub mod aliases;
 pub mod corpus;
 pub mod crate_imports;
+pub mod dep_pins;
 pub mod guide_index;
 pub mod links;
 pub mod markdown;
@@ -121,6 +124,13 @@ pub const GATES: &[Gate] = &[
         run: |root, mut out| crate_imports::run(root, &mut out),
         corpus: Some(crate_imports::sorted_corpus),
         list: Some(crate_imports::surface),
+    },
+    Gate {
+        name: "docs-dep-pins",
+        about: "Dependency-pin gate: every third-party crate the reader-facing docs pin is on the release line `[workspace.dependencies]` uses.",
+        run: |root, mut out| dep_pins::run(root, &mut out),
+        corpus: Some(crate_imports::sorted_corpus),
+        list: Some(dep_pins::surface),
     },
 ];
 

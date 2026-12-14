@@ -172,7 +172,9 @@ Pass `"confirm"` as the step name on the confirm page.
 
 Each step is a plain Rust struct that derives `Serialize`, `Deserialize`,
 `Validate`, and `Default`. The generator emits empty structs with a `TODO`
-comment; replace the comment with the fields that belong to that step.
+comment; replace the comment with the fields that belong to that step. The
+`Validate` derive needs `validator` as a direct dependency of your app; see
+[the `validator` dependency](forms.md#the-validator-dependency).
 
 ```rust
 #[derive(Debug, Default, Clone, Serialize, Deserialize, Validate)]

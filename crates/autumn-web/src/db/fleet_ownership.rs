@@ -2783,6 +2783,7 @@ mod tests {
             ranges: Vec<SlotRange>,
             restore_missing: bool,
         ) -> Host {
+            assert_clock_paused();
             let (fleet, replication, clock) = plain_with(dir, volume, restore_missing);
             let store = Arc::new(store(dir, store_clock).await);
             let ownership = Arc::new(FleetOwnership::new(store, owner(name), ranges, TTL).unwrap());
@@ -2793,6 +2794,23 @@ mod tests {
                 ownership,
                 clock,
             }
+        }
+
+        /// A host claims its ranges once and runs no renew loop, so its local
+        /// lease ends `TTL - TTL/3` after the claim on the tokio clock. On a
+        /// running clock that is wall time: a test that takes longer than
+        /// that on a slow runner loses its own slots (`NotOwner`, no replica
+        /// bound). Every test that builds a host runs with
+        /// `#[tokio::test(start_paused = true)]`, so the lease ends only when
+        /// the test advances the clock.
+        fn assert_clock_paused() {
+            let before = tokio::time::Instant::now();
+            std::thread::sleep(Duration::from_millis(1));
+            assert_eq!(
+                tokio::time::Instant::now(),
+                before,
+                "a test that builds a fleet host needs #[tokio::test(start_paused = true)]"
+            );
         }
 
         /// A replicated fleet on volume `volume`, with no ownership.
@@ -2901,11 +2919,19 @@ mod tests {
             tick(&host.replication).await;
         }
 
+        #[tokio::test]
+        #[should_panic(expected = "start_paused = true")]
+        async fn a_host_on_a_running_clock_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let clock = clock_at(1_000_000);
+            host(dir.path(), "a", &clock, vec![SlotRange::ALL]).await;
+        }
+
         fn acme(fleet: &DatabaseFleet) -> FleetDbKey {
             fleet.key_for("acme").unwrap()
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_database_opens_under_the_epoch_of_its_slot() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -2917,7 +2943,7 @@ mod tests {
             a.fleet.close_all().await;
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn an_unowned_key_is_refused_with_421_and_never_restored() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -2950,7 +2976,7 @@ mod tests {
             ));
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn an_open_database_is_refused_once_its_range_is_lost() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -2966,7 +2992,7 @@ mod tests {
             a.fleet.close_all().await;
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn the_old_owner_cannot_write_after_another_host_takes_the_epoch() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -2999,7 +3025,7 @@ mod tests {
             ));
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_restarting_process_locks_the_volume_before_it_claims() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3034,7 +3060,7 @@ mod tests {
 
         /// A file stamped by a newer owner is refused with `421`, and the
         /// file stays as it is.
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn an_open_refuses_a_file_a_newer_owner_stamped() {
             use diesel::Connection as _;
             use diesel::connection::SimpleConnection as _;
@@ -3155,7 +3181,7 @@ mod tests {
             assert!(!fleet.release_ownership().await);
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn ownership_does_not_start_without_the_volume_lock() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3175,7 +3201,7 @@ mod tests {
             assert!(shared.rows().await.unwrap().is_empty());
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn only_the_last_process_on_a_volume_releases() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3199,7 +3225,7 @@ mod tests {
             );
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn generations_keep_the_newest_epoch_when_ownership_is_turned_off() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3233,7 +3259,7 @@ mod tests {
             fresh.close_all().await;
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn fan_out_skips_slots_this_host_does_not_own() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3266,7 +3292,7 @@ mod tests {
             a.fleet.close_all().await;
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_host_that_gets_its_range_back_serves_the_newer_owners_data() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3320,7 +3346,7 @@ mod tests {
         /// old owner did not ship. The new owner opened the database during
         /// the pause, so a fail-back does not recover them, though they are
         /// on the old owner's volume.
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_takeover_and_a_fail_back_lose_the_unshipped_writes() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3372,7 +3398,7 @@ mod tests {
 
         /// A paused host ships its unshipped writes when it continues. If the
         /// new owner did not open the database meanwhile, they are not lost.
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_paused_host_ships_the_tail_of_a_database_the_new_owner_did_not_open() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3410,7 +3436,7 @@ mod tests {
 
         /// `restore_missing` is for a missing file only. A fail-back restores
         /// a stale file without it.
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_fail_back_restores_a_stale_file_without_restore_missing() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3450,7 +3476,7 @@ mod tests {
             a.fleet.close_all().await;
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_new_database_is_not_restored_over_its_unshipped_writes() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3477,7 +3503,7 @@ mod tests {
             worker.fleet.close_all().await;
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_fenced_replicator_stops_and_restore_takes_the_newest_epoch() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3532,7 +3558,7 @@ mod tests {
             c.fleet.close_all().await;
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn replica_bound_carries_the_epoch_of_the_database() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3559,7 +3585,7 @@ mod tests {
         /// covers the time of a commit of the old epoch, but the commit is
         /// not in the file. `wait_replicated` returns `Ok`. `coverage` says
         /// `Stale`.
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_bound_after_a_fail_back_does_not_cover_a_commit_of_the_old_epoch() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);
@@ -3855,7 +3881,7 @@ mod tests {
                 }
             }
 
-            #[tokio::test]
+            #[tokio::test(start_paused = true)]
             async fn deleting_the_source_on_acknowledgement_loses_a_row_in_a_takeover() {
                 let dir = tempfile::tempdir().unwrap();
                 let clock = clock_at(1_000_000);
@@ -3882,7 +3908,7 @@ mod tests {
                 d2.fleet.close_all().await;
             }
 
-            #[tokio::test]
+            #[tokio::test(start_paused = true)]
             async fn the_move_rule_loses_no_row_when_the_destination_rewinds() {
                 let dir = tempfile::tempdir().unwrap();
                 let clock = clock_at(1_000_000);
@@ -3927,7 +3953,7 @@ mod tests {
             /// A new volume under the same owner restores the destination
             /// and keeps the epoch. Only the start of the new file shows
             /// that the arrival can be lost.
-            #[tokio::test]
+            #[tokio::test(start_paused = true)]
             async fn the_move_rule_loses_no_row_when_a_new_volume_keeps_the_epoch() {
                 let dir = tempfile::tempdir().unwrap();
                 let clock = clock_at(1_000_000);
@@ -3965,7 +3991,7 @@ mod tests {
                 d.fleet.close_all().await;
             }
 
-            #[tokio::test]
+            #[tokio::test(start_paused = true)]
             async fn the_move_rule_marks_a_copy_that_comes_back_moved_again() {
                 let dir = tempfile::tempdir().unwrap();
                 let clock = clock_at(1_000_000);
@@ -4003,7 +4029,7 @@ mod tests {
 
             /// Rule 5: a late retry of the drop of an old version does not
             /// drop the row that moved back and out again.
-            #[tokio::test]
+            #[tokio::test(start_paused = true)]
             async fn a_late_drop_bounded_by_version_keeps_a_row_that_moved_back() {
                 let dir = tempfile::tempdir().unwrap();
                 let clock = clock_at(1_000_000);
@@ -4039,7 +4065,7 @@ mod tests {
             /// A row moves from A to B, then from B to C. A late delivery
             /// from A to B of the old version finds a tombstone, and does not
             /// bring the row back.
-            #[tokio::test]
+            #[tokio::test(start_paused = true)]
             async fn a_late_delivery_of_an_old_version_does_not_bring_a_row_back() {
                 let dir = tempfile::tempdir().unwrap();
                 let clock = clock_at(1_000_000);
@@ -4072,7 +4098,7 @@ mod tests {
 
         /// Each write at or before the old owner's last bound is in the
         /// new owner's copy. A fenced old owner claims nothing.
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_takeover_restore_has_every_write_the_old_owner_covered() {
             let dir = tempfile::tempdir().unwrap();
             let clock = clock_at(1_000_000);

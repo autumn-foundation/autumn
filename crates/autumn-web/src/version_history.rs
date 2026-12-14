@@ -656,17 +656,20 @@ pub async fn append_version_history(
 
     #[cfg(not(feature = "sqlite"))]
     {
-        diesel::sql_query(PG_INSERT_SQL)
-            .bind::<Text, _>(write.table_name)
-            .bind::<Nullable<Text>, _>(write.tenant_id)
-            .bind::<BigInt, _>(write.record_id)
-            .bind::<Text, _>(write.op.as_str())
-            .bind::<Text, _>(write.actor)
-            .bind::<Nullable<Text>, _>(write.request_id)
-            .bind::<Text, _>(write.changes_json)
-            .execute(conn)
-            .await
-            .map_err(crate::AutumnError::from)?;
+        // One row per versioned write, so keep the statement prepared.
+        crate::db::cached_sql::cached(
+            diesel::sql_query(PG_INSERT_SQL)
+                .bind::<Text, _>(write.table_name)
+                .bind::<Nullable<Text>, _>(write.tenant_id)
+                .bind::<BigInt, _>(write.record_id)
+                .bind::<Text, _>(write.op.as_str())
+                .bind::<Text, _>(write.actor)
+                .bind::<Nullable<Text>, _>(write.request_id)
+                .bind::<Text, _>(write.changes_json),
+        )
+        .execute(conn)
+        .await
+        .map_err(crate::AutumnError::from)?;
         Ok(())
     }
 

@@ -710,10 +710,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- assets::",
         "cli assets",
     ),
-    // Same gap for `autumn canary verdict` (`canary_verdict::`): the log
-    // parser, the verdict and the exit codes. Check the count.
+    // Same gap for `autumn canary verdict` and `autumn canary watch`
+    // (`canary_verdict::`, plus their clap parse tests): the log parser,
+    // the verdict, the sequential tests and the exit codes. Check the
+    // count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: parse_canary_verdict",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- canary_verdict:: parse_canary_verdict parse_canary_watch",
         "cli canary verdict",
     ),
     // Same gap for `autumn slo check` and `autumn slo replay`

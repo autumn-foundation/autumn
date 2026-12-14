@@ -2893,12 +2893,12 @@ the build.
   `{ id = "RUSTSEC-…", reason = "why this is acceptable here; review-by <date>" }`.
   A waiver lets exactly one id through; the gate stays on and every other
   advisory still fails.
-- A fresh scaffold ships one waiver already — RUSTSEC-2026-0441 (`pin-utils`,
-  unmaintained, via autumn-web's `cfg(loom_models)` `loom` dependency). That
-  is why day-one CI is green. Apps scaffolded before autumn-web moved to
-  `jsonwebtoken` 12 also carry RUSTSEC-2023-0071 (`rsa` 0.9) and
-  RUSTSEC-2026-0387 (`crypto-bigint` 0.5); delete those after upgrading
-  autumn-web, once cargo-deny reports them unused. Do not remove a waiver
+- A fresh scaffold ships no waiver, and its day-one CI is green. Older apps
+  carry stale ones: RUSTSEC-2023-0071 (`rsa` 0.9) and RUSTSEC-2026-0387
+  (`crypto-bigint` 0.5) from before autumn-web moved to `jsonwebtoken` 12,
+  and RUSTSEC-2026-0441 (`pin-utils`) from before it asked for `loom` 0.7.3
+  (a `--bundled-pg` app also runs `cargo update -p wasmtimer`). Delete each
+  after upgrading autumn-web, once cargo-deny reports it unused. Do not remove a waiver
   without checking whether a fixed release has shipped. An unused-waiver warning means one of the
   app author's own waivers went stale.
 - An app upgraded from a release before this gate existed receives the workflow
@@ -3762,6 +3762,15 @@ is named instead of averaged away; `--min-requests` (default 30) and
 `--max-routes` (default 256) bound what is tested and kept.
 Add `--errors` to give each route its own 5xx test as well, so a burst of
 server errors on one quiet route is named instead of diluted by the rest.
+
+**Watch** — `kubectl logs -f deploy/shop-canary | autumn canary watch
+--baseline stable.log --candidate -` stops a bad canary at the line where it
+is shown slower (more requests above stable's `--slow-quantile`, default p95)
+or failing more (`5xx`). The tests are anytime-valid: a healthy canary raises
+the alarm with chance at most `--significance` however long the stream. Exits
+2 on the alarm, 0 at the end of the stream or `--max-requests`. On exit 2 run
+`autumn canary rollback` inside the canary (`kubectl exec`); `--rollback`
+writes the flag only in the directory the watch runs in.
 
 **New errors** — `autumn logs triage --log canary.log --baseline stable.log`
 groups WARN/ERROR events into families (digit-holding words masked, templates

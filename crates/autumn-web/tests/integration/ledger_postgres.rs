@@ -1343,3 +1343,66 @@ async fn bulk_ledger_statements_do_not_grow_with_the_batch_on_postgres() {
         assert!(report.is_intact(), "record {id}: {report:?}");
     }
 }
+
+#[derive(diesel::QueryableByName)]
+struct PreparedText {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    statement: String,
+}
+
+/// Each ledgered write reads the chain head, appends a revision, moves the
+/// high-water mark and appends a version-history row. Those statements run
+/// on every write, so the connection keeps them prepared instead of
+/// preparing and closing them each time.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn ledgered_write_statements_stay_prepared_on_postgres() {
+    let (pool, _container) = setup_pool().await;
+    // One connection: every write below runs on the one we inspect.
+    pool.resize(1);
+    let repo = build_repo(pool.clone());
+
+    for n in 0..3 {
+        let created = repo
+            .save(&NewLedgerInvoice {
+                reference: format!("PG-PREP-{n}"),
+                amount_cents: n,
+                amount_rate: 0.5,
+            })
+            .await
+            .expect("insert");
+        repo.update(
+            created.id,
+            &UpdateLedgerInvoice {
+                amount_cents: Patch::Set(n + 100),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("update");
+    }
+
+    let mut conn = pool.get().await.expect("conn");
+    let prepared: Vec<String> = diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+        .load::<PreparedText>(&mut *conn)
+        .await
+        .expect("read prepared statements")
+        .into_iter()
+        .map(|row| row.statement)
+        .collect();
+    for start in [
+        "SELECT clock_timestamp() AS db_now, ",
+        "INSERT INTO _autumn_ledger_revisions ",
+        "INSERT INTO _autumn_ledger_high_water ",
+        "INSERT INTO _autumn_version_history ",
+    ] {
+        let count = prepared
+            .iter()
+            .filter(|statement| statement.starts_with(start))
+            .count();
+        assert_eq!(
+            count, 1,
+            "{start:?} is prepared once and kept: {prepared:#?}"
+        );
+    }
+}
