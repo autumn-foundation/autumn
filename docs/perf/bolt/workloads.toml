@@ -117,6 +117,20 @@ ledger = "postgres"
 
 [[workload]]
 package = "autumn-web"
+bench = "repository_ledgered_save"
+mode = "marginal"
+args = ["--invoices", "{n}"]
+callgrind_n = 300
+dhat_n = 100
+# Needs a TLS-free Postgres. The runner passes BOLT_PG_URL through as
+# DATABASE_URL. The bench drops and recreates bolt_bench_invoices,
+# _autumn_version_history, _autumn_ledger_revisions and
+# _autumn_ledger_high_water there.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+ledger = "postgres"
+
+[[workload]]
+package = "autumn-web"
 bench = "job_pg_drain"
 mode = "marginal"
 args = ["--jobs", "{n}"]
