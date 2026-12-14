@@ -1376,4 +1376,25 @@ mod tests {
         }
         assert!(failures.is_empty(), "below 4.5:1 — {failures:?}");
     }
+
+    /// A modal is centered by the browser's own `dialog { margin: auto }`.
+    /// Tailwind's preflight (`* { margin: 0 }`, in `@layer base`) beats that
+    /// default, so in an `autumn new` app every modal and confirm opened in
+    /// the top-left corner. This stylesheet is unlayered, so its own
+    /// `margin: auto` wins over any layered reset.
+    #[test]
+    fn a_modal_centers_itself_whatever_resets_the_page_loads() {
+        assert_eq!(
+            rule_body(".autumn-modal")
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("margin:"))
+                .map(str::trim)
+                .collect::<Vec<_>>(),
+            ["auto;"]
+        );
+        assert!(
+            rule_body(".autumn-modal--full").contains("margin: 0;"),
+            "a full-screen modal keeps its edge-to-edge margin"
+        );
+    }
 }
