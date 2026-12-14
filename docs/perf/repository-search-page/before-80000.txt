@@ -1,0 +1,19 @@
+variant=before
+PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+fixture rows=80000 soft_deleted=4029 tenants=39
+searches=300 empty_pages=6
+--- pg_stat_statements by statement (ranked by buffers)
+page_plain | calls=150 | rows=2989 | buffers=14025303 | hit=10005153 | read=4020150 | temp_r=0 | temp_w=0 | buffers%=87.2 | calls%=16.8
+count_plain | calls=150 | rows=150 | buffers=1081448 | hit=299102 | read=782346 | temp_r=0 | temp_w=0 | buffers%=6.7 | calls%=16.8
+page_tenant | calls=150 | rows=2794 | buffers=789827 | hit=629396 | read=160431 | temp_r=0 | temp_w=0 | buffers%=4.9 | calls%=16.8
+count_tenant | calls=150 | rows=150 | buffers=176621 | hit=89446 | read=87175 | temp_r=0 | temp_w=0 | buffers%=1.1 | calls%=16.8
+hydrate_plain | calls=150 | rows=2989 | buffers=8975 | hit=5271 | read=3704 | temp_r=0 | temp_w=0 | buffers%=0.1 | calls%=16.8
+hydrate_tenant | calls=144 | rows=2794 | buffers=8389 | hit=6296 | read=2093 | temp_r=0 | temp_w=0 | buffers%=0.1 | calls%=16.1
+--- workload totals
+statements=894 | buffers=16090563 | temp_written=0
+--- pg_statio_user_tables / indexes (blocks touched, hit+read)
+posts | heap=2401721 | idx=151656 | toast=4353138
+idx_posts_search_vector | idx_scan=602 | idx_tup_read=13119948
+idx_posts_tenant_id | idx_scan=300 | idx_tup_read=1734978
+posts_pkey | idx_scan=5803 | idx_tup_read=5817
+seq_scan=1 | seq_tup_read=80000

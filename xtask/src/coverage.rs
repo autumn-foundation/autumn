@@ -291,10 +291,12 @@ const DB_IGNORED: &[Run] = &[
     // sweep runs it without coverage, so the patch gate saw none of that
     // file. The Postgres tick coordinator of `scheduler.rs`
     // (`scheduled_coordination_pg`) runs only there too, and so does the
-    // `DirectoryShardRouter` lookup (`directory_shard_router`). A filter that
-    // matches nothing exits 0, so check the count.
+    // `DirectoryShardRouter` lookup (`directory_shard_router`). So does the
+    // Postgres commit-hook queue's claim, ack and prepared-statement check
+    // (`commit_hook_drain`). A filter that matches nothing exits 0, so
+    // check the count.
     ran(
-        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: directory_shard_router::"#,
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: directory_shard_router:: commit_hook_drain::"#,
         "isolation",
     ),
     // Issue #2555: the Postgres `TestDb::reset_table` runs only in this
