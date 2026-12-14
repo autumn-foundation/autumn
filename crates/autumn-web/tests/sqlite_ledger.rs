@@ -1212,7 +1212,13 @@ async fn ledger_reads_fail_closed_across_tenants() {
     })
     .await;
     assert_eq!(mine.len(), 1);
-    assert_eq!(mine[0].tenant_id.as_deref(), Some("tenant-a"));
+    assert_eq!(
+        mine[0]
+            .tenant_id
+            .as_ref()
+            .map(autumn_web::tenancy::TenantId::as_str),
+        Some("tenant-a")
+    );
 
     // Tenant B, asking for the same record id, sees nothing.
     let theirs = with_tenant("tenant-b".to_string(), async {
@@ -5007,9 +5013,11 @@ async fn tenant_scoped_bulk_writes_chain_every_row() {
             let chain = repo.ledger_revisions(*id).await.expect("revisions");
             assert_eq!(chain.len(), 2, "record {id}");
             assert!(
-                chain
-                    .iter()
-                    .all(|r| r.tenant_id.as_deref() == Some("tenant-a")),
+                chain.iter().all(|r| r
+                    .tenant_id
+                    .as_ref()
+                    .map(autumn_web::tenancy::TenantId::as_str)
+                    == Some("tenant-a")),
                 "record {id}"
             );
             let report = repo.ledger_verify(*id).await.expect("verify");

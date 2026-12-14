@@ -74,7 +74,7 @@ pub struct LogFields {
     pub user_id: Option<String>,
     /// Resolved tenant id, when multi-tenancy is active.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tenant_id: Option<String>,
+    pub tenant_id: Option<crate::tenancy::TenantId>,
     /// Custom fields added during the request via [`with_log_field`].
     #[serde(flatten)]
     pub fields: BTreeMap<String, String>,
@@ -133,7 +133,7 @@ impl ContextRequestId {
 struct Inner {
     request_id: Option<ContextRequestId>,
     user_id: Option<String>,
-    tenant_id: Option<String>,
+    tenant_id: Option<crate::tenancy::TenantId>,
     fields: BTreeMap<String, String>,
 }
 
@@ -200,9 +200,13 @@ impl LogContext {
 
     /// Record the resolved tenant id on this context.
     ///
-    /// Also records `tenant_id` on the attached request span (if any).
+    /// Also records `tenant_id` on the attached request span (if any). An
+    /// empty id is the "no tenant" value: it leaves the tenant unset.
     pub fn set_tenant_id(&self, tenant_id: impl Into<crate::tenancy::TenantId>) {
-        let tenant_id = tenant_id.into().into_string();
+        let tenant_id = tenant_id.into();
+        if tenant_id.as_str().is_empty() {
+            return;
+        }
         self.span
             .record("tenant_id", tracing::field::display(&tenant_id));
         if let Ok(mut guard) = self.inner.write() {
@@ -334,7 +338,9 @@ impl LogContext {
     /// Cheaper than [`LogContext::snapshot`]: it copies nothing.
     pub(crate) fn with_tenant_id<R>(&self, f: impl FnOnce(Option<&str>) -> R) -> R {
         let guard = self.inner.read().ok();
-        f(guard.as_ref().and_then(|g| g.tenant_id.as_deref()))
+        f(guard
+            .as_ref()
+            .and_then(|g| g.tenant_id.as_ref().map(crate::tenancy::TenantId::as_str)))
     }
 }
 
@@ -463,6 +469,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_empty_tenant_leaves_the_tenant_unset() {
+        let ctx = LogContext::new(None);
+        scope(ctx, async {
+            set_tenant_id("");
+            assert_eq!(snapshot().unwrap().tenant_id, None);
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn user_and_tenant_are_added_to_current_context() {
         let ctx = LogContext::new(Some("req-1".to_owned()));
         scope(ctx, async {
@@ -470,7 +486,7 @@ mod tests {
             set_tenant_id("acme");
             let snap = snapshot().unwrap();
             assert_eq!(snap.user_id.as_deref(), Some("42"));
-            assert_eq!(snap.tenant_id.as_deref(), Some("acme"));
+            assert_eq!(snap.tenant_id, Some(crate::tenancy::TenantId::new("acme")));
         })
         .await;
     }

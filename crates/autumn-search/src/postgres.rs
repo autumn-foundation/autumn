@@ -37,6 +37,7 @@ use std::sync::{OnceLock, RwLock};
 
 use autumn_web::pagination::Page;
 use autumn_web::search::{IndexDefinition, SearchDocument};
+use autumn_web::tenancy::TenantId;
 use diesel::sql_types::{BigInt, Double, Nullable, Text};
 use diesel_async::RunQueryDsl;
 use diesel_async::pooled_connection::deadpool::Pool;
@@ -484,7 +485,13 @@ impl PostgresSearchStore {
                 next_param = next_param.saturating_add(1);
 
                 let tenant_param = format!("${next_param}");
-                binds.push(Bound::NullableText(document.document.tenant_id.clone()));
+                binds.push(Bound::NullableText(
+                    document
+                        .document
+                        .tenant_id
+                        .clone()
+                        .map(TenantId::into_string),
+                ));
                 next_param = next_param.saturating_add(1);
 
                 let fields_param = format!("${next_param}");
@@ -1973,7 +1980,7 @@ impl PostgresSearchStore {
             {
                 document.embed_text = Some(text.clone());
             }
-            document.tenant_id = row.tenant_id;
+            document.tenant_id = row.tenant_id.map(TenantId::from);
             documents.push(document);
         }
         Ok(documents)

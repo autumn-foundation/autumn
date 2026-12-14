@@ -82,6 +82,39 @@ Repeat the block below for each breaking change. Keep changes grouped by
 area (routing / config / database / …) so readers can skip to what they
 care about.
 
+### Tenancy: public tenant fields hold `TenantId`
+
+**Why:** the last stage of [ADR 0057](../adr/0057-typed-tenant-id.md). The
+remaining public fields that name a tenant take the same type as the
+`Tenant` extractor.
+
+**You are affected if you read or build** `SearchDocument::tenant_id`,
+`LedgerRevision::tenant_id`, `LogFields::tenant_id` or
+`tenant_cell::QuotaExceeded::tenant_id`. Their JSON shape does not change.
+`set_tenant_id("")` now leaves the log context's tenant unset, as no tenant.
+
+| Field | Before | After |
+| --- | --- | --- |
+| `SearchDocument::tenant_id` | `Option<String>` | `Option<TenantId>` |
+| `LedgerRevision::tenant_id` | `Option<String>` | `Option<TenantId>` |
+| `LogFields::tenant_id` | `Option<String>` | `Option<TenantId>` |
+| `QuotaExceeded::tenant_id` | `String` | `TenantId` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let tenant: Option<&str> = document.tenant_id.as_deref();
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let tenant: Option<&str> = document.tenant_id.as_ref().map(TenantId::as_str);
+```
+
+**Automation:** `manual` — the compiler names each site. `TenantId` has no
+`Deref`, so `as_deref()` becomes `as_ref().map(TenantId::as_str)`.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

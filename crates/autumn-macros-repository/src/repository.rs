@@ -1615,7 +1615,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 __out.push(::autumn_web::ledger::LedgerRevision {
                     id: row.id,
                     table_name: row.table_name,
-                    tenant_id: row.tenant_id,
+                    tenant_id: row.tenant_id.map(::autumn_web::tenancy::TenantId::from),
                     record_id: row.record_id,
                     seq: row.seq,
                     op,
@@ -1651,7 +1651,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 ::core::option::Option::Some(::autumn_web::ledger::LedgerRevision {
                     id: row.id,
                     table_name: row.table_name,
-                    tenant_id: row.tenant_id,
+                    tenant_id: row.tenant_id.map(::autumn_web::tenancy::TenantId::from),
                     record_id: row.record_id,
                     seq: row.seq,
                     op,
@@ -1690,7 +1690,7 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 let revision = ::autumn_web::ledger::LedgerRevision {
                     id: row.id,
                     table_name: row.table_name,
-                    tenant_id: row.tenant_id,
+                    tenant_id: row.tenant_id.map(::autumn_web::tenancy::TenantId::from),
                     record_id: row.record_id,
                     seq: row.seq,
                     op,

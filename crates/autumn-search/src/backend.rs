@@ -21,6 +21,7 @@ use std::pin::Pin;
 
 use autumn_web::pagination::{Page, PageRequest};
 use autumn_web::search::{IndexDefinition, SearchDocument};
+use autumn_web::tenancy::TenantId;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{SearchError, SearchResult};
@@ -199,7 +200,7 @@ impl SearchFilter {
     #[must_use]
     pub fn permits(&self, document: &SearchDocument) -> bool {
         if let Some(tenant) = &self.tenant_id
-            && document.tenant_id.as_deref() != Some(tenant.as_str())
+            && document.tenant_id.as_ref().map(TenantId::as_str) != Some(tenant.as_str())
         {
             return false;
         }
@@ -213,7 +214,7 @@ impl SearchFilter {
         }
         for (field, expected) in &self.equals {
             let actual = if field == TENANT_FILTER_KEY {
-                document.tenant_id.as_deref()
+                document.tenant_id.as_ref().map(TenantId::as_str)
             } else {
                 document.field(field)
             };
