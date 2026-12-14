@@ -1,5 +1,5 @@
 //! `cargo xtask sqlite <suite>`: the scripted steps of the `sqlite-runtime`
-//! job of `ci.yml`.
+//! and `sqlite-fleet-windows` jobs of `ci.yml`.
 //!
 //! Each suite runs its `cargo test` calls with a pass-count check: `cargo
 //! test` exits 0 when a filter matches nothing, so a renamed module or an
@@ -53,6 +53,32 @@ pub const SUITES: &[(&str, &[Run])] = &[
             ran(
                 "cargo test -p autumn-cli --no-default-features --features sqlite --test cli_tests fleet_cli",
                 "the autumn fleet integration tests",
+            ),
+        ],
+    ),
+    (
+        "fleet-windows-unit",
+        // The `sqlite-fleet-windows` job runs this suite and the next one on
+        // Windows, where the fleet's file locks differ.
+        &[ran(
+            r#"cargo test -p autumn-web --features "sqlite,test-support" --lib db::fleet"#,
+            "the fleet unit tests",
+        )],
+    ),
+    (
+        "fleet-windows-integration",
+        &[
+            ran(
+                r#"cargo test -p autumn-web --features "sqlite,test-support" --test sqlite_fleet"#,
+                "sqlite_fleet",
+            ),
+            ran(
+                r#"cargo test -p autumn-web --features "sqlite,test-support" --test sqlite_fleet_sweeper"#,
+                "sqlite_fleet_sweeper",
+            ),
+            ran(
+                r#"cargo test -p autumn-web --features "sqlite,test-support" --test sqlite_fleet_conformance"#,
+                "sqlite_fleet_conformance",
             ),
         ],
     ),
