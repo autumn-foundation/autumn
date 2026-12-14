@@ -869,6 +869,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_lane_runs_with_both_feature_lists_expanded() {
         let root = smop::fs::temp_dir().expect("temp dir");

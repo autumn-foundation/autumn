@@ -11973,6 +11973,7 @@ dependencies = [
  "anyhow",
  "clap",
  "regex",
+ "serde_json",
  "smop",
  "toml",
  "unicase",

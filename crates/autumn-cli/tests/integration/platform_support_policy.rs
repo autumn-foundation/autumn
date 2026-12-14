@@ -306,17 +306,52 @@ fn the_windows_journey_job_still_gates_the_daemon_lifecycle() {
     // reality. Pinned by step name, the way this repo already pins the
     // cold-start tests it needs named in `generator-conformance.yml`.
     let ci = read(".github/workflows/ci.yml");
-    for step in [
-        "Journey: the daemon starts, is discoverable, and serves",
-        "Journey: stop drains in-flight requests and stops Postgres cleanly",
-        "Journey: restart brings the daemon back as a new process",
-        "Journey: register a boot-start service that survives a crash",
+    for (step, phase) in [
+        (
+            "Journey: the daemon starts, is discoverable, and serves",
+            "daemon",
+        ),
+        (
+            "Journey: stop drains in-flight requests and stops Postgres cleanly",
+            "stop",
+        ),
+        (
+            "Journey: restart brings the daemon back as a new process",
+            "restart",
+        ),
+        (
+            "Journey: register a boot-start service that survives a crash",
+            "service",
+        ),
     ] {
+        let body = ci
+            .split_once(step)
+            .unwrap_or_else(|| panic!("the Windows journey must still gate `{step}`"))
+            .1;
+        let body = body.split_once("\n      - ").map_or(body, |(step, _)| step);
         assert!(
-            ci.contains(step),
-            "the Windows journey must still gate `{step}`"
+            body.contains(&format!("run: cargo xtask journey {phase}\n")),
+            "`{step}` must run `cargo xtask journey {phase}`"
         );
     }
+}
+
+/// The text of the Windows journey: the job in `ci.yml` and the phases it
+/// runs, in `xtask/src/journey/`, where the assertions live.
+fn journey_source() -> String {
+    let mut text = read(".github/workflows/ci.yml");
+    let dir = workspace_root().join("xtask/src/journey");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
+        .map(|entry| entry.expect("a journey source").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "no journey phases in {}", dir.display());
+    for file in files {
+        text.push_str(&std::fs::read_to_string(&file).expect("a journey source"));
+    }
+    text
 }
 
 #[test]
@@ -324,7 +359,7 @@ fn the_daemon_journey_asserts_the_things_the_acceptance_criteria_name() {
     // Guards against the steps surviving as names while their assertions are
     // hollowed out. Each string below is the one that makes its step mean what
     // its title says.
-    let ci = read(".github/workflows/ci.yml");
+    let journey = journey_source();
     for (what, needle) in [
         ("a tcp discovery file", r#"transport\s*=\s*"tcp""#),
         ("a second start is rejected", "already running"),
@@ -347,7 +382,7 @@ fn the_daemon_journey_asserts_the_things_the_acceptance_criteria_name() {
         ("the service entry is gone", "1060"),
     ] {
         assert!(
-            ci.contains(needle),
+            journey.contains(needle),
             "the Windows journey must still assert {what}"
         );
     }
