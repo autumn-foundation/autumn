@@ -151,7 +151,7 @@ pub enum CanaryCommands {
     /// # Examples
     ///
     ///   kubectl logs -f deploy/shop-canary | \
-    ///       autumn canary watch --baseline stable.log --candidate - --rollback
+    ///       autumn canary watch --baseline stable.log --candidate -
     ///   autumn canary watch --baseline stable.log --candidate canary.log \
     ///       --max-requests 5000 --warmup 50 --slow-quantile 0.99
     #[command(verbatim_doc_comment)]
@@ -182,7 +182,10 @@ pub enum CanaryCommands {
         #[arg(long, value_name = "N", default_value_t = 0)]
         warmup: u64,
         /// On the alarm, also write the rollback flag (as `autumn canary
-        /// rollback` does) so the canary replica drains.
+        /// rollback` does). The flag is written in the current directory, so
+        /// it drains the canary only when the watch runs in the canary's
+        /// working directory; from a controller, run `autumn canary rollback`
+        /// in the canary on exit 2 instead.
         #[arg(long)]
         rollback: bool,
     },

@@ -131,6 +131,38 @@ fn read_baseline_counts_slow_and_failed_requests() {
 }
 
 #[test]
+fn a_baseline_massed_on_one_value_keeps_the_slow_test_alive() {
+    // The sketch reads the p95 of this log a little under 20 ms. Counting
+    // against that estimate would call every 20 ms request slow, bound the
+    // slow rate at 1 and leave a test that can never fire.
+    let tmp = tempfile::TempDir::new().unwrap();
+    let body = format!("1\n{}", "20\n".repeat(9999));
+    let path = write(tmp.path(), "stable.log", &body);
+    let baseline = read_baseline(&path, 0.95, 0.01).unwrap();
+    assert!(
+        (baseline.threshold_ms - 20.0).abs() < f64::EPSILON,
+        "{baseline:?}"
+    );
+    assert_eq!(baseline.slow, 0);
+    let mut watch = Watch::new(baseline, 0.01);
+    assert!(watch.slow.can_alarm());
+    let slow = "2000\n".repeat(100);
+    assert_eq!(
+        watch.follow(Cursor::new(slow), None).unwrap(),
+        Some(Alarm::Slower)
+    );
+}
+
+#[test]
+fn render_says_when_a_test_cannot_fire() {
+    let baseline = baseline_of("10\n20\n30\n");
+    let watch = Watch::new(baseline, 0.01);
+    assert!(!watch.slow.can_alarm());
+    let report = watch.render(None);
+    assert!(report.contains("cannot raise the alarm"), "{report}");
+}
+
+#[test]
 fn read_baseline_of_bare_numbers_skips_the_error_test() {
     let tmp = tempfile::TempDir::new().unwrap();
     let body = (1..=1000).fold(String::new(), |mut body, ms| {

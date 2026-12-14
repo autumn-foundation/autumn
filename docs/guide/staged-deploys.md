@@ -489,8 +489,17 @@ the line where the canary is shown worse:
 
 ```bash
 kubectl logs -f deploy/shop-canary | \
-    autumn canary watch --baseline stable.log --candidate - --rollback
+    autumn canary watch --baseline stable.log --candidate -
+if [ "${PIPESTATUS[1]}" -eq 2 ]; then
+    kubectl exec deploy/shop-canary -- \
+        autumn canary rollback --reason "canary watch alarm" --by ci-controller
+fi
 ```
+
+The rollback runs inside the canary, because the replica watches its own
+`tmp/autumn-canary-rollback.json`. `--rollback` writes that file in the
+directory the command runs in, so use it only when the watch itself runs in
+the canary's working directory.
 
 ```text
 🍂 Canary watch
@@ -529,8 +538,8 @@ requests are not: they are often slow while caches and pools fill, and a
 burst of them can raise the slow alarm. `--warmup N` reads the first `N`
 canary requests without testing them.
 
-The command exits `2` at the line that raised the alarm (`--rollback` writes
-the flag with the reason), `0` when the stream ends or `--max-requests` is
+The command exits `2` at the line that raised the alarm (`--rollback` also
+writes the local flag with the reason), `0` when the stream ends or `--max-requests` is
 reached without an alarm, and `1` when a log cannot be read. The stable log
 is read twice, so it must be a file. An exit `0` means the canary was not
 shown worse in what was read, not that it was shown as good: give it a

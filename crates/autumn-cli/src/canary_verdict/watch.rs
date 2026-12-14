@@ -157,8 +157,15 @@ fn open(path: &Path, which: &'static str) -> Result<std::io::BufReader<std::fs::
         .map_err(|source| WatchError::Read { which, source })
 }
 
-/// Reads the stable log twice: once into a sketch for the slow threshold,
-/// once to count the requests above it exactly.
+/// Reads the stable log twice: once into a sketch for an estimate of the
+/// slow quantile, once to settle the threshold on an observed latency and
+/// count the requests above it exactly.
+///
+/// The sketch's estimate can sit just under a value many requests share (a
+/// log massed at 20 ms reads about 19.9 ms), and counting against it would
+/// call all of them slow. So the threshold is the largest observed latency
+/// at or under the estimate's upper error bound, `estimate · (1 + accuracy)`:
+/// no observed latency lies between the two, and ties with it are not slow.
 ///
 /// # Errors
 ///
@@ -175,10 +182,11 @@ pub fn read_baseline(path: &Path, quantile: f64, accuracy: f64) -> Result<Baseli
             sketch.observe(ms);
         }
     }
-    let threshold_ms = sketch.quantile(quantile).ok_or(WatchError::Empty)?;
+    let estimate = sketch.quantile(quantile).ok_or(WatchError::Empty)?;
+    let cap = estimate * (1.0 + accuracy);
     let mut baseline = Baseline {
         requests: 0,
-        threshold_ms,
+        threshold_ms: 0.0,
         quantile,
         slow: 0,
         with_status: 0,
@@ -189,8 +197,10 @@ pub fn read_baseline(path: &Path, quantile: f64, accuracy: f64) -> Result<Baseli
             continue;
         };
         baseline.requests += 1;
-        if ms > threshold_ms {
+        if ms > cap {
             baseline.slow += 1;
+        } else {
+            baseline.threshold_ms = baseline.threshold_ms.max(ms);
         }
         if let Some(status) = status {
             baseline.with_status += 1;
@@ -334,6 +344,13 @@ impl Sequential {
     #[must_use]
     pub fn log_threshold(&self) -> f64 {
         (1.0 / self.alpha).ln()
+    }
+
+    /// Whether the test can ever raise the alarm: not when the rate under
+    /// test is already 1 (a stable log too short to bound it).
+    #[must_use]
+    pub const fn can_alarm(&self) -> bool {
+        !self.steps.is_empty()
     }
 
     /// The rate under test.
@@ -550,12 +567,16 @@ impl Watch {
     }
 
     fn line(name: &str, test: &Sequential) -> String {
-        format!(
+        let mut line = format!(
             "   {name:<8} canary {}  stable allows {}  evidence {}",
             fmt_share(test.hits(), test.trials()),
             fmt_pct(test.reference()),
             fmt_evidence(test.log_evidence())
-        )
+        );
+        if !test.can_alarm() {
+            line.push_str("  (cannot raise the alarm: the baseline log is too short)");
+        }
+        line
     }
 
     /// The reason written into the rollback flag.
