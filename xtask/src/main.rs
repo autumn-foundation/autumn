@@ -13,6 +13,7 @@ mod docker_sweep;
 mod docs;
 mod feature_lanes;
 mod host;
+mod journey;
 mod lanes;
 #[cfg(test)]
 mod plugin_spawns;
@@ -122,6 +123,14 @@ enum Command {
         /// The lane: the `matrix.lane` value of the leg.
         lane: String,
     },
+    /// Run one phase of the `windows-tier1` journey of `ci.yml`, e.g.
+    /// `daemon`. The phases run in order and share state through
+    /// `GITHUB_ENV`.
+    Journey {
+        /// The phase: the step of the job.
+        #[arg(value_enum)]
+        phase: journey::Phase,
+    },
     /// Run the suites of one `test-features` leg of `ci.yml`, e.g. `tls`.
     FeatureLane {
         /// The lane: the `matrix.lane` value of the leg.
@@ -211,6 +220,7 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::FeatureLane { lane } => feature_lanes::feature_lane(&lane),
         Command::DockerSweep => docker_sweep::docker_sweep(),
         Command::Coverage { lane } => coverage::coverage(&lane),
+        Command::Journey { phase } => journey::journey(phase),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
             let name = name.trim_start_matches("check-");

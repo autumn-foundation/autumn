@@ -58,6 +58,7 @@ A workflow step with logic is a command here, not a `run: |` script.
 | `cargo xtask feature-lane <lane>` | [`src/feature_lanes.rs`](src/feature_lanes.rs) | `ci.yml` `test-features`: the suites of one leg. A suite with a pass-count check fails when its filter matches no test. |
 | `cargo xtask docker-sweep` | [`src/docker_sweep.rs`](src/docker_sweep.rs) | `ci.yml` `test-docker`: every Docker and testcontainer suite, with the pass-count checks |
 | `cargo xtask coverage <lane>` | [`src/coverage.rs`](src/coverage.rs) | `ci.yml` `coverage`: the instrumented legs of one lane, with the pass-count checks, then `lcov.info` |
+| `cargo xtask journey <phase>` | [`src/journey/`](src/journey/mod.rs) | `ci.yml` `windows-tier1`: one step of the Windows Tier 1 journey, e.g. `daemon`. The phases run in order and share paths through `GITHUB_ENV`. |
 
 A job that compiles nothing keeps its steps in YAML: the `test` and
 `trybuild` shards run from an archive, and the gate jobs only read `needs`.

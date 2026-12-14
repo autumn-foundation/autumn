@@ -506,6 +506,7 @@ mod tests {
         assert!(dir.is_dir());
     }
 
+    #[cfg(unix)]
     #[test]
     fn run_logged_runs_each_command_and_reports_success() {
         let runs = [

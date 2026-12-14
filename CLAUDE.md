@@ -206,6 +206,8 @@ only: a trybuild golden is pinned to the rustc *version*, not the OS (the same
 feature's own suite passes rather than whether a platform works. Cross-platform
 behaviour is covered by `test` on Linux and Windows, `macos.yml`, plus
 `Windows Tier 1 journey`.
+Each step of that job runs `cargo xtask journey <phase>`. Its assertions are
+in `xtask/src/journey/`: change a journey there, not in ci.yml.
 
 `coverage` is sharded too, into four lanes split by feature set — the thing
 that forces an instrumented rebuild. Each lane reports its own lcov and uploads
