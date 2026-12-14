@@ -31,7 +31,7 @@
 # Scan the default feature set PLUS every additive feature CI actually compiles,
 # so an advisory/license/source introduced through any CI-built feature dependency
 # can't slip past this gate. This list mirrors ci.yml's Postgres-backend feature
-# build (the feature-flags + coverage jobs' PG_FEATURES set) — i.e. all autumn-web
+# build (the feature-flags job and the PG_FEATURES set of xtask/src/coverage.rs) — i.e. all autumn-web
 # features EXCEPT `sqlite`. NOT --all-features, and `sqlite` is excluded, because
 # the sqlite and postgres backends are mutually exclusive (a single graph enabling
 # both is invalid); the sqlite-only deps (e.g. libsqlite3-sys) are already pulled
