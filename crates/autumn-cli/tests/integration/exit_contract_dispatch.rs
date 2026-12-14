@@ -132,6 +132,8 @@ fn maintenance_on_with_a_bad_bypass_header_exits_1() {
     );
 }
 
+// `false` is a Unix utility. A Windows install without Unix tools has none.
+#[cfg(unix)]
 #[test]
 fn credentials_edit_with_a_failing_editor_exits_1() {
     let (_dir, output) = autumn_with(
