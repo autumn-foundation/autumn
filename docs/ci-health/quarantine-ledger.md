@@ -255,6 +255,40 @@ quarantine, per the rule above.
 
 ## Closed entries
 
+### `db::fleet::generations_tests::a_fenced_close_keeps_no_record`: `left: 1, right: 0` on `unshipped_generations` (closed: product bug, fixed)
+
+- **Observed**: `SQLite runtime (feature=sqlite)` on PR #4031 (head
+  6b1c1d2, job 151594641785, 2026-12-14). The test does not touch that PR's
+  diff, and it passed on trunk-dev a08fb95. It finished about 15 s into a
+  45 s run of 9,084 tests.
+- **Owner**: Semaphore (CI-health routine).
+- **Failure signature**: `generations_tests.rs:1269`, `assertion left ==
+  right failed, left: 1, right: 0`: the close of a fenced database kept its
+  generation as unshipped work.
+- **Mechanism (confirmed)**: async race in the product. An open starts a
+  worker that first writes the epoch marker through the fence. The test
+  writes epoch marker 9, then closes. Normally the worker's marker write ends
+  before marker 9 exists, and the close's ship meets marker 9 and fails
+  `Fenced`, which keeps nothing. When the worker is late, its write sees
+  marker 9 first. Its fence hook raises the slot's fence floor and drops the
+  range. The close's ship is then stopped (`Rejected`, "writes ... are
+  stopped") before it lists the markers. `on_close` kept every error except
+  `Fenced`, so it kept a record of data that belongs to the newer epoch.
+  Verdict: the product. The close's outcome depended on which task saw the
+  marker first.
+- **Fix**: `on_close` treats any failed ship as a fence when the host's fence
+  floor for the slot is above the database's epoch (`fenced`, next to
+  `lapsed`). New test `a_close_after_the_host_learned_of_a_fence_keeps_no_record`
+  orders the events directly: marker 9, `lose`, close.
+- **Measurement**: a 500 ms sleep before the worker's marker write turns
+  `a_fenced_close_keeps_no_record` red 1/1 with the CI signature. With the
+  sleep and the fix, all 47 generations tests pass. Without the fix, the new
+  test is red 20/20. With the fix, `db::fleet` passes the rerun protocol (see
+  the PR).
+- **Reproduce**: add `std::thread::sleep(Duration::from_millis(500))` at the
+  start of the `spawn_blocking` closure in `mark_epoch`, then run
+  `db::fleet::generations_tests::a_fenced_close_keeps_no_record`.
+
 ### `db::fleet_ownership::tests::fleet::moves::*`: `NotOwner` on the host's own slot, or `settle` 0 (closed: test clock, fixed)
 
 - **Observed**: 3 of the 161 `SQLite fleet (windows-latest)` jobs that

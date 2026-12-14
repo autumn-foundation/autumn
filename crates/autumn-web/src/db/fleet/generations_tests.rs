@@ -1271,6 +1271,34 @@ async fn a_fenced_close_keeps_no_record() {
     a.fleet.close_all().await;
 }
 
+/// The host learns of the newer epoch before the close: the epoch marker
+/// write at open, or a replicator, saw it. The fence then stops the close's
+/// ship before it lists the markers. The close keeps no record either.
+#[tokio::test]
+async fn a_close_after_the_host_learned_of_a_fence_keeps_no_record() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = host(tmp.path(), "vol-a", false);
+    let store = Arc::new(MemoryOwnership::new(Arc::new(crate::time::SystemClock)));
+    let ownership = own(&a, &store, "a").await;
+    let key = acme(&a.fleet);
+    write(&a, &key, "a1").await;
+    let root = a.replication.root_for(&key);
+    a.replication
+        .destination()
+        .put(&segment::epoch_marker_key(&root, 9), b"{}")
+        .unwrap();
+    let newer = crate::lock::FencingToken::try_from(9_i64).unwrap();
+    assert!(ownership.lose(key.routing_slot(), newer));
+    a.fleet.close(&key).await;
+    assert_eq!(
+        a.replication.unshipped_generations(),
+        0,
+        "the data belongs to the newer epoch"
+    );
+    assert!(complete(&a, &key).is_empty(), "the fence refused the ship");
+    a.fleet.close_all().await;
+}
+
 #[tokio::test]
 async fn a_close_past_the_shutdown_cutoff_keeps_the_generation() {
     let tmp = tempfile::tempdir().unwrap();
