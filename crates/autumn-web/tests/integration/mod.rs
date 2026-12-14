@@ -472,6 +472,8 @@ mod repository_dependent_destroy;
 #[cfg(feature = "db")]
 mod repository_dependent_ordering;
 #[cfg(feature = "db")]
+mod repository_hooked_update_row_lock;
+#[cfg(feature = "db")]
 mod repository_nul_field;
 // Ledger findings/fix harness for the `dependent(..., on_delete = destroy)`
 // cascade's per-row loop: profiles a leaf child's reload-then-delete N+1 and

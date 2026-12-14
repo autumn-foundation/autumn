@@ -9427,6 +9427,50 @@ fn sqlite_insert_fallback_loops_are_identical() {
     }
 }
 
+// ── Hooked update body clone class (linked, not merged) ──
+//
+// `emit_hooked_update` writes the update transaction five times (tenant
+// scoped with and without `commit_hooks`, `commit_hooks`, `versioned`, and
+// plain), each with a `lock_version` arm and a plain arm, and `emit_plain_save_update`
+// writes its own. Every read there is followed by a write built from it
+// (the whole draft, or a `lock_version` check), so every read must hold the row lock: without it a concurrent
+// update of another column is overwritten by this one's stale read. The
+// `versioned` and plain hooked arms missed that lock when the others gained
+// it. This test fails when any copy reads the row without `maybe_for_update!`.
+#[test]
+fn every_update_copy_locks_the_row_it_reads() {
+    let configs = [
+        quote! { Post },
+        quote! { Post, versioned = true },
+        quote! { Post, tenant_scoped },
+        quote! { Post, hooks = PostHooks },
+        quote! { Post, hooks = PostHooks, versioned = true },
+        quote! { Post, hooks = PostHooks, commit_hooks = true },
+        quote! { Post, hooks = PostHooks, tenant_scoped },
+        quote! { Post, hooks = PostHooks, tenant_scoped, commit_hooks = true },
+    ];
+    for config in configs {
+        let label = config.to_string();
+        let generated =
+            repository_macro(config, quote! { pub trait PostRepository {} }).to_string();
+        let section = update_section(&generated);
+        let reads = section.matches(". first :: < Post > (conn)").count();
+        let locked = section
+            .matches(":: autumn_web :: maybe_for_update !")
+            .count();
+        // A hooked update reads in both arms; a plain one only in the
+        // `lock_version` arm (its other arm is a blind changeset UPDATE).
+        assert!(
+            reads >= 1,
+            "`{label}`: expected update to read the row: {section}"
+        );
+        assert_eq!(
+            locked, reads,
+            "`{label}`: {reads} row reads in update, only {locked} lock the row: {section}"
+        );
+    }
+}
+
 /// The refusal runs in every build, so the default build covers it too.
 #[test]
 fn feature_on_refuses_a_key_only_when_its_feature_is_off() {

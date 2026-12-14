@@ -530,6 +530,10 @@ pub(super) fn emit_hooked_update(
     let update_body = if config.tenant_scoped {
         if commit_hooks_enabled {
             quote! {
+                // One of the five update bodies this function emits. Each one locks the row
+                // with `maybe_for_update!` in both arms before `before_update` reads it, so a
+                // concurrent update is not overwritten by a stale read. The test
+                // `every_update_copy_locks_the_row_it_reads` fails when one does not.
                 use ::autumn_web::reexports::diesel::prelude::*;
                 use ::autumn_web::reexports::diesel_async::RunQueryDsl;
                 use ::autumn_web::reexports::diesel_async::AsyncConnection;
@@ -751,6 +755,10 @@ pub(super) fn emit_hooked_update(
             }
         } else {
             quote! {
+                // One of the five update bodies this function emits. Each one locks the row
+                // with `maybe_for_update!` in both arms before `before_update` reads it, so a
+                // concurrent update is not overwritten by a stale read. The test
+                // `every_update_copy_locks_the_row_it_reads` fails when one does not.
                 use ::autumn_web::reexports::diesel::prelude::*;
                 use ::autumn_web::reexports::diesel_async::RunQueryDsl;
                 use ::autumn_web::reexports::diesel_async::AsyncConnection;
@@ -884,6 +892,10 @@ pub(super) fn emit_hooked_update(
     } else {
         if commit_hooks_enabled {
             quote! {
+                // One of the five update bodies this function emits. Each one locks the row
+                // with `maybe_for_update!` in both arms before `before_update` reads it, so a
+                // concurrent update is not overwritten by a stale read. The test
+                // `every_update_copy_locks_the_row_it_reads` fails when one does not.
                 use ::autumn_web::reexports::diesel::prelude::*;
                 use ::autumn_web::reexports::diesel_async::RunQueryDsl;
                 use ::autumn_web::reexports::diesel_async::AsyncConnection;
@@ -1081,6 +1093,10 @@ pub(super) fn emit_hooked_update(
                 config.ledgered,
             );
             quote! {
+                // One of the five update bodies this function emits. Each one locks the row
+                // with `maybe_for_update!` in both arms before `before_update` reads it, so a
+                // concurrent update is not overwritten by a stale read. The test
+                // `every_update_copy_locks_the_row_it_reads` fails when one does not.
                 use ::autumn_web::reexports::diesel::prelude::*;
                 use ::autumn_web::reexports::diesel_async::RunQueryDsl;
                 use ::autumn_web::reexports::diesel_async::AsyncConnection;
@@ -1133,9 +1149,9 @@ pub(super) fn emit_hooked_update(
                                     .map_err(::autumn_web::AutumnError::from)?;
                                 (updated, __vh_before)
                             } else {
-                                let current = #table_ident::table
-                                    .find(id)
-                                    .select(#model_name::as_select()).first::<#model_name>(conn)
+                                let current = ::autumn_web::maybe_for_update!(#table_ident::table
+                                    .find(id).select(#model_name::as_select()))
+                                    .first::<#model_name>(conn)
                                     .await
                                     .optional()
                                     .map_err(::autumn_web::AutumnError::from)?
@@ -1171,6 +1187,10 @@ pub(super) fn emit_hooked_update(
             }
         } else {
             quote! {
+                // One of the five update bodies this function emits. Each one locks the row
+                // with `maybe_for_update!` in both arms before `before_update` reads it, so a
+                // concurrent update is not overwritten by a stale read. The test
+                // `every_update_copy_locks_the_row_it_reads` fails when one does not.
                 use ::autumn_web::reexports::diesel::prelude::*;
                 use ::autumn_web::reexports::diesel_async::RunQueryDsl;
                 use ::autumn_web::reexports::diesel_async::AsyncConnection;
@@ -1221,9 +1241,9 @@ pub(super) fn emit_hooked_update(
                                     .await
                                     .map_err(::autumn_web::AutumnError::from)?
                             } else {
-                                let current = #table_ident::table
-                                    .find(id)
-                                    .select(#model_name::as_select()).first::<#model_name>(conn)
+                                let current = ::autumn_web::maybe_for_update!(#table_ident::table
+                                    .find(id).select(#model_name::as_select()))
+                                    .first::<#model_name>(conn)
                                     .await
                                     .optional()
                                     .map_err(::autumn_web::AutumnError::from)?
