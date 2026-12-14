@@ -126,7 +126,7 @@ hmac = "0.13"
 html5ever = "0.40"
 include_dir = "0.7"
 indicatif = "0.18"
-notify = "8"
+notify = "9"
 notify-debouncer-mini = "0.7"
 ratatui = "0.30"
 reqwest = { version = "0.13", features = ["blocking", "json", "rustls", "multipart", "cookies"], default-features = false }
