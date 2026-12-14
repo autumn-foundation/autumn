@@ -488,7 +488,7 @@ async fn indexing_the_same_record_twice_stores_one_document() {
 async fn toast_chunks_and_updated_at(
     pool: &Pool<autumn_web::RuntimeConnection>,
     id: i64,
-) -> (Vec<i64>, String) {
+) -> (String, String) {
     #[derive(diesel::QueryableByName)]
     struct Toast {
         #[diesel(sql_type = diesel::sql_types::Text)]
@@ -496,8 +496,8 @@ async fn toast_chunks_and_updated_at(
     }
     #[derive(diesel::QueryableByName)]
     struct Chunks {
-        #[diesel(sql_type = diesel::sql_types::Array<diesel::sql_types::BigInt>)]
-        chunks: Vec<i64>,
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        chunks: String,
         #[diesel(sql_type = diesel::sql_types::Text)]
         updated_at: String,
     }
@@ -511,14 +511,15 @@ async fn toast_chunks_and_updated_at(
     .expect("toast relation")
     .toast;
     // The live chunks of the whole relation: the test indexes one document.
+    // Text columns and an inlined integer id, so the query also type-checks in
+    // the SQLite-feature build, where this suite compiles but does not run.
     diesel::sql_query(format!(
         "SELECT COALESCE(array_agg(DISTINCT t.chunk_id::bigint ORDER BY t.chunk_id::bigint), \
-                '{{}}') AS chunks, \
-                (SELECT updated_at::text FROM autumn_search_documents WHERE record_id = $1) \
+                '{{}}')::text AS chunks, \
+                (SELECT updated_at::text FROM autumn_search_documents WHERE record_id = {id}) \
                 AS updated_at \
          FROM {toast} t"
     ))
-    .bind::<diesel::sql_types::BigInt, _>(id)
     .get_result::<Chunks>(&mut conn)
     .await
     .map(|row| (row.chunks, row.updated_at))
@@ -544,8 +545,8 @@ async fn reindexing_an_unchanged_document_keeps_its_stored_toast_and_bumps_updat
     let record = article(1, "Rust web frameworks", &body);
     fixture.index(&[doc(&record)]).await;
     let (chunks_before, updated_before) = toast_chunks_and_updated_at(&fixture.pool, 1).await;
-    assert!(
-        !chunks_before.is_empty(),
+    assert_ne!(
+        chunks_before, "{}",
         "the fixture document must be TOASTed for this test to mean anything"
     );
 
