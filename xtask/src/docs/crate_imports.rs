@@ -28,6 +28,15 @@
 //! was the only page that told anyone to add `validator`, and the forms
 //! guide derived `Validate` with no word about it.
 //!
+//! # Release lines
+//!
+//! A dependency line a `toml` fence hands the reader for a re-exported crate
+//! must be semver-compatible with the workspace's requirement
+//! (`[workspace.dependencies]` in the root `Cargo.toml`). An app on another
+//! release of `validator` derives another `Validate` trait, and
+//! `ChangesetForm` rejects its form; the same holds for any re-exported type
+//! the app hands back to the framework.
+//!
 //! # Derives
 //!
 //! A derive names its crate without a path. `#[derive(Validate)]` expands to
@@ -48,7 +57,7 @@
 //! are the lines inside a multi-line `use a::{ … }`, which name paths below
 //! `a`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -77,6 +86,18 @@ pub const DERIVES: &[(&str, &str, &str)] = &[
     ("Deserialize", "serde", "#[serde(crate"),
 ];
 
+const WORKSPACE: &str = "Cargo.toml";
+
+/// A dependency line pinned to a release line the framework does not use.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Skew {
+    pub page: String,
+    pub line: usize,
+    pub krate: String,
+    pub pinned: String,
+    pub workspace: String,
+}
+
 const REEXPORTS: &str = "crates/autumn-web/src/lib.rs";
 const SCAFFOLD: &str = "crates/autumn-cli/src/templates/Cargo.toml.tmpl";
 
@@ -95,6 +116,10 @@ pattern! {
 pattern! {
     /// A dependency key: `name = "1"` or `name = { … }`.
     static DEP_KEY = r#"^\s*([A-Za-z0-9_\-]+)\s*=\s*["{]"#;
+}
+pattern! {
+    /// The version of a dependency line: `name = "1"` or `version = "1"`.
+    static DEP_VERSION = r#"^\s*([A-Za-z0-9_\-]+)\s*=\s*(?:"([^"]+)"|\{.*?\bversion\s*=\s*"([^"]+)")"#;
 }
 pattern! {
     /// `cargo add a b@1 -F x`: the crate names that follow.
@@ -118,6 +143,7 @@ pub struct Report {
     pub checked: usize,
     pub unannounced: BTreeSet<String>,
     pub defects: Vec<Defect>,
+    pub skews: Vec<Skew>,
 }
 
 /// The crate names `autumn_web::reexports` holds.
@@ -158,6 +184,57 @@ fn manifest_deps(toml: &str, into: &mut BTreeSet<String>) {
             into.insert(norm(&c[1]));
         }
     }
+}
+
+/// `(line index, crate, version)` for every versioned dependency line under a
+/// `[…dependencies]` table of `toml` (the workspace's table included).
+fn dep_versions(toml: &str) -> Vec<(usize, String, String)> {
+    let mut out = Vec::new();
+    let mut in_deps = false;
+    for (i, line) in toml.lines().enumerate() {
+        if TABLE.is_match(line) {
+            let header = line.trim();
+            in_deps = DEP_TABLE.is_match(line) || header == "[workspace.dependencies]";
+            continue;
+        }
+        if in_deps
+            && let Some(c) = DEP_VERSION.captures(line)
+            && let Some(v) = c.get(2).or_else(|| c.get(3))
+        {
+            out.push((i, norm(&c[1]), v.as_str().to_owned()));
+        }
+    }
+    out
+}
+
+/// The part of a caret requirement that decides compatibility: every
+/// component up to and including the first non-zero one (`0.21.3` → `0.21`,
+/// `1.2.0` → `1`). `None` for a requirement that is not a plain version
+/// (`*`, `>=1, <3`, `=1.2`), which the gate leaves alone.
+fn release_line(req: &str) -> Option<String> {
+    let req = req.trim();
+    let req = req.strip_prefix('^').unwrap_or(req);
+    let parts: Vec<&str> = req.split('.').collect();
+    if parts.is_empty()
+        || parts.len() > 3
+        || !parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let mut line = Vec::new();
+    for p in &parts {
+        line.push(p.trim_start_matches('0').to_owned());
+        if line.last().is_some_and(|l| !l.is_empty()) {
+            break;
+        }
+    }
+    let line: Vec<String> = line
+        .into_iter()
+        .map(|l| if l.is_empty() { "0".to_owned() } else { l })
+        .collect();
+    Some(line.join("."))
 }
 
 /// A fence opener: its marker character, run length and info string.
@@ -345,11 +422,24 @@ fn names(line: &str, krate: &str) -> bool {
 }
 
 /// Check `pages` given the re-exported crates and the crates readers have.
+#[cfg(test)]
 #[must_use]
 pub fn check_pages(
     pages: &[(String, String)],
     reexports: &BTreeSet<String>,
     scaffold_deps: &BTreeSet<String>,
+) -> Report {
+    check_pages_against(pages, reexports, scaffold_deps, &BTreeMap::new())
+}
+
+/// [`check_pages`], plus the release-line check against `workspace`, the
+/// workspace's requirement for each crate.
+#[must_use]
+pub fn check_pages_against(
+    pages: &[(String, String)],
+    reexports: &BTreeSet<String>,
+    scaffold_deps: &BTreeSet<String>,
+    workspace: &BTreeMap<String, String>,
 ) -> Report {
     let mut for_guides = scaffold_deps.clone();
     let mut for_skills = scaffold_deps.clone();
@@ -443,8 +533,42 @@ pub fn check_pages(
             }
         }
         report.defects.extend(defects);
+        skews(page, text, reexports, workspace, &mut report.skews);
     }
     report
+}
+
+/// The dependency lines of `text`'s `toml` fences that pin a re-exported
+/// crate to another release line than `workspace`.
+fn skews(
+    page: &str,
+    text: &str,
+    reexports: &BTreeSet<String>,
+    workspace: &BTreeMap<String, String>,
+    into: &mut Vec<Skew>,
+) {
+    for (info, body) in fences(text) {
+        if info.split([',', ' ']).next() != Some("toml") {
+            continue;
+        }
+        let joined: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
+        for (i, krate, pinned) in dep_versions(&joined.join("\n")) {
+            let Some(ws) = workspace.get(&krate).filter(|_| reexports.contains(&krate)) else {
+                continue;
+            };
+            if let (Some(a), Some(b)) = (release_line(&pinned), release_line(ws))
+                && a != b
+            {
+                into.push(Skew {
+                    page: page.to_owned(),
+                    line: body[i].0,
+                    krate,
+                    pinned,
+                    workspace: ws.clone(),
+                });
+            }
+        }
+    }
 }
 
 /// True for a page of the agent skills, which has its own audience.
@@ -491,11 +615,20 @@ pub fn check(root: &Path) -> Result<Report> {
     if scaffold.is_empty() {
         bail!("{SCAFFOLD} lists no dependencies");
     }
+    let workspace: BTreeMap<String, String> = dep_versions(&read(WORKSPACE)?)
+        .into_iter()
+        .map(|(_, k, v)| (k, v))
+        .collect();
+    if workspace.is_empty() {
+        bail!("{WORKSPACE} has no versioned [workspace.dependencies]");
+    }
     let pages = corpus(root)?
         .into_iter()
         .map(|p| read(&p).map(|t| (p, t)))
         .collect::<Result<Vec<_>>>()?;
-    Ok(check_pages(&pages, &reexports, &scaffold))
+    Ok(check_pages_against(
+        &pages, &reexports, &scaffold, &workspace,
+    ))
 }
 
 /// Run the gate and print its report.
@@ -539,8 +672,19 @@ pub fn run(root: &Path, out: &mut impl Write) -> Result<bool> {
             )?,
         }
     }
-    writeln!(out, "\ndefects: {}", report.defects.len())?;
-    if report.defects.is_empty() {
+    for k in &report.skews {
+        writeln!(
+            out,
+            "{}:{}: `{} = \"{}\"` is not the release line autumn-web uses (`{}`); the app's types would not be the framework's",
+            k.page, k.line, k.krate, k.pinned, k.workspace
+        )?;
+    }
+    writeln!(
+        out,
+        "\ndefects: {}",
+        report.defects.len() + report.skews.len()
+    )?;
+    if report.defects.is_empty() && report.skews.is_empty() {
         writeln!(out, "Crate import gate OK.")?;
         Ok(true)
     } else {
@@ -778,6 +922,58 @@ mod tests {
     }
 
     #[test]
+    fn release_lines_follow_the_caret_rule() {
+        for (req, line) in [
+            ("0.21", "0.21"),
+            ("0.21.3", "0.21"),
+            ("^0.21", "0.21"),
+            ("1.2.0", "1"),
+            ("1", "1"),
+            ("0.0.3", "0.0.3"),
+        ] {
+            assert_eq!(release_line(req).as_deref(), Some(line), "{req}");
+        }
+        assert_eq!(release_line("*"), None);
+        assert_eq!(release_line(">=1, <3"), None);
+    }
+
+    #[test]
+    fn a_dependency_line_on_another_release_line_is_a_skew() {
+        let pages = vec![(
+            "docs/guide/forms.md".to_owned(),
+            "```toml\n[dependencies]\nvalidator = { version = \"0.22\", features = [\"derive\"] }\nserde = \"1.0.200\"\nanyhow = \"0.1\"\n```\n".to_owned(),
+        )];
+        let ws: BTreeMap<String, String> = [("validator", "0.21"), ("serde", "1"), ("anyhow", "1")]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let r = check_pages_against(
+            &pages,
+            &set(&["validator", "serde"]),
+            &set(&["autumn_web"]),
+            &ws,
+        );
+        assert_eq!(
+            r.skews,
+            vec![Skew {
+                page: "docs/guide/forms.md".into(),
+                line: 3,
+                krate: "validator".into(),
+                pinned: "0.22".into(),
+                workspace: "0.21".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn the_workspace_table_is_read() {
+        let ws = dep_versions(
+            "[workspace.dependencies]\nvalidator = { version = \"0.21\", features = [\"derive\"] }\n[profile.dev]\nopt-level = \"1\"\n",
+        );
+        assert_eq!(ws, vec![(1, "validator".to_owned(), "0.21".to_owned())]);
+    }
+
+    #[test]
     fn a_single_line_use_group_names_only_its_root() {
         let pages = vec![(
             "m.md".to_owned(),
@@ -833,6 +1029,10 @@ mod tests {
         write(
             SCAFFOLD,
             "[package]\nname = \"x\"\n\n[dependencies]\nautumn-web = \"1\"\n",
+        );
+        write(
+            WORKSPACE,
+            "[workspace]\n\n[workspace.dependencies]\naxum = \"0.8\"\n",
         );
         for (rel, text) in pages {
             write(rel, text);
@@ -900,6 +1100,24 @@ mod tests {
         let t = tree(&[]);
         std::fs::remove_file(t.path().join(SCAFFOLD)).unwrap();
         assert!(check(t.path()).is_err());
+        let t = tree(&[]);
+        std::fs::write(t.path().join(WORKSPACE), "[workspace]\n").unwrap();
+        assert!(check(t.path()).is_err());
+    }
+
+    #[test]
+    fn a_skewed_dependency_line_fails_the_run() {
+        let t = tree(&[(
+            "docs/guide/axum.md",
+            "```toml\n[dependencies]\naxum = \"0.7\"\n```\n",
+        )]);
+        let mut out = Vec::new();
+        assert!(!run(t.path(), &mut out).unwrap());
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("docs/guide/axum.md:3: `axum = \"0.7\"`"),
+            "{out}"
+        );
     }
 
     #[test]

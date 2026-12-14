@@ -41,7 +41,22 @@ the errors next to the right fields. Everything else follows from that.
 
 A `Changeset<T>` is the value that makes it possible — the submitted data
 *plus* the per-field errors, together. `ChangesetForm<T>` is the extractor that
-produces one:
+produces one.
+
+The form struct derives `Validate`, and that derive expands to code that names
+the `validator` crate at the root of your app. `autumn new` does not add it, so
+add it at the release autumn-web uses. A second release of `validator` is a
+second `Validate` trait, and `ChangesetForm` would not accept your form:
+
+```toml
+[dependencies]
+validator = { version = "0.21", features = ["derive"] }
+```
+
+Without it, the derive fails with ``cannot find `validator` in the crate
+root``. To build without the dependency, point each derive at the framework's
+copy instead: `#[validate(crate = "autumn_web::reexports::validator")]` under
+the `#[derive(..., Validate)]` line.
 
 ```rust,ignore
 use autumn_web::prelude::*;
