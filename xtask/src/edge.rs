@@ -39,11 +39,41 @@ pub enum Step {
 /// The pinned wrangler that runs workerd.
 pub const WRANGLER: &str = "wrangler@4.152.0";
 
-/// The origin app's address.
-const ORIGIN: &str = "127.0.0.1:3000";
+/// The programs and addresses that the steps use. The tests swap in
+/// fake programs and fake servers.
+#[derive(Debug, Clone)]
+pub struct Env {
+    /// The `cargo` program.
+    pub cargo: String,
+    /// The `npx` program that runs wrangler.
+    pub npx: String,
+    /// The origin app's address.
+    pub origin: String,
+    /// The address of `autumn edge serve`.
+    pub edge: String,
+    /// The address of `wrangler dev` for the KV bundle.
+    pub kv: String,
+    /// The address of `wrangler dev` for the Durable Object bundle.
+    pub durable_object: String,
+    /// How long a server has to answer for the first time.
+    pub boot: Duration,
+}
 
-/// How long a server has to answer for the first time.
-const BOOT: Duration = Duration::from_mins(2);
+impl Env {
+    /// The programs on `PATH` and the fixed ports of the CI job.
+    #[must_use]
+    pub fn ci() -> Self {
+        Self {
+            cargo: "cargo".to_owned(),
+            npx: "npx".to_owned(),
+            origin: "127.0.0.1:3000".to_owned(),
+            edge: "127.0.0.1:8787".to_owned(),
+            kv: "127.0.0.1:8788".to_owned(),
+            durable_object: "127.0.0.1:8789".to_owned(),
+            boot: Duration::from_mins(2),
+        }
+    }
+}
 
 /// The paths of the job.
 #[derive(Debug, Clone)]
@@ -86,13 +116,18 @@ impl Paths {
 pub fn edge(step: Step) -> Result<ExitCode> {
     let temp = std::env::var_os("RUNNER_TEMP").map_or_else(std::env::temp_dir, PathBuf::from);
     let paths = Paths::from_root(crate::repo_root(), temp);
+    edge_with(step, &Env::ci(), &paths)
+}
+
+/// Run one step with `env`, and print a failure as a CI error line.
+fn edge_with(step: Step, env: &Env, paths: &Paths) -> Result<ExitCode> {
     let result = match step {
-        Step::NativeFree => native_free(),
-        Step::Build => build(&paths, false),
-        Step::BuildEmbed => build(&paths, true),
-        Step::Serve => serve(&paths),
-        Step::Workerd => workerd(&paths),
-        Step::WorkerdDo => workerd_do(&paths),
+        Step::NativeFree => native_free(env),
+        Step::Build => build(env, paths, false),
+        Step::BuildEmbed => build(env, paths, true),
+        Step::Serve => serve(env, paths),
+        Step::Workerd => workerd(env, paths),
+        Step::WorkerdDo => workerd_do(env, paths),
     };
     if let Err(error) = &result {
         println!("::error::{error}");
@@ -110,8 +145,8 @@ pub fn native_lines(tree: &str) -> Vec<&str> {
         .collect()
 }
 
-fn native_free() -> Result<()> {
-    let tree = sh::cmd("cargo")
+fn native_free(env: &Env) -> Result<()> {
+    let tree = sh::cmd(&env.cargo)
         .args([
             "tree",
             "-p",
@@ -134,7 +169,7 @@ fn native_free() -> Result<()> {
 }
 
 /// `autumn build --debug [--embed] --edge` emits a non-empty capsule.
-fn build(paths: &Paths, embed: bool) -> Result<()> {
+fn build(env: &Env, paths: &Paths, embed: bool) -> Result<()> {
     let capsule = paths.capsule();
     if embed {
         // The plain build left a capsule: the check must see a new one.
@@ -147,7 +182,7 @@ fn build(paths: &Paths, embed: bool) -> Result<()> {
         ["build", "--debug", "--edge"].as_slice()
     });
     run(
-        child("cargo").args(&args).current_dir(&paths.app),
+        child(&env.cargo).args(&args).current_dir(&paths.app),
         "autumn build",
     )?;
     check_capsule(&capsule)
@@ -203,8 +238,8 @@ pub fn wait_for(endpoint: &str, path: &str, limit: Duration) -> Result<()> {
 }
 
 /// Start the origin app, unless it already answers.
-fn ensure_origin(paths: &Paths) -> Result<()> {
-    if wait_for(ORIGIN, "/greet/ci", Duration::ZERO).is_ok() {
+fn ensure_origin(env: &Env, paths: &Paths) -> Result<()> {
+    if wait_for(&env.origin, "/greet/ci", Duration::ZERO).is_ok() {
         return Ok(());
     }
     start(
@@ -212,7 +247,7 @@ fn ensure_origin(paths: &Paths) -> Result<()> {
         &paths.temp.join("edge-greeting.log"),
         "the origin app",
     )?;
-    wait_for(ORIGIN, "/greet/ci", BOOT)
+    wait_for(&env.origin, "/greet/ci", env.boot)
 }
 
 /// The number of times `log` records an edge-served `GET path` with 200.
@@ -243,9 +278,9 @@ pub fn grade_served(log: &str, paths: &[&str]) -> Result<()> {
 }
 
 /// `autumn edge serve` in front of the origin, then `autumn edge ttfb`.
-fn serve(paths: &Paths) -> Result<()> {
+fn serve(env: &Env, paths: &Paths) -> Result<()> {
     run(
-        child("cargo").args([
+        child(&env.cargo).args([
             "build",
             "-q",
             "-p",
@@ -255,30 +290,27 @@ fn serve(paths: &Paths) -> Result<()> {
         ]),
         "building the origin app",
     )?;
-    ensure_origin(paths)?;
-    let edge = "127.0.0.1:8787";
+    ensure_origin(env, paths)?;
+    let (edge, origin) = (env.edge.as_str(), format!("http://{}", env.origin));
     let log = paths.app.join("edge-node.log");
     let capsule = paths.capsule();
     start(
         child(paths.debug("autumn"))
             .args(["edge", "serve", "--capsule"])
             .arg(&capsule)
-            .args(["--origin", "http://127.0.0.1:3000", "--listen", edge])
+            .args(["--origin", &origin, "--listen", edge])
             .args(["--response-header", "access-control-allow-origin: *"])
             .current_dir(&paths.app),
         &log,
         "autumn edge serve",
     )?;
-    wait_for(edge, "/greet/ci", BOOT)?;
+    wait_for(edge, "/greet/ci", env.boot)?;
     let rounds = ROUNDS.to_string();
     let mut ttfb = child(paths.debug("autumn"));
     ttfb.args(["edge", "ttfb", "--divergence-only", "--rounds", &rounds])
-        .args([
-            "--edge",
-            "http://127.0.0.1:8787",
-            "--origin",
-            "http://127.0.0.1:3000",
-        ])
+        .arg("--edge")
+        .arg(format!("http://{edge}"))
+        .args(["--origin", &origin])
         .current_dir(&paths.app);
     for path in TTFB_PATHS {
         ttfb.args(["--path", path]);
@@ -409,19 +441,21 @@ pub fn check_bundle(endpoint: &str) -> Result<()> {
 }
 
 /// `npx --yes <wrangler> <args>` in `dir`.
-fn wrangler(dir: &Path) -> Command {
-    let mut cmd = child("npx");
+fn wrangler(env: &Env, dir: &Path) -> Command {
+    let mut cmd = child(&env.npx);
     cmd.args(["--yes", WRANGLER]).current_dir(dir);
     cmd
 }
 
 /// `autumn edge bundle` with the given extra arguments, into `out`.
-fn bundle(paths: &Paths, out: &Path, extra: &[&str]) -> Result<()> {
+fn bundle(env: &Env, paths: &Paths, out: &Path, extra: &[&str]) -> Result<()> {
     run(
         child(paths.debug("autumn"))
             .args(["edge", "bundle", "--capsule"])
             .arg(paths.capsule())
-            .args(["--origin", "http://127.0.0.1:3000", "--out"])
+            .arg("--origin")
+            .arg(format!("http://{}", env.origin))
+            .arg("--out")
             .arg(out)
             .args(extra)
             .current_dir(&paths.app),
@@ -429,26 +463,26 @@ fn bundle(paths: &Paths, out: &Path, extra: &[&str]) -> Result<()> {
     )
 }
 
-/// Start `wrangler dev` on `port` in `out`, and wait for it.
-fn wrangler_dev(out: &Path, port: &str) -> Result<String> {
+/// Start `wrangler dev` on the port of `endpoint` in `out`, and wait for it.
+fn wrangler_dev(env: &Env, out: &Path, endpoint: &str) -> Result<()> {
     let log = out.join("wrangler.log");
+    let port = endpoint.rsplit(':').next().unwrap_or_default();
     start(
-        wrangler(out).args(["dev", "--port", port, "--ip", "127.0.0.1"]),
+        wrangler(env, out).args(["dev", "--port", port, "--ip", "127.0.0.1"]),
         &log,
         "wrangler dev",
     )?;
-    let endpoint = format!("127.0.0.1:{port}");
-    wait_for(&endpoint, "/greet/ci", BOOT).inspect_err(|_| {
+    wait_for(endpoint, "/greet/ci", env.boot).inspect_err(|_| {
         println!("{}", read_or_empty(&log));
-    })?;
-    Ok(endpoint)
+    })
 }
 
 /// The KV bundle in Cloudflare's runtime.
-fn workerd(paths: &Paths) -> Result<()> {
-    ensure_origin(paths)?;
+fn workerd(env: &Env, paths: &Paths) -> Result<()> {
+    ensure_origin(env, paths)?;
     let out = paths.temp.join("edge-bundle");
     bundle(
+        env,
         paths,
         &out,
         &["--response-header", "access-control-allow-origin: *"],
@@ -458,7 +492,7 @@ fn workerd(paths: &Paths) -> Result<()> {
         "\n[[kv_namespaces]]\nbinding = \"EDGE_KV\"\nid = \"ci\"\n",
     )?;
     run(
-        wrangler(&out).args([
+        wrangler(env, &out).args([
             "kv",
             "key",
             "put",
@@ -470,8 +504,8 @@ fn workerd(paths: &Paths) -> Result<()> {
         ]),
         "wrangler kv key put",
     )?;
-    let endpoint = wrangler_dev(&out, "8788")?;
-    check_bundle(&endpoint).inspect_err(|_| {
+    wrangler_dev(env, &out, &env.kv)?;
+    check_bundle(&env.kv).inspect_err(|_| {
         println!("{}", read_or_empty(&out.join("wrangler.log")));
     })
 }
@@ -610,20 +644,20 @@ pub fn check_durable_object(endpoint: &str, secret: &str, now: u64) -> Result<()
 
 /// The Durable Object bundle in Cloudflare's runtime: signed publishes,
 /// a stale publish, and tenant routing by host.
-fn workerd_do(paths: &Paths) -> Result<()> {
-    ensure_origin(paths)?;
+fn workerd_do(env: &Env, paths: &Paths) -> Result<()> {
+    ensure_origin(env, paths)?;
     let out = paths.temp.join("edge-bundle-do");
-    bundle(paths, &out, &["--store", "durable-object"])?;
+    bundle(env, paths, &out, &["--store", "durable-object"])?;
     let secret = "ci-publish-secret";
     std::fs::write(
         out.join(".dev.vars"),
         format!("EDGE_PUBLISH_SECRET={secret}\n"),
     )?;
-    let endpoint = wrangler_dev(&out, "8789")?;
+    wrangler_dev(env, &out, &env.durable_object)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
-    check_durable_object(&endpoint, secret, now).inspect_err(|_| {
+    check_durable_object(&env.durable_object, secret, now).inspect_err(|_| {
         println!("{}", read_or_empty(&out.join("wrangler.log")));
     })
 }
@@ -774,6 +808,165 @@ mod tests {
         assert!(check_capsule(&paths.capsule()).is_err());
         std::fs::write(paths.capsule(), "\0asm").expect("write");
         check_capsule(&paths.capsule()).expect("a capsule");
+    }
+
+    /// A server that answers `/greet/ci` with 200 after `misses` refusals.
+    fn fake_origin(misses: usize) -> String {
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        serve(move |_| {
+            if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < misses {
+                reply(503, "", "")
+            } else {
+                reply(200, "", "Hello, ci!")
+            }
+        })
+    }
+
+    /// A job in a temp dir: fake `cargo`, `npx`, `autumn` and origin app.
+    #[cfg(unix)]
+    struct Fakes {
+        _dir: smop::fs::TempDir,
+        paths: Paths,
+        env: Env,
+    }
+
+    #[cfg(unix)]
+    impl Fakes {
+        /// `tree` is what `cargo tree` prints. `autumn build` fails when
+        /// `build_ok` is false.
+        fn new(tree: &str, build_ok: bool) -> Self {
+            use crate::journey::fixture::script;
+            let dir = smop::fs::temp_dir().expect("temp dir");
+            let paths = Paths::from_root(dir.path(), dir.path().join("tmp"));
+            for path in [&paths.app, &paths.temp, &paths.target.join("debug")] {
+                std::fs::create_dir_all(path).expect("mkdir");
+            }
+            let capsule = paths.capsule();
+            let build = if build_ok {
+                format!(
+                    "mkdir -p '{}'; printf 'wasm' > '{}'",
+                    capsule.parent().expect("parent").display(),
+                    capsule.display()
+                )
+            } else {
+                "exit 3".to_owned()
+            };
+            let cargo = dir.path().join("cargo");
+            script(
+                &cargo,
+                &format!("case \"$1\" in tree) printf '{tree}';; run) {build};; esac"),
+            );
+            let npx = dir.path().join("npx");
+            script(&npx, "exit 0");
+            script(&paths.debug("edge-greeting"), "exit 0");
+            script(
+                &paths.debug("autumn"),
+                r#"case "$2" in
+ttfb) for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  printf 'GET /greet/ada 200 edge 1ms\nGET /stats 200 edge 1ms\nGET /stats/count 200 edge 1ms\n' >> edge-node.log
+done;;
+bundle) mkdir -p "$8";;
+esac"#,
+            );
+            let env = Env {
+                cargo: cargo.display().to_string(),
+                npx: npx.display().to_string(),
+                origin: fake_origin(0),
+                edge: fake_origin(0),
+                kv: fake_bundle("X-Frame-Options: DENY\r\n"),
+                durable_object: fake_durable_object("ci-publish-secret", "greeting: acme note"),
+                boot: Duration::from_secs(10),
+            };
+            Self {
+                _dir: dir,
+                paths,
+                env,
+            }
+        }
+
+        fn run(&self, step: Step) -> Result<ExitCode> {
+            edge_with(step, &self.env, &self.paths)
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_step_passes_against_fakes() {
+        let fakes = Fakes::new("edge-greeting v0.1.0\\nserde v1\\n", true);
+        for step in Step::value_variants() {
+            assert_eq!(
+                fakes.run(*step).expect("the step holds"),
+                ExitCode::SUCCESS,
+                "{step:?}"
+            );
+        }
+        let toml = read_or_empty(&fakes.paths.temp.join("edge-bundle/wrangler.toml"));
+        assert!(toml.contains("binding = \"EDGE_KV\""), "{toml}");
+        let vars = read_or_empty(&fakes.paths.temp.join("edge-bundle-do/.dev.vars"));
+        assert_eq!(vars, "EDGE_PUBLISH_SECRET=ci-publish-secret\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_step_names_its_check() {
+        let fakes = Fakes::new("edge-greeting v0.1.0\\nhyper v1\\n", false);
+        let error = fakes.run(Step::NativeFree).expect_err("hyper");
+        assert!(error.to_string().contains("hyper v1"), "{error}");
+        let error = fakes.run(Step::Build).expect_err("build fails");
+        assert!(error.to_string().contains("autumn build failed"), "{error}");
+        let mut env = fakes.env.clone();
+        env.npx = "/no/such/npx".to_owned();
+        let error = workerd(&env, &fakes.paths).expect_err("no npx");
+        assert!(error.to_string().contains("starting wrangler"), "{error}");
+        env = fakes.env.clone();
+        env.kv = fake_bundle("");
+        let error = workerd(&env, &fakes.paths).expect_err("no security header");
+        assert!(error.to_string().contains("security headers"), "{error}");
+        env = fakes.env.clone();
+        env.durable_object = fake_durable_object("other-secret", "greeting: acme note");
+        let error = workerd_do(&env, &fakes.paths).expect_err("wrong secret");
+        assert!(error.to_string().contains("refused"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_origin_starts_when_it_does_not_answer() {
+        let mut fakes = Fakes::new("", true);
+        fakes.env.origin = fake_origin(1);
+        ensure_origin(&fakes.env, &fakes.paths).expect("it answers on the second poll");
+        assert!(fakes.paths.temp.join("edge-greeting.log").exists());
+        fakes.env.boot = Duration::ZERO;
+        fakes.env.origin = fake_origin(usize::MAX);
+        assert!(ensure_origin(&fakes.env, &fakes.paths).is_err());
+        let error = start(
+            &mut child("/no/such/program"),
+            &fakes.paths.temp.join("x.log"),
+            "nothing",
+        )
+        .expect_err("no program");
+        assert!(error.to_string().contains("starting nothing"), "{error}");
+        let error = start(
+            &mut child("true"),
+            &fakes.paths.temp.join("no/dir/x.log"),
+            "true",
+        )
+        .expect_err("no log dir");
+        assert!(error.to_string().contains("creating"), "{error}");
+    }
+
+    #[test]
+    fn the_ci_env_uses_the_job_ports() {
+        let env = Env::ci();
+        assert_eq!(
+            [env.origin, env.edge, env.kv, env.durable_object],
+            [
+                "127.0.0.1:3000",
+                "127.0.0.1:8787",
+                "127.0.0.1:8788",
+                "127.0.0.1:8789"
+            ]
+        );
+        assert_eq!(env.boot, Duration::from_mins(2));
     }
 
     #[test]
