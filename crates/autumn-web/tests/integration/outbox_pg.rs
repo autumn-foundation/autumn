@@ -697,6 +697,60 @@ mod docker_webhook_store {
         }
     }
 
+    /// A statement name and a match on its SQL text.
+    type StatementCheck = (&'static str, fn(&str) -> bool);
+
+    /// One pass over every statement a delivery can run: a delivered log, a
+    /// failed log that is then rewritten, and the subscription updates.
+    async fn run_every_delivery_statement(store: &SqlOutboundWebhookStore, n: usize) {
+        assert_eq!(store.get_subscriptions("pg.prep").await.unwrap().len(), 1);
+        let ok = format!("pg-prep-ok-{n}");
+        store.log_delivery(prep_log(&ok, None)).await.unwrap();
+        assert!(store.get_delivery_log(&ok).await.unwrap().is_some());
+        assert!(
+            store
+                .get_subscription("pg-prep-sub")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        store.log_delivery(prep_log(&ok, Some(200))).await.unwrap();
+        store
+            .reactivate_failed_subscription("pg-prep-sub")
+            .await
+            .unwrap();
+
+        let failed = format!("pg-prep-failed-{n}");
+        store
+            .log_delivery(prep_log(&failed, Some(500)))
+            .await
+            .unwrap();
+        store
+            .replace_delivery_log(prep_log(&failed, None))
+            .await
+            .unwrap();
+        store
+            .reset_subscription_failures("pg-prep-sub")
+            .await
+            .unwrap();
+    }
+
+    /// The SQL text of each statement the pool's one connection keeps.
+    async fn prepared_statements(
+        pool: &diesel_async::pooled_connection::deadpool::Pool<diesel_async::AsyncPgConnection>,
+    ) -> Vec<String> {
+        use diesel_async::RunQueryDsl as _;
+
+        let mut conn = pool.get().await.unwrap();
+        diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+            .load::<PreparedText>(&mut *conn)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.statement)
+            .collect()
+    }
+
     /// Every statement a delivery runs (subscription reads, log read, the
     /// two log upserts, the failure count, the reset and the reactivation)
     /// is prepared once on a connection and kept, not prepared and closed
@@ -704,9 +758,9 @@ mod docker_webhook_store {
     #[tokio::test]
     #[ignore = "requires Docker (testcontainers)"]
     async fn pg_sql_webhook_store_delivery_statements_stay_prepared() {
+        use diesel_async::AsyncPgConnection;
         use diesel_async::pooled_connection::AsyncDieselConnectionManager;
         use diesel_async::pooled_connection::deadpool::Pool;
-        use diesel_async::{AsyncPgConnection, RunQueryDsl as _};
 
         let db = autumn_web::test::TestDb::shared().await;
         SqlOutboundWebhookStore::new(db.pool())
@@ -734,50 +788,11 @@ mod docker_webhook_store {
             .unwrap();
 
         for n in 0..3 {
-            assert_eq!(store.get_subscriptions("pg.prep").await.unwrap().len(), 1);
-            let ok = format!("pg-prep-ok-{n}");
-            store.log_delivery(prep_log(&ok, None)).await.unwrap();
-            assert!(store.get_delivery_log(&ok).await.unwrap().is_some());
-            assert!(
-                store
-                    .get_subscription("pg-prep-sub")
-                    .await
-                    .unwrap()
-                    .is_some()
-            );
-            store.log_delivery(prep_log(&ok, Some(200))).await.unwrap();
-            store
-                .reactivate_failed_subscription("pg-prep-sub")
-                .await
-                .unwrap();
-
-            let failed = format!("pg-prep-failed-{n}");
-            store
-                .log_delivery(prep_log(&failed, Some(500)))
-                .await
-                .unwrap();
-            store
-                .replace_delivery_log(prep_log(&failed, None))
-                .await
-                .unwrap();
-            store
-                .reset_subscription_failures("pg-prep-sub")
-                .await
-                .unwrap();
+            run_every_delivery_statement(&store, n).await;
         }
 
-        let mut conn = single.get().await.unwrap();
-        let prepared: Vec<String> =
-            diesel::sql_query("SELECT statement FROM pg_prepared_statements")
-                .load::<PreparedText>(&mut *conn)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|row| row.statement)
-                .collect();
-        let subscriptions = "SELECT id, target_url, event_topics, secret, status, \
-                             consecutive_failures FROM autumn_webhook_subscriptions WHERE";
-        let checks: [(&str, fn(&str) -> bool); 8] = [
+        let prepared = prepared_statements(&single).await;
+        let checks: [StatementCheck; 8] = [
             ("active subscriptions", |s| {
                 s.ends_with("WHERE status = 'active' ORDER BY id")
             }),
@@ -805,10 +820,6 @@ mod docker_webhook_store {
                 s.contains("SET consecutive_failures = 0, status = CASE")
             }),
         ];
-        assert!(
-            prepared.iter().any(|s| s.starts_with(subscriptions)),
-            "subscription reads are prepared: {prepared:#?}"
-        );
         for (name, matches) in checks {
             let count = prepared.iter().filter(|s| matches(s)).count();
             assert_eq!(count, 1, "{name} is prepared once and kept: {prepared:#?}");
