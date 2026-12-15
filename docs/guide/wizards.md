@@ -22,6 +22,10 @@ src/wizards/mod.rs             # pub mod checkout;  (created or appended)
 tests/checkout_wizard.rs       # ignored integration test skeletons
 ```
 
+It also adds `serde` and `validator` to `[dependencies]` in `Cargo.toml`
+when they are missing: the step structs derive `Serialize`, `Deserialize`
+and `Validate`, and `autumn new` ships neither crate.
+
 Mount the routes and add `mod wizards;` in `src/main.rs`:
 
 ```rust

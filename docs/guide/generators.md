@@ -2220,6 +2220,10 @@ src/wizards/mod.rs             # pub mod checkout;  (created or appended)
 tests/checkout_wizard.rs       # ignored integration test skeletons
 ```
 
+It also adds `serde` and `validator` to `[dependencies]` in `Cargo.toml`
+when they are missing: the step structs derive `Serialize`, `Deserialize`
+and `Validate`, and `autumn new` ships neither crate.
+
 Step names must be valid Rust identifiers (letters, digits, underscores;
 no hyphens). The names `confirm`, `commit`, and `cancel` are reserved. A
 minimum of two steps is required.
