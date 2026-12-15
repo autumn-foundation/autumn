@@ -807,6 +807,15 @@ name = "outbox_relay"
 harness = false
 required-features = ["postgres"]
 
+# Outbound webhook delivery workload for profilers: dispatches events through
+# the durable SQL webhook store and runs each delivery job (log reads and
+# writes, subscription reads and reset) to an HTTP mock. Needs a TLS-free
+# Postgres in DATABASE_URL. See the file header.
+[[bench]]
+name = "webhook_pg_deliver"
+harness = false
+required-features = ["postgres"]
+
 # Outbound webhook transport workload for profilers: POSTs webhook-shaped
 # requests to an in-process receiver through the pinned send a delivery makes,
 # or through the pooled send as a reference. See the file header.

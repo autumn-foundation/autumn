@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/webhook_pg_deliver
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 81,078
+blocks allocated: 327
+peak live bytes (whole run): 377,954
+
+         bytes      blocks  site
+
+        19,668          38  autumn_web::webhook_outbound::sql_store::write_log_on::{closure#0}
+         8,224           1  autumn_web::webhook_outbound::deliver_webhook_job
+         7,565          20  autumn_web::webhook_outbound::sql_store::log_with_outcome::{closure#0}::{closure#0}::{closure#0}
+         4,624           2  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::log_delivery
+         4,559          17  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::get_subscriptions::{closure#0}
+         4,360          20  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::get_delivery_log::{closure#0}
+         3,886          20  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::get_subscription::{closure#0}
+         3,623          46  <autumn_web::db::cached_sql::Cached as diesel::query_builder::QueryFragment>::collect_binds
+         3,564          17  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore>::update_subscription::{closure#0}
+         3,165           2  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::get_subscription
+         3,157           2  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::reactivate_failed_subscription
+         3,156           2  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::get_delivery_log
+         3,102           2  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::get_subscriptions
+         1,495          25  autumn_web::webhook_outbound::deliver_webhook_job::{closure#0}
+         1,344          26  <autumn_web::webhook_outbound::sql_store::SqlOutboundWebhookStore as autumn_web::webhook_outbound::OutboundWebhookHandler>::log_delivery::{closure#0}
+           905          11  <autumn_web::http_client::request::RequestBuilder>::header
+           819           0  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           708           5  webhook_pg_deliver::dispatch_and_deliver::{closure#0}
+           676           4  <autumn_web::http_client::mock::MockRegistry>::find_match
+           446          11  <futures_channel::mpsc::Sender>::start_send
