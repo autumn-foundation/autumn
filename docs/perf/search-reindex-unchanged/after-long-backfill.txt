@@ -1,0 +1,18 @@
+backfill fixture=sr_100000 variant=keep docs=20000
+wal_bytes_lsn=968612448
+ calls | rows  | buffers | disk  | dirtied | temp | wal_records | wal_fpi | wal_bytes 
+-------+-------+---------+-------+---------+------+-------------+---------+-----------
+    40 | 20000 | 4370436 | 58783 |   27947 |    0 |     1079456 |   23353 | 962353554
+(1 row)
+
+ n_tup_upd | n_tup_hot_upd | n_dead_tup 
+-----------+---------------+------------
+     20000 |          2960 |      20000
+(1 row)
+
+  heap  |   idx   | toast  | toast_idx 
+--------+---------+--------+-----------
+ 102610 | 3961978 | 102069 |    203719
+(1 row)
+
+toast_size=1502846976 gin_size=248242176

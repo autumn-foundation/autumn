@@ -484,6 +484,96 @@ async fn indexing_the_same_record_twice_stores_one_document() {
     assert_eq!(total, 1);
 }
 
+/// The live TOAST chunk ids of the documents table, and document `id`'s `updated_at`.
+async fn toast_chunks_and_updated_at(
+    pool: &Pool<autumn_web::RuntimeConnection>,
+    id: i64,
+) -> (String, String) {
+    #[derive(diesel::QueryableByName)]
+    struct Toast {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        toast: String,
+    }
+    #[derive(diesel::QueryableByName)]
+    struct Chunks {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        chunks: String,
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        updated_at: String,
+    }
+    let mut conn = pool.get().await.expect("conn");
+    let toast = diesel::sql_query(
+        "SELECT reltoastrelid::regclass::text AS toast FROM pg_class \
+         WHERE oid = 'autumn_search_documents'::regclass",
+    )
+    .get_result::<Toast>(&mut conn)
+    .await
+    .expect("toast relation")
+    .toast;
+    // The live chunks of the whole relation: the test indexes one document.
+    // Text columns and an inlined integer id, so the query also type-checks in
+    // the SQLite-feature build, where this suite compiles but does not run.
+    diesel::sql_query(format!(
+        "SELECT COALESCE(array_agg(DISTINCT t.chunk_id::bigint ORDER BY t.chunk_id::bigint), \
+                '{{}}')::text AS chunks, \
+                (SELECT updated_at::text FROM autumn_search_documents WHERE record_id = {id}) \
+                AS updated_at \
+         FROM {toast} t"
+    ))
+    .get_result::<Chunks>(&mut conn)
+    .await
+    .map(|row| (row.chunks, row.updated_at))
+    .expect("toast chunks")
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn reindexing_an_unchanged_document_keeps_its_stored_toast_and_bumps_updated_at() {
+    // A reindex of a document whose text did not change (a repository update
+    // to a column outside the index, or a backfill over a current index) must
+    // not write the large columns again: that is a new TOAST copy of the
+    // content, the fields and the tsvector, and a non-HOT update that puts
+    // every lexeme into the GIN index again. It must still bump `updated_at`,
+    // which the backfill watermark compares against.
+    let fixture = Fixture::start().await;
+    // Varied words so the body neither fits inline nor compresses inline.
+    let body = (0..3_000_u32).fold(String::new(), |mut body, i| {
+        use std::fmt::Write as _;
+        let _ = write!(body, "w{:x} ", i.wrapping_mul(2_654_435_761));
+        body
+    });
+    let record = article(1, "Rust web frameworks", &body);
+    fixture.index(&[doc(&record)]).await;
+    let (chunks_before, updated_before) = toast_chunks_and_updated_at(&fixture.pool, 1).await;
+    assert_ne!(
+        chunks_before, "{}",
+        "the fixture document must be TOASTed for this test to mean anything"
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    fixture.index(&[doc(&record)]).await;
+    let (chunks_after, updated_after) = toast_chunks_and_updated_at(&fixture.pool, 1).await;
+    assert_eq!(
+        chunks_after, chunks_before,
+        "an unchanged reindex must keep the stored TOAST values"
+    );
+    assert_ne!(
+        updated_after, updated_before,
+        "updated_at must still advance"
+    );
+    assert_eq!(fixture.search("frameworks").await, vec![1]);
+
+    // A changed body is written: new chunks, and the new text is searchable.
+    let changed = article(1, "Rust web frameworks", &format!("{body} zucchini"));
+    fixture.index(&[doc(&changed)]).await;
+    let (chunks_changed, _) = toast_chunks_and_updated_at(&fixture.pool, 1).await;
+    assert_ne!(
+        chunks_changed, chunks_before,
+        "a changed body must be rewritten"
+    );
+    assert_eq!(fixture.search("zucchini").await, vec![1]);
+}
+
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_duplicate_id_within_one_index_call_keeps_the_last_write() {
