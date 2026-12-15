@@ -1788,9 +1788,10 @@ impl PostgresSearchStore {
         // (the query filters `embedding_vec IS NOT NULL`) until a full
         // backfill happens to run. Rows written *after* this point stay in step
         // via `index()`, which keys on the physical column rather than on the
-        // mode.
+        // mode. The array casts straight to `vector`; its text form is `{…}`,
+        // which pgvector's input function rejects.
         diesel::sql_query(format!(
-            "UPDATE {DOCUMENTS_TABLE} SET embedding_vec = embedding::text::vector \
+            "UPDATE {DOCUMENTS_TABLE} SET embedding_vec = embedding::vector \
              WHERE embedding IS NOT NULL AND embedding_vec IS NULL \
                AND array_length(embedding, 1) = {dimensions}"
         ))

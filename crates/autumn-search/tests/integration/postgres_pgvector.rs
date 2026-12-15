@@ -32,37 +32,13 @@ struct Fixture {
 
 impl Fixture {
     async fn start(dimensions: usize) -> Self {
-        let container = Postgres::default()
-            .with_name("pgvector/pgvector")
-            .with_tag("pg16")
-            .with_cmd([
-                "-c",
-                "shared_preload_libraries=pg_stat_statements",
-                "-c",
-                "pg_stat_statements.track=all",
-            ])
-            .start()
-            .await
-            .expect("failed to start pgvector container");
-        let host = container.get_host().await.expect("host");
-        let port = container.get_host_port_ipv4(5432).await.expect("port");
-        let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-
-        let manager = AsyncDieselConnectionManager::<autumn_web::RuntimeConnection>::new(&url);
-        let pool = Pool::builder(manager).max_size(2).build().expect("pool");
-
-        let store = Arc::new(PostgresSearchStore::new(Some(dimensions)));
-        store.install_pool(pool.clone());
-        store
-            .ensure_index(&Self::definition())
-            .await
-            .expect("ensure_index");
+        let (container, pool) = pgvector_postgres().await;
+        let store = store_on(&pool, Some(dimensions)).await;
         assert_eq!(
             store.vector_mode(),
             Some(autumn_search::VectorMode::PgVector { dimensions }),
             "the pgvector image must resolve pgvector mode"
         );
-
         Self {
             store,
             pool,
@@ -90,6 +66,45 @@ impl Fixture {
             .map(|hit| (hit.id, hit.score))
             .collect()
     }
+}
+
+async fn pgvector_postgres() -> (
+    testcontainers::ContainerAsync<Postgres>,
+    Pool<autumn_web::RuntimeConnection>,
+) {
+    let container = Postgres::default()
+        .with_name("pgvector/pgvector")
+        .with_tag("pg16")
+        .with_cmd([
+            "-c",
+            "shared_preload_libraries=pg_stat_statements",
+            "-c",
+            "pg_stat_statements.track=all",
+        ])
+        .start()
+        .await
+        .expect("failed to start pgvector container");
+    let host = container.get_host().await.expect("host");
+    let port = container.get_host_port_ipv4(5432).await.expect("port");
+    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+    let manager = AsyncDieselConnectionManager::<autumn_web::RuntimeConnection>::new(&url);
+    let pool = Pool::builder(manager).max_size(2).build().expect("pool");
+    (container, pool)
+}
+
+/// A store booted on `pool` as an app boots it: `ensure_index` resolves the
+/// vector mode from `dimensions` and what the database has.
+async fn store_on(
+    pool: &Pool<autumn_web::RuntimeConnection>,
+    dimensions: Option<usize>,
+) -> Arc<PostgresSearchStore> {
+    let store = Arc::new(PostgresSearchStore::new(dimensions));
+    store.install_pool(pool.clone());
+    store
+        .ensure_index(&Fixture::definition())
+        .await
+        .expect("ensure_index");
+    store
 }
 
 fn embedded(id: i64, embedding: Vec<f32>) -> IndexedDocument {
@@ -263,5 +278,48 @@ async fn a_filtered_query_reads_each_stored_vector_once() {
         knn.buffers <= 3 * rows,
         "{} buffers for {rows} rows: each row's vector must be read once",
         knn.buffers
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn embeddings_written_in_array_mode_are_adopted_when_pgvector_turns_on() {
+    // An app that ran without `embedding_dimensions` stored its embeddings in
+    // the portable `double precision[]` column only. Setting the dimensions
+    // later turns pgvector mode on, and boot copies those embeddings into
+    // `embedding_vec` so they stay visible to k-NN without a backfill.
+    let (_container, pool) = pgvector_postgres().await;
+    let array_store = store_on(&pool, None).await;
+    assert_eq!(
+        array_store.vector_mode(),
+        Some(autumn_search::VectorMode::Array)
+    );
+    array_store
+        .index(
+            &Fixture::definition(),
+            &[
+                embedded(1, vec![1.0, 0.0, 0.0]),
+                embedded(2, vec![0.0, 1.0, 0.0]),
+            ],
+        )
+        .await
+        .expect("index in array mode");
+
+    let store = store_on(&pool, Some(3)).await;
+    assert_eq!(
+        store.vector_mode(),
+        Some(autumn_search::VectorMode::PgVector { dimensions: 3 })
+    );
+    let hits = store
+        .vector_search(
+            &Fixture::definition(),
+            &VectorQuery::new(vec![1.0, 0.0, 0.0], 2),
+        )
+        .await
+        .expect("vector search");
+    assert_eq!(
+        hits.iter().map(|hit| hit.id).collect::<Vec<_>>(),
+        vec![1, 2],
+        "both array-mode embeddings must be adopted into embedding_vec"
     );
 }

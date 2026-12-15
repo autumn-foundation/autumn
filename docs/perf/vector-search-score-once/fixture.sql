@@ -74,9 +74,7 @@ SELECT 'products', i, 't' || lpad((1 + i % 40)::text, 2, '0'), 'english',
        to_tsvector('english', 'p' || i), NULL, now()
 FROM generate_series(1, :n / 4) i;
 
--- try_enable_pgvector's adoption UPDATE and index. The shipped UPDATE casts through
--- text (`embedding::text::vector`), which pgvector rejects ("Vector contents must
--- start with \"[\""); the fixture casts the array directly.
+-- try_enable_pgvector's adoption UPDATE and index, verbatim.
 UPDATE autumn_search_documents SET embedding_vec = embedding::vector
  WHERE embedding IS NOT NULL AND embedding_vec IS NULL
    AND array_length(embedding, 1) = :dims;
