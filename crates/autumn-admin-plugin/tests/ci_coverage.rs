@@ -18,15 +18,18 @@ fn tests_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
 }
 
-/// Return the CI workflow text, then the runs of the Docker sweep, which
-/// the `test-docker` job runs through `cargo xtask docker-sweep`.
+/// Return the CI workflow text, then the runs of the Docker sweep and of the
+/// `SQLite` suites, which ci.yml runs through `cargo xtask docker-sweep` and
+/// `cargo xtask sqlite`.
 fn workflow() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .expect("read .github/workflows/ci.yml");
     let sweep = std::fs::read_to_string(root.join("xtask/src/docker_sweep.rs"))
         .expect("read xtask/src/docker_sweep.rs");
-    format!("{ci}\n{sweep}")
+    let sqlite = std::fs::read_to_string(root.join("xtask/src/sqlite_runtime.rs"))
+        .expect("read xtask/src/sqlite_runtime.rs");
+    format!("{ci}\n{sweep}\n{sqlite}")
 }
 
 /// Return the name of every test binary that holds an `#[ignore]`d test.
@@ -70,7 +73,7 @@ fn every_ignored_test_binary_is_named_in_ci() {
     assert!(
         missing.is_empty(),
         "these autumn-admin-plugin test binaries hold `#[ignore]`d tests but no \
-         `--test <name>` line in .github/workflows/ci.yml or xtask/src/docker_sweep.rs, so CI never runs them \
+         `--test <name>` line in .github/workflows/ci.yml, xtask/src/docker_sweep.rs or xtask/src/sqlite_runtime.rs, so CI never runs them \
          (this crate gets no bare `--ignored` sweep — see CLAUDE.md):\n  {}",
         missing.join("\n  ")
     );
@@ -104,7 +107,7 @@ fn every_ci_named_admin_plugin_test_binary_exists() {
     missing.dedup();
     assert!(
         missing.is_empty(),
-        "ci.yml or the Docker sweep names these autumn-admin-plugin test binaries, \
+        "ci.yml, the Docker sweep or the SQLite suites name these autumn-admin-plugin test binaries, \
          but tests/<name>.rs does not exist:\n  {}",
         missing.join("\n  ")
     );

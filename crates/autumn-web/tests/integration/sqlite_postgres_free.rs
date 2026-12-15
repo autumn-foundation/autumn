@@ -1,13 +1,14 @@
 //! A `SQLite` build links no Postgres client (issue #2605).
 //!
 //! `db` is the shared database layer. `postgres` adds the Postgres client.
-//! `sqlite` builds on `db` only. These tests read the manifests, ci.yml and
-//! the feature-combination script.
+//! `sqlite` builds on `db` only. These tests read the manifests, ci.yml,
+//! `xtask/src/sqlite_runtime.rs` and the feature-combination script.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Crates that only the Postgres backend needs. ci.yml greps for the same set.
+/// Crates that only the Postgres backend needs. `cargo xtask sqlite
+/// sqlite-only` refuses the same set.
 const POSTGRES_CRATES: &[&str] = &[
     "pq-sys",
     "pq-src",
@@ -182,28 +183,38 @@ fn shared_diesel_entries_do_not_enable_postgres() {
 
 #[test]
 fn ci_builds_and_checks_the_pure_sqlite_graph() {
+    // ci.yml sets the features and runs `cargo xtask sqlite sqlite-only`,
+    // which runs clippy, reads the tree and grades it.
     let ci = read(".github/workflows/ci.yml");
+    assert!(
+        ci.contains("run: cargo xtask sqlite sqlite-only"),
+        "ci.yml must run `cargo xtask sqlite sqlite-only`"
+    );
+    let xtask = read("xtask/src/sqlite_runtime.rs");
     for line in [
         r#"cargo clippy -p autumn-web --no-default-features --features "$SQLITE_ONLY_FEATURES" --lib"#,
         r#"cargo tree -p autumn-web --no-default-features --features "$SQLITE_ONLY_FEATURES""#,
-        r#"grep -q '^libsqlite3-sys ' "$tree""#,
+        r#"name == "libsqlite3-sys""#,
     ] {
-        assert!(ci.contains(line), "ci.yml must run `{line}`");
+        assert!(
+            xtask.contains(line),
+            "the sqlite-only check must run `{line}`"
+        );
     }
-    let grep = ci
-        .lines()
-        .find(|l| l.contains("if grep -E '^(") && l.contains(r#""$tree""#))
-        .expect("ci.yml must grep the tree for Postgres crates");
-    let alternation = grep
-        .split_once("'^(")
-        .and_then(|(_, rest)| rest.split_once(") '"))
-        .map(|(names, _)| names)
-        .expect("the CI grep must be `'^(a|b|...) '`");
-    let grepped: BTreeSet<&str> = alternation.split('|').collect();
+    let list = xtask
+        .split_once("pub const POSTGRES_CRATES: &[&str] = &[")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .map(|(list, _)| list)
+        .expect("the xtask must list POSTGRES_CRATES");
+    let listed: BTreeSet<&str> = list
+        .split(',')
+        .map(|name| name.trim().trim_matches('"'))
+        .filter(|name| !name.is_empty())
+        .collect();
     let expected: BTreeSet<&str> = POSTGRES_CRATES.iter().copied().collect();
     assert_eq!(
-        grepped, expected,
-        "the CI grep and POSTGRES_CRATES must match"
+        listed, expected,
+        "the xtask's POSTGRES_CRATES and this file's must match"
     );
 }
 
