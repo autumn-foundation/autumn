@@ -11,8 +11,10 @@ mod conformance;
 mod coverage;
 mod docker_sweep;
 mod docs;
+mod edge;
 mod feature_lanes;
 mod host;
+mod http;
 mod journey;
 mod lanes;
 #[cfg(test)]
@@ -132,6 +134,13 @@ enum Command {
         #[arg(value_enum)]
         phase: journey::Phase,
     },
+    /// Run one step of the `edge-conformance` job of `ci.yml`, e.g.
+    /// `workerd`. The steps run in order on one runner.
+    Edge {
+        /// The step.
+        #[arg(value_enum)]
+        step: edge::Step,
+    },
     /// Run one scripted step of the `sqlite-runtime` job of `ci.yml`, e.g.
     /// `fleet` or `sqlite-only`.
     Sqlite {
@@ -229,6 +238,7 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::Coverage { lane } => coverage::coverage(&lane),
         Command::Journey { phase } => journey::journey(phase),
         Command::Sqlite { suite } => sqlite_runtime::sqlite(&suite),
+        Command::Edge { step } => edge::edge(step),
         Command::Script { name, args } => run_script(root, &name, &args),
         Command::Check { name, args } => {
             let name = name.trim_start_matches("check-");

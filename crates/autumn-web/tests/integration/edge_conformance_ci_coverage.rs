@@ -135,22 +135,40 @@ fn ci_yml() -> String {
         .replace('\r', "")
 }
 
+/// The source of `cargo xtask edge`, which runs the scripted steps of the
+/// job.
+fn edge_xtask() -> String {
+    std::fs::read_to_string(workspace_root().join("xtask/src/edge.rs"))
+        .expect("read xtask/src/edge.rs")
+        .replace('\r', "")
+}
+
+fn assert_has(text: &str, needles: &[&str], what: &str) {
+    for needle in needles {
+        assert!(
+            text.contains(needle),
+            "{what} must contain `{needle}`:\n{text}"
+        );
+    }
+}
+
 /// AC-1 of #1790: one `autumn build` makes the capsule. The job must run the
 /// real CLI on the example and check that the artifact exists.
 #[test]
 fn edge_conformance_job_runs_autumn_build_and_checks_the_artifact() {
     let step = edge_conformance_step(&ci_yml(), "autumn build emits the capsule");
-
-    for needle in [
-        "working-directory: examples/edge-greeting",
-        "-p autumn-cli --bin autumn -- build --debug --edge",
-        "test -s ../../target/wasm32-wasip1/release/edge-capsule.wasm",
-    ] {
-        assert!(
-            step.contains(needle),
-            "the step must contain `{needle}`:\n{step}"
-        );
-    }
+    assert_has(&step, &["run: cargo xtask edge build\n"], "the step");
+    assert_has(
+        &edge_xtask(),
+        &[
+            r#"app: root.join("examples/edge-greeting"),"#,
+            r#"let mut args = vec!["run", "-q", "-p", "autumn-cli", "--bin", "autumn", "--"];"#,
+            r#"["build", "--debug", "--edge"]"#,
+            r#".join("wasm32-wasip1/release/edge-capsule.wasm")"#,
+            "check_capsule(&capsule)",
+        ],
+        "xtask/src/edge.rs",
+    );
 }
 
 /// AC-1 of #1790 for an embed build. The step removes the artifact first, so
@@ -158,16 +176,14 @@ fn edge_conformance_job_runs_autumn_build_and_checks_the_artifact() {
 #[test]
 fn edge_conformance_job_runs_autumn_build_embed_and_checks_the_artifact() {
     let step = edge_conformance_step(&ci_yml(), "autumn build --embed emits the capsule");
-
-    for needle in [
-        "working-directory: examples/edge-greeting",
-        "rm -f ../../target/wasm32-wasip1/release/edge-capsule.wasm",
-        "-p autumn-cli --bin autumn -- build --debug --embed --edge",
-        "test -s ../../target/wasm32-wasip1/release/edge-capsule.wasm",
-    ] {
-        assert!(
-            step.contains(needle),
-            "the step must contain `{needle}`:\n{step}"
-        );
-    }
+    assert_has(&step, &["run: cargo xtask edge build-embed\n"], "the step");
+    assert_has(
+        &edge_xtask(),
+        &[
+            "let _ = std::fs::remove_file(&capsule);",
+            r#"["build", "--debug", "--embed", "--edge"]"#,
+            "check_capsule(&capsule)",
+        ],
+        "xtask/src/edge.rs",
+    );
 }
