@@ -3771,6 +3771,9 @@ the alarm with chance at most `--significance` however long the stream. Exits
 2 on the alarm, 0 at the end of the stream or `--max-requests`. On exit 2 run
 `autumn canary rollback` inside the canary (`kubectl exec`); `--rollback`
 writes the flag only in the directory the watch runs in.
+The stable log is read once, so it can come from a command
+(`--baseline <(kubectl logs deploy/shop-stable)`, or `--baseline -` when the
+canary is a file); only one side can be `-`.
 
 **New errors** — `autumn logs triage --log canary.log --baseline stable.log`
 groups WARN/ERROR events into families (digit-holding words masked, templates

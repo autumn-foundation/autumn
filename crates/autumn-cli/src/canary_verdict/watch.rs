@@ -49,7 +49,8 @@ const RATIOS: [f64; 10] = [1.25, 1.5, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0, 100.0, 10
 
 /// Options for `autumn canary watch`.
 pub struct WatchOptions<'a> {
-    /// Request log of the stable version (a file: it is read twice).
+    /// Request log of the stable version: a file, a pipe, or `-` for
+    /// standard input. It is read once.
     pub baseline: &'a Path,
     /// Request log of the canary. `-` reads standard input.
     pub candidate: &'a Path,
@@ -98,9 +99,8 @@ pub enum WatchError {
     },
     /// The stable log held no latency.
     Empty,
-    /// The stable log was given as `-`; it is read twice, so it must be a
-    /// file.
-    BaselineStdin,
+    /// Both logs were given as `-`: standard input can feed only one.
+    BothStdin,
     /// An option was outside `(0, 1)`.
     OutOfRange { option: &'static str, value: f64 },
 }
@@ -114,9 +114,9 @@ impl fmt::Display for WatchError {
                 "the baseline log holds no latency (expected a number, a JSON line \
                  with `duration_ms`, or a `duration_ms: ` / `duration_ms=` pair per line)"
             ),
-            Self::BaselineStdin => write!(
+            Self::BothStdin => write!(
                 f,
-                "the baseline log must be a file (it is read twice); only --candidate may be `-`"
+                "--baseline and --candidate cannot both be `-` (standard input)"
             ),
             Self::OutOfRange { option, value } => {
                 write!(
@@ -157,9 +157,22 @@ fn open(path: &Path, which: &'static str) -> Result<std::io::BufReader<std::fs::
         .map_err(|source| WatchError::Read { which, source })
 }
 
-/// Reads the stable log twice: once into a sketch for an estimate of the
-/// slow quantile, once to settle the threshold on an observed latency and
-/// count the requests above it exactly.
+/// Reads the stable log at `path` once. See [`read_baseline_from`].
+///
+/// # Errors
+///
+/// [`WatchError::Read`] when the file cannot be read, [`WatchError::Empty`]
+/// when it holds no latency.
+pub fn read_baseline(path: &Path, quantile: f64, accuracy: f64) -> Result<Baseline, WatchError> {
+    read_baseline_from(open(path, "baseline")?, quantile, accuracy)
+}
+
+/// Reads a stable log once, so it can be a pipe (`<(kubectl logs …)`, a
+/// fifo, standard input) as well as a file.
+///
+/// The sketch gives an estimate of the slow quantile. The latencies are
+/// kept (8 bytes per request) to settle the threshold on an observed
+/// latency and count the requests above it exactly.
 ///
 /// The sketch's estimate can sit just under a value many requests share (a
 /// log massed at 20 ms reads about 19.9 ms), and counting against it would
@@ -169,21 +182,15 @@ fn open(path: &Path, which: &'static str) -> Result<std::io::BufReader<std::fs::
 ///
 /// # Errors
 ///
-/// [`WatchError::Read`] when the file cannot be read, [`WatchError::Empty`]
+/// [`WatchError::Read`] when the log cannot be read, [`WatchError::Empty`]
 /// when it holds no latency.
-pub fn read_baseline(path: &Path, quantile: f64, accuracy: f64) -> Result<Baseline, WatchError> {
-    let read = |source| WatchError::Read {
-        which: "baseline",
-        source,
-    };
+pub fn read_baseline_from(
+    reader: impl BufRead,
+    quantile: f64,
+    accuracy: f64,
+) -> Result<Baseline, WatchError> {
     let mut sketch = DdSketch::new(accuracy);
-    for request in requests(open(path, "baseline")?) {
-        if let Some((ms, _)) = request.map_err(read)? {
-            sketch.observe(ms);
-        }
-    }
-    let estimate = sketch.quantile(quantile).ok_or(WatchError::Empty)?;
-    let cap = estimate * (1.0 + accuracy);
+    let mut latencies = Vec::new();
     let mut baseline = Baseline {
         requests: 0,
         threshold_ms: 0.0,
@@ -192,21 +199,31 @@ pub fn read_baseline(path: &Path, quantile: f64, accuracy: f64) -> Result<Baseli
         with_status: 0,
         server_errors: 0,
     };
-    for request in requests(open(path, "baseline")?) {
-        let Some((ms, status)) = request.map_err(read)? else {
+    for request in requests(reader) {
+        let request = request.map_err(|source| WatchError::Read {
+            which: "baseline",
+            source,
+        })?;
+        let Some((ms, status)) = request else {
             continue;
         };
+        sketch.observe(ms);
+        latencies.push(ms);
         baseline.requests += 1;
-        if ms > cap {
-            baseline.slow += 1;
-        } else {
-            baseline.threshold_ms = baseline.threshold_ms.max(ms);
-        }
         if let Some(status) = status {
             baseline.with_status += 1;
             if errors::is_server_error(status) {
                 baseline.server_errors += 1;
             }
+        }
+    }
+    let estimate = sketch.quantile(quantile).ok_or(WatchError::Empty)?;
+    let cap = estimate * (1.0 + accuracy);
+    for ms in latencies {
+        if ms > cap {
+            baseline.slow += 1;
+        } else {
+            baseline.threshold_ms = baseline.threshold_ms.max(ms);
         }
     }
     Ok(baseline)
@@ -655,10 +672,15 @@ fn watch(opts: &WatchOptions<'_>) -> Result<i32, WatchError> {
             return Err(WatchError::OutOfRange { option, value });
         }
     }
-    if opts.baseline == Path::new("-") {
-        return Err(WatchError::BaselineStdin);
+    let stdin = Path::new("-");
+    if opts.baseline == stdin && opts.candidate == stdin {
+        return Err(WatchError::BothStdin);
     }
-    let baseline = read_baseline(opts.baseline, opts.slow_quantile, opts.accuracy)?;
+    let baseline = if opts.baseline == stdin {
+        read_baseline_from(std::io::stdin().lock(), opts.slow_quantile, opts.accuracy)?
+    } else {
+        read_baseline(opts.baseline, opts.slow_quantile, opts.accuracy)?
+    };
     let mut watch = Watch::new(baseline, opts.significance).with_warmup(opts.warmup);
     let read = |source| WatchError::Read {
         which: "candidate",
