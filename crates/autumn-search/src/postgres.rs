@@ -788,41 +788,65 @@ fn score_threshold_sql(score_expr: &str, min_score: Option<f32>, next_param: &mu
     sql
 }
 
-/// The pgvector `ORDER BY`, which decides whether the ivfflat index may serve
-/// the query — and for a **filtered** query it must not.
+/// The pgvector k-NN statement, with `predicate` (from [`filter_sql`]) in the
+/// scan and `$1` index name, `$2` query vector, then the threshold and limit
+/// parameters taken from `next_param`.
 ///
-/// ivfflat picks its candidate lists by distance BEFORE the `WHERE` clause
-/// runs, so a selective tenant or visibility predicate can leave the probed
-/// lists holding few or none of the rows the caller is allowed to see. The
-/// query then returns short, or empty, while qualifying neighbours sit in
-/// unprobed lists. That is a wrong answer to an authorization-scoped query
-/// rather than an approximate one, and it would diverge from the array
-/// backend, which the two suites assert implements the same contract.
+/// Each row's distance is computed **once**. `embedding_vec` is stored out of
+/// line (TOAST) at any realistic width (768 dims is 3 KB), so every evaluation
+/// of `<=>` fetches the vector again through the TOAST index; naming the
+/// distance in the `WHERE`, the select list and the `ORDER BY` separately
+/// tripled that read.
 ///
-/// Ordering by the derived similarity is opaque to the planner, so it forces
-/// an exact scan: slower, and right. An unfiltered query keeps the
-/// index-friendly `<=>` form, which is where the fast path actually pays.
-fn pgvector_order_by(filtered: bool) -> String {
+/// **Filtered** queries must not be served by the ivfflat index. ivfflat picks
+/// its candidate lists by distance before the `WHERE` clause runs, so a
+/// selective tenant or visibility predicate can leave the probed lists holding
+/// few or none of the rows the caller may see, returning short or empty while
+/// qualifying neighbours sit in unprobed lists. That is a wrong answer to an
+/// authorization-scoped query, not merely an approximate one. Ordering the
+/// output of an `OFFSET 0` subquery is opaque to the planner, so the scan is
+/// exact; the subquery also computes the score once, and the outer `WHERE`
+/// drops NaN scores before `LIMIT`.
+///
+/// NaN comes from a zero-norm stored vector (an empty embed text), for which
+/// pgvector's `<=>` returns NaN. Postgres sorts NaN above every number, so
+/// under `DESC` those rows would take the first `LIMIT` slots and the
+/// Rust-side `is_finite` filter, which runs after `LIMIT`, could not give them
+/// back (#2313). Postgres also treats NaN as equal to itself, so `x <> 'NaN'`
+/// is the test that excludes it; a self-equality test keeps it.
+///
+/// **Unfiltered** queries keep the form ivfflat can serve: the inner query
+/// orders by the distance it selects. NaN sorts after every real distance
+/// under `ASC`, so a zero-norm row only fills a slot no real neighbour wanted,
+/// and the Rust-side filter drops it.
+fn pgvector_knn_sql(
+    filtered: bool,
+    predicate: &str,
+    min_score: Option<f32>,
+    next_param: &mut usize,
+) -> String {
+    const DISTANCE: &str = "(embedding_vec <=> $2::vector)";
+    const SCORE: &str = "(1 - (embedding_vec <=> $2::vector))::double precision";
     if filtered {
-        "ORDER BY (1 - (embedding_vec <=> $2::vector)) DESC, record_id ASC".to_owned()
+        let threshold = score_threshold_sql("score", min_score, next_param);
+        let limit_param = *next_param;
+        format!(
+            "SELECT record_id, score FROM (SELECT record_id, {SCORE} AS score \
+             FROM {DOCUMENTS_TABLE} WHERE index_name = $1 AND embedding_vec IS NOT NULL{predicate} \
+             OFFSET 0) AS scored WHERE score <> 'NaN'::double precision{threshold} \
+             ORDER BY score DESC, record_id ASC LIMIT ${limit_param}"
+        )
     } else {
-        "ORDER BY (embedding_vec <=> $2::vector) ASC, record_id ASC".to_owned()
+        let threshold = score_threshold_sql(SCORE, min_score, next_param);
+        let limit_param = *next_param;
+        format!(
+            "SELECT record_id, (1 - distance)::double precision AS score FROM \
+             (SELECT record_id, {DISTANCE} AS distance FROM {DOCUMENTS_TABLE} \
+             WHERE index_name = $1 AND embedding_vec IS NOT NULL{predicate}{threshold} \
+             ORDER BY {DISTANCE} ASC, record_id ASC LIMIT ${limit_param}) AS nearest \
+             ORDER BY distance ASC, record_id ASC"
+        )
     }
-}
-
-/// The pgvector similarity scan's `WHERE` predicate on the embedding column.
-///
-/// Beyond the NULL check, it excludes zero-norm stored vectors: pgvector's
-/// `<=>` returns NaN for them, and NaN sorts FIRST under `DESC`, so a
-/// filtered query's NaN rows would consume `LIMIT` slots ahead of valid
-/// neighbours — the Rust-side `is_finite` filter runs after `LIMIT` and
-/// cannot give those slots back (#2313). NaN is not equal to itself, so a
-/// self-equality test on the distance drops exactly the NaN rows. (The
-/// portable `autumn_search_cosine` yields 0 for zero-norm vectors rather
-/// than NaN, so the array predicate needs no such guard.)
-fn pgvector_embedding_predicate() -> String {
-    "embedding_vec IS NOT NULL AND (embedding_vec <=> $2::vector) = (embedding_vec <=> $2::vector)"
-        .to_owned()
 }
 
 /// References into `documents` keeping only ONE occurrence of each
@@ -1519,77 +1543,46 @@ impl SearchBackend for PostgresSearchStore {
             // tenant, a visibility allowlist, a `similar_to` self-exclusion.
             let filtered = query.filter != SearchFilter::default();
             // Both modes score cosine similarity, so the two orderings agree —
-            // pgvector's `<=>` is cosine distance, hence `1 - d`. The ordering differs
-            // deliberately: an ivfflat index can serve only `ORDER BY col <=> const
-            // ASC`. Ordering by the derived `1 - d` expression is opaque to the planner
-            // and forces an exact full scan, which would make the whole pgvector fast
-            // path buy nothing. So pgvector mode orders by distance ascending and
-            // converts to similarity only in the select list.
-            let (query_vector, distance, score_expr, order_by, embedding_predicate) = if pgvector {
+            // pgvector's `<=>` is cosine distance, hence `1 - d`.
+            let (query_vector, sql) = if pgvector {
                 (
                     vector_literal(&query.vector),
-                    "(embedding_vec <=> $2::vector)".to_owned(),
-                    "(1 - (embedding_vec <=> $2::vector))::double precision".to_owned(),
-                    // The ordering decides whether the ivfflat index can serve
-                    // this query, and for a filtered query it must not.
-                    //
-                    // ivfflat picks its candidate lists by distance before the
-                    // `WHERE` clause runs, so a selective tenant or visibility
-                    // predicate can leave the probed lists holding few or none of
-                    // the rows the caller may see, returning short or empty while
-                    // qualifying neighbours sit in unprobed lists. That is a wrong
-                    // answer to an authorization-scoped query, not merely an
-                    // approximate one, and it would differ from the array backend,
-                    // which the two suites assert implements the same contract.
-                    //
-                    // Ordering by the derived similarity is opaque to the planner,
-                    // so it forces an exact scan: slower, and right. An unfiltered
-                    // query keeps the index-friendly form, where the fast path pays.
-                    pgvector_order_by(filtered),
-                    pgvector_embedding_predicate(),
+                    pgvector_knn_sql(filtered, &predicate, query.min_score, &mut param),
                 )
             } else {
-                let expr = "autumn_search_cosine(embedding, $2::double precision[])".to_owned();
+                let score_expr = "autumn_search_cosine(embedding, $2::double precision[])";
+                // `unnest(a, b)` pads the shorter array with NULLs and silently
+                // mis-scores, so a width mismatch is excluded rather than ranked;
+                // pgvector's `<=>` errors instead, a documented divergence.
+                //
+                // The width is bound, not interpolated. It is the length of a
+                // caller-supplied vector, so formatting it mints a permanent
+                // prepared statement per distinct length in a cache that never
+                // evicts — the same unbounded growth the ids, limits, offsets, and
+                // score threshold are all bound to avoid. `array_length` returns
+                // `integer`, hence the cast.
+                let width_param = param;
+                param = param.saturating_add(1);
+                binds.push(Bound::BigInt(
+                    i64::try_from(query.vector.len()).unwrap_or(i64::MAX),
+                ));
+                let threshold = score_threshold_sql(score_expr, query.min_score, &mut param);
+                let limit_param = param;
                 (
                     array_literal(&query.vector),
-                    String::new(),
-                    expr.clone(),
-                    format!("ORDER BY {expr} DESC, record_id ASC"),
-                    // `unnest(a, b)` pads the shorter array with NULLs and silently
-                    // mis-scores, so a width mismatch is excluded rather than ranked;
-                    // pgvector's `<=>` errors instead, a documented divergence.
-                    //
-                    // The width is bound, not interpolated. It is the length of a
-                    // caller-supplied vector, so formatting it mints a permanent
-                    // prepared statement per distinct length in a cache that never
-                    // evicts — the same unbounded growth the ids, limits, offsets, and
-                    // score threshold are all bound to avoid. `array_length` returns
-                    // `integer`, hence the cast.
-                    {
-                        let slot = param;
-                        param = param.saturating_add(1);
-                        binds.push(Bound::BigInt(
-                            i64::try_from(query.vector.len()).unwrap_or(i64::MAX),
-                        ));
-                        format!(
-                            "embedding IS NOT NULL AND array_length(embedding, 1) = ${slot}::integer"
-                        )
-                    },
+                    format!(
+                        "SELECT record_id, {score_expr} AS score FROM {DOCUMENTS_TABLE} \
+                         WHERE index_name = $1 AND embedding IS NOT NULL \
+                         AND array_length(embedding, 1) = ${width_param}::integer\
+                         {predicate}{threshold} \
+                         ORDER BY {score_expr} DESC, record_id ASC LIMIT ${limit_param}"
+                    ),
                 )
             };
-            let _ = distance;
 
-            let threshold = score_threshold_sql(&score_expr, query.min_score, &mut param);
-
-            let limit_param = param;
             let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
             let rows = bind_all(
-                diesel::sql_query(format!(
-                    "SELECT record_id, {score_expr} AS score FROM {DOCUMENTS_TABLE} \
-                     WHERE index_name = $1 AND {embedding_predicate}{predicate}{threshold} \
-                     {order_by} LIMIT ${limit_param}"
-                ))
-                .into_boxed::<autumn_web::RuntimeBackend>(),
+                diesel::sql_query(sql).into_boxed::<autumn_web::RuntimeBackend>(),
                 [
                     Bound::Text(definition.name.to_owned()),
                     Bound::Text(query_vector),
@@ -2413,42 +2406,68 @@ mod tests {
 
     #[test]
     fn a_filtered_vector_query_does_not_let_ivfflat_decide_what_is_visible() {
-        // Unfiltered: order by DISTANCE so ivfflat can serve it. That form is
-        // the whole reason the fast path is worth having.
-        let open = pgvector_order_by(false);
-        assert!(open.contains("<=>"), "{open}");
-        assert!(open.contains("ASC, record_id ASC"), "{open}");
-
-        // Filtered: order by the DERIVED similarity, which the planner cannot
-        // serve from ivfflat, so the scan is exact. ivfflat probes lists
-        // before the WHERE clause runs, so a selective authorization filter
-        // can otherwise return short or empty while authorized neighbours sit
-        // in unprobed lists.
-        let scoped = pgvector_order_by(true);
+        // Unfiltered: the inner query orders by the DISTANCE it selects, the
+        // form ivfflat can serve.
+        let mut param = 3;
+        let open = pgvector_knn_sql(false, "", None, &mut param);
         assert!(
-            scoped.starts_with("ORDER BY (1 - "),
+            open.contains("ORDER BY (embedding_vec <=> $2::vector) ASC, record_id ASC LIMIT $3)"),
+            "{open}"
+        );
+
+        // Filtered: the outer query orders the output of an `OFFSET 0`
+        // subquery, which the planner cannot serve from ivfflat, so the scan
+        // is exact. ivfflat probes lists before the WHERE clause runs, so a
+        // selective authorization filter could otherwise return short or empty
+        // while authorized neighbours sit in unprobed lists.
+        let mut param = 4;
+        let scoped = pgvector_knn_sql(true, " AND tenant_id = $3", None, &mut param);
+        assert!(
+            scoped.contains("AND tenant_id = $3 OFFSET 0) AS scored")
+                && scoped.ends_with("ORDER BY score DESC, record_id ASC LIMIT $4"),
             "a filtered query must not be served by the approximate index: {scoped}"
         );
-        assert_ne!(open, scoped);
     }
 
     #[test]
-    fn the_pgvector_predicate_excludes_nan_scores_before_limit() {
+    fn a_pgvector_query_names_each_rows_distance_once() {
+        // `embedding_vec` is TOASTed at realistic widths, and every
+        // evaluation of `<=>` fetches it again. The filtered form computes it
+        // in the subquery's select list only; the unfiltered form names it in
+        // the select list and an `ORDER BY` the planner matches to it.
+        for filtered in [false, true] {
+            let mut param = 3;
+            let sql = pgvector_knn_sql(filtered, "", None, &mut param);
+            let scan_where = sql
+                .split(" WHERE ")
+                .nth(1)
+                .and_then(|rest| rest.split(" ORDER BY ").next())
+                .unwrap_or_default();
+            assert!(
+                !scan_where.contains("<=>"),
+                "the scan's WHERE must not evaluate the distance: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_pgvector_filtered_query_excludes_nan_scores_before_limit() {
         // Zero-norm stored vectors make pgvector's `<=>` return NaN, which
-        // sorts FIRST under `DESC` — on a filtered query they would consume
+        // Postgres sorts above every number, so under `DESC` they would take
         // `LIMIT` slots ahead of valid neighbours, and the Rust-side
         // `is_finite` filter runs too late to give those slots back (#2313).
-        // NaN is not equal to itself, so the predicate's self-equality test
-        // on the distance drops exactly the NaN rows, before ordering and
-        // limiting.
-        let predicate = pgvector_embedding_predicate();
+        // Postgres holds NaN equal to itself, so `<> 'NaN'` is the test.
+        let mut param = 4;
+        let sql = pgvector_knn_sql(true, " AND tenant_id = $3", Some(0.5), &mut param);
+        let nan = sql.find("score <> 'NaN'::double precision").expect(&sql);
+        let threshold = sql.find("AND score >= $4::double precision").expect(&sql);
+        let order = sql.find("ORDER BY score DESC").expect(&sql);
+        assert!(nan < order && threshold < order, "{sql}");
+        assert_eq!(param, 5, "the threshold takes one slot before the limit");
+        assert!(sql.ends_with("LIMIT $5"), "{sql}");
         assert!(
-            predicate.contains("embedding_vec IS NOT NULL"),
-            "{predicate}"
-        );
-        assert!(
-            predicate.contains("(embedding_vec <=> $2::vector) = (embedding_vec <=> $2::vector)"),
-            "NaN must be excluded by self-inequality: {predicate}"
+            !sql.contains("= (embedding_vec <=>"),
+            "a self-equality test keeps NaN in Postgres: {sql}"
         );
     }
 

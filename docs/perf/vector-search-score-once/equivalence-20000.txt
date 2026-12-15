@@ -1,0 +1,10 @@
+ requests | old_empty_new_not | finite_hits_old | finite_hits_new | nan_rows_old | nan_rows_new_unfiltered_tail | old_finite_not_prefix_of_new | new_finite_not_reference 
+----------+-------------------+-----------------+-----------------+--------------+------------------------------+------------------------------+--------------------------
+      209 |                91 |            1799 |            2992 |         1243 |                           10 |                            0 |                        0
+(1 row)
+
+ unfiltered_requests | old_new_differ 
+---------------------+----------------
+                  53 |              0
+(1 row)
+
