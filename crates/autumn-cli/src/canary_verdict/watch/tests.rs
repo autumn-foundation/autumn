@@ -363,12 +363,12 @@ fn run_exits_one_on_unreadable_inputs() {
     let tmp = tempfile::TempDir::new().unwrap();
     let stable = write(tmp.path(), "stable.log", &log(100, 3, 1));
     let missing = tmp.path().join("missing.log");
-    assert_eq!(run(&opts(Path::new("-"), &stable, None)), 1);
+    assert_eq!(run(&opts(Path::new("-"), Path::new("-"), None)), 1);
     assert_eq!(run(&opts(&missing, &stable, None)), 1);
     assert_eq!(run(&opts(&stable, &missing, None)), 1);
     assert_eq!(
-        WatchError::BaselineStdin.to_string(),
-        "the baseline log must be a file (it is read twice); only --candidate may be `-`"
+        WatchError::BothStdin.to_string(),
+        "--baseline and --candidate cannot both be `-` (standard input)"
     );
     assert!(WatchError::Empty.to_string().contains("no latency"));
     for (significance, slow_quantile) in [(0.0, 0.95), (1.0, 0.95), (0.01, 1.0), (0.01, f64::NAN)] {
@@ -387,4 +387,60 @@ fn run_exits_one_on_unreadable_inputs() {
         .to_string(),
         "--slow-quantile must be between 0 and 1 (exclusive), got 1.5"
     );
+}
+
+#[test]
+fn a_baseline_read_once_matches_the_same_log_from_a_file() {
+    // A pipe can be read only once. The baseline from a one-shot reader
+    // must equal the baseline from the same bytes on disk.
+    let body = log(10_000, 3, 1);
+    let tmp = tempfile::TempDir::new().unwrap();
+    let path = write(tmp.path(), "stable.log", &body);
+    let from_file = read_baseline(&path, 0.95, 0.01).unwrap();
+    let from_pipe = read_baseline_from(Cursor::new(body), 0.95, 0.01).unwrap();
+    assert_eq!(from_file, from_pipe);
+    assert_eq!(from_pipe.requests, 10_000);
+    assert_eq!(from_pipe.with_status, 10_000);
+    assert!(matches!(
+        read_baseline_from(Cursor::new("no latency\n"), 0.95, 0.01),
+        Err(WatchError::Empty)
+    ));
+}
+
+/// #4050: a stable log fed from a pipe (`<(kubectl logs …)`, a fifo,
+/// `/dev/stdin`) was opened twice. The second open read nothing, so the
+/// baseline had 0 requests and a canary answering only 500s got exit 0. On a
+/// fifo the second open blocked forever.
+#[cfg(unix)]
+#[test]
+fn a_baseline_from_a_named_pipe_still_raises_the_alarm() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let fifo = tmp.path().join("stable.fifo");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut stable = String::new();
+    for _ in 0..100 {
+        stable.push_str("{\"duration_ms\":1,\"status\":200}\n");
+    }
+    let mut bad = String::new();
+    for _ in 0..100 {
+        bad.push_str("{\"duration_ms\":50,\"status\":500}\n");
+    }
+    let canary = write(tmp.path(), "canary.log", &bad);
+    let writer = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || std::fs::write(fifo, stable))
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(run(&opts(&fifo, &canary, None)));
+    });
+    let code = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the watch must not block on a second open of the baseline pipe");
+    writer.join().unwrap().unwrap();
+    assert_eq!(code, EXIT_SLOWER);
 }

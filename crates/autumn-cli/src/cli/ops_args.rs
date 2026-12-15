@@ -156,8 +156,9 @@ pub enum CanaryCommands {
     ///       --max-requests 5000 --warmup 50 --slow-quantile 0.99
     #[command(verbatim_doc_comment)]
     Watch {
-        /// Request log of the stable version. Read twice, so it must be a
-        /// file.
+        /// Request log of the stable version. Read once, so a pipe works:
+        /// `<(kubectl logs …)`, or `-` for standard input when the canary
+        /// is a file.
         #[arg(long, value_name = "FILE")]
         baseline: PathBuf,
         /// Request log of the canary. `-` reads standard input.

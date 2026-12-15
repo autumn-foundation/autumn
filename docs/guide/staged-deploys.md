@@ -496,6 +496,21 @@ if [ "${PIPESTATUS[1]}" -eq 2 ]; then
 fi
 ```
 
+The stable log does not have to be on disk. It is read once, so it can come
+from a command too, with process substitution, a named pipe, or standard
+input when the canary is a file:
+
+```bash
+kubectl logs -f deploy/shop-canary | \
+    autumn canary watch --baseline <(kubectl logs deploy/shop-stable --since=1h) \
+        --candidate -
+zcat stable.log.gz | autumn canary watch --baseline - --candidate canary.log
+```
+
+Only one of `--baseline` and `--candidate` can be `-`. The stable log is held
+in memory while it is read (8 bytes per request, 80 MB for ten million), and
+the canary is streamed.
+
 The rollback runs inside the canary, because the replica watches its own
 `tmp/autumn-canary-rollback.json`. `--rollback` writes that file in the
 directory the command runs in, so use it only when the watch itself runs in
@@ -540,8 +555,7 @@ canary requests without testing them.
 
 The command exits `2` at the line that raised the alarm (`--rollback` also
 writes the local flag with the reason), `0` when the stream ends or `--max-requests` is
-reached without an alarm, and `1` when a log cannot be read. The stable log
-is read twice, so it must be a file. An exit `0` means the canary was not
+reached without an alarm, and `1` when a log cannot be read. An exit `0` means the canary was not
 shown worse in what was read, not that it was shown as good: give it a
 `--max-requests` that matches the bake, then run `verdict` on the whole log
 for the distribution-wide answer.

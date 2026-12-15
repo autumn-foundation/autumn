@@ -3604,6 +3604,34 @@ def _scan_options_only(tokens, i, node, path, flags, surface, runnable,
     return None
 
 
+def _fold_process_substitutions(tokens):
+    """Replace each `<( … )` / `>( … )` in an argv with the one word bash passes.
+
+    Bash runs the list inside a process substitution and hands the command a
+    path (`/dev/fd/63`), so to the command it is a single argument. The
+    tokenizer hands it back as `<` `(` … `)`, and the bare `<` read as a
+    redirection: `autumn canary watch --baseline <(kubectl logs …)` was
+    reported as `--baseline` with no value. The commands INSIDE are still
+    read, by `_in_substitutions`.
+    """
+    out, i = [], 0
+    while i < len(tokens):
+        if tokens[i] in ('<', '>') and i + 1 < len(tokens) \
+                and tokens[i + 1].startswith('('):
+            depth = 0
+            i += 1
+            while i < len(tokens):
+                depth += _paren_delta(tokens[i])
+                i += 1
+                if depth <= 0:
+                    break
+            out.append('/dev/fd/63')
+            continue
+        out.append(tokens[i])
+        i += 1
+    return out
+
+
 def resolve(tokens, surface, runnable=False, flags=None, reached=None):
     """Return the drifted command path, or None when the command resolves.
 
@@ -3629,6 +3657,7 @@ def resolve(tokens, surface, runnable=False, flags=None, reached=None):
     derive, never guessed — guessing makes `json` in `autumn routes --format
     json` look like a bad subcommand.
     """
+    tokens = _fold_process_substitutions(tokens)
     if not tokens:
         # `autumn` with nothing after it. The root takes a required subcommand
         # (`Usage: autumn <COMMAND>`, exit 2), so in a runnable line this is the
@@ -4377,6 +4406,15 @@ def self_test():
                f'a redirection cannot serve as the value in {form!r}: {hits}')
     expect(raw_opts('migrate --shard eu >/tmp/out', runnable=True) == [],
            'a real value followed by a redirection resolves')
+    # …but a PROCESS SUBSTITUTION is one: bash passes it as a path.
+    for form in ('migrate --shard <(cat shard) status',
+                 'migrate --shard >(tee log) status',
+                 'migrate --shard <(cat <(echo eu)) status'):
+        expect(raw_opts(form, runnable=True) == [],
+               f'a process substitution is the value in {form!r}: '
+               f'{raw_opts(form, runnable=True)}')
+    expect([k for _p, _o, k in raw_opts('migrate --shard < shard', runnable=True)]
+           == ['needsvalue'], '…while a plain `<` file is still a redirection')
     # …nor is another option, or the `--` terminator: clap reads those as the
     # next argument, not as the value. All three measured as "a value is
     # required for '--shard <NAME>'".
