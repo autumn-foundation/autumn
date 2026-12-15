@@ -142,20 +142,23 @@ pub fn grade_tree(tree: &str) -> Result<()> {
 
 /// Clippy, then the tree check, of autumn-web with `features`.
 fn sqlite_only(features: &str) -> Result<ExitCode> {
-    run_logged(
-        "sqlite-only",
-        &[SQLITE_ONLY_CLIPPY],
-        &[("SQLITE_ONLY_FEATURES", features)],
-    )?;
-    let words = expand(SQLITE_ONLY_TREE, &[("SQLITE_ONLY_FEATURES", features)])?;
-    let (program, args) = words.split_first().context("an empty command")?;
-    let tree = sh::cmd(program).args(args).echo().output()?;
+    sqlite_only_with("cargo", features)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// [`sqlite_only`], with `cargo` as the program of both commands.
+fn sqlite_only_with(cargo: &str, features: &str) -> Result<()> {
+    let vars = [("SQLITE_ONLY_FEATURES", features)];
+    let clippy = expand(SQLITE_ONLY_CLIPPY.line, &vars)?;
+    sh::cmd(cargo).args(&clippy[1..]).echo().run()?;
+    let tree = expand(SQLITE_ONLY_TREE, &vars)?;
+    let tree = sh::cmd(cargo).args(&tree[1..]).echo().output()?;
     if let Err(error) = grade_tree(&tree) {
         println!("::error::{error}");
         return Err(error);
     }
     println!("the SQLite-only tree links libsqlite3-sys and no Postgres crate");
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 
 /// The runs of `name`.
@@ -220,6 +223,44 @@ mod tests {
         }
         assert_eq!(suite("fleet").map(<[Run]>::len), Some(2));
         assert!(suite("nope").is_none());
+    }
+
+    /// A fake `cargo`: clippy passes, and `tree` prints `tree`.
+    #[cfg(unix)]
+    fn fake_cargo(dir: &std::path::Path, tree: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("cargo");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\nif [ \"$1\" = tree ]; then printf '{tree}'; fi\n"),
+        )
+        .expect("write the fake");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        path.display().to_string()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sqlite_only_runs_clippy_then_grades_the_tree() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let good = fake_cargo(dir.path(), "libsqlite3-sys v0.30.1\\n");
+        sqlite_only_with(&good, "sqlite").expect("a clean tree");
+        let bad = fake_cargo(dir.path(), "libsqlite3-sys v0.30.1\\npq-sys v0.6.0\\n");
+        let error = sqlite_only_with(&bad, "sqlite").expect_err("postgres");
+        assert!(error.to_string().contains("pq-sys"), "{error}");
+        let missing = dir.path().join("missing").display().to_string();
+        assert!(sqlite_only_with(&missing, "sqlite").is_err());
+    }
+
+    #[test]
+    fn sqlite_only_needs_its_features() {
+        if std::env::var_os("SQLITE_ONLY_FEATURES").is_none() {
+            let error = sqlite("sqlite-only").expect_err("no features");
+            assert!(
+                error.to_string().contains("SQLITE_ONLY_FEATURES"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
