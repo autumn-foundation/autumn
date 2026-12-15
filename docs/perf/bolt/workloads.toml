@@ -155,6 +155,18 @@ ledger = "postgres"
 
 [[workload]]
 package = "autumn-web"
+bench = "webhook_pg_deliver"
+mode = "marginal"
+args = ["--deliveries", "{n}"]
+callgrind_n = 500
+dhat_n = 200
+# Needs a TLS-free Postgres. The runner passes BOLT_PG_URL through as
+# DATABASE_URL. The bench drops and recreates the webhook tables.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+ledger = "postgres"
+
+[[workload]]
+package = "autumn-web"
 bench = "job_dispatch"
 mode = "marginal"
 args = ["--iterations", "{n}"]
