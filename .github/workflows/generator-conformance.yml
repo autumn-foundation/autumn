@@ -238,6 +238,7 @@ jobs:
   #   controller_generates_compiles_and_lists_routes (generate.rs)
   #   controller_api_generates_json               (generate.rs)
   #   generated_job_cargo_checks                  (generate.rs)
+  #   generated_wizard_cargo_checks               (generate.rs, #4024)
   #   generated_channel_cargo_checks              (generate.rs)
   #   generated_channel_ws_cargo_checks           (generate.rs)
   #   generated_channel_smoke_test_passes         (generate.rs)
@@ -353,6 +354,8 @@ jobs:
         run: cargo xtask conformance run --target-dir target --test generate controller_api_generates_json -- --ignored --exact
       - name: generated_job_cargo_checks
         run: cargo xtask conformance run --target-dir target --test generate generated_job_cargo_checks -- --ignored --exact
+      - name: generated_wizard_cargo_checks
+        run: cargo xtask conformance run --target-dir target --test generate generated_wizard_cargo_checks -- --ignored --exact
       - name: generated_channel_cargo_checks
         run: cargo xtask conformance run --target-dir target --test generate generated_channel_cargo_checks -- --ignored --exact
       - name: generated_channel_ws_cargo_checks
