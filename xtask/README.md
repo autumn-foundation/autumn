@@ -60,6 +60,7 @@ A workflow step with logic is a command here, not a `run: |` script.
 | `cargo xtask coverage <lane>` | [`src/coverage.rs`](src/coverage.rs) | `ci.yml` `coverage`: the instrumented legs of one lane, with the pass-count checks, then `lcov.info` |
 | `cargo xtask journey <phase>` | [`src/journey/`](src/journey/mod.rs) | `ci.yml` `windows-tier1`: one step of the Windows Tier 1 journey, e.g. `daemon`. The phases run in order and share paths through `GITHUB_ENV`. |
 | `cargo xtask sqlite <suite>` | [`src/sqlite_runtime.rs`](src/sqlite_runtime.rs) | `ci.yml` `sqlite-runtime` and `sqlite-fleet-windows`: one scripted step, with its pass-count checks. `sqlite-only` runs clippy on the `SQLITE_ONLY_FEATURES` graph and refuses a Postgres crate in its tree. |
+| `cargo xtask edge <step>` | [`src/edge.rs`](src/edge.rs) | `ci.yml` `edge-conformance`: one step, e.g. `workerd`. It builds the capsule with `autumn build`, serves it with `autumn edge serve`, and runs `autumn edge bundle` in workerd through wrangler. Needs `openssl` and `npx`. |
 
 A job that compiles nothing keeps its steps in YAML: the `test` and
 `trybuild` shards run from an archive, and the gate jobs only read `needs`.

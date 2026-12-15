@@ -2362,12 +2362,8 @@ jobs:
         # transitive default feature could still drag a runtime in.
         # `--edges normal` excludes dev-dependencies: the conformance suite's
         # tokio and wasmi are native-only and never enter a capsule.
-        run: |
-          if cargo tree -p edge-greeting --target wasm32-wasip1 --edges normal \
-            | grep -Ei 'tokio|hyper|mio|autumn-web'; then
-            echo "::error::the capsule's wasm32-wasip1 graph must contain no native runtime and no autumn-web"
-            exit 1
-          fi
+        run: cargo xtask edge native-free
+
       - name: Run the origin/edge conformance suite
         # `--test-threads=1`: the suite installs a process-global panic hook
         # around the deliberately-panicking `/boom` handler.
@@ -2377,147 +2373,35 @@ jobs:
         # native build fast. The capsule is always a release build. The app
         # has no static routes. Thus this step also proves that an edge-only
         # app builds without an error.
-        working-directory: examples/edge-greeting
-        run: |
-          cargo run -q -p autumn-cli --bin autumn -- build --debug --edge
-          test -s ../../target/wasm32-wasip1/release/edge-capsule.wasm
+        run: cargo xtask edge build
+
       - name: autumn build --embed emits the capsule
         # AC-1 for an embed build. Remove the artifact first, so only this
         # build can make it again.
-        working-directory: examples/edge-greeting
-        run: |
-          rm -f ../../target/wasm32-wasip1/release/edge-capsule.wasm
-          cargo run -q -p autumn-cli --bin autumn -- build --debug --embed --edge
-          test -s ../../target/wasm32-wasip1/release/edge-capsule.wasm
+        run: cargo xtask edge build-embed
+
       - name: autumn edge serve and autumn edge ttfb, end to end
         # AC-3 with no glue: the real CLI puts the capsule in front of the
         # real origin binary. One host has no distance, so the probe checks
         # the bytes only (--divergence-only). Tier E checks the speed-up.
         # The access log must show the edge lane for each probed path: a
         # fallthrough also sends the origin's bytes.
-        working-directory: examples/edge-greeting
-        run: |
-          wait_for() {
-            for _ in $(seq 1 120); do curl -sf -o /dev/null "$1" && return 0; sleep 1; done
-            echo "::error::$1 did not answer"; return 1
-          }
-          cargo build -q -p edge-greeting --bin edge-greeting
-          ../../target/debug/edge-greeting &
-          wait_for http://127.0.0.1:3000/greet/ci
-          ../../target/debug/autumn edge serve \
-            --capsule ../../target/wasm32-wasip1/release/edge-capsule.wasm \
-            --origin http://127.0.0.1:3000 --listen 127.0.0.1:8787 \
-            --response-header 'access-control-allow-origin: *' > edge-node.log &
-          wait_for http://127.0.0.1:8787/greet/ci
-          ../../target/debug/autumn edge ttfb --divergence-only --rounds 20 \
-            --edge http://127.0.0.1:8787 --origin http://127.0.0.1:3000 \
-            --path /greet/ada --path '/stats?tag=one&tag=two' --path /stats/count
-          for path in /greet/ada /stats /stats/count; do
-            if [ "$(grep -c "^GET $path 200 edge " edge-node.log)" -lt 20 ]; then
-              cat edge-node.log
-              echo "::error::the capsule did not serve GET $path"
-              exit 1
-            fi
-          done
+        run: cargo xtask edge serve
+
       - name: autumn edge bundle runs in Cloudflare's runtime (workerd)
         # ADR-0024: the bundle needs no vendor SDK and no glue. `wrangler dev`
         # runs it in workerd, the open-source Workers runtime, against the
         # real origin binary, with a seeded local KV namespace. An edge answer
         # carries no `x-request-id` (only the origin's middleware mints one);
         # a decline, a write and a trap reach the origin unchanged.
-        working-directory: examples/edge-greeting
-        run: |
-          wait_for() {
-            for _ in $(seq 1 120); do curl -sf -o /dev/null "$1" && return 0; sleep 1; done
-            echo "::error::$1 did not answer"; return 1
-          }
-          curl -sf -o /dev/null http://127.0.0.1:3000/greet/ci || {
-            ../../target/debug/edge-greeting &
-            wait_for http://127.0.0.1:3000/greet/ci
-          }
-          out="$RUNNER_TEMP/edge-bundle"
-          ../../target/debug/autumn edge bundle \
-            --capsule ../../target/wasm32-wasip1/release/edge-capsule.wasm \
-            --origin http://127.0.0.1:3000 --out "$out" \
-            --response-header 'access-control-allow-origin: *'
-          cd "$out"
-          printf '\n[[kv_namespaces]]\nbinding = "EDGE_KV"\nid = "ci"\n' >> wrangler.toml
-          npx --yes wrangler@4.152.0 kv key put --local --binding EDGE_KV greeting "from workers kv"
-          npx --yes wrangler@4.152.0 dev --port 8788 --ip 127.0.0.1 > wrangler.log 2>&1 &
-          wait_for http://127.0.0.1:8788/greet/ci
-          check() { # path, expected status, expected body substring, edge|origin
-            headers=$(curl -s -D - -o body.txt "${@:5}" "http://127.0.0.1:8788$1")
-            status=$(printf '%s' "$headers" | head -1 | cut -d' ' -f2)
-            lane=edge; printf '%s' "$headers" | grep -qi '^x-request-id:' && lane=origin
-            if [ "$status" != "$2" ] || ! grep -q "$3" body.txt || [ "$lane" != "$4" ]; then
-              cat wrangler.log; printf '%s\n' "$headers"; cat body.txt
-              echo "::error::$1: wanted $2 from the $4 lane containing '$3', got $status from $lane"
-              exit 1
-            fi
-          }
-          check /greet/ada 200 'Hello, ada!' edge
-          check '/stats?tag=one&tag=two' 200 'tags=\[tag=one tag=two\]' edge
-          check /note/greeting 200 'from workers kv' edge
-          check /nope 404 '' origin
-          check /boom 500 '' origin
-          check /feedback 200 '' origin -X POST -d msg=hi
-          curl -s -D - -o /dev/null http://127.0.0.1:8788/greet/ada | grep -qi '^x-frame-options: DENY' \
-            || { echo "::error::the probed security headers are missing at the edge"; exit 1; }
+        run: cargo xtask edge workerd
+
       - name: autumn edge bundle --store durable-object runs in workerd
         # ADR-0058: one SQLite-backed Durable Object per subdomain tenant. A
         # signed publish lands in its tenant's object and the capsule reads it
         # there; a bad signature is refused, an older version is skipped,
         # another tenant misses, and a host with no tenant goes to the origin.
-        working-directory: examples/edge-greeting
-        run: |
-          wait_for() {
-            for _ in $(seq 1 120); do curl -sf -o /dev/null "$1" && return 0; sleep 1; done
-            echo "::error::$1 did not answer"; return 1
-          }
-          curl -sf -o /dev/null http://127.0.0.1:3000/greet/ci || {
-            ../../target/debug/edge-greeting &
-            wait_for http://127.0.0.1:3000/greet/ci
-          }
-          out="$RUNNER_TEMP/edge-bundle-do"
-          ../../target/debug/autumn edge bundle \
-            --capsule ../../target/wasm32-wasip1/release/edge-capsule.wasm \
-            --origin http://127.0.0.1:3000 --out "$out" --store durable-object
-          cd "$out"
-          secret=ci-publish-secret
-          printf 'EDGE_PUBLISH_SECRET=%s\n' "$secret" > .dev.vars
-          npx --yes wrangler@4.152.0 dev --port 8789 --ip 127.0.0.1 > wrangler.log 2>&1 &
-          wait_for http://127.0.0.1:8789/greet/ci
-          fail() { cat wrangler.log; cat publish.txt 2>/dev/null; echo "::error::$1"; exit 1; }
-          body() { # version, value
-            printf '{"shard":"acme","version":%s,"entries":[{"key":"greeting","value_b64":"%s"}]}' \
-              "$1" "$(printf '%s' "$2" | base64)"
-          }
-          publish() { # body, secret; prints the status
-            ts=$(date +%s)
-            sig=$(printf '%s.%s' "$ts" "$1" | openssl dgst -sha256 -hmac "$2" -hex | sed 's/^.* //')
-            curl -s -o publish.txt -w '%{http_code}' -X POST \
-              -H "x-autumn-edge-timestamp: $ts" -H "x-autumn-edge-signature: v1=$sig" \
-              --data-binary "$1" http://127.0.0.1:8789/__autumn/edge/publish
-          }
-          note() { # host; the body of GET /note/greeting, and `origin` or `edge`
-            headers=$(curl -s -D - -o page.txt -H "Host: $1:8789" http://127.0.0.1:8789/note/greeting)
-            lane=edge; printf '%s' "$headers" | grep -qi '^x-request-id:' && lane=origin
-            printf '%s %s' "$lane" "$(cat page.txt)"
-          }
-          [ "$(publish "$(body 2 'acme note')" wrong-secret)" = 401 ] || fail "a bad signature was taken"
-          [ "$(publish "$(body 2 'acme note')" "$secret")" = 200 ] || fail "a signed publish was refused"
-          grep -q '"written":1' publish.txt || fail "the publish wrote nothing"
-          [ "$(publish "$(body 1 'older')" "$secret")" = 200 ] || fail "an older publish was refused"
-          grep -q '"stale":1' publish.txt || fail "an older publish was not skipped"
-          case "$(note acme.localhost)" in
-            "edge greeting: acme note") ;; *) fail "acme: $(note acme.localhost)" ;;
-          esac
-          case "$(note globex.localhost)" in
-            "edge greeting: (not cached at this replica)") ;; *) fail "globex: $(note globex.localhost)" ;;
-          esac
-          case "$(note localhost)" in
-            origin*) ;; *) fail "no tenant: $(note localhost)" ;;
-          esac
+        run: cargo xtask edge workerd-do
 
   sqlite-fleet-windows:
     name: SQLite fleet (windows-latest)
