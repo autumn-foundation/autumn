@@ -673,6 +673,148 @@ mod docker_webhook_store {
         WebhookSubscription, WebhookSubscriptionStatus,
     };
 
+    #[derive(diesel::QueryableByName)]
+    struct PreparedText {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        statement: String,
+    }
+
+    fn prep_log(id: &str, status: Option<u16>) -> WebhookDeliveryLog {
+        WebhookDeliveryLog {
+            id: id.to_owned(),
+            subscription_id: "pg-prep-sub".to_owned(),
+            topic: "pg.prep".to_owned(),
+            payload: "{}".to_owned(),
+            request_headers: HashMap::new(),
+            response_status: status,
+            response_body: None,
+            elapsed_ms: 1,
+            attempt: 1,
+            max_attempts: 5,
+            is_dlq: false,
+            last_error: status.filter(|s| *s >= 300).map(|s| s.to_string()),
+            timestamp: autumn_web::time::ambient_now(),
+        }
+    }
+
+    /// Every statement a delivery runs (subscription reads, log read, the
+    /// two log upserts, the failure count, the reset and the reactivation)
+    /// is prepared once on a connection and kept, not prepared and closed
+    /// on every call.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_sql_webhook_store_delivery_statements_stay_prepared() {
+        use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+        use diesel_async::pooled_connection::deadpool::Pool;
+        use diesel_async::{AsyncPgConnection, RunQueryDsl as _};
+
+        let db = autumn_web::test::TestDb::shared().await;
+        SqlOutboundWebhookStore::new(db.pool())
+            .ensure_schema()
+            .await
+            .unwrap();
+        // One connection: every call below runs on the one we inspect.
+        let single = Pool::builder(AsyncDieselConnectionManager::<AsyncPgConnection>::new(
+            db.url(),
+        ))
+        .max_size(1)
+        .build()
+        .unwrap();
+        let store = SqlOutboundWebhookStore::new(single.clone());
+        store
+            .create_subscription(WebhookSubscription {
+                id: "pg-prep-sub".to_owned(),
+                target_url: "https://receiver.example/hooks".to_owned(),
+                event_topics: vec!["pg.prep".to_owned()],
+                secret: "whsec_test_secret_with_32_bytes_ok!!".to_owned(),
+                status: WebhookSubscriptionStatus::Active,
+                consecutive_failures: 0,
+            })
+            .await
+            .unwrap();
+
+        for n in 0..3 {
+            assert_eq!(store.get_subscriptions("pg.prep").await.unwrap().len(), 1);
+            let ok = format!("pg-prep-ok-{n}");
+            store.log_delivery(prep_log(&ok, None)).await.unwrap();
+            assert!(store.get_delivery_log(&ok).await.unwrap().is_some());
+            assert!(
+                store
+                    .get_subscription("pg-prep-sub")
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            store.log_delivery(prep_log(&ok, Some(200))).await.unwrap();
+            store
+                .reactivate_failed_subscription("pg-prep-sub")
+                .await
+                .unwrap();
+
+            let failed = format!("pg-prep-failed-{n}");
+            store
+                .log_delivery(prep_log(&failed, Some(500)))
+                .await
+                .unwrap();
+            store
+                .replace_delivery_log(prep_log(&failed, None))
+                .await
+                .unwrap();
+            store
+                .reset_subscription_failures("pg-prep-sub")
+                .await
+                .unwrap();
+        }
+
+        let mut conn = single.get().await.unwrap();
+        let prepared: Vec<String> =
+            diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+                .load::<PreparedText>(&mut *conn)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| row.statement)
+                .collect();
+        let subscriptions = "SELECT id, target_url, event_topics, secret, status, \
+                             consecutive_failures FROM autumn_webhook_subscriptions WHERE";
+        let checks: [(&str, fn(&str) -> bool); 8] = [
+            ("active subscriptions", |s| {
+                s.ends_with("WHERE status = 'active' ORDER BY id")
+            }),
+            ("subscription by id", |s| {
+                s.contains("FROM autumn_webhook_subscriptions WHERE id = $1")
+            }),
+            ("log by id", |s| {
+                s.contains("FROM autumn_webhook_deliveries WHERE id = $1")
+            }),
+            ("log upsert", |s| {
+                s.starts_with("INSERT INTO autumn_webhook_deliveries")
+                    && s.ends_with("logged_at = excluded.logged_at")
+            }),
+            ("log upsert for an outcome", |s| {
+                s.starts_with("INSERT INTO autumn_webhook_deliveries")
+                    && s.contains(" WHERE (autumn_webhook_deliveries.response_status IS NULL")
+            }),
+            ("failure count", |s| {
+                s.contains("SET consecutive_failures = consecutive_failures + 1")
+            }),
+            ("failure reset", |s| {
+                s.contains("SET consecutive_failures = 0 WHERE id = $1")
+            }),
+            ("reactivation", |s| {
+                s.contains("SET consecutive_failures = 0, status = CASE")
+            }),
+        ];
+        assert!(
+            prepared.iter().any(|s| s.starts_with(subscriptions)),
+            "subscription reads are prepared: {prepared:#?}"
+        );
+        for (name, matches) in checks {
+            let count = prepared.iter().filter(|s| matches(s)).count();
+            assert_eq!(count, 1, "{name} is prepared once and kept: {prepared:#?}");
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires Docker (testcontainers)"]
     async fn pg_sql_webhook_store_round_trips_and_fails_after_50() {

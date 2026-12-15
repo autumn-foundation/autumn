@@ -17,6 +17,7 @@ use super::{
     OutboundWebhookHandler, WebhookDeliveryLog, WebhookSubscription, WebhookSubscriptionStatus,
 };
 use crate::db::RuntimeConnection;
+use crate::db::cached_sql::cached;
 use crate::{AutumnError, AutumnResult};
 
 /// The newest DLQ logs that `get_dlq_logs` reads.
@@ -438,9 +439,9 @@ impl SqlOutboundWebhookStore {
         Ok(())
     }
 
-    async fn update_subscription(&self, query: &str, id: &str) -> AutumnResult<()> {
-        diesel::sql_query(sql(query))
-            .bind::<Text, _>(id)
+    /// Run `query`, one of the subscription `UPDATE` constants, for `id`.
+    async fn update_subscription(&self, query: &'static str, id: &str) -> AutumnResult<()> {
+        cached(diesel::sql_query(sql(query)).bind::<Text, _>(id))
             .execute(&mut self.conn().await?)
             .await
             .map_err(|error| db_error("subscription update", &error))?;
@@ -448,10 +449,12 @@ impl SqlOutboundWebhookStore {
     }
 
     async fn subscription(&self, id: &str) -> AutumnResult<Option<WebhookSubscription>> {
-        diesel::sql_query(sql(&format!(
-            "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions WHERE id = $1"
-        )))
-        .bind::<Text, _>(id)
+        cached(
+            diesel::sql_query(sql(&format!(
+                "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions WHERE id = $1"
+            )))
+            .bind::<Text, _>(id),
+        )
         .get_result::<SubscriptionRow>(&mut self.conn().await?)
         .await
         .optional()
@@ -461,8 +464,9 @@ impl SqlOutboundWebhookStore {
     }
 }
 
-/// Upsert one delivery log on `conn`.
-/// Upsert `log` with `upsert` and return the number of changed rows.
+/// Upsert `log` on `conn` with `upsert` and return the number of changed
+/// rows. `upsert` is `UPSERT_LOG_SQL`, alone or with `SKIP_IGNORED_SQL`: the
+/// connection keeps the prepared statement of each.
 async fn write_log_on(
     conn: &mut RuntimeConnection,
     log: &WebhookDeliveryLog,
@@ -470,23 +474,25 @@ async fn write_log_on(
 ) -> AutumnResult<usize> {
     let headers =
         serde_json::to_string(&log.request_headers).map_err(|error| db_error("headers", &error))?;
-    diesel::sql_query(sql(upsert))
-        .bind::<Text, _>(&log.id)
-        .bind::<Text, _>(&log.subscription_id)
-        .bind::<Text, _>(&log.topic)
-        .bind::<Text, _>(&log.payload)
-        .bind::<Text, _>(headers)
-        .bind::<Nullable<Integer>, _>(log.response_status.map(i32::from))
-        .bind::<Nullable<Text>, _>(log.response_body.as_deref())
-        .bind::<BigInt, _>(i64::try_from(log.elapsed_ms).unwrap_or(i64::MAX))
-        .bind::<Integer, _>(i32::try_from(log.attempt).unwrap_or(i32::MAX))
-        .bind::<Integer, _>(i32::try_from(log.max_attempts).unwrap_or(i32::MAX))
-        .bind::<Bool, _>(log.is_dlq)
-        .bind::<Nullable<Text>, _>(log.last_error.as_deref())
-        .bind::<BigInt, _>(log.timestamp.as_millisecond())
-        .execute(conn)
-        .await
-        .map_err(|error| db_error("log write", &error))
+    cached(
+        diesel::sql_query(sql(upsert))
+            .bind::<Text, _>(&log.id)
+            .bind::<Text, _>(&log.subscription_id)
+            .bind::<Text, _>(&log.topic)
+            .bind::<Text, _>(&log.payload)
+            .bind::<Text, _>(headers)
+            .bind::<Nullable<Integer>, _>(log.response_status.map(i32::from))
+            .bind::<Nullable<Text>, _>(log.response_body.as_deref())
+            .bind::<BigInt, _>(i64::try_from(log.elapsed_ms).unwrap_or(i64::MAX))
+            .bind::<Integer, _>(i32::try_from(log.attempt).unwrap_or(i32::MAX))
+            .bind::<Integer, _>(i32::try_from(log.max_attempts).unwrap_or(i32::MAX))
+            .bind::<Bool, _>(log.is_dlq)
+            .bind::<Nullable<Text>, _>(log.last_error.as_deref())
+            .bind::<BigInt, _>(log.timestamp.as_millisecond()),
+    )
+    .execute(conn)
+    .await
+    .map_err(|error| db_error("log write", &error))
 }
 
 /// Write `log` and its failure-counter outcome in one transaction, so the
@@ -500,10 +506,12 @@ async fn log_with_outcome(
     crate::db::scoped_transaction(conn, |conn| {
         async move {
             let counted = if reads_stored_log(log) {
-                let stored = diesel::sql_query(sql(&format!(
-                    "SELECT {LOG_COLUMNS} FROM autumn_webhook_deliveries WHERE id = $1"
-                )))
-                .bind::<Text, _>(&log.id)
+                let stored = cached(
+                    diesel::sql_query(sql(&format!(
+                        "SELECT {LOG_COLUMNS} FROM autumn_webhook_deliveries WHERE id = $1"
+                    )))
+                    .bind::<Text, _>(&log.id),
+                )
                 .get_result::<LogRow>(&mut *conn)
                 .await
                 .optional()?
@@ -521,26 +529,32 @@ async fn log_with_outcome(
                 // A 2xx on a `Failed` subscription comes from a replay. It
                 // reactivates the subscription in this transaction.
                 Outcome::Success => {
-                    diesel::sql_query(sql(REACTIVATE_SQL))
-                        .bind::<Text, _>(&log.subscription_id)
-                        .execute(&mut *conn)
-                        .await?;
+                    cached(
+                        diesel::sql_query(sql(REACTIVATE_SQL))
+                            .bind::<Text, _>(&log.subscription_id),
+                    )
+                    .execute(&mut *conn)
+                    .await?;
                     false
                 }
                 // A DLQ move of a counted failure is not a new failure.
                 Outcome::Failure if counted => false,
                 Outcome::Failure => {
-                    let changed = diesel::sql_query(sql(FAILURE_SQL))
-                        .bind::<Integer, _>(FAILURE_LIMIT)
-                        .bind::<Text, _>(&log.subscription_id)
-                        .execute(&mut *conn)
-                        .await?;
+                    let changed = cached(
+                        diesel::sql_query(sql(FAILURE_SQL))
+                            .bind::<Integer, _>(FAILURE_LIMIT)
+                            .bind::<Text, _>(&log.subscription_id),
+                    )
+                    .execute(&mut *conn)
+                    .await?;
                     changed > 0
-                        && diesel::sql_query(sql(&format!(
-                            "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
-                             WHERE id = $1"
-                        )))
-                        .bind::<Text, _>(&log.subscription_id)
+                        && cached(
+                            diesel::sql_query(sql(&format!(
+                                "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
+                                 WHERE id = $1"
+                            )))
+                            .bind::<Text, _>(&log.subscription_id),
+                        )
                         .get_result::<SubscriptionRow>(&mut *conn)
                         .await
                         .optional()?
@@ -562,10 +576,10 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         let store = self.clone();
         let topic = topic.to_owned();
         Box::pin(async move {
-            let rows = diesel::sql_query(format!(
+            let rows = cached(diesel::sql_query(format!(
                 "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
                  WHERE status = 'active' ORDER BY id"
-            ))
+            )))
             .load::<SubscriptionRow>(&mut store.conn().await?)
             .await
             .map_err(|error| db_error("subscription read", &error))?;
@@ -624,10 +638,12 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move {
-            diesel::sql_query(sql(&format!(
-                "SELECT {LOG_COLUMNS} FROM autumn_webhook_deliveries WHERE id = $1"
-            )))
-            .bind::<Text, _>(&id)
+            cached(
+                diesel::sql_query(sql(&format!(
+                    "SELECT {LOG_COLUMNS} FROM autumn_webhook_deliveries WHERE id = $1"
+                )))
+                .bind::<Text, _>(&id),
+            )
             .get_result::<LogRow>(&mut store.conn().await?)
             .await
             .optional()
