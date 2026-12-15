@@ -53,6 +53,20 @@ pub enum RunnerStep {
     /// Print the free disk of `RUNNER_TEMP` and the size of
     /// `CARGO_TARGET_DIR`. It never fails.
     DiskUsage,
+    /// Install `ssh` and `scp`, and with `--postgres` also `pg_dump` and
+    /// `pg_restore`, when one is missing. apt runs only then. It prints the
+    /// version of each tool.
+    ClientTools {
+        /// Also the `PostgreSQL` client tools.
+        #[arg(long)]
+        postgres: bool,
+    },
+    /// Start the Ledger plan server: `postgres:16-alpine` in Docker on port
+    /// 55432, with trust auth, and wait until it is ready.
+    ///
+    /// Most testcontainers run Postgres 11, which cannot
+    /// `EXPLAIN (GENERIC_PLAN)`. The capture asks this server for a plan.
+    LedgerPlanServer,
 }
 
 /// Each step of `cargo xtask nextest`.
@@ -157,6 +171,8 @@ pub fn runner(step: RunnerStep) -> Result<ExitCode> {
         }
         RunnerStep::PgClient16 => pg_client_16()?,
         RunnerStep::DiskUsage => disk_usage(),
+        RunnerStep::ClientTools { postgres } => client_tools(postgres)?,
+        RunnerStep::LedgerPlanServer => ledger_plan_server()?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -292,6 +308,76 @@ fn install_client_16() -> bool {
         return false;
     }
     ok(sudo().args(["apt-get", "install", "-y", "postgresql-client-16"]))
+}
+
+/// The apt packages that give each set of client tools.
+pub const CLIENT_PACKAGES: &[(&[&str], &str, bool)] = &[
+    (&["pg_dump", "pg_restore"], "postgresql-client", true),
+    (&["ssh", "scp"], "openssh-client", false),
+];
+
+/// The packages to install: each one with a missing tool. A Postgres
+/// package counts only with `postgres`.
+pub fn missing_packages(postgres: bool, has: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    CLIENT_PACKAGES
+        .iter()
+        .filter(|(_, _, pg)| postgres || !pg)
+        .filter(|(tools, _, _)| !tools.iter().all(|tool| has(tool)))
+        .map(|(_, package, _)| *package)
+        .collect()
+}
+
+/// Whether `tool` is a file in a directory of `path`, as `command -v`
+/// finds it.
+pub fn on_path(path: Option<&std::ffi::OsStr>, tool: &str) -> bool {
+    path.is_some_and(|path| std::env::split_paths(path).any(|dir| dir.join(tool).is_file()))
+}
+
+fn has_tool(tool: &str) -> bool {
+    on_path(std::env::var_os("PATH").as_deref(), tool)
+}
+
+fn client_tools(postgres: bool) -> Result<()> {
+    let missing = missing_packages(postgres, has_tool);
+    if !missing.is_empty() {
+        sudo().args(["apt-get", "update"]).run()?;
+        sudo()
+            .args(["apt-get", "install", "-y"])
+            .args(&missing)
+            .run()?;
+    }
+    if postgres {
+        sh::cmd("pg_dump").arg("--version").echo().run()?;
+        sh::cmd("pg_restore").arg("--version").echo().run()?;
+    }
+    sh::cmd("ssh").arg("-V").echo().run()
+}
+
+/// The container of the Ledger plan server.
+pub const LEDGER_PLAN: &str = "ledger-plan";
+
+fn ledger_plan_server() -> Result<()> {
+    sh::cmd("docker")
+        .args(["run", "-d", "--name", LEDGER_PLAN, "-p", "55432:5432"])
+        .args([
+            "-e",
+            "POSTGRES_HOST_AUTH_METHOD=trust",
+            "postgres:16-alpine",
+        ])
+        .echo()
+        .run()?;
+    for _ in 0..60 {
+        let ready = sh::cmd("docker")
+            .args(["exec", LEDGER_PLAN, "pg_isready", "-U", "postgres", "-q"])
+            .quiet()
+            .success();
+        if matches!(ready, Ok(true)) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    println!("::error::the Ledger plan server did not start");
+    bail!("the Ledger plan server did not start")
 }
 
 fn disk_usage() {
@@ -516,6 +602,31 @@ mod tests {
         let host = pg_host(dir.path(), false, true);
         ensure_client_16(&host, || Some(16), || panic!("16 restores everywhere")).expect("ok");
         assert!(!dir.path().join("github_path").exists());
+    }
+
+    #[test]
+    fn on_path_finds_a_file_in_a_path_directory() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        std::fs::write(dir.path().join("ssh"), "").expect("write");
+        let path = std::env::join_paths([Path::new("/no/such/dir"), dir.path()]).expect("join");
+        assert!(on_path(Some(&path), "ssh"));
+        assert!(!on_path(Some(&path), "scp"));
+        assert!(!on_path(None, "ssh"));
+    }
+
+    #[test]
+    fn missing_packages_name_each_package_with_a_missing_tool() {
+        let all = |_: &str| true;
+        assert!(missing_packages(true, all).is_empty());
+        let none = |_: &str| false;
+        assert_eq!(
+            missing_packages(true, none),
+            ["postgresql-client", "openssh-client"]
+        );
+        assert_eq!(missing_packages(false, none), ["openssh-client"]);
+        let no_restore = |tool: &str| tool != "pg_restore";
+        assert_eq!(missing_packages(true, no_restore), ["postgresql-client"]);
+        assert!(missing_packages(false, no_restore).is_empty());
     }
 
     #[test]
