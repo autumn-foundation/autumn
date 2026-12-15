@@ -957,4 +957,37 @@ mod tests {
         assert_eq!(fs::read_to_string(&cargo_path).unwrap(), NEW_APP_CARGO);
         assert!(!tmp.path().join("src/wizards/mod.rs").exists());
     }
+
+    #[test]
+    fn destroy_keeps_dependencies_a_surviving_model_needs() {
+        let tmp = project_with_cargo(NEW_APP_CARGO);
+        let cargo_path = tmp.path().join("Cargo.toml");
+        plan_wizard(tmp.path(), "checkout", &steps3())
+            .unwrap()
+            .execute(Flags::default())
+            .unwrap();
+        // A generated model names neither crate: `#[model]` expands to
+        // `::serde` paths, and its `#[validate(...)]` rules need validator.
+        fs::create_dir_all(tmp.path().join("src/models")).unwrap();
+        fs::write(
+            tmp.path().join("src/models/post.rs"),
+            "#[autumn_web::model]\npub struct Post {\n    #[validate(length(min = 1))]\n    pub title: String,\n}\n",
+        )
+        .unwrap();
+
+        plan_wizard(tmp.path(), "checkout", &steps3())
+            .unwrap()
+            .revert(Flags::default())
+            .unwrap();
+
+        let cargo = fs::read_to_string(&cargo_path).unwrap();
+        assert!(
+            cargo.contains("serde ="),
+            "the model still needs serde: {cargo}"
+        );
+        assert!(
+            cargo.contains("validator ="),
+            "the model still needs validator: {cargo}"
+        );
+    }
 }

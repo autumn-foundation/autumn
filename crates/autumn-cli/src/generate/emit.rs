@@ -1741,14 +1741,30 @@ pub fn crate_reference_site(
 /// symmetric — over-retaining leaves an unused manifest line, under-retaining
 /// strips a dependency out from under code that still compiles against it — so
 /// the loose direction is the deliberate one.
+///
+/// Two crates are also reached by derive and attribute macros that never
+/// spell their name in the app's source: `#[model]` expands to `::serde`
+/// paths, and `#[derive(Serialize)]`/`#[derive(Validate)]` need `serde`/
+/// `validator` declared directly. So `serde` also matches `#[model`,
+/// `autumn_web::model`, `Serialize` and `Deserialize`, and `validator` also
+/// matches `Validate` and `#[validate(`. Without them, destroying one
+/// generator that added `serde` (a wizard) stripped it from a surviving
+/// model that needs it.
 #[must_use]
 pub fn crate_reference_markers(crate_name: &str) -> Vec<String> {
     let ident = crate_name.replace('-', "_");
-    vec![
+    let mut markers = vec![
         format!("{ident}::"),
         format!("use {ident}"),
         format!("extern crate {ident}"),
-    ]
+    ];
+    let macro_markers: &[&str] = match ident.as_str() {
+        "serde" => &["#[model", "autumn_web::model", "Serialize", "Deserialize"],
+        "validator" => &["Validate", "#[validate("],
+        _ => &[],
+    };
+    markers.extend(macro_markers.iter().map(|m| (*m).to_owned()));
+    markers
 }
 
 /// Text markers that reliably indicate `feature`'s autumn-web API surface
