@@ -18,6 +18,7 @@
 use std::path::Path;
 
 use super::emit::Plan;
+use super::model::ensure_cargo_dependencies;
 use super::naming::{pascal, snake};
 use super::schema_edit::add_mod_declaration;
 use super::{GenerateError, ensure_project_root, read_or_empty};
@@ -27,6 +28,18 @@ const MIN_STEPS: usize = 2;
 
 /// Step names reserved for internal wizard handlers.
 const RESERVED_STEP_NAMES: &[&str] = &["confirm", "commit", "cancel"];
+
+/// Crates the generated step structs name directly: `serde` for the
+/// `Serialize`/`Deserialize` import and derives, `validator` because
+/// `#[derive(Validate)]` expands to `::validator::…` paths. The `autumn new`
+/// template ships neither (#4024).
+const WIZARD_DEPS: &[(&str, &str)] = &[
+    ("serde", "{ version = \"1\", features = [\"derive\"] }"),
+    (
+        "validator",
+        "{ version = \"0.21\", features = [\"derive\"] }",
+    ),
+];
 
 /// Compute the file actions for `autumn generate wizard`.
 ///
@@ -98,6 +111,29 @@ pub fn plan_wizard(
             .join(format!("{snake_name}_wizard.rs")),
         render_wizard_test(&snake_name, &pascal_name, steps),
     );
+
+    let cargo_path = project_root.join("Cargo.toml");
+    let cargo_existing = read_or_empty(&cargo_path);
+    let updated_cargo = ensure_cargo_dependencies(&cargo_existing, WIZARD_DEPS);
+    if updated_cargo != cargo_existing {
+        plan.modify(cargo_path.clone(), updated_cargo);
+    }
+    // Pushed unconditionally: destroy recomputes this plan against the
+    // generated Cargo.toml, where these entries are already present. The
+    // deps stay while another wizard file remains in `src/wizards/`.
+    let dep_names: Vec<String> = WIZARD_DEPS
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| !super::model::TEMPLATE_SHIPPED_CARGO_DEPS.contains(name))
+        .map(str::to_owned)
+        .collect();
+    if !dep_names.is_empty() {
+        plan.push_revert(crate::generate::emit::Revert::CargoDeps {
+            path: cargo_path,
+            names: dep_names,
+            owner_dir: wizards_dir,
+        });
+    }
 
     Ok(plan)
 }
@@ -843,5 +879,115 @@ mod tests {
         assert!(mod_rs.exists(), "mod.rs should exist after execute");
         let content = fs::read_to_string(mod_rs).unwrap();
         assert!(content.contains("pub mod checkout"));
+    }
+
+    // ── Cargo.toml dependencies (#4024) ─────────────────────────────
+
+    const NEW_APP_CARGO: &str =
+        "[package]\nname=\"x\"\n\n[dependencies]\nautumn-web = \"0.12.0\"\n";
+
+    fn project_with_cargo(cargo: &str) -> TempDir {
+        let tmp = TempDir::new().unwrap();
+        fs::write(tmp.path().join("Cargo.toml"), cargo).unwrap();
+        tmp
+    }
+
+    #[test]
+    fn execute_adds_serde_and_validator_dependencies() {
+        let tmp = project_with_cargo(NEW_APP_CARGO);
+        plan_wizard(tmp.path(), "checkout", &steps3())
+            .unwrap()
+            .execute(Flags::default())
+            .unwrap();
+
+        let cargo = fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap();
+        assert!(
+            cargo.contains("serde = { version = \"1\", features = [\"derive\"] }"),
+            "{cargo}"
+        );
+        assert!(
+            cargo.contains("validator = { version = \"0.21\", features = [\"derive\"] }"),
+            "{cargo}"
+        );
+    }
+
+    #[test]
+    fn existing_dependencies_are_left_as_written() {
+        let cargo = format!(
+            "{NEW_APP_CARGO}serde = {{ version = \"1.0.200\", features = [\"derive\", \"rc\"] }}\n\
+             validator = {{ version = \"0.21\", features = [\"derive\"] }}\n"
+        );
+        let tmp = project_with_cargo(&cargo);
+        plan_wizard(tmp.path(), "checkout", &steps3())
+            .unwrap()
+            .execute(Flags::default())
+            .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap(),
+            cargo
+        );
+    }
+
+    #[test]
+    fn destroy_removes_the_dependencies_with_the_last_wizard() {
+        let tmp = project_with_cargo(NEW_APP_CARGO);
+        let cargo_path = tmp.path().join("Cargo.toml");
+        for name in ["checkout", "signup"] {
+            plan_wizard(tmp.path(), name, &steps3())
+                .unwrap()
+                .execute(Flags::default())
+                .unwrap();
+        }
+
+        plan_wizard(tmp.path(), "checkout", &steps3())
+            .unwrap()
+            .revert(Flags::default())
+            .unwrap();
+        let cargo = fs::read_to_string(&cargo_path).unwrap();
+        assert!(
+            cargo.contains("validator"),
+            "signup still needs validator: {cargo}"
+        );
+
+        plan_wizard(tmp.path(), "signup", &steps3())
+            .unwrap()
+            .revert(Flags::default())
+            .unwrap();
+        assert_eq!(fs::read_to_string(&cargo_path).unwrap(), NEW_APP_CARGO);
+        assert!(!tmp.path().join("src/wizards/mod.rs").exists());
+    }
+
+    #[test]
+    fn destroy_keeps_dependencies_a_surviving_model_needs() {
+        let tmp = project_with_cargo(NEW_APP_CARGO);
+        let cargo_path = tmp.path().join("Cargo.toml");
+        plan_wizard(tmp.path(), "checkout", &steps3())
+            .unwrap()
+            .execute(Flags::default())
+            .unwrap();
+        // A generated model names neither crate: `#[model]` expands to
+        // `::serde` paths, and its `#[validate(...)]` rules need validator.
+        fs::create_dir_all(tmp.path().join("src/models")).unwrap();
+        fs::write(
+            tmp.path().join("src/models/post.rs"),
+            "#[autumn_web::model]\npub struct Post {\n    #[validate(length(min = 1))]\n    pub title: String,\n}\n",
+        )
+        .unwrap();
+
+        plan_wizard(tmp.path(), "checkout", &steps3())
+            .unwrap()
+            .revert(Flags::default())
+            .unwrap();
+
+        let cargo = fs::read_to_string(&cargo_path).unwrap();
+        assert!(
+            cargo.contains("serde ="),
+            "the model still needs serde: {cargo}"
+        );
+        assert!(
+            cargo.contains("validator ="),
+            "the model still needs validator: {cargo}"
+        );
     }
 }

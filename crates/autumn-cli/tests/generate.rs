@@ -3038,6 +3038,82 @@ fn generated_job_cargo_checks() {
     );
 }
 
+/// Slow clean-room check of the wizards guide (#4024): scaffold a fresh
+/// project, run the guide's `autumn generate wizard` command, then apply the
+/// guide's "Mount the routes and add `mod wizards;`" snippet exactly as
+/// written and `cargo check --tests` the result. The snippet is read from
+/// `docs/guide/wizards.md`, so the guide and the generator are tested
+/// together: when this fails, fix the generator or the guide, never this
+/// test.
+///
+/// Ignored by default; run with
+/// `cargo test -p autumn-cli --test generate generated_wizard_cargo_checks -- --ignored --exact`.
+#[test]
+#[ignore = "slow: cargo-checks a fresh project — run with `cargo test -p autumn-cli -- --ignored`"]
+fn generated_wizard_cargo_checks() {
+    let (_tmp, project) = fresh_project("wizard-build");
+    patch_generated_cargo_toml(&project);
+
+    let guide_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/wizards.md");
+    let guide = fs::read_to_string(&guide_path).expect("read docs/guide/wizards.md");
+
+    // The guide's command, verbatim.
+    let command = guide
+        .lines()
+        .find(|line| line.starts_with("autumn generate wizard "))
+        .expect("wizards.md shows an `autumn generate wizard` command");
+    let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+    run_autumn(&project, &args);
+
+    // The guide's mount snippet: the first ```rust fence after the command.
+    let after_command = &guide[guide.find(command).unwrap()..];
+    let fence_start = after_command
+        .find("```rust\n")
+        .expect("wizards.md has a ```rust mount snippet after the command")
+        + "```rust\n".len();
+    let fence = &after_command[fence_start..];
+    let fence = &fence[..fence.find("```").expect("closed fence")];
+    assert!(
+        fence.lines().any(|line| line.trim() == "mod wizards;"),
+        "the mount snippet declares `mod wizards;`:\n{fence}"
+    );
+    let entries: Vec<&str> = fence
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("wizards::"))
+        .collect();
+    assert!(
+        entries.len() >= 3,
+        "the mount snippet lists the wizard routes:\n{fence}"
+    );
+
+    let main_path = project.join("src/main.rs");
+    let main = fs::read_to_string(&main_path).unwrap();
+    let routes_at = main
+        .find("routes![")
+        .expect("the `autumn new` main.rs has a routes![...] list")
+        + "routes![".len();
+    let patched = format!(
+        "mod wizards;\n{}{} {}",
+        &main[..routes_at],
+        entries.join(" "),
+        &main[routes_at..]
+    );
+    fs::write(&main_path, patched).unwrap();
+
+    let check = Command::new("cargo")
+        .args(["check", "--tests"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "cargo check on the wizards guide's quick start failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr),
+    );
+}
+
 // ── `unique` field marker (issue #1032) ─────────────────────────────────────
 
 #[test]
