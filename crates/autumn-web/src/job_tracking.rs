@@ -2092,6 +2092,9 @@ impl PgJobTrackingStore {
     /// Bound progress-write slack by the `[retention] job_tracking` window, so
     /// the retention sweep (`updated_at < now - window`) never sees a job that
     /// is still reporting progress as stale.
+    /// Only `store_for_config`'s Postgres arm calls it, which a `sqlite` build
+    /// compiles out.
+    #[cfg(all(feature = "db", not(feature = "sqlite")))]
     #[must_use]
     pub(crate) const fn with_retention_window_secs(mut self, window_secs: Option<u64>) -> Self {
         self.retention_window_secs = window_secs;
