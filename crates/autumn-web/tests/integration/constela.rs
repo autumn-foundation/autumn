@@ -784,6 +784,57 @@ fn a_document_cannot_forge_the_renderers_own_data_attributes() {
     assert!(codes.contains(&codes::ATTR_NOT_ALLOWED), "{codes:?}");
 }
 
+/// A document's `data-*` attribute must not be one that a script on the host
+/// page treats as an instruction.
+///
+/// The guide's interaction loop swaps the rendered document into an htmx page.
+/// htmx reads every `hx-*` attribute under a `data-` prefix too, and it
+/// processes swapped-in content, so `data-hx-post` + `data-hx-trigger="load"`
+/// would send a POST to any route of the app as the viewer, on render, with
+/// the CSRF header `autumn-htmx-csrf.js` adds to every htmx request. A
+/// `data-hx-on-*` attribute runs script, and the sse extension connects to a
+/// `data-sse-connect` URL. `data-autumn-*` and `data-webmcp-*` are read by
+/// Autumn's own scripts: `data-autumn-csrf` asks `autumn-csrf.js` to write
+/// the CSRF token into the input, inside a form the document chose the
+/// action of.
+#[test]
+fn a_document_cannot_write_attributes_the_host_pages_scripts_act_on() {
+    for attr in [
+        "data-hx-post",
+        "data-hx-get",
+        "data-hx-trigger",
+        "data-hx-on-click",
+        "data-hx-on--load",
+        "data-hx-vals",
+        "data-hx-headers",
+        "DATA-HX-POST",
+        "data-sse-connect",
+        "data-ws-connect",
+        "data-autumn-csrf",
+        "data-autumn-upload-url",
+        "data-webmcp-tool",
+    ] {
+        let codes = codes_of(&view(&format!(
+            r#"{{"kind":"element","tag":"div","props":{{"{attr}":{{"expr":"lit","value":"/account/delete"}}}}}}"#
+        )));
+        assert!(
+            codes.contains(&codes::ATTR_NOT_ALLOWED),
+            "{attr} must be rejected, got {codes:?}"
+        );
+    }
+
+    // Plain data attributes still pass: only the prefixes a host script reads.
+    let rendered = render(&view(
+        r#"{"kind":"element","tag":"div","props":{
+            "data-testid":{"expr":"lit","value":"panel"},
+            "data-hxx":{"expr":"lit","value":"kept"},
+            "data-autumnal":{"expr":"lit","value":"kept"}}}"#,
+    ));
+    assert!(rendered.contains(r#"data-testid="panel""#), "{rendered}");
+    assert!(rendered.contains(r#"data-hxx="kept""#), "{rendered}");
+    assert!(rendered.contains(r#"data-autumnal="kept""#), "{rendered}");
+}
+
 /// Every AST type derives `Serialize` as well as `Deserialize`, so an app can
 /// store a validated document, hand it to another service, or show it back to
 /// the model that wrote it. That direction has no other caller in the crate, so
