@@ -63,6 +63,7 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel_async::RunQueryDsl as _;
 use scoped_futures::ScopedFutureExt as _;
 
+use crate::db::cached_sql::cached;
 use crate::db::{RuntimeConnection, scoped_immediate_transaction};
 use crate::{AutumnError, AutumnResult};
 
@@ -682,10 +683,12 @@ async fn serialize_table(conn: &mut RuntimeConnection, table: &str) -> AutumnRes
     // The two-key form keeps this out of the single-key namespace the
     // framework's migration and job locks use; the first key names this
     // purpose, the second the table.
-    diesel::sql_query(
-        "SELECT pg_advisory_xact_lock(hashtext('autumn_counter_cache'), hashtext($1))",
+    cached(
+        diesel::sql_query(
+            "SELECT pg_advisory_xact_lock(hashtext('autumn_counter_cache'), hashtext($1))",
+        )
+        .bind::<Text, _>(table),
     )
-    .bind::<Text, _>(table)
     .execute(conn)
     .await
     .map_err(AutumnError::from)?;
@@ -734,6 +737,11 @@ pub async fn counter_cache_apply_delta<M: 'static>(
         TenantScope::Captured(_) => tenant_predicate_captured(&view),
         TenantScope::Unscoped => String::new(),
     };
+    // The live-child tenant probe spells the child id into the text, so that
+    // one statement is left uncached. Every other text here comes from the
+    // spec alone.
+    let fixed_text =
+        view.tenant_column.is_none() || !matches!(scope, TenantScope::SameTenantAsChild(_));
     let accumulator = accumulator(&view, &counter_column);
     let sql = format!(
         "UPDATE {parent_table} SET {counter_column} = {accumulator} + {PH1} \
@@ -745,14 +753,18 @@ pub async fn counter_cache_apply_delta<M: 'static>(
     // The captured tenant is a third bind, but only when the leg has a tenant
     // column: without one the predicate is empty and so is the bind list.
     if let (TenantScope::Captured(tenant), true) = (scope, view.tenant_column.is_some()) {
-        query
-            .bind::<Nullable<Text>, _>(tenant)
+        cached(query.bind::<Nullable<Text>, _>(tenant))
             .execute(conn)
             .await
             .map_err(AutumnError::from)?;
         return Ok(());
     }
-    query.execute(conn).await.map_err(AutumnError::from)?;
+    if fixed_text {
+        cached(query).execute(conn).await
+    } else {
+        query.execute(conn).await
+    }
+    .map_err(AutumnError::from)?;
     Ok(())
 }
 
@@ -826,12 +838,17 @@ pub async fn counter_cache_apply_delta_by_child_id<M: 'static>(
             WHERE {CHILD_ALIAS}.{child_pk} = {PH2} \
               AND {CHILD_ALIAS}.{fk_column} IS NOT NULL{state_predicate}{FOR_UPDATE}){tenant}"
     );
-    diesel::sql_query(sql)
+    let query = diesel::sql_query(sql)
         .bind::<BigInt, _>(delta)
-        .bind::<BigInt, _>(child_id)
-        .execute(conn)
-        .await
-        .map_err(AutumnError::from)?;
+        .bind::<BigInt, _>(child_id);
+    // A tenant-scoped leg spells the child id into its tenant probe, so only
+    // the untenanted text is one per spec and state.
+    if view.tenant_column.is_none() {
+        cached(query).execute(conn).await
+    } else {
+        query.execute(conn).await
+    }
+    .map_err(AutumnError::from)?;
     Ok(())
 }
 
@@ -1505,11 +1522,11 @@ pub async fn counter_cache_capture_fks<M: 'static>(
                  FROM {child_table} AS {CHILD_ALIAS} \
                  WHERE {CHILD_ALIAS}.{child_pk} = {PH1}{live}{FOR_UPDATE}"
             );
-            let row: Option<FkContribTenantRow> = diesel::sql_query(sql)
-                .bind::<BigInt, _>(child_id)
-                .get_result::<FkContribTenantRow>(conn)
-                .await
-                .optional_row()?;
+            let row: Option<FkContribTenantRow> =
+                cached(diesel::sql_query(sql).bind::<BigInt, _>(child_id))
+                    .get_result::<FkContribTenantRow>(conn)
+                    .await
+                    .optional_row()?;
             out.push(row.and_then(FkContribTenantRow::captured));
             continue;
         }
@@ -1519,8 +1536,7 @@ pub async fn counter_cache_capture_fks<M: 'static>(
                  FROM {child_table} AS {CHILD_ALIAS} \
                  WHERE {CHILD_ALIAS}.{child_pk} = {PH1}{live}{FOR_UPDATE}"
             );
-            let row: Option<FkRow> = diesel::sql_query(sql)
-                .bind::<BigInt, _>(child_id)
+            let row: Option<FkRow> = cached(diesel::sql_query(sql).bind::<BigInt, _>(child_id))
                 .get_result::<FkRow>(conn)
                 .await
                 .optional_row()?;
@@ -1534,8 +1550,7 @@ pub async fn counter_cache_capture_fks<M: 'static>(
              FROM {child_table} AS {CHILD_ALIAS} \
              WHERE {CHILD_ALIAS}.{child_pk} = {PH1}{live}{FOR_UPDATE}"
         );
-        let row: Option<FkContribRow> = diesel::sql_query(sql)
-            .bind::<BigInt, _>(child_id)
+        let row: Option<FkContribRow> = cached(diesel::sql_query(sql).bind::<BigInt, _>(child_id))
             .get_result::<FkContribRow>(conn)
             .await
             .optional_row()?;

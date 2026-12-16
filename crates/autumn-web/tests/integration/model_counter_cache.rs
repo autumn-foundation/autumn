@@ -1520,3 +1520,76 @@ async fn the_manual_escape_hatch_maintains_the_counter() {
     assert_eq!(snap.persisted, 1);
     assert_eq!(snap.persisted, snap.ground_truth);
 }
+
+#[derive(diesel::QueryableByName)]
+struct PreparedText {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    statement: String,
+}
+
+/// The counter statements of a plain leg run on every write of the child, and
+/// their text comes from the spec alone. So the connection keeps each one
+/// prepared instead of preparing and closing it on every write: after three
+/// post, edit and delete rounds each is prepared exactly once.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn counter_statements_stay_prepared() {
+    let (pool, _container) = setup_pool().await;
+    // One connection: every write below runs on the one we inspect.
+    pool.resize(1);
+    let repo = PgCcCommentRepository::with_pool_untracked(pool.clone());
+    let post = {
+        let mut conn = pool.get().await.expect("conn");
+        seed_post(&mut conn, "prepared").await
+    };
+
+    for n in 0..3 {
+        let comment = repo
+            .save(&NewCcComment {
+                body: format!("c{n}"),
+                post_id: post,
+            })
+            .await
+            .expect("save");
+        repo.update(
+            comment.id,
+            &UpdateCcComment {
+                body: Patch::Set(format!("c{n} edited")),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("edit body");
+        repo.delete_by_id(comment.id).await.expect("delete");
+    }
+
+    let mut conn = pool.get().await.expect("conn");
+    assert_eq!(
+        counter(&mut conn, "cc_posts", "cc_comment_count", post).await,
+        0
+    );
+    let prepared: Vec<String> = diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+        .load::<PreparedText>(&mut conn)
+        .await
+        .expect("read prepared statements")
+        .into_iter()
+        .map(|row| row.statement)
+        .collect();
+    for start in [
+        // The `+1` onto the parent the saved record names.
+        r#"UPDATE "cc_posts" SET "cc_comment_count" = "cc_comment_count" + $1 WHERE "cc_posts"."id" = $2"#,
+        // The `-1` through the child row, before the delete.
+        r#"UPDATE "cc_posts" SET "cc_comment_count" = "cc_comment_count" + $1 WHERE "cc_posts"."id" IN "#,
+        // The edit's row-locked read of the child's current parent.
+        r#"SELECT __autumn_cc_child."post_id" AS fk_value FROM "cc_comments""#,
+    ] {
+        let count = prepared
+            .iter()
+            .filter(|statement| statement.starts_with(start))
+            .count();
+        assert_eq!(
+            count, 1,
+            "{start:?} is prepared once and kept: {prepared:#?}"
+        );
+    }
+}
