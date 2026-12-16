@@ -156,6 +156,18 @@ pub struct Family {
     pub last: Seen,
     /// The word set of each template, for matching against a baseline.
     members: Vec<BTreeSet<String>>,
+    /// The events of each of two logs grouped together ([`group_pair`]);
+    /// a single log counts on side `0`.
+    sides: [u64; 2],
+}
+
+impl Family {
+    /// The family's events in each of two logs grouped together by
+    /// [`group_pair`]: `[baseline, candidate]`.
+    #[must_use]
+    pub const fn sides(&self) -> [u64; 2] {
+        self.sides
+    }
 }
 
 /// The families of one log.
@@ -460,6 +472,7 @@ struct Tally {
     template: String,
     example: String,
     count: u64,
+    sides: [u64; 2],
     first: Seen,
     last: Seen,
 }
@@ -524,6 +537,7 @@ impl Triager {
         if let Some(&at) = self.index.get(&key) {
             let tally = &mut self.tallies[at];
             tally.count += 1;
+            tally.sides[0] += 1;
             tally.last = seen;
         } else if self.tallies.len() < self.config.max_templates {
             self.index.insert(key.clone(), self.tallies.len());
@@ -534,6 +548,7 @@ impl Triager {
                 template: key.3,
                 example: event.text,
                 count: 1,
+                sides: [1, 0],
                 first: seen.clone(),
                 last: seen,
             });
@@ -556,6 +571,65 @@ impl Triager {
     }
 }
 
+/// The families of two logs grouped together, so both logs share one set
+/// of family boundaries and their counts compare family by family.
+#[derive(Debug)]
+pub struct Pair {
+    pub min_level: Level,
+    pub max_templates: usize,
+    /// Events at or above `min_level`, `[baseline, candidate]`.
+    pub events: [u64; 2],
+    /// Events whose template was past the cap, `[baseline, candidate]`.
+    pub overflow: [u64; 2],
+    /// By total count; [`Family::sides`] splits each count by log.
+    pub families: Vec<Family>,
+}
+
+/// Groups the templates of two logs into one set of families.
+///
+/// Grouping each log on its own and then matching families is not enough
+/// to compare counts: the greedy grouping depends on the order templates
+/// are met, so the same three templates can form one family in one log and
+/// two in the other. Here identical templates are pooled first, grouped
+/// once, and each family's events are split back by log.
+#[must_use]
+pub fn group_pair(baseline: Triager, candidate: Triager, similarity: f64) -> Pair {
+    let Triager {
+        config,
+        mut index,
+        mut tallies,
+        events: baseline_events,
+        overflow: baseline_overflow,
+        ..
+    } = baseline;
+    for tally in candidate.tallies {
+        let key = (
+            tally.level,
+            tally.target.clone(),
+            tally.site.clone(),
+            tally.template.clone(),
+        );
+        if let Some(&at) = index.get(&key) {
+            let pooled = &mut tallies[at];
+            pooled.count += tally.count;
+            pooled.sides[1] += tally.count;
+        } else {
+            index.insert(key, tallies.len());
+            tallies.push(Tally {
+                sides: [0, tally.count],
+                ..tally
+            });
+        }
+    }
+    Pair {
+        min_level: config.min_level,
+        max_templates: config.max_templates,
+        events: [baseline_events, candidate.events],
+        overflow: [baseline_overflow, candidate.overflow],
+        families: group(tallies, similarity),
+    }
+}
+
 /// Merges tallies into families, most frequent template first, so each
 /// family is named by its most frequent template.
 fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
@@ -574,6 +648,8 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
         });
         if let Some(family) = home {
             family.count += tally.count;
+            family.sides[0] += tally.sides[0];
+            family.sides[1] += tally.sides[1];
             family.variants += 1;
             family.members.push(set);
             // A family holds at most one known site: once a tally names
@@ -595,6 +671,7 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
                 example: tally.example,
                 site: tally.site,
                 count: tally.count,
+                sides: tally.sides,
                 variants: 1,
                 first: tally.first,
                 last: tally.last,

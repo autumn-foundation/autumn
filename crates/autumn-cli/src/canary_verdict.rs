@@ -47,7 +47,7 @@ use std::path::Path;
 use autumn_sketch::drift::{self, Drift};
 use autumn_sketch::quantiles::DdSketch;
 
-use crate::logs_triage::{self, Triage, TriageConfig, Triager};
+use crate::logs_triage::{self, TriageConfig, Triager};
 
 pub mod errors;
 pub mod families;
@@ -419,7 +419,8 @@ pub fn with_errors(mut verdict: Verdict) -> Result<Verdict, VerdictError> {
 }
 
 /// Adds the log family test to `verdict`, at the verdict's significance,
-/// with each log's request count as its exposure.
+/// with each log's request count as its exposure. The two logs' warnings
+/// and errors are grouped together ([`logs_triage::group_pair`]).
 ///
 /// # Errors
 ///
@@ -427,26 +428,28 @@ pub fn with_errors(mut verdict: Verdict) -> Result<Verdict, VerdictError> {
 /// cap, so a family may be missing on either side.
 pub fn with_log_families(
     mut verdict: Verdict,
-    baseline: &Triage,
-    candidate: &Triage,
+    baseline: Triager,
+    candidate: Triager,
     similarity: f64,
 ) -> Result<Verdict, VerdictError> {
-    for (which, triage) in [("baseline", baseline), ("candidate", candidate)] {
-        if triage.overflow > 0 {
+    let pair = logs_triage::group_pair(baseline, candidate, similarity);
+    for (which, overflow) in [
+        ("baseline", pair.overflow[0]),
+        ("candidate", pair.overflow[1]),
+    ] {
+        if overflow > 0 {
             return Err(VerdictError::TooManyTemplates {
                 which,
-                max: triage.max_templates,
+                max: pair.max_templates,
             });
         }
     }
     verdict.families = Some(families::FamilyTest::compare(
-        baseline,
-        candidate,
+        &pair,
         (
             verdict.baseline.sketch.count(),
             verdict.candidate.sketch.count(),
         ),
-        similarity,
         verdict.significance,
     ));
     Ok(verdict)
@@ -578,13 +581,13 @@ fn fmt_ms(ms: f64) -> String {
 }
 
 /// Reads one log once, into its samples and, when `triage` is given, its
-/// warning and error families.
+/// warning and error templates.
 fn read_file(
     path: &Path,
     which: &'static str,
     accuracy: f64,
     triage: Option<TriageConfig>,
-) -> Result<(Samples, Option<Triage>), VerdictError> {
+) -> Result<(Samples, Option<Triager>), VerdictError> {
     let file = std::fs::File::open(path).map_err(|source| VerdictError::Read { which, source })?;
     read_log(std::io::BufReader::new(file), accuracy, triage)
         .map_err(|source| VerdictError::Read { which, source })
@@ -600,7 +603,7 @@ pub fn read_log(
     reader: impl BufRead,
     accuracy: f64,
     triage: Option<TriageConfig>,
-) -> std::io::Result<(Samples, Option<Triage>)> {
+) -> std::io::Result<(Samples, Option<Triager>)> {
     let mut samples = SampleReader::new(accuracy);
     let mut triager = triage.map(Triager::new);
     for line in reader.lines() {
@@ -610,7 +613,7 @@ pub fn read_log(
             triager.push(&line);
         }
     }
-    Ok((samples.finish(), triager.map(Triager::finish)))
+    Ok((samples.finish(), triager))
 }
 
 /// The significance of each group of tests, so the verdict keeps the
@@ -640,7 +643,7 @@ pub fn run(opts: &VerdictOptions<'_>) -> i32 {
             }
             match (baseline_triage, candidate_triage) {
                 (Some(base), Some(cand)) => {
-                    with_log_families(verdict, &base, &cand, logs_triage::DEFAULT_SIMILARITY)
+                    with_log_families(verdict, base, cand, logs_triage::DEFAULT_SIMILARITY)
                 }
                 _ => Ok(verdict),
             }
@@ -1140,8 +1143,8 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
         let verdict = with_errors(judge(base, cand, 0.01 / 3.0).unwrap()).unwrap();
         let verdict = with_log_families(
             verdict,
-            &base_triage.unwrap(),
-            &cand_triage.unwrap(),
+            base_triage.unwrap(),
+            cand_triage.unwrap(),
             logs_triage::DEFAULT_SIMILARITY,
         )
         .unwrap();
@@ -1167,8 +1170,8 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
         let (cand, cand_triage) = read_log(text.as_bytes(), 0.01, Some(config)).unwrap();
         let err = with_log_families(
             judge(base, cand, 0.01).unwrap(),
-            &base_triage.unwrap(),
-            &cand_triage.unwrap(),
+            base_triage.unwrap(),
+            cand_triage.unwrap(),
             0.7,
         )
         .unwrap_err();

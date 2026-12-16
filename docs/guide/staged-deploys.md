@@ -647,7 +647,7 @@ autumn canary verdict --baseline stable.log --candidate canary.log --errors --lo
    Speedup  0.039
    5xx      stable 0/1500 (0.00%)  canary 0/1500 (0.00%)
             p = 1.000  (more errors when p < 0.00333)
-   logs     stable 0 WARN/ERROR events  canary 47 in 1 family
+   logs     stable 0 WARN/ERROR events  canary 47  (1 family across both logs)
             1 frequent enough to test, each at p < 0.00333
    (each test at significance 0.00333, 0.01 overall)
 
@@ -658,17 +658,17 @@ autumn canary verdict --baseline stable.log --candidate canary.log --errors --lo
         payment webhook signature mismatch, order kept pending order=<*>
 ```
 
-The `WARN` and `ERROR` events of each log are grouped into families as
-`logs triage` groups them, and each canary family is matched to stable's. The
-test is per request: if both versions logged the family at one rate per
+The `WARN` and `ERROR` events of both logs are grouped into one set of
+families, as `logs triage` groups them, so a family has the same boundaries on
+both sides. The test is per request: if both versions logged the family at one rate per
 request, the canary's share of its events would follow its share of the
 requests. A family stable never logged is the extreme case, and a known
 warning the canary logs five times as often fails too. One new event never
 fails a canary on its own, however rare.
 
-Every canary family is a test, so the significance is split over them. A
-family with too few events to ever reach significance cannot raise a false
-alarm and is not counted in the split (Tarone's refinement of Bonferroni), so
+Every family seen in either log is a test, so the significance is split over
+them. A family with too few events, in both logs together, to ever reach
+significance cannot raise a false alarm and is not counted in the split (Tarone's refinement of Bonferroni), so
 a log with a hundred one-off warnings does not hide the one family that
 matters. The latency, `--errors` and family tests each get an equal share of
 `--significance`. The exit codes are as above (`2` when any test fails), and

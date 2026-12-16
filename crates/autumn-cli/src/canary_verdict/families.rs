@@ -5,9 +5,10 @@
 //! broken: it swallows a failed payment webhook, retries a query that never
 //! used to fail, or falls back to a default every time. Those show up in the
 //! application log, not in the access log. This module groups the `WARN` and
-//! `ERROR` events of each log into families exactly as `autumn logs triage`
-//! does, matches each canary family against stable's, and asks for each one
-//! whether the canary logs it more often per request than stable does.
+//! `ERROR` events of both logs into one set of families, with the grouping
+//! of `autumn logs triage` ([`logs_triage::group_pair`]), so a family has the
+//! same boundaries on both sides. It then asks of each family whether the
+//! canary logs it more often per request than stable does.
 //!
 //! The test is exact. Under "both versions log this family at the same rate
 //! per request", the canary's share of the family's `k` events is binomial,
@@ -17,20 +18,23 @@
 //! extreme case: forty canary events and none on stable, at a tenth of the
 //! traffic, is `0.1^40`.
 //!
-//! Every canary family is a test, so the significance is split over them,
-//! with Tarone's refinement of Bonferroni: a family too rare to ever be
-//! significant (one event, at any traffic share) cannot raise a false alarm,
-//! so it is not counted in the split. The smallest divisor `K` with at most
-//! `K` families able to reach `alpha / K` is used, and those families are
-//! tested at `alpha / K`. The family-wise false-alarm rate stays at `alpha`.
+//! Every family seen in either log is a test, so the significance is split
+//! over them, with Tarone's refinement of Bonferroni: a family too rare to
+//! ever be significant (one event, at any traffic share) cannot raise a false
+//! alarm, so it is not counted in the split. Whether a family can reach a
+//! level depends only on its events in both logs together, never on which
+//! side holds them, so the set of tests does not depend on their outcomes.
+//! The smallest divisor `K` with at most `K` families able to reach
+//! `alpha / K` is used, and those families are tested at `alpha / K`. The
+//! family-wise false-alarm rate stays at `alpha`.
 
 use std::fmt::Write as _;
 
-use crate::logs_triage::{self, Level, Triage};
+use crate::logs_triage::{Level, Pair};
 
 use super::errors::{fmt_p, fmt_significance, ln_choose};
 
-/// One canary family and how often each side logged it.
+/// One family and how often each side logged it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FamilyRow {
     pub level: Level,
@@ -39,9 +43,9 @@ pub struct FamilyRow {
     pub site: Option<String>,
     /// Events of the family in the canary's log.
     pub candidate: u64,
-    /// Events of the matching stable family, `0` when stable has none.
+    /// Events of the family in stable's log.
     pub baseline: u64,
-    /// Whether stable has no matching family at all.
+    /// Whether stable never logged the family.
     pub new: bool,
     /// The chance, under one shared rate per request, of the canary holding
     /// at least `candidate` of the family's events.
@@ -60,7 +64,7 @@ pub struct FamilyTest {
     /// Events at or above `min_level` in each log.
     pub baseline_events: u64,
     pub candidate_events: u64,
-    /// The canary's families, most events first.
+    /// Every family of either log, most events first.
     pub rows: Vec<FamilyRow>,
     /// The significance of the whole group of family tests.
     pub significance: f64,
@@ -70,41 +74,37 @@ pub struct FamilyTest {
 }
 
 impl FamilyTest {
-    /// Tests each family of `candidate` against `baseline`, with the request
-    /// counts of the two logs as the exposure.
+    /// Tests each family of `pair`, with the request counts of the two logs
+    /// as the exposure.
     #[must_use]
     pub fn compare(
-        baseline: &Triage,
-        candidate: &Triage,
+        pair: &Pair,
         (baseline_requests, candidate_requests): (u64, u64),
-        similarity: f64,
         significance: f64,
     ) -> Self {
-        let matched = logs_triage::compare(candidate, baseline, similarity);
-        let rows: Vec<FamilyRow> = candidate
+        let rows: Vec<FamilyRow> = pair
             .families
             .iter()
-            .zip(matched)
-            .map(|(family, seen)| {
-                let base = seen.unwrap_or(0);
+            .map(|family| {
+                let [baseline, candidate] = family.sides();
                 FamilyRow {
                     level: family.level,
                     target: family.target.clone(),
                     template: family.template.clone(),
                     site: family.site.clone(),
-                    candidate: family.count,
-                    baseline: base,
-                    new: seen.is_none(),
+                    candidate,
+                    baseline,
+                    new: baseline == 0,
                     p_value: rate_greater(
-                        base,
+                        baseline,
                         baseline_requests,
-                        family.count,
+                        candidate,
                         candidate_requests,
                     ),
                     min_p_value: rate_greater(
                         0,
                         baseline_requests,
-                        family.count.saturating_add(base),
+                        candidate.saturating_add(baseline),
                         candidate_requests,
                     ),
                 }
@@ -112,11 +112,11 @@ impl FamilyTest {
             .collect();
         let divisor = tarone_divisor(rows.iter().map(|row| row.min_p_value), significance);
         Self {
-            min_level: candidate.min_level,
+            min_level: pair.min_level,
             baseline_requests,
             candidate_requests,
-            baseline_events: baseline.events,
-            candidate_events: candidate.events,
+            baseline_events: pair.events[0],
+            candidate_events: pair.events[1],
             rows,
             significance,
             divisor,
@@ -159,7 +159,7 @@ impl FamilyTest {
         };
         let _ = writeln!(
             out,
-            "   logs     stable {} {levels} events  canary {} in {} {}",
+            "   logs     stable {} {levels} events  canary {}  ({} {} across both logs)",
             self.baseline_events,
             self.candidate_events,
             self.rows.len(),
@@ -304,21 +304,24 @@ pub fn tarone_divisor(min_p_values: impl IntoIterator<Item = f64>, significance:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logs_triage::{TriageConfig, triage};
+    use crate::logs_triage::{TriageConfig, Triager, group_pair};
 
     fn close(actual: f64, expected: f64) -> bool {
         (actual - expected).abs() <= 1e-12_f64.max(expected * 1e-9)
     }
 
-    fn log(lines: &[(&str, usize)]) -> Triage {
-        let mut text = String::new();
+    fn log(lines: &[(&str, usize)]) -> Triager {
+        let mut triager = Triager::new(TriageConfig::new(Level::Warn));
         for (line, times) in lines {
             for _ in 0..*times {
-                text.push_str(line);
-                text.push('\n');
+                triager.push(line);
             }
         }
-        triage(text.as_bytes(), &TriageConfig::new(Level::Warn)).unwrap()
+        triager
+    }
+
+    fn test(stable: Triager, canary: Triager, requests: (u64, u64)) -> FamilyTest {
+        FamilyTest::compare(&group_pair(stable, canary, 0.7), requests, 0.01)
     }
 
     const PAYMENT: &str = r#"{"level":"ERROR","target":"shop::payments","fields":{"message":"webhook signature mismatch for order 42"}}"#;
@@ -379,7 +382,7 @@ mod tests {
     fn a_new_error_family_on_the_canary_is_louder() {
         let stable = log(&[(POOL, 20)]);
         let canary = log(&[(POOL, 2), (PAYMENT, 30)]);
-        let test = FamilyTest::compare(&stable, &canary, (1_000, 100), 0.7, 0.01);
+        let test = test(stable, canary, (1_000, 100));
         let louder: Vec<_> = test.louder().collect();
         assert_eq!(louder.len(), 1, "{test:?}");
         let row = louder[0];
@@ -406,7 +409,7 @@ mod tests {
         // Stable warns 10 times in 10,000 requests, the canary 50 in 1,000.
         let stable = log(&[(POOL, 10)]);
         let canary = log(&[(POOL, 50)]);
-        let test = FamilyTest::compare(&stable, &canary, (10_000, 1_000), 0.7, 0.01);
+        let test = test(stable, canary, (10_000, 1_000));
         let row = test.louder().next().expect("louder");
         assert!(!row.new);
         assert_eq!((row.candidate, row.baseline), (50, 10));
@@ -416,7 +419,7 @@ mod tests {
     fn the_same_logs_at_the_same_rate_pass() {
         let stable = log(&[(POOL, 40), (PAYMENT, 4)]);
         let canary = log(&[(POOL, 4), (PAYMENT, 1)]);
-        let test = FamilyTest::compare(&stable, &canary, (1_000, 100), 0.7, 0.01);
+        let test = test(stable, canary, (1_000, 100));
         assert!(!test.has_louder_family(), "{test:?}");
         assert!(test.reasons().is_empty());
     }
@@ -427,18 +430,74 @@ mod tests {
         // p = 1/11: it cannot fire, and it does not dilute the others.
         let stable = log(&[(POOL, 10)]);
         let canary = log(&[(PAYMENT, 1)]);
-        let test = FamilyTest::compare(&stable, &canary, (1_000, 100), 0.7, 0.01);
+        let test = test(stable, canary, (1_000, 100));
         assert!(!test.has_louder_family());
-        assert!(!test.is_testable(&test.rows[0]));
-        assert!(test.render().contains("0 frequent enough to test"));
+        let payment = test
+            .rows
+            .iter()
+            .find(|r| r.target == "shop::payments")
+            .unwrap();
+        assert!(!test.is_testable(payment));
+        // Only the pool warning, with ten events, can reach the level.
+        assert!(test.render().contains("1 frequent enough to test"));
     }
 
     #[test]
     fn no_warning_on_either_side_passes() {
-        let quiet = log(&[]);
-        let test = FamilyTest::compare(&quiet, &quiet, (100, 100), 0.7, 0.01);
+        let test = test(log(&[]), log(&[]), (100, 100));
         assert!(test.rows.is_empty() && !test.has_louder_family());
         assert_eq!(test.divisor, 0);
         assert!(close(test.per_family(), 0.01));
+    }
+
+    fn retry(tail: &str) -> String {
+        format!(
+            r#"{{"level":"WARN","target":"shop::db","fields":{{"message":"database connection retry failed {tail}"}}}}"#
+        )
+    }
+
+    #[test]
+    fn both_logs_share_one_set_of_family_boundaries() {
+        // "alpha beta" and "alpha gamma" overlap 5/7, "alpha gamma" and
+        // "gamma delta" 4/8. Grouped alone, the order templates are met in
+        // decides whether "alpha gamma" joins the first or forms one family
+        // with the rest; grouped together, both logs get the same families.
+        let (beta, gamma, delta) = (
+            retry("alpha beta"),
+            retry("alpha gamma"),
+            retry("gamma delta"),
+        );
+        let stable = log(&[(&beta, 100), (&gamma, 100), (&delta, 100)]);
+        let canary = log(&[(&gamma, 100), (&beta, 100), (&delta, 100)]);
+        let test = test(stable, canary, (1_000, 1_000));
+        assert!(!test.has_louder_family(), "{test:?}");
+        let total: u64 = test.rows.iter().map(|row| row.candidate).sum();
+        assert_eq!(total, 300);
+        for row in &test.rows {
+            assert_eq!(row.baseline, row.candidate, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn families_only_stable_logged_count_in_the_split() {
+        // A hundred one-event families on a canary with a thousandth of the
+        // traffic: each one landing on the canary has p of about 0.001. The
+        // split counts all hundred, not only the five the canary happened to
+        // log, so none of the five fires.
+        let line = |i: usize| {
+            format!(r#"{{"level":"WARN","target":"shop::m{i}","fields":{{"message":"rare"}}}}"#)
+        };
+        let lines: Vec<String> = (0..100).map(line).collect();
+        let stable: Vec<(&str, usize)> = lines[5..].iter().map(|l| (l.as_str(), 1)).collect();
+        let canary: Vec<(&str, usize)> = lines[..5].iter().map(|l| (l.as_str(), 1)).collect();
+        let test = test(log(&stable), log(&canary), (1_000_000, 1_000));
+        assert_eq!(test.rows.len(), 100);
+        assert!(
+            test.rows
+                .iter()
+                .filter(|row| row.candidate == 1)
+                .all(|row| row.p_value < 0.0011)
+        );
+        assert!(!test.has_louder_family(), "divisor {}", test.divisor);
     }
 }
