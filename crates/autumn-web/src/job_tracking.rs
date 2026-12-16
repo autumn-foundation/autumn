@@ -1987,11 +1987,44 @@ pub(crate) fn build_redis_tracking_store(
 #[cfg(feature = "postgres")]
 const MAX_PG_TTL_SECS: i64 = 100 * 365 * 24 * 60 * 60;
 
+/// The longest a progress write may leave `expires_at` unrefreshed, in
+/// seconds. The bound is the smaller of this and 1% of the TTL.
+#[cfg(feature = "postgres")]
+const PG_REFRESH_SLACK_MAX_SECS: f64 = 60.0;
+
+/// A settling write: the record is terminal, so it gets the full TTL from now.
+#[cfg(feature = "postgres")]
+const PG_SETTLE_RECORD_SQL: &str = "UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = $3, \
+     expires_at = NOW() + make_interval(secs => $4::FLOAT8), \
+     version = version + 1 \
+     WHERE key = $1 AND expires_at > NOW()";
+
+/// A progress write: the record is still pending or running.
+///
+/// `updated_at` and `expires_at` move only when the last refresh is more than
+/// `$5` seconds old. Both columns are indexed, so an update that changes them
+/// adds an entry to all three indexes and is never HOT. A job that reports
+/// progress every few seconds rewrote all three indexes on every report; when
+/// the two columns keep their values, Postgres can update the row in place
+/// on its page (HOT) and the indexes are not touched. The record itself, and
+/// `version`, change on every write as before.
+#[cfg(feature = "postgres")]
+const PG_PROGRESS_RECORD_SQL: &str = "UPDATE autumn_job_tracking SET record = $2::JSONB, \
+     updated_at = CASE WHEN expires_at < NOW() + make_interval(secs => $4::FLOAT8 - $5::FLOAT8) \
+       THEN $3 ELSE updated_at END, \
+     expires_at = CASE WHEN expires_at < NOW() + make_interval(secs => $4::FLOAT8 - $5::FLOAT8) \
+       THEN NOW() + make_interval(secs => $4::FLOAT8) ELSE expires_at END, \
+     version = version + 1 \
+     WHERE key = $1 AND expires_at > NOW()";
+
 /// Postgres-backed [`JobTrackingStore`].
 ///
 /// Each record is a single JSONB blob in `autumn_job_tracking`, keyed by the
 /// token hash, with lazy expiry (reads filter on `expires_at`; writes refresh
-/// it). See the `create_job_tracking` and `add_version_to_job_tracking`
+/// it). A write that settles the record refreshes `expires_at` to the full
+/// TTL. A progress write refreshes it only when the last refresh is more than
+/// a minute (or 1% of the TTL, if smaller) old, so a live record always has
+/// at least the TTL less that slack left after any write. See the `create_job_tracking` and `add_version_to_job_tracking`
 /// framework migrations.
 ///
 /// The database clock (`NOW()`) sets and checks `expires_at`. Host clocks can
@@ -2044,6 +2077,13 @@ impl PgJobTrackingStore {
         i64::try_from(self.ttl_secs).map_or(MAX_PG_TTL_SECS, |secs| secs.min(MAX_PG_TTL_SECS))
     }
 
+    /// How stale a progress write may leave `expires_at`: 1% of the TTL, at
+    /// most [`PG_REFRESH_SLACK_MAX_SECS`].
+    #[allow(clippy::cast_precision_loss)] // at most 100 years of seconds; 1% of it needs no precision
+    fn refresh_slack_secs(&self) -> f64 {
+        (self.ttl_secs_clamped() as f64 / 100.0).min(PG_REFRESH_SLACK_MAX_SECS)
+    }
+
     async fn conn(
         &self,
     ) -> AutumnResult<
@@ -2089,19 +2129,25 @@ impl PgJobTrackingStore {
             ))
         })?;
 
-        diesel::sql_query(
-            "UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = $3, \
-             expires_at = NOW() + make_interval(secs => $4::FLOAT8), \
-             version = version + 1 \
-             WHERE key = $1 AND expires_at > NOW()",
-        )
-        .bind::<diesel::sql_types::Text, _>(key)
-        .bind::<diesel::sql_types::Text, _>(&payload)
-        .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
-        .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| {
+        let written = if record.status.is_terminal() {
+            diesel::sql_query(PG_SETTLE_RECORD_SQL)
+                .bind::<diesel::sql_types::Text, _>(key)
+                .bind::<diesel::sql_types::Text, _>(&payload)
+                .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
+                .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
+                .execute(&mut *conn)
+                .await
+        } else {
+            diesel::sql_query(PG_PROGRESS_RECORD_SQL)
+                .bind::<diesel::sql_types::Text, _>(key)
+                .bind::<diesel::sql_types::Text, _>(&payload)
+                .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
+                .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
+                .bind::<diesel::sql_types::Double, _>(self.refresh_slack_secs())
+                .execute(&mut *conn)
+                .await
+        };
+        written.map_err(|error| {
             AutumnError::internal_server_error_msg(format!("job tracking update failed: {error}"))
         })?;
         Ok(())

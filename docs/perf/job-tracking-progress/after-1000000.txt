@@ -1,0 +1,37 @@
+== rows=1000000 jobs=3472 mode=after
+== WAL bytes (pg_current_wal_lsn delta, whole run)
+ wal_bytes 
+-----------
+  84067992
+(1 row)
+
+== statements by buffers (pg_stat_statements)
+                                             q                                              | calls | buffers | buf% | calls% | dirtied | temp | wal_records | wal_fpi | wal_bytes | wal% | rows  
+--------------------------------------------------------------------------------------------+-------+---------+------+--------+---------+------+-------------+---------+-----------+------+-------
+ SELECT record::TEXT AS record, version FROM autumn_job_tracking WHERE key = $1 AND expires | 73835 |  381853 | 47.7 |   62.1 |       0 |    0 |       43035 |       0 |   2586195 |  3.2 | 73835
+ UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = CASE WHEN expires_at < NOW | 38192 |  315936 | 39.5 |   32.1 |    3622 |    0 |       57738 |    3602 |  36575543 | 44.8 | 38192
+ UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = $3, expires_at = NOW() + m |  3472 |   49705 |  6.2 |    2.9 |     100 |    0 |       14525 |       8 |   2420172 |  3.0 |  3472
+ INSERT INTO autumn_job_tracking (key, record, updated_at, expires_at) VALUES ($1, $2::JSON |  3472 |   47906 |  6.0 |    2.9 |    5539 |    0 |       17486 |    5444 |  38836478 | 47.6 |  3472
+ DELETE FROM autumn_job_tracking WHERE expires_at <= NOW()                                  |     1 |    4296 |  0.5 |    0.0 |     139 |    0 |        3811 |     128 |   1215812 |  1.5 |  3753
+(5 rows)
+
+== table (pg_stat_user_tables)
+ n_tup_ins | n_tup_upd | n_tup_hot_upd | n_tup_del | n_live_tup | n_dead_tup | seq_scan | seq_tup_read | idx_scan 
+-----------+-----------+---------------+-----------+------------+------------+----------+--------------+----------
+      3472 |     41664 |         33386 |      3753 |          0 |      12035 |        0 |            0 |   118997
+(1 row)
+
+== indexes (pg_stat_user_indexes)
+            indexrelname            | idx_scan | idx_tup_read |   bytes   
+------------------------------------+----------+--------------+-----------
+ autumn_job_tracking_pkey           |   118971 |       122987 | 128147456
+ idx_autumn_job_tracking_expires_at |       26 |         3898 |  22691840
+ idx_autumn_job_tracking_updated_at |        0 |            0 |  22691840
+(3 rows)
+
+== I/O (pg_statio_user_tables)
+  heap  |  idx   | toast | heap_bytes 
+--------+--------+-------+------------
+ 244301 | 555519 |     0 |  456974336
+(1 row)
+
