@@ -10,13 +10,18 @@
 //! same boundaries on both sides. It then asks of each family whether the
 //! canary logs it more often per request than stable does.
 //!
-//! The test is exact. Under "both versions log this family at the same rate
-//! per request", the canary's share of the family's `k` events is binomial,
-//! `k` draws with probability `n_c / (n_c + n_s)` (the canary's share of the
-//! requests). The p-value is the chance of the canary holding at least as
-//! many of the events as it does. A family stable never logged is the
-//! extreme case: forty canary events and none on stable, at a tenth of the
-//! traffic, is `0.1^40`.
+//! The unit is the request, not the line: a request that retries a query
+//! ten times and warns ten times is one request that logged the family, so
+//! one unlucky request cannot look like ten. Events are tied to their request
+//! by its `request_id` (Autumn's JSON log carries it on the request span, and
+//! tracing's compact and full text formats as a `request_id=` span field).
+//! An event with no request id (a background job, or the pretty format,
+//! which writes spans on lines of their own) counts as a request of its own.
+//!
+//! The test is the one-sided Fisher exact test of `--errors`
+//! ([`super::errors::fisher_greater`]) on "requests that logged the family"
+//! out of each log's requests. A family stable never logged is the extreme
+//! case.
 //!
 //! Every family seen in either log is a test, so the significance is split
 //! over them, with Tarone's refinement of Bonferroni: a family too rare to
@@ -32,7 +37,7 @@ use std::fmt::Write as _;
 
 use crate::logs_triage::{Level, Pair};
 
-use super::errors::{fmt_p, fmt_significance, ln_choose};
+use super::errors::{fisher_greater, fmt_p, fmt_significance};
 
 /// One family and how often each side logged it.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,17 +46,17 @@ pub struct FamilyRow {
     pub target: String,
     pub template: String,
     pub site: Option<String>,
-    /// Events of the family in the canary's log.
+    /// Canary requests that logged the family.
     pub candidate: u64,
-    /// Events of the family in stable's log.
+    /// Stable requests that logged the family.
     pub baseline: u64,
     /// Whether stable never logged the family.
     pub new: bool,
     /// The chance, under one shared rate per request, of the canary holding
-    /// at least `candidate` of the family's events.
+    /// at least `candidate` of the requests that logged the family.
     pub p_value: f64,
-    /// The smallest p-value the family's event count allows, reached when
-    /// the canary holds every event.
+    /// The smallest p-value the family's request count allows, reached when
+    /// the canary holds as many of them as it can.
     pub min_p_value: f64,
 }
 
@@ -86,7 +91,11 @@ impl FamilyTest {
             .families
             .iter()
             .map(|family| {
-                let [baseline, candidate] = family.sides();
+                let [baseline, candidate] = family.request_sides();
+                let (baseline, candidate) = (
+                    baseline.min(baseline_requests),
+                    candidate.min(candidate_requests),
+                );
                 FamilyRow {
                     level: family.level,
                     target: family.target.clone(),
@@ -95,16 +104,15 @@ impl FamilyTest {
                     candidate,
                     baseline,
                     new: baseline == 0,
-                    p_value: rate_greater(
+                    p_value: fisher_greater(
                         baseline,
                         baseline_requests,
                         candidate,
                         candidate_requests,
                     ),
-                    min_p_value: rate_greater(
-                        0,
+                    min_p_value: min_fisher(
+                        baseline + candidate,
                         baseline_requests,
-                        candidate.saturating_add(baseline),
                         candidate_requests,
                     ),
                 }
@@ -228,61 +236,17 @@ impl FamilyTest {
     }
 }
 
-/// The one-sided p-value that the canary's events per request outnumber
-/// stable's: `P(X >= candidate_events)` for `X ~ Binomial(k, q)`, with `k`
-/// the events of both logs and `q` the canary's share of the requests.
-///
-/// The tail is summed from its large end with the ratio of neighbouring
-/// terms, as `fisher_greater` does, so it never overflows.
+/// The smallest one-sided Fisher p-value `total` requests that logged a
+/// family allow: the canary holds as many of them as it has requests.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
-pub fn rate_greater(
-    baseline_events: u64,
-    baseline_requests: u64,
-    candidate_events: u64,
-    candidate_requests: u64,
-) -> f64 {
-    if candidate_events == 0 || baseline_requests == 0 || candidate_requests == 0 {
-        return 1.0;
-    }
-    let requests = baseline_requests.saturating_add(candidate_requests);
-    let total = baseline_events.saturating_add(candidate_events);
-    let q = candidate_requests as f64 / requests as f64;
-    let (ln_q, ln_rest) = (q.ln(), (-q).ln_1p());
-    let ln_pmf =
-        |j: u64| ln_choose(total, j) + (j as f64).mul_add(ln_q, (total - j) as f64 * ln_rest);
-    let odds = q / (1.0 - q);
-    if candidate_events as f64 >= total as f64 * q {
-        // At or above the mean: the terms only shrink going up.
-        let mut term = 1.0;
-        let mut sum = 1.0;
-        let mut j = candidate_events;
-        while j < total {
-            term *= (total - j) as f64 / (j + 1) as f64 * odds;
-            sum += term;
-            j += 1;
-            if term < sum * 1e-17 {
-                break;
-            }
-        }
-        (ln_pmf(candidate_events) + sum.ln()).exp().min(1.0)
-    } else {
-        // Below the mean: sum the lower tail P(X < candidate_events), whose
-        // terms shrink going down, and take its complement.
-        let start = candidate_events - 1;
-        let mut term = 1.0;
-        let mut sum = 1.0;
-        let mut j = start;
-        while j > 0 {
-            term *= j as f64 / (total - j + 1) as f64 / odds;
-            sum += term;
-            j -= 1;
-            if term < sum * 1e-17 {
-                break;
-            }
-        }
-        (1.0 - (ln_pmf(start) + sum.ln()).exp()).clamp(0.0, 1.0)
-    }
+pub fn min_fisher(total: u64, baseline_requests: u64, candidate_requests: u64) -> f64 {
+    let on_canary = total.min(candidate_requests);
+    fisher_greater(
+        total - on_canary,
+        baseline_requests,
+        on_canary,
+        candidate_requests,
+    )
 }
 
 /// Tarone's divisor: the smallest `K >= 1` such that at most `K` of the
@@ -311,7 +275,10 @@ mod tests {
     }
 
     fn log(lines: &[(&str, usize)]) -> Triager {
-        let mut triager = Triager::new(TriageConfig::new(Level::Warn));
+        let mut triager = Triager::new(TriageConfig {
+            by_request: true,
+            ..TriageConfig::new(Level::Warn)
+        });
         for (line, times) in lines {
             for _ in 0..*times {
                 triager.push(line);
@@ -329,40 +296,42 @@ mod tests {
         r#"{"level":"WARN","target":"autumn_web::db","fields":{"message":"pool checkout slow"}}"#;
 
     #[test]
-    fn matches_hand_computed_binomial_tails() {
-        // Equal traffic (q = 1/2): all 3 events on the canary is 1/8.
-        assert!(close(rate_greater(0, 100, 3, 100), 0.125));
-        // 2 of 3 on the canary: P(X >= 2) = (3 + 1) / 8.
-        assert!(close(rate_greater(1, 100, 2, 100), 0.5));
-        // Canary a tenth of the traffic (q = 1/11): 40 of 40 is q^40.
-        let p = rate_greater(0, 1_000, 40, 100);
-        assert!(close(p, (1.0_f64 / 11.0).powi(40)), "{p}");
-        // Below the mean uses the complement: q = 1/2, 1 of 4 on the canary,
-        // P(X >= 1) = 1 - 1/16.
-        assert!(close(rate_greater(3, 100, 1, 100), 15.0 / 16.0));
+    fn the_smallest_p_puts_every_request_it_can_on_the_canary() {
+        // 3 requests at equal traffic: all three on the canary.
+        assert!(close(
+            min_fisher(3, 100, 100),
+            fisher_greater(0, 100, 3, 100)
+        ));
+        // One request can never be rare enough at a tenth of the traffic.
+        assert!(close(min_fisher(1, 1_000, 100), 100.0 / 1_100.0));
+        // More requests than the canary has: the rest stay on stable.
+        assert!(close(
+            min_fisher(15, 100, 10),
+            fisher_greater(5, 100, 10, 10)
+        ));
+        assert!(close(min_fisher(0, 100, 100), 1.0));
     }
 
     #[test]
-    fn the_tail_is_monotone_bounded_and_fast_on_large_counts() {
-        let mut last = 1.0;
-        for events in 0..=200 {
-            let p = rate_greater(100, 100_000, events, 10_000);
-            assert!((0.0..=1.0).contains(&p), "{events}: {p}");
-            assert!(p <= last + 1e-12, "{events}: {p} > {last}");
-            last = p;
-        }
-        assert!(close(rate_greater(5, 10, 0, 10), 1.0));
-        // A million events a side at the same rate: far from significant.
-        let p = rate_greater(1_000_000, 1_000_000, 1_000_000, 1_000_000);
-        assert!(p > 0.4 && p < 0.6, "{p}");
-        // Twice the rate on a million requests: vanishing.
-        assert!(rate_greater(1_000, 1_000_000, 2_000, 1_000_000) < 1e-20);
-    }
-
-    #[test]
-    fn an_empty_side_tests_nothing() {
-        assert!(close(rate_greater(0, 0, 5, 100), 1.0));
-        assert!(close(rate_greater(0, 100, 5, 0), 1.0));
+    fn a_burst_of_lines_from_one_request_is_one_request() {
+        // One canary request retries ten times and warns each time; stable
+        // never warned. Ten lines, one request: never significant.
+        let retry = |id: &str| {
+            format!(
+                r#"{{"level":"WARN","target":"shop::db","fields":{{"message":"retrying query"}},"span":{{"request_id":"{id}","name":"request"}}}}"#
+            )
+        };
+        let burst = retry("r-1");
+        let one = test(log(&[]), log(&[(&burst, 10)]), (1_000, 1_000));
+        let row = &one.rows[0];
+        assert_eq!((row.candidate, row.baseline), (1, 0));
+        assert!(!one.has_louder_family(), "{one:?}");
+        // Ten different requests that warn once each are ten.
+        let lines: Vec<String> = (0..10).map(|i| retry(&format!("r-{i}"))).collect();
+        let canary: Vec<(&str, usize)> = lines.iter().map(|l| (l.as_str(), 1)).collect();
+        let ten = test(log(&[]), log(&canary), (1_000, 1_000));
+        assert_eq!(ten.rows[0].candidate, 10);
+        assert!(ten.has_louder_family());
     }
 
     #[test]

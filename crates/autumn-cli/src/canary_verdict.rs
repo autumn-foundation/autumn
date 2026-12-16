@@ -666,9 +666,10 @@ pub fn run(opts: &VerdictOptions<'_>) -> i32 {
     if opts.by_route {
         return routes::run(opts);
     }
-    let triage = opts
-        .log_families
-        .then(|| TriageConfig::new(logs_triage::Level::Warn));
+    let triage = opts.log_families.then(|| TriageConfig {
+        by_request: true,
+        ..TriageConfig::new(logs_triage::Level::Warn)
+    });
     let verdict = read_file(opts.baseline, "baseline", opts.accuracy, triage).and_then(
         |(baseline, baseline_triage)| {
             let (candidate, candidate_triage) =
@@ -1191,7 +1192,10 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             read_log(
                 text.as_bytes(),
                 0.01,
-                Some(TriageConfig::new(logs_triage::Level::Warn)),
+                Some(TriageConfig {
+                    by_request: true,
+                    ..TriageConfig::new(logs_triage::Level::Warn)
+                }),
             )
             .unwrap()
         };

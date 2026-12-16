@@ -49,7 +49,7 @@
 //! a baseline) either log had more distinct templates than
 //! `--max-templates`, so the comparison is incomplete.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -119,6 +119,10 @@ pub struct Event {
     /// Where the event's backtrace says the panic happened (see
     /// [`panic_site`]), when it carries one.
     pub site: Option<String>,
+    /// The `request_id` of the request the event was logged in, when the
+    /// line carries one (a JSON span or field, or a `request_id=` span
+    /// field in text).
+    pub request: Option<String>,
 }
 
 /// Where in the log an event was.
@@ -156,17 +160,49 @@ pub struct Family {
     pub last: Seen,
     /// The word set of each template, for matching against a baseline.
     members: Vec<BTreeSet<String>>,
-    /// The events of each of two logs grouped together ([`group_pair`]);
-    /// a single log counts on side `0`.
-    sides: [u64; 2],
+    /// The requests behind the events of each of two logs grouped together
+    /// ([`group_pair`]), when counted; a single log counts on side `0`.
+    requests: [Requests; 2],
+}
+
+/// The requests that logged a template or family.
+#[derive(Debug, Default, Clone)]
+struct Requests {
+    ids: HashSet<String>,
+    /// Events without a request id, each counted as its own request.
+    loose: u64,
+}
+
+impl Requests {
+    fn add(&mut self, request: Option<String>) {
+        match request {
+            Some(id) => {
+                self.ids.insert(id);
+            }
+            None => self.loose += 1,
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.ids.extend(other.ids);
+        self.loose += other.loose;
+    }
+
+    fn count(&self) -> u64 {
+        u64::try_from(self.ids.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(self.loose)
+    }
 }
 
 impl Family {
-    /// The family's events in each of two logs grouped together by
-    /// [`group_pair`]: `[baseline, candidate]`.
+    /// How many requests logged the family in each log, `[baseline,
+    /// candidate]`, when the triage kept request ids
+    /// ([`TriageConfig::by_request`]). A request that logged it ten times
+    /// counts once; an event with no request id counts as one request.
     #[must_use]
-    pub const fn sides(&self) -> [u64; 2] {
-        self.sides
+    pub fn request_sides(&self) -> [u64; 2] {
+        [self.requests[0].count(), self.requests[1].count()]
     }
 }
 
@@ -191,6 +227,9 @@ pub struct TriageConfig {
     pub min_level: Level,
     pub similarity: f64,
     pub max_templates: usize,
+    /// Keep the request ids of each template's events, so
+    /// [`Family::request_sides`] can count requests rather than lines.
+    pub by_request: bool,
 }
 
 impl TriageConfig {
@@ -201,6 +240,7 @@ impl TriageConfig {
             min_level,
             similarity: DEFAULT_SIMILARITY,
             max_templates: DEFAULT_MAX_TEMPLATES,
+            by_request: false,
         }
     }
 }
@@ -261,6 +301,7 @@ fn parse_json(line: &str) -> Option<Event> {
         timestamp: field("timestamp").map(str::to_owned),
         text,
         site,
+        request: json_request_id(&value),
     })
 }
 
@@ -291,7 +332,35 @@ fn parse_text(line: &str) -> Option<Event> {
         timestamp,
         text,
         site,
+        request: text_request_id(line),
     })
+}
+
+/// The `request_id` of a JSON event: in its current span, in any span of
+/// its chain, or among its fields.
+fn json_request_id(value: &serde_json::Value) -> Option<String> {
+    let id = |object: &serde_json::Value| {
+        object
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    value
+        .get("span")
+        .and_then(id)
+        .or_else(|| value.get("spans")?.as_array()?.iter().rev().find_map(id))
+        .or_else(|| value.get("fields").and_then(id))
+}
+
+/// The value of the first `request_id=` in a text line (tracing's compact
+/// and full formats write span fields that way), without quotes.
+fn text_request_id(line: &str) -> Option<String> {
+    let at = line.find("request_id=")? + "request_id=".len();
+    let rest = line[at..].trim_start_matches('"');
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '}' | '"' | ',' | ':'))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| rest[..end].to_owned())
 }
 
 /// The first whitespace-separated word of `text`, and what follows it.
@@ -472,7 +541,7 @@ struct Tally {
     template: String,
     example: String,
     count: u64,
-    sides: [u64; 2],
+    requests: [Requests; 2],
     first: Seen,
     last: Seen,
 }
@@ -534,13 +603,20 @@ impl Triager {
             timestamp: event.timestamp,
         };
         let key = (event.level, event.target, event.site, template(&event.text));
+        let request = event.request.filter(|_| self.config.by_request);
         if let Some(&at) = self.index.get(&key) {
             let tally = &mut self.tallies[at];
             tally.count += 1;
-            tally.sides[0] += 1;
+            if self.config.by_request {
+                tally.requests[0].add(request);
+            }
             tally.last = seen;
         } else if self.tallies.len() < self.config.max_templates {
             self.index.insert(key.clone(), self.tallies.len());
+            let mut requests = [Requests::default(), Requests::default()];
+            if self.config.by_request {
+                requests[0].add(request);
+            }
             self.tallies.push(Tally {
                 level: key.0,
                 target: key.1,
@@ -548,7 +624,7 @@ impl Triager {
                 template: key.3,
                 example: event.text,
                 count: 1,
-                sides: [1, 0],
+                requests,
                 first: seen.clone(),
                 last: seen,
             });
@@ -581,7 +657,7 @@ pub struct Pair {
     pub events: [u64; 2],
     /// Events whose template was past the cap, `[baseline, candidate]`.
     pub overflow: [u64; 2],
-    /// By total count; [`Family::sides`] splits each count by log.
+    /// By total count; [`Family::request_sides`] splits each by log.
     pub families: Vec<Family>,
 }
 
@@ -609,14 +685,15 @@ pub fn group_pair(baseline: Triager, candidate: Triager, similarity: f64) -> Pai
             tally.site.clone(),
             tally.template.clone(),
         );
+        let [own, _] = tally.requests;
         if let Some(&at) = index.get(&key) {
             let pooled = &mut tallies[at];
             pooled.count += tally.count;
-            pooled.sides[1] += tally.count;
+            pooled.requests[1].merge(own);
         } else {
             index.insert(key, tallies.len());
             tallies.push(Tally {
-                sides: [0, tally.count],
+                requests: [Requests::default(), own],
                 ..tally
             });
         }
@@ -648,8 +725,9 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
         });
         if let Some(family) = home {
             family.count += tally.count;
-            family.sides[0] += tally.sides[0];
-            family.sides[1] += tally.sides[1];
+            let [baseline, candidate] = tally.requests;
+            family.requests[0].merge(baseline);
+            family.requests[1].merge(candidate);
             family.variants += 1;
             family.members.push(set);
             // A family holds at most one known site: once a tally names
@@ -671,7 +749,7 @@ fn group(mut tallies: Vec<Tally>, similarity: f64) -> Vec<Family> {
                 example: tally.example,
                 site: tally.site,
                 count: tally.count,
-                sides: tally.sides,
+                requests: tally.requests,
                 variants: 1,
                 first: tally.first,
                 last: tally.last,

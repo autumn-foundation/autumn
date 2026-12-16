@@ -657,17 +657,21 @@ autumn canary verdict --baseline stable.log --candidate canary.log --errors --lo
    ✅ NOT SLOWER: the canary's latencies are within chance of stable's.
    ✅ NO MORE ERRORS: the canary's 5xx rate is within chance of stable's.
    ❌ LOUDER LOGS: the canary logs these more often per request than stable. Roll back.
-      ERROR hello  canary 47, stable never  (p = 7.1e-15)
+      ERROR hello  canary 47, stable never  (p = 4.9e-15)
         payment webhook signature mismatch, order kept pending order=<*>
 ```
 
 The `WARN` and `ERROR` events of both logs are grouped into one set of
 families, as `logs triage` groups them, so a family has the same boundaries on
-both sides. The test is per request: if both versions logged the family at one rate per
-request, the canary's share of its events would follow its share of the
-requests. A family stable never logged is the extreme case, and a known
-warning the canary logs five times as often fails too. One new event never
-fails a canary on its own, however rare.
+both sides. The unit is the request, not the line: a request that retries a
+query ten times and warns each time counts once, matched by its `request_id`
+(on the request span in the JSON format, or a `request_id=` span field in the
+compact and full text formats; an event with none, such as a background job's,
+counts as one request). Each family then gets the one-sided Fisher exact test
+of `--errors` on the requests that logged it out of each log's requests. A
+family stable never logged is the extreme case, and a known warning the canary
+logs in five times as many requests fails too. One request that logged a new
+family never fails a canary on its own.
 
 Every family seen in either log is a test, so the significance is split over
 them. A family with too few events, in both logs together, to ever reach

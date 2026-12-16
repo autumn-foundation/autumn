@@ -233,8 +233,7 @@ fn ln_probability(k: u64, total: u64, errors: u64, drawn: u64) -> f64 {
 }
 
 #[allow(clippy::cast_precision_loss)]
-#[must_use]
-pub fn ln_choose(n: u64, k: u64) -> f64 {
+fn ln_choose(n: u64, k: u64) -> f64 {
     let ln_factorial = |x: u64| crate::srm::ln_gamma(x as f64 + 1.0);
     ln_factorial(n) - ln_factorial(k) - ln_factorial(n - k)
 }
