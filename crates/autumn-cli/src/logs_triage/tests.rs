@@ -889,3 +889,23 @@ fn a_family_without_a_site_takes_only_one_known_site() {
         vec![Some(1), None]
     );
 }
+
+#[test]
+fn an_event_carries_the_request_id_of_its_request_span() {
+    let json = r#"{"level":"WARN","target":"shop","fields":{"message":"slow"},"span":{"request_id":"abc-1","name":"request"},"spans":[{"request_id":"abc-1","name":"request"}]}"#;
+    assert_eq!(parse_event(json).unwrap().request.as_deref(), Some("abc-1"));
+    let chained = r#"{"level":"WARN","target":"shop","fields":{"message":"slow"},"spans":[{"request_id":"abc-2","name":"request"},{"name":"handler"}]}"#;
+    assert_eq!(
+        parse_event(chained).unwrap().request.as_deref(),
+        Some("abc-2")
+    );
+    let compact =
+        r#"2026-12-16T10:00:00Z  WARN request{method=GET request_id="abc-3"}: shop: slow"#;
+    assert_eq!(
+        parse_event(compact).unwrap().request.as_deref(),
+        Some("abc-3")
+    );
+    let bare = "2026-12-16T10:00:00Z  WARN request{request_id=abc-4}:handler: shop: slow";
+    assert_eq!(parse_event(bare).unwrap().request.as_deref(), Some("abc-4"));
+    assert_eq!(parse_event("WARN shop: slow").unwrap().request, None);
+}

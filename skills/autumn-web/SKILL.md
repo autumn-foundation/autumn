@@ -3020,7 +3020,10 @@ is the one-sided test on `slowdown()`, which a faster candidate never fails
 `autumn canary verdict --baseline stable.log --candidate canary.log` exits 2
 when the canary is slower. Add `--errors` to also exit 2 when the canary
 answers `5xx` more often (a one-sided Fisher exact test on the access log's
-`status` fields): a canary that fails fast is never slower.
+`status` fields): a canary that fails fast is never slower. Add
+`--log-families` to also exit 2 when the canary logs a `WARN`/`ERROR` family
+(grouped as `autumn logs triage` groups them) more often per request than
+stable: a canary that is fast and answers `200` can still swallow an error.
 
 ### A fair sample of a stream — `reservoir` (unreleased)
 

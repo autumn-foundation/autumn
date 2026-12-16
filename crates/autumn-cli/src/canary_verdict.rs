@@ -28,9 +28,17 @@
 //! canary that fails fast looks faster, not slower. With `--by-route` as well,
 //! each route gets its own error test ([`routes`]).
 //!
+//! With `--log-families` the `WARN` and `ERROR` events of each log are grouped
+//! into families as `autumn logs triage` groups them, and the canary also
+//! fails when it logs a family more often per request than stable
+//! ([`families`]): a canary can be fast and answer `200` while it swallows an
+//! error stable never had. Each log is still read once, so a log from a pipe
+//! works.
+//!
 //! Exit codes: `0` the canary is not slower (and, with `--errors`, fails no
-//! more requests), `2` it is slower or fails more than chance allows at the
-//! chosen significance, `1` an input could not be read.
+//! more requests; with `--log-families`, logs no family more often), `2` it
+//! is slower, fails more or logs a family more often than chance allows at
+//! the chosen significance, `1` an input could not be read.
 
 use std::fmt::{self, Write as _};
 use std::io::BufRead;
@@ -39,7 +47,10 @@ use std::path::Path;
 use autumn_sketch::drift::{self, Drift};
 use autumn_sketch::quantiles::DdSketch;
 
+use crate::logs_triage::{self, TriageConfig, Triager};
+
 pub mod errors;
+pub mod families;
 pub mod routes;
 pub mod watch;
 
@@ -48,6 +59,7 @@ pub mod watch;
 pub const EXIT_SLOWER: i32 = 2;
 
 /// Options for `autumn canary verdict`.
+#[allow(clippy::struct_excessive_bools)] // independent CLI flags, not a state machine
 pub struct VerdictOptions<'a> {
     pub baseline: &'a Path,
     pub candidate: &'a Path,
@@ -70,6 +82,10 @@ pub struct VerdictOptions<'a> {
     /// Also test the canary's server error rate against stable's
     /// ([`errors`]). The significance is split over the two tests.
     pub errors: bool,
+    /// Also test each `WARN`/`ERROR` log family of the canary against
+    /// stable's, per request ([`families`]). The significance is split over
+    /// the latency, error and family tests.
+    pub log_families: bool,
 }
 
 /// The latencies read from one log.
@@ -93,6 +109,8 @@ pub struct Verdict {
     pub significance: f64,
     /// The server error test, when asked for.
     pub errors: Option<errors::ErrorTest>,
+    /// The log family tests, when asked for.
+    pub families: Option<families::FamilyTest>,
 }
 
 impl Verdict {
@@ -115,10 +133,26 @@ impl Verdict {
         self.errors.is_some_and(|test| test.has_more_errors())
     }
 
+    /// Whether the canary logs a warning or error family more often than
+    /// chance allows.
+    #[must_use]
+    pub fn has_louder_family(&self) -> bool {
+        self.families
+            .as_ref()
+            .is_some_and(families::FamilyTest::has_louder_family)
+    }
+
     /// Whether the canary should be rolled back.
     #[must_use]
     pub fn fails(&self) -> bool {
-        self.is_slower() || self.has_more_errors()
+        self.is_slower() || self.has_more_errors() || self.has_louder_family()
+    }
+
+    /// How many groups of tests share the significance: latency, and the
+    /// error and log family tests when asked for.
+    #[must_use]
+    pub fn groups(&self) -> usize {
+        1 + usize::from(self.errors.is_some()) + usize::from(self.families.is_some())
     }
 }
 
@@ -134,6 +168,9 @@ pub enum VerdictError {
     Empty { which: &'static str },
     /// `--errors` was asked for and a log held no request with a status.
     NoStatus { which: &'static str },
+    /// `--log-families` was asked for and a log held more distinct warning
+    /// and error templates than are kept, so a family may be missing.
+    TooManyTemplates { which: &'static str, max: usize },
 }
 
 impl fmt::Display for VerdictError {
@@ -150,6 +187,12 @@ impl fmt::Display for VerdictError {
                 "the {which} log holds no request with a `status` field, so --errors \
                  cannot count its server errors (point it at the access log)"
             ),
+            Self::TooManyTemplates { which, max } => write!(
+                f,
+                "the {which} log holds more than {max} distinct warning and error \
+                 templates, so --log-families cannot match its families (run \
+                 `autumn logs triage --max-templates` on it to see them)"
+            ),
         }
     }
 }
@@ -161,39 +204,93 @@ impl std::error::Error for VerdictError {}
 /// # Errors
 ///
 /// The reader's I/O error.
+#[cfg(test)]
 pub fn read_samples(reader: impl BufRead, accuracy: f64) -> std::io::Result<Samples> {
-    let mut sketch = DdSketch::new(accuracy);
-    let mut unreadable = 0u64;
-    let mut with_status = 0u64;
-    let mut server_errors = 0u64;
+    let mut samples = SampleReader::new(accuracy);
     for line in reader.lines() {
-        let line = line?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
+        samples.push(&line?);
+    }
+    Ok(samples.finish())
+}
+
+/// Reads a log one line at a time into [`Samples`].
+pub struct SampleReader {
+    samples: Samples,
+    access_log_only: bool,
+}
+
+/// The target Autumn's access log writes under.
+const ACCESS_LOG_TARGET: &str = "autumn::access";
+
+impl SampleReader {
+    /// No samples yet, sketched at `accuracy`.
+    #[must_use]
+    pub fn new(accuracy: f64) -> Self {
+        Self {
+            samples: Samples {
+                sketch: DdSketch::new(accuracy),
+                unreadable: 0,
+                with_status: 0,
+                server_errors: 0,
+            },
+            access_log_only: false,
         }
-        if is_pretty_continuation(trimmed) {
-            continue;
+    }
+
+    /// Takes only access-log records as requests, for a full application
+    /// log: a line needs a `status` as well as a latency, and a line that
+    /// names a target must name the access log's. A slow-query warning or a
+    /// retention summary carries `duration_ms` too, and would otherwise
+    /// count as a request.
+    #[must_use]
+    pub const fn access_log_only(mut self) -> Self {
+        self.access_log_only = true;
+        self
+    }
+
+    fn is_request(trimmed: &str) -> bool {
+        if status_code(trimmed).is_none() {
+            return false;
+        }
+        let target = if trimmed.starts_with('{') {
+            serde_json::from_str::<serde_json::Value>(trimmed)
+                .ok()
+                .and_then(|value| value.get("target")?.as_str().map(str::to_owned))
+        } else {
+            logs_triage::parse_event(trimmed).map(|event| event.target)
+        };
+        target.is_none_or(|target| target.is_empty() || target == ACCESS_LOG_TARGET)
+    }
+
+    /// Takes the next line of the log.
+    pub fn push(&mut self, line: &str) {
+        let samples = &mut self.samples;
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || is_pretty_continuation(trimmed) {
+            return;
         }
         match latency_ms(trimmed) {
+            Some(_) if self.access_log_only && !Self::is_request(trimmed) => {
+                samples.unreadable = samples.unreadable.saturating_add(1);
+            }
             Some(ms) if ms.is_finite() && ms >= 0.0 => {
-                sketch.observe(ms);
+                samples.sketch.observe(ms);
                 if let Some(status) = status_code(trimmed) {
-                    with_status = with_status.saturating_add(1);
+                    samples.with_status = samples.with_status.saturating_add(1);
                     if errors::is_server_error(status) {
-                        server_errors = server_errors.saturating_add(1);
+                        samples.server_errors = samples.server_errors.saturating_add(1);
                     }
                 }
             }
-            _ => unreadable = unreadable.saturating_add(1),
+            _ => samples.unreadable = samples.unreadable.saturating_add(1),
         }
     }
-    Ok(Samples {
-        sketch,
-        unreadable,
-        with_status,
-        server_errors,
-    })
+
+    /// The samples of every line pushed.
+    #[must_use]
+    pub fn finish(self) -> Samples {
+        self.samples
+    }
 }
 
 /// The HTTP status on one access-log line: a JSON `status` (number or
@@ -315,6 +412,7 @@ pub fn judge(
         drift,
         significance,
         errors: None,
+        families: None,
     })
 }
 
@@ -325,13 +423,21 @@ pub fn judge(
 ///
 /// [`VerdictError::Empty`] when either side has no latency,
 /// [`VerdictError::NoStatus`] when either side has no status.
+#[cfg(test)]
 pub fn judge_with_errors(
     baseline: Samples,
     candidate: Samples,
     significance: f64,
 ) -> Result<Verdict, VerdictError> {
-    let half = significance / 2.0;
-    let mut verdict = judge(baseline, candidate, half)?;
+    with_errors(judge(baseline, candidate, significance / 2.0)?)
+}
+
+/// Adds the server error test to `verdict`, at the verdict's significance.
+///
+/// # Errors
+///
+/// [`VerdictError::NoStatus`] when either side has no status.
+pub fn with_errors(mut verdict: Verdict) -> Result<Verdict, VerdictError> {
     for (which, samples) in [
         ("baseline", &verdict.baseline),
         ("candidate", &verdict.candidate),
@@ -340,7 +446,45 @@ pub fn judge_with_errors(
             return Err(VerdictError::NoStatus { which });
         }
     }
-    verdict.errors = errors::ErrorTest::compare(&verdict.baseline, &verdict.candidate, half);
+    verdict.errors =
+        errors::ErrorTest::compare(&verdict.baseline, &verdict.candidate, verdict.significance);
+    Ok(verdict)
+}
+
+/// Adds the log family test to `verdict`, at the verdict's significance,
+/// with each log's request count as its exposure. The two logs' warnings
+/// and errors are grouped together ([`logs_triage::group_pair`]).
+///
+/// # Errors
+///
+/// [`VerdictError::TooManyTemplates`] when either log had templates past the
+/// cap, so a family may be missing on either side.
+pub fn with_log_families(
+    mut verdict: Verdict,
+    baseline: Triager,
+    candidate: Triager,
+    similarity: f64,
+) -> Result<Verdict, VerdictError> {
+    let pair = logs_triage::group_pair(baseline, candidate, similarity);
+    for (which, overflow) in [
+        ("baseline", pair.overflow[0]),
+        ("candidate", pair.overflow[1]),
+    ] {
+        if overflow > 0 {
+            return Err(VerdictError::TooManyTemplates {
+                which,
+                max: pair.max_templates,
+            });
+        }
+    }
+    verdict.families = Some(families::FamilyTest::compare(
+        &pair,
+        (
+            verdict.baseline.sketch.count(),
+            verdict.candidate.sketch.count(),
+        ),
+        verdict.significance,
+    ));
     Ok(verdict)
 }
 
@@ -388,19 +532,32 @@ pub fn render(verdict: &Verdict) -> String {
         "   Slowdown {:.3}  (chance allows {:.3} at significance {})",
         verdict.drift.slowdown(),
         verdict.critical(),
-        verdict.significance
+        errors::fmt_significance(verdict.significance)
     );
     let _ = writeln!(out, "   Speedup  {:.3}", verdict.drift.speedup());
     if let Some(test) = &verdict.errors {
         out.push_str(&test.render());
+    }
+    if let Some(test) = &verdict.families {
+        out.push_str(&test.render());
+    }
+    if verdict.groups() > 1 {
+        #[allow(clippy::cast_precision_loss)]
+        let overall = verdict.significance * verdict.groups() as f64;
         let _ = writeln!(
             out,
             "   (each test at significance {}, {} overall)",
-            verdict.significance,
-            verdict.significance * 2.0
+            errors::fmt_significance(verdict.significance),
+            errors::fmt_significance(overall)
         );
     }
     let _ = writeln!(out);
+    render_outcomes(verdict, &mut out);
+    out
+}
+
+/// The pass or fail line of each test.
+fn render_outcomes(verdict: &Verdict, out: &mut String) {
     if let Some(test) = verdict.errors.filter(errors::ErrorTest::has_more_errors) {
         let (stable, canary) = test.rates();
         let _ = writeln!(
@@ -430,7 +587,22 @@ pub fn render(verdict: &Verdict) -> String {
             "   \u{2705} NO MORE ERRORS: the canary's 5xx rate is within chance of stable's."
         );
     }
-    out
+    if let Some(test) = &verdict.families {
+        if test.has_louder_family() {
+            let _ = writeln!(
+                out,
+                "   \u{274C} LOUDER LOGS: the canary logs these more often per request \
+                 than stable. Roll back."
+            );
+            out.push_str(&test.render_louder());
+        } else {
+            let _ = writeln!(
+                out,
+                "   \u{2705} NO LOUDER LOGS: every warning and error family is within \
+                 chance of stable's rate."
+            );
+        }
+    }
 }
 
 fn fmt_ms(ms: f64) -> String {
@@ -441,10 +613,51 @@ fn fmt_ms(ms: f64) -> String {
     }
 }
 
-fn read_file(path: &Path, which: &'static str, accuracy: f64) -> Result<Samples, VerdictError> {
+/// Reads one log once, into its samples and, when `triage` is given, its
+/// warning and error templates.
+fn read_file(
+    path: &Path,
+    which: &'static str,
+    accuracy: f64,
+    triage: Option<TriageConfig>,
+) -> Result<(Samples, Option<Triager>), VerdictError> {
     let file = std::fs::File::open(path).map_err(|source| VerdictError::Read { which, source })?;
-    read_samples(std::io::BufReader::new(file), accuracy)
+    read_log(std::io::BufReader::new(file), accuracy, triage)
         .map_err(|source| VerdictError::Read { which, source })
+}
+
+/// Reads `reader` once, feeding every line to the latency reader and, when
+/// `triage` is given, to a [`Triager`].
+///
+/// # Errors
+///
+/// The reader's I/O error.
+pub fn read_log(
+    reader: impl BufRead,
+    accuracy: f64,
+    triage: Option<TriageConfig>,
+) -> std::io::Result<(Samples, Option<Triager>)> {
+    let mut samples = SampleReader::new(accuracy);
+    if triage.is_some() {
+        samples = samples.access_log_only();
+    }
+    let mut triager = triage.map(Triager::new);
+    for line in reader.lines() {
+        let line = line?;
+        samples.push(&line);
+        if let Some(triager) = &mut triager {
+            triager.push(&line);
+        }
+    }
+    Ok((samples.finish(), triager))
+}
+
+/// The significance of each group of tests, so the verdict keeps the
+/// false-alarm rate the user asked for.
+#[allow(clippy::cast_precision_loss)]
+fn per_group(opts: &VerdictOptions<'_>) -> f64 {
+    let groups = 1 + usize::from(opts.errors) + usize::from(opts.log_families);
+    opts.significance / groups as f64
 }
 
 /// Reads both logs and reaches a verdict. Returns the process exit code.
@@ -453,14 +666,26 @@ pub fn run(opts: &VerdictOptions<'_>) -> i32 {
     if opts.by_route {
         return routes::run(opts);
     }
-    let verdict = read_file(opts.baseline, "baseline", opts.accuracy).and_then(|baseline| {
-        let candidate = read_file(opts.candidate, "candidate", opts.accuracy)?;
-        if opts.errors {
-            judge_with_errors(baseline, candidate, opts.significance)
-        } else {
-            judge(baseline, candidate, opts.significance)
-        }
+    let triage = opts.log_families.then(|| TriageConfig {
+        by_request: true,
+        ..TriageConfig::new(logs_triage::Level::Warn)
     });
+    let verdict = read_file(opts.baseline, "baseline", opts.accuracy, triage).and_then(
+        |(baseline, baseline_triage)| {
+            let (candidate, candidate_triage) =
+                read_file(opts.candidate, "candidate", opts.accuracy, triage)?;
+            let mut verdict = judge(baseline, candidate, per_group(opts))?;
+            if opts.errors {
+                verdict = with_errors(verdict)?;
+            }
+            match (baseline_triage, candidate_triage) {
+                (Some(base), Some(cand)) => {
+                    with_log_families(verdict, base, cand, logs_triage::DEFAULT_SIMILARITY)
+                }
+                _ => Ok(verdict),
+            }
+        },
+    );
     let verdict = match verdict {
         Ok(verdict) => verdict,
         Err(e) => {
@@ -492,7 +717,7 @@ fn rollback_reason(verdict: &Verdict) -> String {
             "slowdown {:.3} > {:.3} at significance {}",
             verdict.drift.slowdown(),
             verdict.critical(),
-            verdict.significance
+            errors::fmt_significance(verdict.significance)
         ));
     }
     if let Some(test) = verdict.errors.filter(errors::ErrorTest::has_more_errors) {
@@ -504,6 +729,9 @@ fn rollback_reason(verdict: &Verdict) -> String {
             test.p_value,
             test.significance
         ));
+    }
+    if let Some(test) = &verdict.families {
+        reasons.extend(test.reasons());
     }
     format!("autumn canary verdict: {}", reasons.join("; "))
 }
@@ -561,6 +789,28 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
         assert_eq!(s.sketch.max(), Some(40.0));
         // The `at` lines hold no latency, and are not counted against the log.
         assert_eq!(s.unreadable, 0);
+    }
+
+    #[test]
+    fn a_full_application_log_counts_only_access_log_records() {
+        let log = r#"{"level":"INFO","target":"autumn::access","fields":{"message":"request served","status":200,"duration_ms":12.5}}
+{"level":"WARN","target":"autumn_web::db","fields":{"message":"slow database query","route":"GET /","duration_ms":900}}
+{"level":"INFO","target":"autumn_web::retention","fields":{"message":"retention sweep","duration_ms":4000}}
+{"level":"WARN","target":"autumn_web::webhook","fields":{"message":"delivery failed","status":500,"duration_ms":300}}
+{"level":"INFO","fields":{"message":"request served","status":503,"duration_ms":20}}
+  2026-12-01T10:46:24.037518Z  INFO autumn::access: request served, method: GET, route: "/", status: 200, duration_ms: 40, request_id: "abc"
+  2026-12-01T10:46:24.037518Z  WARN autumn_web::db: slow database query, route: "GET /", duration_ms: 950
+  2026-12-01T10:46:24.037518Z  WARN shop::webhooks: upstream failed, status: 502, duration_ms: 70
+"#;
+        let config = Some(TriageConfig::new(logs_triage::Level::Warn));
+        let (s, _) = read_log(log.as_bytes(), 0.01, config).unwrap();
+        // The two access lines, and the target-less JSON line with a status.
+        assert_eq!(s.sketch.count(), 3);
+        assert_eq!(s.sketch.max(), Some(40.0));
+        assert_eq!((s.with_status, s.server_errors), (3, 1));
+        // Without --log-families every duration still counts, as before.
+        let (all, _) = read_log(log.as_bytes(), 0.01, None).unwrap();
+        assert_eq!(all.sketch.count(), 8);
     }
 
     #[test]
@@ -655,6 +905,7 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             min_requests: 30,
             max_routes: 64,
             errors: false,
+            log_families: false,
         };
         assert_eq!(run(&opts), EXIT_SLOWER);
         let signal = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
@@ -840,6 +1091,7 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             min_requests: 30,
             max_routes: 64,
             errors: true,
+            log_families: false,
         };
         assert_eq!(run(&opts), EXIT_SLOWER);
         let reason = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
@@ -864,6 +1116,182 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
         assert_eq!(run(&opts), 1);
     }
 
+    /// `requests` access-log lines at stable's latencies, with `warning`
+    /// written after every `every`-th request.
+    fn app_log(requests: u32, warning: Option<(&str, u32)>) -> String {
+        let mut out = access_log(requests, None, |i| f64::from(i % 100 + 10));
+        if let Some((line, every)) = warning {
+            out = out
+                .lines()
+                .enumerate()
+                .fold(String::new(), |mut acc, (i, request)| {
+                    acc.push_str(request);
+                    acc.push('\n');
+                    if u32::try_from(i).unwrap() % every == 0 {
+                        acc.push_str(line);
+                        acc.push('\n');
+                    }
+                    acc
+                });
+        }
+        out
+    }
+
+    const SWALLOWED: &str = r#"{"level":"ERROR","target":"shop::payments","fields":{"message":"webhook signature mismatch, order kept pending"}}"#;
+    const POOL: &str =
+        r#"{"level":"WARN","target":"autumn_web::db","fields":{"message":"pool checkout slow"}}"#;
+
+    #[test]
+    fn run_with_log_families_fails_a_canary_that_logs_a_new_error() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stable = tmp.path().join("stable.log");
+        let canary = tmp.path().join("canary.log");
+        let flag = tmp.path().join("rollback.json");
+        // Same latencies, no 5xx anywhere: only the log tells them apart.
+        std::fs::write(&stable, app_log(2_000, Some((POOL, 100)))).unwrap();
+        std::fs::write(&canary, app_log(500, Some((SWALLOWED, 25)))).unwrap();
+        let opts = VerdictOptions {
+            baseline: &stable,
+            candidate: &canary,
+            significance: 0.01,
+            accuracy: 0.01,
+            rollback: true,
+            flag_file: Some(&flag),
+            by_route: false,
+            min_requests: 30,
+            max_routes: 64,
+            errors: true,
+            log_families: true,
+        };
+        assert_eq!(run(&opts), EXIT_SLOWER);
+        let reason = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
+            .unwrap()
+            .unwrap()
+            .reason
+            .unwrap();
+        assert!(reason.contains("shop::payments"), "{reason}");
+        assert!(!reason.contains("5xx"), "{reason}");
+
+        // Latency and 5xx alone pass the same canary.
+        std::fs::remove_file(&flag).unwrap();
+        let without = VerdictOptions {
+            log_families: false,
+            ..opts
+        };
+        assert_eq!(run(&without), 0);
+        assert!(!flag.exists());
+
+        // A canary that logs the pool warning at stable's rate passes.
+        std::fs::write(&canary, app_log(500, Some((POOL, 100)))).unwrap();
+        assert_eq!(run(&opts), 0);
+    }
+
+    #[test]
+    fn the_report_names_the_louder_family_and_splits_the_significance() {
+        let read = |text: &str| {
+            read_log(
+                text.as_bytes(),
+                0.01,
+                Some(TriageConfig {
+                    by_request: true,
+                    ..TriageConfig::new(logs_triage::Level::Warn)
+                }),
+            )
+            .unwrap()
+        };
+        let (base, base_triage) = read(&app_log(2_000, Some((POOL, 100))));
+        let (cand, cand_triage) = read(&app_log(500, Some((SWALLOWED, 10))));
+        assert_eq!((base.sketch.count(), cand.sketch.count()), (2_000, 500));
+        let verdict = with_errors(judge(base, cand, 0.01 / 3.0).unwrap()).unwrap();
+        let verdict = with_log_families(
+            verdict,
+            base_triage.unwrap(),
+            cand_triage.unwrap(),
+            logs_triage::DEFAULT_SIMILARITY,
+        )
+        .unwrap();
+        assert_eq!(verdict.groups(), 3);
+        assert!(verdict.fails() && !verdict.is_slower() && !verdict.has_more_errors());
+        let report = render(&verdict);
+        assert!(report.contains("LOUDER LOGS"), "{report}");
+        assert!(
+            report.contains("ERROR shop::payments  canary 50, stable never"),
+            "{report}"
+        );
+        assert!(report.contains("0.01 overall"), "{report}");
+    }
+
+    #[test]
+    fn a_log_past_the_template_cap_cannot_be_matched() {
+        let config = TriageConfig {
+            max_templates: 1,
+            ..TriageConfig::new(logs_triage::Level::Warn)
+        };
+        let text = app_log(100, Some((POOL, 10))) + SWALLOWED + "\n";
+        let (base, base_triage) = read_log(text.as_bytes(), 0.01, Some(config)).unwrap();
+        let (cand, cand_triage) = read_log(text.as_bytes(), 0.01, Some(config)).unwrap();
+        let err = with_log_families(
+            judge(base, cand, 0.01).unwrap(),
+            base_triage.unwrap(),
+            cand_triage.unwrap(),
+            0.7,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                VerdictError::TooManyTemplates {
+                    which: "baseline",
+                    max: 1
+                }
+            ),
+            "{err}"
+        );
+        assert!(err.to_string().contains("more than 1 distinct"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_with_log_families_reads_each_log_once() {
+        // A fifo can be read once: a second open would block forever.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stable = tmp.path().join("stable.log");
+        let canary = tmp.path().join("canary.fifo");
+        std::fs::write(&stable, app_log(2_000, Some((POOL, 100)))).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&canary)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let writer_path = canary.clone();
+        let writer = std::thread::spawn(move || {
+            std::fs::write(writer_path, app_log(500, Some((SWALLOWED, 10)))).unwrap();
+        });
+        let (done, result) = std::sync::mpsc::channel();
+        let (stable_path, canary_path) = (stable, canary);
+        std::thread::spawn(move || {
+            let code = run(&VerdictOptions {
+                baseline: &stable_path,
+                candidate: &canary_path,
+                significance: 0.01,
+                accuracy: 0.01,
+                rollback: false,
+                flag_file: None,
+                by_route: false,
+                min_requests: 30,
+                max_routes: 64,
+                errors: false,
+                log_families: true,
+            });
+            let _ = done.send(code);
+        });
+        let code = result
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("verdict opened the fifo twice");
+        writer.join().unwrap();
+        assert_eq!(code, EXIT_SLOWER);
+    }
+
     #[test]
     fn run_exits_one_on_a_missing_log() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -879,6 +1307,7 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             min_requests: 30,
             max_routes: 64,
             errors: false,
+            log_families: false,
         };
         assert_eq!(run(&opts), 1);
     }

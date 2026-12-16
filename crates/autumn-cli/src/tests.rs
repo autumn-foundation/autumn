@@ -400,6 +400,36 @@ fn parse_canary_verdict_errors_flag() {
 }
 
 #[test]
+fn parse_canary_verdict_log_families_flag() {
+    let base = [
+        "autumn",
+        "canary",
+        "verdict",
+        "--baseline",
+        "stable.log",
+        "--candidate",
+        "canary.log",
+    ];
+    let flags_of = |cli: Cli| {
+        let Commands::Canary(CanaryCommands::Verdict {
+            errors,
+            log_families,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected canary verdict");
+        };
+        (errors, log_families)
+    };
+    assert_eq!(flags_of(Cli::try_parse_from(base).unwrap()), (false, false));
+    let with = base.iter().copied().chain(["--log-families", "--errors"]);
+    assert_eq!(flags_of(Cli::try_parse_from(with).unwrap()), (true, true));
+    // Families are judged over the whole log, not per route.
+    let by_route = base.iter().copied().chain(["--log-families", "--by-route"]);
+    assert!(Cli::try_parse_from(by_route).is_err());
+}
+
+#[test]
 fn parse_canary_watch_defaults_and_options() {
     let cli = Cli::try_parse_from([
         "autumn",

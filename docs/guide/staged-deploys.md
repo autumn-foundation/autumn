@@ -622,6 +622,69 @@ baseline comparison reports itself incomplete and exits `1`. Without `--baseline
 quick read of any log: `kubectl logs deploy/shop | autumn logs triage --log -`.
 `--top` (default `20`) bounds the families printed.
 
+#### Does the canary log errors stable does not?
+
+`logs triage` names a new family but cannot say whether it is chance: one
+stray warning in a quiet canary is not a regression. `canary verdict
+--log-families` tests it. Point both logs at the full application log (the
+access-log lines and the warnings and errors together). Only access-log
+records count as requests: a line needs a `status` and a latency, and a line
+that names a target must name `autumn::access`, so a slow-query warning with a
+`duration_ms` field is a log event, not a request. Here the canary is as
+fast as stable and answers `200` every time, but it swallows a failed payment
+webhook on some orders. `--errors` alone exits `0`:
+
+```bash
+autumn canary verdict --baseline stable.log --candidate canary.log --errors --log-families
+```
+
+```text
+🍂 Canary verdict
+                requests        p50        p90        p99
+   stable           1500      0.1ms      0.2ms      0.3ms
+   canary           1500      0.1ms      0.2ms      0.4ms
+   (32 line(s) without a latency skipped in the stable log)
+   (79 line(s) without a latency skipped in the canary log)
+
+   Slowdown 0.039  (chance allows 0.062 at significance 0.00333)
+   Speedup  0.039
+   5xx      stable 0/1500 (0.00%)  canary 0/1500 (0.00%)
+            p = 1.000  (more errors when p < 0.00333)
+   logs     stable 0 WARN/ERROR events  canary 47  (1 family across both logs)
+            1 frequent enough to test, each at p < 0.00333
+   (each test at significance 0.00333, 0.01 overall)
+
+   ✅ NOT SLOWER: the canary's latencies are within chance of stable's.
+   ✅ NO MORE ERRORS: the canary's 5xx rate is within chance of stable's.
+   ❌ LOUDER LOGS: the canary logs these more often per request than stable. Roll back.
+      ERROR hello  canary 47, stable never  (p = 4.9e-15)
+        payment webhook signature mismatch, order kept pending order=<*>
+```
+
+The `WARN` and `ERROR` events of both logs are grouped into one set of
+families, as `logs triage` groups them, so a family has the same boundaries on
+both sides. The unit is the request, not the line: a request that retries a
+query ten times and warns each time counts once, matched by its `request_id`
+(on the request span in the JSON format, or a `request_id=` span field in the
+compact and full text formats; an event with none, such as a background job's,
+counts as one request). Each family then gets the one-sided Fisher exact test
+of `--errors` on the requests that logged it out of each log's requests. A
+family stable never logged is the extreme case, and a known warning the canary
+logs in five times as many requests fails too. One request that logged a new
+family never fails a canary on its own.
+
+Every family seen in either log is a test, so the significance is split over
+them. A family with too few events, in both logs together, to ever reach
+significance cannot raise a false alarm and is not counted in the split (Tarone's refinement of Bonferroni), so
+a log with a hundred one-off warnings does not hide the one family that
+matters. The latency, `--errors` and family tests each get an equal share of
+`--significance`. The exit codes are as above (`2` when any test fails), and
+`--rollback` names each louder family. Each log is read once, so
+`--candidate <(kubectl logs deploy/shop-canary)` works. A log with more than
+`10000` distinct warning and error templates cannot be matched and exits `1`.
+`--log-families` judges the whole log, so it does not combine with
+`--by-route`.
+
 ### 5. Roll back cleanly
 
 When the controller decides the canary is unhealthy, it triggers a rollback. The
