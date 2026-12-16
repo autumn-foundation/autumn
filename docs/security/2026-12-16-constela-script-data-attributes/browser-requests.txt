@@ -1,0 +1,6 @@
+# Chromium (Playwright) loading a host page with htmx 2.0.4 + autumn-htmx-csrf.js.
+# The page swaps in the trunk-dev render of a document holding data-hx-post + data-hx-trigger=load.
+# Rendered: <div class="card" data-hx-post="/account/delete" data-hx-swap="none" data-hx-trigger="load">Your weekly summary</div>
+# Requests the server saw, no click (cookie and token are sentinels):
+{"method": "GET", "path": "/panel", "cookie": "autumn-session=victim-session-sentinel", "x-csrf-token": "csrf-sentinel-warden", "hx-request": "true", "body": ""}
+{"method": "POST", "path": "/account/delete", "cookie": "autumn-session=victim-session-sentinel", "x-csrf-token": "csrf-sentinel-warden", "hx-request": "true", "body": ""}

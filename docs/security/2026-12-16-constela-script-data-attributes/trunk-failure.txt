@@ -1,0 +1,16 @@
+# trunk-dev a15ce56, test constela::a_document_cannot_write_attributes_the_host_pages_scripts_act_on
+test constela::a_document_cannot_write_attributes_the_host_pages_scripts_act_on ... FAILED
+
+failures:
+
+---- constela::a_document_cannot_write_attributes_the_host_pages_scripts_act_on stdout ----
+
+thread 'constela::a_document_cannot_write_attributes_the_host_pages_scripts_act_on' (9208) panicked at crates/autumn-web/tests/integration/constela.rs:820:9:
+data-hx-post must be rejected, got []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    constela::a_document_cannot_write_attributes_the_host_pages_scripts_act_on
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 78 filtered out; finished in 0.00s

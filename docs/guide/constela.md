@@ -85,7 +85,12 @@ otherwise. Four **independent** controls are applied, all of them:
    first and explicitly, so it cannot be readmitted by a later rule. `style` is
    not on the list, and neither is anything under `data-constela-*` — that
    prefix is the renderer's own, and a document has a first-class way (an event
-   binding, a `ref`, an `island` node) to say everything it carries.
+   binding, a `ref`, an `island` node) to say everything it carries. A
+   `data-*` name that a script on the page acts on is rejected too:
+   `data-hx-*` (htmx reads it as `hx-*`, including in content it swaps in),
+   `data-sse-*`, `data-ws-*`, `data-autumn-*` and `data-webmcp-*`. Otherwise
+   a document swapped into your htmx page could send a request of its choosing
+   as the viewer, with the CSRF header, without a click.
 3. **URL schemes are allowlisted.** Relative URLs plus `http`, `https`,
    `mailto` and `tel`, checked after stripping the ASCII whitespace and control
    characters a browser ignores when it resolves a scheme — so

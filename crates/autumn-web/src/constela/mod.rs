@@ -62,8 +62,9 @@
 //!
 //! The guarantee, and the four independent controls that make it, are stated in
 //! [`policy`]. In summary: allowlisted tags, allowlisted attributes with every
-//! `on*` handler rejected, allowlisted URL schemes checked both statically and
-//! again on every computed value, and every byte of document-derived output
+//! `on*` handler and every `data-*` name a page script acts on
+//! ([`policy::SCRIPT_DATA_PREFIXES`]) rejected, allowlisted URL schemes
+//! checked both statically and again on every computed value, and every byte of document-derived output
 //! routed through one of the renderer's two escape functions — with tag and
 //! attribute names written only after passing the allowlists, so they are
 //! fixed strings from a fixed set. On top of that, every element

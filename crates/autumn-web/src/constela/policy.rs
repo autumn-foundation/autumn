@@ -22,7 +22,10 @@
 //! 2. **Attributes are allowlisted.** [`is_allowed_attr`] admits presentation,
 //!    form, table and `aria-*`/`data-*` attributes. Every `on*` handler
 //!    attribute is rejected, as is `style`, so a document cannot smuggle script
-//!    through an attribute even on an allowed tag.
+//!    through an attribute even on an allowed tag. So is a `data-*` name that a
+//!    script on the page acts on ([`SCRIPT_DATA_PREFIXES`]): htmx reads
+//!    `data-hx-*` as `hx-*`, so the attribute would be an instruction rather
+//!    than data.
 //! 3. **URL schemes are allowlisted.** [`is_allowed_url`] admits relative URLs
 //!    and the `http`, `https`, `mailto` and `tel` schemes, after stripping the
 //!    ASCII whitespace and control characters browsers ignore when resolving a
@@ -228,15 +231,37 @@ pub fn canonical_attr(name: &str) -> String {
     }
 }
 
+/// `data-*` prefixes that a script on an Autumn page reads as an instruction.
+///
+/// - `hx-`: htmx reads every `hx-*` attribute under a `data-` prefix too, and
+///   processes content it swaps in. The guide's interaction loop swaps the
+///   rendered document into an htmx page, so `data-hx-post` with
+///   `data-hx-trigger="load"` would send a request the document chose, as the
+///   viewer, with the CSRF header the framework's htmx script adds. `hx-on-*`
+///   runs script.
+/// - `sse-`, `ws-`: the htmx extensions read their attributes the same way and
+///   open a connection to the URL given.
+/// - `autumn-`, `webmcp-`: read by Autumn's own scripts. `data-autumn-csrf`
+///   asks `autumn-csrf.js` to write the CSRF token into the element.
+pub const SCRIPT_DATA_PREFIXES: &[&str] = &["hx-", "sse-", "ws-", "autumn-", "webmcp-"];
+
 /// Whether `attr` may appear on an element.
 ///
 /// Rejects every `on*` name explicitly and first, so an event-handler
 /// attribute can never be admitted by a later rule — including one added to
-/// [`ALLOWED_ATTRS`] by mistake.
+/// [`ALLOWED_ATTRS`] by mistake. A `data-*` name under one of the
+/// [`SCRIPT_DATA_PREFIXES`] is rejected for the same reason.
 #[must_use]
 pub fn is_allowed_attr(attr: &str) -> bool {
     let lower = attr.to_ascii_lowercase();
     if lower.starts_with("on") {
+        return false;
+    }
+    if lower.strip_prefix("data-").is_some_and(|suffix| {
+        SCRIPT_DATA_PREFIXES
+            .iter()
+            .any(|prefix| suffix.starts_with(prefix))
+    }) {
         return false;
     }
     if let Some(suffix) = lower
@@ -386,6 +411,10 @@ mod tests {
         assert!(!is_allowed_attr("aria-"));
         assert!(!is_allowed_attr("data-a b"));
         assert!(!is_allowed_attr("data-a\"b"));
+        assert!(!is_allowed_attr("data-hx-post"));
+        assert!(!is_allowed_attr("Data-HX-Trigger"));
+        assert!(!is_allowed_attr("data-autumn-csrf"));
+        assert!(is_allowed_attr("data-hxx"));
     }
 
     #[test]

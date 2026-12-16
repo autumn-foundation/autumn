@@ -1,0 +1,3 @@
+# fixed tree, all constela integration tests + policy unit tests
+test result: ok. 78 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.52s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 8709 filtered out; finished in 0.00s
