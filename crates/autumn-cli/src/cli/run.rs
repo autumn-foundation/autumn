@@ -313,6 +313,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 min_requests,
                 max_routes,
                 errors,
+                log_families,
             } => {
                 let code = canary_verdict::run(&canary_verdict::VerdictOptions {
                     baseline: &baseline,
@@ -325,6 +326,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     min_requests,
                     max_routes,
                     errors,
+                    log_families,
                 });
                 if code != 0 {
                     return Err(exit::Exit::silent(code));

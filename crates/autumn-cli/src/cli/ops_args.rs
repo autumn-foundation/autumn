@@ -92,6 +92,8 @@ pub enum CanaryCommands {
     ///       --errors
     ///   autumn canary verdict --baseline stable.log --candidate canary.log \
     ///       --by-route --errors
+    ///   autumn canary verdict --baseline stable.log --candidate canary.log \
+    ///       --errors --log-families
     #[command(verbatim_doc_comment)]
     Verdict {
         /// Request log of the stable version.
@@ -132,6 +134,13 @@ pub enum CanaryCommands {
         /// route is not diluted by the rest.
         #[arg(long)]
         errors: bool,
+        /// Also fail when the canary logs a WARN or ERROR family (grouped as
+        /// `autumn logs triage` groups them) more often per request than
+        /// stable: an error stable never had, or a known warning at a higher
+        /// rate. Point both logs at the full application log. The
+        /// significance is split over the latency, error and family tests.
+        #[arg(long, conflicts_with = "by_route")]
+        log_families: bool,
     },
     /// Watch the canary's log as it is written and stop it as soon as it is
     /// shown slower or failing more than stable, with anytime-valid tests.

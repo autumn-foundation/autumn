@@ -101,7 +101,7 @@ impl ErrorTest {
             out,
             "            p = {}  (more errors when p < {})",
             fmt_p(self.p_value),
-            self.significance
+            fmt_significance(self.significance)
         );
         out
     }
@@ -124,6 +124,26 @@ fn rate(errors: u64, requests: u64) -> f64 {
 
 fn fmt_rate(rate: f64) -> String {
     format!("{:.2}%", rate * 100.0)
+}
+
+/// A significance level to three significant digits, without trailing
+/// zeros: `0.005`, `0.00333`, `1.67e-6`.
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn fmt_significance(alpha: f64) -> String {
+    if !(alpha > 0.0 && alpha.is_finite()) {
+        return format!("{alpha}");
+    }
+    if alpha < 1e-4 {
+        return format!("{alpha:.2e}");
+    }
+    let decimals = (2 - alpha.log10().floor() as i32).max(0) as usize;
+    let text = format!("{alpha:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    }
 }
 
 /// A p-value at three decimals, or in scientific notation below 0.001.
@@ -213,7 +233,8 @@ fn ln_probability(k: u64, total: u64, errors: u64, drawn: u64) -> f64 {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn ln_choose(n: u64, k: u64) -> f64 {
+#[must_use]
+pub fn ln_choose(n: u64, k: u64) -> f64 {
     let ln_factorial = |x: u64| crate::srm::ln_gamma(x as f64 + 1.0);
     ln_factorial(n) - ln_factorial(k) - ln_factorial(n - k)
 }
@@ -301,6 +322,17 @@ mod tests {
     fn one_error_in_a_small_canary_is_chance_and_many_are_not() {
         assert!(fisher_greater(10, 10_000, 1, 1_000) > 0.5);
         assert!(fisher_greater(10, 10_000, 100, 1_000) < 1e-12);
+    }
+
+    #[test]
+    fn significance_prints_three_significant_digits() {
+        assert_eq!(fmt_significance(0.01), "0.01");
+        assert_eq!(fmt_significance(0.005), "0.005");
+        assert_eq!(fmt_significance(0.01 / 3.0), "0.00333");
+        assert_eq!(fmt_significance(0.5), "0.5");
+        assert_eq!(fmt_significance(1.0), "1");
+        assert_eq!(fmt_significance(0.01 / 600.0), "1.67e-5");
+        assert_eq!(fmt_significance(0.0), "0");
     }
 
     #[test]

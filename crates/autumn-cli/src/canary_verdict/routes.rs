@@ -927,6 +927,7 @@ not a latency
             min_requests: 30,
             max_routes: 64,
             errors: false,
+            log_families: false,
         };
         assert_eq!(super::super::run(&opts), super::super::EXIT_SLOWER);
         let signal = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
@@ -1168,6 +1169,7 @@ not a latency
             min_requests: 30,
             max_routes: 64,
             errors: true,
+            log_families: false,
         };
         assert_eq!(super::super::run(&opts), super::super::EXIT_SLOWER);
         let reason = autumn_web::canary::CanaryState::load_rollback_flag(&flag)
@@ -1208,6 +1210,7 @@ not a latency
             min_requests: 1,
             max_routes: 64,
             errors: true,
+            log_families: false,
         };
         assert_eq!(run(&opts), 1);
     }
@@ -1227,6 +1230,7 @@ not a latency
             min_requests: 30,
             max_routes: 64,
             errors: false,
+            log_families: false,
         };
         assert_eq!(run(&opts), 1);
     }

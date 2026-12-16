@@ -95,7 +95,8 @@ impl Level {
         }
     }
 
-    const fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Trace => "TRACE",
             Self::Debug => "DEBUG",
@@ -469,37 +470,64 @@ struct Tally {
 ///
 /// The reader's I/O error.
 pub fn triage(reader: impl BufRead, config: &TriageConfig) -> std::io::Result<Triage> {
-    let mut index: HashMap<(Level, String, Option<String>, String), usize> = HashMap::new();
-    let mut tallies: Vec<Tally> = Vec::new();
-    let mut lines = 0u64;
-    let mut events = 0u64;
-    let mut overflow = 0u64;
+    let mut triager = Triager::new(*config);
     for line in reader.lines() {
-        let line = line?;
-        lines += 1;
+        triager.push(&line?);
+    }
+    Ok(triager.finish())
+}
+
+/// Groups a log one line at a time, for a caller that reads the log once for
+/// more than one purpose (`autumn canary verdict --log-families`).
+pub struct Triager {
+    config: TriageConfig,
+    index: HashMap<(Level, String, Option<String>, String), usize>,
+    tallies: Vec<Tally>,
+    lines: u64,
+    events: u64,
+    overflow: u64,
+}
+
+impl Triager {
+    /// An empty triage of `config`.
+    #[must_use]
+    pub fn new(config: TriageConfig) -> Self {
+        Self {
+            config,
+            index: HashMap::new(),
+            tallies: Vec::new(),
+            lines: 0,
+            events: 0,
+            overflow: 0,
+        }
+    }
+
+    /// Takes the next line of the log.
+    pub fn push(&mut self, line: &str) {
+        self.lines += 1;
         let trimmed = line.trim();
         if trimmed.is_empty() || is_pretty_continuation(trimmed) {
-            continue;
+            return;
         }
         let Some(event) = parse_event(trimmed) else {
-            continue;
+            return;
         };
-        if event.level < config.min_level {
-            continue;
+        if event.level < self.config.min_level {
+            return;
         }
-        events += 1;
+        self.events += 1;
         let seen = Seen {
-            line: lines,
+            line: self.lines,
             timestamp: event.timestamp,
         };
         let key = (event.level, event.target, event.site, template(&event.text));
-        if let Some(&at) = index.get(&key) {
-            let tally = &mut tallies[at];
+        if let Some(&at) = self.index.get(&key) {
+            let tally = &mut self.tallies[at];
             tally.count += 1;
             tally.last = seen;
-        } else if tallies.len() < config.max_templates {
-            index.insert(key.clone(), tallies.len());
-            tallies.push(Tally {
+        } else if self.tallies.len() < self.config.max_templates {
+            self.index.insert(key.clone(), self.tallies.len());
+            self.tallies.push(Tally {
                 level: key.0,
                 target: key.1,
                 site: key.2,
@@ -510,17 +538,22 @@ pub fn triage(reader: impl BufRead, config: &TriageConfig) -> std::io::Result<Tr
                 last: seen,
             });
         } else {
-            overflow += 1;
+            self.overflow += 1;
         }
     }
-    Ok(Triage {
-        min_level: config.min_level,
-        lines,
-        events,
-        overflow,
-        max_templates: config.max_templates,
-        families: group(tallies, config.similarity),
-    })
+
+    /// The families of every line pushed.
+    #[must_use]
+    pub fn finish(self) -> Triage {
+        Triage {
+            min_level: self.config.min_level,
+            lines: self.lines,
+            events: self.events,
+            overflow: self.overflow,
+            max_templates: self.config.max_templates,
+            families: group(self.tallies, self.config.similarity),
+        }
+    }
 }
 
 /// Merges tallies into families, most frequent template first, so each
