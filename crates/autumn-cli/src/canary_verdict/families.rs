@@ -6,7 +6,7 @@
 //! used to fail, or falls back to a default every time. Those show up in the
 //! application log, not in the access log. This module groups the `WARN` and
 //! `ERROR` events of both logs into one set of families, with the grouping
-//! of `autumn logs triage` ([`logs_triage::group_pair`]), so a family has the
+//! of `autumn logs triage` ([`crate::logs_triage::group_pair`]), so a family has the
 //! same boundaries on both sides. It then asks of each family whether the
 //! canary logs it more often per request than stable does.
 //!
