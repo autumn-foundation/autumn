@@ -216,7 +216,11 @@ pub fn read_samples(reader: impl BufRead, accuracy: f64) -> std::io::Result<Samp
 /// Reads a log one line at a time into [`Samples`].
 pub struct SampleReader {
     samples: Samples,
+    access_log_only: bool,
 }
+
+/// The target Autumn's access log writes under.
+const ACCESS_LOG_TARGET: &str = "autumn::access";
 
 impl SampleReader {
     /// No samples yet, sketched at `accuracy`.
@@ -229,7 +233,33 @@ impl SampleReader {
                 with_status: 0,
                 server_errors: 0,
             },
+            access_log_only: false,
         }
+    }
+
+    /// Takes only access-log records as requests, for a full application
+    /// log: a line needs a `status` as well as a latency, and a line that
+    /// names a target must name the access log's. A slow-query warning or a
+    /// retention summary carries `duration_ms` too, and would otherwise
+    /// count as a request.
+    #[must_use]
+    pub const fn access_log_only(mut self) -> Self {
+        self.access_log_only = true;
+        self
+    }
+
+    fn is_request(trimmed: &str) -> bool {
+        if status_code(trimmed).is_none() {
+            return false;
+        }
+        let target = if trimmed.starts_with('{') {
+            serde_json::from_str::<serde_json::Value>(trimmed)
+                .ok()
+                .and_then(|value| value.get("target")?.as_str().map(str::to_owned))
+        } else {
+            logs_triage::parse_event(trimmed).map(|event| event.target)
+        };
+        target.is_none_or(|target| target.is_empty() || target == ACCESS_LOG_TARGET)
     }
 
     /// Takes the next line of the log.
@@ -240,6 +270,9 @@ impl SampleReader {
             return;
         }
         match latency_ms(trimmed) {
+            Some(_) if self.access_log_only && !Self::is_request(trimmed) => {
+                samples.unreadable = samples.unreadable.saturating_add(1);
+            }
             Some(ms) if ms.is_finite() && ms >= 0.0 => {
                 samples.sketch.observe(ms);
                 if let Some(status) = status_code(trimmed) {
@@ -605,6 +638,9 @@ pub fn read_log(
     triage: Option<TriageConfig>,
 ) -> std::io::Result<(Samples, Option<Triager>)> {
     let mut samples = SampleReader::new(accuracy);
+    if triage.is_some() {
+        samples = samples.access_log_only();
+    }
     let mut triager = triage.map(Triager::new);
     for line in reader.lines() {
         let line = line?;
@@ -752,6 +788,28 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
         assert_eq!(s.sketch.max(), Some(40.0));
         // The `at` lines hold no latency, and are not counted against the log.
         assert_eq!(s.unreadable, 0);
+    }
+
+    #[test]
+    fn a_full_application_log_counts_only_access_log_records() {
+        let log = r#"{"level":"INFO","target":"autumn::access","fields":{"message":"request served","status":200,"duration_ms":12.5}}
+{"level":"WARN","target":"autumn_web::db","fields":{"message":"slow database query","route":"GET /","duration_ms":900}}
+{"level":"INFO","target":"autumn_web::retention","fields":{"message":"retention sweep","duration_ms":4000}}
+{"level":"WARN","target":"autumn_web::webhook","fields":{"message":"delivery failed","status":500,"duration_ms":300}}
+{"level":"INFO","fields":{"message":"request served","status":503,"duration_ms":20}}
+  2026-12-01T10:46:24.037518Z  INFO autumn::access: request served, method: GET, route: "/", status: 200, duration_ms: 40, request_id: "abc"
+  2026-12-01T10:46:24.037518Z  WARN autumn_web::db: slow database query, route: "GET /", duration_ms: 950
+  2026-12-01T10:46:24.037518Z  WARN shop::webhooks: upstream failed, status: 502, duration_ms: 70
+"#;
+        let config = Some(TriageConfig::new(logs_triage::Level::Warn));
+        let (s, _) = read_log(log.as_bytes(), 0.01, config).unwrap();
+        // The two access lines, and the target-less JSON line with a status.
+        assert_eq!(s.sketch.count(), 3);
+        assert_eq!(s.sketch.max(), Some(40.0));
+        assert_eq!((s.with_status, s.server_errors), (3, 1));
+        // Without --log-families every duration still counts, as before.
+        let (all, _) = read_log(log.as_bytes(), 0.01, None).unwrap();
+        assert_eq!(all.sketch.count(), 8);
     }
 
     #[test]

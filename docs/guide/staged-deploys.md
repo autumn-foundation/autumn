@@ -627,7 +627,10 @@ quick read of any log: `kubectl logs deploy/shop | autumn logs triage --log -`.
 `logs triage` names a new family but cannot say whether it is chance: one
 stray warning in a quiet canary is not a regression. `canary verdict
 --log-families` tests it. Point both logs at the full application log (the
-access-log lines and the warnings and errors together). Here the canary is as
+access-log lines and the warnings and errors together). Only access-log
+records count as requests: a line needs a `status` and a latency, and a line
+that names a target must name `autumn::access`, so a slow-query warning with a
+`duration_ms` field is a log event, not a request. Here the canary is as
 fast as stable and answers `200` every time, but it swallows a failed payment
 webhook on some orders. `--errors` alone exits `0`:
 
