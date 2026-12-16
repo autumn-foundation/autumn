@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/repository_counter_cache
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          20,697    5.8%  _int_free
+          20,306    5.7%  __memcpy_avx_unaligned_erms
+          13,769    3.9%  malloc
+          10,523    2.9%  _int_malloc
+          10,301    2.9%  free
+           8,695    2.4%  <tokio_postgres::connection::Connection>::poll_message
+           5,527    1.5%  <futures_channel::mpsc::UnboundedReceiver>::next_message
+           5,114    1.4%  <tokio::runtime::io::registration::Registration>::poll_ready
+           4,836    1.4%  alloc::fmt::format::format_inner
+           4,600    1.3%  <alloc::string::String as core::fmt::Write>::write_str
+           4,600    1.3%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+           4,581    1.3%  core::fmt::write
+           4,551    1.3%  <postgres_protocol::message::backend::Message>::parse
+           4,372    1.2%  core::ptr::drop_glue
+           4,360    1.2%  <alloc::raw_vec::RawVecInner>::finish_grow
+           4,331    1.2%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           4,218    1.2%  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           4,208    1.2%  <tokio_postgres::client::Responses>::poll_next
+           4,012    1.1%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
+           3,946    1.1%  <tokio::runtime::time::wheel::Wheel>::next_expiration
+           3,784    1.1%  <bytes::bytes_mut::BytesMut>::split_to
+           3,692    1.0%  realloc
+           3,663    1.0%  <tokio::io::poll_evented::PollEvented>::poll_read
+           3,530    1.0%  <futures_util::future::future::map::Map as core::future::future::Future>::poll
+           3,396    1.0%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+           3,304    0.9%  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
+           3,228    0.9%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+           3,213    0.9%  <diesel_async::pg::AsyncPgConnection as diesel_async::SimpleAsyncConnection>::batch_execute::{closure#0}
+           3,204    0.9%  <tokio::runtime::time::Driver>::park_internal
+           2,976    0.8%  autumn_web::counter_cache::is_plain_identifier
+
+         357,292  100.0%  TOTAL

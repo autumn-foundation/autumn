@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/repository_counter_cache
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 40,145
+blocks allocated: 386
+peak live bytes (whole run): 97,729
+
+         bytes      blocks  site
+
+         6,336           3  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built
+         4,900          19  autumn_web::counter_cache::counter_cache_before_delete_by_id::{closure#0}
+         4,112          21  autumn_web::counter_cache::counter_cache_capture_fks::{closure#0}
+         3,600          72  futures_channel::mpsc::channel
+         3,360           6  <diesel::connection::statement_cache::StatementCache>::cached_statement_non_generic
+         3,323          18  autumn_web::counter_cache::apply_ordered::{closure#0}
+         2,170           5  repository_counter_cache::comment_lifecycle::{closure#0}
+         1,762          17  <diesel::pg::query_builder::PgQueryBuilder as diesel::query_builder::QueryBuilder>::push_sql
+         1,296          18  <futures_channel::mpsc::UnboundedSender>::do_send_nb
+           966           9  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+           758           6  diesel_async::pg::prepare_statement_helper
+           724          18  <futures_channel::mpsc::Sender>::start_send
+           716          19  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
+           603          42  autumn_web::counter_cache::quoted
+           573           0  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           566           3  <diesel_async::stmt_cache::QueryFragmentHelper as diesel::connection::statement_cache::QueryFragmentForCachedStatement>::construct_sql
+           535           8  <diesel::query_builder::bind_collector::RawBytesBindCollector as diesel::query_builder::bind_collector::BindCollector>::push_bound_value
+           520          11  <autumn_web::db::cached_sql::Cached as diesel::query_builder::QueryFragment>::collect_binds
+           504           3  <diesel_async::pg::AsyncPgConnection>::run_with_connection_future
+           464           4  <(alloc::vec::Vec, alloc::vec::Vec) as core::iter::traits::collect::default_extend::SpecExtend>::extend

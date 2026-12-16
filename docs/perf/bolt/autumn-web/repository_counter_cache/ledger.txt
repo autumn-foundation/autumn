@@ -1,0 +1,18 @@
+# Ledger profile: autumn-web/repository_counter_cache
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: pg_stat_statements, reset before each run; buffers = shared hit + read
+# command: "$BIN" --comments 100  # and again with {n}=0, subtracted
+
+statements per iteration: 6.00
+rows per iteration: 6.00
+shared buffers per iteration: 33.90
+temp blocks written per iteration: 0.00
+
+   calls     rows   buffers  statement
+
+    1.00     1.00      8.00  UPDATE "bolt_bench_posts" SET "comment_count" = "comment_count" + $1 WHERE "bolt_bench_posts"."id" IN (SELECT __autumn_cc_child."post_id" FROM "bolt_bench_comments" AS __autumn_cc_child WHERE __autumn
+    1.00     1.00      7.90  INSERT INTO "bolt_bench_comments" ("body", "post_id") VALUES ($1, $2) RETURNING "bolt_bench_comments"."id", "bolt_bench_comments"."body", "bolt_bench_comments"."post_id", "bolt_bench_comments"."delete
+    1.00     1.00      5.00  UPDATE "bolt_bench_comments" SET "body" = $1 WHERE ("bolt_bench_comments"."id" = $2) RETURNING "bolt_bench_comments"."id", "bolt_bench_comments"."body", "bolt_bench_comments"."post_id", "bolt_bench_co
+    1.00     1.00      5.00  UPDATE "bolt_bench_comments" SET "deleted_at" = $1 WHERE (("bolt_bench_comments"."id" = $2) AND ("bolt_bench_comments"."deleted_at" IS NULL))
+    1.00     1.00      5.00  UPDATE "bolt_bench_posts" SET "comment_count" = "comment_count" + $1 WHERE "bolt_bench_posts"."id" = $2
+    1.00     1.00      3.00  SELECT __autumn_cc_child."post_id" AS fk_value FROM "bolt_bench_comments" AS __autumn_cc_child WHERE __autumn_cc_child."id" = $1 AND __autumn_cc_child."deleted_at" IS NULL FOR UPDATE

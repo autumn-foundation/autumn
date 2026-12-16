@@ -1520,3 +1520,199 @@ async fn the_manual_escape_hatch_maintains_the_counter() {
     assert_eq!(snap.persisted, 1);
     assert_eq!(snap.persisted, snap.ground_truth);
 }
+
+#[derive(diesel::QueryableByName)]
+struct PreparedText {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    statement: String,
+}
+
+/// The text of every statement the connection keeps prepared.
+async fn prepared_statements(conn: &mut AsyncPgConnection) -> Vec<String> {
+    diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+        .load::<PreparedText>(conn)
+        .await
+        .expect("read prepared statements")
+        .into_iter()
+        .map(|row| row.statement)
+        .collect()
+}
+
+/// The counter statements of a plain leg run on every write of the child, and
+/// their text comes from the spec alone. So the connection keeps each one
+/// prepared instead of preparing and closing it on every write: after three
+/// post, edit and delete rounds each is prepared exactly once.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn counter_statements_stay_prepared() {
+    let (pool, _container) = setup_pool().await;
+    // One connection: every write below runs on the one we inspect.
+    pool.resize(1);
+    let repo = PgCcCommentRepository::with_pool_untracked(pool.clone());
+    let post = {
+        let mut conn = pool.get().await.expect("conn");
+        seed_post(&mut conn, "prepared").await
+    };
+
+    for n in 0..3 {
+        let comment = repo
+            .save(&NewCcComment {
+                body: format!("c{n}"),
+                post_id: post,
+            })
+            .await
+            .expect("save");
+        repo.update(
+            comment.id,
+            &UpdateCcComment {
+                body: Patch::Set(format!("c{n} edited")),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("edit body");
+        repo.delete_by_id(comment.id).await.expect("delete");
+    }
+
+    let mut conn = pool.get().await.expect("conn");
+    assert_eq!(
+        counter(&mut conn, "cc_posts", "cc_comment_count", post).await,
+        0
+    );
+    let prepared = prepared_statements(&mut conn).await;
+    for start in [
+        // The `+1` onto the parent the saved record names.
+        r#"UPDATE "cc_posts" SET "cc_comment_count" = "cc_comment_count" + $1 WHERE "cc_posts"."id" = $2"#,
+        // The `-1` through the child row, before the delete.
+        r#"UPDATE "cc_posts" SET "cc_comment_count" = "cc_comment_count" + $1 WHERE "cc_posts"."id" IN "#,
+        // The edit's row-locked read of the child's current parent.
+        r#"SELECT __autumn_cc_child."post_id" AS fk_value FROM "cc_comments""#,
+    ] {
+        let count = prepared
+            .iter()
+            .filter(|statement| statement.starts_with(start))
+            .count();
+        assert_eq!(
+            count, 1,
+            "{start:?} is prepared once and kept: {prepared:#?}"
+        );
+    }
+}
+
+/// A tenant-scoped leg keeps the statements whose text comes from the spec
+/// prepared (the capture on edit, the `+n` scoped by the captured tenant),
+/// and runs the ones that spell the child id into their tenant probe (the
+/// by-child decrement, a delta scoped to the live child's tenant) uncached,
+/// so the connection's statement cache does not grow by one entry per child.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn tenant_scoped_counter_statements_cache_only_fixed_texts() {
+    use autumn_web::repository::{TenantScope, counter_cache_apply_delta};
+    use diesel_async::AsyncConnection as _;
+
+    let (pool, _container) = setup_pool().await;
+    // One connection: every write below runs on the one we inspect.
+    pool.resize(1);
+    let repo = PgCcTenantCommentRepository::with_pool_untracked(pool.clone());
+    let (mine, also_mine) = {
+        let mut conn = pool.get().await.expect("conn");
+        (
+            seed_tenant_post(&mut conn, "acme", "mine").await,
+            seed_tenant_post(&mut conn, "acme", "also mine").await,
+        )
+    };
+
+    CURRENT_TENANT
+        .scope(Some(::autumn_web::tenancy::TenantId::new("acme")), async {
+            for n in 0..3 {
+                let comment = repo
+                    .save(&NewCcTenantComment {
+                        body: format!("c{n}"),
+                        post_id: mine,
+                        tenant_id: "acme".into(),
+                    })
+                    .await
+                    .expect("save");
+                repo.update(
+                    comment.id,
+                    &UpdateCcTenantComment {
+                        body: Patch::Set(format!("c{n} edited")),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect("edit body");
+                repo.update(
+                    comment.id,
+                    &UpdateCcTenantComment {
+                        post_id: Patch::Set(also_mine),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect("re-parent");
+
+                // The hand-written form scoped to the live child's tenant: one
+                // `+1` and one `-1`, so the counter ends where it started.
+                let mut conn = pool.get().await.expect("conn");
+                let child = comment.id;
+                conn.transaction::<(), autumn_web::AutumnError, _>(async move |conn| {
+                    let spec = &CcTenantComment::counter_caches()[0];
+                    for delta in [1, -1] {
+                        counter_cache_apply_delta(
+                            conn,
+                            spec,
+                            also_mine,
+                            delta,
+                            TenantScope::SameTenantAsChild(child),
+                        )
+                        .await?;
+                    }
+                    Ok(())
+                })
+                .await
+                .expect("manual delta");
+                drop(conn);
+
+                repo.delete_by_id(comment.id).await.expect("delete");
+            }
+        })
+        .await;
+
+    let mut conn = pool.get().await.expect("conn");
+    for post in [mine, also_mine] {
+        assert_eq!(
+            counter(
+                &mut conn,
+                "cc_tenant_posts",
+                "cc_tenant_comment_count",
+                post
+            )
+            .await,
+            0,
+            "every comment moved, then left"
+        );
+    }
+    let prepared = prepared_statements(&mut conn).await;
+    for start in [
+        // The edit's row-locked read of the child's parent and tenant.
+        r#"SELECT __autumn_cc_child."post_id" AS fk_value, "#,
+        // The `+n` scoped by the tenant the record carries.
+        r#"UPDATE "cc_tenant_posts" SET "cc_tenant_comment_count" = "cc_tenant_comment_count" + $1 WHERE "cc_tenant_posts"."id" = $2 AND CAST("#,
+    ] {
+        let count = prepared
+            .iter()
+            .filter(|statement| statement.starts_with(start))
+            .count();
+        assert_eq!(
+            count, 1,
+            "{start:?} is prepared once and kept: {prepared:#?}"
+        );
+    }
+    assert!(
+        !prepared
+            .iter()
+            .any(|statement| statement.contains("__autumn_cc_child_t")),
+        "a text that spells the child id stays out of the statement cache: {prepared:#?}"
+    );
+}
