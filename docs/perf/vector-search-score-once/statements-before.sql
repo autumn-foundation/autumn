@@ -1,0 +1,10 @@
+-- The pgvector-mode k-NN statements as crates/autumn-search/src/postgres.rs
+-- (vector_search, embedding) emits them before this change, one per filter
+-- shape the workload uses. Prepared with the bind types diesel sends.
+SET plan_cache_mode = force_custom_plan;
+PREPARE seed(text, bigint) AS SELECT embedding::text AS embedding FROM autumn_search_documents WHERE index_name = $1 AND record_id = $2;
+PREPARE seed_t(text, bigint, text) AS SELECT embedding::text AS embedding FROM autumn_search_documents WHERE index_name = $1 AND record_id = $2 AND tenant_id = $3;
+PREPARE knn_open(text, text, bigint) AS SELECT record_id, (1 - (embedding_vec <=> $2::vector))::double precision AS score FROM autumn_search_documents WHERE index_name = $1 AND embedding_vec IS NOT NULL AND (embedding_vec <=> $2::vector) = (embedding_vec <=> $2::vector) ORDER BY (embedding_vec <=> $2::vector) ASC, record_id ASC LIMIT $3;
+PREPARE knn_t(text, text, text, bigint) AS SELECT record_id, (1 - (embedding_vec <=> $2::vector))::double precision AS score FROM autumn_search_documents WHERE index_name = $1 AND embedding_vec IS NOT NULL AND (embedding_vec <=> $2::vector) = (embedding_vec <=> $2::vector) AND tenant_id = $3 ORDER BY (1 - (embedding_vec <=> $2::vector)) DESC, record_id ASC LIMIT $4;
+PREPARE knn_x(text, text, bigint[], bigint) AS SELECT record_id, (1 - (embedding_vec <=> $2::vector))::double precision AS score FROM autumn_search_documents WHERE index_name = $1 AND embedding_vec IS NOT NULL AND (embedding_vec <=> $2::vector) = (embedding_vec <=> $2::vector) AND NOT (record_id = ANY($3)) ORDER BY (1 - (embedding_vec <=> $2::vector)) DESC, record_id ASC LIMIT $4;
+PREPARE knn_tx(text, text, text, bigint[], bigint) AS SELECT record_id, (1 - (embedding_vec <=> $2::vector))::double precision AS score FROM autumn_search_documents WHERE index_name = $1 AND embedding_vec IS NOT NULL AND (embedding_vec <=> $2::vector) = (embedding_vec <=> $2::vector) AND tenant_id = $3 AND NOT (record_id = ANY($4)) ORDER BY (1 - (embedding_vec <=> $2::vector)) DESC, record_id ASC LIMIT $5;

@@ -1,0 +1,26 @@
+knn fixture=vs_20000 statements=statements-after.sql requests=200
+   stmt   | calls | rows | buffers | disk  | temp | pct_buffers 
+----------+-------+------+---------+-------+------+-------------
+ knn_open |    50 |  500 | 4328850 | 80961 |    0 |        46.8
+ knn_x    |    50 |  490 | 4328656 | 89608 |    0 |        46.8
+ knn_t    |    50 |  500 |  327221 |   884 |    0 |         3.5
+ knn_tx   |    50 |  490 |  269701 |  2886 |    0 |         2.9
+ seed     |    50 |   50 |     396 |   168 |    0 |         0.0
+ seed_t   |    50 |   50 |     368 |     4 |    0 |         0.0
+(6 rows)
+
+ statements | total_buffers 
+------------+---------------
+        300 |       9255192
+(1 row)
+
+ seq_scan | seq_tup_read | idx_scan | idx_tup_fetch 
+----------+--------------+----------+---------------
+      100 |      2500000 |      200 |        125207
+(1 row)
+
+  heap  | idx |  toast  | toast_idx 
+--------+-----+---------+-----------
+ 748341 | 620 | 2130884 |   6375316
+(1 row)
+
