@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/repository_counter_cache
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          24,219    5.8%  _int_free
+          22,604    5.4%  __memcpy_avx_unaligned_erms
+          16,183    3.9%  malloc
+          13,169    3.2%  _int_malloc
+          12,168    2.9%  free
+          10,911    2.6%  <tokio_postgres::connection::Connection>::poll_message
+           6,889    1.7%  <futures_channel::mpsc::UnboundedReceiver>::next_message
+           6,269    1.5%  <tokio::runtime::io::registration::Registration>::poll_ready
+           5,469    1.3%  <postgres_protocol::message::backend::Message>::parse
+           5,330    1.3%  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           5,302    1.3%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           5,189    1.3%  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
+           5,130    1.2%  alloc::fmt::format::format_inner
+           5,094    1.2%  core::ptr::drop_glue
+           5,035    1.2%  <tokio_postgres::client::Responses>::poll_next
+           4,921    1.2%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
+           4,838    1.2%  <tokio::runtime::time::wheel::Wheel>::next_expiration
+           4,813    1.2%  <alloc::raw_vec::RawVecInner>::finish_grow
+           4,806    1.2%  core::fmt::write
+           4,786    1.2%  <alloc::string::String as core::fmt::Write>::write_str
+           4,776    1.2%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+           4,768    1.1%  <bytes::bytes_mut::BytesMut>::split_to
+           4,597    1.1%  <tokio::io::poll_evented::PollEvented>::poll_read
+           4,101    1.0%  realloc
+           3,938    0.9%  <tokio::runtime::time::Driver>::park_internal
+           3,765    0.9%  <futures_util::future::future::map::Map as core::future::future::Future>::poll
+           3,666    0.9%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+           3,543    0.9%  core::slice::memchr::memchr_aligned
+           3,290    0.8%  __rustc::__rdl_alloc
+           3,213    0.8%  <diesel_async::pg::AsyncPgConnection as diesel_async::SimpleAsyncConnection>::batch_execute::{closure#0}
+
+         414,893  100.0%  TOTAL

@@ -117,6 +117,19 @@ ledger = "postgres"
 
 [[workload]]
 package = "autumn-web"
+bench = "repository_counter_cache"
+mode = "marginal"
+args = ["--comments", "{n}"]
+callgrind_n = 300
+dhat_n = 100
+# Needs a TLS-free Postgres. The runner passes BOLT_PG_URL through as
+# DATABASE_URL. The bench drops and recreates bolt_bench_posts and
+# bolt_bench_comments there.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+ledger = "postgres"
+
+[[workload]]
+package = "autumn-web"
 bench = "repository_ledgered_save"
 mode = "marginal"
 args = ["--invoices", "{n}"]

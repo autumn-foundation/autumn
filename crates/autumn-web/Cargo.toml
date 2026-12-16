@@ -876,6 +876,15 @@ name = "repository_commit_hooks"
 harness = false
 required-features = ["postgres"]
 
+# Posts, edits and soft-deletes comments through a counter-cached
+# `#[repository]` on Postgres: per comment, the `+1`/`-1` on the post's
+# `comment_count` and the row-locked read of the comment's post on edit.
+# Needs a TLS-free Postgres in DATABASE_URL. See the file header.
+[[bench]]
+name = "repository_counter_cache"
+harness = false
+required-features = ["postgres"]
+
 # Creates and updates rows through a `#[repository(ledgered = true)]`
 # repository on Postgres: per write, the version-history insert and the
 # ledger's chain read, revision insert and high-water upsert. Needs a TLS-free
