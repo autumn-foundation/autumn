@@ -1231,11 +1231,14 @@ html! {
 Progress/result records expire `jobs.tracking.ttl_secs` after their last
 write (default `86400`, 24h). On Postgres, a progress write (`mark_running`,
 `set_progress`) refreshes the expiry only when the last refresh is more than
-a minute old (or 1% of the TTL, if that is less): an in-flight record always
-has at least the TTL less that slack left, and the job's final write gives
-the result the full TTL. Skipping the refresh lets Postgres update the row in
-place instead of adding to its three indexes on every report. The record store follows whichever job
-backend is configured — `local` and `redis` use an in-memory or Redis-backed
+a minute old (or 1% of the TTL or of `[retention] job_tracking`, if that is
+less): an in-flight record always has at least the TTL less that slack left,
+the retention sweep never takes a job that is still reporting, and the job's
+final write gives the result the full TTL. Skipping the refresh lets Postgres
+update the row in place instead of adding to its three indexes on every
+report.
+
+The record store follows whichever job backend is configured — `local` and `redis` use an in-memory or Redis-backed
 store respectively, `postgres` uses the `autumn_job_tracking` table (see
 [Migration notes](#migration-notes)), and `sqlite` uses the same table in the
 app's own database file — so a tracked job's status composes with the backend

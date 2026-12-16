@@ -1055,10 +1055,15 @@ fn store_for_config(
         #[cfg(all(feature = "db", not(feature = "sqlite")))]
         "postgres" => {
             if let Some(pool) = state.pool() {
-                return Arc::new(PgJobTrackingStore::new(
-                    pool.clone(),
-                    config.tracking.ttl_secs,
-                ));
+                let retention_window = state
+                    .config_arc()
+                    .retention
+                    .window("job_tracking")
+                    .map(|window| window.as_secs());
+                return Arc::new(
+                    PgJobTrackingStore::new(pool.clone(), config.tracking.ttl_secs)
+                        .with_retention_window_secs(retention_window),
+                );
             }
             tracing::warn!(
                 "jobs.backend=postgres but no database pool is configured; falling back to an \
@@ -2023,9 +2028,11 @@ const PG_PROGRESS_RECORD_SQL: &str = "UPDATE autumn_job_tracking SET record = $2
 /// token hash, with lazy expiry (reads filter on `expires_at`; writes refresh
 /// it). A write that settles the record refreshes `expires_at` to the full
 /// TTL. A progress write refreshes it only when the last refresh is more than
-/// a minute (or 1% of the TTL, if smaller) old, so a live record always has
-/// at least the TTL less that slack left after any write. See the `create_job_tracking` and `add_version_to_job_tracking`
-/// framework migrations.
+/// a minute (or 1% of the TTL or of the `[retention] job_tracking` window, if
+/// smaller) old, so a live record always has at least the TTL less that slack
+/// left after any write, and the retention sweep never takes a reporting job.
+/// See the `create_job_tracking` and `add_version_to_job_tracking` framework
+/// migrations.
 ///
 /// The database clock (`NOW()`) sets and checks `expires_at`. Host clocks can
 /// differ, so the store never uses them for expiry (#2875).
@@ -2034,6 +2041,10 @@ const PG_PROGRESS_RECORD_SQL: &str = "UPDATE autumn_job_tracking SET record = $2
 pub struct PgJobTrackingStore {
     pool: diesel_async::pooled_connection::deadpool::Pool<diesel_async::AsyncPgConnection>,
     ttl_secs: u64,
+    /// The `[retention] job_tracking` window, when one is set. The retention
+    /// sweep deletes by `updated_at`, so a progress write may leave
+    /// `updated_at` stale for at most 1% of it.
+    retention_window_secs: Option<u64>,
     clock: Arc<dyn ClockSource>,
 }
 
@@ -2059,6 +2070,7 @@ impl PgJobTrackingStore {
         Self {
             pool,
             ttl_secs,
+            retention_window_secs: None,
             clock: Arc::new(SystemClock),
         }
     }
@@ -2077,11 +2089,25 @@ impl PgJobTrackingStore {
         i64::try_from(self.ttl_secs).map_or(MAX_PG_TTL_SECS, |secs| secs.min(MAX_PG_TTL_SECS))
     }
 
-    /// How stale a progress write may leave `expires_at`: 1% of the TTL, at
-    /// most [`PG_REFRESH_SLACK_MAX_SECS`].
+    /// Bound progress-write slack by the `[retention] job_tracking` window, so
+    /// the retention sweep (`updated_at < now - window`) never sees a job that
+    /// is still reporting progress as stale.
+    #[must_use]
+    pub(crate) const fn with_retention_window_secs(mut self, window_secs: Option<u64>) -> Self {
+        self.retention_window_secs = window_secs;
+        self
+    }
+
+    /// How stale a progress write may leave `updated_at` and `expires_at`:
+    /// 1% of the TTL and of the retention window, at most
+    /// [`PG_REFRESH_SLACK_MAX_SECS`].
     #[allow(clippy::cast_precision_loss)] // at most 100 years of seconds; 1% of it needs no precision
     fn refresh_slack_secs(&self) -> f64 {
-        (self.ttl_secs_clamped() as f64 / 100.0).min(PG_REFRESH_SLACK_MAX_SECS)
+        let ttl = self.ttl_secs_clamped() as f64;
+        let bound = self
+            .retention_window_secs
+            .map_or(ttl, |window| ttl.min(window as f64));
+        (bound / 100.0).min(PG_REFRESH_SLACK_MAX_SECS)
     }
 
     async fn conn(
@@ -2347,6 +2373,30 @@ mod tests {
         let owner = TrackedJobOwner::from_session(&session, &state).await;
 
         assert_eq!(owner, TrackedJobOwner::User("user-42".to_owned()));
+    }
+
+    #[cfg(all(feature = "db", not(feature = "sqlite")))]
+    #[test]
+    fn pg_progress_slack_is_bounded_by_ttl_and_retention_window() {
+        use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+        use diesel_async::pooled_connection::deadpool::Pool;
+        let pool = Pool::builder(AsyncDieselConnectionManager::<
+            diesel_async::AsyncPgConnection,
+        >::new("postgres://unused@127.0.0.1:1/unused"))
+        .build()
+        .expect("a pool builds without connecting");
+        let slack = |ttl: u64, window: Option<u64>| {
+            PgJobTrackingStore::new(pool.clone(), ttl)
+                .with_retention_window_secs(window)
+                .refresh_slack_secs()
+        };
+        assert!((slack(86_400, None) - 60.0).abs() < f64::EPSILON);
+        assert!((slack(10, None) - 0.1).abs() < 1e-9);
+        // A retention window shorter than the TTL bounds it, so the sweep's
+        // `updated_at < now - window` never matches a job still reporting.
+        assert!((slack(86_400, Some(30)) - 0.3).abs() < 1e-9);
+        assert!((slack(86_400, Some(7 * 86_400)) - 60.0).abs() < f64::EPSILON);
+        assert!((slack(u64::MAX, None) - 60.0).abs() < f64::EPSILON);
     }
 
     #[tokio::test]
