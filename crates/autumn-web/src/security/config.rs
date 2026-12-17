@@ -144,7 +144,10 @@ const DEMO_VALUES: &[&str] = &[
 /// # rotation grace window — leave populated until all existing tokens expire:
 /// previous_secrets = ["oldsecretvalue..."]
 /// ```
-#[derive(Debug, Clone, Default, Deserialize)]
+///
+/// `Debug` hides the secrets. It shows only whether `secret` is set and how
+/// many `previous_secrets` there are.
+#[derive(Clone, Default, Deserialize)]
 pub struct SigningSecretConfig {
     /// The current signing secret. In production, must come from an environment
     /// variable or external secrets manager — never a committed literal.
@@ -157,6 +160,21 @@ pub struct SigningSecretConfig {
     /// cookie/token lifetime has elapsed (e.g. `session.max_age_secs`).
     #[serde(default)]
     pub previous_secrets: Vec<String>,
+}
+
+impl std::fmt::Debug for SigningSecretConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SigningSecretConfig")
+            .field(
+                "secret",
+                &self.secret.as_ref().map(|_| format_args!("<redacted>")),
+            )
+            .field(
+                "previous_secrets",
+                &format_args!("<{} redacted>", self.previous_secrets.len()),
+            )
+            .finish()
+    }
 }
 
 /// Error returned when a signing secret fails production validation.
@@ -288,7 +306,9 @@ fn generate_ephemeral_key() -> Vec<u8> {
 ///
 /// - `current` signs new tokens.
 /// - `previous` are accepted during a rotation grace window.
-#[derive(Clone, Debug)]
+///
+/// `Debug` hides the key bytes.
+#[derive(Clone)]
 pub struct ResolvedSigningKeys {
     /// Key used to sign new tokens.
     pub current: Arc<[u8]>,
@@ -309,6 +329,18 @@ pub struct ResolvedSigningKeys {
     current_mac: Hmac<Sha256>,
     /// `previous`, pre-keyed the same way as `current_mac`.
     previous_macs: Vec<Hmac<Sha256>>,
+}
+
+impl std::fmt::Debug for ResolvedSigningKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolvedSigningKeys")
+            .field("current", &format_args!("<redacted>"))
+            .field(
+                "previous",
+                &format_args!("<{} redacted>", self.previous.len()),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 /// HMAC-SHA256 of `message` under an already-keyed `mac`, hex-encoded.
@@ -2244,6 +2276,26 @@ mod tests {
         let config = SigningSecretConfig::default();
         let keys = resolve_signing_keys(&config);
         assert!(keys.current.len() >= MIN_SECRET_LEN);
+    }
+
+    #[test]
+    fn signing_secret_debug_hides_the_secrets() {
+        let config = SigningSecretConfig {
+            secret: Some("current-signing-secret".to_owned()),
+            previous_secrets: vec!["previous-signing-secret".to_owned()],
+        };
+        let keys = resolve_signing_keys(&config);
+        for debug in [format!("{config:?}"), format!("{keys:?}")] {
+            assert!(!debug.contains("current-signing-secret"), "{debug}");
+            assert!(!debug.contains("previous-signing-secret"), "{debug}");
+            assert!(debug.contains("<1 redacted>"), "{debug}");
+        }
+        let keys_debug = format!("{keys:?}");
+        let current_bytes = format!("{:?}", "current-signing-secret".as_bytes());
+        assert!(
+            !keys_debug.contains(current_bytes.trim_matches(['[', ']'])),
+            "{keys_debug}"
+        );
     }
 
     #[test]

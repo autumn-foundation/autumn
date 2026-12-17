@@ -45,6 +45,7 @@ ordinary handlers into your `src/routes/`, and you edit them like any other code
 |---|---|---|
 | Cookie-backed sessions | `autumn_web::session::{Session, SessionStore}` | `[session]` |
 | Password hashing | `autumn_web::auth::{hash_password, verify_password}` | — |
+| Secret digest columns | `autumn_web::auth::{PasswordDigest, TokenDigest}` | — |
 | Password policy | `autumn_web::auth::validate_password` | `[auth.password]` |
 | Route guard | `#[secured]`, `RequireAuth`, `Auth<T>` | `[auth].session_key` |
 | Account lockout | generated login handler | `[auth.lockout]` |
@@ -204,9 +205,9 @@ secret locally if you want dev to behave like production here.
 ### Hashing and verification
 
 ```rust,ignore
-use autumn_web::auth::{hash_password, verify_password};
+use autumn_web::auth::{PasswordDigest, hash_password, verify_password};
 
-let digest = hash_password(&form.password).await?;      // bcrypt, cost 12
+let digest: PasswordDigest = hash_password(&form.password).await?; // bcrypt, cost 12
 let ok = verify_password(&form.password, &digest).await?;
 ```
 
@@ -224,6 +225,77 @@ unknown-account path (below), which is the one an attacker probes.
 `hash_password` hashes at a fixed cost of 12. `[auth].bcrypt_cost` is surfaced on
 `AuthConfig` for applications that call bcrypt themselves; changing it does not
 change what `hash_password` does.
+
+### Secret digest types
+
+Use these types for credential columns:
+
+| Type | Holds |
+|---|---|
+| `PasswordDigest` | A bcrypt digest: passwords, recovery codes. |
+| `TokenDigest` | The digest of a reset, confirm, session, remember-me or magic-link token. |
+
+Each type:
+
+- Does not implement `Serialize`, `Display`, `AsRef<str>` or `Deref`.
+- Prints `PasswordDigest(<redacted>)` or `TokenDigest(<redacted>)` for `Debug`.
+- Maps a `Text` column on Postgres and SQLite.
+- Compares in constant time.
+- Implements `Deserialize`, `Default` (empty, never verifies) and `From<String>`.
+
+Because of this, `Json(user)` and `tracing::info!(?user)` cannot show a digest.
+
+A `#[model]` field of one of these types must be `#[private]`. If it is not,
+the build fails:
+
+```text
+error: field `password_digest` holds a secret `PasswordDigest` and must not be
+       serialized; add `#[private]` to the field. To write the value on purpose,
+       call `expose_secret()`. See docs/guide/authentication.md
+```
+
+```rust,ignore
+#[autumn_web::model]
+pub struct User {
+    pub id: i64,
+    pub email: String,
+    #[private]
+    pub password_digest: autumn_web::auth::PasswordDigest,
+    #[private]
+    pub reset_token_digest: Option<autumn_web::auth::TokenDigest>,
+}
+```
+
+A `#[private]` column is not in JSON, not in `Debug` output, and is not a
+`?filter[..]` or `?sort=` key. The `New*` and `Update*` structs skip a digest
+field when they serialize.
+
+**Opt-out.** To write a digest on purpose, for example in an export, call
+`expose_secret()` (a `&str`) or `into_secret()` (a `String`). This is the only
+way to read the value.
+
+`autumn generate auth` uses these types and `#[private]` for every secret
+column: `password_digest`, `reset_token_digest`, `confirm_token_digest`,
+`totp_secret_encrypted`, recovery-code `code_digest`, session `token_digest`,
+remember-me `token_hash` and `previous_token_hash`, and magic-link
+`token_digest`.
+
+These token types also print `<redacted>` for `Debug`: `ApiToken`,
+`RememberCredential` (the token), `RememberRecord` (the hashes), `CsrfToken`,
+`SubmitToken` and `OAuth2Callback`. These config types hide their secrets in
+`Debug`: `OAuth2ProviderConfig` (`client_secret`), `SigningSecretConfig`,
+`ResolvedSigningKeys` and `BotProtectionConfig` (`secret_key`).
+
+**Limits.**
+
+- The repository commit-hook journal and the ledger keep the digest text, as
+  the table does. Do not show ledger snapshots, revisions or diffs of a table
+  with digest columns to a client.
+- The types implement `Deserialize`. A handler that takes `Json<NewUser>` lets
+  the client set a digest. Set a digest on the server only, from
+  `hash_password` or your token hash function.
+- The `#[model]` check reads the type name. Do not give an app type the name
+  `PasswordDigest` or `TokenDigest`.
 
 ### Password policy
 
@@ -319,10 +391,11 @@ pub async fn login(
         None => {
             // Always run a verification so response time is constant whether or
             // not the address is registered.
-            let _ = verify_password(&form.password, DUMMY_HASH).await;
+            let _ = verify_password(&form.password, &PasswordDigest::new(DUMMY_HASH)).await;
             return Err(invalid());
         }
     };
+    // `user.password_hash` is a `PasswordDigest`.
     if !verify_password(&form.password, &user.password_hash).await? {
         return Err(invalid());
     }

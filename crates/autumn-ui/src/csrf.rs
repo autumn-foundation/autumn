@@ -71,8 +71,16 @@ impl Default for CsrfFormField {
 /// assert_eq!(token.token(), "abc");
 /// assert_eq!(token.to_string(), "abc");
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Debug` prints `CsrfToken(<redacted>)`.
+#[derive(Clone, PartialEq, Eq)]
 pub struct CsrfToken(String);
+
+impl std::fmt::Debug for CsrfToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CsrfToken(<redacted>)")
+    }
+}
 
 impl CsrfToken {
     /// A token with this value. The server makes the real one; use this in

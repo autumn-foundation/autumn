@@ -198,7 +198,7 @@ pub async fn magic_link_request(
             let expires_at = now + autumn_web::time::SignedDuration::from_mins(ttl_minutes as i64);
             let new_token = NewMagicLinkToken {
                 user_id: __SNAKE__.id,
-                token_digest,
+                token_digest: token_digest.into(),
                 expires_at,
                 consumed_at: None,
             };
