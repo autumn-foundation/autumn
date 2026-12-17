@@ -218,6 +218,8 @@ pub use crate::ui::pagination::{PagerOptions, cursor_pagination_nav, pagination_
 // ── Validation ──────────────────────────────────────────────────
 /// Auto-validating extractor and proof-of-validation newtype.
 pub use crate::validation::{Valid, ValidateExt, Validated};
+/// Declare who may submit an input type: `#[derive(Input)]` and `#[input(submit = …)]`.
+pub use autumn_macros::Input;
 /// Validation trait — derive with `#[derive(Validate)]` on form/model types.
 pub use validator::Validate;
 
@@ -300,6 +302,9 @@ pub use crate::links::{
 pub use crate::hooks::{
     DraftField, FieldDiff, MutationContext, MutationHooks, MutationOp, Patch, UpdateDraft,
 };
+/// Adds the serde attributes that each `Patch<T>` field of a hand-written struct needs.
+#[cfg(feature = "db")]
+pub use autumn_macros::patch_input;
 
 // ── Session & Auth ──────────────────────────────────────────────
 /// Extractor for the verified principal ID on bearer-token-protected routes.

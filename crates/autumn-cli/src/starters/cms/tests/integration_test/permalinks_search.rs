@@ -425,12 +425,9 @@ async fn a_stale_plain_permalink_is_a_404() {
         .assert_body_contains("Body.");
 
     // Gone.
-    try_execute(
-        TestDb::shared().await,
-        &format!("DELETE FROM posts WHERE id = {id}"),
-    )
-    .await
-    .expect("delete the post");
+    try_execute(&test_db(), &format!("DELETE FROM posts WHERE id = {id}"))
+        .await
+        .expect("delete the post");
 
     let stale = client.get(&format!("/?p={id}")).send().await;
     assert_eq!(
@@ -555,7 +552,7 @@ async fn a_slug_cannot_shadow_a_framework_probe_route() {
                 .expect("id")
                 .parse()
                 .expect("id");
-            let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+            let mut conn = test_db().pool().get().await.expect("conn");
             {{crate_name}}::schema::posts::table
                 .find(id)
                 .select({{crate_name}}::schema::posts::slug)
@@ -613,7 +610,7 @@ async fn seeding_skips_a_slug_the_other_bare_type_already_holds() {
     let author: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::users::table
             .select({{crate_name}}::schema::users::id)
             .first(&mut conn)
@@ -623,7 +620,7 @@ async fn seeding_skips_a_slug_the_other_bare_type_already_holds() {
 
     // The seed must complete rather than abort on the constraint.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::seed::seed_posts(&mut conn, author, autumn_web::time::ambient_civil_utc())
             .await
             .expect("the seed skips what is already there rather than failing");
@@ -640,7 +637,7 @@ async fn seeding_skips_a_slug_the_other_bare_type_already_holds() {
     let taken: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("hello-world"))
             .count()

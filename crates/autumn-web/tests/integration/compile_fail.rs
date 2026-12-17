@@ -578,6 +578,23 @@ fn agent_authority_compile_pass_tests() {
     t.pass("tests/compile-pass/agent_authority_repository_cascade.rs");
 }
 
+/// Input types declare who may submit them, and a route with a weaker guard
+/// does not build. These cases run in the `rest` shard.
+#[test]
+fn submit_authority_compile_tests() {
+    let t = trybuild::TestCases::new();
+
+    t.compile_fail("tests/compile-fail/submit_authority_missing.rs");
+    t.compile_fail("tests/compile-fail/submit_authority_admin_on_public.rs");
+    t.compile_fail("tests/compile-fail/submit_authority_admin_on_secured.rs");
+    t.compile_fail("tests/compile-fail/submit_authority_unchecked_without_reason.rs");
+    t.compile_fail("tests/compile-fail/submit_authority_hidden_valid.rs");
+    t.compile_fail("tests/compile-fail/submit_authority_authorize_on_secured.rs");
+    t.pass("tests/compile-pass/submit_authority_routes.rs");
+    #[cfg(feature = "db")]
+    t.pass("tests/compile-pass/submit_authority_repository_policy.rs");
+}
+
 /// Build-time cache coherence (#1716). Its own `TestCases` for the same
 /// reason `#[query_budget]` has one: a self-contained feature, and one fewer
 /// line in the umbrella registry.
@@ -608,6 +625,16 @@ fn obligation_compile_fail_tests() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/compile-fail/obligation_bad_within.rs");
     t.compile_fail("tests/compile-fail/obligation_missing_starts.rs");
+}
+
+/// `#[patch_input]` refuses the two ways it would add nothing: a place below
+/// `#[derive]`, and a struct with no `Patch<T>` field.
+#[cfg(feature = "db")]
+#[test]
+fn patch_input_compile_fail_tests() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/compile-fail/patch_input_below_derive.rs");
+    t.compile_fail("tests/compile-fail/patch_input_no_patch_field.rs");
 }
 
 /// Wire contracts (#1755), in their own `#[test]` so the shard that owns them

@@ -312,14 +312,14 @@ async fn saving_a_published_post_does_not_move_its_date() {
 
     // A stored date with seconds on it, which is what the form cannot express.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET published_at = TIMESTAMP '2026-03-04 05:06:07' WHERE id = {id}"),
     )
     .await
     .expect("stamp a precise date");
 
     let stored = async || -> Option<autumn_web::time::civil::DateTime> {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let stored: autumn_web::db::SqlNullableDateTime = RunQueryDsl::first(
             cms::schema::posts::table
                 .find(id)
@@ -422,7 +422,7 @@ async fn a_scheduled_publication_snapshots_the_scheduled_state() {
 
     // Make it a scheduled post that is already due, at a date this test names
     // so the guard can be given exactly what the sweep would have observed.
-    let db = TestDb::shared().await;
+    let db = &test_db();
     let due = autumn_web::time::civil::date(2026, 1, 2).at(3, 4, 5, 0);
     try_execute(
         db,
@@ -581,7 +581,7 @@ async fn the_status_endpoint_refuses_undated_scheduling() {
 
     // With a genuinely future date already on the row, it is allowed.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET published_at = now() + interval '7 days' WHERE id = {was_live}"),
     )
     .await
@@ -609,7 +609,7 @@ async fn scheduling_is_validated_against_the_locked_row() {
     let cookie = register(&client, "owner").await;
     let id = create_post(&client, &cookie, "Someday", "Body.", "draft").await;
 
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
 
     // No date at all: the sweep would never see it, so it would sit `future`
     // forever. Called directly, because the handler's own pre-check refuses
@@ -623,7 +623,7 @@ async fn scheduling_is_validated_against_the_locked_row() {
     // A date already in the past: the next sweep would publish it within the
     // minute, which is not what scheduling means.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET published_at = NOW() - interval '1 day' WHERE id = {id}"),
     )
     .await
@@ -636,7 +636,7 @@ async fn scheduling_is_validated_against_the_locked_row() {
 
     // A real future date still schedules.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET published_at = NOW() + interval '1 day' WHERE id = {id}"),
     )
     .await
@@ -702,7 +702,7 @@ async fn a_scheduled_date_is_read_in_the_sites_timezone() {
     let stored: String = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let when: autumn_web::db::SqlNullableDateTime = cms::schema::posts::table
             .find(id.parse::<i64>().expect("id"))
             .select(cms::schema::posts::published_at)
@@ -778,7 +778,7 @@ async fn scheduling_a_post_with_no_publish_date_redisplays_the_editor() {
 
     use diesel::prelude::*;
     use diesel_async::RunQueryDsl;
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
     let count: i64 = cms::schema::posts::table
         .count()
         .get_result(&mut conn)
@@ -892,7 +892,7 @@ async fn rescheduling_an_edit_with_no_publish_date_redisplays_the_editor() {
 
     use diesel::prelude::*;
     use diesel_async::RunQueryDsl;
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
     let stored_title: String = cms::schema::posts::table
         .find(id.parse::<i64>().expect("id"))
         .select(cms::schema::posts::title)
@@ -935,7 +935,7 @@ async fn a_dated_permalink_and_its_archive_use_the_site_timezone() {
     // 06:30 UTC on 2026-09-10 is 23:30 on the 9th in Los Angeles: the two zones
     // disagree about which day this is, which is the whole point.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "UPDATE posts SET published_at = '2026-09-10 06:30:00' WHERE slug = 'late'",
     )
     .await
@@ -1084,7 +1084,7 @@ async fn unscheduling_a_post_clears_its_publish_date() {
     let stored: Option<autumn_web::time::civil::DateTime> = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .find(id.parse::<i64>().expect("id"))
             .select(cms::schema::posts::published_at)
@@ -1108,7 +1108,7 @@ async fn unscheduling_a_post_clears_its_publish_date() {
     let stored: autumn_web::time::civil::DateTime = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .find(id.parse::<i64>().expect("id"))
             .select(cms::schema::posts::published_at)
@@ -1126,7 +1126,7 @@ async fn unscheduling_a_post_clears_its_publish_date() {
     // A post that really was published keeps its date across an edit.
     let live = create_post(&client, &cookie, "Live", "Body.", "publish").await;
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET published_at = '2020-01-01 00:00:00' WHERE id = {live}"),
     )
     .await
@@ -1155,7 +1155,7 @@ async fn unscheduling_a_post_clears_its_publish_date() {
     let kept: Option<autumn_web::time::civil::DateTime> = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .find(live)
             .select(cms::schema::posts::published_at)

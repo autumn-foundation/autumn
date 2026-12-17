@@ -479,7 +479,7 @@ pub struct NewPost {
 // 3. Update struct -- all mutable fields wrapped in Patch<T>
 #[derive(Serialize, Deserialize, Default)]
 pub struct UpdatePost {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::autumn_web::hooks::Patch::is_unchanged")]
     pub title: Patch<String>,
 }
 

@@ -25,7 +25,9 @@ pub struct NewBookmark {
     pub tag: String,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// The example has no sign-in: any caller with a tenant header may submit.
+#[derive(Debug, Deserialize, Validate, autumn_web::Input)]
+#[input(submit = public)]
 pub struct CreateBookmark {
     #[validate(url)]
     pub url: String,

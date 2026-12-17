@@ -70,7 +70,7 @@ async fn an_interrupted_api_creation_leaves_no_post() {
     let client = db_client().await;
     let cookie = register(&client, "owner").await;
 
-    let db = TestDb::shared().await;
+    let db = &test_db();
     try_execute(
         db,
         "CREATE OR REPLACE FUNCTION refuse_private() RETURNS trigger AS $$
@@ -112,7 +112,7 @@ async fn an_interrupted_api_creation_leaves_no_post() {
     let rows: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .count()
             .get_result(&mut conn)

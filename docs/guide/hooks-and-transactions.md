@@ -318,10 +318,72 @@ pub enum Patch<T> {
 }
 ```
 
-When deserializing a JSON PATCH body, an absent field deserializes as
-`Unchanged`, a `null` value deserializes as `Clear`, and any other value
-deserializes as `Set(v)`. Mark fields with `#[serde(default)]` to wire
-this up automatically.
+On the wire, the three states are:
+
+| State | Serialized | Deserialized from |
+|---|---|---|
+| `Unchanged` | field is absent | an absent field |
+| `Set(v)` | the value | any value but `null` |
+| `Clear` | `null` | `null` |
+
+A field needs two serde attributes for this table to be true:
+
+- `default`: an absent field decodes as `Unchanged`. Without it, serde
+  reads an absent field as `null`, so it decodes as `Clear` and sets the
+  column to `NULL`.
+- `skip_serializing_if = "Patch::is_unchanged"`: `Unchanged` is absent on
+  the wire. Without it, `Unchanged` writes `null`, and `null` comes back as
+  `Clear`. A round trip then sets the column to `NULL`.
+
+The generated `UpdateModel` has both attributes on every `Patch<T>` field.
+You can serialize an update into a job payload, the outbox or a test fixture.
+It comes back with the same state in each field. One exception: `Set(v)`
+where `v` writes `null`, such as `Set(None)`, comes back as `Clear`. Both
+write `NULL` to the column.
+
+#### Hand-written inputs: `#[patch_input]`
+
+Put `#[patch_input]` on your own struct, above `#[derive]`. It adds both
+attributes to each `Patch<T>` field. It does not add a part that the field
+already has. Below `#[derive]`, the derive does not see the attributes, so
+that order is a compile error.
+
+```rust,no_run
+use autumn_web::hooks::Patch;
+use autumn_web::patch_input;
+
+#[patch_input]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct EditPost {
+    pub title: Patch<String>,
+    pub summary: Patch<Option<String>>,
+}
+```
+
+The macro finds a field by its type name, `Patch<…>`. It does not see a type
+alias. A struct with no `Patch<T>` field is a compile error.
+
+When serde is an optional feature, put the macro under the same feature:
+`#[cfg_attr(feature = "serde", patch_input)]`. Without the feature, the macro
+finds no serde derive and stops the build.
+
+Use a self-describing format, such as JSON. Do not use a format that writes
+fields by position, such as `bincode`. It cannot decode a struct with a
+skipped field.
+
+#### Find unsafe fields: `autumn check patch`
+
+```bash
+autumn check patch [PATH]
+```
+
+The command reads each `.rs` file under `PATH`. The default is the current
+directory. It skips hidden directories, `target`, `node_modules` and `dist`.
+It does not check a struct that has `#[patch_input]`. It reports a
+`Patch<T>` field in a `Deserialize` struct with no `default`, and one in a
+`Serialize` struct with no `skip_serializing_if`. It also reports a serde
+derive above `#[patch_input]`. It exits with code 1 when it finds a problem,
+and with code 2 when `PATH` does not exist. It does not see a type alias.
 
 ```rust,no_run
 // Constructing an update request — Patch<T> is the type of UpdateModel fields:

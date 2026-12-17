@@ -12,13 +12,15 @@
 //! use autumn_web::prelude::*;
 //! use validator::Validate;
 //!
-//! #[derive(Deserialize, Validate)]
+//! #[derive(Deserialize, Validate, Input)]
+//! #[input(submit = secured)]
 //! struct NewPost {
 //!     #[validate(length(min = 1, max = 200))]
 //!     title: String,
 //! }
 //!
 //! #[post("/posts")]
+//! #[secured]
 //! async fn create(Valid(Json(post)): Valid<Json<NewPost>>) -> &'static str {
 //!     // `post` is guaranteed valid
 //!     "created"
@@ -27,7 +29,7 @@
 
 use std::collections::HashMap;
 
-use axum::extract::{FromRequest, Request};
+use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::response::{IntoResponse, Response};
 
 // ── Validated<T> newtype ────────────────────────────────────────
@@ -120,6 +122,9 @@ impl<T: validator::Validate> ValidateExt for T {}
 /// deserialization succeeds but validation fails, returns 422 with
 /// structured error details.
 ///
+/// The inner type must declare who may submit it with `#[derive(Input)]`
+/// and `#[input(submit = …)]`. See [`crate::input`].
+///
 /// # Examples
 ///
 /// ```rust,ignore
@@ -139,7 +144,7 @@ where
     S: Send + Sync,
     Inner: FromRequest<S> + AsValidatable<Inner = T>,
     Inner::Rejection: IntoResponse,
-    T: validator::Validate,
+    T: validator::Validate + crate::input::SubmitAuthority,
 {
     type Rejection = Response;
 
@@ -150,6 +155,34 @@ where
 
         let value = inner.as_validatable();
         if let Err(errors) = validator::Validate::validate(value) {
+            return Err(
+                crate::AutumnError::validation(validation_errors_to_map(&errors)).into_response(),
+            );
+        }
+
+        Ok(Self(inner))
+    }
+}
+
+/// For a parts extractor such as `Query<T>`, which reads no body.
+impl<S, T, Inner> FromRequestParts<S> for Valid<Inner>
+where
+    S: Send + Sync,
+    Inner: FromRequestParts<S> + AsValidatable<Inner = T>,
+    Inner::Rejection: IntoResponse,
+    T: validator::Validate + crate::input::SubmitAuthority,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let inner = Inner::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+
+        if let Err(errors) = validator::Validate::validate(inner.as_validatable()) {
             return Err(
                 crate::AutumnError::validation(validation_errors_to_map(&errors)).into_response(),
             );
@@ -455,11 +488,46 @@ mod tests {
         assert_eq!(map["my_field"][0], "validation failed: custom_code");
     }
 
+    /// `Query` reads the request parts, so `Valid<Query<T>>` must work as a
+    /// parts extractor in a handler, and reject an invalid query with 422.
+    #[tokio::test]
+    async fn valid_query_is_a_handler_argument() {
+        use axum::body::Body;
+        use tower::ServiceExt as _;
+
+        #[derive(serde::Deserialize, validator::Validate, crate::Input)]
+        #[input(submit = public)]
+        struct Search {
+            #[validate(length(min = 2))]
+            q: String,
+        }
+
+        async fn search(
+            Valid(axum::extract::Query(s)): Valid<axum::extract::Query<Search>>,
+        ) -> String {
+            s.q
+        }
+
+        let app = axum::Router::new().route("/", axum::routing::get(search));
+        let ok = app
+            .clone()
+            .oneshot(Request::get("/?q=ab").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), http::StatusCode::OK);
+        let bad = app
+            .oneshot(Request::get("/?q=a").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), http::StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
     #[tokio::test]
     async fn valid_extractor_ok() {
         use axum::body::Body;
 
-        #[derive(serde::Deserialize, validator::Validate)]
+        #[derive(serde::Deserialize, validator::Validate, crate::Input)]
+        #[input(submit = public)]
         struct TestInput {
             #[validate(length(min = 1))]
             name: String,
@@ -558,7 +626,8 @@ mod tests {
     async fn valid_extractor_err() {
         use axum::body::Body;
 
-        #[derive(serde::Deserialize, validator::Validate)]
+        #[derive(serde::Deserialize, validator::Validate, crate::Input)]
+        #[input(submit = public)]
         struct TestInput {
             #[validate(length(min = 5))]
             name: String,

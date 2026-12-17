@@ -2,7 +2,7 @@
 
 pub use autumn_web::config::AutumnConfig;
 
-pub use autumn_web::test::{TestApp, TestClient, TestDb, TestResponse};
+pub use autumn_web::test::{IsolatedDb, TestApp, TestClient, TestDb, TestResponse};
 
 /// The real migration, so the test schema can never drift from the shipped one.
 pub const MIGRATION_SQL: &str =
@@ -122,9 +122,9 @@ pub fn migration_statements() -> Vec<String> {
 
 /// Apply one statement, returning the error instead of panicking.
 ///
-/// `TestDb::execute_sql` panics on failure, which is the right default but
+/// `IsolatedDb::execute_sql` panics on failure, which is the right default but
 /// makes the version probe below impossible.
-pub async fn try_execute(db: &TestDb, sql: &str) -> Result<(), String> {
+pub async fn try_execute(db: &IsolatedDb, sql: &str) -> Result<(), String> {
     use diesel_async::RunQueryDsl;
     let mut conn = db.pool().get().await.expect("pool connection");
     diesel::sql_query(sql)
@@ -134,18 +134,70 @@ pub async fn try_execute(db: &TestDb, sql: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Apply the migration exactly once per test process.
+/// The database of the test that runs now. [`fresh_database`] sets it.
 ///
-/// `TestDb::shared()` hands every test the *same* container, so running the
-/// DDL per test fails the second one with `relation "users" already exists`.
-/// Rewriting the migration to say `IF NOT EXISTS` would be the other fix and is
-/// worse: it would make the committed migration lie about being idempotent when
-/// it is not, to serve a test-only need.
-pub static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+/// One test runs at a time (see `main.rs`), so one slot is enough.
+static CURRENT_DB: std::sync::Mutex<Option<std::sync::Arc<IsolatedDb>>> =
+    std::sync::Mutex::new(None);
+
+/// The database of the test that runs now.
+///
+/// # Panics
+///
+/// Panics if the test has not made a client yet.
+pub fn test_db() -> std::sync::Arc<IsolatedDb> {
+    CURRENT_DB
+        .lock()
+        .expect("the test database slot")
+        .clone()
+        .expect("make a client (`db_client` or `csrf_client`) before you use the database")
+}
+
+/// A new empty database with the migration applied. It becomes [`test_db`].
+///
+/// Each test gets its own database, so no test sees rows, sequences or
+/// functions from another, and no table list has to be kept to empty them.
+/// The database of the test before is dropped here.
+async fn fresh_database() -> std::sync::Arc<IsolatedDb> {
+    let db = std::sync::Arc::new(TestDb::isolated(&[]).await);
+    for statement in migration_statements() {
+        // `GENERATED ALWAYS AS (…) STORED` needs PostgreSQL 12, and
+        // `TestDb` pins `postgres:11-alpine` (testcontainers-modules'
+        // default tag). The migration is NOT wrong — `docker-compose.yml`
+        // runs Postgres 16, and the framework's own `#[searchable]`
+        // generator emits this exact construct (see
+        // `examples/wiki/migrations/…_add_search_to_pages`). So the
+        // fallback belongs here, in the harness, rather than degrading
+        // the shipped migration to suit an EOL server. It is also why the
+        // database is not `TestDb::isolated(&MIGRATIONS)`: that runs the
+        // migration as written, and Postgres 11 refuses it.
+        //
+        // The fallback produces the *same column with the same
+        // contents* via a trigger, so `search()` is genuinely exercised
+        // rather than skipped — the FTS test would otherwise be the one
+        // test that never ran.
+        if let Err(error) = try_execute(&db, &statement).await {
+            let is_generated_column = statement.contains("GENERATED ALWAYS AS");
+            assert!(
+                is_generated_column,
+                "migration statement failed: {error}\nSQL: {statement}"
+            );
+            apply_search_vector_fallback(&db).await;
+        }
+    }
+    let previous = CURRENT_DB
+        .lock()
+        .expect("the test database slot")
+        .replace(std::sync::Arc::clone(&db));
+    // Drop the database of the test before outside the lock: the drop waits
+    // for `DROP DATABASE`.
+    drop(previous);
+    db
+}
 
 /// Recreate the `search_vector` column with a trigger, for servers older than
 /// PostgreSQL 12. See the call site for why this lives in the test harness.
-pub async fn apply_search_vector_fallback(db: &TestDb) {
+pub async fn apply_search_vector_fallback(db: &IsolatedDb) {
     db.execute_sql("ALTER TABLE posts ADD COLUMN search_vector tsvector")
         .await;
     db.execute_sql(
@@ -167,44 +219,12 @@ pub async fn apply_search_vector_fallback(db: &TestDb) {
     .await;
 }
 
-/// A migrated, truncated, CSRF-disabled client.
+/// A CSRF-disabled client on a new migrated database.
 pub async fn db_client() -> TestClient {
-    let db = TestDb::shared().await;
-    SCHEMA
-        .get_or_init(|| async {
-            for statement in migration_statements() {
-                // `GENERATED ALWAYS AS (…) STORED` needs PostgreSQL 12, and
-                // `TestDb` pins `postgres:11-alpine` (testcontainers-modules'
-                // default tag). The migration is NOT wrong — `docker-compose.yml`
-                // runs Postgres 16, and the framework's own `#[searchable]`
-                // generator emits this exact construct (see
-                // `examples/wiki/migrations/…_add_search_to_pages`). So the
-                // fallback belongs here, in the harness, rather than degrading
-                // the shipped migration to suit an EOL server.
-                //
-                // The fallback produces the *same column with the same
-                // contents* via a trigger, so `search()` is genuinely exercised
-                // rather than skipped — the FTS test would otherwise be the one
-                // test that never ran.
-                if let Err(error) = try_execute(db, &statement).await {
-                    let is_generated_column = statement.contains("GENERATED ALWAYS AS");
-                    assert!(
-                        is_generated_column,
-                        "migration statement failed: {error}\nSQL: {statement}"
-                    );
-                    apply_search_vector_fallback(db).await;
-                }
-            }
-        })
-        .await;
-    db.execute_sql(
-        "TRUNCATE users, options, attachments, posts, post_meta, terms, post_terms, \
-         revisions, comments, menus, menu_items, widgets RESTART IDENTITY CASCADE",
-    )
-    .await;
+    let db = fresh_database().await;
 
-    // The settings read is memoized per *process*, so truncating `options`
-    // alone does not reset it: a test that changes a setting keeps changing it
+    // The settings read is memoized per *process*, so a new database alone
+    // does not reset it: a test that changes a setting keeps changing it
     // for every test that runs afterwards. That surfaced as an unrelated
     // failure — a test configuring a front page left `/` rendering that single
     // post for everything after it — and the same shape once disabled guest
@@ -251,24 +271,10 @@ pub async fn db_client() -> TestClient {
 /// configured `security.csrf.form_field` (default `_csrf`). Every POST would
 /// have 403'd in production and no test would have noticed.
 pub async fn csrf_client() -> TestClient {
-    let db = TestDb::shared().await;
-    SCHEMA
-        .get_or_init(|| async {
-            for statement in migration_statements() {
-                if try_execute(db, &statement).await.is_err() {
-                    apply_search_vector_fallback(db).await;
-                }
-            }
-        })
-        .await;
-    db.execute_sql(
-        "TRUNCATE users, options, attachments, posts, post_meta, terms, post_terms, \
-         revisions, comments, menus, menu_items, widgets RESTART IDENTITY CASCADE",
-    )
-    .await;
+    let db = fresh_database().await;
 
-    // The settings read is memoized per *process*, so truncating `options`
-    // alone does not reset it: a test that changes a setting keeps changing it
+    // The settings read is memoized per *process*, so a new database alone
+    // does not reset it: a test that changes a setting keeps changing it
     // for every test that runs afterwards. That surfaced as an unrelated
     // failure — a test configuring a front page left `/` rendering that single
     // post for everything after it — and the same shape once disabled guest
@@ -442,7 +448,7 @@ pub async fn import_export(client: &TestClient, cookie: &str, payload: &str) -> 
 pub async fn lock_version_of(id: i64) -> i32 {
     use diesel::prelude::*;
     use diesel_async::RunQueryDsl;
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
     cms::schema::posts::table
         .find(id)
         .select(cms::schema::posts::lock_version)
@@ -530,7 +536,7 @@ pub async fn wait_for_a_blocked_backend() -> i32 {
     }
     for _ in 0..100 {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        let mut probe = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut probe = test_db().pool().get().await.expect("conn");
         let waiting: Vec<Pid> = diesel::sql_query(
             "SELECT pid FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()",
         )
@@ -553,7 +559,7 @@ pub async fn granted_locks(pid: i32, relation: &str, mode: &str) -> i64 {
         #[diesel(sql_type = diesel::sql_types::BigInt)]
         n: i64,
     }
-    let mut probe = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut probe = test_db().pool().get().await.expect("conn");
     let rows: Vec<Count> = diesel::sql_query(format!(
         "SELECT count(*) AS n
          FROM pg_locks l JOIN pg_class c ON c.oid = l.relation

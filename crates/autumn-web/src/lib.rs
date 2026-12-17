@@ -946,6 +946,7 @@ pub use nested_form::{
     NestedChangeset, NestedChangesetForm, NestedChild, NestedRow, decode_nested_urlencoded,
 };
 pub mod data;
+pub mod input;
 pub mod normalize;
 #[cfg(feature = "db")]
 pub mod outbox;
@@ -1196,6 +1197,9 @@ pub use validation::Valid;
 /// Proof that `T` has passed validation. See [`validation`] module.
 pub use validation::Validated;
 
+/// Declare who may submit an input type. See [`input`].
+pub use autumn_macros::Input;
+
 /// htmx version string embedded in the binary.
 ///
 /// Useful for cache-busting or diagnostic logging. The corresponding
@@ -1442,6 +1446,12 @@ pub use autumn_macros::oauth2_callback;
 /// drift, and `docs/guide/derivations.md` for the guide.
 #[cfg(feature = "db")]
 pub use autumn_macros_model::model;
+
+/// Adds the serde attributes that each `Patch<T>` field of a hand-written struct needs.
+///
+/// See [`hooks::Patch`].
+#[cfg(feature = "db")]
+pub use autumn_macros::patch_input;
 
 /// Derive a repository with CRUD operations and derived queries.
 ///

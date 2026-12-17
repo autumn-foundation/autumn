@@ -383,3 +383,208 @@ async fn pg_store_poll_listener_picks_up_a_remote_write() {
     }
     panic!("the poll listener did not refresh the reader");
 }
+
+fn assignment(experiment: &str, actor: &str, variant: &str, is_override: bool) -> Assignment {
+    Assignment {
+        experiment: experiment.to_owned(),
+        actor: actor.to_owned(),
+        variant: variant.to_owned(),
+        is_override,
+        assigned_at_secs: 0,
+    }
+}
+
+#[derive(QueryableByName)]
+struct Pid {
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pid: i32,
+}
+
+/// Backends on this database other than `admin` and `except`, oldest first.
+fn other_backends(admin: &mut PgConnection, except: &[i32]) -> Vec<i32> {
+    diesel::sql_query(
+        "SELECT pid FROM pg_stat_activity \
+         WHERE datname = current_database() AND backend_type = 'client backend' \
+           AND pid <> pg_backend_pid() \
+         ORDER BY backend_start, pid",
+    )
+    .load::<Pid>(admin)
+    .expect("read pg_stat_activity")
+    .into_iter()
+    .map(|row| row.pid)
+    .filter(|pid| !except.contains(pid))
+    .collect()
+}
+
+/// `other_backends` once it stops changing: a closed connection's backend
+/// leaves `pg_stat_activity` a moment after the client hangs up.
+fn settled_backends(admin: &mut PgConnection, except: &[i32]) -> Vec<i32> {
+    let mut last = other_backends(admin, except);
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(100));
+        let now = other_backends(admin, except);
+        if now == last {
+            return now;
+        }
+        last = now;
+    }
+    last
+}
+
+/// The store, an admin connection, and the pid of the store's refresh
+/// connection (kept after `upsert`), which the per-actor tests leave out.
+async fn store_with_running_experiments() -> (
+    PgExperimentStore,
+    PgConnection,
+    Vec<i32>,
+    String,
+    testcontainers::ContainerAsync<Postgres>,
+) {
+    let (store, url, container) = setup_pg_store().await;
+    store.upsert(running("exp")).unwrap();
+    let mut grouped = running("grouped");
+    grouped.exclusion_group = Some("checkout".to_owned());
+    store.upsert(grouped).unwrap();
+    let mut admin = PgConnection::establish(&url).expect("admin connection");
+    let refresh = settled_backends(&mut admin, &[]);
+    assert_eq!(refresh.len(), 1, "only the refresh connection is open");
+    (store, admin, refresh, url, container)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_store_per_actor_calls_reuse_one_connection() {
+    let (store, mut admin, refresh, _url, _c) = store_with_running_experiments().await;
+
+    store.get_override("exp", "user:1").unwrap();
+    let kept = settled_backends(&mut admin, &refresh);
+    assert_eq!(kept.len(), 1, "the first call keeps its connection");
+
+    for i in 0..10 {
+        let actor = format!("user:{i}");
+        assert_eq!(store.get_override("exp", &actor).unwrap(), None);
+        assert!(store.get_assignment("exp", &actor).unwrap().is_none());
+        assert!(
+            !store
+                .has_assignment_in_group(&actor, "checkout", "exp")
+                .unwrap()
+        );
+        let variant = store
+            .record_assignment(assignment("grouped", &actor, "control", false))
+            .unwrap();
+        assert_eq!(variant, "control");
+        assert_eq!(
+            store
+                .get_assignment("grouped", &actor)
+                .unwrap()
+                .unwrap()
+                .variant,
+            "control"
+        );
+    }
+
+    assert_eq!(
+        settled_backends(&mut admin, &refresh),
+        kept,
+        "every later call ran on the same backend"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_store_per_actor_call_retries_when_the_kept_connection_died() {
+    let (store, mut admin, refresh, _url, _c) = store_with_running_experiments().await;
+    store
+        .record_assignment(assignment("exp", "user:1", "treatment", false))
+        .unwrap();
+    let kept = settled_backends(&mut admin, &refresh);
+    assert_eq!(kept.len(), 1);
+
+    admin
+        .batch_execute(&format!("SELECT pg_terminate_backend({})", kept[0]))
+        .expect("terminate the kept connection");
+    let _ = settled_backends(&mut admin, &refresh);
+
+    let found = store
+        .get_assignment("exp", "user:1")
+        .expect("retry on a new connection")
+        .expect("the assignment survives");
+    assert_eq!(found.variant, "treatment");
+    let now = settled_backends(&mut admin, &refresh);
+    assert_eq!(now.len(), 1);
+    assert_ne!(now, kept, "the dead connection was replaced");
+
+    // A write retries the same way, and keeps the first write.
+    admin
+        .batch_execute(&format!("SELECT pg_terminate_backend({})", now[0]))
+        .expect("terminate the kept connection");
+    let _ = settled_backends(&mut admin, &refresh);
+    let variant = store
+        .record_assignment(assignment("exp", "user:1", "control", false))
+        .expect("retry on a new connection");
+    assert_eq!(variant, "treatment");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_store_closes_a_connection_after_a_query_error() {
+    let (store, mut admin, refresh, _url, _c) = store_with_running_experiments().await;
+    store.get_override("exp", "user:1").unwrap();
+    assert_eq!(settled_backends(&mut admin, &refresh).len(), 1);
+
+    admin
+        .batch_execute("ALTER TABLE autumn_experiment_overrides RENAME TO moved_overrides")
+        .expect("hide the overrides table");
+    // Fails on the kept connection, then on a new one: neither is kept.
+    assert!(store.get_override("exp", "user:1").is_err());
+    assert!(store.get_override("exp", "user:1").is_err());
+    assert!(settled_backends(&mut admin, &refresh).is_empty());
+
+    admin
+        .batch_execute("ALTER TABLE moved_overrides RENAME TO autumn_experiment_overrides")
+        .expect("restore the overrides table");
+    assert_eq!(store.get_override("exp", "user:1").unwrap(), None);
+    assert_eq!(settled_backends(&mut admin, &refresh).len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_store_keeps_at_most_four_idle_connections() {
+    let (store, mut admin, refresh, _url, _c) = store_with_running_experiments().await;
+    let store = Arc::new(store);
+
+    // Hold the actor's assignment lock, so six concurrent assignments each
+    // block on their own connection.
+    admin
+        .batch_execute("SELECT pg_advisory_lock(hashtext('user:1'))")
+        .expect("take the actor lock");
+    let calls: Vec<_> = (0..6)
+        .map(|_| {
+            let store = Arc::clone(&store);
+            std::thread::spawn(move || {
+                store.record_assignment(assignment("exp", "user:1", "control", false))
+            })
+        })
+        .collect();
+    for _ in 0..200 {
+        let waiting = diesel::sql_query(
+            "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+        )
+        .load::<Pid>(&mut admin)
+        .expect("read pg_locks")
+        .len();
+        if waiting == 6 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(other_backends(&mut admin, &refresh).len(), 6);
+    admin
+        .batch_execute("SELECT pg_advisory_unlock(hashtext('user:1'))")
+        .expect("release the actor lock");
+    for call in calls {
+        assert_eq!(call.join().unwrap().unwrap(), "control");
+    }
+
+    assert_eq!(settled_backends(&mut admin, &refresh).len(), 4);
+}

@@ -226,3 +226,33 @@ fn serve_status_of_a_stopped_app_exits_3() {
     let (_dir, output) = autumn(&["serve", "status"]);
     assert_eq!(output.status.code(), Some(3), "{}", describe(&output));
 }
+
+/// `autumn check patch` exits 0 on a clean tree, 1 on a problem and 2 on a
+/// path that does not exist.
+#[test]
+fn check_patch_exit_codes() {
+    let (_dir, output) = autumn(&["check", "patch"]);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("api.rs"),
+        "#[derive(Deserialize)] struct Edit { title: Patch<String> }",
+    )
+    .expect("write");
+    let path = dir.path().to_str().expect("utf-8 path");
+    let (_cwd, output) = autumn(&["check", "patch", path]);
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("api.rs:1: Edit.title: no `#[serde(default)]`"),
+        "{}",
+        describe(&output)
+    );
+
+    assert_stderr(
+        &["check", "patch", "missing"],
+        2,
+        "autumn check patch: `missing` does not exist\n",
+    );
+}

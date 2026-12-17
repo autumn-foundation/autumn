@@ -57,6 +57,7 @@ copy of the publish order.
 - `Db`, `LazyDb` (defers the checkout past a body extractor, #2264)
 - `Page<T>`, `PageRequest`, `CursorPage<T>`, `CursorRequest`
 - `Valid<T>`, `Validated<T>`, `ValidateExt`
+- `Input` derive, `input::SubmitAuthority`, `input::SubmitLevel` (`Valid<T>` needs `T: SubmitAuthority`)
 - `Redirect`
 - `PathExt`
 - `Markup`, `PreEscaped`, `html!`
@@ -114,6 +115,15 @@ copy of the publish order.
   fail the real deserialization round-trip — rather than swallowing them. The
   recorder is per-`TestApp` and composes ahead of any `with_job_interceptor`;
   `enqueued_jobs` / `perform_enqueued_jobs` panic for `from_router` clients.
+- `TestDb::isolated(&MIGRATIONS).await` (`test-support`): one database per
+  test, copied from a template that has the migrations applied. Use it for
+  every DB test, not `TestDb::shared()` + `TRUNCATE`: parallel tests then share
+  no rows. Several sets run in order: `isolated(&[&A, &B])`; `isolated(&[])`
+  is an empty database. The `IsolatedDb` handle has `pool()`, `url()`,
+  `name()`, `execute_sql()`, `reset_table()`; dropping it drops
+  the database. `TestApp::with_isolated_db(db)` attaches it, and the client
+  keeps it. Same call on SQLite (a new temp file). See
+  `docs/guide/testing.md`.
 - `Locale`, `t!` (`i18n`)
 - OAuth2/OIDC config, provider presets, callback helpers, and identity values
   (`oauth2`)

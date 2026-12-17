@@ -246,8 +246,20 @@ pub fn route_macro(
     // Source order is preserved here on purpose: `ApiDoc` stays faithful to the
     // handler as written, and the route listing canonicalizes (sorts/dedupes)
     // when it projects these onto the wire.
-    let authorize_bindings =
-        api_doc::emit_authorize_binding_slice(&api_doc::extract_authorize_bindings(&input_fn));
+    let authorize_pairs = api_doc::extract_authorize_bindings(&input_fn);
+    let authorize_bindings = api_doc::emit_authorize_binding_slice(&authorize_pairs);
+    // Each `Valid<T>` input must declare a level that this guard meets.
+    let submit_check = crate::submit_check::emit(
+        &input_fn,
+        &crate::submit_check::Guard {
+            secured_roles: api_doc::secured_roles(&input_fn),
+            authorize: authorize_pairs,
+            public: is_public,
+        },
+        &native_cfg,
+    );
+    let submit_assertions = &submit_check.assertions;
+    let route_inputs = &submit_check.inputs;
     // `#[agent_operable]` names the authority static after the handler, so the
     // route macro only needs to know *whether* the handler is governed — the
     // grant, the proved effects and the const assertions are the analyser's.
@@ -329,6 +341,7 @@ pub fn route_macro(
                     source_file: ::core::file!(),
                     source_line: ::core::line!(),
                     agent_authority: #agent_authority,
+                    inputs: #route_inputs,
                     #api_doc_fields
                 },
                 repository: ::core::option::Option::None,
@@ -339,6 +352,8 @@ pub fn route_macro(
                 group: #route_group,
             }
         }
+
+        #submit_assertions
 
         #graph_descriptor
 
@@ -2365,10 +2380,14 @@ mod tests {
             )),
             "the architecture-graph node references ::autumn_web too (#1747): {generated}"
         );
+        assert!(
+            generated.contains(&format!("{gate} const _ : () = {{")),
+            "the input check references ::autumn_web too: {generated}"
+        );
         assert_eq!(
             generated.matches(gate).count(),
-            2,
-            "exactly the two native companions are gated: {generated}"
+            3,
+            "exactly the three native companions are gated: {generated}"
         );
         // The handler itself and the edge companion stay unconditional.
         assert!(

@@ -3532,21 +3532,20 @@ fn generate_scaffold_unique_field_emits_duplicate_rejection_smoke_test() {
         test_file.contains(".assert_status(422)") && test_file.contains(".assert_status(200)"),
         "got:\n{test_file}"
     );
-    // Regression guard: the DB-level check above already inserts the target
-    // value once, so the table must be truncated again before the first
-    // client POST — otherwise that "must succeed with 200" request collides
-    // with the row the DB-level check left behind and the smoke test fails
-    // under `cargo test -- --ignored`.
+    // The DB-level check leaves a row. The table must be emptied after it and
+    // before the first client POST, or that "must succeed with 200" request
+    // collides with the row.
     let before_200 = test_file
         .split(".assert_status(200)")
         .next()
         .expect("assert_status(200) must appear in the generated test");
+    let after_db_check = before_200
+        .split("must violate the UNIQUE index")
+        .nth(1)
+        .expect("the DB-level check comes before the request-boundary POSTs");
     assert!(
-        before_200
-            .matches("TRUNCATE users RESTART IDENTITY")
-            .count()
-            >= 2,
-        "the table must be truncated again before the request-boundary POSTs; got:\n{test_file}"
+        after_db_check.contains("db.reset_table(\"users\").await;"),
+        "the table must be emptied again before the request-boundary POSTs; got:\n{test_file}"
     );
 }
 

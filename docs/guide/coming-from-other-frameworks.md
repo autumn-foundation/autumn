@@ -79,7 +79,10 @@ async fn get_by_id(Path(id): Path<i64>, repo: PgPostRepository) -> AutumnResult<
     Ok(Json(post))
 }
 
+// `#[model]` generates `NewPost`. Give it a level with an impl of
+// `SubmitAuthority`. See the forms guide, "Who may submit an input".
 #[post("/api/posts")]
+#[secured]
 async fn create(
     repo: PgPostRepository,
     Valid(Json(dto)): Valid<Json<NewPost>>,
@@ -92,7 +95,8 @@ Key differences:
 - No class, no `@Autowired`. Dependencies are handler parameters -- Autumn
   extracts them automatically.
 - Validation via `Valid<Json<T>>` instead of `@Valid @RequestBody`. A failed
-  check answers `422` with field-level errors.
+  check answers `422` with field-level errors. `T` also declares who may
+  submit it, and a route with a weaker guard does not compile.
 - `.ok_or_else(...)?` plays the role of `.orElseThrow(...)`: errors are
   returned through `?` and `AutumnResult`, not thrown.
 
@@ -326,25 +330,18 @@ autumn-web = { version = "0.12", features = ["test-support"] }
 ```
 
 ```rust
+use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
 use autumn_web::prelude::*;
 use autumn_web::test::{TestApp, TestDb};
+
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn lists_posts() {
-    let db = TestDb::shared().await; // one container per test binary
-    db.execute_sql(
-        "CREATE TABLE IF NOT EXISTS posts (
-            id BIGSERIAL PRIMARY KEY,
-            title TEXT NOT NULL,
-            body TEXT NOT NULL,
-            published BOOLEAN NOT NULL DEFAULT false,
-            created_at TIMESTAMP NOT NULL DEFAULT NOW()
-        )",
-    )
-    .await;
-
-    let client = TestApp::new().routes(routes![list]).with_db(db.pool()).build();
+    // A database of its own, copied from a migrated template.
+    let db = TestDb::isolated(&MIGRATIONS).await;
+    let client = TestApp::new().routes(routes![list]).with_isolated_db(db).build();
     client.get("/api/posts").send().await.assert_ok();
 }
 ```
@@ -601,7 +598,10 @@ async fn show(Path(id): Path<i64>, repo: PgPostRepository) -> AutumnResult<Json<
     Ok(Json(post))
 }
 
+// `#[model]` generates `NewPost`. Give it a level with an impl of
+// `SubmitAuthority`. See the forms guide, "Who may submit an input".
 #[post("/posts")]
+#[secured]
 async fn create(
     repo: PgPostRepository,
     Valid(Json(params)): Valid<Json<NewPost>>,
@@ -973,6 +973,7 @@ that covers it.
 | Data        | `#[state_machine(transitions(...))]` (on a `#[model]` String field)                  | AASM / Statesman gems                | `django-fsm`                         | `spatie/laravel-model-states`        | `Machinery`                          |
 | Data        | audit actor attribution (`VersionEntry.actor`, `Model::history(...)`)                | paper_trail (`whodunnit`)            | django-simple-history                | `owen-it/laravel-auditing`           | `ex_audit`                           |
 | Data        | migrations from model changes: `autumn schema diff --write-migration`               | —                                    | `makemigrations`                     | —                                    | —                                    |
+| Data        | partial update: `Patch<T>` (absent, `null`, value) + `#[patch_input]`               | `params.permit` + `key?`             | DRF `partial=True`                   | `sometimes` rule (`Sometimes<T>` in Laravel for Rust) | `Ecto.Changeset.cast`                |
 | Web         | JSON CRUD from `#[repository(Post, api = "/api/posts")]`                             | `resources :posts`                   | DRF `ModelViewSet`                   | `Route::apiResource`                 | `resources "/posts"`                 |
 | Web         | `form_for(&changeset, action, method)`                                               | `form_for`, `form_with`              | `ModelForm`                          | `Form::model()` (LaravelCollective)  | `<.form for={@form}>`                |
 | Web         | `Download` + HTTP Range/206 (`Download::from_bytes(...).into_response_ranged(&headers).await`)            | `send_file`, `send_data`             | `FileResponse` (Range)               | `response()->download()`             | `send_download`                      |

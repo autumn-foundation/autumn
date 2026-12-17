@@ -214,6 +214,53 @@ To turn the consts off for all fields, use
 **Automation:** `manual` — the fix is a choice: rename the method or put
 `#[no_column_const]` on the field. The compiler names each clash.
 
+### Validation: `Valid<T>` inputs declare who may submit them
+
+**Why:** a route guard says who may call a route. Nothing said who may send
+its payload, so an admin-only input type could be reused on a `#[public]`
+route. Now each input type declares a level, and a route with a weaker guard
+does not compile.
+
+**You are affected if you use** `Valid<Json<T>>`, `Valid<Form<T>>` or
+`Valid<Query<T>>`. The build fails. An axum `Handler` error comes first.
+The second error names the type:
+``error[E0277]: `T` does not declare who may submit it``.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+#[derive(Deserialize, Validate)]
+struct NewPost { title: String }
+
+#[post("/posts")]
+#[secured]
+async fn create(Valid(Json(post)): Valid<Json<NewPost>>) -> &'static str { "ok" }
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = secured)]
+struct NewPost { title: String }
+
+#[post("/posts")]
+#[secured]
+async fn create(Valid(Json(post)): Valid<Json<NewPost>>) -> &'static str { "ok" }
+```
+
+Pick the level that matches the expected callers. The levels are `public`,
+`secured`, `secured("role", …)` and `authorize("action", resource = Type)`.
+Use `unchecked, reason = "…"` only when a guard that the macro cannot see
+does the work. Examples are a tower layer, a header check and a webhook
+signature. `#[model]` generates `NewX` and `UpdateX`. Write an
+`impl SubmitAuthority` for them next to the model. See
+[Who may submit an input](../guide/forms.md#who-may-submit-an-input).
+
+**Automation:** `manual` — the level is a security decision that no codemod
+can make. The compiler names each type without a declaration, and each
+route whose guard is weaker than the level.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

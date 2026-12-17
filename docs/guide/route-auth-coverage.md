@@ -152,6 +152,37 @@ path does not provide. A route that needs authentication or authorization
 should be a dynamic route (`#[get]`/`#[post]`/…); a static route that is
 deliberately open says so with `#[public]`.
 
+## Input levels
+
+A route guard says who may call a route. An input level says who may send a
+payload. Each type that `Valid<T>` accepts declares its level with
+`#[input(submit = …)]`. The route macro compares the level with the route
+guard at compile time, so an admin-only input on a `#[public]` route does not
+compile. See [Who may submit an
+input](forms.md#who-may-submit-an-input).
+
+`autumn routes audit` lists each input beside the route guard:
+
+```
+Inputs (route guard, input level):
+  POST   /signup  guard: public  input: SignUp (public)
+  POST   /users/{id}/role  guard: secured("admin")  input: UpdateUserRole (secured("admin"))
+  POST   /api/ingest  guard: layer  input: Ingest (unchecked)
+```
+
+An `unchecked` input skips the compile-time check. The audit lists each one
+with its route guard and its reason, so a reviewer can find them. Look
+carefully at an `unchecked` input on a route with the guard `none`:
+
+```
+⚠ 1 input(s) skip the route check (`submit = unchecked`):
+  POST   /api/ingest  guard: layer  input: Ingest  reason: RequireApiToken guards the /api group
+```
+
+An `unchecked` input does not fail the audit. The manifest (`--json`,
+`--manifest`) carries the same data in an `inputs` list on each route entry.
+A route with no input has no `inputs` key.
+
 ## Running the audit
 
 ```bash

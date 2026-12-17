@@ -377,7 +377,7 @@ async fn a_type_that_disables_comments_refuses_them_however_the_row_is_set() {
     // Whatever the editor did with the checkbox, force the column open — this
     // is the import/crafted-request shape the gate has to survive.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET comment_status = 'open' WHERE id = {page_id}"),
     )
     .await
@@ -739,7 +739,7 @@ async fn the_moderation_queue_paginates() {
     // Sixty pending guest comments, written directly — the point is the queue's
     // shape, not the submission path, and the throttle would bound the rate.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, author_name, body, status, created_at) \
              SELECT {post_id}, 'Guest', 'pending ' || n, 'pending', now() - (n || ' minutes')::interval \
@@ -797,14 +797,14 @@ async fn create_comment_rechecks_the_post_under_its_lock() {
     // Close comments behind the handler's back, the way a concurrent edit
     // would — then the insert must refuse regardless of what a caller checked.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET comment_status = 'closed' WHERE id = {post_id}"),
     )
     .await
     .expect("close comments");
 
     let refused = cms::content::create_comment(
-        &mut TestDb::shared().await.pool().get().await.expect("conn"),
+        &mut test_db().pool().get().await.expect("conn"),
         cms::models::NewComment {
             post_id,
             parent_id: None,
@@ -929,7 +929,7 @@ async fn a_reply_cannot_be_approved_under_a_hidden_ancestor() {
     let root_id: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::comments::table
             .filter(cms::schema::comments::body.eq("Root comment."))
             .select(cms::schema::comments::id)
@@ -953,7 +953,7 @@ async fn a_reply_cannot_be_approved_under_a_hidden_ancestor() {
     let reply_id: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::comments::table
             .filter(cms::schema::comments::body.eq("Pending reply."))
             .select(cms::schema::comments::id)
@@ -986,7 +986,7 @@ async fn a_reply_cannot_be_approved_under_a_hidden_ancestor() {
     let count: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .find(post_id)
             .select(cms::schema::posts::comment_count)
@@ -1203,7 +1203,7 @@ async fn a_comment_is_refused_when_the_password_moved_under_the_lock() {
 
     // Protect it behind the handler's back, the way a concurrent edit would.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET password = 'hunter2' WHERE id = {post_id}"),
     )
     .await
@@ -1211,7 +1211,7 @@ async fn a_comment_is_refused_when_the_password_moved_under_the_lock() {
 
     // The handler observed no password; the locked read sees one.
     let refused = cms::content::create_comment(
-        &mut TestDb::shared().await.pool().get().await.expect("conn"),
+        &mut test_db().pool().get().await.expect("conn"),
         cms::models::NewComment {
             post_id,
             parent_id: None,
@@ -1234,7 +1234,7 @@ async fn a_comment_is_refused_when_the_password_moved_under_the_lock() {
     // With the password the handler actually observed, it is accepted — the
     // check is on the gate having *moved*, not on protection as such.
     cms::content::create_comment(
-        &mut TestDb::shared().await.pool().get().await.expect("conn"),
+        &mut test_db().pool().get().await.expect("conn"),
         cms::models::NewComment {
             post_id,
             parent_id: None,
@@ -1267,7 +1267,7 @@ async fn a_comment_the_page_cannot_render_is_not_anchored() {
     let post_id = create_post(&client, &cookie, "Overfull", "Body.", "publish").await;
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -1278,7 +1278,7 @@ async fn a_comment_the_page_cannot_render_is_not_anchored() {
     .await
     .expect("seed the root");
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -1298,7 +1298,7 @@ async fn a_comment_the_page_cannot_render_is_not_anchored() {
     let root_id: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::comments::table
             .filter(cms::schema::comments::body.eq("The root"))
             .select(cms::schema::comments::id)
@@ -1347,7 +1347,7 @@ async fn comment_urls_survive_the_plain_permalink_structure() {
 
     // More than one page of roots, so a pager renders at all.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -1432,7 +1432,7 @@ async fn a_new_comment_redirects_to_the_page_that_holds_it() {
 
     // Exactly one full page of roots, so the next root starts page two.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -1509,7 +1509,7 @@ async fn one_popular_root_cannot_unbound_a_comment_page() {
     let post_id = create_post(&client, &cookie, "Popular", "Body.", "publish").await;
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -1522,7 +1522,7 @@ async fn one_popular_root_cannot_unbound_a_comment_page() {
     // Comfortably past `MAX_THREAD_COMMENTS`, all one level down so the depth
     // cap has nothing to say about them.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -1574,7 +1574,7 @@ async fn every_approved_comment_stays_reachable() {
     // 60 roots, more than one page, plus a reply on the last one — which is the
     // comment a flat oldest-first window loses first.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -1587,7 +1587,7 @@ async fn every_approved_comment_stays_reachable() {
     .await
     .expect("seed the roots");
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -1643,7 +1643,7 @@ async fn a_reply_past_the_display_budget_is_refused() {
     let client = db_client().await;
     let cookie = register(&client, "owner").await;
     let post_id = create_post(&client, &cookie, "Crowded", "Body.", "publish").await;
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
 
     // One root, then enough approved children to fill the page's budget: the
     // root takes one slot of `MAX_THREAD_COMMENTS`, so 999 children fill it
@@ -1745,7 +1745,7 @@ async fn moderation_queue_renders_a_pager() {
     let client = db_client().await;
     let cookie = register(&client, "owner").await;
     let post_id = create_post(&client, &cookie, "Flood", "Body.", "publish").await;
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
 
     let pending: Vec<_> = (0..51)
         .map(|i| {

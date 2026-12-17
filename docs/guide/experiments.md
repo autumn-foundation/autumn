@@ -356,4 +356,9 @@ warning and counts the error (`PgExperimentStore::refresh_errors`). Before the
 first load, a read returns an error.
 
 Per-actor lookups (override, sticky assignment) are not in the snapshot. They
-connect to the database, so call `assign_async` in async handlers.
+query the database, so call `assign_async` in async handlers. The store keeps
+up to four connections open between lookups, so a lookup reuses a session
+instead of logging in again. Each replica holds those four idle backends on
+top of its pool. A kept connection that died while idle (a database restart,
+`idle_session_timeout`) is replaced on the next lookup, which runs once more
+on a new connection.

@@ -400,6 +400,12 @@ async fn list(db: Db) -> AutumnResult<Markup> { /* ... */ }
 #[get("/posts/{id}")]
 async fn show(Path(id): Path<i64>, db: Db) -> AutumnResult<Markup> { /* ... */ }
 
+// `Valid<T>` needs `T` to declare who may submit it. The route guard must
+// meet that level, or the build fails.
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = secured)]
+struct CreatePost { #[validate(length(min = 1))] title: String }
+
 #[post("/posts")]
 #[secured]
 async fn create(db: Db, Valid(Form(input)): Valid<Form<CreatePost>>) -> AutumnResult<Markup> {
@@ -1259,6 +1265,14 @@ validators (follow-up: issue #1801). The `Patch<T>` per-field impls and the
 `UpdateModel` denylist are unchanged, so this is backward compatible (issue
 #1778). See `docs/guide/repositories.md`.
 
+**`Patch<T>` on the wire:** a generated `UpdateModel` skips `Unchanged` when
+it serializes, so a round trip keeps `Unchanged`, `Set` and `Clear`. On a
+hand-written struct with `Patch<T>` fields, put `#[autumn_web::patch_input]`
+above the derive (with optional serde:
+`#[cfg_attr(feature = "serde", autumn_web::patch_input)]`). It adds `#[serde(default, skip_serializing_if = …)]` to each
+`Patch<T>` field. `autumn check patch` reports a field that does not have one of them. See
+`docs/guide/hooks-and-transactions.md`.
+
 **`#[validate(nested)]` hazard (issue #1751):** `validator_derive`'s `nested`
 codegen calls a field's value with a bare `.validate()`, which collides with
 this crate's own `ValidateExt` (also named `validate`, blanket-implemented for
@@ -2073,8 +2087,9 @@ backend-conditionally rather than assuming Postgres.
 - `PgExperimentStore` works the same way (issue #3262): `get` reads a snapshot
   and never connects on a Tokio worker. In async handlers, call
   `Experiments::assign_async` (or `ExperimentService::assign_async`), not
-  `assign`: the per-actor lookups still connect, and `assign_async` runs them
-  on the blocking pool.
+  `assign`: the per-actor lookups still query Postgres (on up to four
+  connections the store keeps open, so budget four idle backends per
+  replica), and `assign_async` runs them on the blocking pool.
 - `DatabaseConfig::effective_primary_postgres_url()` is the screen to branch on
   (`effective_primary_url()` returns the target whatever backend it names).
 - `Lock::from_state` returns `LockError::PoolUnavailable` under the `sqlite`
@@ -3023,8 +3038,10 @@ when the canary is slower. Add `--errors` to also exit 2 when the canary
 answers `5xx` more often (a one-sided Fisher exact test on the access log's
 `status` fields): a canary that fails fast is never slower. Add
 `--log-families` to also exit 2 when the canary logs a `WARN`/`ERROR` family
-(grouped as `autumn logs triage` groups them) more often per request than
-stable: a canary that is fast and answers `200` can still swallow an error.
+(grouped as `autumn logs triage` groups them) more often per access-logged
+request than stable: a canary that is fast and answers `200` can still swallow
+an error. It needs JSON logs with `request_id` on the access log; warnings from
+background work or unlogged routes are reported, not tested.
 
 ### A fair sample of a stream — `reservoir` (unreleased)
 

@@ -9,7 +9,7 @@ use crate::generate::dsl::{Field, FieldKind};
 use crate::generate::schema_edit::unique_index_name;
 
 use super::changeset::escape_sql_for_rust_literal;
-use super::smoke::{smoke_db_ctor, smoke_db_label, smoke_ignore_attr, smoke_reset_call};
+use super::smoke::{SMOKE_DB_OPEN, smoke_db_label, smoke_ignore_attr, smoke_reset_call};
 use super::views::decimal_literal_at_scale;
 
 /// A representative non-`NULL` literal for a `FieldKind`, used to fill in the
@@ -226,20 +226,7 @@ pub(super) fn render_enum_rejection_smoke_test(
     setup_calls: &str,
     api: bool,
 ) -> String {
-    let reset_call = smoke_reset_call(backend, plural);
-    let db_ctor = smoke_db_ctor(backend);
     let ignore_attr = smoke_ignore_attr(backend);
-    // The base smoke test runs the same `setup_calls` against the same `TestDb::shared()`,
-    // and its plain `CREATE TABLE {plural}` / `CREATE INDEX idx_…` would fail with "relation
-    // already exists" in whichever test runs second. Make the main table and every index
-    // idempotent here; the reference stubs already use `IF NOT EXISTS`.
-    let setup_calls = setup_calls.replacen(
-        &format!("CREATE TABLE {plural} ("),
-        &format!("CREATE TABLE IF NOT EXISTS {plural} ("),
-        1,
-    );
-    let setup_calls = setup_calls.replace("CREATE INDEX idx_", "CREATE INDEX IF NOT EXISTS idx_");
-    let setup_calls = setup_calls.as_str();
     let mut out = String::new();
     for target in fields.iter().filter(|f| f.is_enum()) {
         let field_name = &target.name;
@@ -286,9 +273,8 @@ pub(super) fn render_enum_rejection_smoke_test(
             "\n#[tokio::test]\n\
              {ignore_attr}\
              async fn {plural}_rejects_out_of_set_{field_name}() {{\n\
-             \x20\x20\x20\x20let db = TestDb::{db_ctor}().await;\n\
+             \x20\x20\x20\x20{SMOKE_DB_OPEN}\n\
              {setup_calls}\
-             \x20\x20\x20\x20{reset_call}\n\
              \n\
              {request_boundary_check}\
              \n\
@@ -477,23 +463,10 @@ pub(super) fn render_unique_violation_smoke_test(
     setup_calls: &str,
     api: bool,
 ) -> String {
-    let reset_call = smoke_reset_call(backend, plural);
-    let db_ctor = smoke_db_ctor(backend);
+    // The database-level check leaves a row. This empties the table before the HTTP check.
+    let reset_call = smoke_reset_call(plural);
     let db_label = smoke_db_label(backend);
     let ignore_attr = smoke_ignore_attr(backend);
-    // Idempotent setup, as in `render_enum_rejection_smoke_test`: the base and enum-rejection
-    // tests create the same table and indexes in the same `TestDb::shared()`.
-    let setup_calls = setup_calls.replacen(
-        &format!("CREATE TABLE {plural} ("),
-        &format!("CREATE TABLE IF NOT EXISTS {plural} ("),
-        1,
-    );
-    let setup_calls = setup_calls.replace("CREATE INDEX idx_", "CREATE INDEX IF NOT EXISTS idx_");
-    let setup_calls = setup_calls.replace(
-        "CREATE UNIQUE INDEX idx_",
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_",
-    );
-    let setup_calls = setup_calls.as_str();
 
     let mut out = String::new();
     for target in unique_fields {
@@ -569,9 +542,8 @@ pub(super) fn render_unique_violation_smoke_test(
             "\n#[tokio::test]\n\
              {ignore_attr}\
              async fn {plural}_rejects_duplicate_{field_name}() {{\n\
-             \x20\x20\x20\x20let db = TestDb::{db_ctor}().await;\n\
+             \x20\x20\x20\x20{SMOKE_DB_OPEN}\n\
              {setup_calls}\
-             \x20\x20\x20\x20{reset_call}\n\
              \n\
              \x20\x20\x20\x20let mut conn = db.pool().get().await.expect(\"failed to get db connection\");\n\
              \x20\x20\x20\x20diesel::sql_query(\"{escaped_insert}\").execute(&mut *conn).await.expect(\"first insert must succeed\");\n\

@@ -347,6 +347,8 @@ OWNERS = {
     # registering it made `edge`, `needs` and `kv` look like OAuth arguments.
     "oauth2_callback": ("oauth2_callback.rs", "route.rs", "parse.rs"),
     "patch": ("route.rs", "parse.rs"),
+    # Takes no arguments.
+    "patch_input": "patch_input.rs",
     "post": ("route.rs", "parse.rs"),
     "public": "public.rs",
     "put": ("route.rs", "parse.rs"),

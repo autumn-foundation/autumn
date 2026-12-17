@@ -965,9 +965,9 @@ On both backends, a UUID key cannot be used with `#[repository]`,
 > [Full-text search](./full-text-search.md#6-sqlite-fts5).
 
 > **Scaffold smoke tests run on SQLite (#2555).** The generated-scaffold smoke
-> test (including the duplicate-`unique` rejection) uses the SQLite `TestDb`
-> and `db.reset_table(...)`. It is not `#[ignore]`d, and each test gets its own
-> database.
+> test (including the duplicate-`unique` rejection) uses the SQLite `TestDb`.
+> It is not `#[ignore]`d. Each test gets a new empty database
+> (`TestDb::isolated(&[])`).
 
 <a id="testing-with-testdb-on-sqlite"></a>
 
@@ -978,15 +978,17 @@ database. Its API is the same as the Postgres `TestDb`:
 
 | Call | Effect |
 | --- | --- |
+| `TestDb::isolated(&MIGRATIONS).await` | A new database with the migrations run. Its file is removed on drop. |
 | `TestDb::new().await` | A new database. Its file is removed on drop. |
 | `TestDb::shared().await` | One database for the test binary. Its file is not removed. |
 | `db.pool()` | The connection pool. Pass it to `TestApp::with_db`. |
 | `db.execute_sql(sql).await` | Run SQL. A statement list is allowed. |
-| `db.reset_table("t").await` | Delete all rows and restart the id counter. |
+| `db.reset_table("t").await` | Delete all rows and restart the id counter. `IsolatedDb` has it too. |
 
-Use `TestDb::new()` for parallel tests that use the same table names. Each call
-makes a new database. SQLite has no `TRUNCATE`. `reset_table` runs `DELETE`, then
-clears the row in `sqlite_sequence`.
+Use `TestDb::isolated` for parallel tests. Each call makes a new database. The
+call is the same on Postgres. Give migrations that are written for the backend.
+SQLite has no `TRUNCATE`. `reset_table` runs `DELETE`, then clears the row in
+`sqlite_sequence`.
 
 ### Migration mechanics on SQLite
 

@@ -267,7 +267,7 @@ async fn an_api_created_post_gets_an_initial_revision() {
     let revisions: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::get_result({{crate_name}}::schema::revisions::table.count(), &mut conn)
             .await
             .expect("the count")
@@ -335,7 +335,7 @@ async fn an_export_carries_revision_history() {
     let bodies: Vec<String> = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::load(
             {{crate_name}}::schema::revisions::table
                 .order({{crate_name}}::schema::revisions::created_at.asc())
@@ -361,7 +361,7 @@ async fn an_export_carries_revision_history() {
     let authors: Vec<Option<i64>> = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::load(
             {{crate_name}}::schema::revisions::table.select({{crate_name}}::schema::revisions::author_id),
             &mut conn,
@@ -419,7 +419,7 @@ async fn restoring_a_revision_is_authorized_against_the_locked_row() {
         .await
         .assert_status(303);
 
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
     let actor: {{crate_name}}::models::User = {{crate_name}}::schema::users::table
         .filter({{crate_name}}::schema::users::username.eq("contributor"))
         .select({{crate_name}}::models::User::as_select())

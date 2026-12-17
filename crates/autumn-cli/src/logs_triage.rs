@@ -168,16 +168,17 @@ pub struct Family {
 /// The requests that logged a template or family.
 #[derive(Debug, Default, Clone)]
 struct Requests {
-    ids: HashSet<String>,
-    /// Events without a request id, each counted as its own request.
+    /// Each request id as [`request_key`] keys it.
+    ids: HashSet<u64>,
+    /// Events without a request id.
     loose: u64,
 }
 
 impl Requests {
-    fn add(&mut self, request: Option<String>) {
+    fn add(&mut self, request: Option<&str>) {
         match request {
             Some(id) => {
-                self.ids.insert(id);
+                self.ids.insert(request_key(id));
             }
             None => self.loose += 1,
         }
@@ -188,21 +189,52 @@ impl Requests {
         self.loose += other.loose;
     }
 
-    fn count(&self) -> u64 {
-        u64::try_from(self.ids.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(self.loose)
+    fn split(&self, access: &HashSet<u64>) -> RequestSplit {
+        let inside = self.ids.iter().filter(|id| access.contains(id)).count();
+        let outside = self.ids.len() - inside;
+        RequestSplit {
+            inside: u64::try_from(inside).unwrap_or(u64::MAX),
+            outside: u64::try_from(outside)
+                .unwrap_or(u64::MAX)
+                .saturating_add(self.loose),
+        }
     }
 }
 
+/// A request id as a 64-bit key, so a log's access-log ids cost 8 bytes
+/// each. Two ids share a key with odds of about `n² / 2⁶⁵`.
+#[must_use]
+pub fn request_key(id: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// How the events of a family in one log fall against the log's
+/// access-log requests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RequestSplit {
+    /// Access-logged requests that logged the family, each counted once.
+    pub inside: u64,
+    /// Requests the access log never recorded (an excluded `/actuator`
+    /// scrape, say), plus events with no request id at all (a background
+    /// job). There is no request count to compare these against.
+    pub outside: u64,
+}
+
 impl Family {
-    /// How many requests logged the family in each log, `[baseline,
-    /// candidate]`, when the triage kept request ids
-    /// ([`TriageConfig::by_request`]). A request that logged it ten times
-    /// counts once; an event with no request id counts as one request.
+    /// How the family's requests in each log, `[baseline, candidate]`, fall
+    /// against that log's access-logged request ids (as [`request_key`]
+    /// keys them), when the triage kept request ids
+    /// ([`TriageConfig::by_request`]). A request that logged the family ten
+    /// times counts once.
     #[must_use]
-    pub fn request_sides(&self) -> [u64; 2] {
-        [self.requests[0].count(), self.requests[1].count()]
+    pub fn request_sides(&self, access: [&HashSet<u64>; 2]) -> [RequestSplit; 2] {
+        [
+            self.requests[0].split(access[0]),
+            self.requests[1].split(access[1]),
+        ]
     }
 }
 
@@ -338,7 +370,8 @@ fn parse_text(line: &str) -> Option<Event> {
 
 /// The `request_id` of a JSON event: in its current span, in any span of
 /// its chain, or among its fields.
-fn json_request_id(value: &serde_json::Value) -> Option<String> {
+#[must_use]
+pub fn json_request_id(value: &serde_json::Value) -> Option<String> {
     let id = |object: &serde_json::Value| {
         object
             .get("request_id")
@@ -603,7 +636,7 @@ impl Triager {
             timestamp: event.timestamp,
         };
         let key = (event.level, event.target, event.site, template(&event.text));
-        let request = event.request.filter(|_| self.config.by_request);
+        let request = event.request.as_deref().filter(|_| self.config.by_request);
         if let Some(&at) = self.index.get(&key) {
             let tally = &mut self.tallies[at];
             tally.count += 1;

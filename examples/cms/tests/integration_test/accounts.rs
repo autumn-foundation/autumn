@@ -281,7 +281,7 @@ async fn restoring_an_unregistered_taxonomy_keeps_its_hierarchy() {
     let (child_parent, parent_id): (Option<i64>, i64) = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let child_parent = RunQueryDsl::first(
             cms::schema::terms::table
                 .filter(cms::schema::terms::slug.eq("dozing-child"))
@@ -331,7 +331,7 @@ async fn restoring_an_unregistered_taxonomy_keeps_its_hierarchy() {
     let tag_parent: Option<i64> = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             cms::schema::terms::table
                 .filter(cms::schema::terms::slug.eq("async"))
@@ -372,14 +372,14 @@ async fn an_unregistered_taxonomys_terms_are_not_linked() {
     // One statement per call: `try_execute` prepares, and a prepared statement
     // cannot carry several.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO terms (taxonomy, name, slug, description, post_count)
          VALUES ('retired-plugin', 'Reference', 'reference', '', 1)",
     )
     .await
     .expect("seed the orphaned term");
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO post_terms (post_id, term_id)
              VALUES ({id}, (SELECT id FROM terms WHERE slug = 'reference'))"
@@ -401,7 +401,7 @@ async fn an_unregistered_taxonomys_terms_are_not_linked() {
         .await
         .assert_status(303);
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO post_terms (post_id, term_id)
              VALUES ({id}, (SELECT id FROM terms WHERE slug = 'news'))"
@@ -446,14 +446,14 @@ async fn managing_accounts_is_authorized_against_the_actors_current_row() {
     let _second = register(&client, "second").await;
     let _third = register(&client, "third").await;
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "UPDATE users SET role = 'administrator' WHERE username IN ('second', 'third')",
     )
     .await
     .expect("promote");
 
     let id_of = async |username: &'static str| -> i64 {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             cms::schema::users::table
                 .filter(cms::schema::users::username.eq(username))
@@ -468,7 +468,7 @@ async fn managing_accounts_is_authorized_against_the_actors_current_row() {
 
     // Revoked while the request was in flight.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE users SET role = 'subscriber' WHERE id = {actor_id}"),
     )
     .await
@@ -476,7 +476,7 @@ async fn managing_accounts_is_authorized_against_the_actors_current_row() {
 
     // A role change: the promotion the finding describes.
     let updated = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::update_user(
             &mut conn,
             actor_id,
@@ -500,7 +500,7 @@ async fn managing_accounts_is_authorized_against_the_actors_current_row() {
 
     // And a deletion, which is a demotion to no role at all.
     let deleted = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::delete_user(&mut conn, actor_id, target_id).await
     };
     assert_eq!(
@@ -511,7 +511,7 @@ async fn managing_accounts_is_authorized_against_the_actors_current_row() {
     );
 
     let (role, present): (String, i64) = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let role: String = RunQueryDsl::first(
             cms::schema::users::table
                 .find(target_id)
@@ -548,13 +548,13 @@ async fn creating_an_account_is_authorized_against_the_actors_current_row() {
     let _owner = register(&client, "owner").await;
     let demoted = register(&client, "second").await;
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "UPDATE users SET role = 'administrator' WHERE username = 'second'",
     )
     .await
     .expect("promote the second account");
     let actor_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             cms::schema::users::table
                 .filter(cms::schema::users::username.eq("second"))
@@ -568,7 +568,7 @@ async fn creating_an_account_is_authorized_against_the_actors_current_row() {
     // Demoted after the session was established — which is exactly the state a
     // request that started before the demotion is holding.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE users SET role = 'subscriber' WHERE id = {actor_id}"),
     )
     .await
@@ -578,7 +578,7 @@ async fn creating_an_account_is_authorized_against_the_actors_current_row() {
     // own check, and what has to hold is that the *write* refuses too, however
     // stale the caller's authority turns out to be.
     let outcome = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::create_user_as(
             &mut conn,
             actor_id,
@@ -602,7 +602,7 @@ async fn creating_an_account_is_authorized_against_the_actors_current_row() {
     );
 
     let planted: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::get_result(
             cms::schema::users::table
                 .filter(cms::schema::users::username.eq("planted"))
@@ -617,13 +617,13 @@ async fn creating_an_account_is_authorized_against_the_actors_current_row() {
     // A deleted actor has no authority either — a missing row is a refusal, not
     // a fall-through.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE users SET role = 'administrator' WHERE id = {actor_id}"),
     )
     .await
     .expect("restore the role");
     let ok = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::create_user_as(
             &mut conn,
             actor_id,
@@ -669,14 +669,14 @@ async fn the_edit_path_refuses_an_actor_the_locked_row_forbids() {
 
     let _contributor = register(&client, "scribe").await;
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "UPDATE users SET role = 'contributor' WHERE username = 'scribe'",
     )
     .await
     .expect("demote to contributor");
 
     let contributor: cms::models::User = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             cms::schema::users::table
                 .filter(cms::schema::users::username.eq("scribe"))
@@ -688,7 +688,7 @@ async fn the_edit_path_refuses_an_actor_the_locked_row_forbids() {
     };
 
     let outcome = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::update_post_with_revision(
             &mut conn,
             id,
@@ -714,7 +714,7 @@ async fn the_edit_path_refuses_an_actor_the_locked_row_forbids() {
     );
 
     let body: String = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             cms::schema::posts::table
                 .find(id)
@@ -729,7 +729,7 @@ async fn the_edit_path_refuses_an_actor_the_locked_row_forbids() {
     // The same call by an actor who *is* allowed goes through, so the check is
     // a real predicate rather than a blanket refusal.
     let owner_user: cms::models::User = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             cms::schema::users::table
                 .filter(cms::schema::users::username.eq("owner"))
@@ -740,7 +740,7 @@ async fn the_edit_path_refuses_an_actor_the_locked_row_forbids() {
         .expect("the owner")
     };
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::update_post_with_revision(
             &mut conn,
             id,
@@ -979,7 +979,7 @@ async fn a_registered_custom_taxonomy_is_editable() {
         .assert_status(303);
 
     let filed = try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "SELECT 1/COUNT(*) FROM post_terms pt JOIN terms t ON t.id = pt.term_id \
              WHERE pt.post_id = {id} AND t.taxonomy = 'shelf'"
@@ -1013,7 +1013,7 @@ async fn a_registered_custom_taxonomy_is_editable() {
         .await
         .assert_status(303);
     let still = try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "SELECT 1/COUNT(*) FROM post_terms pt JOIN terms t ON t.id = pt.term_id \
              WHERE pt.post_id = {id} AND t.taxonomy = 'shelf'"
@@ -1136,7 +1136,7 @@ async fn the_users_admin_list_is_paginated() {
     // 60 accounts, ordered by username: `user-01` … `user-60`. `owner` sorts
     // before all of them, so page one is `owner` plus `user-01` … `user-49`.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO users (username, email, password_hash, display_name, role, bio, website)
          SELECT 'user-' || lpad(g::text, 2, '0'),
                 'user-' || lpad(g::text, 2, '0') || '@example.com',
@@ -1200,7 +1200,7 @@ async fn the_authors_endpoint_pages_in_sql() {
 
     // 60 more accounts, each with a published post, plus 20 with none.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO users (username, email, password_hash, display_name, role, bio, website)
          SELECT 'writer-' || lpad(g::text, 2, '0'),
                 'writer-' || lpad(g::text, 2, '0') || '@example.com',
@@ -1210,7 +1210,7 @@ async fn the_authors_endpoint_pages_in_sql() {
     .await
     .expect("seed the accounts");
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO posts (post_type, title, slug, excerpt, body, status, author_id,
                             password, comment_status, menu_order)
          SELECT 'post',
@@ -1367,7 +1367,7 @@ async fn deleting_an_account_will_not_orphan_another_authors_pages() {
     let child: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("install"))
             .select(cms::schema::posts::id)
@@ -1442,7 +1442,7 @@ async fn deleting_an_author_takes_the_hierarchy_lock() {
     // test discriminating rather than a description.
     {
         use diesel_async::RunQueryDsl;
-        let mut holder = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut holder = test_db().pool().get().await.expect("conn");
         diesel::sql_query(format!(
             "SELECT pg_advisory_lock({})",
             cms::content::PAGE_HIERARCHY_LOCK_KEY
@@ -1451,7 +1451,7 @@ async fn deleting_an_author_takes_the_hierarchy_lock() {
         .await
         .expect("take the lock");
 
-        let mut worker = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut worker = test_db().pool().get().await.expect("conn");
         let blocked = tokio::time::timeout(
             std::time::Duration::from_millis(750),
             cms::content::delete_user(&mut worker, 1, 2),
@@ -1483,7 +1483,7 @@ async fn deleting_an_author_takes_the_hierarchy_lock() {
     }
 
     // With the lock released it completes.
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
     cms::content::delete_user(&mut conn, 1, 2)
         .await
         .expect("the deletion proceeds once the lock is free");
@@ -1520,7 +1520,7 @@ async fn a_malformed_email_cannot_register() {
     let accounts: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::users::table
             .count()
             .get_result(&mut conn)
@@ -1577,7 +1577,7 @@ async fn a_malformed_email_cannot_be_saved_on_an_existing_account() {
     let stored: String = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::users::table
             .find(2_i64)
             .select(cms::schema::users::email)
@@ -1601,4 +1601,37 @@ async fn a_malformed_email_cannot_be_saved_on_an_existing_account() {
         .send()
         .await
         .assert_status(303);
+}
+
+/// Each client gets its own new database. A second client does not empty the
+/// database of the first, and it starts with no rows.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn each_client_gets_its_own_database() {
+    use diesel::prelude::*;
+    use diesel_async::RunQueryDsl;
+
+    async fn users_in(db: &IsolatedDb) -> i64 {
+        let mut conn = db.pool().get().await.expect("conn");
+        cms::schema::users::table
+            .count()
+            .get_result(&mut conn)
+            .await
+            .expect("count users")
+    }
+
+    let client = db_client().await;
+    register(&client, "owner").await;
+    let first = test_db();
+    assert_eq!(users_in(&first).await, 1);
+
+    let _fresh = db_client().await;
+    let second = test_db();
+    assert_ne!(first.name(), second.name());
+    assert_eq!(users_in(&second).await, 0, "a new client starts empty");
+    assert_eq!(
+        users_in(&first).await,
+        1,
+        "the first database keeps its rows"
+    );
 }
