@@ -1,0 +1,24 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 32s
+     Running tests/tmp_warden.rs (target/debug/deps/tmp_warden-3e84b1b1b2ed2a1b)
+
+running 14 tests
+test experiments_pg_integration::pg_store_keeps_at_most_four_idle_connections ... ok
+test experiments_pg_integration::pg_store_closes_a_connection_after_a_query_error ... ok
+test experiments_pg_integration::pg_store_per_actor_call_retries_when_the_kept_connection_died ... ok
+test experiments_pg_integration::anonymous_visitors_cannot_open_a_postgres_backend_each ... ok
+test experiments_pg_integration::pg_store_per_actor_calls_reuse_one_connection ... ok
+test experiments_pg_integration::pg_store_poll_listener_picks_up_a_remote_write ... ok
+test experiments_pg_integration::pg_store_query_level_variant_deletion_check_atomic ... ok
+test experiments_pg_integration::pg_store_rejects_deleting_variant_with_active_assignments ... ok
+test experiments_pg_integration::pg_store_reloads_on_a_new_connection_when_the_kept_one_died ... ok
+test experiments_pg_integration::pg_store_sees_a_remote_write_after_refresh ... ok
+test experiments_pg_integration::pg_store_serves_last_known_config_when_the_database_stops ... ok
+test experiments_pg_integration::pg_store_set_variants_rejects_deleting_variant_with_active_assignments ... ok
+test experiments_pg_integration::pg_store_upsert_and_assign ... ok
+test experiments_pg_integration::pg_store_writes_reach_the_next_get ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.53s
+
+
+# re-attack: 150 visitors (above max_connections = 100)
+test experiments_pg_integration::anonymous_visitors_cannot_open_a_postgres_backend_each ... ok
