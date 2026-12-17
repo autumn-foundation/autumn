@@ -206,3 +206,15 @@ async fn test_app_takes_an_isolated_database() {
         .assert_ok()
         .assert_body_eq("0");
 }
+
+#[tokio::test]
+async fn isolated_sets_with_the_same_version_both_apply() {
+    const GIZMOS: autumn_web::migrate::EmbeddedMigrations =
+        autumn_web::migrate::embed_migrations!("tests/fixtures/plugin_migrations_ok");
+    const THINGS: autumn_web::migrate::EmbeddedMigrations =
+        autumn_web::migrate::embed_migrations!("tests/fixtures/plugin_migrations_collision_2");
+
+    let db = TestDb::isolated(&[&GIZMOS, &THINGS]).await;
+    assert_eq!(count_in(&db.pool(), "gizmos").await, 0);
+    assert_eq!(count_in(&db.pool(), "third_migration_things").await, 0);
+}

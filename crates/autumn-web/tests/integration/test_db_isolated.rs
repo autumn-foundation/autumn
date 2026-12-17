@@ -276,6 +276,22 @@ async fn several_migration_sets_build_one_template() {
     assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM contacts").await, 0);
 }
 
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn sets_with_the_same_version_both_apply_as_at_app_start() {
+    const GIZMOS: EmbeddedMigrations = embed_migrations!("tests/fixtures/plugin_migrations_ok");
+    const THINGS: EmbeddedMigrations =
+        embed_migrations!("tests/fixtures/plugin_migrations_collision_2");
+
+    let db = TestDb::isolated(&[&GIZMOS, &THINGS]).await;
+    let pool = db.pool();
+    assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM gizmos").await, 0);
+    assert_eq!(
+        count(&pool, "SELECT COUNT(*) AS n FROM third_migration_things").await,
+        0
+    );
+}
+
 /// Prints the setup time of each method. It asserts nothing on time, so a
 /// slow runner cannot fail it.
 #[tokio::test]

@@ -619,7 +619,8 @@ autumn-web = { version = "0.12", features = ["test-support"] }
 Use `TestApp`, `TestClient`, `TestResponse`, and `TestDb` from
 `autumn_web::test`. Doctests are still important because they compile public
 examples from an external-consumer context.
-For a DB test, give each test its own migrated database:
+For a DB test, give each test its own migrated database. With the `sqlite`
+feature, `TestDb` is a temp-file SQLite database, and the call is the same:
 
 ```rust
 use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};

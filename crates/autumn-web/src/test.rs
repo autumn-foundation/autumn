@@ -4954,9 +4954,13 @@ impl TestDb {
             let url = format!("{}/{template}", self.server_url);
             // The migration connection closes before this returns, so no
             // session stays on the template while it is copied.
+            let renamed = renamed_versions(sets);
             for set in sets {
-                crate::migrate::run_pending(&url, crate::migrate::EmbeddedMigrationsRef(set))
-                    .unwrap_or_else(|e| panic!("failed to migrate the test template: {e}"));
+                crate::migrate::run_pending(
+                    &url,
+                    crate::migrate::DisambiguatedMigrations::new(*set, &renamed),
+                )
+                .unwrap_or_else(|e| panic!("failed to migrate the test template: {e}"));
             }
             // No new session (autovacuum included) can then block a copy.
             self.execute_sql(&format!(
@@ -5115,6 +5119,19 @@ async fn drop_database(admin: &Pool<AsyncPgConnection>, name: &str) {
     )
     .await;
     let _ = try_execute_on(admin, &format!("DROP DATABASE IF EXISTS {ident}")).await;
+}
+
+/// The new versions for migrations whose version another set also uses.
+///
+/// App start renames them the same way, so a test database gets the same
+/// schema as the app.
+#[cfg(all(feature = "db", feature = "test-support"))]
+fn renamed_versions(
+    sets: &[&crate::migrate::EmbeddedMigrations],
+) -> std::collections::HashMap<String, String> {
+    let named: Vec<(&str, &crate::migrate::EmbeddedMigrations)> =
+        sets.iter().map(|set| ("", *set)).collect();
+    crate::migrate::compute_migration_disambiguation(&named)
 }
 
 /// One migration set or an ordered list of sets, for [`TestDb::isolated`].
@@ -5299,9 +5316,14 @@ impl TestDb {
     /// Panics if the file cannot be made or a migration fails.
     pub async fn isolated<M: MigrationSets + ?Sized>(migrations: &M) -> IsolatedDb {
         let db = Self::new().await;
-        for set in migrations.sets() {
-            crate::migrate::run_pending_sqlite(&db.url, crate::migrate::EmbeddedMigrationsRef(set))
-                .unwrap_or_else(|e| panic!("failed to migrate the test database: {e}"));
+        let sets = migrations.sets();
+        let renamed = renamed_versions(&sets);
+        for set in sets {
+            crate::migrate::run_pending_sqlite(
+                &db.url,
+                crate::migrate::DisambiguatedMigrations::new(set, &renamed),
+            )
+            .unwrap_or_else(|e| panic!("failed to migrate the test database: {e}"));
         }
         let name = db
             .path
