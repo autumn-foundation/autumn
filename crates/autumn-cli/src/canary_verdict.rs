@@ -40,6 +40,7 @@
 //! is slower, fails more or logs a family more often than chance allows at
 //! the chosen significance, `1` an input could not be read.
 
+use std::collections::HashSet;
 use std::fmt::{self, Write as _};
 use std::io::BufRead;
 use std::path::Path;
@@ -98,6 +99,10 @@ pub struct Samples {
     pub with_status: u64,
     /// Of those, the ones whose status was a server error (`5xx`).
     pub server_errors: u64,
+    /// The `request_id` of each access-log record, as
+    /// [`logs_triage::request_key`] keys it. Kept only for `--log-families`
+    /// ([`SampleReader::access_log_only`]), to tie each warning to a request.
+    pub request_ids: HashSet<u64>,
 }
 
 /// The outcome of comparing two logs.
@@ -171,6 +176,9 @@ pub enum VerdictError {
     /// `--log-families` was asked for and a log held more distinct warning
     /// and error templates than are kept, so a family may be missing.
     TooManyTemplates { which: &'static str, max: usize },
+    /// `--log-families` was asked for and no access-log record of a log
+    /// carried a `request_id`, so no warning can be tied to a request.
+    NoRequestIds { which: &'static str },
 }
 
 impl fmt::Display for VerdictError {
@@ -192,6 +200,12 @@ impl fmt::Display for VerdictError {
                 "the {which} log holds more than {max} distinct warning and error \
                  templates, so --log-families cannot match its families (run \
                  `autumn logs triage --max-templates` on it to see them)"
+            ),
+            Self::NoRequestIds { which } => write!(
+                f,
+                "no access-log record in the {which} log carries a `request_id`, so \
+                 --log-families cannot tell a request's warnings from a background \
+                 job's (Autumn's JSON log format, the production default, writes it)"
             ),
         }
     }
@@ -219,6 +233,11 @@ pub struct SampleReader {
     access_log_only: bool,
 }
 
+/// One access-log record.
+struct AccessRecord {
+    request_id: Option<String>,
+}
+
 /// The target Autumn's access log writes under.
 const ACCESS_LOG_TARGET: &str = "autumn::access";
 
@@ -232,6 +251,7 @@ impl SampleReader {
                 unreadable: 0,
                 with_status: 0,
                 server_errors: 0,
+                request_ids: HashSet::new(),
             },
             access_log_only: false,
         }
@@ -241,25 +261,35 @@ impl SampleReader {
     /// log: a line needs a `status` as well as a latency, and a line that
     /// names a target must name the access log's. A slow-query warning or a
     /// retention summary carries `duration_ms` too, and would otherwise
-    /// count as a request.
+    /// count as a request. Each record's `request_id` is kept
+    /// ([`Samples::request_ids`]).
     #[must_use]
     pub const fn access_log_only(mut self) -> Self {
         self.access_log_only = true;
         self
     }
 
-    fn is_request(trimmed: &str) -> bool {
-        if status_code(trimmed).is_none() {
-            return false;
-        }
-        let target = if trimmed.starts_with('{') {
-            serde_json::from_str::<serde_json::Value>(trimmed)
-                .ok()
-                .and_then(|value| value.get("target")?.as_str().map(str::to_owned))
+    /// The line as an access-log record, when it is one.
+    fn access_record(trimmed: &str) -> Option<AccessRecord> {
+        status_code(trimmed)?;
+        let (target, request) = if trimmed.starts_with('{') {
+            let value = serde_json::from_str::<serde_json::Value>(trimmed).ok();
+            let target = value
+                .as_ref()
+                .and_then(|value| value.get("target")?.as_str().map(str::to_owned));
+            (
+                target,
+                value.as_ref().and_then(logs_triage::json_request_id),
+            )
         } else {
-            logs_triage::parse_event(trimmed).map(|event| event.target)
+            logs_triage::parse_event(trimmed)
+                .map_or((None, None), |event| (Some(event.target), event.request))
         };
-        target.is_none_or(|target| target.is_empty() || target == ACCESS_LOG_TARGET)
+        target
+            .is_none_or(|target| target.is_empty() || target == ACCESS_LOG_TARGET)
+            .then_some(AccessRecord {
+                request_id: request,
+            })
     }
 
     /// Takes the next line of the log.
@@ -269,11 +299,21 @@ impl SampleReader {
         if trimmed.is_empty() || trimmed.starts_with('#') || is_pretty_continuation(trimmed) {
             return;
         }
-        match latency_ms(trimmed) {
-            Some(_) if self.access_log_only && !Self::is_request(trimmed) => {
+        let latency = latency_ms(trimmed);
+        let request = if self.access_log_only && latency.is_some() {
+            let Some(record) = Self::access_record(trimmed) else {
                 samples.unreadable = samples.unreadable.saturating_add(1);
-            }
+                return;
+            };
+            record.request_id
+        } else {
+            None
+        };
+        match latency {
             Some(ms) if ms.is_finite() && ms >= 0.0 => {
+                if let Some(id) = request {
+                    samples.request_ids.insert(logs_triage::request_key(&id));
+                }
                 samples.sketch.observe(ms);
                 if let Some(status) = status_code(trimmed) {
                     samples.with_status = samples.with_status.saturating_add(1);
@@ -452,13 +492,15 @@ pub fn with_errors(mut verdict: Verdict) -> Result<Verdict, VerdictError> {
 }
 
 /// Adds the log family test to `verdict`, at the verdict's significance,
-/// with each log's request count as its exposure. The two logs' warnings
+/// with each log's access-logged requests as its exposure. The two logs' warnings
 /// and errors are grouped together ([`logs_triage::group_pair`]).
 ///
 /// # Errors
 ///
 /// [`VerdictError::TooManyTemplates`] when either log had templates past the
-/// cap, so a family may be missing on either side.
+/// cap, so a family may be missing on either side, and
+/// [`VerdictError::NoRequestIds`] when either log's access-log records carry
+/// no request id.
 pub fn with_log_families(
     mut verdict: Verdict,
     baseline: Triager,
@@ -477,12 +519,20 @@ pub fn with_log_families(
             });
         }
     }
+    for (which, samples) in [
+        ("baseline", &verdict.baseline),
+        ("candidate", &verdict.candidate),
+    ] {
+        if samples.request_ids.is_empty() {
+            return Err(VerdictError::NoRequestIds { which });
+        }
+    }
     verdict.families = Some(families::FamilyTest::compare(
         &pair,
-        (
-            verdict.baseline.sketch.count(),
-            verdict.candidate.sketch.count(),
-        ),
+        [
+            &verdict.baseline.request_ids,
+            &verdict.candidate.request_ids,
+        ],
         verdict.significance,
     ));
     Ok(verdict)
@@ -941,7 +991,7 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             };
             let _ = writeln!(
                 out,
-                r#"{{"level":"INFO","fields":{{"message":"request served","method":"GET","route":"/","status":{status},"duration_ms":{}}}}}"#,
+                r#"{{"level":"INFO","fields":{{"message":"request served","method":"GET","route":"/","status":{status},"duration_ms":{},"request_id":"{i}"}}}}"#,
                 ms(i)
             );
             out
@@ -1137,7 +1187,10 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
                     acc.push_str(request);
                     acc.push('\n');
                     if u32::try_from(i).unwrap() % every == 0 {
-                        acc.push_str(line);
+                        // Logged in request `i`, on its request span.
+                        let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
+                        event["span"] = serde_json::json!({ "request_id": i.to_string() });
+                        acc.push_str(&event.to_string());
                         acc.push('\n');
                     }
                     acc
@@ -1257,6 +1310,161 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             "{err}"
         );
         assert!(err.to_string().contains("more than 1 distinct"));
+    }
+
+    /// `requests` access-log records with ids `{side}-0`, … when `ids`,
+    /// then `warns` background warnings with no request id.
+    fn background_log(side: &str, requests: u32, warns: u32, ids: bool) -> String {
+        let mut out = String::new();
+        for i in 0..requests {
+            let id = if ids {
+                format!(r#","request_id":"{side}-{i}""#)
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                out,
+                r#"{{"level":"INFO","target":"autumn::access","fields":{{"message":"request served","status":200,"duration_ms":0.2{id}}}}}"#
+            );
+        }
+        for _ in 0..warns {
+            out.push_str(
+                r#"{"level":"WARN","target":"shop::rates","fields":{"message":"exchange rate feed stale, using cached rates"}}"#,
+            );
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn background_warnings_do_not_fail_a_canary_at_a_traffic_split() {
+        // Same build, same background warning four times on each replica;
+        // the canary took 1 request in 11. Not a regression.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stable = tmp.path().join("stable.log");
+        let canary = tmp.path().join("canary.log");
+        std::fs::write(&stable, background_log("s", 40, 4, true)).unwrap();
+        std::fs::write(&canary, background_log("c", 4, 4, true)).unwrap();
+        let opts = VerdictOptions {
+            baseline: &stable,
+            candidate: &canary,
+            significance: 0.01,
+            accuracy: 0.01,
+            rollback: false,
+            flag_file: None,
+            by_route: false,
+            min_requests: 30,
+            max_routes: 64,
+            errors: false,
+            log_families: true,
+        };
+        assert_eq!(run(&opts), 0);
+
+        let read = |text: String| {
+            read_log(
+                text.as_bytes(),
+                0.01,
+                Some(TriageConfig {
+                    by_request: true,
+                    ..TriageConfig::new(logs_triage::Level::Warn)
+                }),
+            )
+            .unwrap()
+        };
+        let (base, base_triage) = read(background_log("s", 40, 4, true));
+        let (cand, cand_triage) = read(background_log("c", 4, 4, true));
+        assert_eq!((base.request_ids.len(), cand.request_ids.len()), (40, 4));
+        let verdict = with_log_families(
+            judge(base, cand, 0.01).unwrap(),
+            base_triage.unwrap(),
+            cand_triage.unwrap(),
+            0.7,
+        )
+        .unwrap();
+        let report = render(&verdict);
+        assert!(
+            report.contains("not tested: stable 4 canary 4 outside access-logged requests"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn log_families_needs_request_ids_on_the_access_log() {
+        // Without ids no warning can be tied to a request: refuse (exit 1)
+        // rather than count each warning as a request of its own.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stable = tmp.path().join("stable.log");
+        let canary = tmp.path().join("canary.log");
+        std::fs::write(&stable, background_log("s", 40, 4, true)).unwrap();
+        std::fs::write(&canary, background_log("c", 4, 4, false)).unwrap();
+        let (base, base_triage) = read_file(
+            &stable,
+            "baseline",
+            0.01,
+            Some(TriageConfig {
+                by_request: true,
+                ..TriageConfig::new(logs_triage::Level::Warn)
+            }),
+        )
+        .unwrap();
+        let (cand, cand_triage) = read_file(
+            &canary,
+            "candidate",
+            0.01,
+            Some(TriageConfig {
+                by_request: true,
+                ..TriageConfig::new(logs_triage::Level::Warn)
+            }),
+        )
+        .unwrap();
+        let err = with_log_families(
+            judge(base, cand, 0.01).unwrap(),
+            base_triage.unwrap(),
+            cand_triage.unwrap(),
+            0.7,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, VerdictError::NoRequestIds { which: "candidate" }),
+            "{err}"
+        );
+        assert!(err.to_string().contains("request_id"), "{err}");
+        let opts = VerdictOptions {
+            baseline: &stable,
+            candidate: &canary,
+            significance: 0.01,
+            accuracy: 0.01,
+            rollback: false,
+            flag_file: None,
+            by_route: false,
+            min_requests: 30,
+            max_routes: 64,
+            errors: false,
+            log_families: true,
+        };
+        assert_eq!(run(&opts), 1);
+    }
+
+    #[test]
+    fn access_records_give_their_request_id_in_every_format() {
+        let mut reader = SampleReader::new(0.01).access_log_only();
+        for line in [
+            r#"{"level":"INFO","target":"autumn::access","fields":{"status":200,"duration_ms":1,"request_id":"json-field"}}"#,
+            r#"{"level":"INFO","target":"autumn::access","fields":{"status":200,"duration_ms":1},"span":{"request_id":"json-span"}}"#,
+            r#"2026-12-01T00:00:00Z  INFO request{request_id="compact"}: autumn::access: request served status=200 duration_ms=3"#,
+            // Not access-log records: no id is kept.
+            r#"{"level":"WARN","target":"autumn_web::db","fields":{"status":200,"duration_ms":900,"request_id":"slow-query"}}"#,
+            r#"{"level":"INFO","target":"autumn::access","fields":{"duration_ms":1,"request_id":"no-status"}}"#,
+        ] {
+            reader.push(line);
+        }
+        let samples = reader.finish();
+        let expected: HashSet<u64> = ["json-field", "json-span", "compact"]
+            .into_iter()
+            .map(logs_triage::request_key)
+            .collect();
+        assert_eq!(samples.request_ids, expected);
+        assert_eq!((samples.sketch.count(), samples.unreadable), (3, 2));
     }
 
     #[cfg(unix)]

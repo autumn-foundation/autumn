@@ -15,8 +15,15 @@
 //! one unlucky request cannot look like ten. Events are tied to their request
 //! by its `request_id` (Autumn's JSON log carries it on the request span, and
 //! tracing's compact and full text formats as a `request_id=` span field).
-//! An event with no request id (a background job, or the pretty format,
-//! which writes spans on lines of their own) counts as a request of its own.
+//!
+//! Only requests the access log recorded are tested, out of the access-log
+//! requests that carry an id: both counts then come from one population.
+//! The rest of a family's events have nothing to be counted against: an event
+//! in a request the access log skips (an `/actuator` scrape that warns on
+//! every hit) or with no request id at all (a background job, or the pretty
+//! format, which writes spans on lines of their own). Those are reported as
+//! outside the access log and not tested: twenty scrape warnings on each side
+//! are not twenty failed requests out of the canary's hundred.
 //!
 //! The test is the one-sided Fisher exact test of `--errors`
 //! ([`super::errors::fisher_greater`]) on "requests that logged the family"
@@ -33,6 +40,7 @@
 //! `alpha / K` is used, and those families are tested at `alpha / K`. The
 //! family-wise false-alarm rate stays at `alpha`.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::logs_triage::{Level, Pair};
@@ -69,6 +77,9 @@ pub struct FamilyTest {
     /// Events at or above `min_level` in each log.
     pub baseline_events: u64,
     pub candidate_events: u64,
+    /// Requests outside the access log, and events with no request id, that
+    /// logged a family, `[baseline, candidate]`: reported, not tested.
+    pub outside: [u64; 2],
     /// Every family of either log, most events first.
     pub rows: Vec<FamilyRow>,
     /// The significance of the whole group of family tests.
@@ -79,23 +90,24 @@ pub struct FamilyTest {
 }
 
 impl FamilyTest {
-    /// Tests each family of `pair`, with the request counts of the two logs
-    /// as the exposure.
+    /// Tests each family of `pair` on the requests each log's access log
+    /// recorded: `access` holds the access-log request ids of each log,
+    /// `[baseline, candidate]`, as [`crate::logs_triage::request_key`] keys
+    /// them, and their counts are the exposure.
     #[must_use]
-    pub fn compare(
-        pair: &Pair,
-        (baseline_requests, candidate_requests): (u64, u64),
-        significance: f64,
-    ) -> Self {
+    pub fn compare(pair: &Pair, access: [&HashSet<u64>; 2], significance: f64) -> Self {
+        let count = |ids: &HashSet<u64>| u64::try_from(ids.len()).unwrap_or(u64::MAX);
+        let (baseline_requests, candidate_requests) = (count(access[0]), count(access[1]));
+        let mut outside = [0_u64; 2];
         let rows: Vec<FamilyRow> = pair
             .families
             .iter()
             .map(|family| {
-                let [baseline, candidate] = family.request_sides();
-                let (baseline, candidate) = (
-                    baseline.min(baseline_requests),
-                    candidate.min(candidate_requests),
-                );
+                let sides = family.request_sides(access);
+                for (total, side) in outside.iter_mut().zip(sides) {
+                    *total = total.saturating_add(side.outside);
+                }
+                let [baseline, candidate] = sides.map(|side| side.inside);
                 FamilyRow {
                     level: family.level,
                     target: family.target.clone(),
@@ -125,6 +137,7 @@ impl FamilyTest {
             candidate_requests,
             baseline_events: pair.events[0],
             candidate_events: pair.events[1],
+            outside,
             rows,
             significance,
             divisor,
@@ -183,6 +196,14 @@ impl FamilyTest {
             "            {testable} frequent enough to test, each at p < {}",
             fmt_significance(self.per_family())
         );
+        if self.outside.iter().any(|&n| n > 0) {
+            let _ = writeln!(
+                out,
+                "            not tested: stable {} canary {} outside access-logged requests \
+                 (background work, excluded routes)",
+                self.outside[0], self.outside[1]
+            );
+        }
         out
     }
 
@@ -268,27 +289,51 @@ pub fn tarone_divisor(min_p_values: impl IntoIterator<Item = f64>, significance:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logs_triage::{TriageConfig, Triager, group_pair};
+    use crate::logs_triage::{TriageConfig, Triager, group_pair, request_key};
 
     fn close(actual: f64, expected: f64) -> bool {
         (actual - expected).abs() <= 1e-12_f64.max(expected * 1e-9)
     }
 
-    fn log(lines: &[(&str, usize)]) -> Triager {
-        let mut triager = Triager::new(TriageConfig {
+    /// `line` logged in the request `id`.
+    fn in_request(line: &str, id: &str) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(line).unwrap();
+        value["span"] = serde_json::json!({ "request_id": id, "name": "request" });
+        value.to_string()
+    }
+
+    fn triager() -> Triager {
+        Triager::new(TriageConfig {
             by_request: true,
             ..TriageConfig::new(Level::Warn)
-        });
+        })
+    }
+
+    /// A log whose every event is logged in a request of its own, `0`,
+    /// `1`, … in order, all of them access-logged.
+    fn log(lines: &[(&str, usize)]) -> Triager {
+        let mut triager = triager();
+        let mut next = 0;
         for (line, times) in lines {
             for _ in 0..*times {
-                triager.push(line);
+                triager.push(&in_request(line, &next.to_string()));
+                next += 1;
             }
         }
         triager
     }
 
-    fn test(stable: Triager, canary: Triager, requests: (u64, u64)) -> FamilyTest {
-        FamilyTest::compare(&group_pair(stable, canary, 0.7), requests, 0.01)
+    /// The access-log ids of a log that served `requests`: `0`, `1`, ….
+    fn access(requests: u64) -> HashSet<u64> {
+        (0..requests).map(|i| request_key(&i.to_string())).collect()
+    }
+
+    fn test(stable: Triager, canary: Triager, (base, cand): (u64, u64)) -> FamilyTest {
+        FamilyTest::compare(
+            &group_pair(stable, canary, 0.7),
+            [&access(base), &access(cand)],
+            0.01,
+        )
     }
 
     const PAYMENT: &str = r#"{"level":"ERROR","target":"shop::payments","fields":{"message":"webhook signature mismatch for order 42"}}"#;
@@ -316,20 +361,17 @@ mod tests {
     fn a_burst_of_lines_from_one_request_is_one_request() {
         // One canary request retries ten times and warns each time; stable
         // never warned. Ten lines, one request: never significant.
-        let retry = |id: &str| {
-            format!(
-                r#"{{"level":"WARN","target":"shop::db","fields":{{"message":"retrying query"}},"span":{{"request_id":"{id}","name":"request"}}}}"#
-            )
-        };
-        let burst = retry("r-1");
-        let one = test(log(&[]), log(&[(&burst, 10)]), (1_000, 1_000));
+        let retry = r#"{"level":"WARN","target":"shop::db","fields":{"message":"retrying query"}}"#;
+        let mut burst = triager();
+        for _ in 0..10 {
+            burst.push(&in_request(retry, "1"));
+        }
+        let one = test(log(&[]), burst, (1_000, 1_000));
         let row = &one.rows[0];
         assert_eq!((row.candidate, row.baseline), (1, 0));
         assert!(!one.has_louder_family(), "{one:?}");
         // Ten different requests that warn once each are ten.
-        let lines: Vec<String> = (0..10).map(|i| retry(&format!("r-{i}"))).collect();
-        let canary: Vec<(&str, usize)> = lines.iter().map(|l| (l.as_str(), 1)).collect();
-        let ten = test(log(&[]), log(&canary), (1_000, 1_000));
+        let ten = test(log(&[]), log(&[(retry, 10)]), (1_000, 1_000));
         assert_eq!(ten.rows[0].candidate, 10);
         assert!(ten.has_louder_family());
     }
@@ -468,5 +510,63 @@ mod tests {
                 .all(|row| row.p_value < 0.0011)
         );
         assert!(!test.has_louder_family(), "divisor {}", test.divisor);
+    }
+
+    #[test]
+    fn requests_the_access_log_skips_are_not_tested() {
+        // An `/actuator` scrape warns on every hit and is never access-logged.
+        // Both versions get 20 scrapes; stable serves 10,000 logged requests
+        // and the canary 100. Same behaviour, so no alarm.
+        const SCRAPE: &str = r#"{"level":"WARN","target":"autumn_web::actuator","fields":{"message":"invalid metric name"}}"#;
+        let scrapes = |side: &str| {
+            let mut triager = triager();
+            for i in 0..20 {
+                triager.push(&in_request(SCRAPE, &format!("{side}-scrape-{i}")));
+            }
+            triager
+        };
+        let test = test(scrapes("s"), scrapes("c"), (10_000, 100));
+        assert!(!test.has_louder_family(), "{test:?}");
+        let row = &test.rows[0];
+        assert_eq!((row.baseline, row.candidate), (0, 0));
+        assert_eq!(test.outside, [20, 20]);
+        assert!(
+            test.render()
+                .contains("not tested: stable 20 canary 20 outside access-logged requests"),
+            "{}",
+            test.render()
+        );
+    }
+
+    #[test]
+    fn events_with_no_request_id_are_not_tested() {
+        // A background job warns 4 times on each replica; the canary took 1
+        // request in 11. Counting each event as a request failed it.
+        const STALE: &str = r#"{"level":"WARN","target":"shop::rates","fields":{"message":"exchange rate feed stale"}}"#;
+        let background = || {
+            let mut triager = triager();
+            for _ in 0..4 {
+                triager.push(STALE);
+            }
+            triager
+        };
+        let test = test(background(), background(), (40, 4));
+        assert!(!test.has_louder_family(), "{test:?}");
+        assert_eq!(test.outside, [4, 4]);
+        assert_eq!(test.divisor, 1);
+    }
+
+    #[test]
+    fn a_family_outside_the_access_log_does_not_hide_one_inside() {
+        // The canary logs the payment error in 30 access-logged requests and
+        // also in background work; only the 30 are tested, and they fail it.
+        let mut canary = log(&[(PAYMENT, 30)]);
+        for i in 0..50 {
+            canary.push(&in_request(PAYMENT, &format!("job-{i}")));
+        }
+        let test = test(log(&[(POOL, 20)]), canary, (1_000, 100));
+        let row = test.louder().next().expect("louder");
+        assert_eq!((row.candidate, row.baseline), (30, 0));
+        assert_eq!(test.outside, [0, 50]);
     }
 }
