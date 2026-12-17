@@ -632,7 +632,7 @@ fn lock_waiters(admin: &mut PgConnection) -> i64 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker"]
 async fn anonymous_visitors_cannot_open_a_postgres_backend_each() {
-    const VISITORS: usize = 32;
+    const VISITORS: i64 = 32;
     const STORE_CONNECTION_BUDGET: i64 = 8;
 
     let (store, mut admin, _refresh, url, _c) = store_with_running_experiments().await;
@@ -666,7 +666,7 @@ async fn anonymous_visitors_cannot_open_a_postgres_backend_each() {
         } else {
             steady += 1;
         }
-        if peak == VISITORS as i64 || steady >= 20 {
+        if peak == VISITORS || steady >= 20 {
             break;
         }
     }
