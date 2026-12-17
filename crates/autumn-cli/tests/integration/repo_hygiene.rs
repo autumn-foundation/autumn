@@ -1620,6 +1620,13 @@ fn generator_conformance_ci_gate_is_configured() {
         "generator-conformance.yml must run `generated_auth_totp_cargo_checks` so \
          auth generator changes are compile-verified alongside scaffold changes",
     );
+    // One scaffold with every auth flag that adds a secret column. This test
+    // also checks that the generated user JSON has no secret key.
+    assert!(
+        workflow.contains("test: generated_auth_full_cargo_checks"),
+        "generator-conformance.yml must run `generated_auth_full_cargo_checks` \
+         (`generate auth User --totp --passkeys --magic-link`)",
+    );
 
     // AC-4: path filters must cover the generator template surface, the
     // entire autumn-web public API (crates/autumn-web/src/**), and crate manifests so

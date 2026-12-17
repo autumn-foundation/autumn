@@ -5932,6 +5932,115 @@ fn already_skips_serialization_with_nested_list_before_skip() {
     );
 }
 
+// ── Secret digest fields must be `#[private]` ─────────────────────────
+
+fn digest_model(field_attrs: &TokenStream, ty: &TokenStream) -> String {
+    model_macro(
+        TokenStream::new(),
+        quote! {
+            pub struct User {
+                #[id]
+                pub id: i64,
+                #field_attrs
+                pub password_digest: #ty,
+            }
+        },
+    )
+    .to_string()
+}
+
+#[test]
+fn unskipped_password_digest_is_a_compile_error_naming_private() {
+    let generated = digest_model(&quote! {}, &quote! { autumn_web::auth::PasswordDigest });
+    assert!(generated.contains("compile_error"), "{generated}");
+    assert!(generated.contains("#[private]"), "{generated}");
+    assert!(generated.contains("password_digest"), "{generated}");
+}
+
+#[test]
+fn unskipped_optional_token_digest_is_a_compile_error() {
+    let generated = digest_model(&quote! {}, &quote! { Option<TokenDigest> });
+    assert!(generated.contains("compile_error"), "{generated}");
+    assert!(generated.contains("TokenDigest"), "{generated}");
+}
+
+#[test]
+fn private_or_serde_skipped_digest_compiles() {
+    for attrs in [
+        quote! { #[private] },
+        quote! { #[serde(skip_serializing)] },
+        quote! { #[serde(skip)] },
+    ] {
+        let generated = digest_model(&attrs, &quote! { PasswordDigest });
+        assert!(!generated.contains("compile_error"), "{generated}");
+    }
+}
+
+#[test]
+fn plain_string_digest_is_not_checked() {
+    let generated = digest_model(&quote! {}, &quote! { String });
+    assert!(!generated.contains("compile_error"), "{generated}");
+}
+
+#[test]
+fn write_structs_skip_serializing_secret_digest_fields() {
+    let generated = digest_model(&quote! { #[private] }, &quote! { PasswordDigest });
+    let new_section = &generated[generated.find("struct NewUser").unwrap()..];
+    let new_section = &new_section[..new_section.find('}').unwrap()];
+    assert!(
+        new_section.contains("skip_serializing"),
+        "NewUser must skip the digest on serialize: {new_section}"
+    );
+    let update_section = &generated[generated.find("struct UpdateUser").unwrap()..];
+    let update_section = &update_section[..update_section.find('}').unwrap()];
+    assert!(
+        update_section.contains("skip_serializing"),
+        "UpdateUser must skip the digest on serialize: {update_section}"
+    );
+}
+
+#[test]
+fn private_field_is_redacted_in_debug() {
+    let generated = digest_model(&quote! { #[private] }, &quote! { String });
+    assert!(generated.contains("\"<private>\""), "{generated}");
+    assert!(
+        generated.contains("impl :: core :: fmt :: Debug for User"),
+        "a model with a `#[private]` column must use the redacting `Debug`: {generated}"
+    );
+}
+
+#[test]
+fn commit_hook_journal_writes_secret_digest_without_serialize() {
+    let generated = digest_model(&quote! { #[private] }, &quote! { Option<TokenDigest> });
+    assert!(
+        generated.contains("__digest . expose_secret ()"),
+        "{generated}"
+    );
+    assert!(
+        !generated.contains("Option < TokenDigest > : :: serde :: Serialize"),
+        "the journal must not bound a secret digest on `Serialize`: {generated}"
+    );
+}
+
+#[test]
+fn private_field_is_not_a_list_filter_or_sort_key() {
+    let generated = digest_model(&quote! { #[private] }, &quote! { String });
+    assert!(
+        !generated.contains("\"password_digest\" =>"),
+        "a `#[private]` column must not be a filter key: {generated}"
+    );
+    assert!(
+        !generated.contains("Some (\"password_digest\") => match __dir"),
+        "a `#[private]` column must not be a sort key: {generated}"
+    );
+    let public = digest_model(&quote! {}, &quote! { String });
+    assert!(public.contains("\"password_digest\" =>"), "{public}");
+    assert!(
+        public.contains("Some (\"password_digest\") => match __dir"),
+        "{public}"
+    );
+}
+
 // ── #1374: `#[private]` hides a column from JSON serialization ─────────
 
 #[test]

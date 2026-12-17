@@ -529,6 +529,7 @@ jobs:
   #   sharded    -> generated_sharded_scaffold_cargo_checks
   #   searchable -> generated_searchable_scaffold_cargo_checks
   #   passkeys   -> generated_auth_passkeys_cargo_checks
+  #   auth-full  -> generated_auth_full_cargo_checks
   #   live       -> generated_live_scaffold_cargo_checks
   #   live-owner       -> generated_live_owner_scaffold_cargo_checks
   #   sharded-owner    -> generated_sharded_owner_scaffold_cargo_checks
@@ -560,6 +561,11 @@ jobs:
             test: generated_searchable_scaffold_cargo_checks
           - name: passkeys
             test: generated_auth_passkeys_cargo_checks
+          # This leg uses `--totp --passkeys --magic-link`, which adds every
+          # secret column. It also runs the JSON and `Debug` tests of the
+          # generated user model.
+          - name: auth-full
+            test: generated_auth_full_cargo_checks
           - name: live
             test: generated_live_scaffold_cargo_checks
           - name: live-owner
@@ -591,8 +597,8 @@ jobs:
       - name: Pre-fetch TOTP deps (absent from workspace Cargo.lock)
         # totp-rs is not a workspace dep, so it is absent from the workspace
         # Cargo.lock. Pre-fetching it here puts it in the cargo registry before
-        # the auth gate runs. Only the totp leg needs it.
-        if: matrix.variant.name == 'totp'
+        # the auth gate runs. Only the totp and auth-full legs need it.
+        if: matrix.variant.name == 'totp' || matrix.variant.name == 'auth-full'
         run: cargo xtask conformance prefetch-totp
 
       - name: ${{ matrix.variant.test }}

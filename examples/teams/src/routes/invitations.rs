@@ -381,7 +381,7 @@ enum Joiner {
         /// verified against the *submitted* password rather than blindly
         /// adopted.
         password: String,
-        password_hash: String,
+        password_hash: autumn_web::auth::PasswordDigest,
     },
 }
 

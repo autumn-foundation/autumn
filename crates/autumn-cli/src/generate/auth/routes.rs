@@ -129,7 +129,7 @@ pub(super) fn render_routes_file(
 //!   docs/guide/session-management.md.
 
 use autumn_web::auth::{{
-    RememberConfig, RememberDecision, RememberRecord, build_remember_clear_cookie,
+    PasswordDigest, RememberConfig, RememberDecision, RememberRecord, build_remember_clear_cookie,
     build_remember_cookie, evaluate_remember, generate_remember_credential, generate_token,
     hash_password, hash_remember_token, parse_remember_cookie_value, verify_password,
 }};
@@ -333,7 +333,7 @@ pub async fn issue_remember_cookie(
     let row = New{pascal_name}RememberToken {{
         series: cred.series.clone(),
         user_id: {snake_name}_id,
-        token_hash: hash_remember_token(&cred.token),
+        token_hash: hash_remember_token(&cred.token).into(),
         expires_at: remember_expiry(config, autumn_web::time::ambient_now()),
         ip: ip.to_string(),
         user_agent,
@@ -372,8 +372,11 @@ async fn revoke_remember_from_cookie(
 fn to_remember_record(r: &{pascal_name}RememberToken) -> RememberRecord {{
     RememberRecord {{
         series: r.series.clone(),
-        token_hash: r.token_hash.clone(),
-        previous_token_hash: r.previous_token_hash.clone(),
+        token_hash: r.token_hash.expose_secret().to_owned(),
+        previous_token_hash: r
+            .previous_token_hash
+            .as_ref()
+            .map(|h| h.expose_secret().to_owned()),
         rotated_at: r
             .rotated_at
             .and_then(|t| autumn_web::time::tz::TimeZone::UTC.to_timestamp(t).ok()),
@@ -502,7 +505,7 @@ pub async fn remember_me(
             let affected = match rotate_remember_token(
                 &mut *conn,
                 &series,
-                &row.token_hash,
+                row.token_hash.expose_secret(),
                 &new_hash,
                 new_expiry,
                 autumn_web::time::tz::TimeZone::UTC.to_datetime(now),
@@ -631,7 +634,7 @@ pub async fn build_session_row(
     let parsed = autumn_web::user_agent::parse_user_agent(&user_agent);
     New{pascal_name}Session {{
         user_id: {snake_name}_id,
-        token_digest: session_token_digest(session).await,
+        token_digest: session_token_digest(session).await.into(),
         ip: ip.to_string(),
         user_agent,
         ua_family: parsed.family,
@@ -797,6 +800,8 @@ fn sessions_list_fragment(
     csrf_field: Option<&CsrfFormField>,
 ) -> Markup {{
     let csrf_name = csrf_field.map_or("_csrf", |f| f.0.as_str());
+    // Compare as `TokenDigest`: the compare is constant time.
+    let current_digest = autumn_web::auth::TokenDigest::new(current_digest);
     html! {{
         div id="session-list" {{
             @if sessions.is_empty() && remember_chains.is_empty() {{
@@ -1184,7 +1189,7 @@ pub async fn signup(
         password_digest,
         reset_token_digest: None,
         reset_token_expires_at: None,
-        confirm_token_digest: Some(confirm_digest),
+        confirm_token_digest: Some(confirm_digest.into()),
         confirm_token_expires_at: Some(confirm_expires_at),
     }};
 
@@ -1341,10 +1346,10 @@ pub async fn login(
     // response latency is indistinguishable from a wrong-password attempt
     // on a real account.
     const DUMMY_HASH: &str = "$2b$12$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let dummy_digest = PasswordDigest::new(DUMMY_HASH);
     let password_hash = found_{snake_name}
         .as_ref()
-        .map(|u| u.password_digest.as_str())
-        .unwrap_or(DUMMY_HASH);
+        .map_or(&dummy_digest, |u| &u.password_digest);
     let password_ok = verify_password(&form.password, password_hash).await.unwrap_or(false);
 
     // ── Account lockout policy ────────────────────────────────────────────────

@@ -148,7 +148,7 @@ mod tests {
         let user = User {
             id: 42,
             username: "ferris".to_string(),
-            password_hash: "hashed".to_string(),
+            password_hash: "hashed".to_string().into(),
             karma: 0,
             role: "user".to_string(),
             created_at: autumn_web::time::civil::DateTime::constant(1970, 1, 1, 0, 0, 0, 0),

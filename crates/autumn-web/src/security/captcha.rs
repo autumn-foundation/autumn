@@ -100,7 +100,9 @@ pub enum CaptchaProviderKind {
 /// secret_key = "..."                 # server-side secret (use AUTUMN_BOT_PROTECTION__SECRET_KEY env var)
 /// dev_bypass = false
 /// ```
-#[derive(Debug, Clone, Default, Deserialize)]
+///
+/// `Debug` hides `secret_key`.
+#[derive(Clone, Default, Deserialize)]
 pub struct BotProtectionConfig {
     /// Wire the bot-protection middleware globally. Default: `false`.
     ///
@@ -141,6 +143,22 @@ pub struct BotProtectionConfig {
     /// Default: `false`.
     #[serde(default)]
     pub dev_bypass: bool,
+}
+
+impl std::fmt::Debug for BotProtectionConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BotProtectionConfig")
+            .field("enabled", &self.enabled)
+            .field("provider", &self.provider)
+            .field("site_key", &self.site_key)
+            .field(
+                "secret_key",
+                &self.secret_key.as_ref().map(|_| format_args!("<redacted>")),
+            )
+            .field("form_field", &self.form_field)
+            .field("dev_bypass", &self.dev_bypass)
+            .finish()
+    }
 }
 
 impl BotProtectionConfig {
@@ -937,6 +955,18 @@ mod tests {
 
     async fn ok_handler() -> &'static str {
         "ok"
+    }
+
+    #[test]
+    fn config_debug_hides_the_secret_key() {
+        let config = BotProtectionConfig {
+            site_key: Some("public-site-key".to_owned()),
+            secret_key: Some("private-secret-key".to_owned()),
+            ..BotProtectionConfig::default()
+        };
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("private-secret-key"), "{debug}");
+        assert!(debug.contains("public-site-key"), "{debug}");
     }
 
     fn router_with_layer(layer: BotProtectionLayer) -> Router {
