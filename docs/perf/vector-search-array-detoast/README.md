@@ -116,6 +116,7 @@ must return the same ids in the same order with the same score text.
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 5,000 | 220 | 4 | 4,064 | 4,064 | 0 |
 | 20,000 | 220 | 4 | 4,088 | 4,088 | 0 |
+| 80,000 | 220 | 4 | 4,148 | 4,148 | 0 |
 
 Output: `equivalence-*.txt`.
 
