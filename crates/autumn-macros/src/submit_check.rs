@@ -389,6 +389,39 @@ mod tests {
     }
 
     #[test]
+    fn a_fallible_input_is_named_by_its_payload() {
+        let f: syn::ItemFn = syn::parse_quote! {
+            async fn h(b: Result<Valid<Json<A>>, Rejection>, r: &'static str, t: (u8, u8)) {}
+        };
+        let out = emit(&f, &guard(None, true), &quote! {});
+        let assertions = out.assertions.to_string();
+        assert!(
+            assertions.contains("input `A` of route `h`"),
+            "{assertions}"
+        );
+        assert!(
+            out.inputs.to_string().contains(r#"doc ("(u8, u8)""#),
+            "{}",
+            out.inputs
+        );
+    }
+
+    #[test]
+    fn a_combined_guard_is_described_in_full() {
+        let f: syn::ItemFn = syn::parse_quote! { async fn h(v: Valid<Json<A>>) {} };
+        let g = Guard {
+            secured_roles: Some(Vec::new()),
+            authorize: vec![("update".to_owned(), "Post".to_owned())],
+            public: false,
+        };
+        let out = emit(&f, &g, &quote! {}).assertions.to_string();
+        assert!(
+            out.contains(r#"than `#[secured]` and `#[authorize(\"update\", resource = Post)]`"#),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn type_display_keeps_words_apart() {
         let ty: syn::Type = syn::parse_quote! { <T as Tr>::A };
         assert_eq!(type_display(&ty), "<T as Tr>::A");

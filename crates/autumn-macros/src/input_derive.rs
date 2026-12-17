@@ -361,6 +361,46 @@ mod tests {
                 quote! { #[input(submit = public, submit = secured)] struct A; },
                 "set twice",
             ),
+            (
+                quote! { #[input(public)] struct A; },
+                "expected `submit = …`",
+            ),
+            (
+                quote! { #[input(submit = unchecked, reason = "a", reason = "b")] struct A; },
+                "`reason` is set twice",
+            ),
+            (
+                quote! { #[input(submit = unchecked, reason = why)] struct A; },
+                "`reason` must be a string literal",
+            ),
+            (
+                quote! { #[input(submit = anyone("x"))] struct A; },
+                "unknown submit level",
+            ),
+            (
+                quote! { #[input(submit = (secured)("x"))] struct A; },
+                "unknown submit level",
+            ),
+            (
+                quote! { #[input(submit = 1)] struct A; },
+                "unknown submit level",
+            ),
+            (
+                quote! { #[input(submit = authorize(update, resource = Post))] struct A; },
+                "authorize(\\\"action\\\"",
+            ),
+            (
+                quote! { #[input(submit = authorize(" ", resource = Post))] struct A; },
+                "the action must not be blank",
+            ),
+            (
+                quote! { #[input(submit = authorize("update", Post))] struct A; },
+                "authorize(\\\"action\\\"",
+            ),
+            (
+                quote! { #[input(submit = authorize("update", resource = 1))] struct A; },
+                "authorize(\\\"action\\\"",
+            ),
         ];
         for (tokens, needle) in cases {
             let out = expand(tokens.clone());
