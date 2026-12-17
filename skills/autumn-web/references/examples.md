@@ -619,6 +619,25 @@ autumn-web = { version = "0.12", features = ["test-support"] }
 Use `TestApp`, `TestClient`, `TestResponse`, and `TestDb` from
 `autumn_web::test`. Doctests are still important because they compile public
 examples from an external-consumer context.
+For a DB test, give each test its own migrated database:
+
+```rust
+use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
+use autumn_web::test::{TestApp, TestDb};
+
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn creates_a_post() {
+    let client = TestApp::new()
+        .routes(routes![create_post])
+        .with_isolated_db(TestDb::isolated(&MIGRATIONS).await)
+        .build();
+    client.post("/posts").form("title=Hi").send().await.assert_success();
+}
+```
+
 `TestResponse` also supports CSS-selector assertions such as
 `assert_selector`, `assert_no_selector`, `assert_selector_count`,
 `assert_text`, `assert_text_contains`, and `assert_attr`.
