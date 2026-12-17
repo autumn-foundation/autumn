@@ -135,3 +135,74 @@ async fn reset_table_rejects_an_empty_name() {
     let db = TestDb::new().await;
     db.reset_table("").await;
 }
+
+const MIGRATIONS: autumn_web::migrate::EmbeddedMigrations =
+    autumn_web::migrate::embed_migrations!("tests/fixtures/isolated_db_migrations_sqlite");
+
+async fn count_in(
+    pool: &diesel_async::pooled_connection::deadpool::Pool<autumn_web::db::RuntimeConnection>,
+    table: &str,
+) -> i64 {
+    let mut conn = pool.get().await.expect("connection");
+    diesel::sql_query(format!("SELECT COUNT(*) AS n FROM {table}"))
+        .get_result::<Count>(&mut *conn)
+        .await
+        .expect("count")
+        .n
+}
+
+#[tokio::test]
+async fn isolated_database_is_migrated_and_empty() {
+    let db = TestDb::isolated(&MIGRATIONS).await;
+    assert!(db.url().starts_with("sqlite://"), "{}", db.url());
+    assert_eq!(count_in(&db.pool(), "accounts").await, 0);
+    assert_eq!(count_in(&db.pool(), "notes").await, 0);
+    assert_eq!(count_in(&db.pool(), "__diesel_schema_migrations").await, 2);
+}
+
+#[tokio::test]
+async fn isolated_databases_take_the_same_unique_key() {
+    let a = TestDb::isolated(&MIGRATIONS).await;
+    let b = TestDb::isolated(&MIGRATIONS).await;
+    assert_ne!(a.name(), b.name());
+    a.execute_sql("INSERT INTO accounts (email) VALUES ('same@example.com')")
+        .await;
+    b.execute_sql("INSERT INTO accounts (email) VALUES ('same@example.com')")
+        .await;
+    assert_eq!(count_in(&a.pool(), "accounts").await, 1);
+    assert_eq!(count_in(&b.pool(), "accounts").await, 1);
+}
+
+#[tokio::test]
+async fn dropping_an_isolated_database_removes_its_file() {
+    let db = TestDb::isolated(&MIGRATIONS).await;
+    let path = db.url().trim_start_matches("sqlite://").to_owned();
+    assert!(std::path::Path::new(&path).exists());
+    drop(db);
+    assert!(!std::path::Path::new(&path).exists());
+}
+
+#[tokio::test]
+async fn test_app_takes_an_isolated_database() {
+    use autumn_web::prelude::*;
+
+    #[get("/accounts")]
+    async fn accounts(mut db: Db) -> AutumnResult<String> {
+        let n = diesel::sql_query("SELECT COUNT(*) AS n FROM accounts")
+            .get_result::<Count>(&mut *db)
+            .await?
+            .n;
+        Ok(n.to_string())
+    }
+
+    let client = autumn_web::test::TestApp::new()
+        .routes(routes![accounts])
+        .with_isolated_db(TestDb::isolated(&MIGRATIONS).await)
+        .build();
+    client
+        .get("/accounts")
+        .send()
+        .await
+        .assert_ok()
+        .assert_body_eq("0");
+}

@@ -17,7 +17,7 @@ test suite fast.
 | [`TestApp`] | Boot a fully-wired Autumn app in-process | `@SpringBootTest` |
 | [`TestClient`] | Fluent HTTP request builder (with a cookie jar + `acting_as` / `log_out` auth helpers) | `MockMvc` / `WebTestClient` |
 | [`TestResponse`] | Response with chainable assertion helpers | `MvcResult` |
-| [`TestDb`] | Shared Postgres testcontainer | `@DataJpaTest` |
+| [`TestDb`] | Postgres testcontainer; one isolated database per test | `@DataJpaTest` |
 
 [`TestApp`]: https://docs.rs/autumn-web/latest/autumn_web/test/struct.TestApp.html
 [`TestClient`]: https://docs.rs/autumn-web/latest/autumn_web/test/struct.TestClient.html
@@ -321,8 +321,8 @@ mismatch instead of dumping raw markup.
 ## Database integration tests
 
 For tests that need a real database, `TestDb` wraps a Postgres testcontainer.
-The container starts once per test binary and is shared across all tests —
-no one-container-per-test overhead.
+The container starts once per test binary. Each test gets a database of its
+own, so tests that run in parallel do not see each other's rows.
 
 ### 1  Add the dev-dependency
 
@@ -333,11 +333,11 @@ autumn-web = { version = "0.12", features = ["test-support"] }
 serde_json = "1"
 ```
 
-Replace `"0.4"` with whatever version you have in `[dependencies]` (or omit
-`version` entirely and rely on Cargo's workspace resolution).
+Use the version you have in `[dependencies]` (or omit `version` and rely on
+Cargo's workspace resolution).
 
 The `test-support` feature activates `TestDb`. No other dev-dependency is
-needed; `diesel`, `diesel-async`, `serde`, and `tokio` are already in your
+needed; `diesel`, `diesel-async`, `diesel_migrations`, `serde`, and `tokio` are already in your
 `[dependencies]`.
 
 ### 2  Define your schema and handlers inline
@@ -350,11 +350,15 @@ temp-file SQLite database instead. The API is the same.
 
 ```rust
 // tests/integration_test.rs
+use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
 use autumn_web::prelude::*;
 use autumn_web::test::{TestApp, TestDb};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
+
+// The app's own `migrations/` directory.
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
 diesel::table! {
     posts (id) {
@@ -393,34 +397,29 @@ async fn create_post(mut db: Db, Json(body): Json<NewPost>) -> AutumnResult<Json
 }
 ```
 
-### 3  Spin up the container and run your test
+### 3  Give each test its own database
+
+`TestDb::isolated(&MIGRATIONS)` returns an `IsolatedDb`: a new database with
+every migration applied and no rows.
+
+- The first call runs the migrations into a template database.
+- Each call then copies the template (`CREATE DATABASE … TEMPLATE`). The copy
+  takes milliseconds.
+- The database is dropped when the handle drops.
+- If a later run uses the same server, its first call drops the databases that
+  an earlier run left.
+
+`TestApp::with_isolated_db` attaches it in one line. The client keeps the
+handle, so the database lives as long as the client.
 
 ```rust
-async fn setup() -> diesel_async::pooled_connection::deadpool::Pool<
-    diesel_async::AsyncPgConnection
-> {
-    let db = TestDb::shared().await;           // shared container — starts once
-    db.execute_sql(
-        "CREATE TABLE IF NOT EXISTS posts (
-            id BIGSERIAL PRIMARY KEY,
-            title TEXT NOT NULL,
-            slug  TEXT NOT NULL DEFAULT '',
-            body  TEXT NOT NULL DEFAULT '',
-            published BOOLEAN NOT NULL DEFAULT false
-        )",
-    ).await;
-    db.execute_sql("TRUNCATE posts RESTART IDENTITY").await;
-    db.pool()
-}
-
 /// DB round-trip: create a post, then verify it appears in the listing.
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn create_post_round_trip() {
-    let pool = setup().await;
     let client = TestApp::new()
         .routes(routes![list_published, create_post])
-        .with_db(pool)
+        .with_isolated_db(TestDb::isolated(&MIGRATIONS).await)
         .build();
 
     // Initially empty
@@ -452,6 +451,53 @@ async fn create_post_round_trip() {
         });
 }
 ```
+
+To seed rows or query directly, keep the handle and pass its pool:
+
+```rust
+let db = TestDb::isolated(&MIGRATIONS).await;
+db.execute_sql("INSERT INTO posts (title, slug, body) VALUES ('a', 'a', '')").await;
+let client = TestApp::new().routes(routes![list_published]).with_db(db.pool()).build();
+```
+
+Notes:
+
+- **Several migration sets.** Give a list. The sets run in order:
+  `TestDb::isolated(&[&FRAMEWORK_MIGRATIONS, &MIGRATIONS])`. Lists with
+  different migration names get different templates.
+- **SQLite.** `TestDb::isolated` is the same call. Each database is a new
+  temp file with the migrations run. Give migrations that are written for the
+  backend.
+- **Own container.** Keep the server handle while you use the database:
+  `let server = TestDb::new().await; let db = server.create_isolated(&MIGRATIONS).await;`.
+
+#### Shared database (`TestDb::shared`)
+
+`TestDb::shared().await` gives one database to every test in the binary.
+Tests that run in parallel write to the same tables, so a test can pass or
+fail because of what ran beside it. Use it only for tests that run one at a
+time (`--test-threads=1`), and reset the tables in each test:
+
+```rust
+let db = TestDb::shared().await;
+db.execute_sql("CREATE TABLE IF NOT EXISTS posts (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL)").await;
+db.reset_table("posts").await; // TRUNCATE posts RESTART IDENTITY
+```
+
+#### Transaction mode (Postgres)
+
+`TestApp::with_transactional_db(url)` gives the app one connection to `url`,
+inside a transaction that is never committed. `url` must point at a migrated
+database. It costs less than a new database, but the writes are visible only
+on that one connection. Do not use it when the code under test:
+
+- opens its own connection (background jobs, a second pool);
+- uses `LISTEN/NOTIFY` (a notification is sent only on commit);
+- takes advisory locks and expects them to be released at commit;
+- runs migrations or other DDL that must commit.
+
+Use `TestDb::isolated` for those tests. On SQLite, `with_transactional_db`
+gives a plain pool with no rollback.
 
 ### 4  Run the tests
 
@@ -551,8 +597,7 @@ Use `.create(&pool)` when a test needs a real DB row:
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn post_appears_in_listing() {
-    let db = TestDb::shared().await;
-    // (run CREATE TABLE ... first)
+    let db = TestDb::isolated(&MIGRATIONS).await;
 
     let post = Post::factory()
         .title("TDD post")
@@ -609,7 +654,7 @@ let comment = Comment::factory().post_id(post.id).body("Nice!").create(&pool).aw
 |----------|---------|
 | No-DB smoke test | `TestApp::new().routes(routes![...]).build()` |
 | Custom config | `.config(AutumnConfig { … })` or `.profile("staging")` |
-| With database | `.with_db(TestDb::shared().await.pool())` |
+| With database | `.with_isolated_db(TestDb::isolated(&MIGRATIONS).await)` |
 | Authorization | `.policy(MyPolicy).scope(MyScope)` |
 | Authenticated request | `client.acting_as(user_id).await` (then `client.log_out()`) |
 | Custom middleware | `.layer(MyLayer)` |

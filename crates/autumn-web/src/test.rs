@@ -37,7 +37,7 @@
 //! | [`TestApp`] | `@SpringBootTest` | Boot a fully-configured app for testing |
 //! | [`TestClient`] | `MockMvc` / `WebTestClient` | Fluent HTTP request builder |
 //! | [`TestResponse`] | `MvcResult` | Response with assertion helpers |
-//! | `TestDb` | `@DataJpaTest` | Shared Postgres testcontainer with pool |
+//! | `TestDb` | `@DataJpaTest` | Postgres testcontainer; one isolated database per test |
 //!
 //! # Structural HTML assertions
 //!
@@ -136,11 +136,12 @@
 //! Pair it with `TestDb` for a self-contained DB test:
 //!
 //! ```rust,ignore
+//! const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+//!
 //! #[tokio::test]
 //! #[ignore = "requires Docker (testcontainers)"]
 //! async fn note_round_trip() {
-//!     let db = TestDb::shared().await;
-//!     // run CREATE TABLE ... against db.pool() first, then:
+//!     let db = TestDb::isolated(&MIGRATIONS).await;
 //!     let note = Note::factory().title("TDD").create(&db.pool()).await;
 //!     assert!(note.id > 0);
 //!     assert_eq!(note.title, "TDD");
@@ -149,18 +150,21 @@
 //!
 //! # Database testing
 //!
-//! For tests that need a real database, use `TestDb` to share a single
-//! Postgres container across your test suite (rather than one per test):
+//! For tests that need a real database, use `TestDb`. `TestDb::shared` starts
+//! one Postgres container per test binary. `TestDb::isolated` gives each test
+//! a database of its own in it, copied from a template that has the
+//! migrations applied:
 //!
 //! ```rust,ignore
 //! use autumn_web::test::{TestApp, TestDb};
 //!
+//! const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+//!
 //! #[tokio::test]
 //! async fn creates_user_in_db() {
-//!     let db = TestDb::shared().await;
 //!     let client = TestApp::new()
 //!         .routes(routes![create_user, get_user])
-//!         .with_db(db.pool())
+//!         .with_isolated_db(TestDb::isolated(&MIGRATIONS).await)
 //!         .build();
 //!
 //!     client.post("/users")
@@ -741,6 +745,9 @@ pub struct TestApp {
     transactional: bool,
     #[cfg(feature = "db")]
     transactional_url: Option<String>,
+    /// The database from [`TestApp::with_isolated_db`]. The client keeps it.
+    #[cfg(all(feature = "db", feature = "test-support"))]
+    isolated_db: Option<IsolatedDb>,
     /// Deferred policy / scope registrations applied during
     /// [`TestApp::build`].
     policy_registrations: Vec<TestPolicyRegistration>,
@@ -869,6 +876,8 @@ impl TestApp {
             transactional: false,
             #[cfg(feature = "db")]
             transactional_url: None,
+            #[cfg(all(feature = "db", feature = "test-support"))]
+            isolated_db: None,
             policy_registrations: Vec::new(),
             forbidden_response_override: None,
             #[cfg(feature = "mail")]
@@ -1264,6 +1273,8 @@ impl TestApp {
             session_signing_keys: None,
             fault_ledger: None,
             observed_server_errors: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            #[cfg(all(feature = "db", feature = "test-support"))]
+            _isolated_db: None,
         }
     }
 
@@ -1925,6 +1936,18 @@ impl TestApp {
     #[must_use]
     pub fn with_db(mut self, pool: Pool<crate::db::RuntimeConnection>) -> Self {
         self.pool = Some(pool);
+        self
+    }
+
+    /// Attach an isolated database from [`TestDb::isolated`].
+    ///
+    /// The app uses its pool. The client keeps the handle, so the database
+    /// is dropped with the client.
+    #[cfg(all(feature = "db", feature = "test-support"))]
+    #[must_use]
+    pub fn with_isolated_db(mut self, db: IsolatedDb) -> Self {
+        self.pool = Some(db.pool());
+        self.isolated_db = Some(db);
         self
     }
 
@@ -2781,6 +2804,8 @@ impl TestApp {
             session_signing_keys,
             fault_ledger,
             observed_server_errors: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            #[cfg(all(feature = "db", feature = "test-support"))]
+            _isolated_db: self.isolated_db,
         }
     }
 }
@@ -2882,6 +2907,10 @@ pub struct TestClient {
     /// once the 5xx the test actually observed have reached the ledger. Only
     /// incremented while a ledger exists.
     observed_server_errors: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// The database from [`TestApp::with_isolated_db`]. Declared last, so it
+    /// drops after every field that holds its pool.
+    #[cfg(all(feature = "db", feature = "test-support"))]
+    _isolated_db: Option<IsolatedDb>,
 }
 
 /// A cookie stored in the jar: its value plus an optional absolute expiry.
@@ -4664,6 +4693,10 @@ impl crate::interceptor::DbConnectionInterceptor for ComposedDbInterceptor {
 
 // ── TestDb ─────────────────────────────────────────────────────
 
+/// The thread name of [`pool_runtime`].
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+const POOL_THREAD_NAME: &str = "autumn-testdb-pool";
+
 /// The runtime that drives every [`TestDb`] connection.
 ///
 /// An `AsyncPgConnection` spawns the task that drives its socket on the
@@ -4679,7 +4712,7 @@ fn pool_runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
-            .thread_name("autumn-testdb-pool")
+            .thread_name(POOL_THREAD_NAME)
             .enable_all()
             .build()
             .expect("failed to start the TestDb connection runtime")
@@ -4711,8 +4744,8 @@ fn establish_on_pool_runtime(
 ///
 /// Rather than spinning up a new container per test (slow!), `TestDb`
 /// provides a shared container that all tests in a binary can reuse.
-/// This mirrors Spring Boot's `@Testcontainers` with `@Container` +
-/// `static` pattern.
+/// [`TestDb::isolated`] gives each test a database of its own in that
+/// container. Use it by default. With it, parallel tests do not share rows.
 ///
 /// Requires the `test-support` feature (and `db`):
 ///
@@ -4726,16 +4759,16 @@ fn establish_on_pool_runtime(
 /// ```rust,ignore
 /// use autumn_web::test::{TestApp, TestDb};
 ///
+/// const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+///
 /// #[tokio::test]
 /// #[ignore = "requires Docker"]
 /// async fn db_test() {
-///     let db = TestDb::shared().await;
 ///     let client = TestApp::new()
 ///         .routes(routes![my_handler])
-///         .with_db(db.pool())
+///         .with_isolated_db(TestDb::isolated(&MIGRATIONS).await)
 ///         .build();
 ///
-///     // Run migrations or seed data via db.pool()
 ///     client.get("/data").send().await.assert_ok();
 /// }
 /// ```
@@ -4744,16 +4777,29 @@ pub struct TestDb {
     _container: testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
     pool: Pool<AsyncPgConnection>,
     url: String,
+    /// The URL without a database name.
+    server_url: String,
+    /// The templates of this server. Locked while a template is built.
+    templates: tokio::sync::Mutex<TemplateState>,
+}
+
+/// The templates that [`TestDb::create_isolated`] built on one server.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+#[derive(Default)]
+struct TemplateState {
+    /// True after the stale databases of an earlier run are dropped.
+    swept: bool,
+    /// The names of the templates that are ready.
+    ready: std::collections::HashSet<String>,
 }
 
 #[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
 impl TestDb {
     /// Start a new Postgres testcontainer and create a connection pool.
     ///
-    /// For most test suites, prefer [`TestDb::shared()`] to reuse a
-    /// single container across all tests.
+    /// For most test suites, use [`TestDb::isolated`]. It reuses one
+    /// container and gives each test a database of its own.
     pub async fn new() -> Self {
-        use diesel_async::pooled_connection::{AsyncDieselConnectionManager, ManagerConfig};
         use testcontainers::runners::AsyncRunner;
         use testcontainers_modules::postgres::Postgres;
 
@@ -4770,23 +4816,16 @@ impl TestDb {
             .get_host_port_ipv4(5432)
             .await
             .expect("failed to build test router");
-        let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-
-        let mut manager_config = ManagerConfig::<AsyncPgConnection>::default();
-        manager_config.custom_setup = Box::new(establish_on_pool_runtime);
-        let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new_with_config(
-            &url,
-            manager_config,
-        );
-        let pool = Pool::builder(manager)
-            .max_size(5)
-            .build()
-            .expect("failed to build connection pool");
+        let server_url = format!("postgres://postgres:postgres@{host}:{port}");
+        let url = format!("{server_url}/postgres");
+        let pool = test_pool(&url);
 
         Self {
             _container: container,
             pool,
             url,
+            server_url,
+            templates: tokio::sync::Mutex::default(),
         }
     }
 
@@ -4832,12 +4871,7 @@ impl TestDb {
     ///     .await;
     /// ```
     pub async fn execute_sql(&self, sql: &str) {
-        use diesel_async::RunQueryDsl;
-        let mut conn = self.pool.get().await.expect("failed to get connection");
-        diesel::sql_query(sql)
-            .execute(&mut *conn)
-            .await
-            .unwrap_or_else(|e| panic!("SQL execution failed: {e}\nSQL: {sql}"));
+        execute_on(&self.pool, sql).await;
     }
 
     /// Empty `table` and restart its id sequence (`TRUNCATE … RESTART IDENTITY`).
@@ -4851,6 +4885,331 @@ impl TestDb {
         assert_plain_identifier(table);
         self.execute_sql(&format!("TRUNCATE \"{table}\" RESTART IDENTITY"))
             .await;
+    }
+
+    /// Get a new empty database with `migrations` applied, in the shared container.
+    ///
+    /// The first call for a migration list builds a template database. Each
+    /// call then copies the template (`CREATE DATABASE … TEMPLATE`), which
+    /// takes milliseconds. The database is dropped when the handle drops.
+    ///
+    /// Give one set (`&MIGRATIONS`) or a list that runs in order
+    /// (`&[&FRAMEWORK_MIGRATIONS, &MIGRATIONS]`). The template is keyed by
+    /// the migration names. Two lists with the same names share a template.
+    ///
+    /// ```rust,ignore
+    /// const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+    ///
+    /// let db = TestDb::isolated(&MIGRATIONS).await;
+    /// let client = TestApp::new().routes(routes![h]).with_isolated_db(db).build();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the container does not start, a migration fails, or the
+    /// database cannot be made.
+    pub async fn isolated<M: MigrationSets + ?Sized>(migrations: &M) -> IsolatedDb {
+        Self::shared().await.create_isolated(migrations).await
+    }
+
+    /// Get a new empty database with `migrations` applied, on this server.
+    ///
+    /// [`TestDb::isolated`] calls this on the shared container. Keep `self`
+    /// while the database is in use. The first call on a server drops the
+    /// databases that an earlier run on the same server left
+    /// (`autumn_test_<n>` and `autumn_test_template_<hash>`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if a migration fails or the database cannot be made.
+    pub async fn create_isolated<M: MigrationSets + ?Sized>(&self, migrations: &M) -> IsolatedDb {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+
+        let template = self.ensure_template(&migrations.sets()).await;
+        let name = format!("autumn_test_{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        create_database_from(&self.pool, &name, &template).await;
+        let url = format!("{}/{name}", self.server_url);
+        IsolatedDb {
+            pool: test_pool(&url),
+            admin: self.pool.clone(),
+            name,
+            url,
+        }
+    }
+
+    /// Build the template for `sets` once, and return its name.
+    async fn ensure_template(&self, sets: &[&crate::migrate::EmbeddedMigrations]) -> String {
+        let template = template_name(sets);
+        let mut state = self.templates.lock().await;
+        if !state.swept {
+            drop_stale_databases(&self.pool).await;
+            state.swept = true;
+        }
+        if !state.ready.contains(&template) {
+            // A failed migration in an earlier call can leave a part-built template.
+            drop_database(&self.pool, &template).await;
+            self.execute_sql(&format!("CREATE DATABASE {}", quote_ident(&template)))
+                .await;
+            let url = format!("{}/{template}", self.server_url);
+            // The migration connection closes before this returns, so no
+            // session stays on the template while it is copied.
+            for set in sets {
+                crate::migrate::run_pending(&url, crate::migrate::EmbeddedMigrationsRef(set))
+                    .unwrap_or_else(|e| panic!("failed to migrate the test template: {e}"));
+            }
+            // No new session (autovacuum included) can then block a copy.
+            self.execute_sql(&format!(
+                "ALTER DATABASE {} ALLOW_CONNECTIONS false",
+                quote_ident(&template)
+            ))
+            .await;
+            state.ready.insert(template.clone());
+        }
+        template
+    }
+}
+
+/// A pool for one test database. Connections open on [`pool_runtime`].
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+fn test_pool(url: &str) -> Pool<AsyncPgConnection> {
+    use diesel_async::pooled_connection::{AsyncDieselConnectionManager, ManagerConfig};
+
+    let mut manager_config = ManagerConfig::<AsyncPgConnection>::default();
+    manager_config.custom_setup = Box::new(establish_on_pool_runtime);
+    let manager =
+        AsyncDieselConnectionManager::<AsyncPgConnection>::new_with_config(url, manager_config);
+    Pool::builder(manager)
+        .max_size(5)
+        .build()
+        .expect("failed to build connection pool")
+}
+
+/// Run `sql` on a connection from `pool`.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+async fn try_execute_on(pool: &Pool<AsyncPgConnection>, sql: &str) -> Result<(), String> {
+    let mut conn = pool.get().await.map_err(|e| e.to_string())?;
+    diesel::sql_query(sql)
+        .execute(&mut *conn)
+        .await
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Run `sql` on a connection from `pool`, and panic if it fails.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+async fn execute_on(pool: &Pool<AsyncPgConnection>, sql: &str) {
+    try_execute_on(pool, sql)
+        .await
+        .unwrap_or_else(|e| panic!("SQL execution failed: {e}\nSQL: {sql}"));
+}
+
+/// Quote a Postgres identifier.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// The template name for a migration list: a hash of every migration name.
+///
+/// Two lists with the same migration names share a template.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+fn template_name(sets: &[&crate::migrate::EmbeddedMigrations]) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for set in sets {
+        let names = crate::migrate::migration_versions_and_names::<diesel::pg::Pg, _>(
+            &crate::migrate::EmbeddedMigrationsRef(set),
+        )
+        .unwrap_or_else(|e| panic!("failed to read the migration names: {e}"));
+        names.len().hash(&mut hasher);
+        for (_, name) in names {
+            name.hash(&mut hasher);
+        }
+    }
+    format!("autumn_test_template_{:016x}", hasher.finish())
+}
+
+/// Copy `template` to a new database `name`.
+///
+/// Postgres refuses the copy while a session is on the template, for example
+/// a migration session that is still closing. It tries again for at most
+/// 2 seconds. The retry runs on [`pool_runtime`], so the caller's runtime
+/// needs no timer.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+async fn create_database_from(admin: &Pool<AsyncPgConnection>, name: &str, template: &str) {
+    const ATTEMPTS: u32 = 20;
+
+    let admin = admin.clone();
+    let sql = format!(
+        "CREATE DATABASE {} TEMPLATE {}",
+        quote_ident(name),
+        quote_ident(template)
+    );
+    let copied = pool_runtime().spawn(async move {
+        let mut attempt = 1;
+        loop {
+            match try_execute_on(&admin, &sql).await {
+                Ok(()) => return Ok(()),
+                Err(e) if attempt < ATTEMPTS && e.contains("being accessed by other users") => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                Err(e) => return Err(format!("SQL execution failed: {e}\nSQL: {sql}")),
+            }
+        }
+    });
+    match copied.await {
+        Ok(Ok(())) => {}
+        Ok(Err(message)) => panic!("{message}"),
+        Err(join_error) => panic!("the database copy task failed: {join_error}"),
+    }
+}
+
+/// Drop every database that this code makes: `autumn_test_<n>` and
+/// `autumn_test_template_<hash>`. Other names are not touched.
+///
+/// Runs once per server, before it holds a database of this run.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+async fn drop_stale_databases(admin: &Pool<AsyncPgConnection>) {
+    #[derive(diesel::QueryableByName)]
+    struct Stale {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        name: String,
+    }
+
+    let mut conn = admin.get().await.expect("failed to get connection");
+    let stale: Vec<Stale> = diesel::sql_query(
+        "SELECT datname AS name FROM pg_database \
+         WHERE datname ~ '^autumn_test_([0-9]+|template_[0-9a-f]{16})$'",
+    )
+    .load(&mut *conn)
+    .await
+    .expect("failed to list the stale test databases");
+    drop(conn);
+    for Stale { name } in stale {
+        drop_database(admin, &name).await;
+    }
+}
+
+/// Drop the database `name`, and end every session on it first.
+///
+/// The image is Postgres 11, which has no `DROP DATABASE … WITH (FORCE)`.
+/// Errors are ignored: the next run drops what is left.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+async fn drop_database(admin: &Pool<AsyncPgConnection>, name: &str) {
+    let ident = quote_ident(name);
+    let literal = name.replace('\'', "''");
+    let _ = try_execute_on(
+        admin,
+        &format!("ALTER DATABASE {ident} ALLOW_CONNECTIONS false"),
+    )
+    .await;
+    let _ = try_execute_on(
+        admin,
+        &format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = '{literal}' AND pid <> pg_backend_pid()"
+        ),
+    )
+    .await;
+    let _ = try_execute_on(admin, &format!("DROP DATABASE IF EXISTS {ident}")).await;
+}
+
+/// One migration set or an ordered list of sets, for [`TestDb::isolated`].
+#[cfg(all(feature = "db", feature = "test-support"))]
+pub trait MigrationSets: Sync {
+    /// The sets, in the order they run.
+    fn sets(&self) -> Vec<&crate::migrate::EmbeddedMigrations>;
+}
+
+#[cfg(all(feature = "db", feature = "test-support"))]
+impl MigrationSets for crate::migrate::EmbeddedMigrations {
+    fn sets(&self) -> Vec<&crate::migrate::EmbeddedMigrations> {
+        vec![self]
+    }
+}
+
+#[cfg(all(feature = "db", feature = "test-support"))]
+impl MigrationSets for [&crate::migrate::EmbeddedMigrations] {
+    fn sets(&self) -> Vec<&crate::migrate::EmbeddedMigrations> {
+        self.to_vec()
+    }
+}
+
+#[cfg(all(feature = "db", feature = "test-support"))]
+impl<const N: usize> MigrationSets for [&crate::migrate::EmbeddedMigrations; N] {
+    fn sets(&self) -> Vec<&crate::migrate::EmbeddedMigrations> {
+        self.to_vec()
+    }
+}
+
+/// A test database of its own, from [`TestDb::isolated`].
+///
+/// It has every migration applied and no rows. Dropping the handle drops the
+/// database. [`TestApp::with_isolated_db`] attaches it to an app.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+pub struct IsolatedDb {
+    pool: Pool<AsyncPgConnection>,
+    /// A pool on the `postgres` database of the same server, for the drop.
+    admin: Pool<AsyncPgConnection>,
+    name: String,
+    url: String,
+}
+
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+impl IsolatedDb {
+    /// Get the connection pool of this database.
+    #[must_use]
+    pub fn pool(&self) -> Pool<AsyncPgConnection> {
+        self.pool.clone()
+    }
+
+    /// Get the connection URL of this database.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Get the name of this database.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Execute raw SQL against this database.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the SQL fails.
+    pub async fn execute_sql(&self, sql: &str) {
+        execute_on(&self.pool, sql).await;
+    }
+}
+
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+impl Drop for IsolatedDb {
+    /// Drop the database and wait for the drop, for at most 30 seconds.
+    ///
+    /// The drop runs on the `TestDb` connection runtime, which is free while
+    /// a test thread waits. A drop on that runtime's own thread does not wait.
+    fn drop(&mut self) {
+        self.pool.close();
+        let admin = self.admin.clone();
+        let name = std::mem::take(&mut self.name);
+        let (done, finished) = std::sync::mpsc::sync_channel::<()>(1);
+        pool_runtime().spawn(async move {
+            drop_database(&admin, &name).await;
+            let _ = done.send(());
+        });
+        if std::thread::current().name() != Some(POOL_THREAD_NAME)
+            && finished
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .is_err()
+        {
+            tracing::warn!("a test database was not dropped in 30 s; the next run drops it");
+        }
     }
 }
 
@@ -4930,6 +5289,37 @@ impl TestDb {
         once.get_or_init(Self::new).await
     }
 
+    /// Get a new tempfile database with `migrations` applied.
+    ///
+    /// The same call as on Postgres. Give migrations that are written for
+    /// `SQLite`. Dropping the handle removes the file.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the file cannot be made or a migration fails.
+    pub async fn isolated<M: MigrationSets + ?Sized>(migrations: &M) -> IsolatedDb {
+        let db = Self::new().await;
+        for set in migrations.sets() {
+            crate::migrate::run_pending_sqlite(&db.url, crate::migrate::EmbeddedMigrationsRef(set))
+                .unwrap_or_else(|e| panic!("failed to migrate the test database: {e}"));
+        }
+        let name = db
+            .path
+            .file_stem()
+            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+        IsolatedDb { db, name }
+    }
+
+    /// The same as [`TestDb::isolated`]. `SQLite` has no server, so `self`
+    /// is not used.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the file cannot be made or a migration fails.
+    pub async fn create_isolated<M: MigrationSets + ?Sized>(&self, migrations: &M) -> IsolatedDb {
+        Self::isolated(migrations).await
+    }
+
     /// Get the database connection pool.
     #[must_use]
     pub fn pool(&self) -> Pool<crate::db::RuntimeConnection> {
@@ -5002,6 +5392,46 @@ impl Drop for TestDb {
     fn drop(&mut self) {
         self.pool.close();
         remove_sqlite_files(&self.path);
+    }
+}
+
+/// A test database of its own, from [`TestDb::isolated`].
+///
+/// On `SQLite` it is a tempfile with every migration applied. Dropping the
+/// handle removes the file. [`TestApp::with_isolated_db`] attaches it to an app.
+#[cfg(all(feature = "db", feature = "test-support", feature = "sqlite"))]
+pub struct IsolatedDb {
+    db: TestDb,
+    name: String,
+}
+
+#[cfg(all(feature = "db", feature = "test-support", feature = "sqlite"))]
+impl IsolatedDb {
+    /// Get the connection pool of this database.
+    #[must_use]
+    pub fn pool(&self) -> Pool<crate::db::RuntimeConnection> {
+        self.db.pool()
+    }
+
+    /// Get the `sqlite://` connection URL of this database.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        self.db.url()
+    }
+
+    /// Get the name of this database: the file name without its extension.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Execute raw SQL against this database.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the SQL fails.
+    pub async fn execute_sql(&self, sql: &str) {
+        self.db.execute_sql(sql).await;
     }
 }
 

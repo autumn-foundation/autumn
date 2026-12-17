@@ -286,20 +286,17 @@ Run `autumn doctor` to check whether a browser is detected:
 
 Each test boots an independent app server on an ephemeral port; the server is
 shut down when the `SystemTestRunner` is dropped. Database state is **not**
-automatically isolated — use the same teardown patterns from the
-[integration tests guide](testing.md):
+automatically isolated. Give each test its own database with
+`TestDb::isolated`, as in the [integration tests guide](testing.md). Keep the
+handle until the runner is dropped:
 
 ```rust
-// Explicit truncate before each browser test
-async fn truncate_todos(pool: &Pool<AsyncPgConnection>) {
-    diesel::delete(todos::table).execute(&mut *pool.get().await.unwrap()).await.unwrap();
-}
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
 #[tokio::test]
 #[ignore = "requires Chromium"]
 async fn add_todo_flow() {
-    let db = TestDb::shared().await;
-    truncate_todos(&db.pool()).await;
+    let db = TestDb::isolated(&MIGRATIONS).await;
 
     let state = AppState::for_test()
         .with_pool(db.pool())

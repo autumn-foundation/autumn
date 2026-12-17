@@ -326,25 +326,18 @@ autumn-web = { version = "0.12", features = ["test-support"] }
 ```
 
 ```rust
+use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
 use autumn_web::prelude::*;
 use autumn_web::test::{TestApp, TestDb};
+
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn lists_posts() {
-    let db = TestDb::shared().await; // one container per test binary
-    db.execute_sql(
-        "CREATE TABLE IF NOT EXISTS posts (
-            id BIGSERIAL PRIMARY KEY,
-            title TEXT NOT NULL,
-            body TEXT NOT NULL,
-            published BOOLEAN NOT NULL DEFAULT false,
-            created_at TIMESTAMP NOT NULL DEFAULT NOW()
-        )",
-    )
-    .await;
-
-    let client = TestApp::new().routes(routes![list]).with_db(db.pool()).build();
+    // A database of its own, copied from a migrated template.
+    let db = TestDb::isolated(&MIGRATIONS).await;
+    let client = TestApp::new().routes(routes![list]).with_isolated_db(db).build();
     client.get("/api/posts").send().await.assert_ok();
 }
 ```
