@@ -173,7 +173,10 @@ impl StructVisitor<'_> {
     /// `#[patch_input]`, which is at index `at`.
     fn check_derive_order(&mut self, item: &syn::ItemStruct, fields: &syn::FieldsNamed, at: usize) {
         let above = &item.attrs[..at];
-        if !derives(above, "Serialize") && !derives(above, "Deserialize") {
+        let derive_above = derives(above, "Serialize")
+            || derives(above, "Deserialize")
+            || cfg_attr_derive_before(&item.attrs[at], "patch_input");
+        if !derive_above {
             return;
         }
         for ident in fields
@@ -227,11 +230,45 @@ impl StructVisitor<'_> {
 }
 
 /// The index of the first attribute whose path ends in `name`, as in
-/// `#[patch_input]` or `#[autumn_web::patch_input]`.
+/// `#[patch_input]` or `#[autumn_web::patch_input]`. A `cfg_attr` that holds
+/// such a path also counts.
 fn attr_position(attrs: &[syn::Attribute], name: &str) -> Option<usize> {
-    attrs
+    attrs.iter().position(|a| {
+        if a.path().is_ident("cfg_attr") {
+            return cfg_attr_metas(a).iter().any(|m| ends_in(m.path(), name));
+        }
+        ends_in(a.path(), name)
+    })
+}
+
+fn ends_in(path: &syn::Path, name: &str) -> bool {
+    path.segments.last().is_some_and(|s| s.ident == name)
+}
+
+/// The attributes that a `cfg_attr` adds, in order, without its condition.
+fn cfg_attr_metas(attr: &syn::Attribute) -> Vec<syn::Meta> {
+    attr.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+        .map(|metas| metas.into_iter().skip(1).collect())
+        .unwrap_or_default()
+}
+
+/// Returns `true` when one `cfg_attr` adds a serde derive before `name`, as in
+/// `#[cfg_attr(x, derive(Serialize), patch_input)]`.
+fn cfg_attr_derive_before(attr: &syn::Attribute, name: &str) -> bool {
+    if !attr.path().is_ident("cfg_attr") {
+        return false;
+    }
+    cfg_attr_metas(attr)
         .iter()
-        .position(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
+        .take_while(|m| !ends_in(m.path(), name))
+        .any(|m| {
+            let syn::Meta::List(list) = m else {
+                return false;
+            };
+            list.path.is_ident("derive")
+                && (tokens_name(list.tokens.clone(), "Serialize")
+                    || tokens_name(list.tokens.clone(), "Deserialize"))
+        })
 }
 
 /// Returns `true` when a `derive` (also one inside `cfg_attr`) names `trait_name`.
@@ -370,6 +407,29 @@ mod tests {
         assert_eq!(
             problems(src),
             vec![("Split.title".to_owned(), Problem::DeriveAbovePatchInput)]
+        );
+    }
+
+    #[test]
+    fn patch_input_in_cfg_attr_is_found() {
+        let src = r#"
+            #[cfg_attr(feature = "serde", autumn_web::patch_input)]
+            #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+            struct Good { a: Patch<u8> }
+            #[cfg_attr(feature = "serde", patch_input, derive(Serialize, Deserialize))]
+            struct GoodOne { a: Patch<u8> }
+            #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+            #[cfg_attr(feature = "serde", autumn_web::patch_input)]
+            struct Below { a: Patch<u8> }
+            #[cfg_attr(all(feature = "serde", not(test)), derive(Deserialize), patch_input)]
+            struct BelowOne { a: Patch<u8> }
+        "#;
+        assert_eq!(
+            problems(src),
+            vec![
+                ("Below.a".to_owned(), Problem::DeriveAbovePatchInput),
+                ("BelowOne.a".to_owned(), Problem::DeriveAbovePatchInput),
+            ]
         );
     }
 
