@@ -663,6 +663,15 @@ fn per_group(opts: &VerdictOptions<'_>) -> f64 {
 /// Reads both logs and reaches a verdict. Returns the process exit code.
 #[must_use]
 pub fn run(opts: &VerdictOptions<'_>) -> i32 {
+    for (option, value) in [
+        ("--significance", opts.significance),
+        ("--accuracy", opts.accuracy),
+    ] {
+        if !(value > 0.0 && value < 1.0) {
+            eprintln!("\u{274C} {option} must be between 0 and 1 (exclusive), got {value}");
+            return 1;
+        }
+    }
     if opts.by_route {
         return routes::run(opts);
     }
@@ -1310,5 +1319,51 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
             log_families: false,
         };
         assert_eq!(run(&opts), 1);
+    }
+
+    /// A significance of 0 or NaN made every test pass, so a canary that
+    /// answered 500 to every request exited 0; 1 or more failed every test.
+    /// Like `canary watch`, the verdict refuses them (exit 1) before reading.
+    #[test]
+    fn run_refuses_a_significance_or_accuracy_outside_zero_and_one() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stable = tmp.path().join("stable.log");
+        let canary = tmp.path().join("canary.log");
+        std::fs::write(&stable, access_log(1_000, None, |_| 10.0)).unwrap();
+        std::fs::write(&canary, access_log(200, Some(1), |_| 10.0)).unwrap();
+        let opts = VerdictOptions {
+            baseline: &stable,
+            candidate: &canary,
+            significance: 0.01,
+            accuracy: 0.01,
+            rollback: false,
+            flag_file: None,
+            by_route: false,
+            min_requests: 30,
+            max_routes: 64,
+            errors: true,
+            log_families: true,
+        };
+        assert_eq!(run(&opts), EXIT_SLOWER);
+        for significance in [0.0, -0.01, 1.0, 1.5, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                run(&VerdictOptions {
+                    significance,
+                    ..opts
+                }),
+                1,
+                "{significance}"
+            );
+            let by_route = VerdictOptions {
+                significance,
+                by_route: true,
+                log_families: false,
+                ..opts
+            };
+            assert_eq!(run(&by_route), 1, "{significance} by route");
+        }
+        for accuracy in [0.0, 1.0, f64::NAN] {
+            assert_eq!(run(&VerdictOptions { accuracy, ..opts }), 1, "{accuracy}");
+        }
     }
 }
