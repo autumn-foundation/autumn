@@ -143,8 +143,9 @@ cargo test -p cms                                        # structural, no Docker
 cargo test -p cms -- --include-ignored --test-threads=1   # full flow (needs Docker)
 ```
 
-`--test-threads=1` is not optional for the Docker suite: the tests share one
-Postgres container and each truncates it.
+Each Docker test gets a new empty database with the migration applied
+(`TestDb::isolated`). `--test-threads=1` is still not optional: the cached
+reads and the `bootstrap()` registrations are process-global.
 
 The full-flow tests cover first-account ownership, draft invisibility, the
 status state machine refusing an undeclared edge, guest-comment moderation and

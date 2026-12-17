@@ -369,7 +369,7 @@ async fn re_importing_a_backup_leaves_an_editor_moved_page_alone() {
 
     // An editor moves `P` out from under `A` and files it under `B` instead.
     let (p_id, b_id): (i64, i64) = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let p = cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("p"))
             .select(cms::schema::posts::id)
@@ -524,7 +524,7 @@ async fn re_importing_a_backup_recognizes_a_pre_upgrade_bare_marker() {
     // Rewrite `Team`'s marker to the *old*, pre-upgrade shape: its bare
     // slug, as an import before this fix would have recorded it.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let team_id: i64 = cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("team"))
             .select(cms::schema::posts::id)
@@ -621,7 +621,7 @@ async fn re_importing_a_backup_recognizes_a_child_of_a_moved_ancestor() {
             .to_owned()
     };
     let a_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("a"))
             .select(cms::schema::posts::id)
@@ -748,7 +748,7 @@ async fn re_importing_a_backup_recognizes_a_moved_external_parent() {
             .to_owned()
     };
     let a_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("a"))
             .select(cms::schema::posts::id)
@@ -857,7 +857,7 @@ async fn re_importing_a_backup_recognizes_a_pre_upgrade_marker_after_the_parent_
     // Rewrite `P`'s marker to the *pre-#2763* shape: `A`'s position at
     // this import (`a`), not the id-anchored marker this fix now records.
     let p_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("p"))
             .select(cms::schema::posts::id)
@@ -866,7 +866,7 @@ async fn re_importing_a_backup_recognizes_a_pre_upgrade_marker_after_the_parent_
             .expect("p")
     };
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         diesel::update(
             cms::schema::post_meta::table
                 .filter(cms::schema::post_meta::post_id.eq(p_id))
@@ -903,7 +903,7 @@ async fn re_importing_a_backup_recognizes_a_pre_upgrade_marker_after_the_parent_
             .to_owned()
     };
     let a_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("a"))
             .select(cms::schema::posts::id)
@@ -1011,7 +1011,7 @@ async fn re_importing_a_backup_recognizes_a_pre_upgrade_marker_after_the_child_m
     // Rewrite `P`'s marker to the *pre-#2763* shape: `A`'s position at
     // this import (`a`), not the id-anchored marker this fix now records.
     let p_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("p"))
             .select(cms::schema::posts::id)
@@ -1020,7 +1020,7 @@ async fn re_importing_a_backup_recognizes_a_pre_upgrade_marker_after_the_child_m
             .expect("p")
     };
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         diesel::update(
             cms::schema::post_meta::table
                 .filter(cms::schema::post_meta::post_id.eq(p_id))
@@ -1151,7 +1151,7 @@ async fn importing_a_new_page_is_not_confused_with_an_unrelated_pre_upgrade_name
         .assert_body_contains("1 imported, 0 already present");
 
     let unrelated_p_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("p"))
             .select(cms::schema::posts::id)
@@ -1160,7 +1160,7 @@ async fn importing_a_new_page_is_not_confused_with_an_unrelated_pre_upgrade_name
             .expect("p")
     };
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         diesel::update(
             cms::schema::post_meta::table
                 .filter(cms::schema::post_meta::post_id.eq(unrelated_p_id))
@@ -1262,7 +1262,7 @@ async fn importing_a_new_descendant_of_a_pre_upgrade_legacy_parent_nests_it_corr
 
     // Rewrite `P`'s marker to the *pre-#2763* shape.
     let p_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("p"))
             .select(cms::schema::posts::id)
@@ -1271,7 +1271,7 @@ async fn importing_a_new_descendant_of_a_pre_upgrade_legacy_parent_nests_it_corr
             .expect("p")
     };
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         diesel::update(
             cms::schema::post_meta::table
                 .filter(cms::schema::post_meta::post_id.eq(p_id))
@@ -1378,7 +1378,7 @@ async fn importing_a_new_page_is_not_confused_with_a_relocated_current_scheme_na
         .await;
     assert_eq!(created.status, 303, "creating A: {}", created.text());
     let (p_id, a_id): (i64, i64) = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let p = cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("p"))
             .select(cms::schema::posts::id)
@@ -1440,7 +1440,7 @@ async fn importing_a_new_page_is_not_confused_with_a_relocated_current_scheme_na
     // The new page exists under `A`, alongside the relocated one.
     sign_out(&client);
     let new_under_a: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::title.eq("P2"))
             .filter(cms::schema::posts::parent_id.eq(a_id))
@@ -1505,7 +1505,7 @@ async fn importing_a_new_page_is_not_confused_with_a_relocated_legacy_namesake()
     // Rewrite `P`'s marker to the *pre-#2763* shape: `B`'s position at
     // this import (`b`), not the id-anchored marker this fix now records.
     let p_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("p"))
             .select(cms::schema::posts::id)
@@ -1514,7 +1514,7 @@ async fn importing_a_new_page_is_not_confused_with_a_relocated_legacy_namesake()
             .expect("p")
     };
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         diesel::update(
             cms::schema::post_meta::table
                 .filter(cms::schema::post_meta::post_id.eq(p_id))
@@ -1543,7 +1543,7 @@ async fn importing_a_new_page_is_not_confused_with_a_relocated_legacy_namesake()
         .await;
     assert_eq!(created.status, 303, "creating A: {}", created.text());
     let a_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("a"))
             .select(cms::schema::posts::id)
@@ -1598,7 +1598,7 @@ async fn importing_a_new_page_is_not_confused_with_a_relocated_legacy_namesake()
     // The new page exists under `A`, alongside the relocated one.
     sign_out(&client);
     let new_under_a: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::title.eq("P2"))
             .filter(cms::schema::posts::parent_id.eq(a_id))
@@ -1776,7 +1776,7 @@ async fn re_importing_a_backup_recognizes_both_sides_of_a_pre_upgrade_bare_colli
     // — a collision the qualified scheme can no longer produce, but that a
     // site upgrading from before this fix can still carry.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let team_ids: Vec<i64> = cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("team"))
             .select(cms::schema::posts::id)
@@ -1859,7 +1859,7 @@ async fn re_importing_a_backup_prefers_the_unfinished_candidate_with_the_matchin
     // and strip their completion marker — as if this importer had been
     // interrupted right after creating both, before either was finished.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let notes_ids: Vec<i64> = cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("notes"))
             .select(cms::schema::posts::id)
@@ -1942,7 +1942,7 @@ async fn importing_a_new_descendant_of_a_pre_upgrade_settled_tree_nests_it_corre
 
     // Rewrite both markers to their old, pre-upgrade bare shape.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         for slug in ["a", "b"] {
             let id: i64 = cms::schema::posts::table
                 .filter(cms::schema::posts::slug.eq(slug))
@@ -2038,7 +2038,7 @@ async fn a_pathless_import_and_a_later_explicit_path_import_agree_on_position() 
 
     // An editor moves `Team` out from under `A` and files it under `X`.
     let (team_id, x_id): (i64, i64) = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let team = cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("team"))
             .select(cms::schema::posts::id)
@@ -2150,7 +2150,7 @@ async fn a_cyclic_legacy_parent_reference_with_pre_upgrade_markers_does_not_hang
 
     // Rewrite both markers to their old, pre-upgrade bare shape.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         for slug in ["a", "b"] {
             let id: i64 = cms::schema::posts::table
                 .filter(cms::schema::posts::slug.eq(slug))
@@ -2215,7 +2215,7 @@ async fn an_import_with_a_cyclic_parent_reference_does_not_hang() {
     // Both rows exist, and the hierarchy lock's own cycle guard — not this
     // test — decides where they land. What matters here is that neither
     // parent link points back the other way: that would be a real cycle.
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
     let rows: std::collections::HashMap<String, (i64, Option<i64>)> = cms::schema::posts::table
         .filter(cms::schema::posts::slug.eq_any(["a", "b"]))
         .select((

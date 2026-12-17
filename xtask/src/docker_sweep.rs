@@ -368,9 +368,10 @@ pub const RUNS: &[Run] = &[
     // whole from the start, so it is NOT narrowed with `--skip`: a new test
     // added to the file runs here automatically.
     //
-    // `--test-threads=1` because the suite shares one `TestDb::shared()`
-    // container and each test truncates it, exactly as the file's own doc
-    // comment says.
+    // `--test-threads=1` because the cached reads and the `bootstrap()`
+    // registrations are process-global, and `support::test_db()` holds the
+    // database of one test. Each test has its own database
+    // (`TestDb::isolated`), as the file's own doc comment says.
     //
     // The `--test integration_test` filter excludes the crate's other
     // `#[ignore]`d target, `tests/system/smoke.rs`, which needs Chromium this

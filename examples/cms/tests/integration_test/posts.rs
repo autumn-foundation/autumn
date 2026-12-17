@@ -550,7 +550,7 @@ async fn saving_a_post_keeps_assignments_the_editor_does_not_render() {
     // test through the process-global registry — and `post_terms` does not
     // care whether the taxonomy is registered, which is exactly the state an
     // import leaves behind.
-    let db = TestDb::shared().await;
+    let db = &test_db();
     try_execute(
         db,
         "INSERT INTO terms (taxonomy, name, slug, description) \
@@ -635,7 +635,7 @@ async fn a_seeded_composite_is_all_or_nothing() {
     // A trigger that refuses the *second* menu item, which is what an
     // interruption part-way through the composite looks like.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "CREATE FUNCTION refuse_second_item() RETURNS trigger AS $$
          BEGIN
            IF (SELECT count(*) FROM menu_items) >= 1 THEN
@@ -648,7 +648,7 @@ async fn a_seeded_composite_is_all_or_nothing() {
     .await
     .expect("install the function");
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "CREATE TRIGGER refuse_second_item BEFORE INSERT ON menu_items
          FOR EACH ROW EXECUTE PROCEDURE refuse_second_item()",
     )
@@ -656,7 +656,7 @@ async fn a_seeded_composite_is_all_or_nothing() {
     .expect("install the trigger");
 
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::seed::seed_site(&mut conn)
             .await
             .expect_err("the seed fails while the trigger refuses");
@@ -666,7 +666,7 @@ async fn a_seeded_composite_is_all_or_nothing() {
     let menus: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::get_result(cms::schema::menus::table.count(), &mut conn)
             .await
             .expect("the count")
@@ -677,17 +677,14 @@ async fn a_seeded_composite_is_all_or_nothing() {
     );
 
     // With the fault removed, a retry seeds it completely.
-    try_execute(
-        TestDb::shared().await,
-        "DROP TRIGGER refuse_second_item ON menu_items",
-    )
-    .await
-    .expect("remove the trigger");
-    try_execute(TestDb::shared().await, "DROP FUNCTION refuse_second_item()")
+    try_execute(&test_db(), "DROP TRIGGER refuse_second_item ON menu_items")
+        .await
+        .expect("remove the trigger");
+    try_execute(&test_db(), "DROP FUNCTION refuse_second_item()")
         .await
         .expect("remove the function");
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::seed::seed_site(&mut conn)
             .await
             .expect("the retry repairs it");
@@ -695,7 +692,7 @@ async fn a_seeded_composite_is_all_or_nothing() {
     let items: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::get_result(cms::schema::menu_items::table.count(), &mut conn)
             .await
             .expect("the count")
@@ -811,7 +808,7 @@ async fn a_capacity_check_serializes_on_an_empty_container() {
 
     // The menu is empty and the sidebar is empty — the state in which locking
     // the children locks nothing at all.
-    let mut holder = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut holder = test_db().pool().get().await.expect("conn");
     diesel::sql_query("BEGIN")
         .execute(&mut holder)
         .await
@@ -828,7 +825,7 @@ async fn a_capacity_check_serializes_on_an_empty_container() {
         .expect("hold the menu row");
 
     let blocked = tokio::time::timeout(std::time::Duration::from_millis(750), async {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::insert_menu_item(
             &mut conn,
             cms::models::NewMenuItem {
@@ -856,13 +853,13 @@ async fn a_capacity_check_serializes_on_an_empty_container() {
 
     // The sidebar's advisory lock, held from a session so an `xact` lock waits
     // on it — the same trick the hierarchy-lock test uses.
-    let mut holder = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut holder = test_db().pool().get().await.expect("conn");
     diesel::sql_query("SELECT pg_advisory_lock(7717260, hashtext('primary'))")
         .execute(&mut holder)
         .await
         .expect("hold the sidebar");
     let blocked = tokio::time::timeout(std::time::Duration::from_millis(750), async {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::insert_widget(
             &mut conn,
             cms::models::NewWidget {
@@ -888,7 +885,7 @@ async fn a_capacity_check_serializes_on_an_empty_container() {
 
     // Released, both go through.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::insert_widget(
             &mut conn,
             cms::models::NewWidget {
@@ -1159,7 +1156,7 @@ async fn the_content_admin_list_is_paginated() {
 
     // 60 posts, newest first by `updated_at`: `Item 01` is the most recent.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO posts (post_type, title, slug, excerpt, body, status, author_id,
                             password, comment_status, menu_order, updated_at)
          SELECT 'post',
@@ -1297,7 +1294,7 @@ async fn validation_redisplay_keeps_the_submitted_stale_lock_version() {
     use diesel::prelude::*;
     use diesel_async::RunQueryDsl;
     let stale_version: i32 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .find(id.parse::<i64>().expect("id"))
             .select(cms::schema::posts::lock_version)
@@ -1376,7 +1373,7 @@ async fn validation_redisplay_keeps_the_submitted_stale_lock_version() {
     retry.assert_status(409);
 
     let stored_title: String = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .find(id.parse::<i64>().expect("id"))
             .select(cms::schema::posts::title)
@@ -1455,7 +1452,7 @@ async fn an_edit_without_a_version_stamp_is_refused() {
     let current: i32 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .find(id)
             .select(cms::schema::posts::lock_version)
@@ -1502,7 +1499,7 @@ async fn the_publish_sweep_drains_a_backlog_in_batches() {
     // 150 posts all due, more than one batch. Seeded directly: scheduling them
     // through the editor is not what this is about.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO posts (post_type, title, slug, excerpt, body, status, author_id,
                             password, comment_status, menu_order, published_at)
          SELECT 'post',
@@ -1518,7 +1515,7 @@ async fn the_publish_sweep_drains_a_backlog_in_batches() {
     let due_count = async || -> i64 {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::status.eq("future"))
             .count()
@@ -1529,7 +1526,7 @@ async fn the_publish_sweep_drains_a_backlog_in_batches() {
     assert_eq!(due_count().await, 150);
 
     // One sweep claims a bounded batch, not the lot.
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
     let batch = cms::content::due_scheduled_posts(&mut conn, cms::tasks::PUBLISH_BATCH)
         .await
         .expect("a batch");
@@ -1578,7 +1575,7 @@ async fn an_interrupted_creation_leaves_no_post() {
     // Fail the run after the row is written but before the work that completes
     // it, which is the window the transaction closes. A trigger on `revisions`
     // stands in for the process death that would do it in practice.
-    let db = TestDb::shared().await;
+    let db = &test_db();
     try_execute(
         db,
         "CREATE OR REPLACE FUNCTION refuse_revision() RETURNS trigger AS $$
@@ -1618,7 +1615,7 @@ async fn an_interrupted_creation_leaves_no_post() {
     let rows: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::posts::table
             .filter(cms::schema::posts::slug.eq("half-made"))
             .count()
@@ -1683,7 +1680,7 @@ async fn a_refused_item_keeps_a_target_outside_the_bounded_lists() {
         .await
         .assert_status(303);
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO terms (taxonomy, name, slug, description, post_count)
          SELECT 'category', 'cat-' || lpad(g::text, 3, '0'),
                 'cat-' || lpad(g::text, 3, '0'), '', 0
@@ -1726,7 +1723,7 @@ async fn a_dashboard_count_failure_is_not_reported_as_zero() {
 
     // A count that cannot be answered. The dashboard must fail rather than
     // report an inaccurate figure.
-    let db = TestDb::shared().await;
+    let db = &test_db();
     try_execute(db, "ALTER TABLE posts RENAME TO posts_hidden")
         .await
         .expect("hide the table");

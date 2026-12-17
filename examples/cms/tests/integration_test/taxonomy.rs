@@ -83,7 +83,7 @@ async fn a_terms_displayed_count_comes_from_the_posts() {
         .await
         .assert_status(303);
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO post_terms (post_id, term_id)
              VALUES ({id}, (SELECT id FROM terms WHERE slug = 'tallied'))"
@@ -95,7 +95,7 @@ async fn a_terms_displayed_count_comes_from_the_posts() {
     // A stored counter that disagrees with the posts — which is exactly what a
     // registry change leaves behind, since it writes no rows.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "UPDATE terms SET post_count = 0 WHERE slug = 'tallied'",
     )
     .await
@@ -153,7 +153,7 @@ async fn a_crafted_category_id_from_another_taxonomy_is_ignored() {
     let id = create_post(&client, &cookie, "Ordinary", "Body.", "publish").await;
 
     // A term in a taxonomy that does not apply to `post`.
-    let db = TestDb::shared().await;
+    let db = &test_db();
     try_execute(
         db,
         "INSERT INTO terms (taxonomy, name, slug, description) \
@@ -594,7 +594,7 @@ async fn the_taxonomy_admin_screen_is_paginated() {
 
     // 120 categories, `cat-001` … `cat-120`, ordered by name.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO terms (taxonomy, name, slug, description, post_count)
          SELECT 'category',
                 'cat-' || lpad(g::text, 3, '0'),
@@ -661,7 +661,7 @@ async fn the_editor_taxonomy_control_is_bounded_and_keeps_its_selection() {
 
     // 150 categories, `cat-001` … `cat-150` by name.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO terms (taxonomy, name, slug, description, post_count)
          SELECT 'category',
                 'cat-' || lpad(g::text, 3, '0'),
@@ -689,7 +689,7 @@ async fn the_editor_taxonomy_control_is_bounded_and_keeps_its_selection() {
     // File the post under a term past the bound, behind the editor's back —
     // the same state an import or a bulk edit would leave.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO post_terms (post_id, term_id)
              SELECT {id}, id FROM terms WHERE slug = 'cat-150'"
@@ -725,7 +725,7 @@ async fn a_save_cannot_apply_an_unbounded_number_of_terms() {
     let id = create_post(&client, &cookie, "Filed", "Body.", "draft").await;
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO terms (taxonomy, name, slug, description, post_count)
          SELECT 'category',
                 'cat-' || lpad(g::text, 3, '0'),
@@ -739,7 +739,7 @@ async fn a_save_cannot_apply_an_unbounded_number_of_terms() {
     let ids: Vec<i64> = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::terms::table
             .filter(cms::schema::terms::taxonomy.eq("category"))
             .order(cms::schema::terms::slug.asc())
@@ -782,7 +782,7 @@ async fn a_save_cannot_apply_an_unbounded_number_of_terms() {
     let filed: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::post_terms::table
             .filter(cms::schema::post_terms::post_id.eq(id))
             .count()
@@ -797,7 +797,7 @@ async fn a_save_cannot_apply_an_unbounded_number_of_terms() {
     let filed: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::post_terms::table
             .filter(cms::schema::post_terms::post_id.eq(id))
             .count()
@@ -840,7 +840,7 @@ async fn a_stale_term_count_does_not_advertise_an_empty_archive() {
     // produce it — re-registering a post type as non-public — is
     // process-global and would change every other test's registry.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "UPDATE terms SET post_count = 7 WHERE slug = 'ghosts'",
     )
     .await
@@ -866,7 +866,7 @@ async fn a_stale_term_count_does_not_advertise_an_empty_archive() {
     let term: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::terms::table
             .filter(cms::schema::terms::slug.eq("ghosts"))
             .select(cms::schema::terms::id)
@@ -875,7 +875,7 @@ async fn a_stale_term_count_does_not_advertise_an_empty_archive() {
             .expect("the term")
     };
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("INSERT INTO post_terms (post_id, term_id) VALUES ({id}, {term})"),
     )
     .await
@@ -922,7 +922,7 @@ async fn a_term_is_locked_before_its_relationships_are_written() {
         .await
         .assert_status(303);
     let term_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::terms::table
             .filter(cms::schema::terms::slug.eq("contended"))
             .select(cms::schema::terms::id)
@@ -933,7 +933,7 @@ async fn a_term_is_locked_before_its_relationships_are_written() {
 
     // A held `FOR UPDATE` on the term, from a session that keeps its
     // transaction open. Anything the save does to that term now blocks.
-    let mut holder = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut holder = test_db().pool().get().await.expect("conn");
     diesel::sql_query("BEGIN")
         .execute(&mut holder)
         .await
@@ -946,7 +946,7 @@ async fn a_term_is_locked_before_its_relationships_are_written() {
     .expect("hold the term");
 
     let save = tokio::spawn(async move {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::set_post_terms(&mut conn, post_id, vec![term_id]).await
     });
 
@@ -970,7 +970,7 @@ async fn a_term_is_locked_before_its_relationships_are_written() {
     save.await.expect("the task").expect("the save succeeds");
 
     let filed: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::post_terms::table
             .filter(cms::schema::post_terms::post_id.eq(post_id))
             .filter(cms::schema::post_terms::term_id.eq(term_id))
@@ -1007,7 +1007,7 @@ async fn a_post_is_locked_before_its_terms() {
         .await
         .assert_status(303);
     let term_id: i64 = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::schema::terms::table
             .filter(cms::schema::terms::slug.eq("ordered"))
             .select(cms::schema::terms::id)
@@ -1017,7 +1017,7 @@ async fn a_post_is_locked_before_its_terms() {
     };
 
     // The *post* held this time, not the term.
-    let mut holder = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut holder = test_db().pool().get().await.expect("conn");
     diesel::sql_query("BEGIN")
         .execute(&mut holder)
         .await
@@ -1030,7 +1030,7 @@ async fn a_post_is_locked_before_its_terms() {
     .expect("hold the post");
 
     let save = tokio::spawn(async move {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         cms::content::set_post_terms(&mut conn, post_id, vec![term_id]).await
     });
 
@@ -1083,7 +1083,7 @@ async fn a_term_deleted_after_resolution_is_dropped_not_a_hard_failure() {
             .assert_status(303);
     }
     let (kept_id, vanishing_id): (i64, i64) = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let kept = cms::schema::terms::table
             .filter(cms::schema::terms::slug.eq("kept"))
             .select(cms::schema::terms::id)
@@ -1102,14 +1102,14 @@ async fn a_term_deleted_after_resolution_is_dropped_not_a_hard_failure() {
     // Stands in for another admin deleting the term between when a caller
     // resolved `vanishing_id` and when this save runs.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         diesel::delete(cms::schema::terms::table.filter(cms::schema::terms::id.eq(vanishing_id)))
             .execute(&mut conn)
             .await
             .expect("delete the term out from under the save");
     }
 
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
     cms::content::set_post_terms(&mut conn, post_id, vec![kept_id, vanishing_id])
         .await
         .expect(
