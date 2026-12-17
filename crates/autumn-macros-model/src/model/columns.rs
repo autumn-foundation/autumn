@@ -299,7 +299,8 @@ fn const_name_is_free(name: &str) -> bool {
 /// Diesel DSL type-checks it and no new expression type exists. A renamed
 /// field (`#[diesel(column_name = ...)]`) keeps the field name. Its const is
 /// the renamed column. A field with a reserved name gets no const (see
-/// [`RESERVED_CONST_NAMES`]).
+/// [`RESERVED_CONST_NAMES`]). A field with `#[no_column_const]` gets no
+/// const either. Use it when an inherent item has the name of the field.
 ///
 /// Returns an empty token stream when `enabled` is false
 /// (`#[model(column_consts = false)]`).
@@ -315,7 +316,7 @@ pub(super) fn emit_column_consts(
     let consts = fields.iter().filter_map(|field| {
         let name = field.ident.as_ref()?;
         let bare = unraw_ident(name);
-        if !const_name_is_free(&bare) {
+        if !const_name_is_free(&bare) || has_attr(field, "no_column_const") {
             return None;
         }
         let column = column_ident(&physical_column(field));

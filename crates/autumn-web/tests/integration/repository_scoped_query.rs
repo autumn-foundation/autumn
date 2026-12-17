@@ -122,6 +122,36 @@ pub struct ScopedEmployee {
 #[autumn_web::repository(ScopedEmployee, table = "test_scoped_employees")]
 pub trait ScopedEmployeeRepository {}
 
+// ── Per-field opt-out ─────────────────────────────────────────────────────────
+
+diesel::table! {
+    test_scoped_members (id) {
+        id -> Int8,
+        role -> Text,
+        email -> Text,
+    }
+}
+
+/// `role()` has the name of the `role` field. `#[no_column_const]` keeps the
+/// const off that one field, so the model compiles and the other consts stay.
+#[autumn_web::model(table = "test_scoped_members")]
+pub struct ScopedMember {
+    #[id]
+    pub id: i64,
+    #[no_column_const]
+    pub role: String,
+    pub email: String,
+}
+
+impl ScopedMember {
+    pub fn role(&self) -> &str {
+        &self.role
+    }
+}
+
+#[autumn_web::repository(ScopedMember, table = "test_scoped_members")]
+pub trait ScopedMemberRepository {}
+
 // ── Setup ─────────────────────────────────────────────────────────────────────
 
 const CREATE_TABLES: [&str; 3] = [
@@ -275,6 +305,26 @@ fn a_reserved_field_name_uses_the_table_column() {
             .load()
     }
     let _ = chain;
+}
+
+/// A field with `#[no_column_const]` keeps its `table::column`. The other
+/// fields keep their consts, and the method with the field name still works.
+#[test]
+fn a_field_without_a_column_const_uses_the_table_column() {
+    fn chain(repo: &PgScopedMemberRepository) -> impl std::future::Future + '_ {
+        repo.query()
+            .filter(test_scoped_members::role.eq("admin"))
+            .filter(ScopedMember::email.like("%@example.com"))
+            .order(ScopedMember::id.asc())
+            .load()
+    }
+    let _ = chain;
+    let member = ScopedMember {
+        id: 1,
+        role: "admin".to_owned(),
+        email: "a@example.com".to_owned(),
+    };
+    assert_eq!(member.role(), "admin");
 }
 
 /// A handler future must be `Send`. The builder future is `Send`, also with a

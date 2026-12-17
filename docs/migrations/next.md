@@ -195,19 +195,24 @@ impl User {
 }
 ```
 
-**After (`{(X+1).0}`):** rename the method, or turn the consts off.
+**After (`{(X+1).0}`):** rename the method, or put `#[no_column_const]` on
+the field. The other fields keep their consts.
 
 ```rust,ignore
-#[autumn_web::model(table = "users", column_consts = false)]
+#[autumn_web::model(table = "users")]
 pub struct User {
     #[id]
     pub id: i64,
+    #[no_column_const]
     pub role: String,
 }
 ```
 
-**Automation:** `manual` — the fix is a choice: rename the method or turn
-the consts off. The compiler names each clash.
+To turn the consts off for all fields, use
+`#[model(table = "users", column_consts = false)]`.
+
+**Automation:** `manual` — the fix is a choice: rename the method or put
+`#[no_column_const]` on the field. The compiler names each clash.
 
 ### {Area}: {Short description}
 

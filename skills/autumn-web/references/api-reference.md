@@ -446,9 +446,9 @@ clamped to `MAX_PAGE_SIZE`; sharded repositories reject cross-shard
 
 **Typed queries (next release)** — `#[model]` gives each field an associated
 const that is its Diesel column: `Post::votes` is `posts::votes`, so
-`Post::votes.eq("many")` does not compile. `#[model(column_consts = false)]`
-turns the consts off; an inherent method with a field's name clashes with
-them (`E0592`). A field with a framework name (`dependents`, `factory`,
+`Post::votes.eq("many")` does not compile. An inherent method with a
+field's name clashes with its const (`E0592`): put `#[no_column_const]` on
+that field, or `#[model(column_consts = false)]` to turn all consts off. A field with a framework name (`dependents`, `factory`,
 `counter_caches`, `preload`, ...) gets no const. Every repository has
 `query() -> ScopedQuery`: `.filter(p)`, `.order(e)`, `.then_order_by(e)`,
 `.limit(u32)`, `.offset(u32)`, `.with_deleted()` (soft-delete repos only),

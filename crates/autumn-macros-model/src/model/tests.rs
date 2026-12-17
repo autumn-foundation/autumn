@@ -9270,3 +9270,44 @@ fn every_reserved_const_name_is_sorted_and_unique() {
     sorted.dedup();
     assert_eq!(sorted, names, "keep the list sorted and unique");
 }
+
+#[test]
+fn no_column_const_skips_one_field_and_keeps_the_others() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct User {
+                #[id]
+                pub id: i64,
+                #[no_column_const]
+                pub role: String,
+                pub email: String,
+            }
+        },
+    );
+    assert!(
+        !generated.contains("pub const role :"),
+        "`#[no_column_const]` skips its field: {generated}"
+    );
+    assert!(generated.contains("pub const email :"), "{generated}");
+    assert!(generated.contains("pub const id :"), "{generated}");
+}
+
+#[test]
+fn no_column_const_never_reaches_the_diesel_derives() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct User {
+                #[id]
+                pub id: i64,
+                #[no_column_const]
+                pub role: String,
+            }
+        },
+    );
+    assert!(
+        !generated.contains("no_column_const"),
+        "the marker is stripped from every emitted struct: {generated}"
+    );
+}

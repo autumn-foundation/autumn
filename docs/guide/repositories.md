@@ -677,12 +677,26 @@ The consts add no measurable compile time. See
 The consts are lower case, like the fields. An inherent item with the name of
 a field has the same name as the const, and the model does not compile. Two
 examples are `fn votes(&self)` and a GraphQL `#[Object]` resolver for a
-field. Rename the item, or turn the consts off for that model:
+field. Rename the item, or put `#[no_column_const]` on that field. The
+field then gets no const, and the other fields keep theirs. Use
+`posts::votes` in a query for that field:
 
 ```rust
-#[autumn_web::model(table = "posts", column_consts = false)]
-pub struct Post { /* ... */ }
+#[autumn_web::model(table = "posts")]
+pub struct Post {
+    #[id]
+    pub id: i64,
+    #[no_column_const]
+    pub votes: i32,
+}
+
+impl Post {
+    pub fn votes(&self) -> i32 { self.votes }
+}
 ```
+
+To turn the consts off for all fields of a model, use
+`#[model(column_consts = false)]`.
 
 ### The scoped builder
 

@@ -238,6 +238,9 @@ pub(super) fn user_attrs(field: &Field) -> Vec<&syn::Attribute> {
                 // values; the field type carries no such information, so the
                 // attribute itself must never reach the Diesel derives.
                 && !a.path().is_ident("decimal_shape")
+                // `#[no_column_const]` tells the model macro to emit no
+                // column const for the field. Diesel must not see it.
+                && !a.path().is_ident("no_column_const")
         })
         .collect()
 }

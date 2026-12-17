@@ -496,7 +496,8 @@ pub trait PostDraftExt {
 }
 
 // 6. Typed column consts -- one per field, each the Diesel column
-//    (off with `#[model(column_consts = false)]`)
+//    (off for one field with `#[no_column_const]`,
+//    for all fields with `#[model(column_consts = false)]`)
 #[allow(non_upper_case_globals, clippy::allow_attributes)]
 impl Post {
     #[doc = "The `id` column, for typed queries."]
@@ -515,8 +516,8 @@ Beyond `#[id]`, `#[default]`, `#[validate(...)]`, `#[indexed]`, and
 These are stripped from the emitted Diesel query struct (they'd confuse the
 derives) and instead drive extra generated code. The full recognized set is
 `id`, `indexed`, `validate`, `default`, `factory_assoc`, `lock_version`,
-`searchable`, `encrypted`, `classified`, `private`, `normalize`, and
-`state_machine`. The
+`searchable`, `encrypted`, `classified`, `private`, `normalize`,
+`state_machine`, and `no_column_const`. The
 association attributes `belongs_to` / `has_many` / `has_one` are **not**
 field-level — they are struct-level attributes placed *above* the struct (see
 [Associations and search keys](#associations-and-search-keys) below).
