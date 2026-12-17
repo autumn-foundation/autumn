@@ -350,6 +350,54 @@ async fn scoped_query_honors_an_unavailable_read_route() {
     );
 }
 
+/// `load()` applies every step before it takes a connection. With an
+/// unavailable read route, each step runs and the read then fails. The
+/// `Debug` output names the step count and the soft-delete flag.
+#[tokio::test]
+async fn every_builder_step_runs_before_the_read_route_check() {
+    let state = AppState::for_test()
+        .with_pool(make_pool("primary", PRIMARY_POOL_SIZE))
+        .with_replica_pool(make_pool("replica", REPLICA_POOL_SIZE));
+    state
+        .probes()
+        .configure_replica_dependency(ReplicaFallback::FailReadiness);
+    state
+        .probes()
+        .mark_replica_unready("replica connection failed");
+
+    let posts: PgScopedPostRepository = extract(&state).await;
+    let popular = ScopedPost::popular();
+    assert_eq!(format!("{popular:?}"), "NamedScope { .. }");
+    let query = posts
+        .query()
+        .filter(popular)
+        .order(ScopedPost::votes.desc())
+        .then_order_by(ScopedPost::id.asc())
+        .limit(20)
+        .offset(10);
+    assert_eq!(
+        format!("{query:?}"),
+        "ScopedQuery { steps: 5, include_deleted: false, .. }"
+    );
+    let err = query
+        .first()
+        .await
+        .expect_err("the read route is unavailable");
+    assert!(err.to_string().to_lowercase().contains("replica"), "{err}");
+
+    let soft: PgScopedSoftPostRepository = extract(&state).await;
+    let query = soft.query().with_deleted().limit(1);
+    assert_eq!(
+        format!("{query:?}"),
+        "ScopedQuery { steps: 1, include_deleted: true, .. }"
+    );
+    let err = query
+        .load()
+        .await
+        .expect_err("the read route is unavailable");
+    assert!(err.to_string().to_lowercase().contains("replica"), "{err}");
+}
+
 /// A tenant-scoped builder with no tenant context fails. It never runs the
 /// query without the tenant predicate.
 #[tokio::test]
