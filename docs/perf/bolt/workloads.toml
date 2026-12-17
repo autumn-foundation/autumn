@@ -156,6 +156,18 @@ ledger = "postgres"
 
 [[workload]]
 package = "autumn-web"
+bench = "experiment_assign"
+mode = "marginal"
+args = ["--assigns", "{n}"]
+callgrind_n = 200
+dhat_n = 100
+# Needs a TLS-free Postgres with a password over TCP, as a deployed app
+# connects. The bench drops and recreates the experiment tables there.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+ledger = "postgres"
+
+[[workload]]
+package = "autumn-web"
 bench = "outbox_relay"
 mode = "marginal"
 args = ["--messages", "{n}"]

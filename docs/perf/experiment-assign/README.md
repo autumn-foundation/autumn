@@ -9,6 +9,11 @@ covers `get_override`, `get_assignment`, `has_assignment_in_group` and
 `record_assignment`. So each call opens a new Postgres session, and drops it
 when it returns.
 
+**Fixed since:** the store now keeps up to four per-actor connections open
+between calls. See the Bolt workload `autumn-web/experiment_assign`
+(`docs/perf/bolt/autumn-web/experiment_assign/`). The rest of this page is the
+record of the findings run.
+
 **Findings only. No code changed.** The fix gives the store a pool or a
 reused connection, which changes how many connections each replica holds
 open. That is a maintainer decision (see "What a fix needs" below).
