@@ -7,9 +7,10 @@
 //!
 //! The ignored tests start a Postgres testcontainer and drive the real
 //! registration → author → publish → read flow through the actual routes.
-//! `--test-threads=1` is not optional: they share one process-global
-//! `TestDb::shared()` container and each test truncates it, so running them
-//! concurrently would race each other's data.
+//! Each test gets a new empty database (`TestDb::isolated`) with the migration
+//! applied, so no test sees another test's rows. `--test-threads=1` is still
+//! not optional: the cached reads and the `bootstrap()` registrations are
+//! process-global, and `support::test_db()` holds the database of one test.
 
 mod support;
 

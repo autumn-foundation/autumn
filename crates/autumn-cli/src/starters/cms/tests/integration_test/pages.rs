@@ -415,7 +415,7 @@ async fn a_hierarchy_edit_settles_every_descendant_path() {
     page("Deep", "deep", &status.to_string()).await;
 
     let paths = {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::content::page_paths_under(&mut conn, old)
             .await
             .expect("the paths")
@@ -545,7 +545,7 @@ async fn the_configured_front_page_stays_selected() {
 
     // Push it out of the newest-200 window.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO posts (post_type, title, slug, body, status, author_id, published_at) \
          SELECT 'page', 'Filler ' || n, 'filler-' || n, '', 'publish', 1, now() \
          FROM generate_series(1, 250) AS n",
@@ -791,7 +791,7 @@ async fn the_parent_picker_is_bounded_and_keeps_its_selection() {
     // 150 pages. `Page 001` is the most recently edited; `Page 150` is far
     // past the bound.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO posts (post_type, title, slug, excerpt, body, status, author_id,
                             password, comment_status, menu_order, updated_at)
          SELECT 'page',
@@ -822,7 +822,7 @@ async fn the_parent_picker_is_bounded_and_keeps_its_selection() {
     // or saving the form unchanged moves the page to the top level and changes
     // its canonical URL.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO posts (post_type, title, slug, excerpt, body, status, author_id,
                             password, comment_status, menu_order, parent_id, updated_at)
          SELECT 'page', 'Child', 'child', '', 'Body.', 'publish', 1, '', 'closed', 0,
@@ -834,7 +834,7 @@ async fn the_parent_picker_is_bounded_and_keeps_its_selection() {
     let child_id: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("child"))
             .select({{crate_name}}::schema::posts::id)
@@ -903,7 +903,7 @@ async fn pages_under_different_parents_may_share_a_slug() {
     let slug_of = async |id: &str| -> String {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .find(id.parse::<i64>().expect("id"))
             .select({{crate_name}}::schema::posts::slug)
@@ -1036,7 +1036,7 @@ async fn a_new_top_level_page_is_not_paired_with_an_unfinished_nested_marker() {
     // and strip its completion marker — as if that import had been
     // interrupted right after creating it.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         diesel::update(
             {{crate_name}}::schema::post_meta::table
                 .filter(
@@ -1185,7 +1185,7 @@ async fn a_new_top_level_page_is_not_confused_with_a_pre_upgrade_nested_marker()
 
     // Rewrite `Team`'s marker to the old, pre-upgrade bare shape.
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let team_id: i64 = {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("team"))
             .select({{crate_name}}::schema::posts::id)
@@ -1305,7 +1305,7 @@ async fn a_failed_ancestor_lookup_does_not_truncate_a_permalink() {
     // behaving exactly as it did — the fix must not turn "no parent" into an
     // error any more than it left an error looking like "no parent".
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "UPDATE posts SET parent_id = NULL WHERE slug = 'team'",
     )
     .await
@@ -1434,7 +1434,7 @@ async fn the_hierarchy_lock_comes_before_any_post_row_lock() {
 
     // Another session holding the hierarchy lock, which is what a concurrent
     // create beneath a parent holds while it waits for that parent's row.
-    let mut holder = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut holder = test_db().pool().get().await.expect("conn");
     diesel::sql_query("BEGIN")
         .execute(&mut holder)
         .await
@@ -1448,7 +1448,7 @@ async fn the_hierarchy_lock_comes_before_any_post_row_lock() {
     .expect("hold the hierarchy");
 
     let trash = tokio::spawn(async move {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::content::transition_status(&mut conn, post_id, "trash", None, None).await
     });
 
@@ -1486,7 +1486,7 @@ async fn set_post_parent_distinguishes_refusal_from_failure() {
     let cookie = register(&client, "owner").await;
     let parent = create_page(&client, &cookie, "Parent").await;
     let child = create_page(&client, &cookie, "Child").await;
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
 
     // A good link applies.
     assert!(

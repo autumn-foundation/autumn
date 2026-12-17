@@ -19,7 +19,7 @@ async fn a_restore_keeps_each_file_with_its_uploader() {
     let uploader_id: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             {{crate_name}}::schema::users::table
                 .filter({{crate_name}}::schema::users::username.eq("photographer"))
@@ -30,7 +30,7 @@ async fn a_restore_keeps_each_file_with_its_uploader() {
         .expect("the account")
     };
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO attachments (title, slug, mime_type, byte_size, alt_text, caption,
                                       uploader_id)
@@ -66,7 +66,7 @@ async fn a_restore_keeps_each_file_with_its_uploader() {
     let (owner_of_file, photographer): (Option<i64>, i64) = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let owner_of_file = RunQueryDsl::first(
             {{crate_name}}::schema::attachments::table
                 .filter({{crate_name}}::schema::attachments::slug.eq("their-photo"))
@@ -106,7 +106,7 @@ async fn a_featured_image_has_to_be_an_image() {
     let id = create_post(&client, &cookie, "Illustrated", "Body.", "publish").await;
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO attachments (title, slug, mime_type, byte_size, alt_text, caption)
          VALUES ('Spreadsheet', 'spreadsheet-aaaa', 'text/csv', 1, '', ''),
                 ('Picture', 'picture-bbbb', 'image/png', 1, '', '')",
@@ -117,7 +117,7 @@ async fn a_featured_image_has_to_be_an_image() {
     let ids = async |mime: &'static str| -> i64 {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             {{crate_name}}::schema::attachments::table
                 .filter({{crate_name}}::schema::attachments::mime_type.eq(mime))
@@ -202,8 +202,8 @@ async fn a_featured_image_has_to_be_an_image() {
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_download_is_named_with_its_extension() {
-    let db = TestDb::shared().await;
     let _ = db_client().await;
+    let db = &test_db();
     let uploads = std::env::temp_dir().join(format!(
         "cms-download-test-{}",
         std::time::SystemTime::now()
@@ -299,8 +299,8 @@ async fn a_download_is_named_with_its_extension() {
 async fn a_second_file_part_is_refused() {
     // This is the one test that needs a blob store, so it builds its own app
     // rather than making every other test carry one.
-    let db = TestDb::shared().await;
-    let _ = db_client().await; // migrate + truncate through the shared path
+    let _ = db_client().await;
+    let db = &test_db();
     // A plain temp directory rather than a `tempfile` dev-dependency: the
     // starter ships its own `Cargo.toml.tmpl`, so a new dev-dependency here
     // would have to be added there too or the scaffolded project would not
@@ -389,8 +389,8 @@ async fn a_second_file_part_is_refused() {
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_very_long_filename_still_uploads() {
-    let db = TestDb::shared().await;
     let _ = db_client().await;
+    let db = &test_db();
     let uploads = std::env::temp_dir().join(format!(
         "cms-longname-test-{}",
         std::time::SystemTime::now()
@@ -466,8 +466,8 @@ async fn a_very_long_filename_still_uploads() {
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn a_rejected_duplicate_upload_leaves_no_orphaned_blob() {
-    let db = TestDb::shared().await;
     let _ = db_client().await;
+    let db = &test_db();
     let uploads = std::env::temp_dir().join(format!(
         "cms-orphan-test-{}",
         std::time::SystemTime::now()
@@ -553,7 +553,7 @@ async fn the_media_library_is_paginated() {
 
     // 50 rows, newest first by `created_at`: `File 001` is the most recent.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO attachments (title, slug, mime_type, byte_size, created_at)
          SELECT 'File ' || lpad(g::text, 3, '0'),
                 'file-' || lpad(g::text, 3, '0'),
@@ -616,7 +616,7 @@ async fn the_featured_media_picker_is_bounded_and_keeps_its_selection() {
 
     // 150 uploads. `Shot 001` is the newest; `Shot 150` is far past the bound.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO attachments (title, slug, mime_type, byte_size, created_at)
          SELECT 'Shot ' || lpad(g::text, 3, '0'),
                 'shot-' || lpad(g::text, 3, '0'),
@@ -652,7 +652,7 @@ async fn the_featured_media_picker_is_bounded_and_keeps_its_selection() {
     // Now select the oldest one, which is well past the bound.
     let oldest: String = "Shot 150".to_owned();
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "UPDATE posts SET featured_media_id =
                  (SELECT id FROM attachments WHERE title = '{oldest}')

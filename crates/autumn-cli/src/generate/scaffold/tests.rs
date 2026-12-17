@@ -3590,7 +3590,6 @@ fn sqlite_scaffold_smoke_test_is_native() {
         !warnings.iter().any(|w| w.contains("TestDb")),
         "no TestDb warning on SQLite: {warnings:?}"
     );
-    assert!(test.contains("db.reset_table(\"posts\")"), "{test}");
     assert!(!test.contains("TRUNCATE"), "{test}");
     assert!(!test.contains("#[ignore"), "{test}");
     assert!(!test.contains("Docker"), "{test}");
@@ -3599,17 +3598,71 @@ fn sqlite_scaffold_smoke_test_is_native() {
     assert!(test.contains("INTEGER PRIMARY KEY AUTOINCREMENT"), "{test}");
 }
 
-/// Each `SQLite` smoke test gets its own database. The tests are not
-/// `#[ignore]`d, so they run in parallel in one binary. A shared database
-/// would let one test's `CREATE TABLE` or `reset_table` break another's.
+/// Each `SQLite` smoke test gets its own empty database. The tests are not
+/// `#[ignore]`d, so they run in parallel in one binary.
 #[test]
 fn sqlite_scaffold_smoke_tests_each_get_their_own_database() {
     let (_, test) = sqlite_smoke_test(
         &["name:String:unique", "status:enum{draft,published}"],
         false,
     );
-    assert!(test.contains("TestDb::new().await"), "{test}");
+    assert_each_db_test_is_isolated(&test);
+}
+
+/// Every database test in `test` gets an empty isolated database, and no
+/// test uses a shared or per-container database.
+fn assert_each_db_test_is_isolated(test: &str) {
+    let tests = test.matches("#[tokio::test]").count();
+    let isolated = test
+        .matches("let db = TestDb::isolated(&[]).await;")
+        .count();
+    assert!(isolated > 0, "{test}");
+    assert_eq!(
+        isolated,
+        test.matches("let db = TestDb::").count(),
+        "every database test is isolated:\n{test}"
+    );
+    assert!(isolated <= tests, "{test}");
     assert!(!test.contains("TestDb::shared()"), "{test}");
+    assert!(!test.contains("TestDb::new()"), "{test}");
+    assert!(!test.contains("IF NOT EXISTS idx_"), "{test}");
+}
+
+/// A Postgres scaffold with every smoke section gets one empty isolated
+/// database per test. Its own table and indexes match the migration.
+#[test]
+fn postgres_scaffold_smoke_tests_each_get_their_own_database() {
+    let tmp = project_with_main(default_main());
+    let plan = plan_scaffold_with_options(
+        tmp.path(),
+        "Post",
+        &[
+            "title:String:unique".into(),
+            "status:enum{draft,published}".into(),
+            "author:references".into(),
+        ],
+        "20260427000000",
+        &ScaffoldOptions {
+            model: ModelOptions {
+                indexes: vec!["title".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    plan.execute(Flags::default()).unwrap();
+    let test = fs::read_to_string(tmp.path().join("tests/post.rs")).unwrap();
+    assert_each_db_test_is_isolated(&test);
+    assert!(!test.contains("CREATE TABLE IF NOT EXISTS posts"), "{test}");
+    assert!(!test.contains("TRUNCATE"), "{test}");
+    // Rows from the database-level check go before the HTTP check runs.
+    let http = test.find(".assert_status(200)").expect("HTTP check");
+    let dup = test
+        .find("a duplicate title must violate")
+        .expect("DB check");
+    let reset = test[dup..http].find("db.reset_table(\"posts\").await;");
+    assert!(reset.is_some(), "{test}");
 }
 
 /// Every Postgres-only construct in the smoke SQL has a `SQLite` form.
@@ -3682,11 +3735,8 @@ fn postgres_scaffold_smoke_test_stays_ignored() {
         })
         .expect("smoke test is planned");
     assert!(test.contains("#[ignore = \"requires Docker"), "{test}");
-    assert!(test.contains("TestDb::shared().await"), "{test}");
-    assert!(
-        test.contains("db.execute_sql(\"TRUNCATE posts RESTART IDENTITY\")"),
-        "{test}"
-    );
+    assert_each_db_test_is_isolated(&test);
+    assert!(!test.contains("TRUNCATE"), "{test}");
     assert!(test.contains("BIGSERIAL PRIMARY KEY"), "{test}");
 }
 
@@ -5091,10 +5141,9 @@ fn scaffold_smoke_test_asserts_out_of_set_post_rejected() {
 }
 
 #[test]
-fn scaffold_enum_rejection_test_uses_idempotent_create_table() {
-    // Both generated tests share one `TestDb` and create `posts`, so the
-    // second to run would fail with "relation already exists" without
-    // `IF NOT EXISTS`.
+fn scaffold_enum_rejection_test_creates_the_table_as_the_migration_does() {
+    // Each test has its own empty database, so each test makes the table
+    // with the same `CREATE TABLE` as the migration.
     let tmp = project_with_main(default_main());
     plan_and_execute_post_scaffold_with_status_enum(&tmp);
     let test = fs::read_to_string(tmp.path().join("tests/post.rs")).unwrap();
@@ -5102,25 +5151,19 @@ fn scaffold_enum_rejection_test_uses_idempotent_create_table() {
     let enum_test_pos = test
         .find("fn posts_rejects_out_of_set_status")
         .unwrap_or_else(|| panic!("expected the enum rejection test: {test}"));
-    let enum_test_setup = &test[enum_test_pos..];
-    assert!(
-        enum_test_setup.contains("CREATE TABLE IF NOT EXISTS posts ("),
-        "the enum-rejection test's own CREATE TABLE must be idempotent: {enum_test_setup}"
-    );
-
-    let base_test_setup = &test[..enum_test_pos];
-    assert!(
-        base_test_setup.contains("CREATE TABLE posts (")
-            && !base_test_setup.contains("CREATE TABLE IF NOT EXISTS posts ("),
-        "the base index test's own setup must be unchanged (plain CREATE TABLE, \
-             matching the real migration exactly): {base_test_setup}"
-    );
+    for (name, setup) in [
+        ("base", &test[..enum_test_pos]),
+        ("enum-rejection", &test[enum_test_pos..]),
+    ] {
+        assert!(
+            setup.contains("CREATE TABLE posts (") && !setup.contains("IF NOT EXISTS posts"),
+            "the {name} test makes the table as the migration does: {setup}"
+        );
+    }
 }
 
 #[test]
-fn scaffold_enum_rejection_test_uses_idempotent_create_index() {
-    // Setup also emits `CREATE INDEX` for an indexed field; the enum-rejection
-    // test's copy needs `IF NOT EXISTS` too, or it fails after the base test.
+fn scaffold_enum_rejection_test_creates_indexes_as_the_migration_does() {
     let tmp = project_with_main(default_main());
     let plan = plan_scaffold_with_options(
         tmp.path(),
@@ -5145,19 +5188,16 @@ fn scaffold_enum_rejection_test_uses_idempotent_create_index() {
     let enum_test_pos = test
         .find("fn posts_rejects_out_of_set_status")
         .unwrap_or_else(|| panic!("expected the enum rejection test: {test}"));
-    let enum_test_setup = &test[enum_test_pos..];
-    assert!(
-        enum_test_setup.contains("CREATE INDEX IF NOT EXISTS idx_posts_title"),
-        "the enum-rejection test's own CREATE INDEX must be idempotent: {enum_test_setup}"
-    );
-
-    let base_test_setup = &test[..enum_test_pos];
-    assert!(
-        base_test_setup.contains("CREATE INDEX idx_posts_title")
-            && !base_test_setup.contains("CREATE INDEX IF NOT EXISTS idx_posts_title"),
-        "the base index test's own setup must be unchanged (plain CREATE INDEX, \
-             matching the real migration exactly): {base_test_setup}"
-    );
+    for (name, setup) in [
+        ("base", &test[..enum_test_pos]),
+        ("enum-rejection", &test[enum_test_pos..]),
+    ] {
+        assert!(
+            setup.contains("CREATE INDEX idx_posts_title")
+                && !setup.contains("IF NOT EXISTS idx_posts_title"),
+            "the {name} test makes the index as the migration does: {setup}"
+        );
+    }
 }
 
 #[test]

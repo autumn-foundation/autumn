@@ -621,6 +621,8 @@ mod tenant_cell_unit;
 mod tenant_db_bulkhead;
 mod test_app_integration;
 mod test_db_integration;
+// Per-test databases cloned from a migrated template. Docker.
+mod test_db_isolated;
 mod test_db_reset_table;
 // `TestDb` pool connections outlive the test runtime that opened them. Docker.
 #[cfg(feature = "db")]

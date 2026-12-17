@@ -323,7 +323,7 @@ async fn a_backup_carries_content_of_an_unregistered_type() {
     // plugin leaves. Slugs no other test registers; the registry is
     // process-global.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO posts (post_type, title, slug, excerpt, body, status, author_id,
                             comment_status, password, sticky, published_at)
          VALUES ('dormant-plugin', 'Dormant', 'dormant', '', 'Still here.', 'publish', 1,
@@ -332,7 +332,7 @@ async fn a_backup_carries_content_of_an_unregistered_type() {
     .await
     .expect("seed the post");
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO terms (taxonomy, name, slug, description, post_count)
          VALUES ('dormant-taxonomy', 'Dormant term', 'dormant-term', '', 0)",
     )
@@ -367,7 +367,7 @@ async fn a_backup_carries_content_of_an_unregistered_type() {
     let (body, term): (String, i64) = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let body = RunQueryDsl::first(
             {{crate_name}}::schema::posts::table
                 .filter({{crate_name}}::schema::posts::post_type.eq("dormant-plugin"))
@@ -404,7 +404,7 @@ async fn an_export_carries_custom_fields() {
     let id = create_post(&client, &cookie, "Annotated", "Body.", "publish").await;
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO post_meta (post_id, meta_key, meta_value) VALUES
                ({id}, 'subtitle', 'A plugin wrote this'),
@@ -437,7 +437,7 @@ async fn an_export_carries_custom_fields() {
     let restored: Vec<(String, String)> = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::load(
             {{crate_name}}::schema::post_meta::table
                 .filter({{crate_name}}::schema::post_meta::meta_key.ne_all({{crate_name}}::content::INTERNAL_META_KEYS))
@@ -466,7 +466,7 @@ async fn an_export_carries_custom_fields() {
     let total: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::get_result(
             {{crate_name}}::schema::post_meta::table
                 .filter({{crate_name}}::schema::post_meta::meta_key.ne_all({{crate_name}}::content::INTERNAL_META_KEYS))
@@ -494,7 +494,7 @@ async fn an_export_carries_comments_and_an_import_restores_them() {
 
     // A registered root, a guest reply under it, and one of each held state.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -505,7 +505,7 @@ async fn an_export_carries_comments_and_an_import_restores_them() {
     .await
     .expect("seed the root");
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!(
             "INSERT INTO comments (post_id, parent_id, author_id, author_name, author_email,
                                    author_url, author_ip, body, status, created_at)
@@ -552,7 +552,7 @@ async fn an_export_carries_comments_and_an_import_restores_them() {
     let (approved, pending, spam, nested): (i64, i64, i64, i64) = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         let count = async |conn: &mut _, status: &'static str| -> i64 {
             RunQueryDsl::get_result(
                 {{crate_name}}::schema::comments::table
@@ -586,7 +586,7 @@ async fn an_export_carries_comments_and_an_import_restores_them() {
     let count: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::first(
             {{crate_name}}::schema::posts::table
                 .filter({{crate_name}}::schema::posts::slug.eq("discussed"))
@@ -603,7 +603,7 @@ async fn an_export_carries_comments_and_an_import_restores_them() {
     let total: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::get_result({{crate_name}}::schema::comments::table.count(), &mut conn)
             .await
             .expect("the count")
@@ -624,7 +624,7 @@ async fn an_export_round_trip_keeps_featured_media() {
 
     // An attachment and a post that features it. Written directly because a
     // multipart upload is not what this test is about.
-    let db = TestDb::shared().await;
+    let db = &test_db();
     try_execute(
         db,
         "INSERT INTO attachments (title, slug, file, mime_type, byte_size, alt_text, caption) \
@@ -722,7 +722,7 @@ async fn an_export_round_trip_keeps_the_sticky_flag() {
     let cookie = register(&client, "owner").await;
     let id = create_post(&client, &cookie, "Pinned", "Body.", "publish").await;
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         &format!("UPDATE posts SET sticky = true WHERE id = {id}"),
     )
     .await
@@ -916,7 +916,7 @@ async fn an_import_does_not_reparent_a_local_term() {
 
     // The local hierarchy is untouched: `reference` is still top-level.
     let orphaned = try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "SELECT 1/COUNT(*) FROM terms WHERE slug = 'reference' AND parent_id IS NOT NULL",
     )
     .await;
@@ -989,7 +989,7 @@ async fn a_failed_import_leaves_no_half_created_taxonomy() {
     // pass starts and proves nothing. A trigger that refuses one particular
     // name is the smallest way to fail the pass mid-flight, standing in for the
     // constraint violation or dropped connection that would do it in practice.
-    let db = TestDb::shared().await;
+    let db = &test_db();
     try_execute(
         db,
         "CREATE OR REPLACE FUNCTION refuse_boom() RETURNS trigger AS $$
@@ -1112,7 +1112,7 @@ async fn a_completed_import_is_left_alone_on_a_re_import() {
     let id: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("restored"))
             .select({{crate_name}}::schema::posts::id)
@@ -1137,7 +1137,7 @@ async fn a_completed_import_is_left_alone_on_a_re_import() {
     let status: String = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .find(id)
             .select({{crate_name}}::schema::posts::status)
@@ -1193,7 +1193,7 @@ async fn an_import_publishes_a_schedule_that_has_already_passed() {
     let status: String = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("was-scheduled"))
             .select({{crate_name}}::schema::posts::status)
@@ -1244,7 +1244,7 @@ async fn an_import_publishes_a_schedule_that_has_already_passed() {
     let status: String = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("still-scheduled"))
             .select({{crate_name}}::schema::posts::status)
@@ -1317,7 +1317,7 @@ async fn the_importer_accepts_an_export_too_large_to_url_encode() {
     let stored: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("bulky"))
             .count()
@@ -1337,11 +1337,11 @@ async fn the_importer_accepts_an_export_too_large_to_url_encode() {
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn the_import_ceiling_follows_the_configured_request_limit() {
-    // For the schema, the truncation and the cache reset — this test then
+    // For a new migrated database and the cache reset — this test then
     // builds its own client, because the limit under test is configuration the
     // shared harness does not vary.
     drop(db_client().await);
-    let db = TestDb::shared().await;
+    let db = &test_db();
 
     // A deployment that has raised the limit well past the old constant.
     let mut config = AutumnConfig::default();
@@ -1390,7 +1390,7 @@ async fn an_interrupted_import_leaves_no_unmarked_post() {
     // transaction now closes. A trigger on `post_meta` fires between the insert
     // and the marker's commit, standing in for the process death that would do
     // it in practice.
-    let db = TestDb::shared().await;
+    let db = &test_db();
     try_execute(
         db,
         "CREATE OR REPLACE FUNCTION refuse_marker() RETURNS trigger AS $$
@@ -1436,7 +1436,7 @@ async fn an_interrupted_import_leaves_no_unmarked_post() {
     let rows: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("restored"))
             .count()
@@ -1492,7 +1492,7 @@ async fn an_import_cannot_store_an_oversized_term_name() {
     let terms: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::terms::table
             .count()
             .get_result(&mut conn)
@@ -1519,7 +1519,7 @@ async fn an_import_cannot_store_an_oversized_term_name() {
     let terms: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::terms::table
             .count()
             .get_result(&mut conn)
@@ -1551,7 +1551,7 @@ async fn the_export_reads_one_snapshot() {
 
     // `posts` is read after `terms` and before `attachments`, so locking it
     // stops the export with its snapshot already fixed.
-    let mut holder = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut holder = test_db().pool().get().await.expect("conn");
     diesel::sql_query("BEGIN")
         .execute(&mut holder)
         .await
@@ -1562,7 +1562,7 @@ async fn the_export_reads_one_snapshot() {
         .expect("lock posts");
 
     let export = tokio::spawn(async move {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::content::export_snapshot(&mut conn).await
     });
 
@@ -1570,7 +1570,7 @@ async fn the_export_reads_one_snapshot() {
 
     // Committed after the export began, into a table it has not reached.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO attachments (title, slug, mime_type, byte_size, alt_text, caption)
          VALUES ('Late', 'after-the-export-began', 'image/png', 1, '', '')",
     )
@@ -1628,7 +1628,7 @@ async fn an_import_never_restores_into_the_trash() {
     let status: String = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::posts::table
             .filter({{crate_name}}::schema::posts::slug.eq("deleted-elsewhere"))
             .select({{crate_name}}::schema::posts::status)
@@ -1656,7 +1656,7 @@ async fn import_comments_ignores_unrelated_existing_comments() {
     let client = db_client().await;
     let cookie = register(&client, "owner").await;
     let post_id = create_post(&client, &cookie, "Thread", "Body.", "publish").await;
-    let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut conn = test_db().pool().get().await.expect("conn");
 
     // A visitor comment that has nothing to do with the backup.
     {{crate_name}}::content::create_comment(

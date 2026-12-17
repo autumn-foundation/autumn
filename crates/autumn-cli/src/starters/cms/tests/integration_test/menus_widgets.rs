@@ -115,7 +115,7 @@ async fn the_seed_leaves_an_occupied_menu_location_alone() {
         .assert_status(303);
 
     {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::seed::seed_site(&mut conn)
             .await
             .expect("the seed must not fail over a menu that is already there");
@@ -124,7 +124,7 @@ async fn the_seed_leaves_an_occupied_menu_location_alone() {
     let at_primary: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         RunQueryDsl::get_result(
             {{crate_name}}::schema::menus::table
                 .filter({{crate_name}}::schema::menus::location.eq("primary"))
@@ -160,7 +160,7 @@ async fn a_menu_refuses_an_item_it_cannot_show() {
     // Fill the menu to the bound, directly — a hundred form posts is the test's
     // runtime, not its subject.
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO menu_items (menu_id, parent_id, label, url, position)
          SELECT 1, NULL, 'Item ' || g, '/', 0 FROM generate_series(1, 100) AS g",
     )
@@ -199,7 +199,7 @@ async fn a_sidebar_refuses_a_widget_it_cannot_show() {
     let cookie = register(&client, "owner").await;
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO widgets (sidebar, kind, title, settings, position)
          SELECT 'primary', 'text', 'Widget ' || g, '{\"text\":\"x\"}'::jsonb, 0
          FROM generate_series(1, 30) AS g",
@@ -251,7 +251,7 @@ async fn a_menu_slug_race_takes_the_next_suffix() {
     let _cookie = register(&client, "owner").await;
 
     // The competitor: `main` is taken, but not yet visible to anyone else.
-    let mut competitor = TestDb::shared().await.pool().get().await.expect("conn");
+    let mut competitor = test_db().pool().get().await.expect("conn");
     diesel::sql_query("BEGIN")
         .execute(&mut competitor)
         .await
@@ -264,7 +264,7 @@ async fn a_menu_slug_race_takes_the_next_suffix() {
     // This one reads a taken set without `main` in it, picks `main`, and blocks
     // on the index behind the uncommitted row.
     let creating = tokio::spawn(async move {
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::content::replace_menu_at_location(&mut conn, "Main", "").await
     });
 
@@ -282,7 +282,7 @@ async fn a_menu_slug_race_takes_the_next_suffix() {
     let slugs: Vec<String> = {
         use diesel::QueryDsl as _;
         use diesel::prelude::ExpressionMethods as _;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         diesel_async::RunQueryDsl::load(
             {{crate_name}}::schema::menus::table
                 .order({{crate_name}}::schema::menus::id.asc())
@@ -325,7 +325,7 @@ async fn two_menus_may_share_a_name() {
     let slugs: Vec<String> = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::menus::table
             .order({{crate_name}}::schema::menus::id.asc())
             .select({{crate_name}}::schema::menus::slug)
@@ -407,7 +407,7 @@ async fn the_appearance_category_selector_is_bounded() {
         .assert_status(303);
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO terms (taxonomy, name, slug, description, post_count)
          SELECT 'category',
                 'cat-' || lpad(g::text, 3, '0'),
@@ -498,7 +498,7 @@ async fn a_batched_menu_resolves_every_link_kind() {
     let term: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::terms::table
             .filter({{crate_name}}::schema::terms::slug.eq("news"))
             .select({{crate_name}}::schema::terms::id)
@@ -517,7 +517,7 @@ async fn a_batched_menu_resolves_every_link_kind() {
     let menu: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::menus::table
             .select({{crate_name}}::schema::menus::id)
             .first(&mut conn)
@@ -565,7 +565,7 @@ async fn the_appearance_menu_list_is_bounded() {
     let cookie = register(&client, "owner").await;
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO menus (name, slug, location)
          SELECT 'Menu ' || lpad(g::text, 3, '0'),
                 'menu-' || lpad(g::text, 3, '0'),
@@ -621,7 +621,7 @@ async fn a_menu_assigned_to_the_footer_is_rendered() {
     let menu: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::menus::table
             .filter({{crate_name}}::schema::menus::location.eq("footer"))
             .select({{crate_name}}::schema::menus::id)
@@ -689,7 +689,7 @@ async fn an_invalid_menu_name_is_refused_and_redisplayed() {
     let count: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::menus::table
             .count()
             .get_result(&mut conn)
@@ -798,7 +798,7 @@ async fn a_refused_menu_item_or_widget_is_redisplayed_with_its_input() {
     let (items, widgets): (i64, i64) = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         (
             {{crate_name}}::schema::menu_items::table
                 .count()
@@ -877,7 +877,7 @@ async fn only_one_menu_can_hold_a_location() {
     let holders: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::menus::table
             .filter({{crate_name}}::schema::menus::location.eq("primary"))
             .count()
@@ -890,7 +890,7 @@ async fn only_one_menu_can_hold_a_location() {
     // The database enforces it, not only the application: a direct write that
     // skips `replace_menu_at_location` is refused.
     let refused = try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "UPDATE menus SET location = 'primary' WHERE name = 'First'",
     )
     .await;
@@ -922,7 +922,7 @@ async fn a_menu_item_pointing_at_hidden_content_is_not_rendered() {
     let menu: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::menus::table
             .select({{crate_name}}::schema::menus::id)
             .first(&mut conn)
@@ -980,7 +980,7 @@ async fn the_sidebar_renders_a_bounded_number_of_widgets() {
     let cookie = register(&client, "owner").await;
 
     try_execute(
-        TestDb::shared().await,
+        &test_db(),
         "INSERT INTO widgets (sidebar, kind, title, settings, position)
          SELECT 'primary', 'text', 'Widget ' || lpad(g::text, 3, '0'),
                 '{\"text\": \"Body.\"}'::jsonb, g
@@ -1063,7 +1063,7 @@ async fn a_widget_cannot_carry_an_unbounded_title_or_body() {
     let placed: i64 = {
         use diesel::prelude::*;
         use diesel_async::RunQueryDsl;
-        let mut conn = TestDb::shared().await.pool().get().await.expect("conn");
+        let mut conn = test_db().pool().get().await.expect("conn");
         {{crate_name}}::schema::widgets::table
             .count()
             .get_result(&mut conn)

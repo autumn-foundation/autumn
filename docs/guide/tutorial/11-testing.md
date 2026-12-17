@@ -165,34 +165,23 @@ You should see one test pass instantly.
 
 ### Step 4 — Write the DB round-trip test
 
-The database test uses `TestDb::shared()` to spin up a Postgres container.
-Add a setup helper and the test:
+The database test uses `TestDb::isolated` to get a database of its own. It
+runs your migrations once into a template. Each test gets a copy. Tests that
+run in parallel do not share rows:
 
 ```rust
-// Setup: create the table and truncate for test isolation.
-async fn setup_todos_table()
-    -> diesel_async::pooled_connection::deadpool::Pool<diesel_async::AsyncPgConnection>
-{
-    let db = TestDb::shared().await;
-    db.execute_sql(
-        "CREATE TABLE IF NOT EXISTS todos (
-            id        BIGSERIAL PRIMARY KEY,
-            title     TEXT    NOT NULL,
-            completed BOOLEAN NOT NULL DEFAULT false
-        )",
-    ).await;
-    db.execute_sql("TRUNCATE todos RESTART IDENTITY").await;
-    db.pool()
-}
+use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
+
+// The app's own `migrations/` directory.
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
 /// DB round-trip — requires Docker (testcontainers starts Postgres).
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn create_todo_round_trip() {
-    let pool = setup_todos_table().await;
     let client = TestApp::new()
         .routes(routes![list_todos, create_todo])
-        .with_db(pool)
+        .with_isolated_db(TestDb::isolated(&MIGRATIONS).await)
         .build();
 
     // Initially empty
