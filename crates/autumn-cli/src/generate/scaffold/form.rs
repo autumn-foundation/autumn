@@ -341,7 +341,8 @@ pub(super) fn render_model_form(
     }
 
     let form_struct = format!(
-        "#[derive(serde::Deserialize, serde::Serialize, Default, validator::Validate)]\n\
+        "#[derive(serde::Deserialize, serde::Serialize, Default, validator::Validate, autumn_web::Input)]\n\
+         #[input(submit = secured)]\n\
          pub struct {pascal_name}Form {{\n\
          {struct_fields}}}"
     );

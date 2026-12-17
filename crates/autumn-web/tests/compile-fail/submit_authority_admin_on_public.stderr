@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: input `UpdateUserRole` of route `update_role` needs a stronger guard than `#[public]`. Make the route guard meet the `#[input(submit = …)]` level of `UpdateUserRole`, or change the level
+  --> tests/compile-fail/submit_authority_admin_on_public.rs:13:43
+   |
+13 | async fn update_role(Valid(Json(_input)): Valid<Json<UpdateUserRole>>) -> &'static str {
+   |                                           ^^^^^ evaluation of `_` failed here

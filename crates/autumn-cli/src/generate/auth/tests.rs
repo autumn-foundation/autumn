@@ -7354,3 +7354,69 @@ fn gdpr_docs_state_scheduled_deletion_signs_out_every_device() {
         "gdpr guide must state the sign-out: {docs}"
     );
 }
+
+/// Each generated form type declares who may submit it, and no form type
+/// is left without a declaration.
+#[test]
+fn every_generated_form_declares_who_may_submit_it() {
+    let tmp = project_with_main();
+    plan_auth_full_ex(
+        tmp.path(),
+        "User",
+        "20260508000000",
+        &AuthOAuthOptions {
+            providers: Vec::new(),
+        },
+        AuthFeatures {
+            totp: true,
+            passkeys: true,
+            magic_link: true,
+        },
+    )
+    .expect("generate auth must scaffold")
+    .execute(Flags::default())
+    .unwrap();
+
+    let mut sources = String::new();
+    for entry in walkdir_rs(&tmp.path().join("src")) {
+        sources.push_str(&fs::read_to_string(entry).unwrap());
+    }
+    for (form, level) in [
+        ("SignupForm", "public"),
+        ("LoginForm", "public"),
+        ("ChangePasswordForm", "secured"),
+        ("AdminGdprActionForm", r#"secured("admin")"#),
+        ("TotpEnableForm", "secured"),
+        ("PasskeyRevokeForm", "secured"),
+        ("MagicLinkRequestForm", "public"),
+    ] {
+        let declared = format!(
+            "#[derive(Deserialize, autumn_web::Input)]\n#[input(submit = {level})]\npub struct {form} "
+        );
+        assert!(sources.contains(&declared), "{form} must declare `{level}`");
+    }
+    assert!(
+        sources.contains(
+            "#[input(submit = unchecked, reason = \"the handler checks the X-Admin-Secret header\")]\npub struct UnlockAccountForm"
+        ),
+        "the header-checked unlock form is unchecked with a reason"
+    );
+    assert!(
+        !sources.contains("#[derive(Deserialize)]\npub struct"),
+        "a generated form type has no declaration"
+    );
+}
+
+/// Every `.rs` file under `dir`.
+fn walkdir_rs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(walkdir_rs(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+    out
+}

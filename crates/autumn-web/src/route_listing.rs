@@ -335,6 +335,28 @@ pub struct AuthorizeBindingInfo {
     pub resource: String,
 }
 
+/// One `Valid<T>` input of a route and the level it declares.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputInfo {
+    /// The input type, as written in the handler.
+    pub name: String,
+    /// The level, in `#[input(submit = …)]` syntax (`public`, `secured`, …).
+    pub submit: String,
+    /// The reason of an `unchecked` level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl From<&crate::input::InputDoc> for InputInfo {
+    fn from(doc: &crate::input::InputDoc) -> Self {
+        Self {
+            name: doc.type_name.to_owned(),
+            submit: doc.submit.to_string(),
+            reason: doc.submit.unchecked_reason().map(str::to_owned),
+        }
+    }
+}
+
 /// Metadata for a single mounted route, suitable for display and JSON export.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RouteInfo {
@@ -427,6 +449,14 @@ pub struct RouteInfo {
     /// that serves HTTP serves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The `Valid<T>` inputs of the route and their submit levels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<InputInfo>,
+}
+
+/// The inputs of a route, in parameter order.
+fn inputs_of(api_doc: &crate::openapi::ApiDoc) -> Vec<InputInfo> {
+    api_doc.inputs.iter().map(InputInfo::from).collect()
 }
 
 /// `skip_serializing_if` helper: elide `false` booleans from JSON output.
@@ -710,6 +740,7 @@ pub fn collect_route_infos(
             resource_shape: ResourceShape::from_pools(&pools),
             pools,
             group: Some(route.group_name().to_owned()),
+            inputs: inputs_of(&route.api_doc),
         });
     }
 
@@ -742,6 +773,7 @@ pub fn collect_route_infos(
                 resource_shape: ResourceShape::from_pools(&pools),
                 pools,
                 group: Some(route.group_name().to_owned()),
+                inputs: inputs_of(&route.api_doc),
             });
         }
     }
@@ -1394,6 +1426,63 @@ mod tests {
         let route = make_route_with(Method::POST, "/widgets", "create_widget", public_doc);
         let infos = collect_route_infos(&[route], &[RouteSource::User], &[], &[]).unwrap();
         assert_eq!(infos[0].classification, RouteClassification::Public);
+    }
+
+    /// Each route lists its inputs with their levels, in both route paths.
+    #[test]
+    fn inputs_reach_the_route_listing() {
+        use crate::input::{InputDoc, SubmitLevel};
+        const INPUTS: &[InputDoc] = &[
+            InputDoc {
+                type_name: "UpdateUserRole",
+                submit: SubmitLevel::Secured { roles: &["admin"] },
+            },
+            InputDoc {
+                type_name: "Ingest",
+                submit: SubmitLevel::Unchecked {
+                    reason: "a layer checks the token",
+                },
+            },
+        ];
+        let doc = || crate::openapi::ApiDoc {
+            inputs: INPUTS,
+            ..dummy_api_doc()
+        };
+        let route = make_route_with(Method::POST, "/a", "a", doc());
+        let grouped = make_route_with(Method::POST, "/b", "b", doc());
+        let infos = collect_route_infos(
+            &[route],
+            &[RouteSource::User],
+            &[group_of(false, vec![grouped])],
+            &[],
+        )
+        .unwrap();
+        for info in &infos {
+            assert_eq!(
+                info.inputs,
+                vec![
+                    InputInfo {
+                        name: "UpdateUserRole".to_owned(),
+                        submit: r#"secured("admin")"#.to_owned(),
+                        reason: None,
+                    },
+                    InputInfo {
+                        name: "Ingest".to_owned(),
+                        submit: "unchecked".to_owned(),
+                        reason: Some("a layer checks the token".to_owned()),
+                    },
+                ]
+            );
+        }
+        let json = serde_json::to_value(&infos[0]).unwrap();
+        assert_eq!(json["inputs"][1]["reason"], "a layer checks the token");
+        assert!(json["inputs"][0].get("reason").is_none());
+
+        // A route with no input keeps its old JSON shape.
+        let bare = make_route(Method::GET, "/c", "c");
+        let infos = collect_route_infos(&[bare], &[RouteSource::User], &[], &[]).unwrap();
+        let json = serde_json::to_value(&infos[0]).unwrap();
+        assert!(json.get("inputs").is_none(), "{json}");
     }
 
     /// Group helper for the layer-guard tests (#2468).

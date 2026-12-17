@@ -57,6 +57,7 @@ copy of the publish order.
 - `Db`, `LazyDb` (defers the checkout past a body extractor, #2264)
 - `Page<T>`, `PageRequest`, `CursorPage<T>`, `CursorRequest`
 - `Valid<T>`, `Validated<T>`, `ValidateExt`
+- `Input` derive, `input::SubmitAuthority`, `input::SubmitLevel` (`Valid<T>` needs `T: SubmitAuthority`)
 - `Redirect`
 - `PathExt`
 - `Markup`, `PreEscaped`, `html!`

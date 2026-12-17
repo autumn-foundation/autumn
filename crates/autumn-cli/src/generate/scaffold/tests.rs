@@ -1248,6 +1248,11 @@ fn execute_writes_model_form_struct() {
         "PostForm must derive Validate so into_changeset() validates: {routes}"
     );
     assert!(
+        routes.contains("autumn_web::Input)]\n#[input(submit = secured)]\npub struct PostForm"),
+        "PostForm must declare that only a signed-in user submits it, as the \
+             `#[secured]` create and update routes require: {routes}"
+    );
+    assert!(
         routes.contains("Default"),
         "PostForm must derive Default for the blank new-form changeset: {routes}"
     );

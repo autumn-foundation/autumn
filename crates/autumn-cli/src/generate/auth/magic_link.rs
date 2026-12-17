@@ -102,7 +102,8 @@ pub(super) fn magic_link_routes_section_src(
 // at 15 or less: a magic link is a bearer credential, so a tight expiry window
 // bounds the blast radius of a leaked link.
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct MagicLinkRequestForm {
     pub email: String,
 }
@@ -231,12 +232,14 @@ pub async fn magic_link_request(
     }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct MagicLinkVerifyQuery {
     pub token: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct MagicLinkVerifyForm {
     pub token: String,
 }

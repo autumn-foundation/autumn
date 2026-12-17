@@ -822,6 +822,25 @@ pub fn extract_secured_info(input_fn: &syn::ItemFn) -> (bool, TokenStream, Token
     (false, quote! { &[] }, quote! { &[] })
 }
 
+/// Roles of the handler's `#[secured]` guard, or `None` when it has none.
+///
+/// Reads the attribute or, when `#[secured]` expanded first, its role marker.
+/// Unlike [`extract_secured_info`], `#[authorize]` alone gives `None`: a
+/// policy check does not prove that the caller signed in.
+pub fn secured_roles(input_fn: &syn::ItemFn) -> Option<Vec<String>> {
+    for attr in &input_fn.attrs {
+        if attr
+            .path()
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "secured")
+        {
+            return Some(extract_secured_roles(attr));
+        }
+    }
+    extract_secured_roles_marker(input_fn)
+}
+
 /// Detect an explicit `#[public]` marker on a handler.
 ///
 /// Mirrors [`extract_secured_info`]'s attribute/marker duality:

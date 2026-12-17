@@ -1004,6 +1004,7 @@ fn render_handler_file(spec: &EndpointSpec) -> String {
         ..
     } = spec;
     let label = provider.label();
+    let payload_type = format!("{}Event", super::naming::pascal(&spec.name));
     let dispatch = render_dispatch(spec);
     let stubs = render_event_stubs(spec);
     let tests = render_tests(spec);
@@ -1039,12 +1040,21 @@ fn render_handler_file(spec: &EndpointSpec) -> String {
 
 use autumn_web::prelude::*;
 
+/// The decoded {label} payload. Swap the `serde_json::Value` for typed
+/// provider fields when you have them.
+///
+/// `SignedWebhook` checks the provider signature. The route macro cannot see
+/// that check, so the level is `unchecked`.
+#[derive(serde::Deserialize, autumn_web::Input)]
+#[serde(transparent)]
+#[input(submit = unchecked, reason = "SignedWebhook checks the provider signature")]
+pub struct {payload_type}(pub serde_json::Value);
+
 /// `POST {path}` — verified {label} intake.
 #[post("{path}")]
 pub async fn {handler_fn}(webhook: SignedWebhook) -> AutumnResult<Json<serde_json::Value>> {{
-    // The bytes are already verified; this only decodes them. Swap
-    // `serde_json::Value` for a typed provider struct when you have one.
-    let event: serde_json::Value = webhook.json::<serde_json::Value>().map_err(|error| {{
+    // The bytes are already verified; this only decodes them.
+    let {payload_type}(event) = webhook.json::<{payload_type}>().map_err(|error| {{
         AutumnError::bad_request_msg(format!("invalid {provider_name} webhook payload: {{error}}"))
     }})?;
 
@@ -1524,6 +1534,26 @@ async fn main() {
                 .join(format!("{}.rs", crate::generate::naming::snake(name))),
         )
         .unwrap()
+    }
+
+    // ── submit level ─────────────────────────────────────────────────────
+
+    #[test]
+    fn generated_payload_declares_an_unchecked_level_with_its_reason() {
+        let tmp = project();
+        let src = generated(&tmp, "stripe", "Payments");
+        assert!(
+            src.contains(
+                "#[derive(serde::Deserialize, autumn_web::Input)]\n#[serde(transparent)]\n\
+                 #[input(submit = unchecked, reason = \"SignedWebhook checks the provider signature\")]\n\
+                 pub struct PaymentsEvent(pub serde_json::Value);"
+            ),
+            "the payload type must declare its level:\n{src}"
+        );
+        assert!(
+            src.contains("let PaymentsEvent(event) = webhook.json::<PaymentsEvent>()"),
+            "the handler must decode through the declared type:\n{src}"
+        );
     }
 
     // ── post route + shipped extractor ───────────────────────────────────

@@ -237,7 +237,8 @@ status code you chose in the extractor.
 use autumn_web::prelude::*;
 use validator::Validate;
 
-#[derive(Deserialize, Validate)]
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = secured)]
 struct NewPost {
     #[validate(length(min = 1, max = 200))]
     title: String,
@@ -246,6 +247,7 @@ struct NewPost {
 }
 
 #[post("/posts")]
+#[secured]
 async fn create(Valid(Json(post)): Valid<Json<NewPost>>) -> &'static str {
     // Only reached if validation passes
     "created"

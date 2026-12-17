@@ -281,6 +281,7 @@ Before shipping any route:
 - [ ] `#[authorize("update", resource = Post)]` for record-level auth
 - [ ] CSRF hidden field in every `<form method="POST">`
 - [ ] `Valid<Form<T>>` or `Valid<Json<T>>` on every mutation
+- [ ] `#[input(submit = …)]` on every `Valid<T>` input; `unchecked` only with a `reason`
 - [ ] No `unwrap()` — use `?` with `AutumnResult<T>`
 - [ ] Secrets in env vars, not in `autumn.toml`
 

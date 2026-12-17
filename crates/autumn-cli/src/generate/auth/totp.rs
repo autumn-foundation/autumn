@@ -330,17 +330,20 @@ pub(crate) fn is_reserved_totp_pending_key(key: &str) -> bool {
     RESERVED_TOTP_PENDING_KEYS.contains(&key)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct TotpCodeForm {
     pub code: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured)]
 pub struct TotpEnableForm {
     pub password: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured)]
 pub struct TotpDisableForm {
     pub password: Option<String>,
     pub code: Option<String>,

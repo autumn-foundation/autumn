@@ -361,7 +361,8 @@ async fn form_submission() {
         .assert_body_contains("30");
 }
 
-#[derive(serde::Serialize, serde::Deserialize, validator::Validate)]
+#[derive(serde::Serialize, serde::Deserialize, validator::Validate, autumn_web::Input)]
+#[input(submit = public)]
 struct SentinelInput {
     #[validate(length(min = 1, max = 5, message = "Custom validation failed"))]
     field1: String,

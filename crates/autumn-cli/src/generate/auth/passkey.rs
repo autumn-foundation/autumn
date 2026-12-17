@@ -157,17 +157,20 @@ fn build_webauthn(state: &AppState) -> AutumnResult<Webauthn> {
 
 // ── Forms / JSON types ────────────────────────────────────────────────────────
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured)]
 pub struct PasskeyRegisterFinishBody {
     pub response: serde_json::Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct PasskeyLoginFinishBody {
     pub response: serde_json::Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured)]
 pub struct PasskeyRevokeForm {
     pub id: i64,
 }

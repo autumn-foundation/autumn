@@ -1015,7 +1015,8 @@ pub async fn sessions_revoke_others(
     sessions_after_mutation(&session, &mut db, &state, hx, csrf, csrf_field).await
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured)]
 pub struct SessionLabelForm {{
     pub label: String,
 }}
@@ -1092,7 +1093,8 @@ pub async fn signup_form(
     Ok(render_signup_form(min_len, None, csrf.as_ref(), csrf_field.as_ref()))
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct SignupForm {{
     pub email: String,
     pub password: String,
@@ -1252,7 +1254,8 @@ pub async fn login_form(flash: Flash, csrf: Option<CsrfToken>, csrf_field: Optio
     }}))
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct LoginForm {{
     pub email: String,
     pub password: String,
@@ -1603,7 +1606,8 @@ pub async fn logout(
 
 // ── Operator unlock ───────────────────────────────────────────────────────────
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = unchecked, reason = "the handler checks the X-Admin-Secret header")]
 pub struct UnlockAccountForm {{
     pub email: String,
 }}
@@ -1802,7 +1806,8 @@ pub async fn change_password_form(
     Ok(render_change_password_form(None, csrf.as_ref(), csrf_field.as_ref()).into_response())
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured)]
 pub struct ChangePasswordForm {{
     pub current_password: String,
     pub new_password: String,
@@ -2002,7 +2007,8 @@ pub async fn change_email_form(
     Ok(render_change_email_form(None, csrf.as_ref(), csrf_field.as_ref()).into_response())
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured)]
 pub struct ChangeEmailForm {{
     pub new_email: String,
     pub current_password: String,
@@ -2299,7 +2305,8 @@ async fn send_email_change_notice(
 
 // ── Step-Up Reauth ────────────────────────────────────────────────────────────
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = unchecked, reason = "the handler checks the session and redirects a guest")]
 pub struct ReauthForm {{
     // The TOTP retry form omits the password field and relies on the
     // `reauth_pw_ok` session marker, so `password` must be optional here.
@@ -2548,7 +2555,8 @@ pub async fn forgot_password_form(csrf: Option<CsrfToken>, csrf_field: Option<Cs
     }}))
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct ForgotPasswordForm {{
     pub email: String,
 }}
@@ -2629,7 +2637,8 @@ pub async fn forgot_password(
 
 // ── Reset Password ────────────────────────────────────────────────────────────
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct ResetPasswordQuery {{
     pub token: String,
 }}
@@ -2676,7 +2685,8 @@ pub async fn reset_password_form(
     ))
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct ResetPasswordForm {{
     pub token: String,
     pub password: String,
@@ -2898,7 +2908,8 @@ pub async fn check_your_email(flash: Flash) -> AutumnResult<Markup> {{
     }}))
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct ConfirmEmailPath {{
     pub token: String,
 }}
@@ -2998,7 +3009,8 @@ pub async fn resend_confirmation_form(
     }}))
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = public)]
 pub struct ResendConfirmationForm {{
     pub email: String,
 }}
@@ -3257,7 +3269,8 @@ async fn enqueue_data_export_job(
     );
 }}
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured)]
 pub struct DeleteAccountForm {{
     /// User must type "DELETE" to confirm the irreversible operation.
     pub confirmation: String,
@@ -3456,7 +3469,8 @@ pub async fn cancel_delete_account(
 // of a user. All operations are fully audited with actor, reason, and timestamp.
 // Mount behind your admin authentication middleware.
 
-#[derive(Deserialize)]
+#[derive(Deserialize, autumn_web::Input)]
+#[input(submit = secured("admin"))]
 pub struct AdminGdprActionForm {{
     /// Free-text reason recorded in the audit log (required for compliance).
     pub reason: String,

@@ -155,7 +155,8 @@ async fn get_optional_arbitrary_json() -> axum::Json<Option<serde_json::Value>> 
 // `Valid<Json<T>>` is Autumn's documented validation pattern. The
 // generator must see straight through the wrapper so the resulting
 // spec still reports a request body.
-#[derive(serde::Deserialize, serde::Serialize, validator::Validate)]
+#[derive(serde::Deserialize, serde::Serialize, validator::Validate, autumn_web::Input)]
+#[input(submit = public)]
 struct NewWidget {
     #[validate(length(min = 1))]
     name: String,

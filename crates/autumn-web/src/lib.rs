@@ -946,6 +946,7 @@ pub use nested_form::{
     NestedChangeset, NestedChangesetForm, NestedChild, NestedRow, decode_nested_urlencoded,
 };
 pub mod data;
+pub mod input;
 pub mod normalize;
 #[cfg(feature = "db")]
 pub mod outbox;
@@ -1195,6 +1196,9 @@ pub use validation::Valid;
 
 /// Proof that `T` has passed validation. See [`validation`] module.
 pub use validation::Validated;
+
+/// Declare who may submit an input type. See [`input`].
+pub use autumn_macros::Input;
 
 /// htmx version string embedded in the binary.
 ///

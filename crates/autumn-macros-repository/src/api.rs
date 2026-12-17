@@ -444,6 +444,34 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
     } else {
         quote! {}
     };
+    // `policy = P` checks `can_create` and `can_update` before each write, so
+    // the generated create and update routes list that level for their
+    // inputs. A `scope` guards only the list route, so it gives no level.
+    // The write types get no `SubmitAuthority` impl: a hand-written route
+    // that takes them picks its own level.
+    let model_name_lit = model_name.to_string();
+    let (create_inputs, update_inputs) = if config.policy_type.is_some() {
+        let doc = |ty: &Ident, action: &str| {
+            let name = ty.to_string();
+            quote! {
+                {
+                    const __AUTUMN_INPUTS: &[::autumn_web::input::InputDoc] = &[
+                        ::autumn_web::input::InputDoc {
+                            type_name: #name,
+                            submit: ::autumn_web::input::SubmitLevel::Authorize {
+                                action: #action,
+                                resource: #model_name_lit,
+                            },
+                        },
+                    ];
+                    __AUTUMN_INPUTS
+                }
+            }
+        };
+        (doc(new_name, "create"), doc(update_name, "update"))
+    } else {
+        (quote! { &[] }, quote! { &[] })
+    };
     // Emit a type-erased registry probe so the app builder can
     // verify at startup that the policy was actually registered
     // via `.policy::<R, _>(...)`. Without this, forgetting the
@@ -1082,6 +1110,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
                     ),
                     mcp_tool: #mcp_create_op,
                     agent_authority: #create_authority,
+                    inputs: #create_inputs,
                     ..::core::default::Default::default()
                 },
                 repository: ::core::option::Option::Some(::autumn_web::RepositoryApiMeta {
@@ -1144,6 +1173,7 @@ pub(crate) fn emit_api_handlers(config: &RepoConfig, inputs: &ApiInputs<'_>) -> 
                     ),
                     mcp_tool: #mcp_update_op,
                     agent_authority: #update_authority,
+                    inputs: #update_inputs,
                     ..::core::default::Default::default()
                 },
                 repository: ::core::option::Option::Some(::autumn_web::RepositoryApiMeta {
