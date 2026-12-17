@@ -337,7 +337,9 @@ A field needs two serde attributes for this table to be true:
 
 The generated `UpdateModel` has both attributes on every `Patch<T>` field.
 You can serialize an update into a job payload, the outbox or a test fixture.
-It comes back with the same state in each field.
+It comes back with the same state in each field. One exception: `Set(v)`
+where `v` writes `null`, such as `Set(None)`, comes back as `Clear`. Both
+write `NULL` to the column.
 
 #### Hand-written inputs: `#[patch_input]`
 
@@ -361,19 +363,27 @@ pub struct EditPost {
 The macro finds a field by its type name, `Patch<…>`. It does not see a type
 alias. A struct with no `Patch<T>` field is a compile error.
 
-Use a self-describing format, such as JSON. A format that writes fields by
-position, such as `bincode`, cannot skip a field.
+When serde is an optional feature, put the macro under the same feature:
+`#[cfg_attr(feature = "serde", patch_input)]`. Without the feature, the macro
+finds no serde derive and stops the build.
+
+Use a self-describing format, such as JSON. Do not use a format that writes
+fields by position, such as `bincode`. It cannot decode a struct with a
+skipped field.
 
 #### Find unsafe fields: `autumn check patch`
 
 ```bash
-autumn check patch
+autumn check patch [PATH]
 ```
 
-The command reads every `.rs` file under the current directory. It reports a
+The command reads each `.rs` file under `PATH`. The default is the current
+directory. It skips hidden directories, `target`, `node_modules` and `dist`.
+It does not check a struct that has `#[patch_input]`. It reports a
 `Patch<T>` field in a `Deserialize` struct with no `default`, and one in a
-`Serialize` struct with no `skip_serializing_if`. It exits with code 1 when it
-finds a problem. It does not see a type alias.
+`Serialize` struct with no `skip_serializing_if`. It also reports a serde
+derive above `#[patch_input]`. It exits with code 1 when it finds a problem,
+and with code 2 when `PATH` does not exist. It does not see a type alias.
 
 ```rust,no_run
 // Constructing an update request — Patch<T> is the type of UpdateModel fields:

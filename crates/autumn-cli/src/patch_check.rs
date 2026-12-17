@@ -23,6 +23,9 @@ pub enum Problem {
     NoDefault,
     /// The struct derives `Serialize` and the field has no serialize skip.
     NullOnSerialize,
+    /// A serde derive is above `#[patch_input]`, so it does not see the
+    /// attributes that the macro adds.
+    DeriveAbovePatchInput,
 }
 
 impl Problem {
@@ -31,6 +34,9 @@ impl Problem {
             Self::NoDefault => "no `#[serde(default)]`: an omitted field decodes as `Clear`",
             Self::NullOnSerialize => {
                 "no `skip_serializing_if`: `Unchanged` writes null and comes back as `Clear`"
+            }
+            Self::DeriveAbovePatchInput => {
+                "a serde derive is above `#[patch_input]` and does not see its attributes"
             }
         }
     }
@@ -70,18 +76,29 @@ pub fn scan_source(path: &Path, src: &str) -> Option<Vec<Finding>> {
     Some(visitor.findings)
 }
 
-/// Scans every `.rs` file under `root`. It skips hidden directories,
-/// `target`, `node_modules` and `dist`.
+/// Scans every `.rs` file under `root`, or `root` itself when it is a file.
+/// It skips hidden directories, `target`, `node_modules` and `dist`.
 #[must_use]
 pub fn scan_tree(root: &Path) -> Report {
     let mut report = Report::default();
-    for file in rust_files(root) {
-        let Ok(src) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
+    let files = if root.is_file() {
+        vec![root.to_path_buf()]
+    } else {
+        rust_files(root)
+    };
+    for file in files {
+        let relative = file
+            .strip_prefix(root)
+            .ok()
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| file.file_name().map(Path::new))
+            .unwrap_or(&file)
+            .to_path_buf();
         report.files_scanned += 1;
-        match scan_source(&relative, &src) {
+        let found = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|src| scan_source(&relative, &src));
+        match found {
             Some(found) => report.findings.extend(found),
             None => report.unparsed.push(relative),
         }
@@ -90,9 +107,13 @@ pub fn scan_tree(root: &Path) -> Report {
 }
 
 /// Scans `root`, prints the report and returns the exit code: 0 when no
-/// field has a problem, 1 otherwise.
+/// field has a problem, 1 when one has, 2 when `root` does not exist.
 #[must_use]
 pub fn run(root: &Path) -> i32 {
+    if !root.exists() {
+        eprintln!("autumn check patch: `{}` does not exist", root.display());
+        return 2;
+    }
     let report = scan_tree(root);
     print!("{}", render(&report));
     i32::from(!report.findings.is_empty())
@@ -126,7 +147,9 @@ pub fn render(report: &Report) -> String {
     } else {
         let _ = writeln!(
             out,
-            "patch check failed: {} problem(s). Add `#[autumn_web::patch_input]` to each struct.",
+            "patch check failed: {} problem(s). Put `#[autumn_web::patch_input]` above the \
+             serde derive of each struct. With optional serde, use \
+             `#[cfg_attr(feature = \"serde\", autumn_web::patch_input)]`.",
             report.findings.len()
         );
     }
@@ -146,12 +169,35 @@ impl<'ast> Visit<'ast> for StructVisitor<'_> {
 }
 
 impl StructVisitor<'_> {
+    /// Reports each `Patch<T>` field when a serde derive is above
+    /// `#[patch_input]`, which is at index `at`.
+    fn check_derive_order(&mut self, item: &syn::ItemStruct, fields: &syn::FieldsNamed, at: usize) {
+        let above = &item.attrs[..at];
+        if !derives(above, "Serialize") && !derives(above, "Deserialize") {
+            return;
+        }
+        for ident in fields
+            .named
+            .iter()
+            .filter(|f| is_patch_type(&f.ty))
+            .filter_map(|f| f.ident.as_ref())
+        {
+            self.findings.push(Finding {
+                path: self.path.to_path_buf(),
+                line: ident.span().start().line,
+                field: format!("{}.{ident}", item.ident),
+                problem: Problem::DeriveAbovePatchInput,
+            });
+        }
+    }
+
     fn check_struct(&mut self, item: &syn::ItemStruct) {
         // A tuple struct is positional on the wire, so it cannot omit a field.
         let syn::Fields::Named(fields) = &item.fields else {
             return;
         };
-        if has_attr_named(&item.attrs, "patch_input") {
+        if let Some(at) = attr_position(&item.attrs, "patch_input") {
+            self.check_derive_order(item, fields, at);
             return;
         }
         let decodes = derives(&item.attrs, "Deserialize");
@@ -170,7 +216,7 @@ impl StructVisitor<'_> {
                     problem,
                 });
             };
-            if decodes && !parts.default && !container_default {
+            if decodes && !parts.default && !parts.skip_deserializing && !container_default {
                 report(Problem::NoDefault);
             }
             if encodes && !parts.skip_serializing {
@@ -180,12 +226,12 @@ impl StructVisitor<'_> {
     }
 }
 
-/// Returns `true` when an attribute path ends in `name`, as in `#[patch_input]`
-/// or `#[autumn_web::patch_input]`.
-fn has_attr_named(attrs: &[syn::Attribute], name: &str) -> bool {
+/// The index of the first attribute whose path ends in `name`, as in
+/// `#[patch_input]` or `#[autumn_web::patch_input]`.
+fn attr_position(attrs: &[syn::Attribute], name: &str) -> Option<usize> {
     attrs
         .iter()
-        .any(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
+        .position(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
 }
 
 /// Returns `true` when a `derive` (also one inside `cfg_attr`) names `trait_name`.
@@ -308,6 +354,62 @@ mod tests {
             problems(src),
             vec![("Inner.a".to_owned(), Problem::NoDefault)]
         );
+    }
+
+    #[test]
+    fn serde_derive_above_patch_input_is_found() {
+        let src = r#"
+            #[derive(Serialize)]
+            #[patch_input]
+            #[derive(Deserialize)]
+            struct Split { title: Patch<String> }
+            #[patch_input]
+            #[derive(Serialize, Deserialize)]
+            struct Good { title: Patch<String> }
+        "#;
+        assert_eq!(
+            problems(src),
+            vec![("Split.title".to_owned(), Problem::DeriveAbovePatchInput)]
+        );
+    }
+
+    #[test]
+    fn skipped_field_needs_no_default() {
+        let src = r#"
+            #[derive(Deserialize)]
+            struct Edit {
+                #[serde(skip)]
+                a: Patch<u8>,
+                #[serde(skip_deserializing)]
+                b: Patch<u8>,
+            }
+        "#;
+        assert_eq!(problems(src), vec![]);
+    }
+
+    #[test]
+    fn missing_root_is_an_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(run(&dir.path().join("nope")), 2);
+    }
+
+    #[test]
+    fn file_root_is_scanned() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("api.rs");
+        std::fs::write(&file, "#[derive(Deserialize)] struct E { a: Patch<u8> }").expect("write");
+        let report = scan_tree(&file);
+        assert_eq!(report.files_scanned, 1);
+        assert_eq!(report.findings[0].path, Path::new("api.rs"));
+        assert_eq!(run(&file), 1);
+    }
+
+    #[test]
+    fn non_utf8_file_is_reported_as_unparsed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("bad.rs"), [0xff, 0xfe, 0x00]).expect("write");
+        let report = scan_tree(dir.path());
+        assert_eq!(report.unparsed, vec![PathBuf::from("bad.rs")]);
     }
 
     #[test]

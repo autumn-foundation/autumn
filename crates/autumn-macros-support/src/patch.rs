@@ -33,17 +33,20 @@ pub fn is_patch_type(ty: &Type) -> bool {
 
 /// Returns the `#[serde(…)]` attribute a `Patch<T>` field still needs.
 ///
-/// `attrs` are the field's own attributes. The result adds only the parts the
-/// field does not already have:
-///
-/// - `default`, unless a `#[serde(default)]` or `#[serde(default = "…")]` is present.
-/// - `skip_serializing_if`, unless `skip`, `skip_serializing` or
-///   `skip_serializing_if` is present.
-///
-/// Returns `None` when the field has both parts.
+/// `attrs` are the field's own attributes. See [`missing_patch_attr`].
 #[must_use]
 pub fn patch_serde_attr(attrs: &[Attribute]) -> Option<TokenStream> {
-    let has = SerdeParts::read(attrs);
+    missing_patch_attr(SerdeParts::read(attrs))
+}
+
+/// Returns the `#[serde(…)]` attribute that adds the parts `has` does not have:
+///
+/// - `default`, unless `has.default`.
+/// - `skip_serializing_if`, unless `has.skip_serializing`.
+///
+/// Returns `None` when `has` has both parts.
+#[must_use]
+pub fn missing_patch_attr(has: SerdeParts) -> Option<TokenStream> {
     let default = (!has.default).then(|| quote! { default });
     let skip = (!has.skip_serializing).then(|| {
         let root = escaped_target_path_segment(&current_target());
@@ -61,30 +64,48 @@ pub struct SerdeParts {
     pub default: bool,
     /// `skip`, `skip_serializing` or `skip_serializing_if = "…"`.
     pub skip_serializing: bool,
+    /// `skip` or `skip_deserializing`. serde never reads such a field.
+    pub skip_deserializing: bool,
 }
 
 impl SerdeParts {
-    /// Reads the `#[serde(…)]` attributes in `attrs`.
+    /// Reads the `#[serde(…)]` attributes in `attrs`, also those inside a
+    /// `#[cfg_attr(…, serde(…))]`.
     ///
     /// An attribute that does not parse adds nothing after the bad item.
     #[must_use]
     pub fn read(attrs: &[Attribute]) -> Self {
         let mut parts = Self::default();
-        for attr in attrs.iter().filter(|a| a.path().is_ident("serde")) {
-            let _ = attr.parse_nested_meta(|meta| {
-                let path = &meta.path;
-                if path.is_ident("default") {
-                    parts.default = true;
-                } else if path.is_ident("skip")
-                    || path.is_ident("skip_serializing")
-                    || path.is_ident("skip_serializing_if")
-                {
-                    parts.skip_serializing = true;
-                }
-                skip_meta_rest(&meta)
-            });
+        for attr in attrs {
+            if attr.path().is_ident("serde") {
+                let _ = attr.parse_nested_meta(|meta| parts.note(&meta));
+            } else if attr.path().is_ident("cfg_attr") {
+                let _ = attr.parse_nested_meta(|meta| {
+                    if meta.path.is_ident("serde") {
+                        meta.parse_nested_meta(|inner| parts.note(&inner))
+                    } else {
+                        skip_meta_rest(&meta)
+                    }
+                });
+            }
         }
         parts
+    }
+
+    /// Records one serde item and consumes the rest of it.
+    fn note(&mut self, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
+        let path = &meta.path;
+        if path.is_ident("default") {
+            self.default = true;
+        } else if path.is_ident("skip") {
+            self.skip_serializing = true;
+            self.skip_deserializing = true;
+        } else if path.is_ident("skip_serializing") || path.is_ident("skip_serializing_if") {
+            self.skip_serializing = true;
+        } else if path.is_ident("skip_deserializing") {
+            self.skip_deserializing = true;
+        }
+        skip_meta_rest(meta)
     }
 }
 
@@ -191,8 +212,40 @@ mod tests {
             SerdeParts::read(&item.attrs),
             SerdeParts {
                 default: true,
-                skip_serializing: false
+                skip_serializing: false,
+                skip_deserializing: false,
             }
+        );
+        let field: syn::Field = parse_quote!(#[serde(skip)] a: Patch<u8>);
+        assert_eq!(
+            SerdeParts::read(&field.attrs),
+            SerdeParts {
+                default: false,
+                skip_serializing: true,
+                skip_deserializing: true,
+            }
+        );
+    }
+
+    #[test]
+    fn cfg_attr_serde_parts_are_read() {
+        let field: syn::Field = parse_quote!(
+            #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "f"))]
+            #[cfg_attr(all(test, not(miri)), doc = "x")]
+            a: Patch<u8>
+        );
+        assert_eq!(attrs(&field), "");
+    }
+
+    #[test]
+    fn missing_attr_follows_the_given_parts() {
+        let has = SerdeParts {
+            default: true,
+            ..SerdeParts::default()
+        };
+        assert_eq!(
+            missing_patch_attr(has).map(|ts| ts.to_string()).as_deref(),
+            Some("# [serde (skip_serializing_if = \"::autumn_web::hooks::Patch::is_unchanged\")]")
         );
     }
 

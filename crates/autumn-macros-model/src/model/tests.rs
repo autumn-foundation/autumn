@@ -6031,11 +6031,11 @@ fn encrypted_field_is_private_in_json_by_default() {
     );
 }
 
-/// `generated` without the `UpdateX` skip of `Patch::Unchanged`, which every
-/// model has.
+/// Removes the `Patch::is_unchanged` skip from `generated`. Every `UpdateX`
+/// has it. These tests look for other skips.
 fn without_patch_skip(generated: &str) -> String {
     generated.replace(
-        "skip_serializing_if = \"::autumn_web::hooks::Patch::is_unchanged\"",
+        "# [serde (default , skip_serializing_if = \"::autumn_web::hooks::Patch::is_unchanged\")]",
         "",
     )
 }

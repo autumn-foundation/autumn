@@ -2927,14 +2927,13 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             __autumn_new_schema
         }}
     };
-    // Every mutable field of `UpdateModel` is declared `Patch<T>`, and `null`
-    // is a MEANINGFUL value on both sides of the wire for one: `Deserialize`
-    // maps `null` to `Patch::Clear` ("unset this column"), and `Serialize`
-    // writes `null` for `Clear` (`Unchanged` is absent). Describing the
-    // property as a plain, non-nullable `T` is therefore wrong in both
-    // directions — a validator rejects a legitimate clear request, and rejects
-    // a response that serializes an `UpdateModel` with a cleared field. Widen
-    // each to `oneOf [T, null]`, the same shape `Option<T>` already emits.
+    // Every mutable field of `UpdateModel` is `Patch<T>`, and `null` has a
+    // meaning on both sides of the wire. `Deserialize` maps `null` to
+    // `Patch::Clear`. `Serialize` writes `null` for `Clear`. `Unchanged` is
+    // absent. A plain, non-nullable `T` schema is wrong in both directions. A
+    // validator rejects a valid clear request. It also rejects a response with
+    // a cleared field. Widen each field to `oneOf [T, null]`, the same shape
+    // as `Option<T>`.
     //
     // The lock-version column passed as `extra` is NOT a `Patch<T>` (see the
     // `update_fields` construction above) and stays required and non-nullable.

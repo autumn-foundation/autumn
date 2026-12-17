@@ -1443,7 +1443,7 @@ pub use autumn_macros::oauth2_callback;
 #[cfg(feature = "db")]
 pub use autumn_macros_model::model;
 
-/// Add the serde attributes a `Patch<T>` field needs to a hand-written struct.
+/// Adds the serde attributes that each `Patch<T>` field of a hand-written struct needs.
 ///
 /// See [`hooks::Patch`].
 #[cfg(feature = "db")]

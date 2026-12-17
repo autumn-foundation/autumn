@@ -1779,11 +1779,16 @@ pub fn obligation(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   reads it as `null`, so it decodes as `Patch::Clear`.
 /// - An `Unchanged` field is absent on the wire, so a round trip keeps it
 ///   `Unchanged`. A `Clear` field writes `null` and decodes as `Clear`.
+///   `Set(None)` also writes `null`, so it decodes as `Clear`.
 ///
 /// Put the macro above `#[derive(Serialize, Deserialize)]`. A derive above
 /// it does not see the attributes it adds, so that order is a compile error.
+/// When serde is an optional feature, write
+/// `#[cfg_attr(feature = "serde", patch_input)]`.
 ///
-/// A part the field already has is not added again. The macro finds a field
+/// A container `#[serde(default)]` counts as the `default` of each field.
+///
+/// The macro does not add a part that the field already has. It finds a field
 /// by its type name, `Patch<…>`. It does not see a type alias. A struct with
 /// no `Patch<T>` field, an enum and a tuple struct are compile errors.
 ///

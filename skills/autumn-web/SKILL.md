@@ -1261,8 +1261,9 @@ validators (follow-up: issue #1801). The `Patch<T>` per-field impls and the
 **`Patch<T>` on the wire:** a generated `UpdateModel` skips `Unchanged` when
 it serializes, so a round trip keeps `Unchanged`, `Set` and `Clear`. On a
 hand-written struct with `Patch<T>` fields, put `#[autumn_web::patch_input]`
-above the derive. It adds `#[serde(default, skip_serializing_if = …)]` to each
-`Patch<T>` field. `autumn check patch` reports a field that has neither. See
+above the derive (with optional serde:
+`#[cfg_attr(feature = "serde", autumn_web::patch_input)]`). It adds `#[serde(default, skip_serializing_if = …)]` to each
+`Patch<T>` field. `autumn check patch` reports a field that does not have one of them. See
 `docs/guide/hooks-and-transactions.md`.
 
 **`#[validate(nested)]` hazard (issue #1751):** `validator_derive`'s `nested`

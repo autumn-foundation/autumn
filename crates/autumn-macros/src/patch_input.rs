@@ -3,9 +3,9 @@
 //! It adds the serde attributes a `Patch<T>` field needs to every such field
 //! of a struct. See `autumn_macros_support::patch` for the attributes.
 
-use autumn_macros_support::patch::{is_patch_type, patch_serde_attr};
+use autumn_macros_support::patch::{SerdeParts, is_patch_type, missing_patch_attr};
 use proc_macro2::TokenStream;
-use quote::{ToTokens as _, quote};
+use quote::ToTokens as _;
 use syn::{Data, DeriveInput, Fields};
 
 /// Expands `#[patch_input]` on `item`.
@@ -14,8 +14,9 @@ use syn::{Data, DeriveInput, Fields};
 /// cause more errors where the struct is used.
 pub fn patch_input_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     expand(attr, item.clone()).unwrap_or_else(|err| {
-        let err = err.into_compile_error();
-        quote! { #err #item }
+        let mut out = err.into_compile_error();
+        out.extend(item);
+        out
     })
 }
 
@@ -42,10 +43,14 @@ fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let Fields::Named(fields) = &mut data.fields else {
         return Err(not_named_struct(&input.ident));
     };
+    // A container `default` already gives each absent field its value.
+    let container_default = SerdeParts::read(&input.attrs).default;
     let mut found = false;
     for field in fields.named.iter_mut().filter(|f| is_patch_type(&f.ty)) {
         found = true;
-        if let Some(extra) = patch_serde_attr(&field.attrs) {
+        let mut has = SerdeParts::read(&field.attrs);
+        has.default |= container_default;
+        if let Some(extra) = missing_patch_attr(has) {
             field.attrs.push(syn::parse_quote! { #extra });
         }
     }
@@ -58,7 +63,8 @@ fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     Ok(input.into_token_stream())
 }
 
-/// Returns `true` when a `derive` attribute names `Serialize` or `Deserialize`.
+/// Returns `true` when a `derive` attribute names `Serialize` or `Deserialize`,
+/// bare or below a `serde` path.
 fn derives_serde(attrs: &[syn::Attribute]) -> bool {
     attrs
         .iter()
@@ -71,9 +77,11 @@ fn derives_serde(attrs: &[syn::Attribute]) -> bool {
         })
         .flatten()
         .any(|path| {
-            path.segments
-                .last()
-                .is_some_and(|s| s.ident == "Serialize" || s.ident == "Deserialize")
+            let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+            names.split_last().is_some_and(|(last, head)| {
+                (last == "Serialize" || last == "Deserialize")
+                    && (head.is_empty() || head == ["serde"])
+            })
         })
 }
 
@@ -87,6 +95,7 @@ fn not_named_struct(ident: &syn::Ident) -> syn::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use quote::quote;
 
     fn run(item: TokenStream) -> String {
         patch_input_macro(TokenStream::new(), item).to_string()
@@ -183,6 +192,39 @@ mod tests {
                 "{out}"
             );
         }
+    }
+
+    #[test]
+    fn container_default_is_respected() {
+        let out = run(quote! {
+            #[derive(Deserialize)]
+            #[serde(default)]
+            pub struct Edit { pub title: Patch<String> }
+        });
+        assert!(
+            out.contains("# [serde (skip_serializing_if"),
+            "only the skip is added: {out}"
+        );
+        assert_eq!(out.matches("default").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn only_serde_derives_count() {
+        for derive in [
+            quote!(serde::Serialize),
+            quote!(::serde::Deserialize),
+            quote!(Deserialize),
+        ] {
+            let out =
+                run(quote! { #[derive(#derive)] pub struct Edit { pub title: Patch<String> } });
+            assert!(!out.contains("compile_error"), "{derive}: {out}");
+        }
+        let out =
+            run(quote! { #[derive(rkyv::Serialize)] pub struct Edit { pub title: Patch<String> } });
+        assert!(
+            out.contains("above `#[derive(Serialize, Deserialize)]`"),
+            "{out}"
+        );
     }
 
     #[test]

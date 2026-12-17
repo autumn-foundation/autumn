@@ -1,8 +1,9 @@
 //! `Patch<T>` survives a serialize and deserialize round trip.
 //!
 //! `Unchanged` must stay `Unchanged`: it is absent on the wire. `Clear` must
-//! stay `Clear`: it is `null` on the wire. This applies to the `UpdateX` that
-//! `#[model]` generates and to a hand-written `#[patch_input]` struct.
+//! stay `Clear`: it is `null` on the wire. `Set(None)` also writes `null`, so
+//! it comes back as `Clear`. This applies to the `UpdateX` that `#[model]`
+//! generates and to a hand-written `#[patch_input]` struct.
 
 #![cfg(feature = "db")]
 
@@ -70,6 +71,20 @@ fn update_clear_round_trips_as_null_and_clear() {
     assert_eq!(back.body, Patch::Clear);
     assert_eq!(back.title, Patch::Unchanged);
     assert_eq!(back.views, Patch::Unchanged);
+}
+
+/// `Set(None)` writes `null`, so it comes back as `Clear`. Both write NULL.
+#[test]
+fn update_set_none_comes_back_as_clear() {
+    let update = UpdatePatchRtPost {
+        body: Patch::Set(None),
+        ..Default::default()
+    };
+    let (wire, back) = round_trip(&update);
+    assert_eq!(wire, json!({ "body": null, "version": 0 }));
+    assert_eq!(back.body, Patch::Clear);
+    assert_eq!(update.__to_changeset().body, Some(None));
+    assert_eq!(back.__to_changeset().body, Some(None));
 }
 
 #[test]
