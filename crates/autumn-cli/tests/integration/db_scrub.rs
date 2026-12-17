@@ -893,9 +893,8 @@ impl ServerGuard {
     /// which is precisely the path this test exists to prove. The failure paths
     /// hid it: a child that already died has reached EOF, so the read returns.
     ///
-    /// Killing the child first is not enough either. The app is spawned through
-    /// `cargo run`, so the server is a grandchild that inherits these handles:
-    /// killing `cargo` leaves the server holding the pipe open. Files sidestep
+    /// Killing the child first is not enough either. A process that the app
+    /// starts inherits these handles and can hold a pipe open. Files sidestep
     /// the whole question — no EOF to wait for, no pipe buffer to fill, and the
     /// output survives however the process tree happens to die.
     fn drain(&self) -> String {
@@ -906,12 +905,11 @@ impl ServerGuard {
 
 impl Drop for ServerGuard {
     fn drop(&mut self) {
-        // The server is a GRANDCHILD (spawned through `cargo run`), so killing
-        // the child leaves it running — and, since #1636, still connected to
-        // the database the next leg of this test compacts with a `VACUUM FULL`.
-        // That takes an ACCESS EXCLUSIVE lock, so an orphan holding an open
-        // transaction would stall it. The child is spawned into its own process
-        // group, so the whole group goes down together.
+        // An orphan process of the app can stay connected to the database
+        // that the next leg of this test compacts with a `VACUUM FULL`. That
+        // takes an ACCESS EXCLUSIVE lock, so an orphan with an open transaction
+        // would stall it. The child is spawned into its own process group, so
+        // the whole group goes down together.
         #[cfg(unix)]
         {
             let _ = Command::new("kill")
@@ -1068,17 +1066,7 @@ async fn scrubbed_database_migrates_clean_and_boots_the_app() {
 /// Boot the generated app in `project` against `url` and require `GET /health`
 /// to answer 200, killing the server on the way out.
 async fn assert_app_serves_health(project: &Path, url: &str) {
-    let build = Command::new("cargo")
-        .args(["build"])
-        .current_dir(project)
-        .output()
-        .expect("cargo build");
-    assert!(
-        build.status.success(),
-        "cargo build failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr),
-    );
+    let binary = crate::common::build_app_binary(project);
 
     let app_port = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
@@ -1086,16 +1074,15 @@ async fn assert_app_serves_health(project: &Path, url: &str) {
     };
     let stdout_path = project.join(format!("app-stdout-{app_port}.log"));
     let stderr_path = project.join(format!("app-stderr-{app_port}.log"));
-    let mut command = Command::new("cargo");
-    // Its own process group, so `ServerGuard` can take the whole tree down —
-    // `cargo run`'s grandchild server outlives a plain kill of `cargo`.
+    let mut command = Command::new(&binary);
+    // Its own process group, so `ServerGuard` can take the whole tree down,
+    // with any child process that the app starts.
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
         command.process_group(0);
     }
     let child = command
-        .args(["run"])
         .current_dir(project)
         .env("AUTUMN_SERVER__PORT", app_port.to_string())
         .env("AUTUMN_DATABASE__URL", url)
