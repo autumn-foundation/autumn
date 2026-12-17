@@ -1264,6 +1264,14 @@ validators (follow-up: issue #1801). The `Patch<T>` per-field impls and the
 `UpdateModel` denylist are unchanged, so this is backward compatible (issue
 #1778). See `docs/guide/repositories.md`.
 
+**`Patch<T>` on the wire:** a generated `UpdateModel` skips `Unchanged` when
+it serializes, so a round trip keeps `Unchanged`, `Set` and `Clear`. On a
+hand-written struct with `Patch<T>` fields, put `#[autumn_web::patch_input]`
+above the derive (with optional serde:
+`#[cfg_attr(feature = "serde", autumn_web::patch_input)]`). It adds `#[serde(default, skip_serializing_if = …)]` to each
+`Patch<T>` field. `autumn check patch` reports a field that does not have one of them. See
+`docs/guide/hooks-and-transactions.md`.
+
 **`#[validate(nested)]` hazard (issue #1751):** `validator_derive`'s `nested`
 codegen calls a field's value with a bare `.validate()`, which collides with
 this crate's own `ValidateExt` (also named `validate`, blanket-implemented for

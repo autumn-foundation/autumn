@@ -302,6 +302,9 @@ pub use crate::links::{
 pub use crate::hooks::{
     DraftField, FieldDiff, MutationContext, MutationHooks, MutationOp, Patch, UpdateDraft,
 };
+/// Adds the serde attributes that each `Patch<T>` field of a hand-written struct needs.
+#[cfg(feature = "db")]
+pub use autumn_macros::patch_input;
 
 // ── Session & Auth ──────────────────────────────────────────────
 /// Extractor for the verified principal ID on bearer-token-protected routes.

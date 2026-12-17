@@ -63,6 +63,7 @@ mod one_off_tasks_macro;
 mod openapi_schema;
 mod param_helpers;
 mod parse;
+mod patch_input;
 mod paths_macro;
 mod public;
 mod request_gate;
@@ -1786,6 +1787,49 @@ pub fn lifecycle(attr: TokenStream, item: TokenStream) -> TokenStream {
 pub fn obligation(attr: TokenStream, item: TokenStream) -> TokenStream {
     autumn_macros_support::crate_path::with_override(attr.into(), item.into(), |attr, item| {
         obligation::obligation_macro(attr, item)
+    })
+    .into()
+}
+
+/// Make a hand-written struct with `Patch<T>` fields safe to decode and to
+/// serialize.
+///
+/// Each `Patch<T>` field gets `#[serde(default, skip_serializing_if = …)]`:
+///
+/// - An absent field decodes as `Patch::Unchanged`. Without `default`, serde
+///   reads it as `null`, so it decodes as `Patch::Clear`.
+/// - An `Unchanged` field is absent on the wire, so a round trip keeps it
+///   `Unchanged`. A `Clear` field writes `null` and decodes as `Clear`.
+///   `Set(None)` also writes `null`, so it decodes as `Clear`.
+///
+/// Put the macro above `#[derive(Serialize, Deserialize)]`. A derive above
+/// it does not see the attributes it adds, so that order is a compile error.
+/// When serde is an optional feature, write
+/// `#[cfg_attr(feature = "serde", patch_input)]`.
+///
+/// A container `#[serde(default)]` counts as the `default` of each field.
+///
+/// The macro does not add a part that the field already has. It finds a field
+/// by its type name, `Patch<…>`. It does not see a type alias. A struct with
+/// no `Patch<T>` field, an enum and a tuple struct are compile errors.
+///
+/// # Example
+///
+/// ```ignore
+/// use autumn_web::hooks::Patch;
+/// use autumn_web::patch_input;
+///
+/// #[patch_input]
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// pub struct EditPost {
+///     pub title: Patch<String>,
+///     pub summary: Patch<Option<String>>,
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn patch_input(attr: TokenStream, item: TokenStream) -> TokenStream {
+    autumn_macros_support::crate_path::with_override(attr.into(), item.into(), |attr, item| {
+        patch_input::patch_input_macro(attr, item)
     })
     .into()
 }

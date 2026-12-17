@@ -5,9 +5,10 @@ use crate::{
     capacity_driver, capsule, check, cold_start_driver, config, console, contracts, credentials,
     data, data_flow, db, db_pull, dev, dev_loop_bench, doctor, edge, edge_bundle, exit,
     experiments, export, flags, fleet, generate, i18n, iroh, jobs, lifecycle, logs_triage,
-    maintenance, migrate, monitor, new, openapi, overload_driver, plugin, plugin_sandbox, posture,
-    retention, routes, routes_audit, sbom, scaling_driver, schema, schema_org, search, seed, serve,
-    service, setup, shard, slo, starters, test_cmd, token, upgrade, webhook,
+    maintenance, migrate, monitor, new, openapi, overload_driver, patch_check, plugin,
+    plugin_sandbox, posture, retention, routes, routes_audit, sbom, scaling_driver, schema,
+    schema_org, search, seed, serve, service, setup, shard, slo, starters, test_cmd, token,
+    upgrade, webhook,
 };
 
 use super::api_args::{ContractsSubcommands, OpenApiSubcommands};
@@ -975,6 +976,9 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 match sub {
                     CheckSubcommands::Deprecations { package, bin } => {
                         run_deprecations_check(package.as_deref(), bin.as_deref());
+                    }
+                    CheckSubcommands::Patch { path } => {
+                        return exit::Exit::check(patch_check::run(std::path::Path::new(&path)));
                     }
                 }
             } else if config {

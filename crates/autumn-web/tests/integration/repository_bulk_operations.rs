@@ -94,7 +94,10 @@ pub struct NewZeroColRecord {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 pub struct UpdateZeroColRecord {
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "::autumn_web::hooks::Patch::is_unchanged"
+    )]
     pub dummy: ::autumn_web::hooks::Patch<String>,
 }
 

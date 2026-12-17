@@ -748,6 +748,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --test cli_tests -- dump_mode_spawn_exit_status::",
         "cli dump mode",
     ),
+    // Same gap for `autumn check patch` (`patch_check::`, plus its clap
+    // parse tests). Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- patch_check:: parse_check_patch",
+        "cli check patch",
+    ),
     exit("cargo llvm-cov report --lcov --output-path lcov.info"),
 ];
 

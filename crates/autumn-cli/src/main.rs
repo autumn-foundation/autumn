@@ -64,6 +64,7 @@ mod monitor;
 mod new;
 mod openapi;
 mod overload_driver;
+mod patch_check;
 mod paths;
 mod pg;
 mod platform;

@@ -345,6 +345,8 @@ mod outbox_claim_profile;
 mod outbox_pg;
 mod pagination;
 mod pagination_cursor_proptest;
+#[cfg(feature = "db")]
+mod patch_round_trip;
 mod path_helpers;
 mod payload_version_integration;
 #[cfg(feature = "pdf")]

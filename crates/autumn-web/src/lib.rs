@@ -1447,6 +1447,12 @@ pub use autumn_macros::oauth2_callback;
 #[cfg(feature = "db")]
 pub use autumn_macros_model::model;
 
+/// Adds the serde attributes that each `Patch<T>` field of a hand-written struct needs.
+///
+/// See [`hooks::Patch`].
+#[cfg(feature = "db")]
+pub use autumn_macros::patch_input;
+
 /// Derive a repository with CRUD operations and derived queries.
 ///
 /// See [`macro@repository`] for details.

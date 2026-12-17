@@ -14,6 +14,17 @@ pub enum CheckSubcommands {
         #[arg(long, value_name = "BIN")]
         bin: Option<String>,
     },
+    /// Find `Patch<T>` fields that lose their state on the wire.
+    ///
+    /// Reports a `Patch<T>` field in a `Deserialize` struct with no
+    /// `#[serde(default)]`, and one in a `Serialize` struct with no
+    /// `skip_serializing_if`. Add `#[autumn_web::patch_input]` to fix both.
+    /// Exits 1 when it finds a problem.
+    Patch {
+        /// Directory to scan. The default is the current directory.
+        #[arg(value_name = "PATH", default_value = ".")]
+        path: String,
+    },
 }
 
 /// Subcommands for `autumn routes`.

@@ -24,6 +24,7 @@ pub mod graph;
 pub mod naming;
 #[doc(hidden)]
 pub mod parse;
+pub mod patch;
 #[cfg(any(test, feature = "analysers"))]
 mod query_budget;
 pub mod schema;
