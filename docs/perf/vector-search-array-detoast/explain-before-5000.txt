@@ -1,0 +1,119 @@
+Limit  (cost=961.91..961.93 rows=10 width=16) (actual rows=10 loops=1)
+  Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+  Buffers: shared hit=28188 read=5804
+  I/O Timings: shared read=47.394
+  ->  Sort  (cost=961.91..961.96 rows=20 width=16) (actual rows=10 loops=1)
+        Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+        Sort Key: (autumn_search_cosine(autumn_search_documents.embedding, ('{vec}'::cstring)::double precision[])) DESC, autumn_search_documents.record_id
+        Sort Method: top-N heapsort  Memory: 25kB
+        Buffers: shared hit=28188 read=5804
+        I/O Timings: shared read=47.394
+        ->  Seq Scan on public.autumn_search_documents  (cost=0.00..961.48 rows=20 width=16) (actual rows=5000 loops=1)
+              Output: record_id, autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[])
+              Filter: ((autumn_search_documents.embedding IS NOT NULL) AND (autumn_search_documents.index_name = 'articles'::text) AND (array_length(autumn_search_documents.embedding, 1) = 768))
+              Rows Removed by Filter: 1250
+              Buffers: shared hit=28182 read=5804
+              I/O Timings: shared read=47.394
+Settings: plan_cache_mode = 'force_custom_plan'
+Query Identifier: 4558529184606096985
+Planning:
+  Buffers: shared hit=354 read=56
+  I/O Timings: shared read=1.650
+Planning Time: 2.293 ms
+Execution Time: 1329.069 ms
+Limit  (cost=2293.67..2293.69 rows=7 width=16) (actual rows=10 loops=1)
+  Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+  Buffers: shared hit=33670 read=307
+  I/O Timings: shared read=1.629
+  ->  Sort  (cost=2293.67..2293.69 rows=7 width=16) (actual rows=10 loops=1)
+        Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+        Sort Key: (autumn_search_cosine(autumn_search_documents.embedding, ('{vec}'::cstring)::double precision[])) DESC, autumn_search_documents.record_id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=33670 read=307
+        I/O Timings: shared read=1.629
+        ->  Bitmap Heap Scan on public.autumn_search_documents  (cost=69.78..2293.57 rows=7 width=16) (actual rows=18 loops=1)
+              Output: record_id, autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[])
+              Recheck Cond: (autumn_search_documents.index_name = 'articles'::text)
+              Filter: ((autumn_search_documents.embedding IS NOT NULL) AND (array_length(autumn_search_documents.embedding, 1) = 768) AND (autumn_search_cosine(autumn_search_documents.embedding, ('{vec}'::cstring)::double precision[]) >= '0.5'::double precision))
+              Rows Removed by Filter: 4982
+              Heap Blocks: exact=806
+              Buffers: shared hit=33670 read=307
+              I/O Timings: shared read=1.629
+              ->  Bitmap Index Scan on autumn_search_documents_tenant_idx  (cost=0.00..69.78 rows=5000 width=0) (actual rows=5000 loops=1)
+                    Index Cond: (autumn_search_documents.index_name = 'articles'::text)
+                    Buffers: shared read=7
+                    I/O Timings: shared read=0.207
+Settings: plan_cache_mode = 'force_custom_plan'
+Query Identifier: -751132975684908891
+Planning:
+  Buffers: shared hit=3 read=2
+  I/O Timings: shared read=0.013
+Planning Time: 0.270 ms
+Execution Time: 1280.181 ms
+Limit  (cost=134.49..134.50 rows=1 width=16) (actual rows=10 loops=1)
+  Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+  Buffers: shared hit=305
+  ->  Sort  (cost=134.49..134.50 rows=1 width=16) (actual rows=10 loops=1)
+        Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+        Sort Key: (autumn_search_cosine(autumn_search_documents.embedding, ('{vec}'::cstring)::double precision[])) DESC, autumn_search_documents.record_id
+        Sort Method: top-N heapsort  Memory: 25kB
+        Buffers: shared hit=305
+        ->  Index Scan using autumn_search_documents_tenant_idx on public.autumn_search_documents  (cost=0.28..134.48 rows=1 width=16) (actual rows=41 loops=1)
+              Output: record_id, autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[])
+              Index Cond: ((autumn_search_documents.index_name = 'articles'::text) AND (autumn_search_documents.tenant_id = 't30'::text))
+              Filter: ((autumn_search_documents.embedding IS NOT NULL) AND (array_length(autumn_search_documents.embedding, 1) = 768))
+              Buffers: shared hit=305
+Settings: plan_cache_mode = 'force_custom_plan'
+Query Identifier: 1134356298775191088
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.225 ms
+Execution Time: 10.337 ms
+Limit  (cost=969.72..969.74 rows=10 width=16) (actual rows=10 loops=1)
+  Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+  Buffers: shared hit=33428 read=519
+  I/O Timings: shared read=2.264
+  ->  Sort  (cost=969.72..969.77 rows=20 width=16) (actual rows=10 loops=1)
+        Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+        Sort Key: (autumn_search_cosine(autumn_search_documents.embedding, ('{vec}'::cstring)::double precision[])) DESC, autumn_search_documents.record_id
+        Sort Method: top-N heapsort  Memory: 25kB
+        Buffers: shared hit=33428 read=519
+        I/O Timings: shared read=2.264
+        ->  Seq Scan on public.autumn_search_documents  (cost=0.00..969.29 rows=20 width=16) (actual rows=4999 loops=1)
+              Output: record_id, autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[])
+              Filter: ((autumn_search_documents.embedding IS NOT NULL) AND (autumn_search_documents.record_id <> ALL ('{1072}'::bigint[])) AND (autumn_search_documents.index_name = 'articles'::text) AND (array_length(autumn_search_documents.embedding, 1) = 768))
+              Rows Removed by Filter: 1251
+              Buffers: shared hit=33428 read=519
+              I/O Timings: shared read=2.264
+Settings: plan_cache_mode = 'force_custom_plan'
+Query Identifier: -1628019882333674647
+Planning:
+  Buffers: shared hit=6
+Planning Time: 0.137 ms
+Execution Time: 1239.892 ms
+Limit  (cost=751.61..751.62 rows=2 width=16) (actual rows=10 loops=1)
+  Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+  Buffers: shared hit=3837 read=94
+  I/O Timings: shared read=0.319
+  ->  Sort  (cost=751.61..751.62 rows=2 width=16) (actual rows=10 loops=1)
+        Output: record_id, (autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[]))
+        Sort Key: (autumn_search_cosine(autumn_search_documents.embedding, ('{vec}'::cstring)::double precision[])) DESC, autumn_search_documents.record_id
+        Sort Method: top-N heapsort  Memory: 25kB
+        Buffers: shared hit=3837 read=94
+        I/O Timings: shared read=0.319
+        ->  Bitmap Heap Scan on public.autumn_search_documents  (cost=8.80..751.60 rows=2 width=16) (actual rows=532 loops=1)
+              Output: record_id, autumn_search_cosine(embedding, ('{vec}'::cstring)::double precision[])
+              Recheck Cond: ((autumn_search_documents.index_name = 'articles'::text) AND (autumn_search_documents.tenant_id = 't02'::text))
+              Filter: ((autumn_search_documents.embedding IS NOT NULL) AND (autumn_search_documents.record_id <> ALL ('{1072}'::bigint[])) AND (array_length(autumn_search_documents.embedding, 1) = 768))
+              Rows Removed by Filter: 1
+              Heap Blocks: exact=401
+              Buffers: shared hit=3837 read=94
+              I/O Timings: shared read=0.319
+              ->  Bitmap Index Scan on autumn_search_documents_tenant_idx  (cost=0.00..8.80 rows=452 width=0) (actual rows=533 loops=1)
+                    Index Cond: ((autumn_search_documents.index_name = 'articles'::text) AND (autumn_search_documents.tenant_id = 't02'::text))
+                    Buffers: shared read=2
+                    I/O Timings: shared read=0.016
+Settings: plan_cache_mode = 'force_custom_plan'
+Query Identifier: 3449435009810252490
+Planning Time: 0.246 ms
+Execution Time: 132.003 ms
