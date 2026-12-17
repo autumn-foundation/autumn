@@ -2291,7 +2291,7 @@ mod tests {
             assert!(debug.contains("<1 redacted>"), "{debug}");
         }
         let keys_debug = format!("{keys:?}");
-        let current_bytes = format!("{:?}", "current-signing-secret".as_bytes());
+        let current_bytes = format!("{:?}", b"current-signing-secret");
         assert!(
             !keys_debug.contains(current_bytes.trim_matches(['[', ']'])),
             "{keys_debug}"
