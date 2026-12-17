@@ -46,6 +46,7 @@ mod graph;
 mod i18n;
 mod idempotency_guard;
 mod inbound_mail;
+mod input_derive;
 mod job;
 mod jobs_macro;
 mod lifecycle;
@@ -74,6 +75,7 @@ mod static_route;
 mod static_routes_macro;
 mod step_up;
 mod story_macro;
+mod submit_check;
 mod tasks_macro;
 mod throttle;
 mod wire;
@@ -464,6 +466,25 @@ pub fn mail_previews(input: TokenStream) -> TokenStream {
 pub fn story(input: TokenStream) -> TokenStream {
     let _guard = autumn_macros_support::crate_path::set_target(None);
     autumn_macros_support::crate_path::finalize(story_macro::story_macro(input.into())).into()
+}
+
+/// Declare who may submit an input type.
+///
+/// Implements `autumn_web::input::SubmitAuthority`. `Valid<T>` needs it, and
+/// the route macros check the level against the route guard at compile time.
+///
+/// ```ignore
+/// #[derive(serde::Deserialize, validator::Validate, Input)]
+/// #[input(submit = secured("admin"))]
+/// struct UpdateUserRole { role: String }
+/// ```
+///
+/// Levels: `public`, `secured`, `secured("role", …)`,
+/// `authorize("action", resource = Type)` and
+/// `unchecked, reason = "…"`.
+#[proc_macro_derive(Input, attributes(input))]
+pub fn derive_input(input: TokenStream) -> TokenStream {
+    input_derive::derive_input(input.into()).into()
 }
 
 /// Derive a field-accurate `OpenApiSchema` impl for a plain struct with named

@@ -79,7 +79,10 @@ async fn get_by_id(Path(id): Path<i64>, repo: PgPostRepository) -> AutumnResult<
     Ok(Json(post))
 }
 
+// `#[model]` generates `NewPost`. Give it a level with an impl of
+// `SubmitAuthority`. See the forms guide, "Who may submit an input".
 #[post("/api/posts")]
+#[secured]
 async fn create(
     repo: PgPostRepository,
     Valid(Json(dto)): Valid<Json<NewPost>>,
@@ -92,7 +95,8 @@ Key differences:
 - No class, no `@Autowired`. Dependencies are handler parameters -- Autumn
   extracts them automatically.
 - Validation via `Valid<Json<T>>` instead of `@Valid @RequestBody`. A failed
-  check answers `422` with field-level errors.
+  check answers `422` with field-level errors. `T` also declares who may
+  submit it, and a route with a weaker guard does not compile.
 - `.ok_or_else(...)?` plays the role of `.orElseThrow(...)`: errors are
   returned through `?` and `AutumnResult`, not thrown.
 
@@ -594,7 +598,10 @@ async fn show(Path(id): Path<i64>, repo: PgPostRepository) -> AutumnResult<Json<
     Ok(Json(post))
 }
 
+// `#[model]` generates `NewPost`. Give it a level with an impl of
+// `SubmitAuthority`. See the forms guide, "Who may submit an input".
 #[post("/posts")]
+#[secured]
 async fn create(
     repo: PgPostRepository,
     Valid(Json(params)): Valid<Json<NewPost>>,

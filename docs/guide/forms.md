@@ -526,15 +526,116 @@ failure short-circuits into a 422 with a field-level error map before the
 handler body runs:
 
 ```rust,ignore
-use autumn_web::Valid;
+use autumn_web::prelude::*;
+
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = secured)]
+struct NewPost {
+    #[validate(length(min = 1, max = 200))]
+    title: String,
+}
 
 #[post("/api/posts")]
+#[secured]
 async fn create(Valid(Json(post)): Valid<Json<NewPost>>) -> impl IntoResponse {
     // `post` is guaranteed valid; there is no invalid branch to write.
 }
 ```
 
-It wraps `Json`, `Form`, or `Query` alike.
+It wraps `Json`, `Form`, or `Query` alike. The inner type must say who may
+submit it. See the next section.
+
+### Who may submit an input
+
+Each type that `Valid<T>` accepts declares who may submit it. Use
+`#[derive(Input)]` and `#[input(submit = …)]`. `Valid<T>` does not compile
+when `T` has no declaration. The error names `#[input(submit = …)]`.
+
+```rust,ignore
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = public)]              // anyone, also a guest
+pub struct SignUp { /* … */ }
+
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = secured("admin"))]    // signed in, with the admin role
+pub struct UpdateUserRole { /* … */ }
+```
+
+The levels mirror the route guards:
+
+| Level | Who may submit | The route needs |
+|---|---|---|
+| `public` | anyone | no guard |
+| `secured` | an authenticated caller: a session, or a token on a scopes-only route | `#[secured]`, with or without roles or scopes |
+| `secured("a", "b")` | a caller with role `a` or `b` | `#[secured(…)]` with roles, each of them in the list |
+| `authorize("update", resource = Post)` | a caller that the `Post` policy lets update | `#[authorize("update", resource = Post)]` |
+| `unchecked, reason = "…"` | the route macro does not check | nothing; `autumn routes audit` lists it |
+
+The route macros compare the level with the route guard at compile time. A
+route with a weaker guard does not compile:
+
+```rust,ignore
+#[post("/users/{id}/role")]
+#[public]
+async fn update_role(Valid(Json(input)): Valid<Json<UpdateUserRole>>) -> &'static str {
+    "ok"
+}
+// error[E0080]: evaluation panicked: input `UpdateUserRole` of route `update_role`
+//   needs a stronger guard than `#[public]`. …
+```
+
+A stronger guard is also correct. For example, a `public` input on a
+`#[secured]` route compiles. A role route compiles when each of its roles is
+in the input's list. `#[secured("admin")]` meets `secured("admin", "editor")`.
+`#[secured("admin", "guest")]` does not meet `secured("admin")`.
+
+`#[authorize]` does not prove that the caller signed in. Of the guarded
+levels, it meets only `authorize` with the same action and resource. The
+resource is compared by its last path segment, for example `Post` in
+`resource = crate::models::Post`.
+
+**Generated types.** The routes of `#[repository(Model, api = "/…", policy =
+P)]` check the policy before each write. The route listing shows the level
+`authorize("create", resource = Model)` for their `NewModel` input and
+`authorize("update", resource = Model)` for their `UpdateModel` input. A
+`scope` alone guards only the list route, so it gives no level. The
+repository does not implement `SubmitAuthority` for these types. A
+hand-written route that takes them needs your own impl.
+
+`autumn generate admin` gives `NewModel` the level `secured("admin")` when
+the app has no impl for it. It also gives `UpdateModel` that level when the
+model has no lock-version field.
+
+`#[model]` generates `NewModel` and `UpdateModel`, so you cannot derive
+`Input` on them. Write the impl next to the model:
+
+```rust,ignore
+impl autumn_web::input::SubmitAuthority for NewPost {
+    const SUBMIT: autumn_web::input::SubmitLevel =
+        autumn_web::input::SubmitLevel::Secured { roles: &[] };
+}
+```
+
+**Guards the macro cannot see.** A tower layer (`scoped_guarded`), a header
+check in the handler, or a webhook signature is not visible to the route
+macro. Use `unchecked` and say which guard does the work:
+
+```rust,ignore
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = unchecked, reason = "RequireApiToken guards the /api group")]
+pub struct Ingest { /* … */ }
+```
+
+The reason must not be blank. `autumn routes audit` lists each `unchecked`
+input with its reason. See [Route auth
+coverage](route-auth-coverage.md#input-levels).
+
+**What the macro checks.** The route macro checks each parameter type. The
+compiler resolves the type, so a type alias, a renamed import, an
+`Option<Valid<…>>` and a `Result<Valid<…>, _>` are checked too. A parameter
+type that uses a type parameter or a lifetime of the handler is not checked.
+`Valid<T>` still needs the declaration there. A handler on a plain axum
+router has no route macro, so nothing compares its level with a guard.
 
 ### `Validated<T>` and `.validate()` — for values that did not arrive in a request
 

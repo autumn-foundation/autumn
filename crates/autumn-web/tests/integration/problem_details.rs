@@ -18,7 +18,8 @@ struct Search {
     page: i32,
 }
 
-#[derive(Deserialize, Validate)]
+#[derive(Deserialize, Validate, autumn_web::Input)]
+#[input(submit = public)]
 struct NewAccount {
     #[validate(email)]
     email: String,

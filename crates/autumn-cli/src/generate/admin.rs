@@ -239,29 +239,7 @@ pub fn plan_admin_with_options(
         detect_translatable_fields(&model_source, &pascal_name)
     };
     reject_translatable_fields(&fields, &model_translatable)?;
-    // The model decides whether a column is encrypted: `#[encrypted]` adds the `serialize_as`
-    // wrapper (#1340). A `{encrypted}` token without it would only redact the admin UI while the
-    // create form writes plaintext, a false promise of encryption at rest.
-    for field in &fields {
-        if field.is_encrypted()
-            && !options.encrypted.contains(&field.name)
-            && !options.encrypted_visible.contains(&field.name)
-        {
-            return Err(GenerateError::InvalidField {
-                token: field.name.clone(),
-                reason: format!(
-                    "field '{}' is declared `{{encrypted}}` here, but `{}` in \
-                     src/models/{snake_name}.rs has no `#[encrypted]` attribute on it. The \
-                     model is what encrypts: without the attribute the column stores \
-                     plaintext, and redacting it in the admin would only hide that. Add \
-                     `#[encrypted]` to the model field (or regenerate it with \
-                     `autumn generate model {pascal_name} '{}:String{{encrypted}}' --force`), \
-                     then re-run this command.",
-                    field.name, pascal_name, field.name
-                ),
-            });
-        }
-    }
+    reject_unencrypted_fields(&fields, &options, &snake_name, &pascal_name)?;
     let options = &options;
     let plural = pluralize(&snake_name);
     let plural_pascal = pascal(&plural);
@@ -269,18 +247,24 @@ pub fn plan_admin_with_options(
     let mut plan = Plan::new(project_root);
 
     let admin_dir = project_root.join("src").join("admin");
-    plan.create(
-        admin_dir.join(format!("{snake_name}.rs")),
-        render_admin_file(
+    let mut admin_file = render_admin_file(
+        &pascal_name,
+        &snake_name,
+        &plural,
+        &plural_pascal,
+        &fields,
+        options,
+        lock_version_field.as_deref(),
+    );
+    let admin_path = admin_dir.join(format!("{snake_name}.rs"));
+    if !model_inputs_have_submit_level(project_root, &pascal_name, &admin_path) {
+        admin_file.push_str(&render_admin_submit_levels(
             &pascal_name,
             &snake_name,
-            &plural,
-            &plural_pascal,
-            &fields,
-            options,
-            lock_version_field.as_deref(),
-        ),
-    );
+            lock_version_field.is_none(),
+        ));
+    }
+    plan.create(admin_path, admin_file);
 
     let admin_mod_path = admin_dir.join("mod.rs");
     plan.modify(
@@ -927,6 +911,95 @@ impl AdminModel for {pascal_name}Admin {{
     )
 }
 
+/// Refuse an `{encrypted}` field that the model does not encrypt.
+fn reject_unencrypted_fields(
+    fields: &[Field],
+    options: &AdminOptions,
+    snake_name: &str,
+    pascal_name: &str,
+) -> Result<(), GenerateError> {
+    // The model decides whether a column is encrypted: `#[encrypted]` adds the `serialize_as`
+    // wrapper (#1340). A `{encrypted}` token without it would only redact the admin UI while the
+    // create form writes plaintext, a false promise of encryption at rest.
+    for field in fields {
+        if field.is_encrypted()
+            && !options.encrypted.contains(&field.name)
+            && !options.encrypted_visible.contains(&field.name)
+        {
+            return Err(GenerateError::InvalidField {
+                token: field.name.clone(),
+                reason: format!(
+                    "field '{}' is declared `{{encrypted}}` here, but `{}` in \
+                     src/models/{snake_name}.rs has no `#[encrypted]` attribute on it. The \
+                     model is what encrypts: without the attribute the column stores \
+                     plaintext, and redacting it in the admin would only hide that. Add \
+                     `#[encrypted]` to the model field (or regenerate it with \
+                     `autumn generate model {pascal_name} '{}:String{{encrypted}}' --force`), \
+                     then re-run this command.",
+                    field.name, pascal_name, field.name
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether the app already declares a submit level for `New{pascal}` in
+/// `src/`. A second impl would not compile. `replaced` is the adapter that
+/// this run writes, so its old declarations do not count.
+fn model_inputs_have_submit_level(project_root: &Path, pascal: &str, replaced: &Path) -> bool {
+    fn sources(dir: &Path, replaced: &Path, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, replaced, out);
+            } else if path != replaced
+                && path.extension().is_some_and(|e| e == "rs")
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                out.push(text);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    sources(&project_root.join("src"), replaced, &mut files);
+    let target = format!("New{pascal}");
+    files.iter().any(|text| {
+        text.match_indices("SubmitAuthority for ")
+            .any(|(at, needle)| {
+                let rest = &text[at + needle.len()..];
+                let path = &rest[..rest.find([' ', '{', '\n']).unwrap_or(rest.len())];
+                path.rsplit("::").next() == Some(target.as_str())
+            })
+    })
+}
+
+/// The submit levels of the write types that the adapter decodes: the admin
+/// plugin requires the `admin` role, so only an admin submits them through the
+/// panel. A lock-versioned adapter decodes `New{pascal}` for updates too, so
+/// it declares `Update{pascal}` only when `with_update` is set.
+fn render_admin_submit_levels(pascal_name: &str, snake_name: &str, with_update: bool) -> String {
+    let declare = |ty: &str| {
+        format!(
+            "\nimpl autumn_web::input::SubmitAuthority for crate::models::{snake_name}::{ty} {{\n    \
+             const SUBMIT: autumn_web::input::SubmitLevel =\n        \
+             autumn_web::input::SubmitLevel::Secured {{ roles: &[\"admin\"] }};\n}}\n"
+        )
+    };
+    let mut out = String::from(
+        "\n// Who may submit the write types. The admin plugin requires the `admin` role\n\
+         // (`AdminPlugin::require_role`). Change the role here when you change it there.",
+    );
+    out.push_str(&declare(&format!("New{pascal_name}")));
+    if with_update {
+        out.push_str(&declare(&format!("Update{pascal_name}")));
+    }
+    out
+}
+
 fn render_select_kind(spec: &SelectSpec) -> String {
     if spec.values.is_empty() {
         return "AdminFieldKind::Select(vec![])".into();
@@ -1462,6 +1535,89 @@ mod tests {
     /// Create a minimal project root: Cargo.toml + src/models/<snake>.rs.
     fn project_with_model(snake: &str) -> TempDir {
         project_with_model_source(snake, "// stub\n")
+    }
+
+    /// The admin adapter declares that only an admin submits `NewPost` and
+    /// `UpdatePost`, the role the admin plugin requires.
+    #[test]
+    fn admin_declares_the_write_types_admin_only() {
+        let tmp = project_with_model("post");
+        plan_admin(tmp.path(), "Post", &["title:String".into()])
+            .unwrap()
+            .execute(Flags::default())
+            .unwrap();
+        let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
+        for ty in ["NewPost", "UpdatePost"] {
+            let decl = format!(
+                "impl autumn_web::input::SubmitAuthority for crate::models::post::{ty} {{\n    \
+                 const SUBMIT: autumn_web::input::SubmitLevel =\n        \
+                 autumn_web::input::SubmitLevel::Secured {{ roles: &[\"admin\"] }};"
+            );
+            assert!(admin.contains(&decl), "{ty} must be admin-only:\n{admin}");
+        }
+    }
+
+    /// `#[repository(Post, api = …, policy = …)]` already gives the write
+    /// types a level. A second impl would not compile, so the admin adds none.
+    #[test]
+    fn admin_skips_the_declaration_when_the_app_already_declares_one() {
+        let tmp = project_with_model("post");
+        fs::write(
+            tmp.path().join("src/models/levels.rs"),
+            "impl autumn_web::input::SubmitAuthority for NewPost {\n    \
+             const SUBMIT: autumn_web::input::SubmitLevel = \
+             autumn_web::input::SubmitLevel::Public;\n}\n",
+        )
+        .unwrap();
+        plan_admin(tmp.path(), "Post", &["title:String".into()])
+            .unwrap()
+            .execute(Flags::default())
+            .unwrap();
+        let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
+        assert!(!admin.contains("SubmitAuthority"), "{admin}");
+
+        // A policy repository gives the type no impl, so admin declares one.
+        assert!(!model_inputs_have_submit_level_in(
+            "#[repository(Post, api = \"/a\", policy = P)]"
+        ));
+        // Another type's impl does not count.
+        assert!(!model_inputs_have_submit_level_in(
+            "impl autumn_web::input::SubmitAuthority for NewPostTag {}"
+        ));
+        assert!(!model_inputs_have_submit_level_in(
+            "impl SubmitAuthority for crate::models::post_tag::NewPostTag {}"
+        ));
+        // A path-qualified impl counts.
+        assert!(model_inputs_have_submit_level_in(
+            "impl SubmitAuthority for crate::models::post::NewPost {}"
+        ));
+    }
+
+    /// A forced regeneration replaces the old adapter, so the old adapter's
+    /// own declarations do not count.
+    #[test]
+    fn regenerating_the_adapter_keeps_its_declarations() {
+        let tmp = project_with_model("post");
+        for force in [false, true] {
+            plan_admin(tmp.path(), "Post", &["title:String".into()])
+                .unwrap()
+                .execute(Flags {
+                    dry_run: false,
+                    force,
+                })
+                .unwrap();
+            let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
+            assert!(
+                admin.contains("SubmitAuthority for crate::models::post::NewPost"),
+                "force = {force}:\n{admin}"
+            );
+        }
+    }
+
+    fn model_inputs_have_submit_level_in(source: &str) -> bool {
+        let tmp = project_with_model("post");
+        fs::write(tmp.path().join("src/lib.rs"), source).unwrap();
+        model_inputs_have_submit_level(tmp.path(), "Post", &tmp.path().join("src/admin/post.rs"))
     }
 
     #[test]
@@ -2018,6 +2174,10 @@ pub struct Post {
         assert!(
             !admin.contains("UpdatePost"),
             "lock-versioned admin adapter should not import the unused UpdatePost type"
+        );
+        assert!(
+            admin.contains("SubmitAuthority for crate::models::post::NewPost"),
+            "the adapter still declares the type it decodes"
         );
         assert!(
             !admin.contains("use autumn_web::Patch;"),

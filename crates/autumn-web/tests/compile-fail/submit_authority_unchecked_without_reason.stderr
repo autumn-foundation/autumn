@@ -1,0 +1,5 @@
+error: `submit = unchecked` needs `reason = "…"`: say which guard checks the caller
+ --> tests/compile-fail/submit_authority_unchecked_without_reason.rs:6:18
+  |
+6 | #[input(submit = unchecked)]
+  |                  ^^^^^^^^^

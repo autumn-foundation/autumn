@@ -399,6 +399,12 @@ async fn list(db: Db) -> AutumnResult<Markup> { /* ... */ }
 #[get("/posts/{id}")]
 async fn show(Path(id): Path<i64>, db: Db) -> AutumnResult<Markup> { /* ... */ }
 
+// `Valid<T>` needs `T` to declare who may submit it. The route guard must
+// meet that level, or the build fails.
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = secured)]
+struct CreatePost { #[validate(length(min = 1))] title: String }
+
 #[post("/posts")]
 #[secured]
 async fn create(db: Db, Valid(Form(input)): Valid<Form<CreatePost>>) -> AutumnResult<Markup> {

@@ -116,6 +116,30 @@ pub struct AuditRoute {
     /// Absent on older dumps and on routes that declare none.
     #[serde(default)]
     pub authorize_bindings: Vec<AuthorizeBindingInfo>,
+    /// The `Valid<T>` inputs of the route and their submit levels. Older
+    /// dumps do not have this field.
+    #[serde(default)]
+    pub inputs: Vec<AuditInput>,
+}
+
+/// One `Valid<T>` input of a route, as the dump records it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AuditInput {
+    /// The input type.
+    pub name: String,
+    /// The level, in `#[input(submit = …)]` syntax.
+    pub submit: String,
+    /// The reason of an `unchecked` level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl AuditInput {
+    /// Whether the input skips the route check.
+    #[must_use]
+    pub fn is_unchecked(&self) -> bool {
+        self.submit == "unchecked"
+    }
 }
 
 impl AuditRoute {
@@ -128,6 +152,52 @@ impl AuditRoute {
             self.classification.as_str(),
             "framework" | "gated" | "public"
         )
+    }
+
+    /// The route guard in attribute syntax, for the input listing.
+    #[must_use]
+    pub fn guard_label(&self) -> String {
+        fn quoted(items: &[String]) -> String {
+            items
+                .iter()
+                .map(|i| format!("{i:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+        match self.classification.as_str() {
+            "public" => return "public".to_owned(),
+            "framework" => return "framework".to_owned(),
+            "gated" => {}
+            _ => return "none".to_owned(),
+        }
+        let mut parts = Vec::new();
+        match (self.roles.is_empty(), self.scopes.is_empty()) {
+            (false, true) => parts.push(format!("secured({})", quoted(&self.roles))),
+            (true, false) => parts.push(format!("secured(scopes = [{}])", quoted(&self.scopes))),
+            (false, false) => parts.push(format!(
+                "secured({}, scopes = [{}])",
+                quoted(&self.roles),
+                quoted(&self.scopes)
+            )),
+            (true, true) => {}
+        }
+        for b in &self.authorize_bindings {
+            parts.push(format!(
+                "authorize({:?}, resource = {})",
+                b.action, b.resource
+            ));
+        }
+        if self.policy && self.authorize_bindings.is_empty() {
+            parts.push("policy".to_owned());
+        }
+        if self.layer_guarded {
+            parts.push("layer".to_owned());
+        }
+        if parts.is_empty() {
+            "secured".to_owned()
+        } else {
+            parts.join(" + ")
+        }
     }
 }
 
@@ -291,6 +361,10 @@ pub struct ManifestRoute {
     /// derived from macro-expanded code (route + auth posture). `"declared"`
     /// means the app claims a guard layer (`scoped_guarded`).
     pub provenance: &'static str,
+    /// The `Valid<T>` inputs of the route and their submit levels. Left out
+    /// when the route has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<AuditInput>,
 }
 
 /// The `csrf` dimension: declared CSRF enforcement per mutating route.
@@ -442,6 +516,7 @@ fn build_routes_dimension(routes: &[AuditRoute]) -> RoutesDimension {
             } else {
                 "provable"
             },
+            inputs: r.inputs.clone(),
         })
         .collect();
     entries.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.method.cmp(&b.method)));
@@ -922,6 +997,62 @@ pub fn format_diagnostic(unresolved: &[&AuditRoute]) -> String {
     out
 }
 
+/// Each route input beside the route guard, or `None` when no route has an
+/// input.
+#[must_use]
+pub fn format_inputs(routes: &[AuditRoute]) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    for r in routes {
+        for input in &r.inputs {
+            let _ = writeln!(
+                out,
+                "  {method:<6} {path}  guard: {guard}  input: {name} ({submit})",
+                method = r.method,
+                path = r.path,
+                guard = r.guard_label(),
+                name = input.name,
+                submit = input.submit,
+            );
+        }
+    }
+    (!out.is_empty()).then(|| format!("Inputs (route guard, input level):\n{out}"))
+}
+
+/// Each `unchecked` input with its reason, or `None` when there is none.
+#[must_use]
+pub fn format_unchecked(routes: &[AuditRoute]) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let unchecked: Vec<(&AuditRoute, &AuditInput)> = routes
+        .iter()
+        .flat_map(|r| r.inputs.iter().map(move |i| (r, i)))
+        .filter(|(_, i)| i.is_unchecked())
+        .collect();
+    if unchecked.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "\u{26A0} {} input(s) skip the route check (`submit = unchecked`):",
+        unchecked.len()
+    );
+    for (r, input) in unchecked {
+        let _ = writeln!(
+            out,
+            "  {method:<6} {path}  guard: {guard}  input: {name}  reason: {reason}",
+            method = r.method,
+            path = r.path,
+            guard = r.guard_label(),
+            name = input.name,
+            reason = input.reason.as_deref().unwrap_or("(none)"),
+        );
+    }
+    Some(out)
+}
+
 /// One-line-per-bucket summary of the classification breakdown.
 #[must_use]
 pub fn format_summary(routes: &[AuditRoute]) -> String {
@@ -1061,6 +1192,12 @@ pub fn run(opts: &AuditOptions<'_>) -> Result<(), AuditError> {
         println!("{json}");
     } else {
         println!("{}", format_summary(&routes));
+        if let Some(inputs) = format_inputs(&routes) {
+            println!("\n{inputs}");
+        }
+        if let Some(unchecked) = format_unchecked(&routes) {
+            println!("{unchecked}");
+        }
     }
 
     let unresolved = unclassified_routes(&routes);
@@ -1127,7 +1264,132 @@ mod tests {
             module: None,
             location: None,
             authorize_bindings: Vec::new(),
+            inputs: Vec::new(),
         }
+    }
+
+    fn input(name: &str, submit: &str, reason: Option<&str>) -> AuditInput {
+        AuditInput {
+            name: name.to_owned(),
+            submit: submit.to_owned(),
+            reason: reason.map(str::to_owned),
+        }
+    }
+
+    // ── inputs ────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn inputs_are_listed_beside_the_route_guard() {
+        let mut admin = route("POST", "/users/{id}/role", "update_role", "gated");
+        admin.roles = vec!["admin".to_owned()];
+        admin.inputs = vec![input("UpdateUserRole", r#"secured("admin")"#, None)];
+        let mut signup = route("POST", "/signup", "sign_up", "public");
+        signup.inputs = vec![input("SignUp", "public", None)];
+        let bare = route("GET", "/", "home", "public");
+        let out = format_inputs(&[admin, signup, bare]).expect("two inputs");
+        assert!(
+            out.starts_with("Inputs (route guard, input level):"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                r#"POST   /users/{id}/role  guard: secured("admin")  input: UpdateUserRole (secured("admin"))"#
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("POST   /signup  guard: public  input: SignUp (public)"),
+            "{out}"
+        );
+        assert!(
+            !out.contains("home"),
+            "a route with no input is not listed: {out}"
+        );
+    }
+
+    #[test]
+    fn no_inputs_prints_no_input_section() {
+        let routes = [route("GET", "/", "home", "public")];
+        assert_eq!(format_inputs(&routes), None);
+        assert_eq!(format_unchecked(&routes), None);
+    }
+
+    #[test]
+    fn unchecked_inputs_are_listed_with_their_reason() {
+        let mut hook = route("POST", "/hooks", "hook", "public");
+        hook.inputs = vec![input(
+            "Hook",
+            "unchecked",
+            Some("SignedWebhook checks the signature"),
+        )];
+        let mut other = route("POST", "/a", "a", "public");
+        other.inputs = vec![input("A", "public", None)];
+        let out = format_unchecked(&[hook, other]).expect("one unchecked input");
+        assert!(out.contains("1 input(s) skip the route check"), "{out}");
+        assert!(
+            out.contains(
+                "POST   /hooks  guard: public  input: Hook  reason: SignedWebhook checks the signature"
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("/a "), "{out}");
+    }
+
+    #[test]
+    fn guard_labels_use_the_attribute_syntax() {
+        let mut r = route("GET", "/", "h", "gated");
+        assert_eq!(r.guard_label(), "secured");
+        r.roles = vec!["admin".to_owned(), "editor".to_owned()];
+        assert_eq!(r.guard_label(), r#"secured("admin", "editor")"#);
+        r.scopes = vec!["posts:write".to_owned()];
+        assert_eq!(
+            r.guard_label(),
+            r#"secured("admin", "editor", scopes = ["posts:write"])"#
+        );
+        r.roles.clear();
+        assert_eq!(r.guard_label(), r#"secured(scopes = ["posts:write"])"#);
+
+        let bound = route_with_bindings("GET", "/", "h", "gated", &[("update", "Post")]);
+        assert_eq!(
+            bound.guard_label(),
+            r#"authorize("update", resource = Post)"#
+        );
+        let mut repo = route("POST", "/api", "h", "gated");
+        repo.policy = true;
+        assert_eq!(repo.guard_label(), "policy");
+        let mut layer = route("GET", "/", "h", "gated");
+        layer.layer_guarded = true;
+        assert_eq!(layer.guard_label(), "layer");
+        assert_eq!(route("GET", "/", "h", "public").guard_label(), "public");
+        assert_eq!(route("GET", "/", "h", "unclassified").guard_label(), "none");
+    }
+
+    #[test]
+    fn audit_route_reads_inputs_from_the_dump() {
+        let routes: Vec<AuditRoute> = serde_json::from_str(
+            r#"[{"method":"POST","path":"/a","handler":"h","classification":"public",
+                "inputs":[{"name":"Hook","submit":"unchecked","reason":"layer"}]}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            routes[0].inputs,
+            vec![input("Hook", "unchecked", Some("layer"))]
+        );
+        let old: Vec<AuditRoute> =
+            serde_json::from_str(r#"[{"method":"GET","path":"/","handler":"h"}]"#).unwrap();
+        assert!(old[0].inputs.is_empty(), "an older dump has no inputs");
+    }
+
+    #[test]
+    fn manifest_routes_carry_inputs_only_when_present() {
+        let mut with = route("POST", "/a", "a", "public");
+        with.inputs = vec![input("A", "public", None)];
+        let without = route("GET", "/b", "b", "public");
+        let m = build_manifest(&[with, without], None);
+        let v = manifest_value(&m);
+        let entries = v["dimensions"]["routes"]["entries"].as_array().unwrap();
+        assert_eq!(entries[0]["inputs"][0]["submit"], "public");
+        assert!(entries[1].get("inputs").is_none(), "{}", entries[1]);
     }
 
     /// A route guarded by one or more `#[authorize]` attributes: the dump

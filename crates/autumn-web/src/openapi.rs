@@ -242,6 +242,9 @@ pub struct ApiDoc {
     /// refused to expand when an effect could not be proven. `None` therefore
     /// means "ungoverned", never "no effects".
     pub agent_authority: Option<&'static crate::agent_authority::AgentAuthority>,
+    /// The `Valid<T>` inputs of the handler and the level each declares, in
+    /// parameter order. Empty when the handler has none.
+    pub inputs: &'static [crate::input::InputDoc],
 }
 
 /// A record-level authorization binding declared by `#[authorize]`.

@@ -1,0 +1,20 @@
+error[E0425]: cannot find type `Noet` in this scope
+  --> tests/compile-fail/submit_authority_authorize_on_secured.rs:15:49
+   |
+ 6 | pub struct Note;
+   | ---------------- similarly named struct `Note` defined here
+...
+15 | #[input(submit = authorize("update", resource = Noet))]
+   |                                                 ^^^^
+   |
+help: a struct with a similar name exists
+   |
+15 - #[input(submit = authorize("update", resource = Noet))]
+15 + #[input(submit = authorize("update", resource = Note))]
+   |
+
+error[E0080]: evaluation panicked: input `EditNote` of route `edit_note` needs a stronger guard than `#[secured("admin")]`. Make the route guard meet the `#[input(submit = …)]` level of `EditNote`, or change the level
+  --> tests/compile-fail/submit_authority_authorize_on_secured.rs:22:37
+   |
+22 | async fn edit_note(Valid(Json(_e)): Valid<Json<EditNote>>) -> &'static str {
+   |                                     ^^^^^ evaluation of `_` failed here

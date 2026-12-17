@@ -307,11 +307,19 @@ Two extractors add validation, and they answer different questions.
 a program and an error response is the right answer:
 
 ```rust,ignore
+#[derive(Deserialize, Validate, Input)]
+#[input(submit = secured)]
+struct NewPost { /* … */ }
+
 #[post("/api/posts")]
+#[secured]
 async fn create(Valid(Json(post)): Valid<Json<NewPost>>) -> impl IntoResponse {
     // `post` is guaranteed valid
 }
 ```
+
+The inner type declares who may submit it. See [Who may submit an
+input](forms.md#who-may-submit-an-input).
 
 `ChangesetForm<T>` **never fails on a validation error**. It hands the handler
 a changeset carrying both the submitted values and the per-field errors, so a

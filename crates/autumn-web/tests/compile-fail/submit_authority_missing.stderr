@@ -1,0 +1,44 @@
+error[E0277]: the trait bound `fn(autumn_web::Valid<autumn_web::Json<SignUp>>) -> impl std::future::Future<Output = &'static str> {sign_up}: Handler<_, _>` is not satisfied
+  --> tests/compile-fail/submit_authority_missing.rs:12:10
+   |
+10 | #[post("/signup")]
+   | ------------------ required by a bound introduced by this call
+11 | #[public]
+12 | async fn sign_up(Valid(Json(_input)): Valid<Json<SignUp>>) -> &'static str {
+   |          ^^^^^^^ unsatisfied trait bound
+   |
+   = help: the trait `Handler<_, _>` is not implemented for fn item `fn(autumn_web::Valid<autumn_web::Json<SignUp>>) -> impl std::future::Future<Output = &'static str> {sign_up}`
+   = note: Consider using `#[axum::debug_handler]` to improve the error message
+note: required by a bound in `autumn_web::reexports::axum::routing::post`
+  --> $CARGO/axum-$VERSION/src/routing/method_routing.rs
+   |
+   |             H: Handler<T, S>,
+   |                ^^^^^^^^^^^^^ required by this bound in `post`
+...
+   | top_level_handler_fn!(post, POST);
+   | ---------------------------------
+   | |                     |
+   | |                     required by a bound in this function
+   | in this macro invocation
+   = note: this error originates in the macro `top_level_handler_fn` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `SignUp` does not declare who may submit it
+  --> tests/compile-fail/submit_authority_missing.rs:12:39
+   |
+12 | async fn sign_up(Valid(Json(_input)): Valid<Json<SignUp>>) -> &'static str {
+   |                                       ^^^^^ no `#[input(submit = …)]` declaration
+   |
+help: the trait `SubmitAuthority` is not implemented for `SignUp`
+  --> tests/compile-fail/submit_authority_missing.rs:6:1
+   |
+ 6 | pub struct SignUp {
+   | ^^^^^^^^^^^^^^^^^
+   = note: add `#[derive(autumn_web::Input)]` and `#[input(submit = …)]` to the type; the levels are `public`, `secured`, `secured("role", …)`, `authorize("action", resource = Type)` and `unchecked, reason = "…"`
+note: required by a bound in `autumn_web::input::__private::Probe::<autumn_web::Valid<I>>::declared`
+  --> src/input.rs
+   |
+   |         pub const fn declared()
+   |                      -------- required by a bound in this associated function
+   |         where
+   |             I::Inner: SubmitAuthority,
+   |                       ^^^^^^^^^^^^^^^ required by this bound in `Probe::<Valid<I>>::declared`

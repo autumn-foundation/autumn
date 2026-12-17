@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: input `AdminBody` of route `alias` needs a stronger guard than `#[public]`. Make the route guard meet the `#[input(submit = …)]` level of `AdminBody`, or change the level
+  --> tests/compile-fail/submit_authority_hidden_valid.rs:17:37
+   |
+17 | async fn alias(Valid(Json(_input)): AdminBody) -> &'static str {
+   |                                     ^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: input `Checked<Json<UpdateUserRole>>` of route `renamed` needs a stronger guard than `#[secured]`. Make the route guard meet the `#[input(submit = …)]` level of `Checked<Json<UpdateUserRole>>`, or change the level
+  --> tests/compile-fail/submit_authority_hidden_valid.rs:23:41
+   |
+23 | async fn renamed(Checked(Json(_input)): Checked<Json<UpdateUserRole>>) -> &'static str {
+   |                                         ^^^^^^^ evaluation of `_` failed here
