@@ -318,10 +318,62 @@ pub enum Patch<T> {
 }
 ```
 
-When deserializing a JSON PATCH body, an absent field deserializes as
-`Unchanged`, a `null` value deserializes as `Clear`, and any other value
-deserializes as `Set(v)`. Mark fields with `#[serde(default)]` to wire
-this up automatically.
+On the wire, the three states are:
+
+| State | Serialized | Deserialized from |
+|---|---|---|
+| `Unchanged` | field is absent | an absent field |
+| `Set(v)` | the value | any value but `null` |
+| `Clear` | `null` | `null` |
+
+A field needs two serde attributes for this table to be true:
+
+- `default`: an absent field decodes as `Unchanged`. Without it, serde
+  reads an absent field as `null`, so it decodes as `Clear` and sets the
+  column to `NULL`.
+- `skip_serializing_if = "Patch::is_unchanged"`: `Unchanged` is absent on
+  the wire. Without it, `Unchanged` writes `null`, and `null` comes back as
+  `Clear`. A round trip then sets the column to `NULL`.
+
+The generated `UpdateModel` has both attributes on every `Patch<T>` field.
+You can serialize an update into a job payload, the outbox or a test fixture.
+It comes back with the same state in each field.
+
+#### Hand-written inputs: `#[patch_input]`
+
+Put `#[patch_input]` on your own struct, above `#[derive]`. It adds both
+attributes to each `Patch<T>` field. It does not add a part that the field
+already has. Below `#[derive]`, the derive does not see the attributes, so
+that order is a compile error.
+
+```rust,no_run
+use autumn_web::hooks::Patch;
+use autumn_web::patch_input;
+
+#[patch_input]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct EditPost {
+    pub title: Patch<String>,
+    pub summary: Patch<Option<String>>,
+}
+```
+
+The macro finds a field by its type name, `Patch<…>`. It does not see a type
+alias. A struct with no `Patch<T>` field is a compile error.
+
+Use a self-describing format, such as JSON. A format that writes fields by
+position, such as `bincode`, cannot skip a field.
+
+#### Find unsafe fields: `autumn check patch`
+
+```bash
+autumn check patch
+```
+
+The command reads every `.rs` file under the current directory. It reports a
+`Patch<T>` field in a `Deserialize` struct with no `default`, and one in a
+`Serialize` struct with no `skip_serializing_if`. It exits with code 1 when it
+finds a problem. It does not see a type alias.
 
 ```rust,no_run
 // Constructing an update request — Patch<T> is the type of UpdateModel fields:

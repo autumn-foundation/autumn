@@ -349,6 +349,15 @@ where
 /// This is the building block for partial-update (PATCH) payloads where
 /// omitting a field means "leave it alone" rather than "set it to its
 /// default".
+///
+/// # Serde
+///
+/// A `Patch<T>` struct field needs `#[serde(default)]` and
+/// `#[serde(skip_serializing_if = "Patch::is_unchanged")]`. Then an absent
+/// field is `Unchanged`, `null` is `Clear`, and a round trip keeps each state.
+/// The generated `UpdateModel` has both. On a hand-written struct, use
+/// [`patch_input`](macro@crate::patch_input). `autumn check patch` finds a field
+/// that has neither.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Patch<T> {
     /// The field was not included in the update payload.
@@ -403,6 +412,9 @@ impl<T> Patch<T> {
     }
 }
 
+/// `Set(v)` writes `v`. `Clear` and `Unchanged` write `null`: skip
+/// `Unchanged` with `skip_serializing_if = "Patch::is_unchanged"`, or it
+/// decodes as `Clear`.
 impl<T: Serialize> Serialize for Patch<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
@@ -414,8 +426,9 @@ impl<T: Serialize> Serialize for Patch<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Only called for a field present in the JSON. An absent field gets
-        // `Default` (`Unchanged`) through `#[serde(default)]`.
+        // With `#[serde(default)]`, an absent field never comes here: it is
+        // `Unchanged`. Without it, serde reads an absent field as `null`, so
+        // it becomes `Clear`.
         let opt: Option<T> = Option::deserialize(deserializer)?;
         Ok(opt.map_or_else(|| Self::Clear, Self::Set))
     }

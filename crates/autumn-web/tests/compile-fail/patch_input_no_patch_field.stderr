@@ -1,0 +1,5 @@
+error: `#[patch_input]` found no `Patch<T>` field; it does not see a type alias
+  --> tests/compile-fail/patch_input_no_patch_field.rs:10:12
+   |
+10 | pub struct EditPost {
+   |            ^^^^^^^^

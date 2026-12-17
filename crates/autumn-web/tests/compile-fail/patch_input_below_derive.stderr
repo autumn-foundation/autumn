@@ -1,0 +1,5 @@
+error: put `#[patch_input]` above `#[derive(Serialize, Deserialize)]`; a derive above it does not see the attributes it adds
+ --> tests/compile-fail/patch_input_below_derive.rs:8:12
+  |
+8 | pub struct EditPost {
+  |            ^^^^^^^^

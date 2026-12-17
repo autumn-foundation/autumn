@@ -6031,6 +6031,15 @@ fn encrypted_field_is_private_in_json_by_default() {
     );
 }
 
+/// `generated` without the `UpdateX` skip of `Patch::Unchanged`, which every
+/// model has.
+fn without_patch_skip(generated: &str) -> String {
+    generated.replace(
+        "skip_serializing_if = \"::autumn_web::hooks::Patch::is_unchanged\"",
+        "",
+    )
+}
+
 #[test]
 fn encrypted_admin_visible_field_is_serialized() {
     // AC: opt-in exposure mirrors the existing `admin_visible` pattern —
@@ -6046,7 +6055,7 @@ fn encrypted_admin_visible_field_is_serialized() {
             }
         },
     );
-    let generated = output.to_string();
+    let generated = without_patch_skip(&output.to_string());
     // With only an admin_visible encrypted field and no `#[private]` field,
     // there must be no skip_serializing injected by our logic.
     assert!(
@@ -6067,7 +6076,7 @@ fn public_field_is_not_skipped() {
             }
         },
     );
-    let generated = output.to_string();
+    let generated = without_patch_skip(&output.to_string());
     assert!(
         !generated.contains("skip_serializing"),
         "a model with no private/encrypted fields must not skip anything: {generated}"
@@ -9025,5 +9034,104 @@ fn model_macro_pipeline_has_no_leaked_autumn_web_after_override() {
     assert!(
         s.contains("renamed_autumn_web :: reexports :: serde"),
         "got: {s}"
+    );
+}
+
+// ── `UpdateX` round trip: `Unchanged` is absent on the wire ──────────
+
+/// The body of `struct <name> { … }` in `generated`.
+fn struct_body<'a>(generated: &'a str, name: &str) -> &'a str {
+    let tail = generated
+        .split(&format!("struct {name} {{"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("{name} must be emitted: {generated}"));
+    &tail[..tail.find('}').unwrap_or(tail.len())]
+}
+
+#[test]
+fn update_patch_fields_skip_unchanged_on_serialize() {
+    let generated = model_macro(
+        quote! {},
+        quote! {
+            pub struct Post {
+                #[id]
+                pub id: i64,
+                pub title: String,
+                pub body: Option<String>,
+            }
+        },
+    )
+    .to_string();
+    let body = struct_body(&generated, "UpdatePost");
+    let attr = "# [serde (default , skip_serializing_if = \
+                \"::autumn_web::hooks::Patch::is_unchanged\")]";
+    assert_eq!(
+        body.matches(attr).count(),
+        2,
+        "every Patch field must skip `Unchanged` and default when absent: {body}"
+    );
+}
+
+#[test]
+fn update_lock_version_field_is_not_skipped() {
+    let generated = model_macro(
+        quote! {},
+        quote! {
+            pub struct Doc {
+                #[id]
+                pub id: i64,
+                pub title: String,
+                #[lock_version]
+                pub version: i32,
+            }
+        },
+    )
+    .to_string();
+    let body = struct_body(&generated, "UpdateDoc");
+    assert_eq!(
+        body.matches("skip_serializing_if").count(),
+        1,
+        "only the Patch field may skip, never the lock version: {body}"
+    );
+}
+
+#[test]
+fn classified_update_field_keeps_skip_serializing_only() {
+    let generated = classified_model();
+    let body = struct_body(&generated, "UpdateCustomer");
+    let email = body
+        .split("pub email")
+        .next()
+        .and_then(|before| before.rsplit("pub name").next())
+        .expect("email field attributes");
+    assert!(
+        email.contains("skip_serializing") && !email.contains("skip_serializing_if"),
+        "a classified field never serializes, so it needs no skip test: {email}"
+    );
+    assert!(
+        email.contains("# [serde (default)]"),
+        "an absent classified field must still decode as Unchanged: {email}"
+    );
+}
+
+#[test]
+fn update_skip_path_follows_a_renamed_crate() {
+    use autumn_macros_support::crate_path::set_target;
+
+    let _guard = set_target(Some("renamed_autumn_web"));
+    let generated = model_macro(
+        quote! {},
+        quote! {
+            struct Post {
+                #[id]
+                id: i64,
+                title: String,
+            }
+        },
+    )
+    .to_string();
+    assert!(
+        generated.contains("\"::renamed_autumn_web::hooks::Patch::is_unchanged\""),
+        "the skip path is a string, so it must name the renamed crate: {generated}"
     );
 }

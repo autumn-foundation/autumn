@@ -598,6 +598,16 @@ fn obligation_compile_fail_tests() {
     t.compile_fail("tests/compile-fail/obligation_missing_starts.rs");
 }
 
+/// `#[patch_input]` refuses the two ways it would add nothing: a place below
+/// `#[derive]`, and a struct with no `Patch<T>` field.
+#[cfg(feature = "db")]
+#[test]
+fn patch_input_compile_fail_tests() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/compile-fail/patch_input_below_derive.rs");
+    t.compile_fail("tests/compile-fail/patch_input_no_patch_field.rs");
+}
+
 /// Wire contracts (#1755), in their own `#[test]` so the shard that owns them
 /// is the `rest` filter in ci.yml's `trybuild` job rather than the big
 /// `compile_fail_tests` one.

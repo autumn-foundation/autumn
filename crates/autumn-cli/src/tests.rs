@@ -5935,6 +5935,34 @@ fn parse_check_deprecations_with_package_and_bin() {
 }
 
 #[test]
+fn parse_check_patch_defaults_to_current_dir() {
+    let cli = Cli::try_parse_from(["autumn", "check", "patch"]).unwrap();
+    let Commands::Check { subcommand, .. } = cli.command else {
+        panic!("expected Check");
+    };
+    assert_eq!(
+        subcommand,
+        Some(CheckSubcommands::Patch {
+            path: ".".to_string()
+        })
+    );
+}
+
+#[test]
+fn parse_check_patch_with_path() {
+    let cli = Cli::try_parse_from(["autumn", "check", "patch", "crates/api"]).unwrap();
+    let Commands::Check { subcommand, .. } = cli.command else {
+        panic!("expected Check");
+    };
+    assert_eq!(
+        subcommand,
+        Some(CheckSubcommands::Patch {
+            path: "crates/api".to_string()
+        })
+    );
+}
+
+#[test]
 fn parse_generate_auth_passkeys_flag() {
     let cli = Cli::try_parse_from(["autumn", "generate", "auth", "User", "--passkeys"]).unwrap();
     let Commands::Generate(GenerateCommands::Auth { name, passkeys, .. }) = cli.command else {
