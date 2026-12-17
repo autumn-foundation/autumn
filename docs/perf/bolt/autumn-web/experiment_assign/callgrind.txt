@@ -4,35 +4,35 @@
 
               Ir   share  function
 
-     168,581,061   94.1%  SHA256_Transform
-       1,841,481    1.0%  pg_sha256_update
-       1,118,616    0.6%  pg_sha256_final
-         992,387    0.6%  SHA256_Last
-         967,252    0.5%  unicode_normalize
-         773,424    0.4%  pg_hmac_init
-         613,734    0.3%  pg_cryptohash_update
-         559,240    0.3%  pg_hmac_final
-         510,306    0.3%  _int_free
-         423,583    0.2%  malloc
-         369,571    0.2%  scram_SaltedPassword
-         367,061    0.2%  free
-         342,802    0.2%  pg_cryptohash_final
-         306,717    0.2%  pg_cryptohash_init
-         252,591    0.1%  pg_sha256_init
-         217,987    0.1%  __memset_avx2_unaligned_erms
-         177,110    0.1%  __memcpy_chk_avx_unaligned_erms
-         171,380    0.1%  __memset_chk_avx2_unaligned_erms
-         108,478    0.1%  pg_hmac_update
-         105,921    0.1%  getenv
-          81,191    0.0%  __strcmp_avx2
-          27,931    0.0%  fillPGconn
-          23,489    0.0%  _int_malloc
-          20,759    0.0%  __strncmp_avx2
-           8,515    0.0%  pqGets
-           6,921    0.0%  pqParseInput3
-           6,461    0.0%  pqSaveParameterStatus
-           6,310    0.0%  __strlen_avx2
-           5,177    0.0%  malloc_consolidate
-           4,248    0.0%  parse_connection_string
+           3,654    8.8%  _int_free
+           2,879    7.0%  malloc
+           2,480    6.0%  free
+           2,145    5.2%  pqParseInput3
+           1,391    3.4%  __memcpy_avx_unaligned_erms
+           1,287    3.1%  pqGetInt
+             879    2.1%  pqGets
+             805    1.9%  pqPutInt
+             799    1.9%  _int_malloc
+             753    1.8%  PQsendQueryGuts
+             682    1.6%  core::str::converts::from_utf8
+             570    1.4%  __strlen_avx2
+             531    1.3%  <alloc::raw_vec::RawVecInner>::finish_grow
+             512    1.2%  pqPuts
+             509    1.2%  pqResultAlloc
+             502    1.2%  core::slice::memchr::memchr_aligned
+             498    1.2%  __rustc::__rdl_alloc
+             414    1.0%  pqCheckOutBufferSpace
+             402    1.0%  pqPutMsgStart
+             386    0.9%  <diesel::pg::connection::stmt::Statement>::execute
+             358    0.9%  core::ptr::drop_glue
+             346    0.8%  core::iter::adapters::try_process
+             344    0.8%  <diesel::pg::connection::row::PgRow as diesel::row::RowIndex>::idx
+             342    0.8%  <diesel::query_builder::bind_collector::RawBytesBindCollector as diesel::query_builder::bind_collector::BindCollector>::push_bound_value
+             337    0.8%  <diesel::query_builder::sql_query::UncheckedBind as diesel::query_builder::QueryFragment>::walk_ast
+             299    0.7%  <diesel::pg::connection::PgConnection>::with_prepared_query::prepare_query_non_generic_inner
+             291    0.7%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+             285    0.7%  PQclear
+             283    0.7%  <diesel::pg::connection::PgConnection>::with_prepared_query
+             283    0.7%  PQgetResult
 
-     179,122,108  100.0%  TOTAL
+          41,397  100.0%  TOTAL

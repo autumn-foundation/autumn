@@ -3,25 +3,25 @@ package = "autumn-web"
 bench = "experiment_assign"
 mode = "marginal"
 date = "2026-12-17"
-commit = "ba14b1f1993b"
+commit = "967191ae40e6"
 rustc = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 valgrind = "valgrind-3.22.0"
-source_sha256 = "b66e0c7dae2c60d9c1b9e13b74769ce03e466acc6b57c7232853eaa921d5051c"
+source_sha256 = "82d3498604523281c24af72aac80f0910ca64a5cf21ffe07c3719daf6248f241"
 build = "cargo build --release -p autumn-web --bench experiment_assign"
 callgrind = "valgrind --tool=callgrind --branch-sim=no --cache-sim=no --callgrind-out-file=callgrind-run.out \"$BIN\" --assigns 200  # and again with {n}=0, subtracted"
 dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --assigns 100  # and again with {n}=0, subtracted"
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 179122108
-alloc_bytes = 407583
-alloc_blocks = 9388
-peak_live_bytes = 129984
+instructions = 41397
+alloc_bytes = 10626
+alloc_blocks = 64
+peak_live_bytes = 130432
 callgrind_n = 200
 dhat_n = 100
-instructions_base = 3745761988
-instructions_run = 39570183572
-alloc_bytes_base = 8595615
-alloc_bytes_run = 49353931
-top_function = "SHA256_Transform"
-top_function_share = 94.1
+instructions_base = 245745999
+instructions_run = 254025488
+alloc_bytes_base = 837358
+alloc_bytes_run = 1900006
+top_function = "_int_free"
+top_function_share = 8.8

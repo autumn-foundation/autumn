@@ -4,17 +4,12 @@
 //!
 //! The experiment configuration comes from an in-memory snapshot. The other
 //! store calls on the assign path (`get_override`, `get_assignment`,
-//! `has_assignment_in_group`, `record_assignment`) each call
-//! `Shared::connect`, which runs `diesel::PgConnection::establish` and then
-//! `SET statement_timeout`. So every call opens a new Postgres session, and a
-//! single `assign` opens two to four of them. This harness counts those
-//! sessions (`pg_stat_database.sessions`) and the statements and buffers they
-//! cost (`pg_stat_statements`, with `track_planning` on), then runs the same
-//! reads on one held connection for comparison.
-//!
-//! It records findings and changes nothing. Fixing it means giving the store
-//! a pool or a held connection. That changes how the store manages
-//! connections, and it needs a maintainer's decision.
+//! `has_assignment_in_group`, `record_assignment`) query Postgres. They used
+//! to open a new session per call (two to four per `assign`); the store now
+//! keeps up to four connections open between calls. This harness counts the
+//! sessions opened (`pg_stat_database.sessions`) and the statements and
+//! buffers the calls cost (`pg_stat_statements`, with `track_planning` on),
+//! then runs the same reads on one held connection for comparison.
 //!
 //! Point `AUTUMN_LEDGER_PG_URL` at a Postgres 16 server that preloads
 //! `pg_stat_statements`, or leave it unset and the harness starts a

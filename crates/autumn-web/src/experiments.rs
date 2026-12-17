@@ -1697,6 +1697,12 @@ pub mod pg {
     use std::sync::{Arc, Mutex, PoisonError, RwLock};
     use std::time::{Duration, Instant};
 
+    /// Most connections one store keeps open between per-actor calls. Each
+    /// is an idle Postgres backend on this replica. Concurrent calls past
+    /// this many still run, each on its own new connection, which closes
+    /// when the call ends.
+    const IDLE_CONNECTIONS: usize = 4;
+
     // ── Row structs ───────────────────────────────────────────────────────────
 
     #[derive(diesel::QueryableByName)]
@@ -1807,6 +1813,10 @@ pub mod pg {
         /// The refresh connection, kept between refreshes. Loads hold this
         /// lock, so they run and install in order.
         refresh_conn: Mutex<Option<diesel::PgConnection>>,
+        /// Connections the per-actor calls left open, at most
+        /// [`IDLE_CONNECTIONS`]. A call takes one and gives it back after it
+        /// succeeds, so an assignment does not open a new session.
+        idle: Mutex<Vec<diesel::PgConnection>>,
         refresh_errors: AtomicU64,
         /// Failed refreshes in a row. Zero after a good refresh.
         failures: AtomicU32,
@@ -1853,6 +1863,51 @@ pub mod pg {
             conn.batch_execute(&format!("SET statement_timeout = {STATEMENT_TIMEOUT_MS}"))
                 .map_err(|e| ExperimentStoreError::Backend(e.to_string()))?;
             Ok(conn)
+        }
+
+        /// Run `op` on an idle connection, or on a new one when none is idle.
+        ///
+        /// The connection goes back to the idle list only when `op`
+        /// succeeds; after any error it is closed. A kept connection can have
+        /// died while idle (server restart, `idle_session_timeout`). When
+        /// `op` fails on one with a closed connection, it runs once more on a
+        /// new connection. Every caller is a read or an idempotent upsert, so
+        /// running it twice is safe.
+        fn with_conn<T>(
+            &self,
+            mut op: impl FnMut(&mut diesel::PgConnection) -> diesel::QueryResult<T>,
+        ) -> Result<T, ExperimentStoreError> {
+            let kept = self
+                .idle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop();
+            if let Some(mut conn) = kept {
+                match op(&mut conn) {
+                    Ok(value) => {
+                        self.give_back(conn);
+                        return Ok(value);
+                    }
+                    Err(diesel::result::Error::DatabaseError(
+                        diesel::result::DatabaseErrorKind::ClosedConnection,
+                        _,
+                    )) => {}
+                    Err(e) => return Err(ExperimentStoreError::Backend(e.to_string())),
+                }
+            }
+            let mut conn = self.connect()?;
+            let value = op(&mut conn).map_err(|e| ExperimentStoreError::Backend(e.to_string()))?;
+            self.give_back(conn);
+            Ok(value)
+        }
+
+        /// Keep `conn` for the next call, unless [`IDLE_CONNECTIONS`] are
+        /// already kept.
+        fn give_back(&self, conn: diesel::PgConnection) {
+            let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+            if idle.len() < IDLE_CONNECTIONS {
+                idle.push(conn);
+            }
         }
 
         /// `true` when the last refresh attempt is older than the TTL, or
@@ -1997,8 +2052,9 @@ pub mod pg {
     /// Before the first load, `get` returns an error.
     ///
     /// Per-actor calls (`get_assignment`, `record_assignment`, `get_override`,
-    /// `has_assignment_in_group`) still connect on the calling thread. In an
-    /// async handler, use
+    /// `has_assignment_in_group`) still query on the calling thread. They run
+    /// on one of up to four connections the store keeps open between calls,
+    /// and connect only when none is idle. In an async handler, use
     /// [`Experiments::assign_async`](super::Experiments::assign_async).
     ///
     /// Load the snapshot at startup: `AppBuilder::with_experiment_store` calls
@@ -2051,6 +2107,7 @@ pub mod pg {
                     snapshot: RwLock::new(Snapshot::default()),
                     refreshing: AtomicBool::new(false),
                     refresh_conn: Mutex::new(None),
+                    idle: Mutex::new(Vec::new()),
                     refresh_errors: AtomicU64::new(0),
                     failures: AtomicU32::new(0),
                     #[cfg(test)]
@@ -2089,6 +2146,13 @@ pub mod pg {
 
         fn connect(&self) -> Result<diesel::PgConnection, ExperimentStoreError> {
             self.shared.connect()
+        }
+
+        fn with_conn<T>(
+            &self,
+            op: impl FnMut(&mut diesel::PgConnection) -> diesel::QueryResult<T>,
+        ) -> Result<T, ExperimentStoreError> {
+            self.shared.with_conn(op)
         }
 
         /// Make a local write visible to the next `get`. The writer already
@@ -2385,27 +2449,25 @@ pub mod pg {
             experiment: &str,
             actor: &str,
         ) -> Result<Option<Assignment>, ExperimentStoreError> {
-            let mut conn = self.connect()?;
-            diesel::sql_query(
-                "SELECT experiment, actor, variant, is_override, \
-                        EXTRACT(EPOCH FROM assigned_at)::bigint AS assigned_at_secs \
-                 FROM autumn_experiment_assignments \
-                 WHERE experiment = $1 AND actor = $2",
-            )
-            .bind::<diesel::sql_types::Text, _>(experiment)
-            .bind::<diesel::sql_types::Text, _>(actor)
-            .get_result::<AssignmentRow>(&mut conn)
-            .optional()
-            .map(|r| {
-                r.map(|row| Assignment {
-                    experiment: row.experiment,
-                    actor: row.actor,
-                    variant: row.variant,
-                    is_override: row.is_override,
-                    assigned_at_secs: u64::try_from(row.assigned_at_secs).unwrap_or(0),
-                })
-            })
-            .map_err(|e| ExperimentStoreError::Backend(e.to_string()))
+            let row = self.with_conn(|conn| {
+                diesel::sql_query(
+                    "SELECT experiment, actor, variant, is_override, \
+                            EXTRACT(EPOCH FROM assigned_at)::bigint AS assigned_at_secs \
+                     FROM autumn_experiment_assignments \
+                     WHERE experiment = $1 AND actor = $2",
+                )
+                .bind::<diesel::sql_types::Text, _>(experiment)
+                .bind::<diesel::sql_types::Text, _>(actor)
+                .get_result::<AssignmentRow>(conn)
+                .optional()
+            })?;
+            Ok(row.map(|row| Assignment {
+                experiment: row.experiment,
+                actor: row.actor,
+                variant: row.variant,
+                is_override: row.is_override,
+                assigned_at_secs: u64::try_from(row.assigned_at_secs).unwrap_or(0),
+            }))
         }
 
         fn record_assignment(
@@ -2414,82 +2476,71 @@ pub mod pg {
         ) -> Result<String, ExperimentStoreError> {
             use diesel::connection::Connection as _;
 
-            #[derive(Debug)]
-            enum TxError {
-                Database(diesel::result::Error),
-                Excluded(String),
-            }
-            impl From<diesel::result::Error> for TxError {
-                fn from(e: diesel::result::Error) -> Self {
-                    Self::Database(e)
-                }
-            }
-
-            let mut conn = self.connect()?;
-            let result = conn.transaction::<String, TxError, _>(|conn| {
-                // Serializes concurrent assignments for this actor.
-                diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
-                    .bind::<diesel::sql_types::Text, _>(&assignment.actor)
-                    .execute(conn)?;
-
-                if !assignment.is_override {
-                    let group_row = diesel::sql_query(
-                        "SELECT exclusion_group FROM autumn_experiments WHERE name = $1"
-                    )
-                    .bind::<diesel::sql_types::Text, _>(&assignment.experiment)
-                    .get_result::<ExclusionGroupRow>(conn)
-                    .optional()?;
-
-                    if let Some(ExclusionGroupRow { exclusion_group: Some(group) }) = group_row {
-                        let exists = diesel::sql_query(
-                            "SELECT EXISTS ( \
-                                 SELECT 1 \
-                                 FROM autumn_experiment_assignments a \
-                                 JOIN autumn_experiments e ON e.name = a.experiment \
-                                 WHERE a.actor = $1 \
-                                   AND e.exclusion_group = $2 \
-                                   AND a.experiment <> $3 \
-                             ) AS result",
-                        )
+            // `Err(group)` when a sibling in the actor's exclusion group
+            // already holds an assignment. That transaction only took the
+            // xact lock and read, so it commits.
+            let outcome = self.with_conn(|conn| {
+                conn.transaction::<Result<String, String>, diesel::result::Error, _>(|conn| {
+                    // Serializes concurrent assignments for this actor.
+                    diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
                         .bind::<diesel::sql_types::Text, _>(&assignment.actor)
-                        .bind::<diesel::sql_types::Text, _>(&group)
-                        .bind::<diesel::sql_types::Text, _>(&assignment.experiment)
-                        .get_result::<BoolRow>(conn)
-                        .map(|r| r.result)?;
+                        .execute(conn)?;
 
-                        if exists {
-                            return Err(TxError::Excluded(group));
+                    if !assignment.is_override {
+                        let group_row = diesel::sql_query(
+                            "SELECT exclusion_group FROM autumn_experiments WHERE name = $1",
+                        )
+                        .bind::<diesel::sql_types::Text, _>(&assignment.experiment)
+                        .get_result::<ExclusionGroupRow>(conn)
+                        .optional()?;
+
+                        if let Some(ExclusionGroupRow {
+                            exclusion_group: Some(group),
+                        }) = group_row
+                        {
+                            let exists = diesel::sql_query(
+                                "SELECT EXISTS ( \
+                                     SELECT 1 \
+                                     FROM autumn_experiment_assignments a \
+                                     JOIN autumn_experiments e ON e.name = a.experiment \
+                                     WHERE a.actor = $1 \
+                                       AND e.exclusion_group = $2 \
+                                       AND a.experiment <> $3 \
+                                 ) AS result",
+                            )
+                            .bind::<diesel::sql_types::Text, _>(&assignment.actor)
+                            .bind::<diesel::sql_types::Text, _>(&group)
+                            .bind::<diesel::sql_types::Text, _>(&assignment.experiment)
+                            .get_result::<BoolRow>(conn)
+                            .map(|r| r.result)?;
+
+                            if exists {
+                                return Ok(Err(group));
+                            }
                         }
                     }
-                }
 
-                // An override replaces an existing row; a bucketed one keeps the first write.
-                let variant_name = diesel::sql_query(
-                    "INSERT INTO autumn_experiment_assignments \
-                         (experiment, actor, variant, is_override) \
-                     VALUES ($1, $2, $3, $4) \
-                     ON CONFLICT (experiment, actor) DO UPDATE \
-                         SET variant = CASE WHEN EXCLUDED.is_override THEN EXCLUDED.variant ELSE autumn_experiment_assignments.variant END, \
-                             is_override = CASE WHEN EXCLUDED.is_override THEN EXCLUDED.is_override ELSE autumn_experiment_assignments.is_override END \
-                     RETURNING variant",
-                )
-                .bind::<diesel::sql_types::Text, _>(&assignment.experiment)
-                .bind::<diesel::sql_types::Text, _>(&assignment.actor)
-                .bind::<diesel::sql_types::Text, _>(&assignment.variant)
-                .bind::<diesel::sql_types::Bool, _>(assignment.is_override)
-                .get_result::<VariantNameRow>(conn)
-                .map(|r| r.variant)?;
+                    // An override replaces an existing row; a bucketed one keeps the first write.
+                    diesel::sql_query(
+                        "INSERT INTO autumn_experiment_assignments \
+                             (experiment, actor, variant, is_override) \
+                         VALUES ($1, $2, $3, $4) \
+                         ON CONFLICT (experiment, actor) DO UPDATE \
+                             SET variant = CASE WHEN EXCLUDED.is_override THEN EXCLUDED.variant ELSE autumn_experiment_assignments.variant END, \
+                                 is_override = CASE WHEN EXCLUDED.is_override THEN EXCLUDED.is_override ELSE autumn_experiment_assignments.is_override END \
+                         RETURNING variant",
+                    )
+                    .bind::<diesel::sql_types::Text, _>(&assignment.experiment)
+                    .bind::<diesel::sql_types::Text, _>(&assignment.actor)
+                    .bind::<diesel::sql_types::Text, _>(&assignment.variant)
+                    .bind::<diesel::sql_types::Bool, _>(assignment.is_override)
+                    .get_result::<VariantNameRow>(conn)
+                    .map(|r| Ok(r.variant))
+                })
+            })?;
 
-                Ok(variant_name)
-            });
-
-            match result {
-                Ok(v) => Ok(v),
-                Err(TxError::Database(e)) => Err(ExperimentStoreError::Backend(e.to_string())),
-                Err(TxError::Excluded(group)) => Err(ExperimentStoreError::Backend(format!(
-                    "ExcludedByGroup:{group}"
-                ))),
-            }
+            outcome
+                .map_err(|group| ExperimentStoreError::Backend(format!("ExcludedByGroup:{group}")))
         }
 
         fn get_override(
@@ -2497,17 +2548,17 @@ pub mod pg {
             experiment: &str,
             actor: &str,
         ) -> Result<Option<String>, ExperimentStoreError> {
-            let mut conn = self.connect()?;
-            diesel::sql_query(
-                "SELECT variant FROM autumn_experiment_overrides \
-                 WHERE experiment = $1 AND actor = $2",
-            )
-            .bind::<diesel::sql_types::Text, _>(experiment)
-            .bind::<diesel::sql_types::Text, _>(actor)
-            .get_result::<VariantNameRow>(&mut conn)
-            .optional()
+            self.with_conn(|conn| {
+                diesel::sql_query(
+                    "SELECT variant FROM autumn_experiment_overrides \
+                     WHERE experiment = $1 AND actor = $2",
+                )
+                .bind::<diesel::sql_types::Text, _>(experiment)
+                .bind::<diesel::sql_types::Text, _>(actor)
+                .get_result::<VariantNameRow>(conn)
+                .optional()
+            })
             .map(|r| r.map(|row| row.variant))
-            .map_err(|e| ExperimentStoreError::Backend(e.to_string()))
         }
 
         fn set_override(
@@ -2541,23 +2592,23 @@ pub mod pg {
             group: &str,
             exclude_experiment: &str,
         ) -> Result<bool, ExperimentStoreError> {
-            let mut conn = self.connect()?;
-            diesel::sql_query(
-                "SELECT EXISTS ( \
-                     SELECT 1 \
-                     FROM autumn_experiment_assignments a \
-                     JOIN autumn_experiments e ON e.name = a.experiment \
-                     WHERE a.actor = $1 \
-                       AND e.exclusion_group = $2 \
-                       AND a.experiment <> $3 \
-                 ) AS result",
-            )
-            .bind::<diesel::sql_types::Text, _>(actor)
-            .bind::<diesel::sql_types::Text, _>(group)
-            .bind::<diesel::sql_types::Text, _>(exclude_experiment)
-            .get_result::<BoolRow>(&mut conn)
+            self.with_conn(|conn| {
+                diesel::sql_query(
+                    "SELECT EXISTS ( \
+                         SELECT 1 \
+                         FROM autumn_experiment_assignments a \
+                         JOIN autumn_experiments e ON e.name = a.experiment \
+                         WHERE a.actor = $1 \
+                           AND e.exclusion_group = $2 \
+                           AND a.experiment <> $3 \
+                     ) AS result",
+                )
+                .bind::<diesel::sql_types::Text, _>(actor)
+                .bind::<diesel::sql_types::Text, _>(group)
+                .bind::<diesel::sql_types::Text, _>(exclude_experiment)
+                .get_result::<BoolRow>(conn)
+            })
             .map(|r| r.result)
-            .map_err(|e| ExperimentStoreError::Backend(e.to_string()))
         }
 
         fn history(
