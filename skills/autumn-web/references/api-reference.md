@@ -444,6 +444,23 @@ clamped to `MAX_PAGE_SIZE`; sharded repositories reject cross-shard
 `across_tenants()` iteration like `cursor_page`. See "Batched iteration" in
 `docs/guide/pagination.md`.
 
+**Typed queries (next release)** — `#[model]` gives each field an associated
+const that is its Diesel column: `Post::votes` is `posts::votes`, so
+`Post::votes.eq("many")` does not compile. `#[model(column_consts = false)]`
+turns the consts off; an inherent method with a field's name clashes with
+them (`E0592`). A field with a framework name (`dependents`, `factory`,
+`counter_caches`, `preload`, ...) gets no const. Every repository has
+`query() -> ScopedQuery`: `.filter(p)`, `.order(e)`, `.then_order_by(e)`,
+`.limit(u32)`, `.offset(u32)`, `.with_deleted()` (soft-delete repos only),
+`.load() -> Vec<Model>`, `.first() -> Option<Model>`. It starts from the scoped
+base query (tenant predicate, soft-delete filter, read route) and no step
+removes it; `across_tenants()` and `on_primary()` are the ways out. No tenant
+context fails closed; `across_tenants().query()` on a sharded tenant repo is a
+400. Named scopes: `fn popular() -> NamedScope<posts::table> {
+NamedScope::new(Post::votes.gt(100)) }` (`autumn_web::repository::NamedScope`).
+`#[query_budget]` counts a chain as one query. See "Typed queries" in
+`docs/guide/repositories.md`.
+
 **(0.6.0)** — `find_or_create_by_<field>[_and_<field>...]`: declare
 `fn find_or_create_by_slug(slug: String);` (lookup fields only) in the
 `#[repository]` trait to generate an inherent
