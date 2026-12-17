@@ -20,9 +20,12 @@
 //!
 //! The builder records each step. [`ScopedQuery::load`] builds the scoped
 //! base query first and then applies the steps, so the scope is first in the
-//! SQL. Each filter goes in parentheses, so an `OR` in a raw SQL fragment
-//! cannot escape the scope. The builder has no `or_filter`, `select`, join
-//! or `group_by`. Use raw Diesel for those.
+//! SQL. Each filter goes in parentheses, so an `OR` in a balanced raw SQL
+//! fragment cannot escape the scope. Do not put user input in a raw fragment.
+//!
+//! The builder has no `or_filter`, `select`, join or `group_by`. For those,
+//! use raw Diesel. Raw Diesel does not get the scope, so add the tenant and
+//! soft-delete filters yourself.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -117,8 +120,8 @@ pub trait ScopedQuerySource: Sync + Sized {
     /// # Errors
     ///
     /// Fails when the repository is tenant-scoped and no tenant context is
-    /// set, or when the scope cannot be served (an `across_tenants()` query
-    /// on a sharded repository).
+    /// set, or when the builder cannot keep the scope (an `across_tenants()`
+    /// query on a sharded repository).
     fn __autumn_scoped_base(&self, include_deleted: bool) -> AutumnResult<Self::Query<'_>>;
 
     /// Run `query` on a connection from the repository's read route.
@@ -154,7 +157,7 @@ type Step<'q, S> = Box<
 /// Get one from a generated repository's `query()`. Add steps, then call
 /// [`load`](Self::load) or [`first`](Self::first). Nothing runs until then.
 ///
-/// The type checks each step when you write it: a filter that compares an
+/// The compiler checks the type of each step. A filter that compares an
 /// integer column with a `&str` does not compile.
 #[must_use = "a scoped query does nothing until you call `load` or `first`"]
 pub struct ScopedQuery<'q, S: ScopedQuerySource + 'q> {
@@ -211,24 +214,28 @@ impl<'q, S: ScopedQuerySource + 'q> ScopedQuery<'q, S> {
     }
 
     /// Return at most `limit` rows.
-    pub fn limit(self, limit: i64) -> Self
+    ///
+    /// The type is unsigned, so a negative limit does not compile.
+    pub fn limit(self, limit: u32) -> Self
     where
         S::Query<'q>: LimitDsl<Output = S::Query<'q>>,
     {
-        self.step(move |query| query.limit(limit))
+        self.step(move |query| query.limit(i64::from(limit)))
     }
 
     /// Skip the first `offset` rows.
-    pub fn offset(self, offset: i64) -> Self
+    ///
+    /// The type is unsigned, so a negative offset does not compile.
+    pub fn offset(self, offset: u32) -> Self
     where
         S::Query<'q>: OffsetDsl<Output = S::Query<'q>>,
     {
-        self.step(move |query| query.offset(offset))
+        self.step(move |query| query.offset(i64::from(offset)))
     }
 
     /// Run the query and return the rows.
     ///
-    /// Takes `self` by value, so this method wins over Diesel's
+    /// This method takes `self` by value. Rust selects it before Diesel's
     /// `RunQueryDsl::load` when that trait is in scope.
     ///
     /// # Errors

@@ -497,10 +497,13 @@ pub trait PostDraftExt {
 
 // 6. Typed column consts -- one per field, each the Diesel column
 //    (off with `#[model(column_consts = false)]`)
-#[allow(non_upper_case_globals)]
+#[allow(non_upper_case_globals, clippy::allow_attributes)]
 impl Post {
+    #[doc = "The `id` column, for typed queries."]
     pub const id: posts::id = posts::id;
+    #[doc = "The `title` column, for typed queries."]
     pub const title: posts::title = posts::title;
+    #[doc = "The `published` column, for typed queries."]
     pub const published: posts::published = posts::published;
 }
 ```
@@ -841,7 +844,7 @@ predicate, the soft-delete filter and the read route.
 ```rust
 let posts = repo
     .query()                          // -> ScopedQuery<'_, Self>
-    .filter(Post::votes.gt(100))
+    .filter(Post::published.eq(true))
     .order(Post::id.desc())
     .limit(20)
     .load()                           // AutumnResult<Vec<Post>>

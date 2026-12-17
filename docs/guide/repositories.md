@@ -630,9 +630,8 @@ See also: [counter caches](counter-cache.md) (how each action moves a parent's
 
 ## 10. Typed queries: column consts and `query()`
 
-Use `repo.query()` for a read that the generated methods do not cover. Do
-not write raw Diesel for it. A raw Diesel query does not get the scope of the
-repository.
+Use `repo.query()` for a read that the generated methods do not cover. It
+keeps the scope of the repository. A raw Diesel query does not.
 
 ### Column consts
 
@@ -664,13 +663,18 @@ Post::votes.eq("many");
 ```
 
 A field with `#[diesel(column_name = ...)]` keeps its field name. Its const
-aliases the renamed column. Each half of a split wide table (see
-[table width](table-width.md)) is its own model, so each half gets its own
-consts.
+is the renamed column. A split wide table (see [table width](table-width.md))
+has one model for each half. Each half has its own consts.
 
-The consts are lower case, like the fields. An inherent item with the same
-name as a field (for example `fn votes(&self)`) collides with the const. Turn
-the consts off for that model:
+Some names are framework items on the model, for example `dependents`,
+`factory`, `counter_caches` and `preload`. A field with such a name gets no
+const. Use `posts::dependents` for it. A name that starts with `__` gets no
+const either.
+
+The consts are lower case, like the fields. An inherent item with the name of
+a field has the same name as the const, and the model does not compile. Two
+examples are `fn votes(&self)` and a GraphQL `#[Object]` resolver for a
+field. Rename the item, or turn the consts off for that model:
 
 ```rust
 #[autumn_web::model(table = "posts", column_consts = false)]
@@ -689,36 +693,54 @@ let posts = repo
     .await?;
 ```
 
-`query()` starts from the scoped base query of the repository:
+`query()` starts from the scoped base query of the repository. You cannot
+remove a scope with a step. Each scope has one named way out:
 
-| Scope | Applied | Way out |
-|---|---|---|
-| Tenant predicate (`tenant_scoped`) | Always | `repo.across_tenants().query()` |
-| Soft-delete filter (`soft_delete`) | Always | `.with_deleted()` |
-| Read route: replica, read-your-writes pin, shard | Always | `repo.on_primary().query()` |
+| Scope | Way out |
+|---|---|
+| Tenant predicate (`tenant_scoped`) | `repo.across_tenants().query()` |
+| Soft-delete filter (`soft_delete`) | `repo.query().with_deleted()` |
+| Read route: replica, read-your-writes pin | `repo.on_primary().query()` |
+
+The builder reads from the shard of the current tenant, as `find_all` does.
 
 The builder applies the scope first. It then applies your steps. It puts each
-filter in parentheses, so an `OR` in a raw SQL fragment cannot remove the
-scope. The builder has no `or_filter`, `select`, join or `group_by`. Use
-`.filter(a.or(b))` for an `OR`.
+filter in parentheses, so an `OR` in a balanced raw SQL fragment cannot
+remove the scope. Do not put user input in a raw fragment: unbalanced
+parentheses can remove the scope. Use `.filter(a.or(b))` for an `OR`.
+
+The builder has no `or_filter`, `select`, join or `group_by`. For those, use
+raw Diesel. Raw Diesel does not get the scope, so add the tenant and
+soft-delete filters yourself.
 
 The steps:
 
 - `.filter(predicate)`: keep the rows that match. Two filters join with `AND`.
 - `.order(expr)`: set the order. `.then_order_by(expr)` adds a tie-breaker.
-- `.limit(n)` and `.offset(n)`.
+- `.limit(n)` and `.offset(n)`. Both take a `u32`, so a negative value does
+  not compile.
 - `.with_deleted()`: include soft-deleted rows. Only a `soft_delete`
   repository has it.
 - `.load()`: run the query and return a `Vec` of models.
 - `.first()`: run it with `LIMIT 1` and return an `Option`.
 
-Nothing runs until `load()` or `first()`. A tenant-scoped query with no
-tenant context fails. It does not run without the tenant predicate. On a
-sharded, tenant-scoped repository, `across_tenants().query()` fails with
-400. The builder runs on one shard. Use `from_shard(..)` for each shard.
+The query runs only when you call `load()` or `first()`. A tenant-scoped
+query with no tenant context fails. It does not run without the tenant
+predicate. On a sharded, tenant-scoped repository, `across_tenants().query()`
+fails with 400. The builder runs on one shard. Scope the query to a tenant,
+or use raw Diesel on each shard.
 
-`#[query_budget]` counts the chain as one query. `query`, `with_deleted` and
-`then_order_by` are builder steps.
+`repo.on_primary()` and `repo.across_tenants()` return a new repository.
+Keep it in a variable if you build the query in more than one statement:
+
+```rust
+let primary = repo.on_primary();
+let query = primary.query().filter(Post::votes.gt(100));
+let posts = query.limit(20).load().await?;
+```
+
+`#[query_budget]` counts each chain that ends in `load()` or `first()` as one
+query.
 
 ### Named scopes
 
@@ -737,8 +759,12 @@ impl Post {
 let hot = repo.query().filter(Post::popular()).load().await?;
 ```
 
+Do not give a named scope the name of a field. `fn published()` on a model
+with a `published` field has the same name as the column const.
+
 A filter on a nullable column has the SQL type `Nullable<Bool>`. Use
-`NamedScope<posts::table, Nullable<Bool>>` for it.
+`NamedScope<posts::table, Nullable<Bool>>` for it. Import `Nullable` and
+`Bool` from `autumn_web::reexports::diesel::sql_types`.
 
 ### Limits
 

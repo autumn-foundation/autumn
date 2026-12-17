@@ -9127,3 +9127,37 @@ fn column_consts_argument_parses_true_and_false_and_refuses_other_values() {
     let err = parse_attr_args(quote! { column_consts = "no" }).expect_err("a string is refused");
     assert!(err.to_string().contains("true"), "{err}");
 }
+
+#[test]
+fn a_field_with_a_reserved_name_gets_no_column_const() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct Employee {
+                #[id]
+                pub id: i64,
+                pub dependents: i32,
+                pub factory: String,
+                pub counter_caches: i32,
+                pub votes: i64,
+            }
+        },
+    );
+    // `Employee::dependents()` and `Employee::factory()` are framework items.
+    for reserved in ["dependents", "factory", "counter_caches"] {
+        assert!(
+            !generated.contains(&format!("pub const {reserved} :")),
+            "`{reserved}` is reserved: {generated}"
+        );
+    }
+    assert!(generated.contains("pub const votes :"), "{generated}");
+}
+
+#[test]
+fn every_reserved_const_name_is_sorted_and_unique() {
+    let names = super::columns::RESERVED_CONST_NAMES;
+    let mut sorted = names.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted, names, "keep the list sorted and unique");
+}

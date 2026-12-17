@@ -3331,17 +3331,17 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         quote! {}
     };
 
-    // For sharded + tenant_scoped repos, the cross-shard read dispatch acquires
-    // its own read connection lazily inside the single-shard branch, so a dead
-    // parent replica or exhausted parent pool can't fail the fan-out before
-    // per-shard routing chooses each shard's own read route/fallback. Other
-    // configs acquire up front in the trait method as before.
     // The scoped query builder, `query()` (see `scoped_query`).
     let ScopedQueryItems {
         query_method: scoped_query_method,
         source_impls: scoped_query_source_impls,
     } = emit_scoped_query(&config, &pg_name);
 
+    // For sharded + tenant_scoped repos, the cross-shard read dispatch acquires
+    // its own read connection lazily inside the single-shard branch, so a dead
+    // parent replica or exhausted parent pool can't fail the fan-out before
+    // per-shard routing chooses each shard's own read route/fallback. Other
+    // configs acquire up front in the trait method as before.
     let read_conn_acquire = if config.sharded && config.tenant_scoped {
         quote! {}
     } else {

@@ -24,8 +24,8 @@ pub(super) struct ModelArgs {
     /// The `table!` module keeps its bare name.
     #[allow(dead_code)]
     pub(super) schema: Option<String>,
-    /// `column_consts = false` turns off the typed column consts. On by
-    /// default.
+    /// `column_consts = false` turns off the typed column consts. The
+    /// default is on.
     pub(super) column_consts: bool,
 }
 

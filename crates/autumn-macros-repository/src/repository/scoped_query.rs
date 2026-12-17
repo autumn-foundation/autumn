@@ -43,8 +43,8 @@ pub(super) fn emit_scoped_query(config: &RepoConfig, pg_name: &Ident) -> ScopedQ
                     ::autumn_web::AutumnError::bad_request_msg(
                         "cross-shard scoped queries are not supported: \
                          across_tenants() on a sharded repository holds rows on \
-                         more than one shard; run the query per shard via \
-                         from_shard(...) instead"
+                         more than one shard; scope the query to a tenant, or \
+                         use raw Diesel on each shard"
                     )
                 );
             }

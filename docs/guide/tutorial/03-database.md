@@ -44,24 +44,25 @@ hand-written.
 Starting the app with `cargo run` and confirming the "Database pool
 configured" log message.
 
-### Querying Through the Repository
+### Querying Through a Repository
 
-Read rows through a repository, not through raw Diesel. `#[model]` gives each
-field a typed column const, and `repo.query()` keeps the scope of the
-repository (tenant, soft delete, read replica):
+The `Todo` of this tutorial uses plain Diesel. A `#[model]` struct with a
+`#[repository]` gets two more tools: a typed column const for each field, and
+`repo.query()`. The builder keeps the scope of the repository: the tenant,
+the soft-delete filter and the read replica.
 
 ```rust
-let open = repo
+let posts = repo
     .query()
-    .filter(Todo::completed.eq(false))
-    .order(Todo::created_at.desc())
+    .filter(Post::published.eq(true))
+    .order(Post::created_at.desc())
     .limit(20)
     .load()
     .await?;
 ```
 
-A wrong type does not compile: `Todo::completed.eq("no")` fails, because
-`completed` is a `bool` column. See
+A wrong type does not compile. `Post::published.eq("yes")` fails, because
+`published` is a `bool` column. See
 [Typed queries](../repositories.md#10-typed-queries-column-consts-and-query).
 
 ### Checkpoint

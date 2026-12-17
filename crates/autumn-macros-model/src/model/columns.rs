@@ -258,14 +258,48 @@ pub(super) fn emit_translatable_items(model: &syn::Ident, fields: &[&syn::Ident]
     }
 }
 
+/// Names that Autumn macros define or call on the model type.
+///
+/// A column const with one of these names clashes with the framework item,
+/// or hides it from a `Model::name(..)` call in generated code. The macro
+/// emits no const for such a field. The field keeps its `table::column`.
+/// A name that starts with `__` is reserved too.
+pub(super) const RESERVED_CONST_NAMES: &[&str] = &[
+    "add_comment",
+    "as_returning",
+    "as_select",
+    "available_locales",
+    "collaborative",
+    "collaborative_fields",
+    "collaborative_mut",
+    "comment_thread",
+    "commentable_spec",
+    "counter_caches",
+    "dependents",
+    "factory",
+    "is_translated",
+    "load_associations",
+    "localized",
+    "preload",
+    "schema_name",
+    "translatable_fields",
+    "translated",
+];
+
+/// Return true when a column const may have this field name.
+fn const_name_is_free(name: &str) -> bool {
+    !name.starts_with("__") && !RESERVED_CONST_NAMES.contains(&name)
+}
+
 /// Build the typed column consts of a model: one associated const per field,
 /// named after the field, whose value is the Diesel column.
 ///
 /// `impl Post { pub const votes: posts::votes = posts::votes; }` lets a query
 /// say `Post::votes.gt(100)`. The const is the Diesel column itself, so the
 /// Diesel DSL type-checks it and no new expression type exists. A renamed
-/// field (`#[diesel(column_name = ...)]`) keeps the field name and aliases
-/// the renamed column.
+/// field (`#[diesel(column_name = ...)]`) keeps the field name. Its const is
+/// the renamed column. A field with a reserved name gets no const (see
+/// [`RESERVED_CONST_NAMES`]).
 ///
 /// Returns an empty token stream when `enabled` is false
 /// (`#[model(column_consts = false)]`).
@@ -280,8 +314,12 @@ pub(super) fn emit_column_consts(
     }
     let consts = fields.iter().filter_map(|field| {
         let name = field.ident.as_ref()?;
+        let bare = unraw_ident(name);
+        if !const_name_is_free(&bare) {
+            return None;
+        }
         let column = column_ident(&physical_column(field));
-        let doc = format!("The `{}` column, for typed queries.", unraw_ident(name));
+        let doc = format!("The `{bare}` column, for typed queries.");
         Some(quote! {
             #[doc = #doc]
             pub const #name: #table::#column = #table::#column;

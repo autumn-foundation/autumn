@@ -99,6 +99,29 @@ pub struct ScopedSoftPost {
 #[autumn_web::repository(ScopedSoftPost, table = "test_scoped_soft_posts", soft_delete)]
 pub trait ScopedSoftPostRepository {}
 
+// ── Reserved field names ──────────────────────────────────────────────────────
+
+diesel::table! {
+    test_scoped_employees (id) {
+        id -> Int8,
+        dependents -> Int4,
+        factory -> Text,
+    }
+}
+
+/// `dependents` and `factory` are framework items on the model. These fields
+/// get no column const, so the generated repository still compiles.
+#[autumn_web::model(table = "test_scoped_employees")]
+pub struct ScopedEmployee {
+    #[id]
+    pub id: i64,
+    pub dependents: i32,
+    pub factory: String,
+}
+
+#[autumn_web::repository(ScopedEmployee, table = "test_scoped_employees")]
+pub trait ScopedEmployeeRepository {}
+
 // ── Setup ─────────────────────────────────────────────────────────────────────
 
 const CREATE_TABLES: [&str; 3] = [
@@ -240,6 +263,37 @@ fn a_full_builder_chain_type_checks() {
             .load()
     }
     let _ = chain;
+}
+
+/// A reserved field name keeps its `table::column`, and the builder takes it.
+#[test]
+fn a_reserved_field_name_uses_the_table_column() {
+    fn chain(repo: &PgScopedEmployeeRepository) -> impl std::future::Future + '_ {
+        repo.query()
+            .filter(test_scoped_employees::dependents.gt(2))
+            .filter(ScopedEmployee::id.gt(0))
+            .load()
+    }
+    let _ = chain;
+}
+
+/// A handler future must be `Send`. The builder future is `Send`, also with a
+/// named scope and on a tenant-scoped repository.
+#[test]
+fn the_builder_futures_are_send() {
+    fn assert_send<T: Send>(_: &T) {}
+    fn plain(repo: &PgScopedPostRepository) {
+        assert_send(&repo.query().filter(ScopedPost::popular()).first());
+    }
+    fn tenant(repo: &PgScopedTenantPostRepository) {
+        let hot =
+            NamedScope::<test_scoped_tenant_posts::table>::new(ScopedTenantPost::votes.gt(100));
+        assert_send(&repo.query().filter(hot).load());
+    }
+    fn soft(repo: &PgScopedSoftPostRepository) {
+        assert_send(&repo.query().with_deleted().limit(1).load());
+    }
+    let _ = (plain, tenant, soft);
 }
 
 const PRIMARY_POOL_SIZE: usize = 5;
@@ -438,7 +492,7 @@ async fn a_raw_sql_or_filter_cannot_escape_the_tenant_scope() {
     assert_eq!(titles(&rows, |p| &p.title), ["a-1"]);
 }
 
-/// Soft-deleted rows are excluded unless `with_deleted()` is called.
+/// The builder leaves out soft-deleted rows. `with_deleted()` includes them.
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn scoped_query_excludes_soft_deleted_rows_unless_with_deleted() {

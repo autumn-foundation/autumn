@@ -115,6 +115,46 @@ let tenant: Option<&str> = document.tenant_id.as_ref().map(TenantId::as_str);
 **Automation:** `manual` — the compiler names each site. `TenantId` has no
 `Deref`, so `as_deref()` becomes `as_ref().map(TenantId::as_str)`.
 
+### Models: `#[model]` adds a column const for each field
+
+**Why:** `Post::votes` is the Diesel column, so a typed query names it with
+no import, and a wrong value type does not compile.
+
+**You are affected if** a model has an inherent method or const with the
+name of one of its fields. The build fails with `E0592: duplicate
+definitions`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+#[autumn_web::model(table = "users")]
+pub struct User {
+    #[id]
+    pub id: i64,
+    pub role: String,
+}
+
+impl User {
+    pub fn role(&self) -> Role {
+        Role::parse(&self.role)
+    }
+}
+```
+
+**After (`{(X+1).0}`):** rename the method, or turn the consts off.
+
+```rust,ignore
+#[autumn_web::model(table = "users", column_consts = false)]
+pub struct User {
+    #[id]
+    pub id: i64,
+    pub role: String,
+}
+```
+
+**Automation:** `manual` — the fix is a choice: rename the method or turn
+the consts off. The compiler names each clash.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.

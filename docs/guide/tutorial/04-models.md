@@ -26,10 +26,8 @@ by `AppState`. Using `&mut *db` to get a mutable reference for queries.
 
 ### Listing Todos
 
-Writing the list query through the repository:
-`repo.query().order(Todo::created_at.desc()).load()`. Chapter 3 shows why the
-repository, and not raw `todos::table`, runs the query. Wiring it into the
-`/todos` GET handler.
+Writing the list query: `todos::table.order(...).select(...).load(...)`.
+Wiring it into the `/todos` GET handler.
 
 ### Creating a Todo
 
