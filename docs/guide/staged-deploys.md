@@ -666,9 +666,19 @@ families, as `logs triage` groups them, so a family has the same boundaries on
 both sides. The unit is the request, not the line: a request that retries a
 query ten times and warns each time counts once, matched by its `request_id`
 (on the request span in the JSON format, or a `request_id=` span field in the
-compact and full text formats; an event with none, such as a background job's,
-counts as one request). Each family then gets the one-sided Fisher exact test
-of `--errors` on the requests that logged it out of each log's requests. A
+compact and full text formats). Each family then gets the one-sided Fisher
+exact test of `--errors` on the access-logged requests that logged it, out of
+each log's access-logged requests.
+
+Only requests the access log recorded are tested, because only those have a
+count to compare against. A warning from a request the access log skips (an
+`/actuator` scrape) or with no request id at all (a background job) is
+reported on a `not tested:` line instead, so the same background warning on
+both replicas cannot fail a canary that takes a tenth of the traffic. This
+needs a `request_id` on the access-log records: Autumn's JSON log format, the
+production default, writes one, and a log whose records carry none exits `1`.
+The pretty format writes spans on lines of their own, so its warnings are never
+tied to a request; use the JSON format for `--log-families`. A
 family stable never logged is the extreme case, and a known warning the canary
 logs in five times as many requests fails too. One request that logged a new
 family never fails a canary on its own.
