@@ -1,0 +1,12 @@
+== rows=200000
+reads    baseline    14740 lines  after    14740 lines  identical
+rows     baseline      694 lines  after      694 lines  identical
+fixture  baseline   200000 lines  after   200000 lines  identical
+cleanup  baseline        1 lines  after        1 lines  identical
+0 expired left, 694 workload rows left
+== rows=1000000
+reads    baseline    73835 lines  after    73835 lines  identical
+rows     baseline     3472 lines  after     3472 lines  identical
+fixture  baseline  1000000 lines  after  1000000 lines  identical
+cleanup  baseline        1 lines  after        1 lines  identical
+0 expired left, 3472 workload rows left

@@ -1,0 +1,50 @@
+NOTICE:  database "jt_explain" does not exist, skipping
+== baseline
+                                                                                                                                                                 QUERY PLAN                                                                                                                                                                  
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Update on public.autumn_job_tracking  (cost=0.55..8.58 rows=0 width=0) (actual time=0.092..0.093 rows=0 loops=1)
+   Buffers: shared hit=20
+   WAL: records=5 bytes=352
+   ->  Index Scan using autumn_job_tracking_pkey on public.autumn_job_tracking  (cost=0.55..8.58 rows=1 width=62) (actual time=0.047..0.048 rows=1 loops=1)
+         Output: '{"error": null, "owner": {"User": "user_1"}, "result": null, "status": "running", "updated_at": "2026-12-16T12:00:00.000000Z", "progress_pct": 10, "progress_message": "Processed 1 of 10 chunks"}'::jsonb, '2026-12-16 17:19:05.323489+00'::timestamp with time zone, (now() + '24:00:00'::interval), (version + 1), ctid
+         Index Cond: (autumn_job_tracking.key = 'explain-baseline'::text)
+         Filter: (autumn_job_tracking.expires_at > now())
+         Buffers: shared hit=6
+         WAL: records=1 bytes=57
+ Query Identifier: 4465791986231143696
+ Planning:
+   Buffers: shared hit=164 read=2
+   I/O Timings: shared read=0.084
+ Planning Time: 0.632 ms
+ Execution Time: 0.168 ms
+(15 rows)
+
+ n_tup_upd | n_tup_hot_upd 
+-----------+---------------
+         1 |             0
+(1 row)
+
+== after
+                                                                                                                                                                                                                                                  QUERY PLAN                                                                                                                                                                                                                                                   
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Update on public.autumn_job_tracking  (cost=0.55..8.60 rows=0 width=0) (actual time=0.074..0.074 rows=0 loops=1)
+   Buffers: shared hit=8
+   WAL: records=2 bytes=128
+   ->  Index Scan using autumn_job_tracking_pkey on public.autumn_job_tracking  (cost=0.55..8.60 rows=1 width=62) (actual time=0.052..0.053 rows=1 loops=1)
+         Output: '{"error": null, "owner": {"User": "user_1"}, "result": null, "status": "running", "updated_at": "2026-12-16T12:00:00.000000Z", "progress_pct": 10, "progress_message": "Processed 1 of 10 chunks"}'::jsonb, CASE WHEN (expires_at < (now() + '23:59:00'::interval)) THEN '2026-12-16 17:19:05.377706+00'::timestamp with time zone ELSE updated_at END, CASE WHEN (expires_at < (now() + '23:59:00'::interval)) THEN (now() + '24:00:00'::interval) ELSE expires_at END, (version + 1), ctid
+         Index Cond: (autumn_job_tracking.key = 'explain-after'::text)
+         Filter: (autumn_job_tracking.expires_at > now())
+         Buffers: shared hit=6
+         WAL: records=1 bytes=57
+ Query Identifier: 1987986844871565490
+ Planning:
+   Buffers: shared hit=174
+ Planning Time: 0.525 ms
+ Execution Time: 0.162 ms
+(14 rows)
+
+ n_tup_upd | n_tup_hot_upd 
+-----------+---------------
+         1 |             1
+(1 row)
+

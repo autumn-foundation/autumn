@@ -321,9 +321,10 @@ async fn postgres_backend_persists_tracked_job_and_expires_it() {
         "expected a status field: {record}"
     );
 
-    // `PgJobTrackingStore::update` (job_tracking.rs) unconditionally rewrites
-    // `expires_at` to `now + ttl` on every lifecycle write, not only on
-    // enqueue — `mark_running` and `settle_success` both go through it. A
+    // `PgJobTrackingStore::update` (job_tracking.rs) rewrites `expires_at`
+    // to `now + ttl` on lifecycle writes, not only on enqueue —
+    // `mark_running` (when its last refresh is older than 1% of the TTL) and
+    // `settle_success` (always) both go through it. A
     // fixed sleep measured from the read above races the job runtime's own
     // dispatch: if `mark_running` or `settle_success` lands after the read
     // but before the sleep elapses, it pushes `expires_at` back out and the
@@ -541,6 +542,124 @@ mod pg_clock_skew {
             after.status,
             autumn_web::job_tracking::TrackedJobStatus::Pending,
             "the reset must apply and leave a live record"
+        );
+    }
+
+    #[derive(diesel::QueryableByName)]
+    struct ExpiryRow {
+        #[diesel(sql_type = diesel::sql_types::Double)]
+        remaining_secs: f64,
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        same_expiry: bool,
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        same_updated_at: bool,
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        version: i64,
+    }
+
+    /// Seconds left on `key`, and whether `expires_at` / `updated_at` still
+    /// equal the values in `autumn_test_mark`.
+    async fn expiry(pool: &PgPool, key: &str) -> ExpiryRow {
+        use diesel_async::RunQueryDsl as _;
+        diesel::sql_query(
+            "SELECT EXTRACT(EPOCH FROM (t.expires_at - NOW()))::FLOAT8 AS remaining_secs, \
+                    t.expires_at = m.expires_at AS same_expiry, \
+                    t.updated_at = m.updated_at AS same_updated_at, t.version \
+             FROM autumn_job_tracking t JOIN autumn_test_mark m ON m.key = t.key \
+             WHERE t.key = $1",
+        )
+        .bind::<diesel::sql_types::Text, _>(key)
+        .get_result(&mut *pool.get().await.expect("connection"))
+        .await
+        .expect("expiry row")
+    }
+
+    async fn mark(pool: &PgPool, key: &str) {
+        pool.get()
+            .await
+            .expect("connection")
+            .batch_execute(&format!(
+                "CREATE TABLE IF NOT EXISTS autumn_test_mark \
+                   (key TEXT PRIMARY KEY, expires_at TIMESTAMPTZ, updated_at TIMESTAMPTZ); \
+                 DELETE FROM autumn_test_mark WHERE key = '{key}'; \
+                 INSERT INTO autumn_test_mark \
+                   SELECT key, expires_at, updated_at FROM autumn_job_tracking WHERE key = '{key}'"
+            ))
+            .await
+            .expect("mark expiry");
+    }
+
+    /// Progress writes leave both indexed timestamps alone while the last
+    /// refresh is under the slack (1% of the TTL, at most 60 s), so Postgres
+    /// can update the row in place. Older than that, or on a settling write,
+    /// the record gets the full TTL again.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn progress_writes_keep_a_fresh_expiry_and_settling_refreshes_it() {
+        let (_container, pool) = start_pool().await;
+        let store = PgJobTrackingStore::new(pool.clone(), 3_600);
+        store
+            .create("p", TrackedJobOwner::Anonymous)
+            .await
+            .expect("create");
+        mark(&pool, "p").await;
+
+        store.mark_running("p").await.expect("mark_running");
+        for pct in [10, 50, 90] {
+            store
+                .set_progress("p", pct, Some(format!("{pct}%")))
+                .await
+                .expect("set_progress");
+        }
+        let row = expiry(&pool, "p").await;
+        assert!(
+            row.same_expiry && row.same_updated_at,
+            "progress within the slack must not move expires_at or updated_at"
+        );
+        assert_eq!(row.version, 4, "every progress write still moves the token");
+        let record = store.get("p").await.expect("get").expect("live");
+        assert_eq!(record.progress_pct, Some(90));
+        assert_eq!(record.progress_message.as_deref(), Some("90%"));
+
+        // A refresh older than the slack (36 s at a 1 h TTL): the next progress
+        // write gives the full TTL back.
+        pool.get()
+            .await
+            .expect("connection")
+            .batch_execute(
+                "UPDATE autumn_job_tracking \
+                 SET expires_at = NOW() + INTERVAL '3600 seconds' - INTERVAL '37 seconds' \
+                 WHERE key = 'p'",
+            )
+            .await
+            .expect("age the refresh");
+        mark(&pool, "p").await;
+        store
+            .set_progress("p", 95, None)
+            .await
+            .expect("set_progress");
+        let row = expiry(&pool, "p").await;
+        assert!(
+            !row.same_expiry && !row.same_updated_at,
+            "a stale refresh moves both"
+        );
+        assert!(row.remaining_secs > 3_590.0, "{}", row.remaining_secs);
+
+        // Any write leaves at least the TTL less the slack.
+        mark(&pool, "p").await;
+        store
+            .complete("p", serde_json::json!({"ok": true}))
+            .await
+            .expect("complete");
+        let row = expiry(&pool, "p").await;
+        assert!(
+            !row.same_expiry,
+            "a settling write always refreshes expires_at"
+        );
+        assert!(row.remaining_secs > 3_590.0, "{}", row.remaining_secs);
+        assert_eq!(
+            store.get("p").await.expect("get").expect("live").status,
+            autumn_web::job_tracking::TrackedJobStatus::Succeeded
         );
     }
 
