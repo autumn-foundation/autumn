@@ -27,6 +27,14 @@
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+mod scoped_query;
+
+pub use scoped_query::{NamedScope, ScopedQuery};
+#[doc(hidden)]
+pub use scoped_query::{
+    Parenthesized, ScopedBoxedQuery, ScopedLoad, ScopedQuerySource, SoftDeleteScoped,
+};
+
 // Counter caches (#1325) live in their own module, but generated code and apps name them
 // through `autumn_web::repository::…`.
 pub use crate::counter_cache::{

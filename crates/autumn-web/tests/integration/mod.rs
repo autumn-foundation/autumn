@@ -499,6 +499,8 @@ mod repository_replica_routing;
 #[cfg(feature = "db")]
 mod repository_scope_meta;
 #[cfg(feature = "db")]
+mod repository_scoped_query;
+#[cfg(feature = "db")]
 mod repository_search;
 #[cfg(feature = "db")]
 mod repository_upsert_many_advisory_lock_batching_profile;

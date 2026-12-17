@@ -44,6 +44,26 @@ hand-written.
 Starting the app with `cargo run` and confirming the "Database pool
 configured" log message.
 
+### Querying Through the Repository
+
+Read rows through a repository, not through raw Diesel. `#[model]` gives each
+field a typed column const, and `repo.query()` keeps the scope of the
+repository (tenant, soft delete, read replica):
+
+```rust
+let open = repo
+    .query()
+    .filter(Todo::completed.eq(false))
+    .order(Todo::created_at.desc())
+    .limit(20)
+    .load()
+    .await?;
+```
+
+A wrong type does not compile: `Todo::completed.eq("no")` fails, because
+`completed` is a `bool` column. See
+[Typed queries](../repositories.md#10-typed-queries-column-consts-and-query).
+
 ### Checkpoint
 
 Expected project state with database configured and migration applied.

@@ -31,6 +31,7 @@ mod plain_bulk;
 mod position;
 mod query_surface;
 mod read_surface;
+mod scoped_query;
 #[cfg(test)]
 mod tests;
 mod write_bodies;
@@ -60,6 +61,7 @@ use self::parse::parse_repo_args;
 use self::position::position_impl_methods;
 use self::query_surface::{QuerySurface, QuerySurfaceInputs, emit_query_surface};
 use self::read_surface::{ReadSurface, ReadSurfaceInputs, emit_read_surface};
+use self::scoped_query::{ScopedQueryItems, emit_scoped_query};
 use self::write_bodies::{WriteBodies, WriteBodyInputs, emit_write_bodies};
 
 #[allow(
@@ -3334,6 +3336,12 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // parent replica or exhausted parent pool can't fail the fan-out before
     // per-shard routing chooses each shard's own read route/fallback. Other
     // configs acquire up front in the trait method as before.
+    // The scoped query builder, `query()` (see `scoped_query`).
+    let ScopedQueryItems {
+        query_method: scoped_query_method,
+        source_impls: scoped_query_source_impls,
+    } = emit_scoped_query(&config, &pg_name);
+
     let read_conn_acquire = if config.sharded && config.tenant_scoped {
         quote! {}
     } else {
@@ -3393,6 +3401,9 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
 
         // Bounded-memory batched iteration (find_in_batches / find_each, #1395).
         #batch_source_impl
+
+        // The scoped query builder behind `query()`.
+        #scoped_query_source_impls
 
         #[allow(clippy::useless_let_if_seq)]
         impl #trait_name for #pg_name {
@@ -3541,6 +3552,8 @@ pub fn repository_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             }
 
             #find_in_batches_methods
+
+            #scoped_query_method
 
             // Typed grouped aggregate queries (issue #1364).
             #grouped_aggregate_methods

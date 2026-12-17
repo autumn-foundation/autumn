@@ -130,6 +130,10 @@ fn compile_fail_tests() {
     // A `chrono` date or time field fails with a hint naming the `jiff` type.
     #[cfg(feature = "db")]
     t.compile_fail("tests/compile-fail/model_chrono_time_field.rs");
+    // A column const keeps the column's SQL type: an integer column does not
+    // compare with a `&str`.
+    #[cfg(feature = "db")]
+    t.compile_fail("tests/compile-fail/model_column_const_type_mismatch.rs");
 
     // `#[validate(nested)]` collides with this crate's own `ValidateExt` when
     // both are in scope in the struct's own defining module -- true of

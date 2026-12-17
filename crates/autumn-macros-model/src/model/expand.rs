@@ -28,8 +28,8 @@ use super::collaborative::{
     emit_collaborative_items, validate_collaborative_field, validate_translatable_field,
 };
 use super::columns::{
-    classified_compat_version, column_ident, emit_translatable_items, physical_column,
-    physical_pk_column, primary_key_field, unraw_ident,
+    classified_compat_version, column_ident, emit_column_consts, emit_translatable_items,
+    physical_column, physical_pk_column, primary_key_field, unraw_ident,
 };
 use super::confidential::{
     EncryptedMode, blind_index_column, parse_field_confidential, parse_field_encrypted,
@@ -88,10 +88,13 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         .to_compile_error();
     };
 
-    let table_name = match parse_attr_args(attr) {
-        Ok(model_args) => model_args
-            .table
-            .unwrap_or_else(|| infer_table_name(&input.ident)),
+    let (table_name, column_consts_enabled) = match parse_attr_args(attr) {
+        Ok(model_args) => (
+            model_args
+                .table
+                .unwrap_or_else(|| infer_table_name(&input.ident)),
+            model_args.column_consts,
+        ),
         Err(err) => return err.to_compile_error(),
     };
 
@@ -1056,6 +1059,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         })
         .collect();
     let translatable_items = emit_translatable_items(name, &translatable_columns);
+    let column_consts = emit_column_consts(name, &table_ident, &all_fields, column_consts_enabled);
 
     // Collect `#[collaborative]` columns (issue #1806, validated to be
     // non-null `CollabText`). Same keying rule as `#[translatable]`: the
@@ -3610,6 +3614,8 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
 
         #translatable_items
         #(#translatable_inventory)*
+
+        #column_consts
 
         #collaborative_items
         #(#collaborative_inventory)*

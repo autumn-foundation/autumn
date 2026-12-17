@@ -1,0 +1,13 @@
+error[E0277]: the trait bound `&str: AsExpression<diesel::sql_types::BigInt>` is not satisfied
+  --> tests/compile-fail/model_column_const_type_mismatch.rs:20:25
+   |
+20 |     let _ = Post::votes.eq("many");
+   |                         ^^ the trait `AsExpression<diesel::sql_types::BigInt>` is not implemented for `&str`
+   |
+   = help: `&str` implements trait `AsExpression<T>`:
+             AsExpression<Citext>
+             AsExpression<diesel::sql_types::Bpchar>
+             AsExpression<diesel::sql_types::Date>
+             AsExpression<diesel::sql_types::Text>
+             AsExpression<diesel::sql_types::Time>
+             AsExpression<diesel::sql_types::Timestamp>

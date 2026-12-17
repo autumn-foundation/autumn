@@ -494,6 +494,15 @@ pub trait PostDraftExt {
     fn from_patch(current: &Post, patch: &UpdatePost) -> AutumnResult<UpdateDraft<Post>>;
     fn title(&mut self) -> DraftField<'_, String>;
 }
+
+// 6. Typed column consts -- one per field, each the Diesel column
+//    (off with `#[model(column_consts = false)]`)
+#[allow(non_upper_case_globals)]
+impl Post {
+    pub const id: posts::id = posts::id;
+    pub const title: posts::title = posts::title;
+    pub const published: posts::published = posts::published;
+}
 ```
 
 ### `#[model]` field-level attributes
@@ -822,6 +831,26 @@ while let Some(row) = each.next().await? { // Option<Post>
 cursor only advances on success, so retrying after an `Err` retries the same
 batch (`Ok(None)` always means completion). On a sharded + tenant-scoped repo,
 `across_tenants()` iteration is rejected — iterate each shard via `from_shard`.
+
+#### Typed queries: `query()`
+
+Generated for **every** repository. `query()` returns a
+`ScopedQuery<'_, Self>` that keeps the scope of `find_all`: the tenant
+predicate, the soft-delete filter and the read route.
+
+```rust
+let posts = repo
+    .query()                          // -> ScopedQuery<'_, Self>
+    .filter(Post::votes.gt(100))
+    .order(Post::id.desc())
+    .limit(20)
+    .load()                           // AutumnResult<Vec<Post>>
+    .await?;
+```
+
+**Gotchas:** `.with_deleted()` exists only on a `soft_delete` repository. On
+a sharded, tenant-scoped repository, `across_tenants().query()` fails with
+400. See [Typed queries](repositories.md#10-typed-queries-column-consts-and-query).
 
 #### `find_or_create_by_<field>[_and_<field>...]`
 

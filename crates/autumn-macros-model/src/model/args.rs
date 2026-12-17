@@ -12,7 +12,7 @@ use super::associations::option_inner;
 /// accepted and validated here, but has **zero effect on generated code** —
 /// the marker is schema-authoritative for the CLI toolchain only; the codegen
 /// side is wired in a later slice.
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub(super) struct ModelArgs {
     /// Explicit `table = "..."` override, if any.
     pub(super) table: Option<String>,
@@ -24,10 +24,25 @@ pub(super) struct ModelArgs {
     /// The `table!` module keeps its bare name.
     #[allow(dead_code)]
     pub(super) schema: Option<String>,
+    /// `column_consts = false` turns off the typed column consts. On by
+    /// default.
+    pub(super) column_consts: bool,
+}
+
+impl Default for ModelArgs {
+    fn default() -> Self {
+        Self {
+            table: None,
+            managed: false,
+            schema: None,
+            column_consts: true,
+        }
+    }
 }
 
 /// Process `#[model]`, `#[model(table = "...")]`, `#[model(schema = "...")]`,
-/// and `#[model(managed)]` attribute arguments.
+/// `#[model(managed)]` and `#[model(column_consts = false)]` attribute
+/// arguments.
 pub(super) fn parse_attr_args(attr: TokenStream) -> syn::Result<ModelArgs> {
     let mut args = ModelArgs::default();
     if attr.is_empty() {
@@ -65,9 +80,15 @@ pub(super) fn parse_attr_args(attr: TokenStream) -> syn::Result<ModelArgs> {
                 ));
             }
             Ok(())
+        } else if meta.path.is_ident("column_consts") {
+            let value: syn::LitBool = meta.value()?.parse().map_err(|err| {
+                syn::Error::new(err.span(), "`column_consts` takes `true` or `false`")
+            })?;
+            args.column_consts = value.value;
+            Ok(())
         } else {
             Err(meta.error(
-                "unsupported `#[model(...)]` argument; expected `table = \"...\"`, `schema = \"...\"` or `managed`",
+                "unsupported `#[model(...)]` argument; expected `table = \"...\"`, `schema = \"...\"`, `managed` or `column_consts = false`",
             ))
         }
     })

@@ -257,3 +257,40 @@ pub(super) fn emit_translatable_items(model: &syn::Ident, fields: &[&syn::Ident]
         }
     }
 }
+
+/// Build the typed column consts of a model: one associated const per field,
+/// named after the field, whose value is the Diesel column.
+///
+/// `impl Post { pub const votes: posts::votes = posts::votes; }` lets a query
+/// say `Post::votes.gt(100)`. The const is the Diesel column itself, so the
+/// Diesel DSL type-checks it and no new expression type exists. A renamed
+/// field (`#[diesel(column_name = ...)]`) keeps the field name and aliases
+/// the renamed column.
+///
+/// Returns an empty token stream when `enabled` is false
+/// (`#[model(column_consts = false)]`).
+pub(super) fn emit_column_consts(
+    model: &syn::Ident,
+    table: &syn::Ident,
+    fields: &[&syn::Field],
+    enabled: bool,
+) -> TokenStream {
+    if !enabled {
+        return quote! {};
+    }
+    let consts = fields.iter().filter_map(|field| {
+        let name = field.ident.as_ref()?;
+        let column = column_ident(&physical_column(field));
+        let doc = format!("The `{}` column, for typed queries.", unraw_ident(name));
+        Some(quote! {
+            #[doc = #doc]
+            pub const #name: #table::#column = #table::#column;
+        })
+    });
+    quote! {
+        #[allow(non_upper_case_globals, clippy::allow_attributes)]
+        impl #model {
+            #(#consts)*
+        }
+    }
+}

@@ -149,6 +149,31 @@ async fn generated_crud_compiles_and_runs_on_sqlite() {
     let total = repo.count().await.expect("count query");
     assert_eq!(total, 3);
 
+    // The scoped query builder: typed filter, order, offset, limit and first.
+    {
+        use autumn_web::reexports::diesel::prelude::*;
+        let busy = repo
+            .query()
+            .filter(CrudNote::views.gt(0))
+            .order(CrudNote::views.desc())
+            .then_order_by(CrudNote::id.asc())
+            .offset(0)
+            .limit(10)
+            .load()
+            .await
+            .expect("scoped query loads on sqlite");
+        let busy: Vec<&str> = busy.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(busy, ["first-edited", "third", "second"]);
+        let least = repo
+            .query()
+            .order(CrudNote::views.asc())
+            .first()
+            .await
+            .expect("scoped first on sqlite")
+            .expect("a row");
+        assert_eq!(least.content, "second");
+    }
+
     // delete_by_id removes one row
     repo.delete_by_id(created.id)
         .await

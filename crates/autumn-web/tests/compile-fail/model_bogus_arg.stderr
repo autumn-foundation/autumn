@@ -1,4 +1,4 @@
-error: unsupported `#[model(...)]` argument; expected `table = "..."`, `schema = "..."` or `managed`
+error: unsupported `#[model(...)]` argument; expected `table = "..."`, `schema = "..."`, `managed` or `column_consts = false`
  --> tests/compile-fail/model_bogus_arg.rs:5:9
   |
 5 | #[model(bogus)]

@@ -50,6 +50,12 @@ pub(super) const HANDLE_BUILDERS: &[&str] = &[
     "select",
     "page",
     "per_page",
+    // The scoped query builder, `repo.query()`. Only its `load` or `first`
+    // runs the query. An awaited `with_deleted()` is the repository's own
+    // read, and the analysis counts any awaited chain.
+    "query",
+    "with_deleted",
+    "then_order_by",
 ];
 
 /// `Option`/`Result` methods that call their closure **at most once**. A

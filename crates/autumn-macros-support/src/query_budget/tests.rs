@@ -7781,3 +7781,50 @@ fn unknown_keyword_attribute_is_an_error() {
 fn attribute_on_a_non_function_is_an_error() {
     assert_error_contains("1", "struct S;", &["function"]);
 }
+
+// ── Scoped query builder ─────────────────────────────────────────────
+
+#[test]
+fn a_scoped_query_chain_costs_one_query() {
+    let handler = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let rows = repo
+                    .query()
+                    .with_deleted()
+                    .filter(Post::votes.gt(100))
+                    .order(Post::published_at.desc())
+                    .then_order_by(Post::id.asc())
+                    .limit(20)
+                    .load()
+                    .await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}
+
+#[test]
+fn a_split_scoped_query_chain_counts_the_same_as_a_joined_one() {
+    let split = r"
+            async fn index(repo: PgPostRepository) -> AutumnResult<usize> {
+                let q = repo.query();
+                let q = q.with_deleted().then_order_by(Post::id.asc());
+                let rows = q.limit(5).load().await?;
+                Ok(rows.len())
+            }
+            ";
+    assert_clean("1", split);
+    assert_error_contains("0", split, &["1"]);
+}
+
+#[test]
+fn a_scoped_query_first_costs_one_query() {
+    let handler = r"
+            async fn show(repo: PgPostRepository) -> AutumnResult<bool> {
+                Ok(repo.query().filter(Post::id.eq(1)).first().await?.is_some())
+            }
+            ";
+    assert_clean("1", handler);
+    assert_error_contains("0", handler, &["1"]);
+}

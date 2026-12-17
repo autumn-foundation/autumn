@@ -9027,3 +9027,103 @@ fn model_macro_pipeline_has_no_leaked_autumn_web_after_override() {
         "got: {s}"
     );
 }
+
+// ── Typed column consts ─────────────────────────────────────────────────
+
+/// Expand a model and return the generated tokens as one string.
+fn column_const_expansion(attr: TokenStream, item: TokenStream) -> String {
+    model_macro(attr, item).to_string()
+}
+
+#[test]
+fn model_emits_one_column_const_per_field() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct Post {
+                #[id]
+                pub id: i64,
+                pub votes: i64,
+                pub published_at: autumn_web::time::Timestamp,
+            }
+        },
+    );
+    for field in ["id", "votes", "published_at"] {
+        let expected = format!("pub const {field} : posts :: {field} = posts :: {field} ;");
+        assert!(
+            generated.contains(&expected),
+            "missing column const `{expected}` in: {generated}"
+        );
+    }
+    assert!(
+        generated.contains("non_upper_case_globals"),
+        "lower-case consts need the lint allowed on their impl: {generated}"
+    );
+}
+
+#[test]
+fn column_const_follows_a_renamed_column_and_keeps_the_field_name() {
+    let generated = column_const_expansion(
+        quote! { table = "articles" },
+        quote! {
+            pub struct Article {
+                #[id]
+                pub id: i64,
+                #[diesel(column_name = headline)]
+                pub title: String,
+            }
+        },
+    );
+    assert!(
+        generated.contains("pub const title : articles :: headline = articles :: headline ;"),
+        "the const takes the field name and aliases the renamed column: {generated}"
+    );
+}
+
+#[test]
+fn column_const_keeps_a_raw_identifier() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct Item {
+                #[id]
+                pub id: i64,
+                pub r#type: String,
+            }
+        },
+    );
+    assert!(
+        generated.contains("pub const r#type : items :: r#type = items :: r#type ;"),
+        "a raw field gives a raw const and a raw column: {generated}"
+    );
+}
+
+#[test]
+fn column_consts_false_emits_no_column_consts() {
+    let generated = column_const_expansion(
+        quote! { column_consts = false },
+        quote! {
+            pub struct Post {
+                #[id]
+                pub id: i64,
+                pub votes: i64,
+            }
+        },
+    );
+    assert!(
+        !generated.contains("pub const votes"),
+        "`column_consts = false` opts out: {generated}"
+    );
+}
+
+#[test]
+fn column_consts_argument_parses_true_and_false_and_refuses_other_values() {
+    let on = parse_attr_args(quote! { column_consts = true }).expect("true parses");
+    assert!(on.column_consts);
+    let off = parse_attr_args(quote! { column_consts = false }).expect("false parses");
+    assert!(!off.column_consts);
+    let default = parse_attr_args(TokenStream::new()).expect("empty parses");
+    assert!(default.column_consts, "column consts are on by default");
+    let err = parse_attr_args(quote! { column_consts = "no" }).expect_err("a string is refused");
+    assert!(err.to_string().contains("true"), "{err}");
+}
