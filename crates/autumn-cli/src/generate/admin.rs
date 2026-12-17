@@ -256,14 +256,15 @@ pub fn plan_admin_with_options(
         options,
         lock_version_field.as_deref(),
     );
-    if !model_inputs_have_submit_level(project_root, &pascal_name) {
+    let admin_path = admin_dir.join(format!("{snake_name}.rs"));
+    if !model_inputs_have_submit_level(project_root, &pascal_name, &admin_path) {
         admin_file.push_str(&render_admin_submit_levels(
             &pascal_name,
             &snake_name,
             lock_version_field.is_none(),
         ));
     }
-    plan.create(admin_dir.join(format!("{snake_name}.rs")), admin_file);
+    plan.create(admin_path, admin_file);
 
     let admin_mod_path = admin_dir.join("mod.rs");
     plan.modify(
@@ -944,17 +945,19 @@ fn reject_unencrypted_fields(
 }
 
 /// Whether the app already declares a submit level for `New{pascal}` in
-/// `src/`. A second impl would not compile.
-fn model_inputs_have_submit_level(project_root: &Path, pascal: &str) -> bool {
-    fn sources(dir: &Path, out: &mut Vec<String>) {
+/// `src/`. A second impl would not compile. `replaced` is the adapter that
+/// this run writes, so its old declarations do not count.
+fn model_inputs_have_submit_level(project_root: &Path, pascal: &str, replaced: &Path) -> bool {
+    fn sources(dir: &Path, replaced: &Path, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                sources(&path, out);
-            } else if path.extension().is_some_and(|e| e == "rs")
+                sources(&path, replaced, out);
+            } else if path != replaced
+                && path.extension().is_some_and(|e| e == "rs")
                 && let Ok(text) = std::fs::read_to_string(&path)
             {
                 out.push(text);
@@ -962,7 +965,7 @@ fn model_inputs_have_submit_level(project_root: &Path, pascal: &str) -> bool {
         }
     }
     let mut files = Vec::new();
-    sources(&project_root.join("src"), &mut files);
+    sources(&project_root.join("src"), replaced, &mut files);
     let target = format!("New{pascal}");
     files.iter().any(|text| {
         text.match_indices("SubmitAuthority for ")
@@ -1590,10 +1593,31 @@ mod tests {
         ));
     }
 
+    /// A forced regeneration replaces the old adapter, so the old adapter's
+    /// own declarations do not count.
+    #[test]
+    fn regenerating_the_adapter_keeps_its_declarations() {
+        let tmp = project_with_model("post");
+        for force in [false, true] {
+            plan_admin(tmp.path(), "Post", &["title:String".into()])
+                .unwrap()
+                .execute(Flags {
+                    dry_run: false,
+                    force,
+                })
+                .unwrap();
+            let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
+            assert!(
+                admin.contains("SubmitAuthority for crate::models::post::NewPost"),
+                "force = {force}:\n{admin}"
+            );
+        }
+    }
+
     fn model_inputs_have_submit_level_in(source: &str) -> bool {
         let tmp = project_with_model("post");
         fs::write(tmp.path().join("src/lib.rs"), source).unwrap();
-        model_inputs_have_submit_level(tmp.path(), "Post")
+        model_inputs_have_submit_level(tmp.path(), "Post", &tmp.path().join("src/admin/post.rs"))
     }
 
     #[test]
