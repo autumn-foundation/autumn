@@ -1,0 +1,24 @@
+# Bolt profile: autumn-web/experiment_assign
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 407,583
+blocks allocated: 9,388
+peak live bytes (whole run): 129,984
+
+         bytes      blocks  site
+
+       396,957       9,324  <autumn_web::experiments::pg::Shared>::connect
+         4,010          17  <autumn_web::experiments::pg::PgExperimentStore as autumn_web::experiments::ExperimentStore>::get_assignment
+         3,031          17  <autumn_web::experiments::pg::PgExperimentStore as autumn_web::experiments::ExperimentStore>::get_override
+         2,624          12  <autumn_web::experiments::pg::PgExperimentStore as autumn_web::experiments::ExperimentStore>::record_assignment
+           384           1  autumn_web::time::spawn_blocking
+           226           1  <autumn_web::experiments::pg::PgExperimentStore as autumn_web::experiments::ExperimentStore>::has_assignment_in_group
+           112           3  <autumn_web::experiments::pg::AssignmentRow as diesel::deserialize::FromSqlRow>::build_from_row
+            91           4  <autumn_web::experiments::pg::PgExperimentStore as autumn_web::experiments::ExperimentStore>::get
+            90           0  <diesel::pg::query_builder::PgQueryBuilder as diesel::query_builder::QueryBuilder>::push_sql
+            20           2  experiment_assign::call
+            20           3  <autumn_web::experiments::ExperimentService>::emit_exposure
+            13           2  experiment_assign::run::{closure#0}
+             4           1  <autumn_web::experiments::Assignment>::new
+             1           0  <autumn_web::experiments::ExperimentService>::assign_with_request_id

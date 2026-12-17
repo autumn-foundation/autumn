@@ -1,0 +1,18 @@
+# Ledger profile: autumn-web/experiment_assign
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: pg_stat_statements, reset before each run; buffers = shared hit + read
+# command: "$BIN" --assigns 100  # and again with {n}=0, subtracted
+
+statements per iteration: 2.60
+rows per iteration: 1.50
+shared buffers per iteration: 11.95
+temp blocks written per iteration: 0.00
+
+   calls     rows   buffers  statement
+
+    0.20     0.20      7.40  INSERT INTO autumn_experiment_assignments (experiment, actor, variant, is_override) VALUES ($1, $2, $3, $4) ON CONFLICT (experiment, actor) DO UPDATE SET variant = CASE WHEN EXCLUDED.is_override THEN 
+    0.95     0.80      2.70  SELECT experiment, actor, variant, is_override, EXTRACT($3 FROM assigned_at)::bigint AS assigned_at_secs FROM autumn_experiment_assignments WHERE experiment = $1 AND actor = $2
+    1.00     0.05      1.00  SELECT variant FROM autumn_experiment_overrides WHERE experiment = $1 AND actor = $2
+    0.10     0.10      0.70  SELECT EXISTS ( SELECT $4 FROM autumn_experiment_assignments a JOIN autumn_experiments e ON e.name = a.experiment WHERE a.actor = $1 AND e.exclusion_group = $2 AND a.experiment <> $3 ) AS result
+    0.15     0.15      0.15  SELECT exclusion_group FROM autumn_experiments WHERE name = $1
+    0.20     0.20      0.00  SELECT pg_advisory_xact_lock(hashtext($1))

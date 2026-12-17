@@ -799,6 +799,11 @@ name = "job_pg_drain"
 harness = false
 required-features = ["postgres"]
 
+[[bench]]
+name = "experiment_assign"
+harness = false
+required-features = ["postgres", "experiments"]
+
 # Transactional outbox workload for profilers: writes messages through
 # `Outbox::write`, then drains them through `outbox::drain` to an inbox
 # consumer. Needs a TLS-free Postgres in DATABASE_URL. See the file header.

@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/experiment_assign
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+     168,581,061   94.1%  SHA256_Transform
+       1,841,481    1.0%  pg_sha256_update
+       1,118,616    0.6%  pg_sha256_final
+         992,387    0.6%  SHA256_Last
+         967,252    0.5%  unicode_normalize
+         773,424    0.4%  pg_hmac_init
+         613,734    0.3%  pg_cryptohash_update
+         559,240    0.3%  pg_hmac_final
+         510,306    0.3%  _int_free
+         423,583    0.2%  malloc
+         369,571    0.2%  scram_SaltedPassword
+         367,061    0.2%  free
+         342,802    0.2%  pg_cryptohash_final
+         306,717    0.2%  pg_cryptohash_init
+         252,591    0.1%  pg_sha256_init
+         217,987    0.1%  __memset_avx2_unaligned_erms
+         177,110    0.1%  __memcpy_chk_avx_unaligned_erms
+         171,380    0.1%  __memset_chk_avx2_unaligned_erms
+         108,478    0.1%  pg_hmac_update
+         105,921    0.1%  getenv
+          81,191    0.0%  __strcmp_avx2
+          27,931    0.0%  fillPGconn
+          23,489    0.0%  _int_malloc
+          20,759    0.0%  __strncmp_avx2
+           8,515    0.0%  pqGets
+           6,921    0.0%  pqParseInput3
+           6,461    0.0%  pqSaveParameterStatus
+           6,310    0.0%  __strlen_avx2
+           5,177    0.0%  malloc_consolidate
+           4,248    0.0%  parse_connection_string
+
+     179,122,108  100.0%  TOTAL
