@@ -849,6 +849,39 @@ fn pgvector_knn_sql(
     }
 }
 
+/// The array-mode k-NN statement, with `predicate` (from [`filter_sql`]) in the
+/// scan and `$1` index name, `$2` query vector, then the width, threshold and
+/// limit parameters taken from `next_param`. The caller binds the width (the
+/// query vector's length) right after the predicate's values.
+///
+/// `unnest(a, b)` pads the shorter array with NULLs and silently mis-scores,
+/// so a stored embedding of another width is excluded rather than ranked;
+/// pgvector's `<=>` errors instead, a documented divergence. `array_length`
+/// returns `integer`, hence the cast on the bound width.
+///
+/// Each row's embedding is **read once**. A 768-wide `double precision[]` is
+/// about 4 KB even after compression, so it is stored in the TOAST table, and
+/// every function that takes the column fetches it again through the TOAST
+/// index. Naming `embedding` in both the width check and the score doubled
+/// that read. The `OFFSET 0` subquery selects `embedding[:]`, a whole-array
+/// slice, which is a new in-memory array; the width check, the threshold and
+/// the score all take that copy. `OFFSET 0` keeps the planner from merging
+/// the subquery into the outer query.
+fn array_knn_sql(predicate: &str, min_score: Option<f32>, next_param: &mut usize) -> String {
+    const SCORE: &str = "autumn_search_cosine(e, $2::double precision[])";
+    let width_param = *next_param;
+    *next_param = next_param.saturating_add(1);
+    let threshold = score_threshold_sql(SCORE, min_score, next_param);
+    let limit_param = *next_param;
+    format!(
+        "SELECT record_id, {SCORE} AS score FROM (\
+         SELECT record_id, embedding[:] AS e FROM {DOCUMENTS_TABLE} \
+         WHERE index_name = $1 AND embedding IS NOT NULL{predicate} OFFSET 0\
+         ) d WHERE array_length(e, 1) = ${width_param}::integer{threshold} \
+         ORDER BY {SCORE} DESC, record_id ASC LIMIT ${limit_param}"
+    )
+}
+
 /// References into `documents` keeping only ONE occurrence of each
 /// `record_id` — the FIRST if `keep_first`, else the LAST — in ascending
 /// original-index order.
@@ -1550,34 +1583,16 @@ impl SearchBackend for PostgresSearchStore {
                     pgvector_knn_sql(filtered, &predicate, query.min_score, &mut param),
                 )
             } else {
-                let score_expr = "autumn_search_cosine(embedding, $2::double precision[])";
-                // `unnest(a, b)` pads the shorter array with NULLs and silently
-                // mis-scores, so a width mismatch is excluded rather than ranked;
-                // pgvector's `<=>` errors instead, a documented divergence.
-                //
                 // The width is bound, not interpolated. It is the length of a
                 // caller-supplied vector, so formatting it mints a permanent
                 // prepared statement per distinct length in a cache that never
                 // evicts — the same unbounded growth the ids, limits, offsets, and
-                // score threshold are all bound to avoid. `array_length` returns
-                // `integer`, hence the cast.
-                let width_param = param;
-                param = param.saturating_add(1);
+                // score threshold are all bound to avoid.
+                let sql = array_knn_sql(&predicate, query.min_score, &mut param);
                 binds.push(Bound::BigInt(
                     i64::try_from(query.vector.len()).unwrap_or(i64::MAX),
                 ));
-                let threshold = score_threshold_sql(score_expr, query.min_score, &mut param);
-                let limit_param = param;
-                (
-                    array_literal(&query.vector),
-                    format!(
-                        "SELECT record_id, {score_expr} AS score FROM {DOCUMENTS_TABLE} \
-                         WHERE index_name = $1 AND embedding IS NOT NULL \
-                         AND array_length(embedding, 1) = ${width_param}::integer\
-                         {predicate}{threshold} \
-                         ORDER BY {score_expr} DESC, record_id ASC LIMIT ${limit_param}"
-                    ),
-                )
+                (array_literal(&query.vector), sql)
             };
 
             let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
@@ -2449,6 +2464,52 @@ mod tests {
                 "the scan's WHERE must not evaluate the distance: {sql}"
             );
         }
+    }
+
+    #[test]
+    fn an_array_mode_query_names_the_stored_embedding_once() {
+        // Every function that takes the TOASTed `embedding` column fetches it
+        // again. Only the subquery's `embedding[:]` may name it; the width
+        // check, the threshold and the score read the in-memory copy `e`.
+        for min_score in [None, Some(0.5)] {
+            let mut param = 4;
+            let sql = array_knn_sql(" AND tenant_id = $3", min_score, &mut param);
+            assert_eq!(sql.matches("embedding[:]").count(), 1, "{sql}");
+            assert_eq!(
+                sql.replace("embedding[:]", "")
+                    .matches("embedding,")
+                    .count(),
+                0,
+                "no function may take the stored column: {sql}"
+            );
+            assert!(
+                sql.contains(
+                    "AND tenant_id = $3 OFFSET 0) d WHERE array_length(e, 1) = $4::integer"
+                ),
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_array_mode_query_numbers_width_threshold_then_limit() {
+        let mut param = 3;
+        let open = array_knn_sql("", None, &mut param);
+        assert_eq!(param, 4, "the width takes one slot");
+        assert!(
+            open.contains("array_length(e, 1) = $3::integer ORDER BY"),
+            "{open}"
+        );
+        assert!(open.ends_with("LIMIT $4"), "{open}");
+
+        let mut param = 3;
+        let min = array_knn_sql("", Some(0.25), &mut param);
+        assert_eq!(param, 5, "width, then threshold, then limit");
+        assert!(
+            min.contains("array_length(e, 1) = $3::integer AND autumn_search_cosine(e, $2::double precision[]) >= $4::double precision"),
+            "{min}"
+        );
+        assert!(min.ends_with("LIMIT $5"), "{min}");
     }
 
     #[test]
