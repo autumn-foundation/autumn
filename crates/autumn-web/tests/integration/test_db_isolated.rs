@@ -292,6 +292,41 @@ async fn sets_with_the_same_version_both_apply_as_at_app_start() {
     );
 }
 
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn isolated_database_with_no_migrations_has_no_tables() {
+    let db = TestDb::isolated(&[]).await;
+    let tables = "SELECT COUNT(*) AS n FROM information_schema.tables \
+                  WHERE table_schema = 'public'";
+    assert_eq!(count(&db.pool(), tables).await, 0);
+
+    // The test makes its own tables. Another test can make the same table.
+    let other = TestDb::isolated(&[]).await;
+    for each in [&db, &other] {
+        each.execute_sql("CREATE TABLE widgets (id BIGSERIAL PRIMARY KEY)")
+            .await;
+    }
+    assert_eq!(count(&db.pool(), tables).await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn isolated_reset_table_empties_it_and_restarts_ids() {
+    let db = TestDb::isolated(&[]).await;
+    db.execute_sql("CREATE TABLE widgets (id BIGSERIAL PRIMARY KEY, v TEXT)")
+        .await;
+    db.execute_sql("INSERT INTO widgets (v) VALUES ('a'), ('b')")
+        .await;
+    db.reset_table("widgets").await;
+    assert_eq!(
+        count(&db.pool(), "SELECT COUNT(*) AS n FROM widgets").await,
+        0
+    );
+
+    db.execute_sql("INSERT INTO widgets (v) VALUES ('c')").await;
+    assert_eq!(count(&db.pool(), "SELECT id AS n FROM widgets").await, 1);
+}
+
 /// Prints the setup time of each method. It asserts nothing on time, so a
 /// slow runner cannot fail it.
 #[tokio::test]

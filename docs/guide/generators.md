@@ -1195,7 +1195,9 @@ Everything `model` produces, plus:
   silent skip. On Postgres, `cargo test` reports it as `ignored` with an
   explicit reason (Docker isn't assumed to be available); run
   `cargo test -- --ignored` to execute it for real. On a SQLite app it uses a
-  temp-file database, so a plain `cargo test` runs it. `--api` scaffolds get the
+  temp-file database, so a plain `cargo test` runs it. Each test gets a new
+  empty database (`TestDb::isolated(&[])`) and makes its table with the
+  migration's SQL, so the tests run in parallel. `--api` scaffolds get the
   JSON equivalent, asserting against `GET /api/<plural>`.
 - `src/main.rs` — the `mod` declarations plus `routes![…]` entries get
   added in place. Existing entries are preserved; rerunning the generator

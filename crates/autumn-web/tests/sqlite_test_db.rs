@@ -218,3 +218,38 @@ async fn isolated_sets_with_the_same_version_both_apply() {
     assert_eq!(count_in(&db.pool(), "gizmos").await, 0);
     assert_eq!(count_in(&db.pool(), "third_migration_things").await, 0);
 }
+
+#[tokio::test]
+async fn isolated_database_with_no_migrations_has_no_tables() {
+    let db = TestDb::isolated(&[]).await;
+    let tables =
+        "(SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%')";
+    assert_eq!(count_in(&db.pool(), tables).await, 0);
+
+    // The test makes its own tables. Another test can make the same table.
+    let other = TestDb::isolated(&[]).await;
+    for each in [&db, &other] {
+        each.execute_sql("CREATE TABLE widgets (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+            .await;
+    }
+    assert_eq!(count_in(&db.pool(), tables).await, 1);
+}
+
+#[tokio::test]
+async fn isolated_reset_table_empties_it_and_restarts_ids() {
+    let db = TestDb::isolated(&MIGRATIONS).await;
+    db.execute_sql("INSERT INTO accounts (email) VALUES ('a@example.com')")
+        .await;
+    db.reset_table("accounts").await;
+    assert_eq!(count_in(&db.pool(), "accounts").await, 0);
+
+    db.execute_sql("INSERT INTO accounts (email) VALUES ('a@example.com')")
+        .await;
+    let mut conn = db.pool().get().await.expect("connection");
+    let id = diesel::sql_query("SELECT id AS n FROM accounts")
+        .get_result::<Count>(&mut *conn)
+        .await
+        .expect("id")
+        .n;
+    assert_eq!(id, 1, "ids restart after reset_table");
+}

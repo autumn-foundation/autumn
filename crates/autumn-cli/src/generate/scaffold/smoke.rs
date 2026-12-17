@@ -56,28 +56,21 @@ pub(super) const fn smoke_run_note(backend: DatabaseBackend) -> &'static str {
     }
 }
 
-/// The `TestDb` constructor a generated smoke test calls.
+/// The line that opens a generated smoke test's database.
 ///
-/// Postgres shares one container per binary, because a container is slow to
-/// start. `SQLite` makes a new temp-file database per test, because that is
-/// cheap and it keeps parallel tests apart.
-pub(super) const fn smoke_db_ctor(backend: DatabaseBackend) -> &'static str {
-    match backend {
-        DatabaseBackend::Postgres => "shared",
-        DatabaseBackend::Sqlite => "new",
-    }
-}
+/// Each test gets a new empty database, so the tests run in parallel and need
+/// no cleanup. The test then makes its tables with the migration's SQL.
+pub(super) const SMOKE_DB_OPEN: &str = "let db = TestDb::isolated(&[]).await;";
 
-/// The statement that empties the table under test.
-///
-/// Postgres keeps its `TRUNCATE`. `SQLite` has none, so it calls `reset_table`.
-pub(super) fn smoke_reset_call(backend: DatabaseBackend, plural: &str) -> String {
-    match backend {
-        DatabaseBackend::Postgres => {
-            format!("db.execute_sql(\"TRUNCATE {plural} RESTART IDENTITY\").await;")
-        }
-        DatabaseBackend::Sqlite => format!("db.reset_table(\"{plural}\").await;"),
-    }
+/// The module doc lines that tell the reader how the database is set up.
+const SMOKE_DB_NOTE: &str = "//! Each test gets a new empty database (`TestDb::isolated(&[])`) and\n\
+     //! makes its table with the same SQL as the migration, so the tests run\n\
+     //! in parallel and need no cleanup.\n\
+     //!\n";
+
+/// The statement that empties the table under test in the middle of a test.
+pub(super) fn smoke_reset_call(plural: &str) -> String {
+    format!("db.reset_table(\"{plural}\").await;")
 }
 
 /// The SQL expression that casts the `id` column to text.
@@ -104,8 +97,6 @@ pub(super) fn render_index_smoke_test(
     id_schema_type: &str,
     setup_calls: &str,
 ) -> String {
-    let reset_call = smoke_reset_call(backend, plural);
-    let db_ctor = smoke_db_ctor(backend);
     let db_label = smoke_db_label(backend);
     let ignore_attr = smoke_ignore_attr(backend);
     let run_note = smoke_run_note(backend);
@@ -128,6 +119,7 @@ pub(super) fn render_index_smoke_test(
          //! coverage of that, add unit tests inside `src/routes/{plural}.rs`\n\
          //! itself (it's part of the binary crate, so it can call the real code).\n\
          //!\n\
+         {SMOKE_DB_NOTE}\
          {run_note}\
          \n\
          use autumn_web::prelude::*;\n\
@@ -153,9 +145,8 @@ pub(super) fn render_index_smoke_test(
          #[tokio::test]\n\
          {ignore_attr}\
          async fn {plural}_index_renders_scaffolded_rows() {{\n\
-         let db = TestDb::{db_ctor}().await;\n\
+         {SMOKE_DB_OPEN}\n\
          {setup_calls}\
-         {reset_call}\n\
          \n\
          let client: TestClient = TestApp::new().routes(routes![index]).with_db(db.pool()).build();\n\
          \n\
@@ -180,8 +171,6 @@ pub(super) fn render_api_smoke_test(
     fields: &[Field],
     defaults: &BTreeMap<String, String>,
 ) -> String {
-    let reset_call = smoke_reset_call(backend, plural);
-    let db_ctor = smoke_db_ctor(backend);
     let db_label = smoke_db_label(backend);
     let ignore_attr = smoke_ignore_attr(backend);
     let run_note = smoke_run_note(backend);
@@ -211,6 +200,7 @@ pub(super) fn render_api_smoke_test(
          //! self-describing envelope shape and that pages advance -- but it does\n\
          //! NOT exercise the real repository handler's serialization or filtering.\n\
          //!\n\
+         {SMOKE_DB_NOTE}\
          {run_note}\
          \n\
          use autumn_web::prelude::*;\n\
@@ -245,9 +235,8 @@ pub(super) fn render_api_smoke_test(
          #[tokio::test]\n\
          {ignore_attr}\
          async fn {plural}_api_list_paginates_against_a_real_database() {{\n\
-         let db = TestDb::{db_ctor}().await;\n\
+         {SMOKE_DB_OPEN}\n\
          {setup_calls}\
-         {reset_call}\n\
          // Seed 25 rows -- more than one page at size = 2, and more than the\n\
          // default page size (20). Every required (NOT NULL, no DEFAULT) column\n\
          // gets a valid, per-row-varying sample value, so this works for an\n\
@@ -286,15 +275,11 @@ pub(super) fn render_api_smoke_test(
 /// Emit `CREATE TABLE IF NOT EXISTS <target> (id BIGSERIAL PRIMARY KEY);` for
 /// every distinct table a `references` field points at.
 ///
-/// `TestDb::shared()` starts one Postgres testcontainer per `tests/*.rs`
-/// binary (a process-global `OnceLock`), so a scaffold's own smoke test can't
-/// assume some *other* scaffolded resource's smoke test already created the
-/// referenced table — `CREATE TABLE comments (... REFERENCES posts(id) ...)`
-/// would otherwise fail with "relation posts does not exist" whenever
-/// `Comment` is scaffolded without also scaffolding `Post` in the same run.
-/// A minimal stand-in table (just the `id` column the FK constraint checks
-/// against) is enough to satisfy Postgres without duplicating the target's
-/// full schema.
+/// The smoke test makes its tables in an empty database, so a table that
+/// another scaffold owns is not there. Without a stand-in,
+/// `CREATE TABLE comments (... REFERENCES posts(id) ...)` fails with
+/// "relation posts does not exist". The stand-in has only the `id` column
+/// that the FK checks.
 ///
 /// Skips `own_table` — a self-referential `references` field (e.g. a
 /// `Category` model with a `category:references` field) targets the model's

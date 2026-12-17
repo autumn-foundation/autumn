@@ -468,6 +468,11 @@ Notes:
 - **SQLite.** `TestDb::isolated` is the same call. Each database is a new
   temp file with the migrations run. Give migrations that are written for the
   backend.
+- **No migrations.** `TestDb::isolated(&[])` gives an empty database. The
+  test makes its own tables with `db.execute_sql`. The scaffold smoke tests do
+  this.
+- **Empty a table in a test.** `db.reset_table("posts").await` deletes every
+  row and restarts the ids.
 - **Own container.** Keep the server handle while you use the database:
   `let server = TestDb::new().await; let db = server.create_isolated(&MIGRATIONS).await;`.
 

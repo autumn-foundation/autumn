@@ -307,6 +307,13 @@ const DB_IGNORED: &[Run] = &[
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored test_db_reset_table::"#,
         "test db reset",
     ),
+    // The Postgres `TestDb::isolated` and `IsolatedDb` run only in these
+    // Docker tests of the consolidated binary. The timing test only prints,
+    // so it is skipped. Check the count.
+    ran(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored test_db_isolated:: --skip setup_time_isolated_vs_new"#,
+        "test db isolated",
+    ),
     // Ledger (outbox claim index): the existing-tables branch of
     // `outbox::ensure_schema` runs only in this Docker test, so the
     // `Test (Docker)` sweep alone leaves it out of the patch gate. The

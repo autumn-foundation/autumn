@@ -4896,6 +4896,7 @@ impl TestDb {
     /// Give one set (`&MIGRATIONS`) or a list that runs in order
     /// (`&[&FRAMEWORK_MIGRATIONS, &MIGRATIONS]`). The template is keyed by
     /// the migration names. Two lists with the same names share a template.
+    /// Give `&[]` for an empty database when the test makes its own tables.
     ///
     /// ```rust,ignore
     /// const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
@@ -5203,6 +5204,19 @@ impl IsolatedDb {
     pub async fn execute_sql(&self, sql: &str) {
         execute_on(&self.pool, sql).await;
     }
+
+    /// Empty `table` and restart its id sequence (`TRUNCATE … RESTART IDENTITY`).
+    ///
+    /// `table` must match `[A-Za-z0-9_]+`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `table` is not a plain identifier, or if the SQL fails.
+    pub async fn reset_table(&self, table: &str) {
+        assert_plain_identifier(table);
+        self.execute_sql(&format!("TRUNCATE \"{table}\" RESTART IDENTITY"))
+            .await;
+    }
 }
 
 #[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
@@ -5454,6 +5468,15 @@ impl IsolatedDb {
     /// Panics if the SQL fails.
     pub async fn execute_sql(&self, sql: &str) {
         self.db.execute_sql(sql).await;
+    }
+
+    /// Empty `table` and restart its id counter. See [`TestDb::reset_table`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `table` is not a plain identifier, or if the SQL fails.
+    pub async fn reset_table(&self, table: &str) {
+        self.db.reset_table(table).await;
     }
 }
 

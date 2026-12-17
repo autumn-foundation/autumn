@@ -6,3 +6,7 @@
   `TestApp::with_isolated_db` attaches it in one line. On SQLite it is the
   same call (a new temp file). Use the `TRUNCATE` pattern on `TestDb::shared`
   only for tests that run one at a time. See `docs/guide/testing.md`.
+- **generate:** the `autumn generate scaffold` smoke tests now give each test a
+  new empty database (`TestDb::isolated(&[])`). They no longer use
+  `TestDb::shared` with `TRUNCATE`, so they run in parallel.
+  `IsolatedDb::reset_table` empties a table in the middle of a test.

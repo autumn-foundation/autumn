@@ -117,8 +117,9 @@ copy of the publish order.
 - `TestDb::isolated(&MIGRATIONS).await` (`test-support`): one database per
   test, copied from a template that has the migrations applied. Use it for
   every DB test, not `TestDb::shared()` + `TRUNCATE`: parallel tests then share
-  no rows. Several sets run in order: `isolated(&[&A, &B])`. The `IsolatedDb`
-  handle has `pool()`, `url()`, `name()`, `execute_sql()`; dropping it drops
+  no rows. Several sets run in order: `isolated(&[&A, &B])`; `isolated(&[])`
+  is an empty database. The `IsolatedDb` handle has `pool()`, `url()`,
+  `name()`, `execute_sql()`, `reset_table()`; dropping it drops
   the database. `TestApp::with_isolated_db(db)` attaches it, and the client
   keeps it. Same call on SQLite (a new temp file). See
   `docs/guide/testing.md`.
