@@ -6,6 +6,8 @@
 //!
 //! [Issue #493]: https://github.com/autumn-foundation/autumn/issues/493
 
+mod common;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read as _;
@@ -1448,21 +1450,10 @@ async fn migrate_build_and_boot(
         &[("AUTUMN_DATABASE__URL", database_url)],
     );
 
-    let build = Command::new("cargo")
-        .args(["build"])
-        .current_dir(project)
-        .output()
-        .expect("failed to run cargo build");
-    assert!(
-        build.status.success(),
-        "cargo build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr),
-    );
+    let binary = common::build_app_binary(project);
 
     let port = free_port();
-    let child = Command::new("cargo")
-        .args(["run", "--quiet"])
+    let child = Command::new(&binary)
         .current_dir(project)
         .env("AUTUMN_SERVER__PORT", port.to_string())
         .env("AUTUMN_DATABASE__URL", database_url)
