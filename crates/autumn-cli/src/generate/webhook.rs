@@ -1045,8 +1045,8 @@ use autumn_web::prelude::*;
 ///
 /// `SignedWebhook` checks the provider signature. The route macro cannot see
 /// that check, so the level is `unchecked`.
-#[derive(serde::Deserialize, autumn_web::Input)]
-#[serde(transparent)]
+#[derive(autumn_web::reexports::serde::Deserialize, autumn_web::Input)]
+#[serde(crate = "autumn_web::reexports::serde", transparent)]
 #[input(submit = unchecked, reason = "SignedWebhook checks the provider signature")]
 pub struct {payload_type}(pub serde_json::Value);
 
@@ -1544,7 +1544,8 @@ async fn main() {
         let src = generated(&tmp, "stripe", "Payments");
         assert!(
             src.contains(
-                "#[derive(serde::Deserialize, autumn_web::Input)]\n#[serde(transparent)]\n\
+                "#[derive(autumn_web::reexports::serde::Deserialize, autumn_web::Input)]\n\
+                 #[serde(crate = \"autumn_web::reexports::serde\", transparent)]\n\
                  #[input(submit = unchecked, reason = \"SignedWebhook checks the provider signature\")]\n\
                  pub struct PaymentsEvent(pub serde_json::Value);"
             ),
