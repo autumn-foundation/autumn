@@ -8,7 +8,7 @@
 //!
 //! ```rust,no_run
 //! use autumn_web::prelude::*;
-//! use autumn_web::auth::{Auth, hash_password, verify_password};
+//! use autumn_web::auth::{Auth, PasswordDigest, hash_password, verify_password};
 //! use autumn_web::session::Session;
 //!
 //! #[derive(Clone)]
@@ -16,16 +16,16 @@
 //!
 //! #[post("/register")]
 //! async fn register() -> AutumnResult<&'static str> {
-//!     let hashed = hash_password("secret123").await?;
-//!     // Save hashed password to database...
+//!     let digest = hash_password("secret123").await?;
+//!     // Save the digest to the database...
 //!     Ok("registered")
 //! }
 //!
 //! #[post("/login")]
 //! async fn login(session: Session) -> AutumnResult<&'static str> {
 //!     // Verify credentials...
-//!     let stored_hash = "$2b$12$..."; // from database
-//!     if verify_password("secret123", stored_hash).await? {
+//!     let stored = PasswordDigest::new("$2b$12$..."); // from database
+//!     if verify_password("secret123", &stored).await? {
 //!         session.insert("user_id", "42").await;
 //!         Ok("logged in")
 //!     } else {
@@ -38,7 +38,8 @@
 //!
 //! Uses bcrypt with a default cost of 12. The [`hash_password`] and
 //! [`verify_password`] functions are simple wrappers that return
-//! [`AutumnResult`](crate::AutumnResult).
+//! [`AutumnResult`](crate::AutumnResult). Both use [`PasswordDigest`], which
+//! has no `Serialize` impl and a redacted `Debug`. See [`secret`].
 //!
 //! ## The `Auth<T>` extractor
 //!
@@ -90,6 +91,7 @@ pub use impersonation::{
 };
 
 pub mod remember;
+pub mod secret;
 pub use remember::{
     DEFAULT_ROTATION_GRACE_SECS, RememberConfig, RememberCredential, RememberDecision,
     RememberRecord, build_remember_clear_cookie, build_remember_cookie, constant_time_eq,
@@ -97,6 +99,7 @@ pub use remember::{
     generate_remember_credential, generate_token, hash_remember_token, parse_remember_cookie_value,
     verify_remember_token,
 };
+pub use secret::{PasswordDigest, TokenDigest};
 
 // ── Password hashing ────────────────────────────────────────────
 
@@ -105,7 +108,8 @@ const DEFAULT_BCRYPT_COST: u32 = 12;
 
 /// Hash a plaintext password using bcrypt.
 ///
-/// Returns the hashed password string suitable for database storage.
+/// Returns a [`PasswordDigest`] to store in the database. The digest has no
+/// `Serialize` impl and its `Debug` is redacted.
 ///
 /// # Errors
 ///
@@ -117,27 +121,29 @@ const DEFAULT_BCRYPT_COST: u32 = 12;
 /// use autumn_web::auth::hash_password;
 ///
 /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
-/// let hashed = hash_password("my_secret").await.unwrap();
-/// assert!(hashed.starts_with("$2b$"));
+/// let digest = hash_password("my_secret").await.unwrap();
+/// assert!(digest.expose_secret().starts_with("$2b$"));
 /// # });
 /// ```
-pub async fn hash_password(password: &str) -> crate::AutumnResult<String> {
+pub async fn hash_password(password: &str) -> crate::AutumnResult<PasswordDigest> {
     let password = password.to_string();
     crate::time::spawn_blocking(move || {
         bcrypt::hash(password, DEFAULT_BCRYPT_COST)
+            .map(PasswordDigest::from)
             .map_err(|e| crate::AutumnError::from(std::io::Error::other(e.to_string())))
     })
     .await
     .map_err(|e| crate::AutumnError::from(std::io::Error::other(e.to_string())))?
 }
 
-/// Verify a plaintext password against a bcrypt hash.
+/// Verify a plaintext password against a bcrypt [`PasswordDigest`].
 ///
-/// Returns `true` if the password matches the hash.
+/// Returns `true` if the password matches the digest. A malformed digest
+/// returns `false` and takes the same time as a real check.
 ///
 /// # Errors
 ///
-/// Returns an error if bcrypt verification fails (e.g., invalid hash format).
+/// Returns an error if bcrypt verification fails.
 ///
 /// # Examples
 ///
@@ -145,13 +151,14 @@ pub async fn hash_password(password: &str) -> crate::AutumnResult<String> {
 /// use autumn_web::auth::{hash_password, verify_password};
 ///
 /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
-/// let hashed = hash_password("my_secret").await.unwrap();
-/// assert!(verify_password("my_secret", &hashed).await.unwrap());
-/// assert!(!verify_password("wrong_password", &hashed).await.unwrap());
+/// let digest = hash_password("my_secret").await.unwrap();
+/// assert!(verify_password("my_secret", &digest).await.unwrap());
+/// assert!(!verify_password("wrong_password", &digest).await.unwrap());
 /// # });
 /// ```
-pub async fn verify_password(password: &str, hash: &str) -> crate::AutumnResult<bool> {
+pub async fn verify_password(password: &str, digest: &PasswordDigest) -> crate::AutumnResult<bool> {
     let password = password.to_string();
+    let hash = digest.expose_secret();
 
     // A bcrypt hash is 60 characters and starts with "$".
     let is_valid_format = hash.len() == 60 && hash.starts_with('$');
@@ -878,7 +885,9 @@ pub struct OAuth2Config {
 
 #[cfg(feature = "oauth2")]
 /// A single OAuth2/OIDC provider configuration entry.
-#[derive(Debug, Clone, serde::Deserialize)]
+///
+/// `Debug` hides `client_secret`.
+#[derive(Clone, serde::Deserialize)]
 pub struct OAuth2ProviderConfig {
     /// The client ID provided by the `OAuth2` identity provider.
     #[serde(default)]
@@ -914,6 +923,24 @@ pub struct OAuth2ProviderConfig {
     /// `jwks_url`, and `issuer` automatically. Explicit fields take precedence.
     #[serde(default)]
     pub discovery_url: Option<String>,
+}
+
+#[cfg(feature = "oauth2")]
+impl std::fmt::Debug for OAuth2ProviderConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuth2ProviderConfig")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &format_args!("<redacted>"))
+            .field("authorize_url", &self.authorize_url)
+            .field("token_url", &self.token_url)
+            .field("userinfo_url", &self.userinfo_url)
+            .field("redirect_uri", &self.redirect_uri)
+            .field("scope", &self.scope)
+            .field("issuer", &self.issuer)
+            .field("jwks_url", &self.jwks_url)
+            .field("discovery_url", &self.discovery_url)
+            .finish()
+    }
 }
 
 #[cfg(feature = "oauth2")]
@@ -1013,7 +1040,9 @@ pub fn provider_preset(name: &str) -> Option<OAuth2ProviderConfig> {
 
 #[cfg(feature = "oauth2")]
 /// Query extractor payload for `OAuth2` callback handlers.
-#[derive(Debug, Clone, Deserialize)]
+///
+/// `Debug` hides `code` and `state`.
+#[derive(Clone, Deserialize)]
 pub struct OAuth2Callback {
     /// The authorization code returned by the provider.
     pub code: String,
@@ -1038,12 +1067,36 @@ pub struct OidcIdentity {
 }
 
 #[cfg(feature = "oauth2")]
-#[derive(Debug, Deserialize)]
+impl std::fmt::Debug for OAuth2Callback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuth2Callback")
+            .field("code", &format_args!("<redacted>"))
+            .field("state", &format_args!("<redacted>"))
+            .finish()
+    }
+}
+
+#[cfg(feature = "oauth2")]
+#[derive(Deserialize)]
 struct OAuth2TokenResponse {
     access_token: String,
     #[allow(dead_code)]
     token_type: Option<String>,
     id_token: Option<String>,
+}
+
+#[cfg(feature = "oauth2")]
+impl std::fmt::Debug for OAuth2TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuth2TokenResponse")
+            .field("access_token", &format_args!("<redacted>"))
+            .field("token_type", &self.token_type)
+            .field(
+                "id_token",
+                &self.id_token.as_ref().map(|_| format_args!("<redacted>")),
+            )
+            .finish()
+    }
 }
 
 #[cfg(feature = "oauth2")]
@@ -2348,8 +2401,17 @@ pub struct ApiTokenScopes(pub Vec<String>);
 ///     format!("authenticated as {principal}")
 /// }
 /// ```
-#[derive(Debug, Clone)]
+///
+/// `Debug` prints `ApiToken(<redacted>)`, so `?token` in a log line does not
+/// show the value.
+#[derive(Clone)]
 pub struct ApiToken(pub String);
+
+impl std::fmt::Debug for ApiToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApiToken(<redacted>)")
+    }
+}
 
 impl<S> FromRequestParts<S> for ApiToken
 where
@@ -3023,31 +3085,31 @@ mod tests {
     #[tokio::test]
     async fn hash_and_verify_password() {
         let hash = hash_password("test_password").await.unwrap();
-        assert!(hash.starts_with("$2b$"));
+        assert!(hash.expose_secret().starts_with("$2b$"));
         assert!(verify_password("test_password", &hash).await.unwrap());
         assert!(!verify_password("wrong_password", &hash).await.unwrap());
     }
 
     #[tokio::test]
     async fn verify_invalid_hash_returns_false() {
-        let result = verify_password("test", "not-a-valid-hash").await;
+        let result = verify_password("test", &PasswordDigest::new("not-a-valid-hash")).await;
         assert!(result.is_ok());
         assert!(!result.unwrap());
     }
 
     #[tokio::test]
     async fn verify_password_rejects_invalid_hash_format_safely() {
-        let result = verify_password("test", "short").await;
+        let result = verify_password("test", &PasswordDigest::new("short")).await;
         assert!(result.is_ok());
         assert!(!result.unwrap());
 
         let bad_prefix = "a".repeat(60);
-        let result = verify_password("test", &bad_prefix).await;
+        let result = verify_password("test", &PasswordDigest::new(bad_prefix)).await;
         assert!(result.is_ok());
         assert!(!result.unwrap());
 
         let bad_length = "$2b$12$short";
-        let result = verify_password("test", bad_length).await;
+        let result = verify_password("test", &PasswordDigest::new(bad_length)).await;
         assert!(result.is_ok());
         assert!(!result.unwrap());
     }
@@ -4154,7 +4216,7 @@ mod tests {
         let hash = super::hash_password(&test_input)
             .await
             .expect("Failed to hash password");
-        assert!(hash.starts_with("$2b$"));
+        assert!(hash.expose_secret().starts_with("$2b$"));
 
         let is_valid = super::verify_password(&test_input, &hash)
             .await
@@ -4173,7 +4235,7 @@ mod tests {
         let hash = super::hash_password(&test_input)
             .await
             .expect("Failed to hash empty password");
-        assert!(hash.starts_with("$2b$"));
+        assert!(hash.expose_secret().starts_with("$2b$"));
 
         let is_valid = super::verify_password(&test_input, &hash)
             .await
@@ -4188,7 +4250,7 @@ mod tests {
         let hash = super::hash_password(&test_input)
             .await
             .expect("Failed to hash long password");
-        assert!(hash.starts_with("$2b$"));
+        assert!(hash.expose_secret().starts_with("$2b$"));
 
         let is_valid = super::verify_password(&test_input, &hash)
             .await
@@ -4202,7 +4264,7 @@ mod tests {
         let hash = super::hash_password(&test_input)
             .await
             .expect("Failed to hash unicode password");
-        assert!(hash.starts_with("$2b$"));
+        assert!(hash.expose_secret().starts_with("$2b$"));
 
         let is_valid = super::verify_password(&test_input, &hash)
             .await
@@ -4214,10 +4276,15 @@ mod tests {
     async fn test_verify_password_invalid_hash() {
         let test_input = uuid::Uuid::new_v4().to_string();
 
-        let result = super::verify_password(&test_input, "invalid_hash_string").await;
+        let result = super::verify_password(
+            &test_input,
+            &super::PasswordDigest::new("invalid_hash_string"),
+        )
+        .await;
         assert!(result.is_err() || !result.unwrap());
 
-        let result2 = super::verify_password(&test_input, "$2b$04$").await;
+        let result2 =
+            super::verify_password(&test_input, &super::PasswordDigest::new("$2b$04$")).await;
         assert!(result2.is_err() || !result2.unwrap());
     }
 }
@@ -5377,6 +5444,36 @@ mod oauth2_unit_tests {
             jwks_url: None,
             discovery_url: None,
         }
+    }
+
+    #[test]
+    fn provider_config_debug_hides_the_client_secret() {
+        let mut provider = make_provider("https://idp.example/authorize");
+        provider.client_secret = "oauth-client-secret".into();
+        let debug = format!("{provider:?}");
+        assert!(!debug.contains("oauth-client-secret"), "{debug}");
+        assert!(debug.contains("cid"), "{debug}");
+    }
+
+    #[test]
+    fn callback_and_token_response_debug_hide_the_secrets() {
+        let callback = super::OAuth2Callback {
+            code: "authorization-code-secret".into(),
+            state: "state-token-secret".into(),
+        };
+        let debug = format!("{callback:?}");
+        assert!(!debug.contains("authorization-code-secret"), "{debug}");
+        assert!(!debug.contains("state-token-secret"), "{debug}");
+
+        let response = super::OAuth2TokenResponse {
+            access_token: "access-token-secret".into(),
+            token_type: Some("Bearer".into()),
+            id_token: Some("id-token-secret".into()),
+        };
+        let debug = format!("{response:?}");
+        assert!(!debug.contains("access-token-secret"), "{debug}");
+        assert!(!debug.contains("id-token-secret"), "{debug}");
+        assert!(debug.contains("Bearer"), "{debug}");
     }
 
     #[test]

@@ -116,7 +116,10 @@ pub(super) fn totp_reset_branch_src(snake_name: &str) -> String {
         session
             .insert("totp_pending_id", __SNAKE__.id.to_string())
             .await;
-        session.insert("totp_pending_reset_digest", &new_digest).await;
+        // The pending digest stays server-side, in the session store.
+        session
+            .insert("totp_pending_reset_digest", new_digest.expose_secret())
+            .await;
         session.insert("totp_pending_reset_token", &token_digest).await;
         return Ok(redirect_to("/login/verify"));
     }
@@ -641,7 +644,7 @@ pub async fn two_factor_confirm(
     let pending_secret = pending.clone();
     let user_id = __SNAKE__.id;
     let mut plaintext_codes: Vec<String> = Vec::with_capacity(RECOVERY_CODE_COUNT);
-    let mut hashed_codes: Vec<String> = Vec::with_capacity(RECOVERY_CODE_COUNT);
+    let mut hashed_codes: Vec<PasswordDigest> = Vec::with_capacity(RECOVERY_CODE_COUNT);
     for _ in 0..RECOVERY_CODE_COUNT {
         let code = generate_recovery_code();
         hashed_codes.push(hash_password(&code).await?);

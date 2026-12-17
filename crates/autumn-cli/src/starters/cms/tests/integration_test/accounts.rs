@@ -585,7 +585,7 @@ async fn creating_an_account_is_authorized_against_the_actors_current_row() {
             {{crate_name}}::models::NewUser {
                 username: "planted".to_owned(),
                 email: "planted@example.com".to_owned(),
-                password_hash: "x".repeat(60),
+                password_hash: "x".repeat(60).into(),
                 display_name: "Planted".to_owned(),
                 role: "administrator".to_owned(),
                 bio: String::new(),
@@ -630,7 +630,7 @@ async fn creating_an_account_is_authorized_against_the_actors_current_row() {
             {{crate_name}}::models::NewUser {
                 username: "legitimate".to_owned(),
                 email: "legitimate@example.com".to_owned(),
-                password_hash: "x".repeat(60),
+                password_hash: "x".repeat(60).into(),
                 display_name: "Legitimate".to_owned(),
                 role: "editor".to_owned(),
                 bio: String::new(),
