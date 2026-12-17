@@ -671,6 +671,9 @@ Some names are framework items on the model, for example `dependents`,
 const. Use `posts::dependents` for it. A name that starts with `__` gets no
 const either.
 
+The consts add no measurable compile time. See
+[the measurement on a 30-column model](../perf/column-consts-compile-time/README.md).
+
 The consts are lower case, like the fields. An inherent item with the name of
 a field has the same name as the const, and the model does not compile. Two
 examples are `fn votes(&self)` and a GraphQL `#[Object]` resolver for a
