@@ -36,7 +36,10 @@ use crate::schema::{
 /// needs the full generated CRUD surface. The attribute is carried through to
 /// the derive, and `password_hash_is_never_serialized` below is the regression
 /// test that keeps it that way.
-#[autumn_web::model(table = "users")]
+///
+/// `column_consts = false`: the `role()` method below has the name of the
+/// `role` field, so a `User::role` column const would clash with it.
+#[autumn_web::model(table = "users", column_consts = false)]
 pub struct User {
     #[id]
     pub id: i64,
