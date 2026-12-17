@@ -1,4 +1,4 @@
-use autumn_web::auth::{hash_password, verify_password};
+use autumn_web::auth::{PasswordDigest, hash_password, verify_password};
 use std::time::Instant;
 
 #[tokio::test]
@@ -7,7 +7,7 @@ async fn eris_auth_timing_test() {
 
     // 0. Warm up the bcrypt library to avoid lazy initialization overhead in timing
     let _ = verify_password("secret123", &valid_hash).await;
-    let _ = verify_password("secret123", "invalid_hash_format").await;
+    let _ = verify_password("secret123", &PasswordDigest::new("invalid_hash_format")).await;
 
     // 1. Time the verification of a valid hash
     let start_valid = Instant::now();
@@ -16,7 +16,7 @@ async fn eris_auth_timing_test() {
 
     // 2. Time the verification of an invalid hash
     let start_invalid = Instant::now();
-    let _ = verify_password("secret123", "invalid_hash_format").await;
+    let _ = verify_password("secret123", &PasswordDigest::new("invalid_hash_format")).await;
     let elapsed_invalid = start_invalid.elapsed();
 
     // 3. Compare the times. If invalid is significantly faster, we have a timing vulnerability.

@@ -600,7 +600,8 @@ pub struct Invitation {
     pub tenant_id: autumn_web::tenancy::TenantId,
     pub email: String,
     pub role: String,
-    pub token_hash: String,
+    #[private]
+    pub token_hash: autumn_web::auth::TokenDigest,
     // Not `#[default]`: revoking/resending/accepting need to write this
     // field through `UpdateInvitation`, and `#[default]` fields are excluded
     // from the generated `Update*` struct as well as `New*`. The DB column's

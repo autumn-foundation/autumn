@@ -16,7 +16,7 @@ use crate::schema::{password_reset_tokens, projects, users};
 pub struct User {
     pub id: i64,
     pub email: String,
-    pub password_hash: String,
+    pub password_hash: autumn_web::auth::PasswordDigest,
     pub tenant_id: String,
     #[diesel(deserialize_as = autumn_web::db::SqlDateTime)]
     pub created_at: autumn_web::time::civil::DateTime,
@@ -27,7 +27,7 @@ pub struct User {
 #[diesel(table_name = users)]
 pub struct NewUser {
     pub email: String,
-    pub password_hash: String,
+    pub password_hash: autumn_web::auth::PasswordDigest,
     pub tenant_id: String,
 }
 
@@ -77,7 +77,8 @@ pub struct PasswordResetToken {
     #[default]
     pub tenant_id: autumn_web::tenancy::TenantId,
     pub user_id: i64,
-    pub token_hash: String,
+    #[private]
+    pub token_hash: autumn_web::auth::TokenDigest,
     #[default]
     pub created_at: autumn_web::time::civil::DateTime,
 }

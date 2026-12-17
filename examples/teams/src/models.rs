@@ -16,7 +16,7 @@ use crate::schema::{invitations, memberships, organizations, users};
 pub struct User {
     pub id: i64,
     pub email: String,
-    pub password_hash: String,
+    pub password_hash: autumn_web::auth::PasswordDigest,
     #[diesel(deserialize_as = autumn_web::db::SqlDateTime)]
     pub created_at: autumn_web::time::civil::DateTime,
 }
@@ -26,7 +26,7 @@ pub struct User {
 #[diesel(table_name = users)]
 pub struct NewUser {
     pub email: String,
-    pub password_hash: String,
+    pub password_hash: autumn_web::auth::PasswordDigest,
 }
 
 // ── Organization ─────────────────────────────────────────────────────────────
@@ -84,7 +84,8 @@ pub struct Invitation {
     pub tenant_id: autumn_web::tenancy::TenantId,
     pub email: String,
     pub role: String,
-    pub token_hash: String,
+    #[private]
+    pub token_hash: autumn_web::auth::TokenDigest,
     // Not `#[default]`: revoking/resending/accepting need to write this
     // field through `UpdateInvitation`, and `#[default]` fields are excluded
     // from the generated `Update*` struct as well as `New*`. The DB column's

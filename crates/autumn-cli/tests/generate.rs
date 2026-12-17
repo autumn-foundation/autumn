@@ -4915,7 +4915,7 @@ fn generate_auth_in_fresh_project_creates_expected_files() {
         "model missing time_zone field"
     );
     assert!(
-        model.contains("pub password_digest: String"),
+        model.contains("pub password_digest: autumn_web::auth::PasswordDigest"),
         "model missing password_digest"
     );
     assert!(
@@ -5473,6 +5473,59 @@ fn generated_auth_totp_cargo_checks() {
         "cargo check on generated --totp auth failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&check.stdout),
         String::from_utf8_lossy(&check.stderr),
+    );
+}
+
+/// Slow: scaffold `generate auth` with every flag that adds a secret column
+/// (`--totp --passkeys --magic-link`), `cargo check --tests` it, then run the
+/// generated user model's unit tests. They check that no secret column is in
+/// the JSON or `Debug` output of the user.
+#[test]
+#[ignore = "slow: cargo-checks a fresh project — run with `cargo test -p autumn-cli -- --ignored`"]
+fn generated_auth_full_cargo_checks() {
+    let (_tmp, project) = fresh_project("auth-full-build");
+    patch_generated_cargo_toml(&project);
+
+    run_autumn(
+        &project,
+        &[
+            "generate",
+            "auth",
+            "User",
+            "--totp",
+            "--passkeys",
+            "--magic-link",
+        ],
+    );
+
+    let model = fs::read_to_string(project.join("src/models/user.rs")).unwrap();
+    assert!(
+        model.contains("#[private]\n    pub password_digest: autumn_web::auth::PasswordDigest"),
+        "user model must keep the password digest private:\n{model}"
+    );
+
+    let check = Command::new("cargo")
+        .args(["check", "--tests"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "cargo check on generated --totp --passkeys --magic-link auth failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr),
+    );
+
+    let test = Command::new("cargo")
+        .args(["test", "--bins", "secret_column_tests"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&test.stdout);
+    assert!(
+        test.status.success() && stdout.contains("test result: ok. 2 passed"),
+        "generated secret-column tests failed:\nstdout:\n{stdout}\nstderr:\n{}",
+        String::from_utf8_lossy(&test.stderr),
     );
 }
 
@@ -6306,7 +6359,7 @@ fn generate_auth_confirmation_model_fields_and_signup_not_logged_in() {
         "model missing email_confirmed_at field"
     );
     assert!(
-        model.contains("pub confirm_token_digest: Option<String>"),
+        model.contains("pub confirm_token_digest: Option<autumn_web::auth::TokenDigest>"),
         "model missing confirm_token_digest field"
     );
     assert!(
@@ -6621,7 +6674,7 @@ fn generate_auth_sessions_migration_schema_and_model() {
         "model missing UserSession struct"
     );
     for needle in [
-        "pub token_digest: String",
+        "pub token_digest: autumn_web::auth::TokenDigest",
         "pub last_seen_at: autumn_web::time::civil::DateTime",
         "pub label: Option<String>",
         "pub async fn sessions(",

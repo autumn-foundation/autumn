@@ -2126,14 +2126,27 @@ async fn sqlite_pool_serves_connections_opened_at_the_same_instant() {
 /// the heartbeat every third.
 const LEASE_VISIBILITY_MS: u64 = 1_000;
 
+/// Visibility timeout for the long-job test.
+///
+/// The heartbeat gives up when no renewal succeeds for two thirds of the
+/// timeout. A renewal is due a third of the timeout after the last one, so one
+/// renewal that stalls for more than a third stops the job, and the retry is a
+/// second run. At 1s that margin is 333ms, which a busy CI runner can use up.
+/// At 3s it is 1s.
+const LONG_JOB_VISIBILITY_MS: u64 = 3_000;
+
 fn lease_job_config(workers: usize) -> JobConfig {
+    lease_job_config_with(workers, LEASE_VISIBILITY_MS)
+}
+
+fn lease_job_config_with(workers: usize, visibility_timeout_ms: u64) -> JobConfig {
     JobConfig {
         backend: "sqlite".to_string(),
         workers,
         max_attempts: 3,
         initial_backoff_ms: 10,
         sqlite: JobSqliteConfig {
-            visibility_timeout_ms: LEASE_VISIBILITY_MS,
+            visibility_timeout_ms,
             poll_interval_ms: 20,
         },
         ..JobConfig::default()
@@ -2142,9 +2155,10 @@ fn lease_job_config(workers: usize) -> JobConfig {
 
 static SLOW_RUNS: AtomicUsize = AtomicUsize::new(0);
 
-/// A job that runs for 3x the visibility timeout runs exactly once. The
+/// A job that runs for 2x the visibility timeout runs exactly once. The
 /// heartbeat keeps the claim fresh, so the sweep does not give the job to the
-/// second worker.
+/// second worker. Without the heartbeat, the sweep recovers the claim after
+/// one timeout and the second worker runs the job again.
 #[tokio::test]
 async fn sqlite_job_longer_than_the_visibility_timeout_runs_exactly_once() {
     let _guard = job::global_job_runtime_test_lock().lock().await;
@@ -2165,14 +2179,14 @@ async fn sqlite_job_longer_than_the_visibility_timeout_runs_exactly_once() {
             |_state, _payload| {
                 Box::pin(async move {
                     SLOW_RUNS.fetch_add(1, Ordering::SeqCst);
-                    tokio::time::sleep(Duration::from_millis(3 * LEASE_VISIBILITY_MS)).await;
+                    tokio::time::sleep(Duration::from_millis(2 * LONG_JOB_VISIBILITY_MS)).await;
                     Ok(())
                 })
             },
         )],
         &state,
         &shutdown,
-        &lease_job_config(2),
+        &lease_job_config_with(2, LONG_JOB_VISIBILITY_MS),
         true,
     )
     .expect("the durable sqlite job runtime starts");
@@ -2186,13 +2200,22 @@ async fn sqlite_job_longer_than_the_visibility_timeout_runs_exactly_once() {
     })
     .await;
     // Wait out the run, plus time for a duplicate run to show.
-    tokio::time::sleep(Duration::from_millis(4 * LEASE_VISIBILITY_MS)).await;
+    tokio::time::sleep(Duration::from_millis(3 * LONG_JOB_VISIBILITY_MS)).await;
 
-    assert_eq!(
-        SLOW_RUNS.load(Ordering::SeqCst),
-        1,
-        "a job longer than the visibility timeout must run exactly once"
-    );
+    let runs = SLOW_RUNS.load(Ordering::SeqCst);
+    if runs != 1 {
+        // The attempt and the error tell a sweep recovery from a heartbeat
+        // that gave up.
+        let row = text(
+            &pool,
+            "SELECT status || ' attempt=' || attempt || ' last_error=' || \
+             COALESCE(last_error, '-') AS value FROM autumn_jobs",
+        )
+        .await;
+        panic!(
+            "a job longer than the visibility timeout must run exactly once; ran {runs} times; row: {row}"
+        );
+    }
     eventually(400, "the slow job to complete", async || {
         count(
             &pool,

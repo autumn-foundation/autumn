@@ -2144,7 +2144,7 @@ fn magic_link_model_file_created() {
     let model = fs::read_to_string(tmp.path().join("src/models/magic_link_token.rs")).unwrap();
     assert!(
         model.contains("pub struct MagicLinkToken")
-            && model.contains("pub token_digest: String")
+            && model.contains("#[private]\n    pub token_digest: autumn_web::auth::TokenDigest")
             && model.contains("pub consumed_at: Option<autumn_web::time::civil::DateTime>"),
         "magic_link_token model must mirror the reset-token invariants: {model}"
     );
@@ -2491,12 +2491,20 @@ fn model_file_contains_struct_and_digest_fields() {
         "missing email: {model}"
     );
     assert!(
-        model.contains("pub password_digest: String"),
-        "missing password_digest: {model}"
+        model.contains("#[private]\n    pub password_digest: autumn_web::auth::PasswordDigest"),
+        "password_digest must be a private PasswordDigest: {model}"
     );
     assert!(
-        model.contains("pub reset_token_digest: Option<String>"),
-        "reset_token_digest must be nullable: {model}"
+        model.contains(
+            "#[private]\n    pub reset_token_digest: Option<autumn_web::auth::TokenDigest>"
+        ),
+        "reset_token_digest must be a private, nullable TokenDigest: {model}"
+    );
+    assert!(
+        model.contains(
+            "#[private]\n    pub confirm_token_digest: Option<autumn_web::auth::TokenDigest>"
+        ),
+        "confirm_token_digest must be a private, nullable TokenDigest: {model}"
     );
     assert!(
         !model.contains("pub password:"),
@@ -4458,19 +4466,109 @@ fn totp_migration_adds_totp_columns_and_recovery_table() {
     );
 }
 
+/// Every secret column of every auth model is `#[private]` and, for digests,
+/// typed as a secret digest. `#[model]` rejects an unskipped digest type.
+#[test]
+fn every_auth_secret_column_is_private() {
+    let tmp = project_with_main();
+    plan_auth_full_ex(
+        tmp.path(),
+        "User",
+        "20260508000000",
+        &AuthOAuthOptions::default(),
+        AuthFeatures {
+            totp: true,
+            magic_link: true,
+            ..AuthFeatures::default()
+        },
+    )
+    .unwrap()
+    .execute(Flags::default())
+    .unwrap();
+    let read = |rel: &str| fs::read_to_string(tmp.path().join(rel)).unwrap();
+    let cases = [
+        (
+            "src/models/user.rs",
+            "pub password_digest: autumn_web::auth::PasswordDigest",
+        ),
+        (
+            "src/models/user.rs",
+            "pub reset_token_digest: Option<autumn_web::auth::TokenDigest>",
+        ),
+        (
+            "src/models/user.rs",
+            "pub confirm_token_digest: Option<autumn_web::auth::TokenDigest>",
+        ),
+        (
+            "src/models/user.rs",
+            "pub totp_secret_encrypted: Option<String>",
+        ),
+        (
+            "src/models/recovery_code.rs",
+            "pub code_digest: autumn_web::auth::PasswordDigest",
+        ),
+        (
+            "src/models/user_session.rs",
+            "pub token_digest: autumn_web::auth::TokenDigest",
+        ),
+        (
+            "src/models/user_remember_token.rs",
+            "pub token_hash: autumn_web::auth::TokenDigest",
+        ),
+        (
+            "src/models/user_remember_token.rs",
+            "pub previous_token_hash: Option<autumn_web::auth::TokenDigest>",
+        ),
+        (
+            "src/models/magic_link_token.rs",
+            "pub token_digest: autumn_web::auth::TokenDigest",
+        ),
+    ];
+    for (file, field) in cases {
+        let source = read(file);
+        assert!(
+            source.contains(&format!("#[private]\n    {field}")),
+            "{file}: `{field}` must be `#[private]`:\n{source}"
+        );
+    }
+}
+
+/// The generated user model carries a unit test that its JSON has no secret key.
+#[test]
+fn user_model_has_a_secret_column_json_test() {
+    let tmp = project_with_main();
+    totp_plan(tmp.path()).execute(Flags::default()).unwrap();
+    let model = fs::read_to_string(tmp.path().join("src/models/user.rs")).unwrap();
+    for needle in [
+        "mod secret_column_tests",
+        "serde_json::to_value(sample())",
+        "\"password_digest\",",
+        "\"reset_token_digest\",",
+        "\"confirm_token_digest\",",
+        "\"totp_secret_encrypted\",",
+        "totp_secret_encrypted: Some(\"TOTP-SECRET\".to_owned()),",
+        "fn secret_columns_are_not_in_debug()",
+    ] {
+        assert!(model.contains(needle), "missing `{needle}`:\n{model}");
+    }
+}
+
 #[test]
 fn totp_model_has_totp_fields_and_recovery_model() {
     let tmp = project_with_main();
     totp_plan(tmp.path()).execute(Flags::default()).unwrap();
     let model = fs::read_to_string(tmp.path().join("src/models/user.rs")).unwrap();
     assert!(
-        model.contains("pub totp_secret_encrypted: Option<String>"),
+        model.contains("#[private]\n    pub totp_secret_encrypted: Option<String>"),
         "{model}"
     );
     assert!(model.contains("pub totp_enabled: bool"), "{model}");
     let rc = fs::read_to_string(tmp.path().join("src/models/recovery_code.rs")).unwrap();
     assert!(rc.contains("pub struct RecoveryCode"), "{rc}");
-    assert!(rc.contains("pub code_digest: String"), "{rc}");
+    assert!(
+        rc.contains("#[private]\n    pub code_digest: autumn_web::auth::PasswordDigest"),
+        "{rc}"
+    );
     assert!(rc.contains("pub used_at: Option<"), "{rc}");
     let mod_rs = fs::read_to_string(tmp.path().join("src/models/mod.rs")).unwrap();
     assert!(mod_rs.contains("pub mod recovery_code;"), "{mod_rs}");

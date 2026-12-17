@@ -115,6 +115,60 @@ let tenant: Option<&str> = document.tenant_id.as_ref().map(TenantId::as_str);
 **Automation:** `manual` — the compiler names each site. `TenantId` has no
 `Deref`, so `as_deref()` becomes `as_ref().map(TenantId::as_str)`.
 
+### Auth: password digests are `PasswordDigest`
+
+**Why:** an attacker can crack a digest offline if it is in a JSON body or a
+log line. The secret types have no `Serialize` and a redacted `Debug`, so the
+leak is a build error.
+
+**You are affected if you call** `hash_password` or `verify_password`, or if a
+`#[model]` field has the type `PasswordDigest` or `TokenDigest`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `hash_password` returns | `AutumnResult<String>` | `AutumnResult<PasswordDigest>` |
+| `verify_password` digest argument | `&str` | `&PasswordDigest` |
+| `#[model]` digest field without `#[private]` | compiles | build error |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+pub struct User {
+    pub password_digest: String,
+}
+
+let digest: String = hash_password(&password).await?;
+let ok = verify_password(&password, &user.password_digest).await?;
+let ok = verify_password(&password, DUMMY_HASH).await?;
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::auth::PasswordDigest;
+
+pub struct User {
+    #[private]
+    pub password_digest: PasswordDigest,
+}
+
+let digest: PasswordDigest = hash_password(&password).await?;
+let ok = verify_password(&password, &user.password_digest).await?;
+let ok = verify_password(&password, &PasswordDigest::new(DUMMY_HASH)).await?;
+```
+
+The column stays `Text`. No migration is necessary. To keep a `String` field,
+wrap it: `PasswordDigest::new(user.password_hash.clone())`. To write a digest
+on purpose, call `expose_secret()`.
+
+These also changed: `Debug` of `ApiToken`, `RememberCredential`,
+`RememberRecord`, `CsrfToken`, `SubmitToken` and `OAuth2Callback` prints
+`<redacted>`. A `#[private]` column is redacted in the model `Debug` and is
+not a `?filter[..]` or `?sort=` key of the generated `list()`.
+
+**Automation:** `manual` — the compiler names each site. The fix is a type
+change on a field, or a `PasswordDigest::new` wrap at a call site.
+
 ### {Area}: {Short description}
 
 **Why:** One or two sentences on the motivation.
@@ -181,6 +235,8 @@ single most valuable section of the guide — keep it factual and short.
 |---------------------------|------------------|-----|
 | `error[E0432]: unresolved import \`autumn_web::foo\`` | module reorganized | `use autumn_web::<new path>;` |
 | `error[E0061]: this function takes 2 arguments but 1 was supplied` | `App::run` added a parameter | see [Breaking changes › {Area}] |
+| ``error[E0308]: mismatched types`` (expected `&PasswordDigest`, found `&str`) | `verify_password` call | wrap with `PasswordDigest::new(..)` |
+| ``field `password_digest` holds a secret `PasswordDigest` `` | `#[model]` field | add `#[private]` to the field |
 
 ## Configuration changes
 

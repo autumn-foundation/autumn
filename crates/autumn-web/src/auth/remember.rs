@@ -87,8 +87,9 @@ impl Default for RememberConfig {
 /// A freshly minted credential to hand to the client and persist server-side.
 ///
 /// The raw `token` is returned exactly once (to place in the cookie); only its
-/// hash ([`hash_remember_token`]) is ever stored at rest.
-#[derive(Debug, Clone)]
+/// hash ([`hash_remember_token`]) is ever stored at rest. `Debug` hides the
+/// token.
+#[derive(Clone)]
 pub struct RememberCredential {
     /// Stable, opaque series id (the DB lookup key for this device chain).
     pub series: String,
@@ -97,8 +98,8 @@ pub struct RememberCredential {
 }
 
 /// The server-side stored record for one series — i.e. what the application's
-/// database row holds.
-#[derive(Debug, Clone)]
+/// database row holds. `Debug` hides both hashes.
+#[derive(Clone)]
 pub struct RememberRecord {
     /// Stable series id.
     pub series: String,
@@ -119,6 +120,33 @@ pub struct RememberRecord {
     pub rotated_at: Option<crate::time::Timestamp>,
     /// Absolute expiry of this series.
     pub expires_at: crate::time::Timestamp,
+}
+
+impl std::fmt::Debug for RememberCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RememberCredential")
+            .field("series", &self.series)
+            .field("token", &format_args!("<redacted>"))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for RememberRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RememberRecord")
+            .field("series", &self.series)
+            .field("token_hash", &format_args!("<redacted>"))
+            .field(
+                "previous_token_hash",
+                &self
+                    .previous_token_hash
+                    .as_ref()
+                    .map(|_| format_args!("<redacted>")),
+            )
+            .field("rotated_at", &self.rotated_at)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 /// Outcome of evaluating a presented remember cookie against the stored record.
