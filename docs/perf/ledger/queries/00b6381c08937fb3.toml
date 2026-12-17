@@ -13,7 +13,7 @@ indexes = [
 findings = [
   "sort: (autumn_search_cosine(d.e, $2)) DESC, d.record_id (the plan sorts, even with enable_seqscan = off)",
 ]
-notes = "Filtered (similar_to excludes the seed; a tenant or allowlist filter adds its predicate to the subquery) k-NN in array mode (no pgvector): exact, so it scores every embedded row of the index and the sort is inherent. The OFFSET 0 subquery selects embedding[:], an in-memory copy, so the TOASTed array is fetched once per row; the width check, the threshold and the score all read the copy. Naming the column in the width check and the score read it twice. Harness: docs/perf/vector-search-array-detoast."
+notes = "Exclusion-filtered (similar_to excludes the seed; an allowlist has its own profile, 9abff2a78807754e) k-NN in array mode (no pgvector): exact, so it scores every embedded row of the index and the sort is inherent. The OFFSET 0 subquery selects embedding[:], an in-memory copy, so the TOASTed array is fetched once per row; the width check, the threshold and the score all read the copy. Naming the column in the width check and the score read it twice. Harness: docs/perf/vector-search-array-detoast."
 
 [[site]]
 file = "crates/autumn-search/src/postgres.rs"
