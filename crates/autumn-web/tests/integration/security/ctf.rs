@@ -485,8 +485,8 @@ async fn ctf_11_password_replay_is_blocked() {
         .expect("hash_password failed");
 
     assert!(
-        hash.starts_with("$2"),
-        "🚩 regression: hash_password no longer produces bcrypt format ({hash})"
+        hash.expose_secret().starts_with("$2"),
+        "🚩 regression: hash_password no longer produces bcrypt format"
     );
 
     assert!(

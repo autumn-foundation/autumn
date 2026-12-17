@@ -323,6 +323,14 @@ fn compile_fail_tests() {
     #[cfg(feature = "db")]
     t.compile_fail("tests/compile-fail/classified_factory_leak.rs");
 
+    // A secret digest cannot reach JSON. A `#[model]` field of that type
+    // without `#[private]` is a build error that names `#[private]`.
+    #[cfg(feature = "db")]
+    t.compile_fail("tests/compile-fail/secret_digest_unskipped_model_field.rs");
+    #[cfg(feature = "db")]
+    t.compile_fail("tests/compile-fail/secret_digest_unskipped_optional_token.rs");
+    t.compile_fail("tests/compile-fail/secret_digest_has_no_serialize.rs");
+
     // Operator-blind confidential fields (#1771). A `#[confidential]` column is
     // sealed under a key the server never holds, so anything that would make the
     // operator read, index or compare the value is a build failure rather than a

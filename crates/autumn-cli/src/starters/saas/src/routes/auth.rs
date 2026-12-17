@@ -5,7 +5,7 @@
 //! for the user row. On success we store both `user_id` and `tenant_id` in the
 //! session; the dashboard reads `tenant_id` back to scope every query.
 
-use autumn_web::auth::{hash_password, validate_password, verify_password};
+use autumn_web::auth::{PasswordDigest, hash_password, validate_password, verify_password};
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::http::{HeaderMap, HeaderValue, header::SET_COOKIE};
 use autumn_web::reexports::axum::response::Response;
@@ -308,7 +308,7 @@ pub async fn login(
     let user = match user {
         Some(u) => u,
         None => {
-            let _ = verify_password(&form.password, DUMMY_HASH).await;
+            let _ = verify_password(&form.password, &PasswordDigest::new(DUMMY_HASH)).await;
             return Ok(
                 login_page(&form.email, remember, Some("Invalid email or password"))
                     .into_response(),

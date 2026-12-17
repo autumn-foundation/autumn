@@ -263,6 +263,11 @@ password hashing, and mail primitives.
 
 - **Passwords**: Hashed with bcrypt (cost 12) via `autumn_web::auth::hash_password`.
   Raw passwords are never logged or stored.
+- **Secret columns**: digest and TOTP columns are `#[private]`. They are not
+  in JSON or `Debug` output. `PasswordDigest` and `TokenDigest` have no
+  `Serialize`, so a `#[model]` field of one of these types without
+  `#[private]` does not compile. To write a digest on purpose, call
+  `expose_secret()`.
 - **Reset tokens**: 32-byte random values generated with `SysRng`; only the
   SHA-256 digest is stored in `reset_token_digest`. The raw token is sent by
   email only and expires after 2 hours.

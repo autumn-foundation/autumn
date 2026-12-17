@@ -520,6 +520,8 @@ mod schema_drift_guard;
 mod scoped_tokens;
 #[cfg(feature = "db")]
 mod search_index_definition;
+#[cfg(feature = "db")]
+mod secret_digests;
 mod secured_route;
 mod security;
 mod seo;

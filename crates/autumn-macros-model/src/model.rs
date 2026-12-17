@@ -28,6 +28,7 @@ mod filter;
 mod form;
 mod normalize;
 mod searchable;
+mod secret_fields;
 mod serde_adapters;
 mod serde_attrs;
 mod state_machine;

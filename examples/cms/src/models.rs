@@ -50,7 +50,7 @@ pub struct User {
     #[validate(email)]
     pub email: String,
     #[serde(skip)]
-    pub password_hash: String,
+    pub password_hash: autumn_web::auth::PasswordDigest,
     pub display_name: String,
     /// One of the five WordPress core roles — see [`crate::capabilities::Role`].
     pub role: String,
@@ -605,7 +605,7 @@ mod tests {
             id: 1,
             username: "jane".to_owned(),
             email: "jane@example.com".to_owned(),
-            password_hash: "$2b$12$SUPER-SECRET-HASH".to_owned(),
+            password_hash: autumn_web::auth::PasswordDigest::new("$2b$12$SUPER-SECRET-HASH"),
             display_name: "Jane".to_owned(),
             role: "editor".to_owned(),
             bio: String::new(),

@@ -38,8 +38,8 @@ use super::confidential::{
 use super::derivation::{derivation_parent_table, is_derivation_attr, resolve_derivations};
 use super::factory::{excluded_from_new, fake_expr_for_field, validate_factory_assoc_attrs};
 use super::field_attrs::{
-    field_already_skips_serialization, field_hidden_from_json, user_attrs, validate_attrs,
-    validate_attrs_for_patch,
+    field_already_skips_serialization, field_hidden_from_json, field_is_private, user_attrs,
+    validate_attrs, validate_attrs_for_patch,
 };
 use super::form::{
     datetime_local_serde_attr, emit_form_model_impl, pascal_case, widen_decimals_tokens,
@@ -836,6 +836,9 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         if let Err(err) = validate_encrypted_field(f) {
             return err.to_compile_error();
         }
+        if let Err(err) = super::secret_fields::validate_secret_field(f) {
+            return err.to_compile_error();
+        }
         if let Err(err) = validate_time_field(f) {
             return err.to_compile_error();
         }
@@ -1203,6 +1206,14 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         .map(|f| f.ident.as_ref().unwrap())
         .chain(lock_version_ident)
         .collect();
+    // A `#[private]` column is hidden from `Debug` too, so `?model` in a log
+    // line does not print it.
+    let private_column_names: Vec<String> = all_fields
+        .iter()
+        .filter(|f| field_is_private(f))
+        .map(|f| f.ident.as_ref().unwrap().to_string())
+        .collect();
+    let private_column_names: Vec<&str> = private_column_names.iter().map(String::as_str).collect();
     let (
         name_debug_derive,
         name_debug_impl,
@@ -1214,7 +1225,10 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         changeset_debug_impl,
         factory_debug_derive,
         factory_debug_impl,
-    ) = if encrypted_columns.is_empty() && classified_columns.is_empty() {
+    ) = if encrypted_columns.is_empty()
+        && classified_columns.is_empty()
+        && private_column_names.is_empty()
+    {
         (
             quote! { Debug, },
             quote! {},
@@ -1243,6 +1257,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 &all_idents,
                 &encrypted_column_names,
                 &classified_column_names,
+                &private_column_names,
             ),
             quote! {},
             redacting_debug_impl(
@@ -1250,6 +1265,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 &new_idents,
                 &encrypted_column_names,
                 &classified_column_names,
+                &private_column_names,
             ),
             quote! {},
             redacting_debug_impl(
@@ -1257,6 +1273,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 &mutable_idents,
                 &encrypted_column_names,
                 &classified_column_names,
+                &private_column_names,
             ),
             quote! {},
             redacting_debug_impl(
@@ -1264,6 +1281,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 &mutable_idents,
                 &encrypted_column_names,
                 &classified_column_names,
+                &private_column_names,
             ),
             // #2373: the factory holds the same plaintext-bearing columns and is
             // the struct most likely to be printed while debugging a test, so it
@@ -1275,6 +1293,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 &new_idents,
                 &encrypted_column_names,
                 &classified_column_names,
+                &private_column_names,
             ),
         )
     };
@@ -1489,8 +1508,9 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             // boundary and no audit record. `skip_serializing` alone cannot stop that
             // — it governs only serializing the write struct itself.
             let classified = classified_marker_for(f);
-            let classified_skip = (classified.is_some()
+            let classified_skip = ((classified.is_some()
                 && !field_already_skips_serialization(f))
+                || super::secret_fields::write_field_needs_secret_skip(f))
             .then(|| quote! { #[serde(skip_serializing)] });
             let (new_ty, classified_diesel) = classified.map_or_else(
                 || (quote! { #ty }, quote! {}),
@@ -1536,8 +1556,9 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             // declarative validator to `T`, so `Patch<Classified<T, F>>` keeps
             // both.
             let classified = classified_marker_for(f);
-            let classified_skip = (classified.is_some() && !field_already_skips_serialization(f))
-                .then(|| quote! { #[serde(skip_serializing)] });
+            let classified_skip = ((classified.is_some() && !field_already_skips_serialization(f))
+                || super::secret_fields::write_field_needs_secret_skip(f))
+            .then(|| quote! { #[serde(skip_serializing)] });
             let patch_ty = classified.map_or_else(
                 || quote! { #ty },
                 |marker| quote! { ::autumn_web::classify::Classified<#ty, #marker> },
@@ -3008,6 +3029,29 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 } else {
                     quote! { &self.#ident }
                 };
+                // A secret digest has no `Serialize`. The journal keeps its
+                // text, as the table does.
+                if super::secret_fields::secret_digest_type_name(ty).is_some() {
+                    let text = if option_inner_type(ty).is_some() {
+                        quote! {
+                            self.#ident.as_ref().map_or(
+                                ::autumn_web::reexports::serde_json::Value::Null,
+                                |__digest| ::autumn_web::reexports::serde_json::Value::String(
+                                    ::std::borrow::ToOwned::to_owned(__digest.expose_secret()),
+                                ),
+                            )
+                        }
+                    } else {
+                        quote! {
+                            ::autumn_web::reexports::serde_json::Value::String(
+                                ::std::borrow::ToOwned::to_owned(self.#ident.expose_secret()),
+                            )
+                        }
+                    };
+                    return quote! {
+                        __autumn_object.insert(::std::string::String::from(#field_name), #text);
+                    };
+                }
                 quote! {
                     ::autumn_web::reexports::serde_json::to_value(#value)
                         .map_err(|__error| {
@@ -3184,6 +3228,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let commit_hook_serialize_bounds: Vec<TokenStream> = all_fields
         .iter()
         .filter(|f| !has_hook_serde_adapter(f, SerdeAdapterMode::Serialize))
+        .filter(|f| super::secret_fields::secret_digest_type_name(&f.ty).is_none())
         .map(|f| {
             let ty = &f.ty;
             quote! { #ty: ::serde::Serialize }
@@ -3356,6 +3401,12 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
             .iter()
             .any(|(col, bidx)| *col == name || bidx.as_deref() == Some(name.as_str()))
         {
+            continue;
+        }
+        // A column hidden from JSON (`#[private]`, or a hidden `#[encrypted]`
+        // column) is not filterable or sortable either. Else `?filter[col]=` is
+        // an equality oracle and `?sort=col` orders rows by the hidden value.
+        if field_hidden_from_json(field) {
             continue;
         }
         let raw = ident.to_string();

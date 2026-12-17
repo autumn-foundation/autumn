@@ -157,7 +157,8 @@ impl Clone for SubmitToken {
 
 impl std::fmt::Debug for SubmitToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("SubmitToken").field(&self.token()).finish()
+        // Do not show the value. Do not mint a token only to print it.
+        f.write_str("SubmitToken(<redacted>)")
     }
 }
 
@@ -897,17 +898,17 @@ mod tests {
     }
 
     #[test]
-    fn debug_and_display_keep_their_format() {
+    fn debug_hides_the_value_and_display_shows_it() {
         let token = SubmitToken::new("a\"b".to_owned());
-        assert_eq!(format!("{token:?}"), r#"SubmitToken("a\"b")"#);
-        assert_eq!(format!("{token:#?}"), "SubmitToken(\n    \"a\\\"b\",\n)");
+        assert_eq!(format!("{token:?}"), "SubmitToken(<redacted>)");
+        assert_eq!(format!("{token:#?}"), "SubmitToken(<redacted>)");
         // `Display` writes the bare value and ignores width and fill.
         assert_eq!(format!("{token}"), "a\"b");
         assert_eq!(format!("{token:>10}"), "a\"b");
 
         let empty = SubmitToken::new(String::new());
         assert_eq!(empty.token(), "");
-        assert_eq!(format!("{empty:?}"), r#"SubmitToken("")"#);
+        assert_eq!(format!("{empty:?}"), "SubmitToken(<redacted>)");
     }
 
     #[test]
@@ -919,18 +920,21 @@ mod tests {
         assert!(token.is_minted());
         assert_eq!(token.token(), first);
         assert_eq!(token.to_string(), first);
-        assert_eq!(format!("{token:?}"), format!("SubmitToken({first:?})"));
+        assert!(!format!("{token:?}").contains(&first));
     }
 
     #[test]
-    fn display_and_debug_of_an_unread_token_show_the_value_later_reads_return() {
+    fn display_of_an_unread_token_shows_the_value_later_reads_return() {
         let shown = SubmitToken::unminted();
         let displayed = shown.to_string();
         assert_eq!(shown.token(), displayed);
+    }
 
+    #[test]
+    fn debug_of_an_unread_token_does_not_draw_it() {
         let debugged = SubmitToken::unminted();
-        let text = format!("{debugged:?}");
-        assert_eq!(text, format!("SubmitToken({:?})", debugged.token()));
+        assert_eq!(format!("{debugged:?}"), "SubmitToken(<redacted>)");
+        assert!(!debugged.is_minted());
     }
 
     #[test]

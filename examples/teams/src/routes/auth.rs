@@ -15,7 +15,7 @@
 //! `#[secured("...")]`/`PolicyContext::has_role` already read (issue #496),
 //! so no second authorization mechanism is introduced.
 
-use autumn_web::auth::{hash_password, verify_password};
+use autumn_web::auth::{PasswordDigest, hash_password, verify_password};
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::response::Response;
 use diesel::prelude::*;
@@ -355,7 +355,7 @@ pub async fn login(
     let user = match user {
         Some(u) => u,
         None => {
-            let _ = verify_password(&form.password, DUMMY_HASH).await;
+            let _ = verify_password(&form.password, &PasswordDigest::new(DUMMY_HASH)).await;
             return Ok(invalid(&csrf));
         }
     };

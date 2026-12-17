@@ -11,7 +11,7 @@ pub struct User {
     pub id: i64,
     pub username: String,
     #[serde(skip)]
-    pub password_hash: String,
+    pub password_hash: autumn_web::auth::PasswordDigest,
     pub karma: i64,
     pub role: String,
     #[diesel(deserialize_as = autumn_web::db::SqlDateTime)]
@@ -32,7 +32,7 @@ autumn_web::impl_preloadable_leaf!(User);
 #[diesel(table_name = users)]
 pub struct NewUser {
     pub username: String,
-    pub password_hash: String,
+    pub password_hash: autumn_web::auth::PasswordDigest,
 }
 
 // Polymorphic comments (#1367), the SECOND commentable model. Everything that

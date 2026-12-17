@@ -214,10 +214,13 @@ pub(super) fn redacting_debug_impl(
     field_idents: &[&syn::Ident],
     encrypted_names: &[&str],
     classified_names: &[&str],
+    private_names: &[&str],
 ) -> TokenStream {
     let stmts = field_idents.iter().map(|ident| {
         let nm = ident.to_string();
-        if classified_names.contains(&nm.as_str()) {
+        if private_names.contains(&nm.as_str()) {
+            quote! { s.field(#nm, &::core::format_args!("<private>")); }
+        } else if classified_names.contains(&nm.as_str()) {
             // #1654: the read model's column is already a `Classified<..>` with a
             // redacting `Debug`, but `New*`/`Update*`/`Changeset` hold the plain
             // `String` (the write path is not a gated sink), and their `Debug`

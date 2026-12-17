@@ -1,6 +1,6 @@
 //! Sign in, sign out, and registration.
 
-use autumn_web::auth::{hash_password, validate_password, verify_password};
+use autumn_web::auth::{PasswordDigest, hash_password, validate_password, verify_password};
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::response::Response;
 use serde::Deserialize;
@@ -122,7 +122,7 @@ pub async fn login(
     let Some(user) = candidate else {
         // Always verify against *something*, so the response time does not
         // reveal whether the account exists.
-        let _ = verify_password(&form.password, DUMMY_HASH).await;
+        let _ = verify_password(&form.password, &PasswordDigest::new(DUMMY_HASH)).await;
         let page = auth_page(
             &repos,
             &session,
