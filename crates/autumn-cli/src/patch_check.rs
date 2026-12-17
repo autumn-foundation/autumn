@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn serde_derive_above_patch_input_is_found() {
-        let src = r#"
+        let src = r"
             #[derive(Serialize)]
             #[patch_input]
             #[derive(Deserialize)]
@@ -403,7 +403,7 @@ mod tests {
             #[patch_input]
             #[derive(Serialize, Deserialize)]
             struct Good { title: Patch<String> }
-        "#;
+        ";
         assert_eq!(
             problems(src),
             vec![("Split.title".to_owned(), Problem::DeriveAbovePatchInput)]
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn skipped_field_needs_no_default() {
-        let src = r#"
+        let src = r"
             #[derive(Deserialize)]
             struct Edit {
                 #[serde(skip)]
@@ -443,7 +443,7 @@ mod tests {
                 #[serde(skip_deserializing)]
                 b: Patch<u8>,
             }
-        "#;
+        ";
         assert_eq!(problems(src), vec![]);
     }
 
