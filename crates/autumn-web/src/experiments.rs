@@ -1694,14 +1694,22 @@ pub mod pg {
     use diesel::prelude::*;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError, RwLock};
+    use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
     use std::time::{Duration, Instant};
 
     /// Most connections one store keeps open between per-actor calls. Each
-    /// is an idle Postgres backend on this replica. Concurrent calls past
-    /// this many still run, each on its own new connection, which closes
-    /// when the call ends.
+    /// is an idle Postgres backend on this replica.
     const IDLE_CONNECTIONS: usize = 4;
+
+    /// Most connections the per-actor calls hold open at once, idle or in
+    /// use. Each anonymous visitor on an experiment page makes these calls,
+    /// so without a cap a burst of visitors holds one Postgres backend each,
+    /// past the app's pool and past the server's `max_connections`. A call
+    /// past the cap waits for a connection to come back.
+    const MAX_CONNECTIONS: usize = 8;
+
+    /// How long a per-actor call waits for a free connection before it fails.
+    const CONNECTION_WAIT: Duration = Duration::from_secs(5);
 
     // ── Row structs ───────────────────────────────────────────────────────────
 
@@ -1813,10 +1821,13 @@ pub mod pg {
         /// The refresh connection, kept between refreshes. Loads hold this
         /// lock, so they run and install in order.
         refresh_conn: Mutex<Option<diesel::PgConnection>>,
-        /// Connections the per-actor calls left open, at most
-        /// [`IDLE_CONNECTIONS`]. A call takes one and gives it back after it
-        /// succeeds, so an assignment does not open a new session.
-        idle: Mutex<Vec<diesel::PgConnection>>,
+        /// The per-actor connections: the idle ones, at most
+        /// [`IDLE_CONNECTIONS`], and how many are open in all, at most
+        /// [`MAX_CONNECTIONS`]. A call takes an idle one and gives it back
+        /// after it succeeds, so an assignment does not open a new session.
+        conns: Mutex<PerActorConns>,
+        /// Signalled when a per-actor connection is given back or closed.
+        conn_freed: Condvar,
         refresh_errors: AtomicU64,
         /// Failed refreshes in a row. Zero after a good refresh.
         failures: AtomicU32,
@@ -1831,6 +1842,39 @@ pub mod pg {
                 .field("cache_ttl", &self.cache_ttl)
                 .field("refresh_errors", &self.refresh_errors)
                 .finish_non_exhaustive()
+        }
+    }
+
+    /// The per-actor connections of a store.
+    #[derive(Default)]
+    struct PerActorConns {
+        idle: Vec<diesel::PgConnection>,
+        /// Idle plus in use. Counts a connection from the moment a call
+        /// reserves it, before it connects.
+        open: usize,
+    }
+
+    /// A reserved per-actor connection. Dropping it without
+    /// [`keep`](Self::keep) closes the connection's place, so an error or a
+    /// panic in a call does not shrink the budget.
+    struct ConnSlot<'a> {
+        shared: &'a Shared,
+        armed: bool,
+    }
+
+    impl ConnSlot<'_> {
+        /// Give `conn` back for the next call.
+        fn keep(mut self, conn: diesel::PgConnection) {
+            self.armed = false;
+            self.shared.release(Some(conn));
+        }
+    }
+
+    impl Drop for ConnSlot<'_> {
+        fn drop(&mut self) {
+            if self.armed {
+                self.shared.release(None);
+            }
         }
     }
 
@@ -1873,19 +1917,19 @@ pub mod pg {
         /// `op` fails on one with a closed connection, it runs once more on a
         /// new connection. Every caller is a read or an idempotent upsert, so
         /// running it twice is safe.
+        ///
+        /// At most [`MAX_CONNECTIONS`] are open at once. When all are in use,
+        /// the call waits up to [`CONNECTION_WAIT`] for one to come back,
+        /// then fails.
         fn with_conn<T>(
             &self,
             mut op: impl FnMut(&mut diesel::PgConnection) -> diesel::QueryResult<T>,
         ) -> Result<T, ExperimentStoreError> {
-            let kept = self
-                .idle
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pop();
+            let (kept, slot) = self.reserve()?;
             if let Some(mut conn) = kept {
                 match op(&mut conn) {
                     Ok(value) => {
-                        self.give_back(conn);
+                        slot.keep(conn);
                         return Ok(value);
                     }
                     Err(diesel::result::Error::DatabaseError(
@@ -1897,17 +1941,70 @@ pub mod pg {
             }
             let mut conn = self.connect()?;
             let value = op(&mut conn).map_err(|e| ExperimentStoreError::Backend(e.to_string()))?;
-            self.give_back(conn);
+            slot.keep(conn);
             Ok(value)
         }
 
-        /// Keep `conn` for the next call, unless [`IDLE_CONNECTIONS`] are
-        /// already kept.
-        fn give_back(&self, conn: diesel::PgConnection) {
-            let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
-            if idle.len() < IDLE_CONNECTIONS {
-                idle.push(conn);
+        /// Take an idle connection, or reserve the place of a new one. Waits
+        /// while [`MAX_CONNECTIONS`] are open and none is idle.
+        fn reserve(
+            &self,
+        ) -> Result<(Option<diesel::PgConnection>, ConnSlot<'_>), ExperimentStoreError> {
+            let deadline = crate::time::system_instant() + CONNECTION_WAIT;
+            let mut conns = self.conns.lock().unwrap_or_else(PoisonError::into_inner);
+            loop {
+                if let Some(conn) = conns.idle.pop() {
+                    return Ok((
+                        Some(conn),
+                        ConnSlot {
+                            shared: self,
+                            armed: true,
+                        },
+                    ));
+                }
+                if conns.open < MAX_CONNECTIONS {
+                    conns.open += 1;
+                    return Ok((
+                        None,
+                        ConnSlot {
+                            shared: self,
+                            armed: true,
+                        },
+                    ));
+                }
+                let left = deadline.saturating_duration_since(crate::time::system_instant());
+                if left.is_zero() {
+                    return Err(ExperimentStoreError::Backend(format!(
+                        "all {MAX_CONNECTIONS} experiment store connections are in use"
+                    )));
+                }
+                conns = self
+                    .conn_freed
+                    .wait_timeout(conns, left)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
             }
+        }
+
+        /// Keep `conn` for the next call, unless [`IDLE_CONNECTIONS`] are
+        /// already kept. `None`, or a connection past that, closes its place.
+        fn release(&self, conn: Option<diesel::PgConnection>) {
+            let closed = {
+                let mut conns = self.conns.lock().unwrap_or_else(PoisonError::into_inner);
+                match conn {
+                    Some(conn) if conns.idle.len() < IDLE_CONNECTIONS => {
+                        conns.idle.push(conn);
+                        None
+                    }
+                    other => {
+                        conns.open = conns.open.saturating_sub(1);
+                        other
+                    }
+                }
+            };
+            self.conn_freed.notify_one();
+            // Close outside the lock: a close can wait on the network.
+            drop(closed);
         }
 
         /// `true` when the last refresh attempt is older than the TTL, or
@@ -2054,7 +2151,9 @@ pub mod pg {
     /// Per-actor calls (`get_assignment`, `record_assignment`, `get_override`,
     /// `has_assignment_in_group`) still query on the calling thread. They run
     /// on one of up to four connections the store keeps open between calls,
-    /// and connect only when none is idle. In an async handler, use
+    /// and connect only when none is idle. At most eight are open at once; a
+    /// call past that waits up to five seconds for one to come back, then
+    /// fails. In an async handler, use
     /// [`Experiments::assign_async`](super::Experiments::assign_async).
     ///
     /// Load the snapshot at startup: `AppBuilder::with_experiment_store` calls
@@ -2107,7 +2206,8 @@ pub mod pg {
                     snapshot: RwLock::new(Snapshot::default()),
                     refreshing: AtomicBool::new(false),
                     refresh_conn: Mutex::new(None),
-                    idle: Mutex::new(Vec::new()),
+                    conns: Mutex::new(PerActorConns::default()),
+                    conn_freed: Condvar::new(),
                     refresh_errors: AtomicU64::new(0),
                     failures: AtomicU32::new(0),
                     #[cfg(test)]
