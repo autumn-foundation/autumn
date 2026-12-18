@@ -151,6 +151,10 @@ pub async fn check_step_up(session: &Session, max_age_secs: u64) -> crate::Autum
 /// Rejects:
 /// - Protocol-relative URLs (`//evil.com/…`).
 /// - Absolute URLs with a scheme (`http://`, `https://`, `javascript:`, etc.).
+/// - Any backslash. A browser reads `\` as `/` in an http(s) URL, so
+///   `/\evil.com` is `//evil.com`.
+/// - Any ASCII control byte. A browser removes tab and newline from a URL
+///   before it parses it, so `/<TAB>/evil.com` is `//evil.com`.
 ///
 /// # Errors
 ///
@@ -163,9 +167,11 @@ pub fn validate_return_to(url: &str) -> Result<(), &'static str> {
     if !url.starts_with('/') {
         return Err("return_to must be an absolute path starting with /");
     }
-    // Some browsers normalise `/\` to `//`, so both are protocol-relative.
-    if url.starts_with("//") || url.starts_with("/\\") {
+    if url.starts_with("//") || url.contains('\\') {
         return Err("return_to must not be a protocol-relative URL");
+    }
+    if url.bytes().any(|byte| byte.is_ascii_control()) {
+        return Err("return_to must not contain control characters");
     }
     Ok(())
 }
