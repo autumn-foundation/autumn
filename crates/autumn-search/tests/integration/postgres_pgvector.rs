@@ -323,3 +323,105 @@ async fn embeddings_written_in_array_mode_are_adopted_when_pgvector_turns_on() {
         "both array-mode embeddings must be adopted into embedding_vec"
     );
 }
+
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn an_array_mode_query_reads_each_stored_embedding_once() {
+    // Array mode on this image: no `embedding_dimensions`, so the store keeps
+    // `embedding double precision[]` and ranks with autumn_search_cosine().
+    // The case lives here because this container preloads
+    // pg_stat_statements. A 768-wide array of f32 values is about 3.9 KB
+    // after pglz, so it is TOASTed, and every function that takes the column
+    // fetches it again. The width check and the score each took the column,
+    // so every row's embedding was read twice.
+    const DIMS: usize = 768;
+    const DOCS: i64 = 200;
+    const BOUND_PER_ROW: i64 = 4;
+    let (_container, pool) = pgvector_postgres().await;
+    let store = store_on(&pool, None).await;
+    assert_eq!(store.vector_mode(), Some(autumn_search::VectorMode::Array));
+    let documents: Vec<IndexedDocument> = (1..=DOCS)
+        .map(|id| {
+            // An LCG gives every element a full 24-bit mantissa, as an
+            // embedder's output has; a short cycle of values would compress
+            // under the TOAST threshold.
+            let mut state = u32::try_from(id)
+                .expect("small id")
+                .wrapping_mul(2_654_435_761);
+            let v = (0..DIMS)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    f32::from(u16::try_from(state >> 16).expect("16 bits")) / 65_536.0 - 0.5
+                })
+                .collect();
+            embedded(id, v)
+        })
+        .collect();
+    store
+        .index(&Fixture::definition(), &documents)
+        .await
+        .expect("index in array mode");
+
+    let mut conn = pool.get().await.expect("conn");
+    diesel::sql_query("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+        .execute(&mut conn)
+        .await
+        .expect("pg_stat_statements");
+    diesel::sql_query("VACUUM ANALYZE autumn_search_documents")
+        .execute(&mut conn)
+        .await
+        .expect("vacuum");
+    let toast = diesel::sql_query(
+        "SELECT pg_relation_size(reltoastrelid)::bigint AS bytes FROM pg_class \
+         WHERE relname = 'autumn_search_documents'",
+    )
+    .get_result::<ToastBytes>(&mut conn)
+    .await
+    .expect("toast probe");
+    assert!(
+        toast.bytes > 0,
+        "the 768-wide arrays must be TOASTed for this case to mean anything"
+    );
+
+    for (case, query) in [
+        ("unfiltered", VectorQuery::new(vec![0.25; DIMS], 5)),
+        (
+            "threshold",
+            VectorQuery::new(vec![0.25; DIMS], 5).min_score(-1.0),
+        ),
+        (
+            "filtered",
+            VectorQuery::new(vec![0.25; DIMS], 5)
+                .filter(SearchFilter::default().exclude_ids([1_i64])),
+        ),
+    ] {
+        diesel::sql_query("SELECT pg_stat_statements_reset()")
+            .execute(&mut conn)
+            .await
+            .expect("reset");
+        let hits = store
+            .vector_search(&Fixture::definition(), &query)
+            .await
+            .expect("vector search");
+        assert_eq!(hits.len(), 5, "{case}: {hits:?}");
+
+        let knn = diesel::sql_query(
+            "SELECT (shared_blks_hit + shared_blks_read)::bigint AS buffers, rows::bigint AS rows \
+             FROM pg_stat_statements WHERE query LIKE '%autumn_search_cosine%' \
+             AND query NOT LIKE '%pg_stat_statements%'",
+        )
+        .get_result::<Buffers>(&mut conn)
+        .await
+        .expect("the k-NN statement's counters");
+        assert_eq!(knn.rows, 5, "{case}");
+        // One TOAST fetch of a compressed 768-wide array touches the TOAST
+        // index and the array's chunks: about 3 buffers per row here. Read
+        // twice it is about 6, and 9 with a threshold every row passes
+        // (measured 641/604/601 once, 1,241/1,804/1,198 before).
+        assert!(
+            knn.buffers <= BOUND_PER_ROW * DOCS,
+            "{case}: {} buffers for {DOCS} rows: each row's embedding must be read once",
+            knn.buffers
+        );
+    }
+}
