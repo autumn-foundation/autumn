@@ -4,35 +4,35 @@
 
               Ir   share  function
 
-          41,176    8.0%  __memcpy_avx_unaligned_erms
-          33,704    6.6%  _int_free
-          24,072    4.7%  malloc
-          22,505    4.4%  _int_malloc
-          17,698    3.4%  free
-          12,470    2.4%  <tokio_postgres::connection::Connection>::poll_message
-          10,601    2.1%  <core::hash::sip::Hasher as core::hash::Hasher>::write
-           9,638    1.9%  serde_json::ser::format_escaped_str
-           9,529    1.9%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
-           9,037    1.8%  core::ptr::drop_glue
-           8,264    1.6%  <std::sys::pal::unix::time::Timespec>::sub_timespec
-           7,961    1.5%  <futures_channel::mpsc::UnboundedReceiver>::next_message
-           7,404    1.4%  <tokio::runtime::io::registration::Registration>::poll_ready
-           7,388    1.4%  <deadpool::managed::pool::Pool>::get::{closure#0}
-           7,347    1.4%  <futures_util::future::try_future::into_future::IntoFuture as core::future::future::Future>::poll
-           7,291    1.4%  tokio_postgres::query::encode_bind
-           6,717    1.3%  <alloc::raw_vec::RawVecInner>::finish_grow
-           6,283    1.2%  core::fmt::write
-           6,088    1.2%  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
-           6,005    1.2%  <postgres_protocol::message::backend::Message>::parse
-           5,900    1.1%  <tokio::runtime::time::wheel::Wheel>::next_expiration
-           5,806    1.1%  <tokio::runtime::io::scheduled_io::ScheduledIo>::poll_readiness
-           5,475    1.1%  <tokio_postgres::client::Responses>::poll_next
-           5,367    1.0%  <bytes::bytes_mut::BytesMut>::split_to
-           5,308    1.0%  <tokio::io::poll_evented::PollEvented>::poll_read
-           4,882    0.9%  __rustc::__rdl_alloc
-           4,825    0.9%  malloc_consolidate
-           4,811    0.9%  <tokio::runtime::time::Driver>::park_internal
-           4,763    0.9%  <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::fold
-           4,608    0.9%  <core::fmt::Formatter>::pad_integral
+          33,767   10.4%  __memcpy_avx_unaligned_erms
+          23,059    7.1%  _int_free
+          22,575    6.9%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+          16,916    5.2%  malloc
+          15,297    4.7%  _int_malloc
+          12,145    3.7%  free
+           9,638    3.0%  serde_json::ser::format_escaped_str
+           9,008    2.8%  <diesel_async::pg::AsyncPgConnection>::with_prepared_statement_after_sql_built::{closure#0}
+           7,384    2.3%  <deadpool::managed::pool::Pool>::get::{closure#0}
+           7,190    2.2%  tokio_postgres::query::encode_bind
+           6,224    1.9%  core::ptr::drop_glue
+           5,608    1.7%  core::fmt::write
+           5,222    1.6%  <alloc::raw_vec::RawVecInner>::finish_grow
+           5,212    1.6%  <tokio_postgres::connection::Connection>::poll_message
+           4,762    1.5%  <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::fold
+           4,457    1.4%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           4,095    1.3%  <core::fmt::Formatter>::pad_integral
+           3,997    1.2%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
+           3,897    1.2%  malloc_consolidate
+           3,873    1.2%  <serde_json::read::SliceRead>::skip_to_escape
+           3,442    1.1%  <alloc::raw_vec::RawVecInner>::reserve::do_reserve_and_handle
+           3,432    1.1%  __rustc::__rdl_alloc
+           3,338    1.0%  <futures_channel::mpsc::UnboundedReceiver>::next_message
+           3,231    1.0%  <postgres_protocol::message::backend::Message>::parse
+           3,182    1.0%  <tokio::runtime::io::registration::Registration>::poll_ready
+           3,003    0.9%  <tokio::runtime::time::wheel::Wheel>::next_expiration
+           2,997    0.9%  <tokio_postgres::client::Responses>::poll_next
+           2,978    0.9%  <diesel::query_builder::bind_collector::RawBytesBindCollector as diesel::query_builder::bind_collector::BindCollector>::push_bound_value
+           2,838    0.9%  <alloc::string::String as core::fmt::Write>::write_str
+           2,825    0.9%  _int_free_merge_chunk
 
-         514,099  100.0%  TOTAL
+         325,413  100.0%  TOTAL
