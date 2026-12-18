@@ -1,0 +1,27 @@
+knn array mode fixture=va_5000 statements=statements-before.sql requests=200
+     stmt     | calls | rows | buffers | disk | temp | pct_buffers | pct_calls 
+--------------+-------+------+---------+------+------+-------------+-----------
+ knn_x        |    50 |  500 | 1697335 | 3083 |    0 |        46.7 |      16.7
+ knn_open_min |    25 |  242 |  849810 |    0 |    0 |        23.4 |       8.3
+ knn_open     |    25 |  250 |  848825 |    0 |    0 |        23.3 |       8.3
+ knn_t        |    50 |  500 |  126375 |    0 |    0 |         3.5 |      16.7
+ knn_tx       |    50 |  500 |  115027 |    0 |    0 |         3.2 |      16.7
+ seed         |    50 |   50 |     341 |    1 |    0 |         0.0 |      16.7
+ seed_t       |    50 |   50 |     313 |    0 |    0 |         0.0 |      16.7
+(7 rows)
+
+ statements | total_buffers | temp_written 
+------------+---------------+--------------
+        300 |       3638026 |            0
+(1 row)
+
+ seq_scan | seq_tup_read | idx_scan | idx_tup_fetch 
+----------+--------------+----------+---------------
+       75 |       468750 |      225 |        158020
+(1 row)
+
+  heap  | idx |  toast  | toast_idx 
+--------+-----+---------+-----------
+ 107597 | 577 | 1417037 |   2112779
+(1 row)
+

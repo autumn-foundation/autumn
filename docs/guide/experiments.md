@@ -362,3 +362,9 @@ instead of logging in again. Each replica holds those four idle backends on
 top of its pool. A kept connection that died while idle (a database restart,
 `idle_session_timeout`) is replaced on the next lookup, which runs once more
 on a new connection.
+
+The store holds at most eight connections for these lookups, idle or in use.
+A lookup past that waits up to five seconds for one to come back, then
+fails, and `assign` returns the store error. So a burst of visitors on a page
+with an experiment queues for the store's connections instead of opening one
+Postgres backend each.

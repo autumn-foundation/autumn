@@ -588,3 +588,103 @@ async fn pg_store_keeps_at_most_four_idle_connections() {
 
     assert_eq!(settled_backends(&mut admin, &refresh).len(), 4);
 }
+
+// ── Connection budget under anonymous traffic ────────────────────────────────
+
+#[autumn_web::get("/landing")]
+async fn landing(experiments: autumn_web::experiments::Experiments) -> String {
+    experiments
+        .assign_async("exp")
+        .await
+        .unwrap_or_else(|_| "fallback".to_owned())
+}
+
+/// Backends on this database that wait on a lock.
+fn lock_waiters(admin: &mut PgConnection) -> i64 {
+    #[derive(QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    diesel::sql_query(
+        "SELECT count(*) AS n FROM pg_stat_activity \
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .get_result::<Count>(admin)
+    .expect("read pg_stat_activity")
+    .n
+}
+
+/// Attacker: anyone on the internet, no account, no session.
+/// Defender: an app that runs an A/B test on a public page, as the
+/// experiments guide shows: the `Experiments` extractor on a
+/// `PgExperimentStore`, with an actor per anonymous session.
+/// Flag: the app's Postgres connection slots. Each per-actor store call ran
+/// on its own new connection when none was idle, outside the app's pool, so
+/// N visitors in flight held N backends. A burst larger than
+/// `max_connections` left the app's own pool, its jobs and every other
+/// client of that database unable to connect.
+///
+/// The test makes each visitor's first query wait on a table lock, so every
+/// request in flight holds its connection, then counts the waiting backends.
+/// The store must stay within its own budget (8) however many visitors
+/// arrive; the rest wait for a free connection and still get a variant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker"]
+async fn anonymous_visitors_cannot_open_a_postgres_backend_each() {
+    const VISITORS: i64 = 32;
+    const STORE_CONNECTION_BUDGET: i64 = 8;
+
+    let (store, mut admin, _refresh, url, _c) = store_with_running_experiments().await;
+    let service = autumn_web::experiments::ExperimentService::new(Arc::new(store));
+    let client = autumn_web::test::TestApp::new()
+        .routes(autumn_web::routes![landing])
+        .state_initializer(move |state| state.insert_extension(service))
+        .build();
+
+    let mut locker = PgConnection::establish(&url).expect("locker connection");
+    locker
+        .batch_execute("BEGIN; LOCK TABLE autumn_experiment_overrides IN ACCESS EXCLUSIVE MODE")
+        .expect("lock the overrides table");
+
+    let visits: Vec<_> = (0..VISITORS)
+        .map(|_| {
+            let request = client.get("/landing");
+            tokio::spawn(async move { request.send().await })
+        })
+        .collect();
+
+    // Wait until the number of blocked backends stops growing.
+    let mut peak = 0;
+    let mut steady = 0;
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let now = lock_waiters(&mut admin);
+        if now > peak {
+            peak = now;
+            steady = 0;
+        } else {
+            steady += 1;
+        }
+        if peak == VISITORS || steady >= 20 {
+            break;
+        }
+    }
+
+    locker.batch_execute("COMMIT").expect("release the lock");
+    for visit in visits {
+        let response = visit.await.expect("visit task");
+        response.assert_ok();
+        let variant = response.text();
+        assert!(
+            variant == "control" || variant == "treatment",
+            "every visitor still gets a variant, got {variant:?}"
+        );
+    }
+
+    assert!(
+        peak <= STORE_CONNECTION_BUDGET,
+        "{VISITORS} anonymous visitors held {peak} Postgres backends at once; \
+         the store must stay within {STORE_CONNECTION_BUDGET}"
+    );
+}

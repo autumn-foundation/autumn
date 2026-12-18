@@ -1,0 +1,37 @@
+# trunk-dev ba14b1f
+
+thread 'experiments_pg_integration::anonymous_visitors_cannot_open_a_postgres_backend_each' (20691) panicked at crates/autumn-web/tests/integration/experiments_pg_integration.rs:685:5:
+32 anonymous visitors held 32 Postgres backends at once; the store must stay within 8
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    experiments_pg_integration::anonymous_visitors_cannot_open_a_postgres_backend_each
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 2.79s
+
+error: test failed, to rerun pass `-p autumn-web --test tmp_warden`
+
+# on #4088 (e3c45f8, idle connections kept)
+
+running 1 test
+test experiments_pg_integration::anonymous_visitors_cannot_open_a_postgres_backend_each ... FAILED
+
+failures:
+
+---- experiments_pg_integration::anonymous_visitors_cannot_open_a_postgres_backend_each stdout ----
+
+thread 'experiments_pg_integration::anonymous_visitors_cannot_open_a_postgres_backend_each' (9707) panicked at crates/autumn-web/tests/integration/experiments_pg_integration.rs:687:5:
+32 anonymous visitors held 32 Postgres backends at once; the store must stay within 8
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    experiments_pg_integration::anonymous_visitors_cannot_open_a_postgres_backend_each
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 2.23s
+
+error: test failed, to rerun pass `-p autumn-web --test tmp_warden`
+
+# 120 visitors, max_connections = 100 (assign error text shown instead of the fallback)
+every visitor still gets a variant, got "fallback: experiment store backend error: connection to server at \"localhost\" (127.0.0.1), port <port> failed: FATAL:  sorry, too many clients already"
