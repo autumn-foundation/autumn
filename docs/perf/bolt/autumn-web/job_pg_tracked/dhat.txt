@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/job_pg_tracked
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 114,650
+blocks allocated: 606
+peak live bytes (whole run): 779,537
+
+         bytes      blocks  site
+
+        58,691         364  <autumn_web::job_tracking::PgJobTrackingStore>::update::{closure#0}
+         8,700          19  autumn_web::job::postgres::pg_claim_next_job_except::{closure#0}
+         7,174          43  <autumn_web::job_tracking::PgJobTrackingStore as autumn_web::job_tracking::JobTrackingStore>::create::{closure#0}
+         6,721          20  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+         5,744           2  <autumn_web::job_tracking::PgJobTrackingStore as autumn_web::job_tracking::JobTrackingStore>::set_progress::{closure#0}
+         5,630          27  autumn_web::job::pg_worker::pg_execute_job::{closure#0}
+         2,872           1  <autumn_web::job_tracking::PgJobTrackingStore as autumn_web::job_tracking::JobTrackingStore>::mark_running
+         2,872           1  <autumn_web::job_tracking::PgJobTrackingStore as autumn_web::job_tracking::JobTrackingStore>::complete::{closure#0}
+         2,304           1  <autumn_web::job_tracking::PgJobTrackingStore as autumn_web::job_tracking::JobTrackingStore>::create
+         2,111          12  job_pg_tracked::enqueue_then_drain::{closure#0}
+         1,991           8  autumn_web::job_tracking::wrap_tracked_payload
+         1,820          23  <autumn_web::db::cached_sql::Cached as diesel::query_builder::QueryFragment>::collect_binds
+         1,802           0  <tokio_util::codec::framed_impl::FramedImpl as futures_core::stream::Stream>::poll_next
+           886           5  autumn_web::job::handler::run_job_handler_inner::{closure#0}::{closure#3}
+           852          21  <futures_channel::mpsc::Sender>::start_send
+           852           3  <autumn_web::job::admin::JobAdminMemoryBackend>::record_enqueue_due
+           736           3  <autumn_web::job::execution::LeaseHeartbeat>::spawn
+           668           3  <autumn_web::job_tracking::PgJobTrackingStore as autumn_web::job_tracking::JobTrackingStore>::complete::{closure#0}::{closure#0}
+           642           2  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
+           488           6  autumn_web::job::handler::run_job_handler_inner::{closure#0}

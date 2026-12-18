@@ -799,6 +799,13 @@ name = "job_pg_drain"
 harness = false
 required-features = ["postgres"]
 
+# Tracked Postgres jobs (enqueue_tracked, two progress writes, a result) for
+# profilers. See the file header.
+[[bench]]
+name = "job_pg_tracked"
+harness = false
+required-features = ["postgres"]
+
 [[bench]]
 name = "experiment_assign"
 harness = false

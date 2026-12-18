@@ -1,0 +1,19 @@
+# Ledger profile: autumn-web/job_pg_tracked
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: pg_stat_statements, reset before each run; buffers = shared hit + read
+# command: "$BIN" --jobs 200  # and again with {n}=0, subtracted
+
+statements per iteration: 12.00
+rows per iteration: 12.00
+shared buffers per iteration: 79.25
+temp blocks written per iteration: 0.00
+
+   calls     rows   buffers  statement
+
+    3.00     3.00     15.66  UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = CASE WHEN expires_at < NOW() + make_interval(secs => $4::FLOAT8 - $5::FLOAT8) THEN $3 ELSE updated_at END, expires_at = CASE WHEN expire
+    1.00     1.00     15.39  UPDATE autumn_jobs SET status = $4, started_at = NOW(), claimed_by = $1, claimed_at = NOW(), pending_unique_key = CASE WHEN unique_window = $5 THEN unique_key ELSE $6 END, unique_key = CASE WHEN uniqu
+    4.00     4.00     12.25  SELECT record::TEXT AS record, version FROM autumn_job_tracking WHERE key = $1 AND expires_at > NOW()
+    1.00     1.00     11.38  UPDATE autumn_jobs SET status = $3, finished_at = NOW(), claimed_by = $4, claimed_at = $5, last_error = $6 WHERE id = $1 AND claimed_by = $2 AND status = $7
+    1.00     1.00      9.44  UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = $3, expires_at = NOW() + make_interval(secs => $4::FLOAT8), version = version + $5 WHERE key = $1 AND expires_at > NOW()
+    1.00     1.00      8.57  INSERT INTO autumn_jobs (id, name, queue, payload, status, attempt, max_attempts, initial_backoff_ms, enqueued_at, run_at, unique_key, unique_window, concurrency_key, concurrency_limit) SELECT $1, $2,
+    1.00     1.00      6.56  INSERT INTO autumn_job_tracking (key, record, updated_at, expires_at) VALUES ($1, $2::JSONB, $3, NOW() + make_interval(secs => $4::FLOAT8)) ON CONFLICT (key) DO UPDATE SET record = EXCLUDED.record, up
