@@ -1766,7 +1766,10 @@ jobs:
         # (seconds to low minutes each), so +30 min is a conservative margin.
         # 75 -> 90 (#3347): on trunk-dev the step took 73m21s, and a PR run
         # hit the 75-minute limit in the `examples/cms` tests with no failure.
-        timeout-minutes: 90
+        # 90 -> 120: on trunk-dev the step took 89m49s at 18c21e0 and hit the
+        # 90-minute limit at 56f1ed8, both in the `examples/cms` tests with no
+        # failure. A PR run with a cold compile cache hit it there too (#4095).
+        timeout-minutes: 120
         env:
           # `feature_flags_pg_integration` below builds with `managed-pg-bundled`,
           # which compiles `postgresql_embedded`; its build script downloads
