@@ -9214,12 +9214,18 @@ fn repository_expansion_stays_within_budget() {
         // Raised from 81_000 (#2520): the graph descriptor gained a
         // `crate_version` field, an `option_env!` match of about 170
         // bytes. Understood and intended.
-        ("plain", quote! { Post }, 82_000),
+        // Raised from 82_000: each repository emits `query()` and its
+        // `ScopedQuerySource` impl, about 1,700 bytes (82,675 measured).
+        // The growth is intended.
+        ("plain", quote! { Post }, 84_000),
         // Raised from 89_000: each repository emits one
         // `__sqlite_repository_alias!` call (the `Sqlite<Trait>` name),
         // about 90 bytes. Understood and intended.
-        ("soft_delete", quote! { Post, soft_delete }, 90_000),
-        ("tenant_scoped", quote! { Post, tenant_scoped }, 103_000),
+        // Raised from 90_000 and 103_000: the scoped query builder, as for
+        // `plain`, plus its soft-delete and tenant filters (90,595 and
+        // 103,643 measured). The growth is intended.
+        ("soft_delete", quote! { Post, soft_delete }, 92_000),
+        ("tenant_scoped", quote! { Post, tenant_scoped }, 105_000),
         // Raised from 98_000: on Postgres `search_page` reads its page and
         // total in one statement, so it emits a `SearchPageRow` struct and
         // keeps the COUNT as the past-the-end fallback (98,366 bytes).
@@ -9237,8 +9243,10 @@ fn repository_expansion_stays_within_budget() {
     ];
     // Raised from 95_000 (#2451): each repository publishes its
     // cascade consts. Understood and intended.
+    // Raised from 96_000: the scoped query builder, as for `plain`
+    // (97,013 measured). The growth is intended.
     #[cfg(feature = "api")]
-    budgets.push(("api", quote! { Post, api = "/posts" }, 96_000));
+    budgets.push(("api", quote! { Post, api = "/posts" }, 99_000));
 
     for (label, attr, ceiling) in budgets {
         let generated = repository_macro(attr, quote! { pub trait PostRepository {} }).to_string();
@@ -9535,5 +9543,99 @@ fn position_key_without_the_position_feature_is_a_compile_error() {
     assert_eq!(
         error.to_string(),
         super::parse::feature_off_message("position", "repository-position")
+    );
+}
+
+// ── Scoped query builder ────────────────────────────────────────────────
+
+/// Expand a repository and return the generated tokens as one string.
+fn scoped_query_expansion(args: TokenStream) -> String {
+    repository_macro(args, quote! { pub trait PostRepository {} }).to_string()
+}
+
+/// The body of the generated `__autumn_scoped_base`, up to the next
+/// generated function.
+fn scoped_base_body(generated: &str) -> &str {
+    let start = generated
+        .find("fn __autumn_scoped_base")
+        .unwrap_or_else(|| panic!("expected the scoped base: {generated}"));
+    let body = &generated[start..];
+    let end = body
+        .find("fn __autumn_scoped_load")
+        .unwrap_or_else(|| panic!("expected the scoped load after the base: {body}"));
+    &body[..end]
+}
+
+#[test]
+fn every_repository_gets_a_query_entry_point_and_a_scoped_source() {
+    let generated = scoped_query_expansion(quote! { Post, table = "posts" });
+    assert!(
+        generated.contains(
+            "pub fn query (& self) -> :: autumn_web :: repository :: ScopedQuery < '_ , Self >"
+        ),
+        "{generated}"
+    );
+    assert!(
+        generated.contains(":: autumn_web :: repository :: ScopedQuerySource for PgPostRepository"),
+        "{generated}"
+    );
+    let base = scoped_base_body(&generated);
+    assert!(
+        !base.contains("tenant_id"),
+        "no tenant column on a plain repository: {base}"
+    );
+    assert!(
+        !base.contains("deleted_at"),
+        "no soft-delete filter on a plain repository: {base}"
+    );
+    assert!(
+        !generated.contains("SoftDeleteScoped for PgPostRepository"),
+        "`with_deleted()` exists only on a soft-delete repository"
+    );
+}
+
+#[test]
+fn the_scoped_base_applies_the_tenant_predicate_unless_across_tenants() {
+    let generated = scoped_query_expansion(quote! { Post, table = "posts", tenant_scoped });
+    let base = scoped_base_body(&generated);
+    assert!(base.contains("self . across_tenants"), "{base}");
+    assert!(base.contains("current_tenant_string"), "{base}");
+    assert!(base.contains("posts :: tenant_id . eq"), "{base}");
+}
+
+#[test]
+fn the_scoped_base_applies_the_soft_delete_filter_unless_with_deleted() {
+    let generated = scoped_query_expansion(quote! { Post, table = "posts", soft_delete });
+    let base = scoped_base_body(&generated);
+    assert!(base.contains("include_deleted"), "{base}");
+    assert!(base.contains("posts :: deleted_at . is_null ()"), "{base}");
+    assert!(
+        generated.contains(":: autumn_web :: repository :: SoftDeleteScoped for PgPostRepository"),
+        "{generated}"
+    );
+}
+
+#[test]
+fn the_scoped_load_reads_through_the_read_route() {
+    let generated = scoped_query_expansion(quote! { Post, table = "posts" });
+    let start = generated
+        .find("fn __autumn_scoped_load")
+        .expect("scoped load");
+    let load = &generated[start..];
+    let end = load.find("__autumn_acquire").expect("a connection acquire");
+    assert!(
+        load[end..].starts_with("__autumn_acquire_read_conn"),
+        "the builder reads through the read route, not the primary: {load}"
+    );
+}
+
+#[test]
+fn a_sharded_tenant_repository_refuses_an_across_tenants_scoped_query() {
+    let generated =
+        scoped_query_expansion(quote! { Post, table = "posts", tenant_scoped, sharded });
+    let base = scoped_base_body(&generated);
+    assert!(
+        base.contains("cross-shard scoped queries are not supported"),
+        "{base}"
     );
 }

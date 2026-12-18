@@ -44,6 +44,27 @@ hand-written.
 Starting the app with `cargo run` and confirming the "Database pool
 configured" log message.
 
+### Querying Through a Repository
+
+The `Todo` of this tutorial uses plain Diesel. A `#[model]` struct with a
+`#[repository]` gets two more tools: a typed column const for each field, and
+`repo.query()`. The builder keeps the scope of the repository: the tenant,
+the soft-delete filter and the read replica.
+
+```rust
+let posts = repo
+    .query()
+    .filter(Post::published.eq(true))
+    .order(Post::created_at.desc())
+    .limit(20)
+    .load()
+    .await?;
+```
+
+A wrong type does not compile. `Post::published.eq("yes")` fails, because
+`published` is a `bool` column. See
+[Typed queries](../repositories.md#10-typed-queries-column-consts-and-query).
+
 ### Checkpoint
 
 Expected project state with database configured and migration applied.

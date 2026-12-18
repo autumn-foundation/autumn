@@ -156,3 +156,51 @@ pub async fn execute_params(
         .await
         .unwrap_or_else(|e| panic!("failed to execute fixture SQL: {e}\nSQL: {sql}"));
 }
+
+/// Build the Cargo project in `project` and return the path of its binary.
+///
+/// A test that boots a generated app starts this binary, not `cargo run`.
+/// `cargo run` checks the build again, and the build script of a generated
+/// app can make it compile the app crate again. That compile is not part of
+/// the boot, and a slow compiler wrapper can use all of a readiness timeout.
+///
+/// # Panics
+///
+/// Panics when the build fails, or when the build gives not exactly one
+/// binary.
+pub fn build_app_binary(project: &Path) -> std::path::PathBuf {
+    let output = Command::new("cargo")
+        .args(["build", "--message-format=json-render-diagnostics"])
+        .current_dir(project)
+        .output()
+        .expect("failed to run cargo build");
+    assert!(
+        output.status.success(),
+        "cargo build failed:\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let mut binaries = bin_executables(&String::from_utf8_lossy(&output.stdout));
+    assert_eq!(
+        binaries.len(),
+        1,
+        "the build must give exactly one binary: {binaries:?}"
+    );
+    binaries.remove(0)
+}
+
+/// The executables of the `bin` targets in the JSON messages of
+/// `cargo build --message-format=json`. Build scripts and tests are not
+/// `bin` targets, so they are not in the list.
+pub fn bin_executables(messages: &str) -> Vec<std::path::PathBuf> {
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact")
+        .filter(|message| {
+            message["target"]["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+        })
+        .filter_map(|message| message["executable"].as_str().map(std::path::PathBuf::from))
+        .collect()
+}

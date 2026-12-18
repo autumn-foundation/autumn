@@ -494,6 +494,19 @@ pub trait PostDraftExt {
     fn from_patch(current: &Post, patch: &UpdatePost) -> AutumnResult<UpdateDraft<Post>>;
     fn title(&mut self) -> DraftField<'_, String>;
 }
+
+// 6. Typed column consts -- one per field, each the Diesel column
+//    (off for one field with `#[no_column_const]`,
+//    for all fields with `#[model(column_consts = false)]`)
+#[allow(non_upper_case_globals, clippy::allow_attributes)]
+impl Post {
+    #[doc = "The `id` column, for typed queries."]
+    pub const id: posts::id = posts::id;
+    #[doc = "The `title` column, for typed queries."]
+    pub const title: posts::title = posts::title;
+    #[doc = "The `published` column, for typed queries."]
+    pub const published: posts::published = posts::published;
+}
 ```
 
 ### `#[model]` field-level attributes
@@ -503,8 +516,8 @@ Beyond `#[id]`, `#[default]`, `#[validate(...)]`, `#[indexed]`, and
 These are stripped from the emitted Diesel query struct (they'd confuse the
 derives) and instead drive extra generated code. The full recognized set is
 `id`, `indexed`, `validate`, `default`, `factory_assoc`, `lock_version`,
-`searchable`, `encrypted`, `classified`, `private`, `normalize`, and
-`state_machine`. The
+`searchable`, `encrypted`, `classified`, `private`, `normalize`,
+`state_machine`, and `no_column_const`. The
 association attributes `belongs_to` / `has_many` / `has_one` are **not**
 field-level — they are struct-level attributes placed *above* the struct (see
 [Associations and search keys](#associations-and-search-keys) below).
@@ -822,6 +835,26 @@ while let Some(row) = each.next().await? { // Option<Post>
 cursor only advances on success, so retrying after an `Err` retries the same
 batch (`Ok(None)` always means completion). On a sharded + tenant-scoped repo,
 `across_tenants()` iteration is rejected — iterate each shard via `from_shard`.
+
+#### Typed queries: `query()`
+
+Generated for **every** repository. `query()` returns a
+`ScopedQuery<'_, Self>` that keeps the scope of `find_all`: the tenant
+predicate, the soft-delete filter and the read route.
+
+```rust
+let posts = repo
+    .query()                          // -> ScopedQuery<'_, Self>
+    .filter(Post::published.eq(true))
+    .order(Post::id.desc())
+    .limit(20)
+    .load()                           // AutumnResult<Vec<Post>>
+    .await?;
+```
+
+**Gotchas:** `.with_deleted()` exists only on a `soft_delete` repository. On
+a sharded, tenant-scoped repository, `across_tenants().query()` fails with
+400. See [Typed queries](repositories.md#10-typed-queries-column-consts-and-query).
 
 #### `find_or_create_by_<field>[_and_<field>...]`
 

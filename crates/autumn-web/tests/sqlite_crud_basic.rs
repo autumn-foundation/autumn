@@ -149,6 +149,41 @@ async fn generated_crud_compiles_and_runs_on_sqlite() {
     let total = repo.count().await.expect("count query");
     assert_eq!(total, 3);
 
+    // The scoped query builder: typed filter, order, offset, limit and first.
+    {
+        use autumn_web::reexports::diesel::prelude::*;
+        // `views > 1` ties "first-edited" and "third". The id breaks the tie.
+        let busy = repo
+            .query()
+            .filter(CrudNote::views.gt(0))
+            .order(CrudNote::views.gt(1).desc())
+            .then_order_by(CrudNote::id.desc())
+            .load()
+            .await
+            .expect("scoped query loads on sqlite");
+        let busy: Vec<&str> = busy.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(busy, ["third", "first-edited", "second"]);
+        let page = repo
+            .query()
+            .order(CrudNote::views.gt(1).desc())
+            .then_order_by(CrudNote::id.desc())
+            .offset(1)
+            .limit(1)
+            .load()
+            .await
+            .expect("scoped page loads on sqlite");
+        let page: Vec<&str> = page.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(page, ["first-edited"]);
+        let least = repo
+            .query()
+            .order(CrudNote::views.asc())
+            .first()
+            .await
+            .expect("scoped first on sqlite")
+            .expect("a row");
+        assert_eq!(least.content, "second");
+    }
+
     // delete_by_id removes one row
     repo.delete_by_id(created.id)
         .await

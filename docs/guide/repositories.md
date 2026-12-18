@@ -628,9 +628,172 @@ See also: [counter caches](counter-cache.md) (how each action moves a parent's
 
 ---
 
+## 10. Typed queries: column consts and `query()`
+
+Use `repo.query()` for a read that the generated methods do not cover. It
+keeps the scope of the repository. A raw Diesel query does not.
+
+### Column consts
+
+`#[model]` gives each field an associated const. The const is the Diesel
+column of the field:
+
+```rust
+#[autumn_web::model(table = "posts")]
+pub struct Post {
+    #[id]
+    pub id: i64,
+    pub votes: i64,
+    pub published_at: autumn_web::time::Timestamp,
+}
+
+// Generated:
+// impl Post {
+//     pub const votes: posts::votes = posts::votes;
+//     pub const published_at: posts::published_at = posts::published_at;
+//     ...
+// }
+```
+
+The Diesel DSL type-checks each expression. This does not compile, because
+`votes` is an integer column:
+
+```rust,ignore
+Post::votes.eq("many");
+```
+
+A field with `#[diesel(column_name = ...)]` keeps its field name. Its const
+is the renamed column. A split wide table (see [table width](table-width.md))
+has one model for each half. Each half has its own consts.
+
+Some names are framework items on the model, for example `dependents`,
+`factory`, `counter_caches` and `preload`. A field with such a name gets no
+const. Use `posts::dependents` for it. A name that starts with `__` gets no
+const either.
+
+The consts add no measurable compile time. See
+[the measurement on a 30-column model](../perf/column-consts-compile-time/README.md).
+
+The consts are lower case, like the fields. An inherent item with the name of
+a field has the same name as the const, and the model does not compile. Two
+examples are `fn votes(&self)` and a GraphQL `#[Object]` resolver for a
+field. Rename the item, or put `#[no_column_const]` on that field. The
+field then gets no const, and the other fields keep theirs. Use
+`posts::votes` in a query for that field:
+
+```rust
+#[autumn_web::model(table = "posts")]
+pub struct Post {
+    #[id]
+    pub id: i64,
+    #[no_column_const]
+    pub votes: i32,
+}
+
+impl Post {
+    pub fn votes(&self) -> i32 { self.votes }
+}
+```
+
+To turn the consts off for all fields of a model, use
+`#[model(column_consts = false)]`.
+
+### The scoped builder
+
+```rust
+let posts = repo
+    .query()
+    .filter(Post::votes.gt(100))
+    .order(Post::published_at.desc())
+    .limit(20)
+    .load()
+    .await?;
+```
+
+`query()` starts from the scoped base query of the repository. You cannot
+remove a scope with a step. Each scope has one named way out:
+
+| Scope | Way out |
+|---|---|
+| Tenant predicate (`tenant_scoped`) | `repo.across_tenants().query()` |
+| Soft-delete filter (`soft_delete`) | `repo.query().with_deleted()` |
+| Read route: replica, read-your-writes pin | `repo.on_primary().query()` |
+
+The builder reads from the shard of the current tenant, as `find_all` does.
+
+The builder applies the scope first. It then applies your steps. It puts each
+filter in parentheses, so an `OR` in a balanced raw SQL fragment cannot
+remove the scope. Do not put user input in a raw fragment: unbalanced
+parentheses can remove the scope. Use `.filter(a.or(b))` for an `OR`.
+
+The builder has no `or_filter`, `select`, join or `group_by`. For those, use
+raw Diesel. Raw Diesel does not get the scope, so add the tenant and
+soft-delete filters yourself.
+
+The steps:
+
+- `.filter(predicate)`: keep the rows that match. Two filters join with `AND`.
+- `.order(expr)`: set the order. `.then_order_by(expr)` adds a tie-breaker.
+- `.limit(n)` and `.offset(n)`. Both take a `u32`, so a negative value does
+  not compile.
+- `.with_deleted()`: include soft-deleted rows. Only a `soft_delete`
+  repository has it.
+- `.load()`: run the query and return a `Vec` of models.
+- `.first()`: run it with `LIMIT 1` and return an `Option`.
+
+The query runs only when you call `load()` or `first()`. A tenant-scoped
+query with no tenant context fails. It does not run without the tenant
+predicate. On a sharded, tenant-scoped repository, `across_tenants().query()`
+fails with 400. The builder runs on one shard. Scope the query to a tenant,
+or use raw Diesel on each shard.
+
+`repo.on_primary()` and `repo.across_tenants()` return a new repository.
+Keep it in a variable if you build the query in more than one statement:
+
+```rust
+let primary = repo.on_primary();
+let query = primary.query().filter(Post::votes.gt(100));
+let posts = query.limit(20).load().await?;
+```
+
+`#[query_budget]` counts each chain that ends in `load()` or `first()` as one
+query.
+
+### Named scopes
+
+Write a named scope as a plain associated function. Return an
+`autumn_web::repository::NamedScope`. `NamedScope::new` boxes the filter:
+
+```rust
+use autumn_web::repository::NamedScope;
+
+impl Post {
+    pub fn popular() -> NamedScope<posts::table> {
+        NamedScope::new(Post::votes.gt(100))
+    }
+}
+
+let hot = repo.query().filter(Post::popular()).load().await?;
+```
+
+Do not give a named scope the name of a field. `fn published()` on a model
+with a `published` field has the same name as the column const.
+
+A filter on a nullable column has the SQL type `Nullable<Bool>`. Use
+`NamedScope<posts::table, Nullable<Bool>>` for it. Import `Nullable` and
+`Bool` from `autumn_web::reexports::diesel::sql_types`.
+
+### Limits
+
+- A filter on an `#[encrypted]` column compares plaintext with ciphertext. It
+  matches no row. Raw Diesel has the same limit. Use a derived `find_by_*`.
+- Raw Diesel stays available and does not change. It gets none of the scope.
+
+---
+
 ## Read Replicas: Automatic Read Routing
 
-When `database.replica_url` is configured, every generated **read-only** method — `find_by_id`, `find_all`, `count`, `exists_by_id`, `paginate`, `cursor_page`, derived `find_by_*` / `count_by_*` / `exists_by_*` queries, and full-text `search` / `search_page` — automatically acquires its connection from the replica pool. Mutating methods (`save`, `update`, `delete_by_id`, the bulk operations, hook-driven writes, `with_lock`) always run on the primary. Provisioning a replica therefore offloads your primary with **zero application code changes**.
+When `database.replica_url` is configured, every generated **read-only** method — `find_by_id`, `find_all`, `count`, `exists_by_id`, `paginate`, `cursor_page`, derived `find_by_*` / `count_by_*` / `exists_by_*` queries, the `query()` builder, and full-text `search` / `search_page` — automatically acquires its connection from the replica pool. Mutating methods (`save`, `update`, `delete_by_id`, the bulk operations, hook-driven writes, `with_lock`) always run on the primary. Provisioning a replica therefore offloads your primary with **zero application code changes**.
 
 When no replica is configured, all methods use the primary — single-pool apps are unaffected.
 

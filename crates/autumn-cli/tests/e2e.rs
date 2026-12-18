@@ -7,6 +7,8 @@
 //! cargo test -p autumn-cli -- --ignored
 //! ```
 
+mod common;
+
 use std::fmt::Write as _;
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
@@ -73,18 +75,7 @@ fn generated_project_compiles_runs_and_serves() {
     patch_generated_cargo_toml(&project_dir);
 
     // ── 4. Build the scaffolded project ─────────────────────────────
-    let build_output = Command::new("cargo")
-        .args(["build"])
-        .current_dir(&project_dir)
-        .output()
-        .expect("failed to run cargo build");
-
-    assert!(
-        build_output.status.success(),
-        "cargo build failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&build_output.stdout),
-        String::from_utf8_lossy(&build_output.stderr),
-    );
+    let binary = common::build_app_binary(&project_dir);
 
     // ── 6. Pick a free port and launch the server ───────────────────
     let port = {
@@ -92,14 +83,13 @@ fn generated_project_compiles_runs_and_serves() {
         listener.local_addr().unwrap().port()
     };
 
-    let child = Command::new("cargo")
-        .args(["run"])
+    let child = Command::new(&binary)
         .current_dir(&project_dir)
         .env("AUTUMN_SERVER__PORT", port.to_string())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("failed to spawn cargo run");
+        .expect("failed to spawn the generated server");
 
     let _guard = ServerGuard(child);
 

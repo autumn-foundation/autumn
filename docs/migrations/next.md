@@ -169,6 +169,51 @@ not a `?filter[..]` or `?sort=` key of the generated `list()`.
 **Automation:** `manual` — the compiler names each site. The fix is a type
 change on a field, or a `PasswordDigest::new` wrap at a call site.
 
+### Models: `#[model]` adds a column const for each field
+
+**Why:** `Post::votes` is the Diesel column, so a typed query names it with
+no import, and a wrong value type does not compile.
+
+**You are affected if** a model has an inherent method or const with the
+name of one of its fields. The build fails with `E0592: duplicate
+definitions`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+#[autumn_web::model(table = "users")]
+pub struct User {
+    #[id]
+    pub id: i64,
+    pub role: String,
+}
+
+impl User {
+    pub fn role(&self) -> Role {
+        Role::parse(&self.role)
+    }
+}
+```
+
+**After (`{(X+1).0}`):** rename the method, or put `#[no_column_const]` on
+the field. The other fields keep their consts.
+
+```rust,ignore
+#[autumn_web::model(table = "users")]
+pub struct User {
+    #[id]
+    pub id: i64,
+    #[no_column_const]
+    pub role: String,
+}
+```
+
+To turn the consts off for all fields, use
+`#[model(table = "users", column_consts = false)]`.
+
+**Automation:** `manual` — the fix is a choice: rename the method or put
+`#[no_column_const]` on the field. The compiler names each clash.
+
 ### Validation: `Valid<T>` inputs declare who may submit them
 
 **Why:** a route guard says who may call a route. Nothing said who may send

@@ -50,6 +50,10 @@ pub struct User {
     pub password_hash: autumn_web::auth::PasswordDigest,
     pub display_name: String,
     /// One of the five WordPress core roles — see [`crate::capabilities::Role`].
+    ///
+    /// `#[no_column_const]`: the `role()` method below has the name of this
+    /// field, so a `User::role` column const would clash with it.
+    #[no_column_const]
     pub role: String,
     pub bio: String,
     pub website: String,

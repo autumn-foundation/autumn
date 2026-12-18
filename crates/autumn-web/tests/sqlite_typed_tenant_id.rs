@@ -197,6 +197,41 @@ async fn list_update_and_delete_stay_inside_the_tenant() {
 }
 
 #[tokio::test]
+async fn the_scoped_query_builder_keeps_the_typed_tenant_scope() {
+    use autumn_web::reexports::diesel::prelude::*;
+
+    let repo = PgTypedNoteRepository::with_pool_untracked(boot_pool("typed_query").await);
+    with_tenant("acme", repo.save(&new_note("shared")))
+        .await
+        .expect("save acme");
+    with_tenant("globex", repo.save(&new_note("shared")))
+        .await
+        .expect("save globex");
+
+    // The filter matches the rows of both tenants. The scope keeps acme's row only.
+    let rows = with_tenant(
+        "acme",
+        repo.query()
+            .filter(TypedNote::content.eq("shared"))
+            .order(TypedNote::id.asc())
+            .load(),
+    )
+    .await
+    .expect("scoped load");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tenant_id, "acme");
+
+    let all = repo
+        .across_tenants()
+        .query()
+        .filter(TypedNote::content.eq("shared"))
+        .load()
+        .await
+        .expect("cross-tenant load");
+    assert_eq!(all.len(), 2);
+}
+
+#[tokio::test]
 async fn bulk_writes_stamp_and_scope_a_typed_tenant_id() {
     let repo = PgTypedNoteRepository::with_pool_untracked(boot_pool("typed_bulk").await);
 

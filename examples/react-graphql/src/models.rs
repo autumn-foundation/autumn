@@ -13,7 +13,9 @@
 
 use crate::schema::notes;
 
-#[autumn_web::model]
+/// `column_consts = false`: the GraphQL resolvers in `notes.rs` are methods
+/// with the names of the fields, so column consts would clash with them.
+#[autumn_web::model(column_consts = false)]
 pub struct Note {
     #[id]
     pub id: i64,

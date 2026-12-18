@@ -9244,3 +9244,178 @@ fn update_skip_path_follows_a_renamed_crate() {
         "the skip path is a string, so it must name the renamed crate: {generated}"
     );
 }
+
+// ── Typed column consts ─────────────────────────────────────────────────
+
+/// Expand a model and return the generated tokens as one string.
+fn column_const_expansion(attr: TokenStream, item: TokenStream) -> String {
+    model_macro(attr, item).to_string()
+}
+
+#[test]
+fn model_emits_one_column_const_per_field() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct Post {
+                #[id]
+                pub id: i64,
+                pub votes: i64,
+                pub published_at: autumn_web::time::Timestamp,
+            }
+        },
+    );
+    for field in ["id", "votes", "published_at"] {
+        let expected = format!("pub const {field} : posts :: {field} = posts :: {field} ;");
+        assert!(
+            generated.contains(&expected),
+            "missing column const `{expected}` in: {generated}"
+        );
+    }
+    assert!(
+        generated.contains("non_upper_case_globals"),
+        "lower-case consts need the lint allowed on their impl: {generated}"
+    );
+}
+
+#[test]
+fn column_const_follows_a_renamed_column_and_keeps_the_field_name() {
+    let generated = column_const_expansion(
+        quote! { table = "articles" },
+        quote! {
+            pub struct Article {
+                #[id]
+                pub id: i64,
+                #[diesel(column_name = headline)]
+                pub title: String,
+            }
+        },
+    );
+    assert!(
+        generated.contains("pub const title : articles :: headline = articles :: headline ;"),
+        "the const takes the field name and aliases the renamed column: {generated}"
+    );
+}
+
+#[test]
+fn column_const_keeps_a_raw_identifier() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct Item {
+                #[id]
+                pub id: i64,
+                pub r#type: String,
+            }
+        },
+    );
+    assert!(
+        generated.contains("pub const r#type : items :: r#type = items :: r#type ;"),
+        "a raw field gives a raw const and a raw column: {generated}"
+    );
+}
+
+#[test]
+fn column_consts_false_emits_no_column_consts() {
+    let generated = column_const_expansion(
+        quote! { column_consts = false },
+        quote! {
+            pub struct Post {
+                #[id]
+                pub id: i64,
+                pub votes: i64,
+            }
+        },
+    );
+    assert!(
+        !generated.contains("pub const votes"),
+        "`column_consts = false` opts out: {generated}"
+    );
+}
+
+#[test]
+fn column_consts_argument_parses_true_and_false_and_refuses_other_values() {
+    let on = parse_attr_args(quote! { column_consts = true }).expect("true parses");
+    assert!(on.column_consts);
+    let off = parse_attr_args(quote! { column_consts = false }).expect("false parses");
+    assert!(!off.column_consts);
+    let default = parse_attr_args(TokenStream::new()).expect("empty parses");
+    assert!(default.column_consts, "column consts are on by default");
+    let err = parse_attr_args(quote! { column_consts = "no" }).expect_err("a string is refused");
+    assert!(err.to_string().contains("true"), "{err}");
+}
+
+#[test]
+fn a_field_with_a_reserved_name_gets_no_column_const() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct Employee {
+                #[id]
+                pub id: i64,
+                pub dependents: i32,
+                pub factory: String,
+                pub counter_caches: i32,
+                pub votes: i64,
+            }
+        },
+    );
+    // `Employee::dependents()` and `Employee::factory()` are framework items.
+    for reserved in ["dependents", "factory", "counter_caches"] {
+        assert!(
+            !generated.contains(&format!("pub const {reserved} :")),
+            "`{reserved}` is reserved: {generated}"
+        );
+    }
+    assert!(generated.contains("pub const votes :"), "{generated}");
+}
+
+#[test]
+fn every_reserved_const_name_is_sorted_and_unique() {
+    let names = super::columns::RESERVED_CONST_NAMES;
+    let mut sorted = names.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted, names, "keep the list sorted and unique");
+}
+
+#[test]
+fn no_column_const_skips_one_field_and_keeps_the_others() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct User {
+                #[id]
+                pub id: i64,
+                #[no_column_const]
+                pub role: String,
+                pub email: String,
+            }
+        },
+    );
+    assert!(
+        !generated.contains("pub const role :"),
+        "`#[no_column_const]` skips its field: {generated}"
+    );
+    assert!(generated.contains("pub const email :"), "{generated}");
+    assert!(generated.contains("pub const id :"), "{generated}");
+}
+
+#[test]
+fn no_column_const_never_reaches_the_diesel_derives() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct User {
+                #[id]
+                pub id: i64,
+                #[no_column_const]
+                pub role: String,
+            }
+        },
+    );
+    assert!(
+        !generated.contains("no_column_const"),
+        "the marker is stripped from every emitted struct: {generated}"
+    );
+}
