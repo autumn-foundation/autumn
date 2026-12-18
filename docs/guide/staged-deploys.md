@@ -675,8 +675,8 @@ those have a request count to compare against. A warning from a request the
 access log skips (an `/actuator` scrape) or with no request id at all (a
 background job) is tested against time instead: background work runs per
 replica, not per request, so one build logs it in as many minutes on a canary
-taking a tenth of the traffic as on stable. The time both logs cover, from the
-later first timestamp to the earlier last one, is cut into minutes, and each
+taking a tenth of the traffic as on stable. The wall-clock minutes both logs cover,
+from the later first timestamp to the earlier last one, are counted, and each
 family gets the same one-sided Fisher test on the minutes in which it was
 logged outside the access log, out of those minutes. A job that logs thirty
 lines in one run is one minute. So the same background warning on both
@@ -686,10 +686,10 @@ work logs, once a minute for half an hour, does:
 ```text
    logs     stable 0 WARN/ERROR events  canary 30  (1 family across both logs)
             1 frequent enough to test, each at p < 0.005
-            stable 0 canary 30 outside access-logged requests (background work, excluded routes), tested per minute over the 30 minutes both logs cover
+            stable 0 canary 30 outside access-logged requests (background work, excluded routes), tested per minute over the 31 minutes both logs cover
 
    ❌ LOUDER LOGS: the canary logs these more often than stable (per request, or per minute outside requests). Roll back.
-      ERROR shop::jobs  canary outside requests in 30 of 30 minutes, stable never  (p = 8.5e-18)
+      ERROR shop::jobs  canary outside requests in 30 of 31 minutes, stable never  (p = 6.9e-17)
         invoice export failed
 ```
 

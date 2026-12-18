@@ -27,10 +27,10 @@
 //!
 //! Those events are tested against time instead. Background work runs per
 //! replica, not per request, so one build logs it in as many minutes on a
-//! canary taking a tenth of the traffic as on stable. The time both logs
-//! cover (from the later first timestamp to the earlier last one, so a
-//! canary started late or a log cut short compares like with like) is cut
-//! into minutes, and each family is tested on "minutes in which it was
+//! canary taking a tenth of the traffic as on stable. The wall-clock
+//! minutes both logs cover (from the later first timestamp to the earlier
+//! last one, so a canary started late or a log cut short compares like with
+//! like) are counted, and each family is tested on "minutes in which it was
 //! logged outside the access log" out of those minutes, on each side. As
 //! with requests, a job that logs a burst of thirty lines in one run is one
 //! minute, not thirty. An event with no timestamp in that time is reported
@@ -809,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_meet_widen_and_cut_into_minutes() {
+    fn windows_meet_widen_and_count_minutes() {
         let window = Window::widen(Some(Window::widen(None, 100)), 10);
         assert_eq!(
             window,
@@ -818,10 +818,10 @@ mod tests {
                 end: 100
             }
         );
-        assert_eq!(window.minutes(), 2);
+        assert_eq!(window.minutes(), 91);
         assert_eq!(
-            (window.minute(10), window.minute(70), window.minute(101)),
-            (Some(0), Some(1), None)
+            (window.index(10), window.index(70), window.index(101)),
+            (Some(0), Some(60), None)
         );
         let other = Some(Window {
             start: 50,
@@ -845,5 +845,27 @@ mod tests {
             None
         );
         assert_eq!(Window::overlap(None, other), None);
+    }
+
+    #[test]
+    fn an_error_storm_keeps_one_entry_per_request_and_minute() {
+        // A hundred thousand background lines in two minutes, and a thousand in one
+        // request: counted in full, kept as three entries.
+        let mut storm = background(0, 30, EXPORT, &[]);
+        for i in 0..100_000 {
+            storm.push(&timed(EXPORT, 600 + i % 120));
+        }
+        let in_request = in_request(&timed(EXPORT, 900), "job-1");
+        for _ in 0..1_000 {
+            storm.push(&in_request);
+        }
+        let test = test(background(0, 30, EXPORT, &[]), storm, (1_000, 1_000));
+        assert_eq!(test.outside, [0, 100_001]);
+        let row = test
+            .rows
+            .iter()
+            .find(|row| row.unit == Unit::Minutes)
+            .unwrap();
+        assert_eq!(row.candidate, 3);
     }
 }

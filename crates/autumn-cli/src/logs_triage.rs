@@ -165,53 +165,94 @@ pub struct Family {
     requests: [Requests; 2],
 }
 
-/// The events behind a template or family, each with the request it was
-/// logged in, when it names one, and its time, when it carries one.
+/// When the events of one request (or the events with no request) were
+/// logged: how many fell in each minute, and how many had no timestamp.
+/// Repeated events in one minute share one entry, so an error storm costs
+/// one entry per minute, not one per line.
 #[derive(Debug, Default, Clone)]
-struct Requests {
-    /// Each event's request id as [`request_key`] keys it, and its time in
-    /// whole seconds since the Unix epoch.
-    events: Vec<(Option<u64>, Option<i64>)>,
+struct Times {
+    /// Events per minute since the Unix epoch.
+    minutes: HashMap<i64, u64>,
+    untimed: u64,
 }
 
-impl Requests {
-    fn add(&mut self, request: Option<&str>, at: Option<i64>) {
-        self.events.push((request.map(request_key), at));
+impl Times {
+    fn add(&mut self, minute: Option<i64>) {
+        match minute {
+            Some(minute) => *self.minutes.entry(minute).or_default() += 1,
+            None => self.untimed += 1,
+        }
     }
 
     fn merge(&mut self, other: Self) {
-        self.events.extend(other.events);
+        for (minute, count) in other.minutes {
+            *self.minutes.entry(minute).or_default() += count;
+        }
+        self.untimed += other.untimed;
+    }
+
+    fn events(&self) -> u64 {
+        self.minutes.values().sum::<u64>() + self.untimed
+    }
+
+    /// Adds the minutes of `window` these events fell in to `hit`, and
+    /// returns how many events fell in none of them.
+    fn tally(&self, window: Option<Window>, hit: &mut HashSet<u64>) -> u64 {
+        let mut untested = self.untimed;
+        for (&minute, &count) in &self.minutes {
+            match window.and_then(|window| window.index(minute)) {
+                Some(index) => {
+                    hit.insert(index);
+                }
+                None => untested += count,
+            }
+        }
+        untested
+    }
+}
+
+/// The events behind a template or family: by the request they were logged
+/// in, when they name one, and when.
+#[derive(Debug, Default, Clone)]
+struct Requests {
+    /// Each request id as [`request_key`] keys it.
+    ids: HashMap<u64, Times>,
+    /// Events without a request id.
+    loose: Times,
+}
+
+impl Requests {
+    fn add(&mut self, request: Option<&str>, minute: Option<i64>) {
+        match request {
+            Some(id) => self.ids.entry(request_key(id)).or_default().add(minute),
+            None => self.loose.add(minute),
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        for (id, times) in other.ids {
+            self.ids.entry(id).or_default().merge(times);
+        }
+        self.loose.merge(other.loose);
     }
 
     fn split(&self, access: &HashSet<u64>, window: Option<Window>) -> RequestSplit {
-        let mut inside = HashSet::new();
-        let mut outside = HashSet::new();
-        let mut loose = 0_u64;
+        let mut inside = 0_u64;
+        let mut outside = self.loose.events();
         let mut minutes = HashSet::new();
-        let mut untested = 0_u64;
-        for &(request, at) in &self.events {
-            match request {
-                Some(id) if access.contains(&id) => {
-                    inside.insert(id);
-                    continue;
-                }
-                Some(id) => {
-                    outside.insert(id);
-                }
-                None => loose += 1,
-            }
-            match window.zip(at).and_then(|(window, at)| window.minute(at)) {
-                Some(minute) => {
-                    minutes.insert(minute);
-                }
-                None => untested += 1,
+        let mut untested = self.loose.tally(window, &mut minutes);
+        for (id, times) in &self.ids {
+            if access.contains(id) {
+                inside += 1;
+            } else {
+                outside += 1;
+                untested += times.tally(window, &mut minutes);
             }
         }
-        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         RequestSplit {
-            inside: count(inside.len()),
-            outside: count(outside.len()).saturating_add(loose),
-            minutes: count(minutes.len()),
+            inside,
+            outside,
+            minutes: u64::try_from(minutes.len()).unwrap_or(u64::MAX),
             untested,
         }
     }
@@ -227,18 +268,17 @@ pub fn request_key(id: &str) -> u64 {
     hasher.finish()
 }
 
-/// A timestamp as whole seconds since the Unix epoch, when it is an RFC 3339
+/// A timestamp as whole minutes since the Unix epoch, when it is an RFC 3339
 /// instant (`2026-12-18T10:00:00.123Z`).
 #[must_use]
-pub fn epoch_second(timestamp: &str) -> Option<i64> {
+pub fn epoch_minute(timestamp: &str) -> Option<i64> {
     timestamp
         .parse::<jiff::Timestamp>()
         .ok()
-        .map(jiff::Timestamp::as_second)
+        .map(|at| at.as_second().div_euclid(60))
 }
 
-/// A stretch of time in whole seconds since the Unix epoch, both ends
-/// included, cut into minutes from its start.
+/// A stretch of wall-clock minutes since the Unix epoch, both ends included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
     pub start: i64,
@@ -246,16 +286,22 @@ pub struct Window {
 }
 
 impl Window {
-    /// The window holding `at` and everything already in `window`.
+    /// The window holding `minute` and everything already in `window`.
     #[must_use]
-    pub fn widen(window: Option<Self>, at: i64) -> Self {
-        window.map_or(Self { start: at, end: at }, |window| Self {
-            start: window.start.min(at),
-            end: window.end.max(at),
-        })
+    pub fn widen(window: Option<Self>, minute: i64) -> Self {
+        window.map_or(
+            Self {
+                start: minute,
+                end: minute,
+            },
+            |window| Self {
+                start: window.start.min(minute),
+                end: window.end.max(minute),
+            },
+        )
     }
 
-    /// The time both windows cover, when they meet.
+    /// The minutes both windows cover, when they meet.
     #[must_use]
     pub fn overlap(a: Option<Self>, b: Option<Self>) -> Option<Self> {
         let (a, b) = (a?, b?);
@@ -263,17 +309,17 @@ impl Window {
         (start <= end).then_some(Self { start, end })
     }
 
-    /// How many minutes the window is cut into, the last one maybe partial.
+    /// How many minutes the window holds.
     #[must_use]
     pub fn minutes(self) -> u64 {
-        u64::try_from((self.end - self.start) / 60 + 1).unwrap_or(u64::MAX)
+        u64::try_from(self.end - self.start + 1).unwrap_or(u64::MAX)
     }
 
-    /// Which minute of the window `at` falls in, when it falls in it.
+    /// Where `minute` falls in the window, from `0`, when it falls in it.
     #[must_use]
-    pub fn minute(self, at: i64) -> Option<u64> {
-        if (self.start..=self.end).contains(&at) {
-            u64::try_from((at - self.start) / 60).ok()
+    pub fn index(self, minute: i64) -> Option<u64> {
+        if (self.start..=self.end).contains(&minute) {
+            u64::try_from(minute - self.start).ok()
         } else {
             None
         }
@@ -711,7 +757,7 @@ impl Triager {
             return;
         };
         let time = if self.config.by_request {
-            event.timestamp.as_deref().and_then(epoch_second)
+            event.timestamp.as_deref().and_then(epoch_minute)
         } else {
             None
         };
