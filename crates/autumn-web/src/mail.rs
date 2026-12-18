@@ -2000,12 +2000,19 @@ impl Mailer {
             && let Some(store) = self.suppression.as_ref()
             && !mail.to.is_empty()
         {
+            // One store call for the whole recipient list, so a database store
+            // answers in one round trip, not one per recipient.
+            let recipients: Vec<&str> = mail.to.iter().map(String::as_str).collect();
+            let suppressed = store.is_suppressed_many(&recipients).await?;
             let mut kept: Vec<String> = Vec::with_capacity(mail.to.len());
             for recipient in &mail.to {
-                // The store canonicalizes internally; canonicalize here only for
-                // the log line, so delivered recipients cost no allocation.
-                if store.is_suppressed(recipient).await? {
-                    suppression::note_skip(&canonical_subscriber(recipient));
+                if suppressed.is_empty() {
+                    kept.push(recipient.clone());
+                    continue;
+                }
+                let key = canonical_subscriber(recipient);
+                if suppressed.contains(&key) {
+                    suppression::note_skip(&key);
                 } else {
                     kept.push(recipient.clone());
                 }
@@ -4252,6 +4259,7 @@ fn unsubscribe_error_html(detail: &str) -> String {
 /// `record_inbound` for why routing it here is a safe no-op rather than
 /// suppressing the wrong address.
 pub mod suppression {
+    use std::collections::HashSet;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
@@ -4292,7 +4300,7 @@ pub mod suppression {
     /// Persistent set of addresses that must not receive mail because they
     /// hard-bounced or filed a spam complaint.
     ///
-    /// All three methods canonicalize the address (strip any display name and
+    /// Every method canonicalizes the address (strip any display name and
     /// lowercase) so a suppression recorded as `Bounced@X.com` matches a later
     /// send to `Ada <bounced@x.com>`.
     pub trait SuppressionStore: Send + Sync {
@@ -4301,6 +4309,30 @@ pub mod suppression {
             &'a self,
             address: &'a str,
         ) -> Pin<Box<dyn Future<Output = Result<bool, MailError>> + Send + 'a>>;
+
+        /// Returns the canonical form of every address in `addresses` that
+        /// must not be delivered to.
+        ///
+        /// [`Mailer::send`](crate::mail::Mailer::send) calls this once per
+        /// message instead of [`is_suppressed`](Self::is_suppressed) once per
+        /// recipient, so a database store answers a send to N recipients in one
+        /// round trip. The default calls `is_suppressed` for each address in
+        /// order and stops at the first error, so a store that does not
+        /// override it behaves as before.
+        fn is_suppressed_many<'a>(
+            &'a self,
+            addresses: &'a [&'a str],
+        ) -> Pin<Box<dyn Future<Output = Result<HashSet<String>, MailError>> + Send + 'a>> {
+            Box::pin(async move {
+                let mut suppressed = HashSet::new();
+                for &address in addresses {
+                    if self.is_suppressed(address).await? {
+                        suppressed.insert(canonical_subscriber(address));
+                    }
+                }
+                Ok(suppressed)
+            })
+        }
 
         /// Record `address` on the suppression list (idempotent). A repeat call
         /// with a different `reason` updates the recorded reason.
@@ -4385,6 +4417,23 @@ pub mod suppression {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .contains_key(&key))
+            })
+        }
+
+        fn is_suppressed_many<'a>(
+            &'a self,
+            addresses: &'a [&'a str],
+        ) -> Pin<Box<dyn Future<Output = Result<HashSet<String>, MailError>> + Send + 'a>> {
+            Box::pin(async move {
+                let entries = self
+                    .entries
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                Ok(addresses
+                    .iter()
+                    .map(|address| canonical_subscriber(address))
+                    .filter(|key| entries.contains_key(key))
+                    .collect())
             })
         }
 
@@ -4522,6 +4571,7 @@ pub mod suppression {
 
     #[cfg(feature = "postgres")]
     mod pg {
+        use std::collections::HashSet;
         use std::future::Future;
         use std::pin::Pin;
 
@@ -4599,6 +4649,46 @@ pub mod suppression {
                             MailError::RuntimeUnavailable(format!("suppression query: {e}"))
                         })?;
                     Ok(count > 0)
+                })
+            }
+
+            fn is_suppressed_many<'a>(
+                &'a self,
+                addresses: &'a [&'a str],
+            ) -> Pin<Box<dyn Future<Output = Result<HashSet<String>, MailError>> + Send + 'a>>
+            {
+                // Postgres binds the whole list as one `= ANY($1)` array, so a
+                // send is one statement. The chunk only bounds a pathological
+                // list, as `DbSuppressionStore::is_suppressed_many` does.
+                const CHUNK_SIZE: usize = 50_000;
+                Box::pin(async move {
+                    let mut keys: Vec<String> = Vec::with_capacity(addresses.len());
+                    let mut seen: HashSet<String> = HashSet::with_capacity(addresses.len());
+                    for address in addresses {
+                        let key = canonical_subscriber(address);
+                        if seen.insert(key.clone()) {
+                            keys.push(key);
+                        }
+                    }
+                    let mut suppressed = HashSet::new();
+                    if keys.is_empty() {
+                        return Ok(suppressed);
+                    }
+                    let mut conn = self.pool.get().await.map_err(|e| {
+                        MailError::RuntimeUnavailable(format!("suppression pool: {e}"))
+                    })?;
+                    for chunk in keys.chunks(CHUNK_SIZE) {
+                        let hits: Vec<String> = mail_suppressions::table
+                            .filter(mail_suppressions::address.eq_any(chunk))
+                            .select(mail_suppressions::address)
+                            .load(&mut conn)
+                            .await
+                            .map_err(|e| {
+                                MailError::RuntimeUnavailable(format!("suppression query: {e}"))
+                            })?;
+                        suppressed.extend(hits);
+                    }
+                    Ok(suppressed)
                 })
             }
 
@@ -6544,6 +6634,238 @@ mod tests {
             2,
             "only the two non-suppressed recipients are delivered"
         );
+    }
+
+    use suppression::SuppressionStore as _;
+
+    /// A bounce store that records which trait method `send` called.
+    struct CountingBounceStore {
+        inner: suppression::InMemorySuppressionStore,
+        batched: bool,
+        is_suppressed_calls: std::sync::atomic::AtomicUsize,
+        is_suppressed_many_calls: std::sync::atomic::AtomicUsize,
+        fail_on: Option<String>,
+    }
+
+    impl CountingBounceStore {
+        fn new(batched: bool) -> Self {
+            Self {
+                inner: suppression::InMemorySuppressionStore::new(),
+                batched,
+                is_suppressed_calls: std::sync::atomic::AtomicUsize::new(0),
+                is_suppressed_many_calls: std::sync::atomic::AtomicUsize::new(0),
+                fail_on: None,
+            }
+        }
+    }
+
+    impl suppression::SuppressionStore for CountingBounceStore {
+        fn is_suppressed<'a>(
+            &'a self,
+            address: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<bool, MailError>> + Send + 'a>> {
+            self.is_suppressed_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if self.fail_on.as_deref() == Some(address) {
+                    return Err(MailError::RuntimeUnavailable("store down".to_owned()));
+                }
+                self.inner.is_suppressed(address).await
+            })
+        }
+
+        fn is_suppressed_many<'a>(
+            &'a self,
+            addresses: &'a [&'a str],
+        ) -> Pin<
+            Box<
+                dyn Future<Output = Result<std::collections::HashSet<String>, MailError>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            if !self.batched {
+                // Run the trait's provided loop, which calls `is_suppressed`.
+                struct Unbatched<'s>(&'s CountingBounceStore);
+                impl suppression::SuppressionStore for Unbatched<'_> {
+                    fn is_suppressed<'a>(
+                        &'a self,
+                        address: &'a str,
+                    ) -> Pin<Box<dyn Future<Output = Result<bool, MailError>> + Send + 'a>>
+                    {
+                        self.0.is_suppressed(address)
+                    }
+                    fn suppress<'a>(
+                        &'a self,
+                        _: &'a str,
+                        _: suppression::SuppressionReason,
+                    ) -> Pin<Box<dyn Future<Output = Result<(), MailError>> + Send + 'a>>
+                    {
+                        Box::pin(async { Ok(()) })
+                    }
+                    fn unsuppress<'a>(
+                        &'a self,
+                        _: &'a str,
+                    ) -> Pin<Box<dyn Future<Output = Result<(), MailError>> + Send + 'a>>
+                    {
+                        Box::pin(async { Ok(()) })
+                    }
+                }
+                return Box::pin(
+                    async move { Unbatched(self).is_suppressed_many(addresses).await },
+                );
+            }
+            self.is_suppressed_many_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.is_suppressed_many(addresses)
+        }
+
+        fn suppress<'a>(
+            &'a self,
+            address: &'a str,
+            reason: suppression::SuppressionReason,
+        ) -> Pin<Box<dyn Future<Output = Result<(), MailError>> + Send + 'a>> {
+            self.inner.suppress(address, reason)
+        }
+
+        fn unsuppress<'a>(
+            &'a self,
+            address: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<(), MailError>> + Send + 'a>> {
+            self.inner.unsuppress(address)
+        }
+    }
+
+    fn bounce_mail(to: &[&str]) -> Mail {
+        let mut builder = Mail::builder().from("from@example.com");
+        for address in to {
+            builder = builder.to(*address);
+        }
+        builder
+            .subject("Team update")
+            .text("hello")
+            .build()
+            .unwrap()
+    }
+
+    fn delivered_to(sent: &Arc<std::sync::Mutex<Vec<Mail>>>) -> Vec<String> {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .flat_map(|mail| mail.to.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn send_checks_bounce_suppression_in_one_call_for_every_recipient() {
+        let store = Arc::new(CountingBounceStore::new(true));
+        store
+            .suppress(
+                "bounced@example.com",
+                suppression::SuppressionReason::HardBounce,
+            )
+            .await
+            .unwrap();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mailer = Mailer::with_transport(CapturingTransport { sent: sent.clone() })
+            .with_suppression(suppression::SuppressionStoreHandle::from_arc(store.clone()));
+        let skips_before = suppression::suppressed_skips();
+
+        mailer
+            .send(bounce_mail(&[
+                "first@example.com",
+                "Ada <Bounced@Example.com>",
+                "third@example.com",
+                "bounced@example.com",
+                "first@example.com",
+            ]))
+            .await
+            .unwrap();
+
+        assert_eq!(store.is_suppressed_many_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(store.is_suppressed_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            delivered_to(&sent),
+            [
+                "first@example.com",
+                "third@example.com",
+                "first@example.com"
+            ],
+            "kept recipients stay in order, duplicates included"
+        );
+        assert!(
+            suppression::suppressed_skips() >= skips_before + 2,
+            "each suppressed occurrence is counted"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_store_without_a_batch_override_still_filters_every_recipient() {
+        let store = Arc::new(CountingBounceStore::new(false));
+        store
+            .suppress(
+                "bounced@example.com",
+                suppression::SuppressionReason::Complaint,
+            )
+            .await
+            .unwrap();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mailer = Mailer::with_transport(CapturingTransport { sent: sent.clone() })
+            .with_suppression(suppression::SuppressionStoreHandle::from_arc(store.clone()));
+
+        mailer
+            .send(bounce_mail(&[
+                "a@example.com",
+                "BOUNCED@example.com",
+                "b@example.com",
+            ]))
+            .await
+            .unwrap();
+
+        assert_eq!(store.is_suppressed_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(delivered_to(&sent), ["a@example.com", "b@example.com"]);
+
+        let err = mailer
+            .send(bounce_mail(&["Bounced <bounced@example.com>"]))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, MailError::AllRecipientsSuppressed), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_bounce_store_error_fails_the_send_before_any_delivery() {
+        let mut store = CountingBounceStore::new(false);
+        store.fail_on = Some("second@example.com".to_owned());
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mailer = Mailer::with_transport(CapturingTransport { sent: sent.clone() })
+            .with_suppression(suppression::SuppressionStoreHandle::new(store));
+
+        let result = mailer
+            .send(bounce_mail(&[
+                "first@example.com",
+                "second@example.com",
+                "third@example.com",
+            ]))
+            .await;
+
+        assert!(result.is_err());
+        assert!(sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn in_memory_bounce_store_answers_a_batch_with_canonical_addresses() {
+        let store = suppression::InMemorySuppressionStore::new();
+        store
+            .suppress("Bounced@X.com", suppression::SuppressionReason::Manual)
+            .await
+            .unwrap();
+        let hits = store
+            .is_suppressed_many(&["Ada <bounced@x.com>", "ok@x.com", "BOUNCED@x.com"])
+            .await
+            .unwrap();
+        assert_eq!(
+            hits,
+            std::collections::HashSet::from(["bounced@x.com".to_owned()])
+        );
+        assert!(store.is_suppressed_many(&[]).await.unwrap().is_empty());
     }
 
     /// #2351 item 7: the replay mailer answers from the tape, and refuses a
