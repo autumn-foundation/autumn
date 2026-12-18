@@ -6638,39 +6638,60 @@ mod tests {
 
     use suppression::SuppressionStore as _;
 
-    /// A bounce store that records which trait method `send` called.
-    struct CountingBounceStore {
+    /// A bounce store with only the required methods, so `send` goes through
+    /// the trait's provided `is_suppressed_many`.
+    #[derive(Default)]
+    struct PerAddressStore {
         inner: suppression::InMemorySuppressionStore,
-        batched: bool,
-        is_suppressed_calls: std::sync::atomic::AtomicUsize,
-        is_suppressed_many_calls: std::sync::atomic::AtomicUsize,
+        calls: std::sync::atomic::AtomicUsize,
         fail_on: Option<String>,
     }
 
-    impl CountingBounceStore {
-        fn new(batched: bool) -> Self {
-            Self {
-                inner: suppression::InMemorySuppressionStore::new(),
-                batched,
-                is_suppressed_calls: std::sync::atomic::AtomicUsize::new(0),
-                is_suppressed_many_calls: std::sync::atomic::AtomicUsize::new(0),
-                fail_on: None,
-            }
-        }
-    }
-
-    impl suppression::SuppressionStore for CountingBounceStore {
+    impl suppression::SuppressionStore for PerAddressStore {
         fn is_suppressed<'a>(
             &'a self,
             address: &'a str,
         ) -> Pin<Box<dyn Future<Output = Result<bool, MailError>> + Send + 'a>> {
-            self.is_suppressed_calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
                 if self.fail_on.as_deref() == Some(address) {
                     return Err(MailError::RuntimeUnavailable("store down".to_owned()));
                 }
                 self.inner.is_suppressed(address).await
             })
+        }
+
+        fn suppress<'a>(
+            &'a self,
+            address: &'a str,
+            reason: suppression::SuppressionReason,
+        ) -> Pin<Box<dyn Future<Output = Result<(), MailError>> + Send + 'a>> {
+            self.inner.suppress(address, reason)
+        }
+
+        fn unsuppress<'a>(
+            &'a self,
+            address: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<(), MailError>> + Send + 'a>> {
+            self.inner.unsuppress(address)
+        }
+    }
+
+    /// A bounce store that answers a batch and counts both lookup methods.
+    #[derive(Default)]
+    struct BatchedStore {
+        inner: suppression::InMemorySuppressionStore,
+        single_calls: std::sync::atomic::AtomicUsize,
+        batch_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl suppression::SuppressionStore for BatchedStore {
+        fn is_suppressed<'a>(
+            &'a self,
+            address: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<bool, MailError>> + Send + 'a>> {
+            self.single_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.is_suppressed(address)
         }
 
         fn is_suppressed_many<'a>(
@@ -6683,38 +6704,7 @@ mod tests {
                     + 'a,
             >,
         > {
-            if !self.batched {
-                // Run the trait's provided loop, which calls `is_suppressed`.
-                struct Unbatched<'s>(&'s CountingBounceStore);
-                impl suppression::SuppressionStore for Unbatched<'_> {
-                    fn is_suppressed<'a>(
-                        &'a self,
-                        address: &'a str,
-                    ) -> Pin<Box<dyn Future<Output = Result<bool, MailError>> + Send + 'a>>
-                    {
-                        self.0.is_suppressed(address)
-                    }
-                    fn suppress<'a>(
-                        &'a self,
-                        _: &'a str,
-                        _: suppression::SuppressionReason,
-                    ) -> Pin<Box<dyn Future<Output = Result<(), MailError>> + Send + 'a>>
-                    {
-                        Box::pin(async { Ok(()) })
-                    }
-                    fn unsuppress<'a>(
-                        &'a self,
-                        _: &'a str,
-                    ) -> Pin<Box<dyn Future<Output = Result<(), MailError>> + Send + 'a>>
-                    {
-                        Box::pin(async { Ok(()) })
-                    }
-                }
-                return Box::pin(
-                    async move { Unbatched(self).is_suppressed_many(addresses).await },
-                );
-            }
-            self.is_suppressed_many_calls.fetch_add(1, Ordering::SeqCst);
+            self.batch_calls.fetch_add(1, Ordering::SeqCst);
             self.inner.is_suppressed_many(addresses)
         }
 
@@ -6756,7 +6746,7 @@ mod tests {
 
     #[tokio::test]
     async fn send_checks_bounce_suppression_in_one_call_for_every_recipient() {
-        let store = Arc::new(CountingBounceStore::new(true));
+        let store = Arc::new(BatchedStore::default());
         store
             .suppress(
                 "bounced@example.com",
@@ -6780,8 +6770,8 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(store.is_suppressed_many_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(store.is_suppressed_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(store.batch_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(store.single_calls.load(Ordering::SeqCst), 0);
         assert_eq!(
             delivered_to(&sent),
             [
@@ -6795,11 +6785,23 @@ mod tests {
             suppression::suppressed_skips() >= skips_before + 2,
             "each suppressed occurrence is counted"
         );
+
+        // Lifting the suppression delivers again, still in one call.
+        store.unsuppress("BOUNCED@example.com").await.unwrap();
+        mailer
+            .send(bounce_mail(&["bounced@example.com"]))
+            .await
+            .unwrap();
+        assert_eq!(store.batch_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            delivered_to(&sent).last().map(String::as_str),
+            Some("bounced@example.com")
+        );
     }
 
     #[tokio::test]
     async fn a_store_without_a_batch_override_still_filters_every_recipient() {
-        let store = Arc::new(CountingBounceStore::new(false));
+        let store = Arc::new(PerAddressStore::default());
         store
             .suppress(
                 "bounced@example.com",
@@ -6820,7 +6822,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(store.is_suppressed_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(store.calls.load(Ordering::SeqCst), 3);
         assert_eq!(delivered_to(&sent), ["a@example.com", "b@example.com"]);
 
         let err = mailer
@@ -6828,12 +6830,24 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, MailError::AllRecipientsSuppressed), "{err:?}");
+
+        store.unsuppress("bounced@example.com").await.unwrap();
+        mailer
+            .send(bounce_mail(&["bounced@example.com"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            delivered_to(&sent).last().map(String::as_str),
+            Some("bounced@example.com")
+        );
     }
 
     #[tokio::test]
     async fn a_bounce_store_error_fails_the_send_before_any_delivery() {
-        let mut store = CountingBounceStore::new(false);
-        store.fail_on = Some("second@example.com".to_owned());
+        let store = PerAddressStore {
+            fail_on: Some("second@example.com".to_owned()),
+            ..PerAddressStore::default()
+        };
         let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mailer = Mailer::with_transport(CapturingTransport { sent: sent.clone() })
             .with_suppression(suppression::SuppressionStoreHandle::new(store));
