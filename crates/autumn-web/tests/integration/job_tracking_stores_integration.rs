@@ -682,6 +682,9 @@ mod pg_clock_skew {
         assert!(store.get("forever").await.expect("get").is_some());
     }
 
+    /// A statement's name and a test that picks out its prepared text.
+    type StatementCheck = (&'static str, fn(&str) -> bool);
+
     #[derive(diesel::QueryableByName)]
     struct PreparedText {
         #[diesel(sql_type = diesel::sql_types::Text)]
@@ -738,7 +741,7 @@ mod pg_clock_skew {
                 .into_iter()
                 .map(|row| row.statement)
                 .collect();
-        let checks: [(&str, fn(&str) -> bool); 5] = [
+        let checks: [StatementCheck; 5] = [
             ("create", |s| {
                 s.starts_with("INSERT INTO autumn_job_tracking")
             }),
