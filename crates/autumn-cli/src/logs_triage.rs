@@ -165,38 +165,54 @@ pub struct Family {
     requests: [Requests; 2],
 }
 
-/// The requests that logged a template or family.
+/// The events behind a template or family, each with the request it was
+/// logged in, when it names one, and its time, when it carries one.
 #[derive(Debug, Default, Clone)]
 struct Requests {
-    /// Each request id as [`request_key`] keys it.
-    ids: HashSet<u64>,
-    /// Events without a request id.
-    loose: u64,
+    /// Each event's request id as [`request_key`] keys it, and its time in
+    /// whole seconds since the Unix epoch.
+    events: Vec<(Option<u64>, Option<i64>)>,
 }
 
 impl Requests {
-    fn add(&mut self, request: Option<&str>) {
-        match request {
-            Some(id) => {
-                self.ids.insert(request_key(id));
-            }
-            None => self.loose += 1,
-        }
+    fn add(&mut self, request: Option<&str>, at: Option<i64>) {
+        self.events.push((request.map(request_key), at));
     }
 
     fn merge(&mut self, other: Self) {
-        self.ids.extend(other.ids);
-        self.loose += other.loose;
+        self.events.extend(other.events);
     }
 
-    fn split(&self, access: &HashSet<u64>) -> RequestSplit {
-        let inside = self.ids.iter().filter(|id| access.contains(id)).count();
-        let outside = self.ids.len() - inside;
+    fn split(&self, access: &HashSet<u64>, window: Option<Window>) -> RequestSplit {
+        let mut inside = HashSet::new();
+        let mut outside = HashSet::new();
+        let mut loose = 0_u64;
+        let mut minutes = HashSet::new();
+        let mut untested = 0_u64;
+        for &(request, at) in &self.events {
+            match request {
+                Some(id) if access.contains(&id) => {
+                    inside.insert(id);
+                    continue;
+                }
+                Some(id) => {
+                    outside.insert(id);
+                }
+                None => loose += 1,
+            }
+            match window.zip(at).and_then(|(window, at)| window.minute(at)) {
+                Some(minute) => {
+                    minutes.insert(minute);
+                }
+                None => untested += 1,
+            }
+        }
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         RequestSplit {
-            inside: u64::try_from(inside).unwrap_or(u64::MAX),
-            outside: u64::try_from(outside)
-                .unwrap_or(u64::MAX)
-                .saturating_add(self.loose),
+            inside: count(inside.len()),
+            outside: count(outside.len()).saturating_add(loose),
+            minutes: count(minutes.len()),
+            untested,
         }
     }
 }
@@ -211,6 +227,59 @@ pub fn request_key(id: &str) -> u64 {
     hasher.finish()
 }
 
+/// A timestamp as whole seconds since the Unix epoch, when it is an RFC 3339
+/// instant (`2026-12-18T10:00:00.123Z`).
+#[must_use]
+pub fn epoch_second(timestamp: &str) -> Option<i64> {
+    timestamp
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_second)
+}
+
+/// A stretch of time in whole seconds since the Unix epoch, both ends
+/// included, cut into minutes from its start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub start: i64,
+    pub end: i64,
+}
+
+impl Window {
+    /// The window holding `at` and everything already in `window`.
+    #[must_use]
+    pub fn widen(window: Option<Self>, at: i64) -> Self {
+        window.map_or(Self { start: at, end: at }, |window| Self {
+            start: window.start.min(at),
+            end: window.end.max(at),
+        })
+    }
+
+    /// The time both windows cover, when they meet.
+    #[must_use]
+    pub fn overlap(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        let (a, b) = (a?, b?);
+        let (start, end) = (a.start.max(b.start), a.end.min(b.end));
+        (start <= end).then_some(Self { start, end })
+    }
+
+    /// How many minutes the window is cut into, the last one maybe partial.
+    #[must_use]
+    pub fn minutes(self) -> u64 {
+        u64::try_from((self.end - self.start) / 60 + 1).unwrap_or(u64::MAX)
+    }
+
+    /// Which minute of the window `at` falls in, when it falls in it.
+    #[must_use]
+    pub fn minute(self, at: i64) -> Option<u64> {
+        if (self.start..=self.end).contains(&at) {
+            u64::try_from((at - self.start) / 60).ok()
+        } else {
+            None
+        }
+    }
+}
+
 /// How the events of a family in one log fall against the log's
 /// access-log requests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -221,19 +290,28 @@ pub struct RequestSplit {
     /// scrape, say), plus events with no request id at all (a background
     /// job). There is no request count to compare these against.
     pub outside: u64,
+    /// The minutes of the window in which an event outside the access log
+    /// logged the family, each counted once.
+    pub minutes: u64,
+    /// Events outside the access log with no timestamp in the window.
+    pub untested: u64,
 }
 
 impl Family {
-    /// How the family's requests in each log, `[baseline, candidate]`, fall
+    /// How the family's events in each log, `[baseline, candidate]`, fall
     /// against that log's access-logged request ids (as [`request_key`]
-    /// keys them), when the triage kept request ids
-    /// ([`TriageConfig::by_request`]). A request that logged the family ten
-    /// times counts once.
+    /// keys them) and, outside them, against the minutes of `window`, when
+    /// the triage kept request ids ([`TriageConfig::by_request`]). A request
+    /// that logged the family ten times counts once, and so does a minute.
     #[must_use]
-    pub fn request_sides(&self, access: [&HashSet<u64>; 2]) -> [RequestSplit; 2] {
+    pub fn request_sides(
+        &self,
+        access: [&HashSet<u64>; 2],
+        window: Option<Window>,
+    ) -> [RequestSplit; 2] {
         [
-            self.requests[0].split(access[0]),
-            self.requests[1].split(access[1]),
+            self.requests[0].split(access[0], window),
+            self.requests[1].split(access[1], window),
         ]
     }
 }
@@ -259,8 +337,9 @@ pub struct TriageConfig {
     pub min_level: Level,
     pub similarity: f64,
     pub max_templates: usize,
-    /// Keep the request ids of each template's events, so
-    /// [`Family::request_sides`] can count requests rather than lines.
+    /// Keep the request id and time of each template's events, and the
+    /// span of the log's timestamps, so [`Family::request_sides`] can count
+    /// requests and minutes rather than lines.
     pub by_request: bool,
 }
 
@@ -601,6 +680,9 @@ pub struct Triager {
     lines: u64,
     events: u64,
     overflow: u64,
+    /// The first and last timestamp of the log's events at any level, when
+    /// `by_request`.
+    span: Option<Window>,
 }
 
 impl Triager {
@@ -614,6 +696,7 @@ impl Triager {
             lines: 0,
             events: 0,
             overflow: 0,
+            span: None,
         }
     }
 
@@ -627,6 +710,14 @@ impl Triager {
         let Some(event) = parse_event(trimmed) else {
             return;
         };
+        let time = if self.config.by_request {
+            event.timestamp.as_deref().and_then(epoch_second)
+        } else {
+            None
+        };
+        if let Some(time) = time {
+            self.span = Some(Window::widen(self.span, time));
+        }
         if event.level < self.config.min_level {
             return;
         }
@@ -641,14 +732,14 @@ impl Triager {
             let tally = &mut self.tallies[at];
             tally.count += 1;
             if self.config.by_request {
-                tally.requests[0].add(request);
+                tally.requests[0].add(request, time);
             }
             tally.last = seen;
         } else if self.tallies.len() < self.config.max_templates {
             self.index.insert(key.clone(), self.tallies.len());
             let mut requests = [Requests::default(), Requests::default()];
             if self.config.by_request {
-                requests[0].add(request);
+                requests[0].add(request, time);
             }
             self.tallies.push(Tally {
                 level: key.0,
@@ -690,8 +781,20 @@ pub struct Pair {
     pub events: [u64; 2],
     /// Events whose template was past the cap, `[baseline, candidate]`.
     pub overflow: [u64; 2],
+    /// The first and last timestamp of each log, `[baseline, candidate]`,
+    /// when the triage kept them ([`TriageConfig::by_request`]).
+    pub spans: [Option<Window>; 2],
     /// By total count; [`Family::request_sides`] splits each by log.
     pub families: Vec<Family>,
+}
+
+impl Pair {
+    /// The time both logs cover, from the first to the last timestamp of
+    /// each, when both carry timestamps and the two stretches meet.
+    #[must_use]
+    pub fn overlap(&self) -> Option<Window> {
+        Window::overlap(self.spans[0], self.spans[1])
+    }
 }
 
 /// Groups the templates of two logs into one set of families.
@@ -709,6 +812,7 @@ pub fn group_pair(baseline: Triager, candidate: Triager, similarity: f64) -> Pai
         mut tallies,
         events: baseline_events,
         overflow: baseline_overflow,
+        span: baseline_span,
         ..
     } = baseline;
     for tally in candidate.tallies {
@@ -736,6 +840,7 @@ pub fn group_pair(baseline: Triager, candidate: Triager, similarity: f64) -> Pai
         max_templates: config.max_templates,
         events: [baseline_events, candidate.events],
         overflow: [baseline_overflow, candidate.overflow],
+        spans: [baseline_span, candidate.span],
         families: group(tallies, similarity),
     }
 }

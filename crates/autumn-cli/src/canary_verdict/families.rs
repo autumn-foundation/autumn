@@ -16,21 +16,39 @@
 //! by its `request_id` (Autumn's JSON log carries it on the request span, and
 //! tracing's compact and full text formats as a `request_id=` span field).
 //!
-//! Only requests the access log recorded are tested, out of the access-log
+//! Requests the access log recorded are tested out of the access-log
 //! requests that carry an id: both counts then come from one population.
-//! The rest of a family's events have nothing to be counted against: an event
-//! in a request the access log skips (an `/actuator` scrape that warns on
-//! every hit) or with no request id at all (a background job, or the pretty
-//! format, which writes spans on lines of their own). Those are reported as
-//! outside the access log and not tested: twenty scrape warnings on each side
-//! are not twenty failed requests out of the canary's hundred.
+//! The rest of a family's events cannot be counted against requests: an
+//! event in a request the access log skips (an `/actuator` scrape that warns
+//! on every hit) or with no request id at all (a background job, or the
+//! pretty format, which writes spans on lines of their own). Twenty scrape
+//! warnings on each side are not twenty failed requests out of the canary's
+//! hundred.
 //!
-//! The test is the one-sided Fisher exact test of `--errors`
-//! ([`super::errors::fisher_greater`]) on "requests that logged the family"
-//! out of each log's requests. A family stable never logged is the extreme
-//! case.
+//! Those events are tested against time instead. Background work runs per
+//! replica, not per request, so one build logs it in as many minutes on a
+//! canary taking a tenth of the traffic as on stable. The time both logs
+//! cover (from the later first timestamp to the earlier last one, so a
+//! canary started late or a log cut short compares like with like) is cut
+//! into minutes, and each family is tested on "minutes in which it was
+//! logged outside the access log" out of those minutes, on each side. As
+//! with requests, a job that logs a burst of thirty lines in one run is one
+//! minute, not thirty. An event with no timestamp in that time is reported
+//! as not tested.
 //!
-//! Every family seen in either log is a test, so the significance is split
+//! The minute test assumes each log holds as many replicas as the other, or
+//! stable more: a canary log merged from three replicas against one stable
+//! replica logs per-replica work three times as often. A fleet-coordinated
+//! `#[scheduled]` task that runs on one replica at a time lands on one side
+//! only; one that warns every minute and lands on the canary fails it.
+//!
+//! Both tests are the one-sided Fisher exact test of `--errors`
+//! ([`super::errors::fisher_greater`]) on "requests (or minutes) that logged
+//! the family" out of each log's requests (or the shared minutes). A family
+//! stable never logged is the extreme case.
+//!
+//! Every family seen in either log is a test, and so is every family logged
+//! outside the access log in the shared minutes, so the significance is split
 //! over them, with Tarone's refinement of Bonferroni: a family too rare to
 //! ever be significant (one event, at any traffic share) cannot raise a false
 //! alarm, so it is not counted in the split. Whether a family can reach a
@@ -43,29 +61,65 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use crate::logs_triage::{Level, Pair};
+use crate::logs_triage::{Family, Level, Pair, Window};
 
 use super::errors::{fisher_greater, fmt_p, fmt_significance};
 
-/// One family and how often each side logged it.
+/// What a family's events are counted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    /// Access-logged requests that logged the family.
+    Requests,
+    /// Minutes of the time both logs cover in which the family was logged
+    /// outside the access log (background work, excluded routes).
+    Minutes,
+}
+
+/// One family and how often each side logged it, in one [`Unit`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct FamilyRow {
     pub level: Level,
     pub target: String,
     pub template: String,
     pub site: Option<String>,
-    /// Canary requests that logged the family.
+    pub unit: Unit,
+    /// Canary requests (or minutes) that logged the family.
     pub candidate: u64,
-    /// Stable requests that logged the family.
+    /// Stable requests (or minutes) that logged the family.
     pub baseline: u64,
-    /// Whether stable never logged the family.
+    /// Whether stable never logged the family in this unit.
     pub new: bool,
-    /// The chance, under one shared rate per request, of the canary holding
-    /// at least `candidate` of the requests that logged the family.
+    /// The chance, under one shared rate per request (or minute), of the
+    /// canary holding at least `candidate` of the requests (or minutes)
+    /// that logged the family.
     pub p_value: f64,
-    /// The smallest p-value the family's request count allows, reached when
-    /// the canary holds as many of them as it can.
+    /// The smallest p-value the family's count allows, reached when the
+    /// canary holds as many of them as it can.
     pub min_p_value: f64,
+}
+
+impl FamilyRow {
+    /// The row of `family` with `[baseline, candidate]` hits out of
+    /// `exposure` requests or minutes on each side.
+    fn new(
+        family: &Family,
+        unit: Unit,
+        [baseline, candidate]: [u64; 2],
+        exposure: [u64; 2],
+    ) -> Self {
+        Self {
+            level: family.level,
+            target: family.target.clone(),
+            template: family.template.clone(),
+            site: family.site.clone(),
+            unit,
+            candidate,
+            baseline,
+            new: baseline == 0,
+            p_value: fisher_greater(baseline, exposure[0], candidate, exposure[1]),
+            min_p_value: min_fisher(baseline + candidate, exposure[0], exposure[1]),
+        }
+    }
 }
 
 /// Every canary family, tested against stable's.
@@ -78,8 +132,13 @@ pub struct FamilyTest {
     pub baseline_events: u64,
     pub candidate_events: u64,
     /// Requests outside the access log, and events with no request id, that
-    /// logged a family, `[baseline, candidate]`: reported, not tested.
+    /// logged a family, `[baseline, candidate]`: tested per minute.
     pub outside: [u64; 2],
+    /// The time both logs cover, when both carry timestamps and meet.
+    pub window: Option<Window>,
+    /// Events outside the access log with no timestamp in `window`,
+    /// `[baseline, candidate]`: reported, not tested.
+    pub untested: [u64; 2],
     /// Every family of either log, most events first.
     pub rows: Vec<FamilyRow>,
     /// The significance of the whole group of family tests.
@@ -91,57 +150,67 @@ pub struct FamilyTest {
 
 impl FamilyTest {
     /// Tests each family of `pair` on the requests each log's access log
-    /// recorded: `access` holds the access-log request ids of each log,
-    /// `[baseline, candidate]`, as [`crate::logs_triage::request_key`] keys
-    /// them, and their counts are the exposure.
+    /// recorded, and outside them on the minutes both logs cover: `access`
+    /// holds the access-log request ids of each log, `[baseline,
+    /// candidate]`, as [`crate::logs_triage::request_key`] keys them, and
+    /// their counts are the exposure.
     #[must_use]
     pub fn compare(pair: &Pair, access: [&HashSet<u64>; 2], significance: f64) -> Self {
         let count = |ids: &HashSet<u64>| u64::try_from(ids.len()).unwrap_or(u64::MAX);
-        let (baseline_requests, candidate_requests) = (count(access[0]), count(access[1]));
+        let requests = [count(access[0]), count(access[1])];
+        let window = pair.overlap();
+        let minutes = window.map_or(0, Window::minutes);
         let mut outside = [0_u64; 2];
-        let rows: Vec<FamilyRow> = pair
-            .families
-            .iter()
-            .map(|family| {
-                let sides = family.request_sides(access);
-                for (total, side) in outside.iter_mut().zip(sides) {
-                    *total = total.saturating_add(side.outside);
-                }
-                let [baseline, candidate] = sides.map(|side| side.inside);
-                FamilyRow {
-                    level: family.level,
-                    target: family.target.clone(),
-                    template: family.template.clone(),
-                    site: family.site.clone(),
-                    candidate,
-                    baseline,
-                    new: baseline == 0,
-                    p_value: fisher_greater(
-                        baseline,
-                        baseline_requests,
-                        candidate,
-                        candidate_requests,
-                    ),
-                    min_p_value: min_fisher(
-                        baseline + candidate,
-                        baseline_requests,
-                        candidate_requests,
-                    ),
-                }
-            })
-            .collect();
+        let mut untested = [0_u64; 2];
+        let mut rows = Vec::new();
+        for family in &pair.families {
+            let sides = family.request_sides(access, window);
+            for (i, side) in sides.iter().enumerate() {
+                outside[i] = outside[i].saturating_add(side.outside);
+                untested[i] = untested[i].saturating_add(side.untested);
+            }
+            rows.push(FamilyRow::new(
+                family,
+                Unit::Requests,
+                sides.map(|side| side.inside),
+                requests,
+            ));
+            let in_minutes = sides.map(|side| side.minutes);
+            if in_minutes.iter().any(|&n| n > 0) {
+                rows.push(FamilyRow::new(
+                    family,
+                    Unit::Minutes,
+                    in_minutes,
+                    [minutes; 2],
+                ));
+            }
+        }
         let divisor = tarone_divisor(rows.iter().map(|row| row.min_p_value), significance);
         Self {
             min_level: pair.min_level,
-            baseline_requests,
-            candidate_requests,
+            baseline_requests: requests[0],
+            candidate_requests: requests[1],
             baseline_events: pair.events[0],
             candidate_events: pair.events[1],
             outside,
+            window,
+            untested,
             rows,
             significance,
             divisor,
         }
+    }
+
+    /// How many families either log holds: each has one row counted in
+    /// requests.
+    #[must_use]
+    pub fn families(&self) -> u64 {
+        let n = self
+            .rows
+            .iter()
+            .filter(|row| row.unit == Unit::Requests)
+            .count();
+        u64::try_from(n).unwrap_or(u64::MAX)
     }
 
     /// The level each family is judged at.
@@ -183,12 +252,8 @@ impl FamilyTest {
             "   logs     stable {} {levels} events  canary {}  ({} {} across both logs)",
             self.baseline_events,
             self.candidate_events,
-            self.rows.len(),
-            if self.rows.len() == 1 {
-                "family"
-            } else {
-                "families"
-            }
+            self.families(),
+            plural(self.families(), "family", "families")
         );
         let testable = self.rows.iter().filter(|row| self.is_testable(row)).count();
         let _ = writeln!(
@@ -196,13 +261,39 @@ impl FamilyTest {
             "            {testable} frequent enough to test, each at p < {}",
             fmt_significance(self.per_family())
         );
-        if self.outside.iter().any(|&n| n > 0) {
-            let _ = writeln!(
-                out,
-                "            not tested: stable {} canary {} outside access-logged requests \
-                 (background work, excluded routes)",
-                self.outside[0], self.outside[1]
-            );
+        if self.outside.iter().all(|&n| n == 0) {
+            return out;
+        }
+        match self.window {
+            Some(window) => {
+                let minutes = window.minutes();
+                let _ = writeln!(
+                    out,
+                    "            stable {} canary {} outside access-logged requests (background \
+                     work, excluded routes), tested per minute over the {minutes} {} both logs \
+                     cover",
+                    self.outside[0],
+                    self.outside[1],
+                    plural(minutes, "minute", "minutes")
+                );
+                if self.untested.iter().any(|&n| n > 0) {
+                    let _ = writeln!(
+                        out,
+                        "            not tested: stable {} canary {} of their events, with no \
+                         timestamp in those minutes",
+                        self.untested[0], self.untested[1]
+                    );
+                }
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "            not tested: stable {} canary {} outside access-logged requests \
+                     (background work, excluded routes; timestamps on both logs test them per \
+                     minute)",
+                    self.outside[0], self.outside[1]
+                );
+            }
         }
         out
     }
@@ -222,11 +313,18 @@ impl FamilyTest {
             } else {
                 format!("stable {}", row.baseline)
             };
+            let canary = match (row.unit, self.window) {
+                (Unit::Minutes, Some(window)) => format!(
+                    "outside requests in {} of {} minutes",
+                    row.candidate,
+                    window.minutes()
+                ),
+                _ => row.candidate.to_string(),
+            };
             let _ = writeln!(
                 out,
-                "      {} {target}  canary {}, {stable}  (p = {})",
+                "      {} {target}  canary {canary}, {stable}  (p = {})",
                 row.level.as_str(),
-                row.candidate,
                 fmt_p(row.p_value)
             );
             let _ = writeln!(out, "        {}", row.template);
@@ -242,8 +340,12 @@ impl FamilyTest {
     pub fn reasons(&self) -> Vec<String> {
         self.louder()
             .map(|row| {
+                let unit = match row.unit {
+                    Unit::Requests => "requests",
+                    Unit::Minutes => "minutes outside requests",
+                };
                 format!(
-                    "{} {} \"{}\" logged {} times vs stable {} (p {:.1e} < {})",
+                    "{} {} \"{}\" logged in {} {unit} vs stable {} (p {:.1e} < {})",
                     row.level.as_str(),
                     row.target,
                     row.template,
@@ -255,6 +357,10 @@ impl FamilyTest {
             })
             .collect()
     }
+}
+
+const fn plural<'a>(n: u64, one: &'a str, many: &'a str) -> &'a str {
+    if n == 1 { one } else { many }
 }
 
 /// The smallest one-sided Fisher p-value `total` requests that logged a
@@ -568,5 +674,176 @@ mod tests {
         let row = test.louder().next().expect("louder");
         assert_eq!((row.candidate, row.baseline), (30, 0));
         assert_eq!(test.outside, [0, 50]);
+    }
+
+    /// Seconds past `2026-12-18T10:00:00Z` as a timestamp.
+    fn stamp(second: i64) -> String {
+        jiff::Timestamp::from_second(1_797_588_000 + second)
+            .unwrap()
+            .to_string()
+    }
+
+    /// `line` with the timestamp `second`.
+    fn timed(line: &str, second: i64) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(line).unwrap();
+        value["timestamp"] = serde_json::json!(stamp(second));
+        value.to_string()
+    }
+
+    const TICK: &str =
+        r#"{"level":"INFO","target":"autumn::access","fields":{"message":"request served"}}"#;
+    const EXPORT: &str =
+        r#"{"level":"ERROR","target":"shop::jobs","fields":{"message":"invoice export failed"}}"#;
+    const STALE: &str = r#"{"level":"WARN","target":"shop::rates","fields":{"message":"exchange rate feed stale"}}"#;
+
+    /// A log spanning `minutes` minutes from `from` (an info line opens
+    /// and closes it), with background `line` logged at each second in
+    /// `at`, with no request id.
+    fn background(from: i64, minutes: i64, line: &str, at: &[i64]) -> Triager {
+        let mut triager = triager();
+        triager.push(&timed(TICK, from * 60));
+        for &second in at {
+            triager.push(&timed(line, second));
+        }
+        triager.push(&timed(TICK, (from + minutes) * 60 - 1));
+        triager
+    }
+
+    /// The second at the start of each minute in `minutes`.
+    fn each_minute(minutes: std::ops::Range<i64>) -> Vec<i64> {
+        minutes.map(|minute| minute * 60 + 7).collect()
+    }
+
+    #[test]
+    fn a_new_error_only_the_canary_s_background_work_logs_is_louder() {
+        // Same traffic, but the canary's job fails once a minute for 30
+        // minutes. No request logged it, so only time can test it.
+        let stable = background(0, 30, EXPORT, &[]);
+        let canary = background(0, 30, EXPORT, &each_minute(0..30));
+        let test = test(stable, canary, (1_000, 1_000));
+        let row = test.louder().next().expect("louder");
+        assert_eq!(row.unit, Unit::Minutes);
+        assert_eq!((row.candidate, row.baseline), (30, 0));
+        assert!(row.new && row.target == "shop::jobs");
+        assert_eq!(test.window.map(Window::minutes), Some(30));
+        assert_eq!(test.outside, [0, 30]);
+        assert_eq!(test.untested, [0, 0]);
+        let report = test.render() + &test.render_louder();
+        assert!(
+            report.contains("tested per minute over the 30 minutes both logs cover"),
+            "{report}"
+        );
+        assert!(
+            report.contains("canary outside requests in 30 of 30 minutes, stable never"),
+            "{report}"
+        );
+        assert!(
+            test.reasons()[0].contains("logged in 30 minutes outside requests vs stable 0"),
+            "{:?}",
+            test.reasons()
+        );
+    }
+
+    #[test]
+    fn background_work_at_the_same_pace_passes_whatever_the_traffic_split() {
+        // A per-replica task warns every minute on both versions; the
+        // canary takes a tenth of the traffic. Same build, no alarm.
+        let stable = background(0, 30, STALE, &each_minute(0..30));
+        let canary = background(0, 30, STALE, &each_minute(0..30));
+        let test = test(stable, canary, (10_000, 1_000));
+        assert!(!test.has_louder_family(), "{test:?}");
+        let row = test.rows.iter().find(|row| row.unit == Unit::Minutes);
+        assert_eq!(row.map(|row| (row.baseline, row.candidate)), Some((30, 30)));
+        assert_eq!(test.families(), 1);
+    }
+
+    #[test]
+    fn a_burst_in_one_minute_is_one_minute() {
+        // Thirty lines from one run of a job, in one minute: never
+        // significant, as one request that logs thirty times is one request.
+        let burst: Vec<i64> = (0..30).map(|i| 600 + i).collect();
+        let test = test(
+            background(0, 30, EXPORT, &[]),
+            background(0, 30, EXPORT, &burst),
+            (1_000, 1_000),
+        );
+        let row = test
+            .rows
+            .iter()
+            .find(|row| row.unit == Unit::Minutes)
+            .unwrap();
+        assert_eq!((row.baseline, row.candidate), (0, 1));
+        assert!(!test.has_louder_family());
+    }
+
+    #[test]
+    fn only_the_time_both_logs_cover_is_compared() {
+        // An upstream feed went stale ten hours into stable's log, as the
+        // canary started: both warn every minute since. Over stable's whole
+        // log the canary warned in 30 of 30 minutes and stable in 30 of 630;
+        // over the 30 minutes both cover, the same.
+        let stable = background(0, 630, STALE, &each_minute(600..630));
+        let canary = background(600, 30, STALE, &each_minute(600..630));
+        let test = test(stable, canary, (10_000, 1_000));
+        assert_eq!(test.window.map(Window::minutes), Some(30));
+        assert!(!test.has_louder_family(), "{test:?}");
+    }
+
+    #[test]
+    fn events_without_a_timestamp_in_the_shared_minutes_are_not_tested() {
+        let mut canary = background(0, 30, EXPORT, &each_minute(0..30));
+        // A canary event past the end of stable's log, and one with no
+        // timestamp at all.
+        canary.push(&timed(EXPORT, 3_000));
+        canary.push(EXPORT);
+        let test = test(background(0, 30, EXPORT, &[]), canary, (1_000, 1_000));
+        assert_eq!(test.untested, [0, 2]);
+        assert_eq!(test.outside, [0, 32]);
+        assert!(
+            test.render()
+                .contains("not tested: stable 0 canary 2 of their events, with no timestamp"),
+            "{}",
+            test.render()
+        );
+        assert!(test.has_louder_family());
+    }
+
+    #[test]
+    fn windows_meet_widen_and_cut_into_minutes() {
+        let window = Window::widen(Some(Window::widen(None, 100)), 10);
+        assert_eq!(
+            window,
+            Window {
+                start: 10,
+                end: 100
+            }
+        );
+        assert_eq!(window.minutes(), 2);
+        assert_eq!(
+            (window.minute(10), window.minute(70), window.minute(101)),
+            (Some(0), Some(1), None)
+        );
+        let other = Some(Window {
+            start: 50,
+            end: 500,
+        });
+        assert_eq!(
+            Window::overlap(Some(window), other),
+            Some(Window {
+                start: 50,
+                end: 100
+            })
+        );
+        assert_eq!(
+            Window::overlap(
+                Some(window),
+                Some(Window {
+                    start: 101,
+                    end: 200
+                })
+            ),
+            None
+        );
+        assert_eq!(Window::overlap(None, other), None);
     }
 }
