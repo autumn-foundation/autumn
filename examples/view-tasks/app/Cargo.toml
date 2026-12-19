@@ -1,0 +1,15 @@
+[package]
+name = "view-tasks"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A task list written once as an autumn-view tree (ADR 0060): the browser, the headless tests and the native client all use it."
+
+[dependencies]
+# The core only: std, no web stack. A native client builds this crate too.
+autumn-view = { path = "../../../crates/autumn-view" }
+
+# The workspace's pedantic and nursery lints, so the example meets the same
+# bar as the crates it shows.
+[lints]
+workspace = true

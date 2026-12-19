@@ -1,0 +1,110 @@
+# view-tasks: one view, three targets
+
+A proof of concept for
+[ADR 0060](../../docs/adr/0060-autumn-view-semantic-ui.md). A task list is
+written once as an `autumn_view::View`. The same tree is:
+
+- rendered as HTML through autumn-ui's widgets, with htmx for the buttons;
+- read and clicked in tests with `autumn_view::headless::Screen`, with no
+  browser;
+- sent as JSON to a native GPUI client, which draws it without a webview.
+
+| Package | Path | What it is |
+|---|---|---|
+| `view-tasks` | `examples/view-tasks/app` | The screen (`page`), the typed actions (`TaskAction`), the handler (`handle`) and the fixtures. It depends on the autumn-view core only: std, no web stack. |
+| `view-tasks-web` | `examples/view-tasks/web` | The Autumn server: the page as HTML or JSON, and one action route for both clients. |
+| `view-tasks-gpui` | `examples/view-tasks/gpui` | A native GPUI client. It is its own workspace, listed in `exclude` in the root `Cargo.toml`, so GPUI never builds with the framework. |
+
+## Prerequisites
+
+- Rust 1.97.0 or newer.
+- No database and no config file.
+- For the native client only: the system libraries GPUI needs on your OS.
+
+## Quick start
+
+```sh
+# The server, on http://127.0.0.1:3000/
+cargo run -p view-tasks-web
+
+# The native client, against that server
+cargo run --manifest-path examples/view-tasks/gpui/Cargo.toml -- --url http://127.0.0.1:3000/
+
+# The tests: headless screens, then the server in process
+cargo test -p view-tasks
+cargo test -p view-tasks-web
+```
+
+Open `http://127.0.0.1:3000/` and press a button. Each press updates the
+open count, the list and the "Clear done" button in one round trip.
+`/fixtures/some`, `/fixtures/empty`, `/fixtures/all-done` and
+`/fixtures/read-only` show the named states. Each fixture has its own task
+list, so its buttons are drawn disabled: a live one would act on a task of the
+shared list, not the one its label names.
+
+## Routes
+
+| Route | Browser | Native client (`Accept: application/json`) |
+|---|---|---|
+| `GET /` | the page, as HTML | the `View` tree, as JSON |
+| `GET /fixtures/{name}` | a named state, as HTML | the same, as JSON; `404` for an unknown name |
+| `POST /_view/action` | htmx posts a form; the answer is out-of-band fragments, one per replaced region | post an `ActionRef` as JSON; the answer is an `ActionOutcome` as JSON |
+| `GET /static/css/autumn-view.css` | the layout rules the markup uses | - |
+| `GET /static/css/view-tasks.css` | the page frame: background, text color, font and column, from the same tokens the native client reads | - |
+
+An action that does not decode is `400`. A known action on a task that does
+not exist is `404`. A read-only viewer is `403`, and the list is left as it
+was. The example has no sign-in, so a request names its viewer in the
+`X-Demo-Viewer` header (`read-only`, else an editor), a stand-in for the role a
+real app reads from its session. A body that is neither
+JSON nor a form is `415`, and one over 16 KiB is `413`.
+
+## The CSRF flow
+
+CSRF protection is on in every profile here (`CsrfOn` in `src/lib.rs`), so
+both clients go through the same check: a double-submit cookie.
+
+1. Any `GET` answers with `Set-Cookie: autumn-csrf=<token>` when the request
+   has no such cookie. The cookie is `HttpOnly`.
+2. Every `POST` sends the cookie back and the same token in the
+   `X-CSRF-Token` header. A missing or different token is `403`.
+
+The browser page carries the token in `<meta name="csrf-token">`, and
+autumn-ui's htmx helper (`/static/js/autumn-htmx-csrf.js`) copies it into the
+header of each htmx request. A native client keeps a cookie jar: it reads the
+token from the `Set-Cookie` of its first `GET /` (or from
+`GET /_autumn/csrf`, which answers `{"field","header","token"}`), and sends
+both on each action.
+
+```sh
+curl -s -c jar -H 'Accept: application/json' http://127.0.0.1:3000/ > /dev/null
+TOKEN=$(awk '$6 == "autumn-csrf" { print $7 }' jar)
+curl -s -b jar -H "X-CSRF-Token: $TOKEN" \
+  -H 'Accept: application/json' -H 'Content-Type: application/json' \
+  -d '{"name":"task.toggle","fields":[["id","2"]]}' \
+  http://127.0.0.1:3000/_view/action
+```
+
+## The wire shapes
+
+A `View` is a tree of objects tagged by `kind`:
+
+```json
+{"kind":"region","key":"summary","child":{"kind":"text","text":"3 of 4 open","tone":"muted"}}
+```
+
+An action is a name and its string fields, in order:
+
+```json
+{"name":"task.toggle","fields":[["id","2"]]}
+```
+
+An outcome lists the replaced regions and the effects the client is asked
+for:
+
+```json
+{"replaced":[{"key":"summary","view":{"kind":"text","text":"2 of 4 open","tone":"muted"}}],"effects":[]}
+```
+
+On the web, a button sends the same action as form fields through
+`hx-vals`: `_action=task.toggle&f.id=2`.

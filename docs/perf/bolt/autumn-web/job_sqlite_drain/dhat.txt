@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/job_sqlite_drain
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 477,117
+blocks allocated: 309
+peak live bytes (whole run): 1,315,350
+
+         bytes      blocks  site
+
+       450,800          89  sqlite3MemMalloc
+         4,960          26  <autumn_web::job::execution::JobClient>::enqueue_with_outcome_due_inner::{closure#0}::{closure#1}
+         4,713          35  autumn_web::job::sqlite::start_runtime::{closure#6}
+         3,128           2  autumn_web::db::sqlite_connection_setup
+         2,363          24  autumn_web::job::sqlite::execute_job::{closure#0}
+         2,194          44  <diesel::sqlite::connection::row::SqliteRow as diesel::row::IntoOwnedRow>::into_owned
+         1,750           7  <diesel::sqlite::query_builder::SqliteQueryBuilder as diesel::query_builder::QueryBuilder>::push_sql
+         1,316          19  <diesel::sqlite::connection::bind_collector::SqliteBindCollector as diesel::query_builder::bind_collector::MoveableBindCollector>::append_bind_data
+           864           3  <autumn_web::job::execution::LeaseHeartbeat>::spawn
+           851           3  <autumn_web::job::admin::JobAdminMemoryBackend>::record_enqueue_due
+           819           9  job_sqlite_drain::enqueue_then_drain::{closure#0}
+           804           5  <tokio::runtime::blocking::task::BlockingTask as core::future::future::Future>::poll
+           683           5  <diesel::sqlite::connection::statement_iterator::StatementIterator as core::iter::traits::iterator::Iterator>::next
+           667           4  <serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field
+           409           4  <diesel::sqlite::connection::stmt::BoundStatement>::bind_buffers
+           232           3  autumn_web::job::handler::run_job_handler_unmetered::{closure#0}
+           157           6  <autumn_web::job::sqlite::SqliteJobRow as diesel::deserialize::FromSqlRow>::build_from_row
+            96           1  autumn_web::job::handler::run_job_handler_inner::{closure#0}::{closure#3}
+            53           2  <autumn_web::job::admin::JobAdminMemoryBackend>::note_local_claim
+            40           5  <diesel::sqlite::connection::SqliteConnection>::prepared_query

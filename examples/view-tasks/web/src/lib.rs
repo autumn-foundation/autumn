@@ -1,0 +1,464 @@
+//! The view-tasks web server.
+//!
+//! One screen, two representations, one action route:
+//!
+//! | Route | Browser | Native client |
+//! |---|---|---|
+//! | `GET /` | a full HTML page, rendered through autumn-ui | the `View` tree as JSON (`Accept: application/json`) |
+//! | `GET /fixtures/{name}` | a named state of the screen | the same, as JSON |
+//! | `POST /_view/action` | htmx posts a form; the answer is out-of-band fragments | posts an `ActionRef` as JSON; the answer is an `ActionOutcome` as JSON |
+//!
+//! Both clients go through Autumn's CSRF check: the `autumn-csrf` cookie that
+//! any `GET` sets, echoed in the `X-CSRF-Token` header. [`CsrfOn`] turns the
+//! check on in every profile, so the example shows the flow a native client
+//! needs even under `dev`.
+//!
+//! The example has no sign-in. A request names its viewer in the
+//! [`VIEWER_HEADER`] header instead, as a stand-in for the role a real app
+//! reads from its session, so the server's read-only check can be driven
+//! over HTTP.
+
+use std::sync::{Mutex, PoisonError};
+
+use autumn_ui::{Document, Unhashed};
+use autumn_view::html::{self, FormError, HtmlOptions, VIEW_CSS, VIEW_CSS_PATH};
+use autumn_view::wire::{self, Limits, WireError};
+use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, View};
+use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
+use autumn_web::prelude::*;
+use autumn_web::reexports::axum::body::Bytes;
+use autumn_web::reexports::axum::response::{IntoResponse, Response};
+use autumn_web::reexports::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use autumn_web::security::CsrfToken;
+use autumn_web::ui::WIDGETS_CSS_PATH;
+use autumn_web::{AppState, AutumnError, AutumnResult, Route};
+use view_tasks::{TaskAction, TaskError, Tasks, Viewer, fixtures, handle, page};
+
+/// The path every button posts its action to.
+pub const ACTION_PATH: &str = "/_view/action";
+
+/// The request header that names the viewer.
+///
+/// `read-only` means [`Viewer::ReadOnly`]; anything else, or no header,
+/// means [`Viewer::Editor`]. A stand-in for a session's role: a real app
+/// never trusts a role the client sends.
+pub const VIEWER_HEADER: &str = "x-demo-viewer";
+
+/// Served path of [`PAGE_CSS`].
+pub const PAGE_CSS_PATH: &str = "/static/css/view-tasks.css";
+
+/// The page frame: background, text color, font and a centered column.
+///
+/// The view stylesheet styles only the markup a `View` renders to, so the
+/// page sets the rest from the same tokens the native client reads. Without
+/// it the browser falls back to its own serif font on white.
+pub const PAGE_CSS: &str = "\
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-family)}
+.view-tasks{max-width:44rem;margin:0 auto;padding:var(--space-6) var(--space-4)}
+";
+
+/// The shared task list.
+///
+/// Every request reads and changes the same list. It lives in memory, so a
+/// restart brings back the seed tasks.
+#[derive(Debug, Default)]
+pub struct Store(Mutex<Tasks>);
+
+impl Store {
+    /// A store that starts with `tasks`.
+    #[must_use]
+    pub const fn new(tasks: Tasks) -> Self {
+        Self(Mutex::new(tasks))
+    }
+
+    /// Run `f` with the list locked.
+    ///
+    /// A handler that panicked while it held the lock poisons it. The list is
+    /// plain data and every change to it is one call, so the next request
+    /// takes the list as it is rather than failing for good.
+    pub fn with<R>(&self, f: impl FnOnce(&mut Tasks) -> R) -> R {
+        let mut tasks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut tasks)
+    }
+}
+
+/// Put a [`Store`] with the seed tasks into the app state.
+pub fn install(state: &AppState) {
+    state.insert_extension(Store::new(Tasks::seed()));
+}
+
+/// Every route of the example.
+#[must_use]
+pub fn routes() -> Vec<Route> {
+    routes![index, fixture, action, view_css, page_css]
+}
+
+/// Autumn's usual config load (`autumn.toml`, profile files, `AUTUMN_*`
+/// variables), with CSRF protection forced on.
+///
+/// The `dev` profile turns CSRF off. This example exists to show the flow a
+/// browser and a native client both go through, so it keeps the check on in
+/// every profile, wherever the binary starts.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CsrfOn;
+
+impl ConfigLoader for CsrfOn {
+    async fn load(&self) -> Result<AutumnConfig, ConfigError> {
+        let mut config = TomlEnvConfigLoader::new().load().await?;
+        config.security.csrf.enabled = true;
+        Ok(config)
+    }
+}
+
+/// The task list: HTML for a browser, the `View` as JSON for a native client.
+#[get("/")]
+#[public]
+async fn index(
+    State(state): State<AppState>,
+    negotiate: Negotiate,
+    headers: HeaderMap,
+    csrf: Option<CsrfToken>,
+) -> AutumnResult<Response> {
+    let who = viewer(&headers);
+    let view = store(&state)?.with(|tasks| page(tasks, who));
+    screen("Tasks", &view, negotiate.format(), csrf.as_ref())
+}
+
+/// A named state of the screen.
+///
+/// A fixture is a specimen with its own task list, not the shared one, so its
+/// buttons are drawn disabled: a live button would act on a different task
+/// from the one its label names.
+#[get("/fixtures/{name}")]
+#[public]
+async fn fixture(
+    name: Path<String>,
+    negotiate: Negotiate,
+    csrf: Option<CsrfToken>,
+) -> AutumnResult<Response> {
+    let (tasks, viewer) =
+        fixtures::get(&name).ok_or_else(|| AutumnError::not_found_msg("no such fixture"))?;
+    let title = format!("Tasks: {}", name.as_str());
+    let mut view = page(&tasks, viewer);
+    inert(&mut view);
+    screen(&title, &view, negotiate.format(), csrf.as_ref())
+}
+
+/// Run one action and answer with the regions it changed.
+///
+/// The body is a form (`application/x-www-form-urlencoded`, as htmx posts
+/// it) or JSON (an `ActionRef`, as a native client posts it). The answer is
+/// JSON when the client asks for it, else htmx out-of-band fragments.
+#[post("/_view/action")]
+#[public]
+async fn action(
+    State(state): State<AppState>,
+    negotiate: Negotiate,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AutumnResult<Response> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let action = decode_action(content_type, &body)
+        .and_then(|action| TaskAction::from_ref(&action).map_err(Refused::Action))
+        .map_err(Refused::into_error)?;
+    let outcome = store(&state)?
+        .with(|tasks| handle(tasks, viewer(&headers), action))
+        .map_err(|err| Refused::Task(err).into_error())?;
+    answer(&outcome, negotiate.format())
+}
+
+/// The layout rules the rendered markup uses.
+#[get("/static/css/autumn-view.css")]
+#[public]
+async fn view_css() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        VIEW_CSS,
+    )
+        .into_response()
+}
+
+/// The page frame rules, [`PAGE_CSS`].
+#[get("/static/css/view-tasks.css")]
+#[public]
+async fn page_css() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        PAGE_CSS,
+    )
+        .into_response()
+}
+
+/// The viewer a request names in [`VIEWER_HEADER`].
+#[must_use]
+pub fn viewer(headers: &HeaderMap) -> Viewer {
+    match headers.get(VIEWER_HEADER).map(HeaderValue::as_bytes) {
+        Some(b"read-only") => Viewer::ReadOnly,
+        _ => Viewer::Editor,
+    }
+}
+
+/// Disable every button in `view`.
+pub fn inert(view: &mut View) {
+    match view {
+        View::Button { disabled, .. } => *disabled = true,
+        View::Region { child, .. } => inert(child),
+        View::Stack { children, .. } | View::Row { children, .. } => {
+            children.iter_mut().for_each(inert);
+        }
+        View::Card { body, footer, .. } => body.iter_mut().chain(footer).for_each(inert),
+        View::List { items, .. } => items.iter_mut().for_each(|item| inert(&mut item.view)),
+        View::Heading { .. }
+        | View::Text { .. }
+        | View::Link { .. }
+        | View::Empty { .. }
+        | View::Raw { .. } => {}
+    }
+}
+
+fn store(state: &AppState) -> AutumnResult<std::sync::Arc<Store>> {
+    state
+        .extension::<Store>()
+        .ok_or_else(|| AutumnError::internal_server_error_msg("the task store is not installed"))
+}
+
+/// Why an action was refused, and so which status answers it.
+#[derive(Debug)]
+pub enum Refused {
+    /// The body is larger than [`Limits::action`] allows.
+    TooLarge(usize),
+    /// The body is neither a form nor JSON.
+    UnsupportedType,
+    /// The JSON body is not UTF-8.
+    NotUtf8,
+    /// The JSON did not decode.
+    Wire(WireError),
+    /// The form did not decode.
+    Form(FormError),
+    /// The action is not one of the app's.
+    Action(ActionError),
+    /// The app refused to run it.
+    Task(TaskError),
+}
+
+impl Refused {
+    /// The status that answers this refusal.
+    #[must_use]
+    pub const fn status(&self) -> StatusCode {
+        match self {
+            Self::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::UnsupportedType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::NotUtf8 | Self::Wire(_) | Self::Form(_) | Self::Action(_) => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::Task(TaskError::ReadOnly) => StatusCode::FORBIDDEN,
+            Self::Task(TaskError::NotFound(_)) => StatusCode::NOT_FOUND,
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::TooLarge(len) => format!("an action of {len} bytes is over the limit"),
+            Self::UnsupportedType => {
+                "post the action as application/json or a urlencoded form".to_owned()
+            }
+            Self::NotUtf8 => "the JSON body is not UTF-8".to_owned(),
+            Self::Wire(err) => err.to_string(),
+            Self::Form(err) => err.to_string(),
+            Self::Action(err) => err.to_string(),
+            Self::Task(err) => err.to_string(),
+        }
+    }
+
+    fn into_error(self) -> AutumnError {
+        AutumnError::bad_request_msg(self.message()).with_status(self.status())
+    }
+}
+
+/// Decode a posted action by its content type.
+///
+/// # Errors
+///
+/// [`Refused`] when the body is too large, of another type, or malformed.
+pub fn decode_action(content_type: Option<&str>, body: &[u8]) -> Result<ActionRef, Refused> {
+    let limits = Limits::action();
+    if body.len() > limits.max_bytes {
+        return Err(Refused::TooLarge(body.len()));
+    }
+    let essence = content_type
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase());
+    match essence.as_deref() {
+        Some("application/json") => {
+            let text = std::str::from_utf8(body).map_err(|_| Refused::NotUtf8)?;
+            wire::decode_action(text, &limits).map_err(Refused::Wire)
+        }
+        Some("application/x-www-form-urlencoded") => {
+            html::action_from_form(form_urlencoded::parse(body).into_owned()).map_err(Refused::Form)
+        }
+        _ => Err(Refused::UnsupportedType),
+    }
+}
+
+/// A screen as JSON or as a full page.
+fn screen(
+    title: &str,
+    view: &View,
+    format: Format,
+    csrf: Option<&CsrfToken>,
+) -> AutumnResult<Response> {
+    match format {
+        Format::Json => {
+            let json = wire::encode(view).map_err(internal)?;
+            Ok(respond("application/json", json))
+        }
+        Format::Html => {
+            let body = html::render(view, &options()).map_err(internal)?;
+            let mut document =
+                Document::new(title, maud::html! { main class="view-tasks" { (body) } })
+                    .stylesheet(WIDGETS_CSS_PATH)
+                    .stylesheet(VIEW_CSS_PATH)
+                    .stylesheet(PAGE_CSS_PATH)
+                    .script(HTMX_JS_PATH)
+                    .script(HTMX_CSRF_JS_PATH);
+            if let Some(token) = csrf {
+                document = document.csrf_token(token.token());
+            }
+            Ok(respond(
+                "text/html; charset=utf-8",
+                document.render(&Unhashed).into_string(),
+            ))
+        }
+    }
+}
+
+/// An outcome as JSON, or as htmx fragments with htmx's effect headers.
+fn answer(outcome: &ActionOutcome, format: Format) -> AutumnResult<Response> {
+    outcome.check().map_err(internal)?;
+    match format {
+        Format::Json => {
+            let json = wire::encode(outcome).map_err(internal)?;
+            Ok(respond("application/json", json))
+        }
+        Format::Html => {
+            let fragments = html::outcome_fragments(outcome, &options()).map_err(internal)?;
+            let mut response = respond("text/html; charset=utf-8", fragments.into_string());
+            for (name, value) in html::htmx_headers(outcome).map_err(internal)? {
+                let name = HeaderName::from_bytes(name.as_bytes()).map_err(internal)?;
+                let value = HeaderValue::from_str(&value).map_err(internal)?;
+                response.headers_mut().insert(name, value);
+            }
+            Ok(response)
+        }
+    }
+}
+
+fn respond(content_type: &'static str, body: String) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::VARY, "Accept"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+const fn options() -> HtmlOptions<'static> {
+    HtmlOptions {
+        action_path: ACTION_PATH,
+    }
+}
+
+fn internal(err: impl std::fmt::Display) -> AutumnError {
+    AutumnError::internal_server_error_msg(err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_var_in_page_css_is_declared_in_tokens_css() {
+        let tokens = include_str!("../../../../crates/autumn-ui/src/tokens.css");
+        for part in PAGE_CSS.split("var(").skip(1) {
+            let name = part.split(')').next().unwrap_or_default();
+            assert!(
+                tokens.contains(&format!("{name}:")),
+                "{name} is not in tokens.css"
+            );
+        }
+        assert!(PAGE_CSS.contains("font-family:var(--font-family)"));
+        assert!(PAGE_CSS.contains("background:var(--bg)"));
+    }
+
+    #[test]
+    fn statuses_follow_the_refusal() {
+        assert_eq!(
+            Refused::Task(TaskError::ReadOnly).status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            Refused::Task(TaskError::NotFound(9)).status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            Refused::Form(FormError::MissingAction).status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            Refused::Action(ActionError::Unknown { name: "x".into() }).status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(Refused::NotUtf8.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            Refused::UnsupportedType.status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+        assert_eq!(Refused::TooLarge(1).status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn decode_reads_json_and_forms_by_content_type() {
+        let expected = ActionRef::new("task.toggle")
+            .and_then(|a| a.with("id", "2"))
+            .expect("valid");
+        let json = br#"{"name":"task.toggle","fields":[["id","2"]]}"#;
+        assert_eq!(
+            decode_action(Some("application/json; charset=utf-8"), json).ok(),
+            Some(expected.clone())
+        );
+        let form = b"_action=task.toggle&f.id=2&_csrf=abc";
+        assert_eq!(
+            decode_action(Some("application/x-www-form-urlencoded"), form).ok(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn decode_refuses_other_types_large_bodies_and_bad_json() {
+        assert!(matches!(
+            decode_action(Some("text/plain"), b"x"),
+            Err(Refused::UnsupportedType)
+        ));
+        assert!(matches!(
+            decode_action(None, b"x"),
+            Err(Refused::UnsupportedType)
+        ));
+        let big = vec![b' '; Limits::action().max_bytes + 1];
+        assert!(matches!(
+            decode_action(Some("application/json"), &big),
+            Err(Refused::TooLarge(_))
+        ));
+        assert!(matches!(
+            decode_action(Some("application/json"), b"{"),
+            Err(Refused::Wire(_))
+        ));
+        assert!(matches!(
+            decode_action(Some("application/json"), &[0xff, 0xfe]),
+            Err(Refused::NotUtf8)
+        ));
+    }
+}

@@ -656,7 +656,7 @@ autumn canary verdict --baseline stable.log --candidate canary.log --errors --lo
 
    ✅ NOT SLOWER: the canary's latencies are within chance of stable's.
    ✅ NO MORE ERRORS: the canary's 5xx rate is within chance of stable's.
-   ❌ LOUDER LOGS: the canary logs these more often per request than stable. Roll back.
+   ❌ LOUDER LOGS: the canary logs these more often than stable (per request, or per minute outside requests). Roll back.
       ERROR hello  canary 47, stable never  (p = 4.9e-15)
         payment webhook signature mismatch, order kept pending order=<*>
 ```
@@ -670,20 +670,47 @@ compact and full text formats). Each family then gets the one-sided Fisher
 exact test of `--errors` on the access-logged requests that logged it, out of
 each log's access-logged requests.
 
-Only requests the access log recorded are tested, because only those have a
-count to compare against. A warning from a request the access log skips (an
-`/actuator` scrape) or with no request id at all (a background job) is
-reported on a `not tested:` line instead, so the same background warning on
-both replicas cannot fail a canary that takes a tenth of the traffic. This
-needs a `request_id` on the access-log records: Autumn's JSON log format, the
-production default, writes one, and a log whose records carry none exits `1`.
-The pretty format writes spans on lines of their own, so its warnings are never
-tied to a request; use the JSON format for `--log-families`. A
-family stable never logged is the extreme case, and a known warning the canary
-logs in five times as many requests fails too. One request that logged a new
-family never fails a canary on its own.
+Requests the access log recorded are tested against requests, because only
+those have a request count to compare against. A warning from a request the
+access log skips (an `/actuator` scrape) or with no request id at all (a
+background job) is tested against time instead: background work runs per
+replica, not per request, so one build logs it in as many minutes on a canary
+taking a tenth of the traffic as on stable. The wall-clock minutes both logs cover,
+from the later first timestamp to the earlier last one, are counted, and each
+family gets the same one-sided Fisher test on the minutes in which it was
+logged outside the access log, out of those minutes. A job that logs thirty
+lines in one run is one minute. So the same background warning on both
+replicas never fails a canary, and a new error only the canary's background
+work logs, once a minute for half an hour, does:
 
-Every family seen in either log is a test, so the significance is split over
+```text
+   logs     stable 0 WARN/ERROR events  canary 30  (1 family across both logs)
+            1 frequent enough to test, each at p < 0.005
+            stable 0 canary 30 outside access-logged requests (background work, excluded routes), tested per minute over the 31 minutes both logs cover
+
+   ❌ LOUDER LOGS: the canary logs these more often than stable (per request, or per minute outside requests). Roll back.
+      ERROR shop::jobs  canary outside requests in 30 of 31 minutes, stable never  (p = 6.9e-17)
+        invoice export failed
+```
+
+The minute test needs a `timestamp` on both logs (Autumn's JSON format writes
+one); an event with no timestamp inside the shared minutes is reported on a
+`not tested:` line. It assumes the canary log holds no more replicas than the
+stable log: a canary log merged from three replicas logs per-replica work three
+times as often as one stable replica. A fleet-coordinated `#[scheduled]` task
+runs on one replica at a time, so if it warns every minute and its lease lands
+on the canary, the canary fails.
+
+The request test needs a `request_id` on the access-log records: Autumn's JSON
+log format, the production default, writes one, and a log whose records carry
+none exits `1`. The pretty format writes spans on lines of their own, so its
+warnings are never tied to a request; use the JSON format for
+`--log-families`. A family stable never logged is the extreme case, and a
+known warning the canary logs in five times as many requests fails too. One
+request that logged a new family never fails a canary on its own.
+
+Every family seen in either log is a test, and so is every family logged
+outside the access log in the shared minutes, so the significance is split over
 them. A family with too few events, in both logs together, to ever reach
 significance cannot raise a false alarm and is not counted in the split (Tarone's refinement of Bonferroni), so
 a log with a hundred one-off warnings does not hide the one family that

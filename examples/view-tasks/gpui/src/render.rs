@@ -1,0 +1,437 @@
+//! A [`View`] drawn with GPUI elements: one function per node kind.
+//!
+//! Layout follows autumn-ui's `widgets.css` for the same widgets, so the web
+//! and the native window read alike. Every color and size comes from
+//! [`Theme`], which reads `tokens.css`.
+
+use autumn_view::{ActionRef, Item, Key, Level, Space, Tone, Variant, View};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px, rgb,
+};
+
+use crate::app::Client;
+use crate::theme::{REM_PX, Theme, space};
+
+/// `--space-3`, 0.75 rem: the card header's bottom and the footer's
+/// vertical padding. [`Space`] has no step for it.
+const SPACE_3: f32 = 0.75 * REM_PX;
+
+/// The narrowest a run of text in a row gets, 12 rem, before the controls
+/// beside it move to a line of their own.
+const TEXT_MIN_PX: f32 = 12.0 * REM_PX;
+
+/// Move `run`, the controls gathered so far, into `parts` as one group. A
+/// group that follows text sits at the right of its line.
+fn push_run(parts: &mut Vec<AnyElement>, run: &mut Vec<AnyElement>, gap: f32, after_text: bool) {
+    if run.is_empty() {
+        return;
+    }
+    parts.push(
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(gap))
+            .when(after_text, |d| d.ml_auto().justify_end())
+            .children(run.drain(..))
+            .into_any_element(),
+    );
+}
+
+/// Draws one tree. It holds the theme and the context its click handlers
+/// call back into.
+pub struct Painter<'a, 'b> {
+    theme: &'a Theme,
+    cx: &'a Context<'b, Client>,
+}
+
+impl<'a, 'b> Painter<'a, 'b> {
+    /// A painter for `client`'s window.
+    pub const fn new(theme: &'a Theme, cx: &'a Context<'b, Client>) -> Self {
+        Self { theme, cx }
+    }
+
+    /// Draw `node`. `path` is its position in the tree: child indexes, or
+    /// item keys inside a list, joined by `.`. It names the node's element,
+    /// so GPUI keeps hover and focus state on the same node across frames,
+    /// and a list item keeps its state when an item above it goes.
+    pub fn view(&self, node: &View, path: &str) -> AnyElement {
+        match node {
+            View::Region { key, child } => self.region(key, child, path),
+            View::Stack { gap, children } => self.stack(*gap, children, path),
+            View::Row { gap, children } => self.row(*gap, children, path),
+            View::Card {
+                title,
+                body,
+                footer,
+            } => self.card(title.as_deref(), body, footer, path),
+            View::Heading { level, text } => self.heading(*level, text, path),
+            View::Text { text, tone } => self.text(text, *tone),
+            View::Button {
+                label,
+                variant,
+                action,
+                disabled,
+            } => self.button(label, *variant, action, *disabled, path),
+            View::Link { label, href } => self.link(label, href, path),
+            View::List { key, items } => self.list(key, items, path),
+            View::Empty { title, body } => self.empty(title, body),
+            View::Raw { html } => self.raw(html.len(), path),
+        }
+    }
+
+    fn children<'v>(
+        &self,
+        nodes: impl IntoIterator<Item = &'v View>,
+        path: &str,
+    ) -> Vec<AnyElement> {
+        nodes
+            .into_iter()
+            .enumerate()
+            .map(|(i, node)| self.view(node, &format!("{path}.{i}")))
+            .collect()
+    }
+
+    /// A region: a group named by its key. An outcome replaces its child.
+    fn region(&self, key: &Key, child: &View, path: &str) -> AnyElement {
+        div()
+            .id(SharedString::from(format!("region-{key}")))
+            .role(Role::Group)
+            .flex()
+            .flex_col()
+            .child(self.view(child, &format!("{path}.0")))
+            .into_any_element()
+    }
+
+    /// Children top to bottom.
+    fn stack(&self, gap: Space, children: &[View], path: &str) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space(gap)))
+            .children(self.children(children, path))
+            .into_any_element()
+    }
+
+    /// Children left to right, centered on one line.
+    fn row(&self, gap: Space, children: &[View], path: &str) -> AnyElement {
+        self.line(space(gap), children, path).into_any_element()
+    }
+
+    /// A line of children, `gap` pixels apart. Text and headings share the
+    /// free space, each at least [`TEXT_MIN_PX`] wide. Each run of other
+    /// children (buttons, links) stays together. When the line is too
+    /// narrow for both, a run that follows text moves below it, to the
+    /// right, instead of squeezing the text into a column of letters.
+    fn line(&self, gap: f32, children: &[View], path: &str) -> Div {
+        let mut parts = Vec::new();
+        let mut run = Vec::new();
+        let mut after_text = false;
+        for (node, element) in children.iter().zip(self.children(children, path)) {
+            if matches!(node, View::Text { .. } | View::Heading { .. }) {
+                push_run(&mut parts, &mut run, gap, after_text);
+                parts.push(
+                    div()
+                        .flex_1()
+                        .min_w(px(TEXT_MIN_PX))
+                        .child(element)
+                        .into_any_element(),
+                );
+                after_text = true;
+            } else {
+                run.push(element);
+            }
+        }
+        push_run(&mut parts, &mut run, gap, after_text);
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(gap))
+            .children(parts)
+    }
+
+    /// A surface: a titled header, a body column and a footer row, as
+    /// `.autumn-card` draws them.
+    fn card(&self, title: Option<&str>, body: &[View], footer: &[View], path: &str) -> AnyElement {
+        let t = self.theme;
+        let pad_x = px(space(Space::Lg));
+        let header = title.map(|title| {
+            div()
+                .id(SharedString::from(format!("title-{path}")))
+                .role(Role::Heading)
+                .aria_level(2)
+                .px(pad_x)
+                .pt(px(space(Space::Md)))
+                .pb(px(SPACE_3))
+                .border_b_1()
+                .border_color(rgb(t.border))
+                .text_size(px(t.font_lg))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(t.text))
+                .child(title.to_owned())
+        });
+        let footer = (!footer.is_empty()).then(|| {
+            self.line(space(Space::Sm), footer, &format!("{path}.f"))
+                .px(pad_x)
+                .py(px(SPACE_3))
+                .border_t_1()
+                .border_color(rgb(t.border))
+                .text_size(px(t.font_sm))
+                .text_color(rgb(t.text_muted))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .bg(rgb(t.surface))
+            .text_color(rgb(t.text))
+            .border_1()
+            .border_color(rgb(t.border))
+            .rounded(px(t.radius))
+            .shadow_sm()
+            .children(header)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space(Space::Md)))
+                    .p(pad_x)
+                    .children(self.children(body, &format!("{path}.b"))),
+            )
+            .children(footer)
+            .into_any_element()
+    }
+
+    /// A heading, sized by its level.
+    fn heading(&self, level: Level, text: &str, path: &str) -> AnyElement {
+        let number = match level {
+            Level::H1 => 1,
+            Level::H2 => 2,
+            Level::H3 => 3,
+        };
+        div()
+            .id(SharedString::from(format!("heading-{path}")))
+            .role(Role::Heading)
+            .aria_level(number)
+            .text_size(px(level.rem() * REM_PX))
+            .line_height(gpui::relative(1.25))
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(self.theme.text))
+            .child(text.to_owned())
+            .into_any_element()
+    }
+
+    /// A run of text in its tone's color.
+    fn text(&self, text: &str, tone: Tone) -> AnyElement {
+        div()
+            .text_size(px(self.theme.font_md))
+            .line_height(gpui::relative(1.5))
+            .text_color(rgb(self.theme.tone(tone.color_token())))
+            .child(text.to_owned())
+            .into_any_element()
+    }
+
+    /// A button, colored as `.autumn-button--<variant>`. A press posts its
+    /// action. A disabled button is dimmed and has no handler.
+    fn button(
+        &self,
+        label: &str,
+        variant: Variant,
+        action: &ActionRef,
+        disabled: bool,
+        path: &str,
+    ) -> AnyElement {
+        let t = self.theme;
+        let (bg, fg, border, hover) = match variant {
+            Variant::Primary => (Some(t.primary), t.on_primary, None, t.primary_hover),
+            Variant::Secondary => (
+                Some(t.surface),
+                t.text,
+                Some(t.control_border),
+                t.surface_muted,
+            ),
+            Variant::Ghost => (None, t.text, None, t.surface_muted),
+            Variant::Destructive => (Some(t.danger), t.on_danger, None, t.danger_hover),
+        };
+        let base = div()
+            .id(SharedString::from(format!("button-{path}")))
+            .role(Role::Button)
+            .aria_label(label.to_owned())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(space(Space::Xl) + space(Space::Sm)))
+            .px(px(space(Space::Md)))
+            .rounded(px(t.radius))
+            .border_1()
+            .map(|d| match border.or(bg) {
+                Some(edge) => d.border_color(rgb(edge)),
+                None => d.border_color(gpui::transparent_black()),
+            })
+            .when_some(bg, |d, bg| d.bg(rgb(bg)))
+            .text_color(rgb(fg))
+            .text_size(px(t.font_sm))
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .child(label.to_owned());
+        if disabled {
+            return base.opacity(0.5).cursor_not_allowed().into_any_element();
+        }
+        let action = action.clone();
+        let ring = t.text;
+        base.focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(hover)))
+            .active(|s| s.opacity(0.85))
+            .focus_visible(move |s| s.border_color(rgb(ring)))
+            .on_click(self.cx.listener(move |client, _: &ClickEvent, _, cx| {
+                client.run_action(action.clone(), cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A link: underlined primary text. A press opens the screen at `href`.
+    fn link(&self, label: &str, href: &str, path: &str) -> AnyElement {
+        let t = self.theme;
+        let href = href.to_owned();
+        let hover = t.primary_hover;
+        div()
+            .id(SharedString::from(format!("link-{path}")))
+            .role(Role::Link)
+            .aria_label(label.to_owned())
+            .flex_none()
+            .focusable()
+            .tab_stop(true)
+            .text_size(px(t.font_md))
+            .text_color(rgb(t.primary))
+            .underline()
+            .cursor_pointer()
+            .hover(move |s| s.text_color(rgb(hover)))
+            .focus_visible(move |s| s.text_color(rgb(hover)))
+            .on_click(self.cx.listener(move |client, _: &ClickEvent, _, cx| {
+                client.navigate(href.clone(), cx);
+            }))
+            .child(label.to_owned())
+            .into_any_element()
+    }
+
+    /// A keyed list: items top to bottom, a rule between each pair.
+    fn list(&self, key: &Key, items: &[Item], path: &str) -> AnyElement {
+        let t = self.theme;
+        let count = items.len();
+        div()
+            .id(SharedString::from(format!("list-{key}")))
+            .role(Role::List)
+            .flex()
+            .flex_col()
+            .children(items.iter().enumerate().map(|(i, item)| {
+                div()
+                    .id(SharedString::from(format!("item-{key}-{}", item.key)))
+                    .role(Role::ListItem)
+                    .aria_position_in_set(i + 1)
+                    .aria_size_of_set(count)
+                    .py(px(space(Space::Sm)))
+                    .when(i > 0, |d| d.border_t_1().border_color(rgb(t.border)))
+                    .child(self.view(&item.view, &format!("{path}.{}", item.key)))
+            }))
+            .into_any_element()
+    }
+
+    /// What an empty list shows: a muted, bordered box with a title and one
+    /// sentence, as `.autumn-empty-state` draws it.
+    fn empty(&self, title: &str, body: &str) -> AnyElement {
+        let t = self.theme;
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(space(Space::Sm)))
+            .py(px(space(Space::Xl)))
+            .px(px(space(Space::Md)))
+            .bg(rgb(t.surface_muted))
+            .border_1()
+            .border_dashed()
+            .border_color(rgb(t.border))
+            .rounded(px(t.radius))
+            .text_center()
+            .child(
+                div()
+                    .text_size(px(t.font_lg))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(t.text))
+                    .child(title.to_owned()),
+            )
+            .child(
+                div()
+                    .text_size(px(t.font_md))
+                    .text_color(rgb(t.text_muted))
+                    .child(body.to_owned()),
+            )
+            .into_any_element()
+    }
+
+    /// A node of web-only markup. The client does not draw HTML; it shows
+    /// an error panel in its place, so a screen that needs `Raw` is visible
+    /// as one.
+    fn raw(&self, bytes: usize, path: &str) -> AnyElement {
+        error_panel(
+            self.theme,
+            &format!("raw-{path}"),
+            &raw_message(bytes),
+            "This node is drawn only on the web. A native client does not draw HTML.",
+        )
+    }
+}
+
+/// The message a `Raw` node shows.
+#[must_use]
+pub fn raw_message(bytes: usize) -> String {
+    let unit = if bytes == 1 { "byte" } else { "bytes" };
+    format!("web-only content: {bytes} {unit} of HTML")
+}
+
+/// A red panel with a title and a detail line, for a node the client cannot
+/// draw or a screen it could not load.
+pub fn error_panel(theme: &Theme, id: &str, title: &str, detail: &str) -> AnyElement {
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .role(Role::Alert)
+        .flex()
+        .flex_col()
+        .gap(px(space(Space::Xs)))
+        .p(px(SPACE_3))
+        .bg(rgb(theme.danger_light))
+        .border_1()
+        .border_color(rgb(theme.danger))
+        .rounded(px(theme.radius))
+        .child(
+            div()
+                .text_size(px(theme.font_md))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme.danger_hover))
+                .child(title.to_owned()),
+        )
+        .child(
+            div()
+                .text_size(px(theme.font_sm))
+                .text_color(rgb(theme.text))
+                .child(detail.to_owned()),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_raw_message_names_the_size() {
+        assert_eq!(raw_message(0), "web-only content: 0 bytes of HTML");
+        assert_eq!(raw_message(1), "web-only content: 1 byte of HTML");
+        assert_eq!(raw_message(812), "web-only content: 812 bytes of HTML");
+    }
+}

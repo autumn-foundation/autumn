@@ -1,0 +1,26 @@
+[package]
+name = "view-tasks-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Serves the view-tasks screen (ADR 0060): HTML and htmx to a browser, JSON trees to a native client, one action route for both."
+
+[dependencies]
+autumn-web = { path = "../../../crates/autumn-web" }
+# The document shell (`Document`) that links htmx, the CSRF helper and the
+# stylesheets.
+autumn-ui = { path = "../../../crates/autumn-ui" }
+autumn-view = { path = "../../../crates/autumn-view", features = ["html", "wire"] }
+view-tasks = { path = "../app" }
+maud = "0.27"
+# Decodes the urlencoded body htmx posts. Already in the graph through `url`.
+form_urlencoded = "1"
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { workspace = true }
+
+# The workspace's pedantic and nursery lints, so the example meets the same
+# bar as the crates it shows.
+[lints]
+workspace = true

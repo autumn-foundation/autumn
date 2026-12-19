@@ -3040,8 +3040,10 @@ answers `5xx` more often (a one-sided Fisher exact test on the access log's
 `--log-families` to also exit 2 when the canary logs a `WARN`/`ERROR` family
 (grouped as `autumn logs triage` groups them) more often per access-logged
 request than stable: a canary that is fast and answers `200` can still swallow
-an error. It needs JSON logs with `request_id` on the access log; warnings from
-background work or unlogged routes are reported, not tested.
+an error. It needs JSON logs with `request_id` on the access log. Warnings from
+background work or unlogged routes are tested per minute of the time both logs
+cover (minutes that logged the family, a burst counted once), so a new error
+only the canary's background jobs log fails it too.
 
 ### A fair sample of a stream — `reservoir` (unreleased)
 

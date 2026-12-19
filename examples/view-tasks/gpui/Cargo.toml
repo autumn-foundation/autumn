@@ -1,0 +1,40 @@
+# A native GPUI client for an Autumn app (ADR 0060).
+#
+# Its own workspace root (the `[workspace]` table below), and listed under
+# `exclude` in the repository's root Cargo.toml, so GPUI never joins
+# `cargo build --workspace` or the workspace's feature unification.
+[workspace]
+
+[package]
+name = "view-tasks-gpui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "A native GPUI client that draws the autumn-view screens an Autumn app sends"
+
+[dependencies]
+gpui = "0.3"
+# The platform backends: X11 and Wayland on Linux. On macOS and Windows
+# these features do nothing.
+gpui_platform = { version = "0.3", features = ["x11", "wayland"] }
+# The tree, the action protocol and its bounded JSON decoders.
+autumn-view = { path = "../../../crates/autumn-view", features = ["wire"] }
+# Only `tokens::inspect`, to read colors and sizes from tokens.css: one token
+# source for the web and this client. No maud.
+autumn-ui = { path = "../../../crates/autumn-ui", default-features = false }
+# A small blocking HTTP client, run on GPUI's background executor. No TLS and
+# no gzip: the client talks to an app on http://.
+ureq = { version = "3", default-features = false }
+
+# The workspace's lints, restated: this crate is its own workspace root, so it
+# does not inherit them.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+disallowed_methods = "allow"
+unused_async_trait_impl = "allow"
+redundant_field_names = "allow"
+assert_is_empty = "allow"

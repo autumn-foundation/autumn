@@ -30,9 +30,10 @@
 //!
 //! With `--log-families` the `WARN` and `ERROR` events of each log are grouped
 //! into families as `autumn logs triage` groups them, and the canary also
-//! fails when it logs a family more often per request than stable
+//! fails when it logs a family more often per request than stable, or,
+//! outside access-logged requests, in more of the minutes both logs cover
 //! ([`families`]): a canary can be fast and answer `200` while it swallows an
-//! error stable never had. Each log is still read once, so a log from a pipe
+//! error stable never had, or while its background work fails. Each log is still read once, so a log from a pipe
 //! works.
 //!
 //! Exit codes: `0` the canary is not slower (and, with `--errors`, fails no
@@ -84,7 +85,8 @@ pub struct VerdictOptions<'a> {
     /// ([`errors`]). The significance is split over the two tests.
     pub errors: bool,
     /// Also test each `WARN`/`ERROR` log family of the canary against
-    /// stable's, per request ([`families`]). The significance is split over
+    /// stable's, per request and, outside requests, per minute
+    /// ([`families`]). The significance is split over
     /// the latency, error and family tests.
     pub log_families: bool,
 }
@@ -641,8 +643,8 @@ fn render_outcomes(verdict: &Verdict, out: &mut String) {
         if test.has_louder_family() {
             let _ = writeln!(
                 out,
-                "   \u{274C} LOUDER LOGS: the canary logs these more often per request \
-                 than stable. Roll back."
+                "   \u{274C} LOUDER LOGS: the canary logs these more often than stable \
+                 (per request, or per minute outside requests). Roll back."
             );
             out.push_str(&test.render_louder());
         } else {
