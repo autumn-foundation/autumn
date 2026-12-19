@@ -14,6 +14,8 @@ use crate::AutumnResult;
 use crate::time::Timestamp;
 
 #[cfg(feature = "postgres")]
+use super::JobId;
+#[cfg(feature = "postgres")]
 use super::admin::DEFAULT_JOB_ADMIN_HISTORY_LIMIT;
 #[cfg(feature = "postgres")]
 use super::admin::JobAdminBackend;
@@ -328,18 +330,18 @@ impl JobAdminBackend for PgJobAdminBackend {
         Box::pin(async move { self.pg_snapshot(&query).await })
     }
 
-    fn retry(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn retry(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.pg_retry_failed(&id).await })
     }
 
-    fn discard(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn discard(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.pg_discard_failed(&id).await })
     }
 
-    fn cancel(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn cancel(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.pg_cancel_enqueued(&id).await })
     }
 }

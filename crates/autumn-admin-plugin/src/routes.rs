@@ -634,7 +634,7 @@ async fn jobs_counters(
 async fn job_retry(
     State(state): State<AppState>,
     axum::Extension(AdminPrefix(prefix)): axum::Extension<AdminPrefix>,
-    Path(id): Path<String>,
+    Path(id): Path<autumn_web::job::JobId>,
     flash: Flash,
 ) -> AutumnResult<Response> {
     let backend = job_admin_backend(&state)
@@ -648,7 +648,7 @@ async fn job_retry(
 async fn job_discard(
     State(state): State<AppState>,
     axum::Extension(AdminPrefix(prefix)): axum::Extension<AdminPrefix>,
-    Path(id): Path<String>,
+    Path(id): Path<autumn_web::job::JobId>,
     flash: Flash,
 ) -> AutumnResult<Response> {
     let backend = job_admin_backend(&state)
@@ -662,7 +662,7 @@ async fn job_discard(
 async fn job_cancel(
     State(state): State<AppState>,
     axum::Extension(AdminPrefix(prefix)): axum::Extension<AdminPrefix>,
-    Path(id): Path<String>,
+    Path(id): Path<autumn_web::job::JobId>,
     flash: Flash,
 ) -> AutumnResult<Response> {
     let backend = job_admin_backend(&state)

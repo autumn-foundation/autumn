@@ -90,8 +90,13 @@ One PR per stage.
 3. **`SessionId`.** `SessionStore` takes `&SessionId`, `Session::id`
    returns one, and its `Debug` is redacted. The edge's private
    `SessionId` becomes this type or a refinement of it.
-4. **`JobId`.** `JobAdminBackend` takes `&JobId`, and `JobAdminRecord::id`
-   is one. The worker id becomes a crate-private `WorkerId`.
+4. **`JobId`.** Two PRs.
+   - 4a: `JobAdminBackend::{retry, discard, cancel}` take `&JobId`, and
+     `JobAdminRecord::id` is one. `JobId` has a `Default` (empty) because
+     `JobAdminRecord` is built with `..Default::default()`.
+   - 4b: the worker internals (`pg_renew_claim`, `pg_ack_success` and
+     their kin) take a `&JobId` and a crate-private `WorkerId`. No public
+     API changes, so it can land any time after 4a.
 5. **Extension crates.** Billing (`Customer::user_id` as `UserId`, the
    customer and subscription ids), webhook subscriptions, outbox messages,
    the admin plugin and the generators.
