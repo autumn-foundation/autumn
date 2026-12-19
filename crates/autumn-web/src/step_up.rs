@@ -326,8 +326,11 @@ pub async fn __check_step_up_with_config(
 
     // While impersonating (#1394), the operator performed the action, not the user the request
     // resolves as; same rule as the `Current::set_actor` seams.
-    let actor_id = match session.get(state.auth_session_key()).await {
-        Some(effective) => crate::auth::impersonation::audit_actor_id(session, &effective).await,
+    let actor_id = match crate::auth::UserId::from_session(session, state.auth_session_key()).await
+    {
+        Some(effective) => crate::auth::impersonation::audit_actor_id(session, &effective)
+            .await
+            .into_string(),
         None => "anonymous".to_owned(),
     };
 

@@ -99,7 +99,7 @@ pub struct PolicyContext {
 
     /// The authenticated user id, if any. Mirrors the configured
     /// session auth key (default: `"user_id"`).
-    pub user_id: Option<String>,
+    pub user_id: Option<crate::auth::UserId>,
 
     /// Active role set for the current user. Empty when the user
     /// has no role or is anonymous.
@@ -135,7 +135,7 @@ impl PolicyContext {
     /// a [`PolicyContext`] via [`from_request`](Self::from_request)
     /// instead.
     pub async fn from_session(session: &Session, auth_session_key: &str) -> Self {
-        let user_id = session.get(auth_session_key).await;
+        let user_id = crate::auth::UserId::from_session(session, auth_session_key).await;
 
         // Publish the session user as the ambient actor (#1383), so versioned writes on a
         // policy-gated route that has no `RequireAuth`/`#[secured]`/bearer token are attributed
@@ -192,7 +192,9 @@ impl PolicyContext {
     /// case of `BIGSERIAL` primary keys.
     #[must_use]
     pub fn user_id_i64(&self) -> Option<i64> {
-        self.user_id.as_deref().and_then(|s| s.parse().ok())
+        self.user_id
+            .as_ref()
+            .and_then(|id| id.as_str().parse().ok())
     }
 
     /// Returns `true` when the active role set contains `role`.
@@ -1039,7 +1041,7 @@ mod tests {
         let session = Session::new_for_test(String::new(), HashMap::new());
         PolicyContext {
             session,
-            user_id: user_id.map(str::to_owned),
+            user_id: user_id.map(crate::auth::UserId::from),
             roles: role.into_iter().map(str::to_owned).collect(),
             scopes: Vec::new(),
             #[cfg(feature = "db")]
@@ -1262,7 +1264,10 @@ mod tests {
             assert_eq!(crate::current::Current::actor(), None);
             let session = session_with(Some("42"), Some("editor"));
             let c = PolicyContext::from_session(&session, "user_id").await;
-            assert_eq!(c.user_id.as_deref(), Some("42"));
+            assert_eq!(
+                c.user_id.as_ref().map(crate::auth::UserId::as_str),
+                Some("42")
+            );
             assert_eq!(crate::current::Current::actor(), Some("42".to_owned()));
         })
         .await;
@@ -1287,7 +1292,10 @@ mod tests {
             crate::current::Current::set_actor("token-principal".to_owned());
             let session = session_with(Some("42"), Some("editor"));
             let c = PolicyContext::from_session(&session, "user_id").await;
-            assert_eq!(c.user_id.as_deref(), Some("42"));
+            assert_eq!(
+                c.user_id.as_ref().map(crate::auth::UserId::as_str),
+                Some("42")
+            );
             assert_eq!(
                 crate::current::Current::actor(),
                 Some("token-principal".to_owned())
@@ -1655,7 +1663,10 @@ mod tests {
             .register_policy::<Note, _>(AdminOrOwnerPolicy);
         let session = session_with(Some("7"), Some("admin"));
         let ctx = PolicyContext::from_request(&state, &session).await;
-        assert_eq!(ctx.user_id.as_deref(), Some("7"));
+        assert_eq!(
+            ctx.user_id.as_ref().map(crate::auth::UserId::as_str),
+            Some("7")
+        );
         assert!(ctx.has_role("admin"));
         assert!(ctx.policy_registry.has_policy::<Note>());
     }
@@ -1737,7 +1748,10 @@ mod tests {
         let session = session_with(Some("7"), Some("admin"));
         let scopes = crate::auth::ApiTokenScopes(vec!["posts:write".to_owned()]);
         let ctx = PolicyContext::from_request_parts(&state, &session, Some(&scopes)).await;
-        assert_eq!(ctx.user_id.as_deref(), Some("7"));
+        assert_eq!(
+            ctx.user_id.as_ref().map(crate::auth::UserId::as_str),
+            Some("7")
+        );
         assert!(ctx.has_role("admin"));
         assert!(ctx.has_scope("posts:write"));
         assert!(!ctx.has_scope("posts:read"));

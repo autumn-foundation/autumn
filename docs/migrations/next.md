@@ -115,6 +115,50 @@ let tenant: Option<&str> = document.tenant_id.as_ref().map(TenantId::as_str);
 **Automation:** `manual` — the compiler names each site. `TenantId` has no
 `Deref`, so `as_deref()` becomes `as_ref().map(TenantId::as_str)`.
 
+### Auth: the session user is a `UserId`
+
+**Why:** stage 1 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md). A
+user id no longer passes for any other string, so a call that swaps it with
+another id does not compile.
+
+**You are affected if you read or build** `PolicyContext::user_id`,
+`ImpersonationTarget::user_id`, `ImpersonationState`, `impersonator_id`,
+`audit_actor_id`, `LogFields::user_id` or `ExportManifest::user_id`. Their
+JSON shape does not change. `set_user_id`, `ImpersonationTarget::new` and
+`ExportArchive::new` still take a `&str` or a `String`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `PolicyContext::user_id` | `Option<String>` | `Option<UserId>` |
+| `ImpersonationTarget::user_id()` | `&str` | `&UserId` |
+| `ImpersonationState::{impersonator_id, effective_user_id}` | `String` | `UserId` |
+| `impersonator_id(..)` | `Option<String>` | `Option<UserId>` |
+| `audit_actor_id(session, ..)` | takes `&str`, returns `String` | takes `&UserId`, returns `UserId` |
+| `LogFields::user_id` | `Option<String>` | `Option<UserId>` |
+| `ExportManifest::user_id` | `String` | `UserId` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let me: Option<&str> = ctx.user_id.as_deref();
+let user_id: Option<String> = session.get("user_id").await;
+let actor: String = audit_actor_id(&session, &user_id?).await;
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::auth::UserId;
+
+let me: Option<&str> = ctx.user_id.as_ref().map(UserId::as_str);
+let user_id: Option<UserId> = UserId::from_session(&session, "user_id").await;
+let actor: UserId = audit_actor_id(&session, &user_id?).await;
+```
+
+**Automation:** `manual`. The compiler names each site. `UserId` has no
+`Deref`, so `as_deref()` becomes `as_ref().map(UserId::as_str)`.
+`ctx.user_id_i64()` is unchanged.
+
 ### Auth: password digests are `PasswordDigest`
 
 **Why:** an attacker can crack a digest offline if it is in a JSON body or a
@@ -329,6 +373,7 @@ single most valuable section of the guide — keep it factual and short.
 | `error[E0061]: this function takes 2 arguments but 1 was supplied` | `App::run` added a parameter | see [Breaking changes › {Area}] |
 | ``error[E0308]: mismatched types`` (expected `&PasswordDigest`, found `&str`) | `verify_password` call | wrap with `PasswordDigest::new(..)` |
 | ``field `password_digest` holds a secret `PasswordDigest` `` | `#[model]` field | add `#[private]` to the field |
+| ``no method named `as_deref` found for enum `Option<UserId>` `` | `ctx.user_id.as_deref()` | `ctx.user_id.as_ref().map(UserId::as_str)` |
 
 ## Configuration changes
 
