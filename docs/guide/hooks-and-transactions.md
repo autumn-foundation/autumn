@@ -129,7 +129,7 @@ Every hook receives a `&mut MutationContext`. It carries:
 | Field | Type | Description |
 |---|---|---|
 | `op` | `MutationOp` | `Create`, `Update`, or `Delete` |
-| `actor` | `Option<String>` | User ID or service name |
+| `actor` | `Option<PrincipalId>` | User ID or service name |
 | `request_id` | `Option<String>` | UUID v4, auto-generated per mutation |
 | `now` | `Timestamp` | Timestamp, auto-populated |
 | `invalidate_keys` | `Vec<String>` | User-managed list of cache keys; Autumn collects them but does not act on them automatically |

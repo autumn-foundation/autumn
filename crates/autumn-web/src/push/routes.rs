@@ -210,7 +210,7 @@ impl RequestPrincipal {
         //    (`set_default_actor`, set for job runners), and this router can be mounted on a
         //    trimmed stack where an unauthenticated request must not resolve to that identity.
         if let Some(actor) = crate::current::Current::scoped_actor() {
-            return Ok(actor);
+            return Ok(actor.into_string());
         }
 
         // 2. The signed-in user on the session, for an app whose push routes

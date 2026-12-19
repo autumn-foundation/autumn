@@ -1980,7 +1980,7 @@ impl AgentAudit {
             grant,
             // The principal the envelope's auth layer resolved, if any.
             actor: crate::current::Current::scoped_actor()
-                .and_then(|actor| clean_actor(&actor))
+                .and_then(|actor| clean_actor(actor.as_str()))
                 .unwrap_or_else(|| ANONYMOUS_AGENT.to_owned()),
             ip: ctx.peer.map(|peer| peer.ip()),
             shared,
@@ -2610,7 +2610,7 @@ impl Dispatched {
             actor: response
                 .extensions()
                 .get::<crate::agent_authority::AgentActor>()
-                .map(|actor| actor.0.clone()),
+                .map(|actor| actor.0.as_str().to_owned()),
             status: response.status(),
             request_id: headers
                 .get("x-request-id")

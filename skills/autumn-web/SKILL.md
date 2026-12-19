@@ -1548,7 +1548,8 @@ Current::set_actor(format!("user:{user_id}")); // ambient, task-local, request-s
 
 For jobs and the scheduler (no request scope), set a process-wide default with
 `Current::set_default_actor(...)`, or run a bounded scope via
-`autumn_web::current::with_actor(actor, async { ... })`. Unset → `actor` is
+`autumn_web::current::with_actor(actor, async { ... })`. `Current::actor()`
+returns an `Option<PrincipalId>` (next, ADR 0061). Unset → `actor` is
 recorded as `"system"` — the `_autumn_version_history.actor` column is `NOT NULL
 DEFAULT 'system'` and the generated code falls back to `VersionEntry::SYSTEM_ACTOR`
 (#1383). See `docs/guide/version-history.md`.

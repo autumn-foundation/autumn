@@ -679,7 +679,7 @@ pub struct AgentAuthority {
 /// reads it to name the principal in the outcome audit row. The attempt row is
 /// written before dispatch, so it cannot carry it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentActor(pub String);
+pub struct AgentActor(pub crate::auth::PrincipalId);
 
 /// The compile-known authority of the MCP tool currently being invoked.
 ///

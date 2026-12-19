@@ -610,9 +610,12 @@ pub async fn audit_actor_id(session: &Session, effective_user_id: &UserId) -> Us
 /// The real operator while impersonating, otherwise the effective user. An
 /// operator then spends their own budget and cannot throttle the customer out
 /// of their account. `None` when the session holds no user.
-pub(crate) async fn throttle_principal_id(session: &Session, auth_key: &str) -> Option<String> {
+pub(crate) async fn throttle_principal_id(
+    session: &Session,
+    auth_key: &str,
+) -> Option<crate::auth::PrincipalId> {
     let effective = UserId::from_session(session, auth_key).await?;
-    Some(audit_actor_id(session, &effective).await.into_string())
+    Some(audit_actor_id(session, &effective).await.into())
 }
 
 // ── Extractor ────────────────────────────────────────────────────

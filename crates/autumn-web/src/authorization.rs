@@ -1268,7 +1268,7 @@ mod tests {
                 c.user_id.as_ref().map(crate::auth::UserId::as_str),
                 Some("42")
             );
-            assert_eq!(crate::current::Current::actor(), Some("42".to_owned()));
+            assert_eq!(crate::current::Current::actor(), Some("42".into()));
         })
         .await;
     }
@@ -1298,7 +1298,7 @@ mod tests {
             );
             assert_eq!(
                 crate::current::Current::actor(),
-                Some("token-principal".to_owned())
+                Some("token-principal".into())
             );
         })
         .await;

@@ -863,7 +863,7 @@ async fn principal_key_isolates_by_principal_extension() {
             .expect("request builds");
         r.extensions_mut().insert(ConnectInfo(peer));
         r.extensions_mut()
-            .insert(RateLimitPrincipal(principal.to_owned()));
+            .insert(RateLimitPrincipal(principal.into()));
         r
     };
 

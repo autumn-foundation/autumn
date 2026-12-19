@@ -71,7 +71,8 @@ pub async fn delete_post(/* … */) -> AutumnResult<Response> {
 
     // Audit this moderation action (actor auto-attributed — see below).
     let actor =
-        autumn_web::current::Current::actor().unwrap_or_else(|| "unknown".to_string());
+        autumn_web::current::Current::actor()
+            .unwrap_or_else(|| autumn_web::auth::PrincipalId::new("unknown"));
     let _ = autumn_web::audit::write_from_state(
         &state,
         AuditEvent::new(actor, "post.delete", post.id.to_string(), None, AuditStatus::Success),
@@ -92,15 +93,16 @@ publishes that id onto the request scope, and any code later in the request read
 it with [`Current::actor`]:
 
 ```rust,ignore
+use autumn_web::auth::PrincipalId;
 use autumn_web::current::Current;
 
 // Inside an authenticated handler, this returns the resolved principal's id.
-let actor = Current::actor().unwrap_or_else(|| "unknown".to_string());
+let actor = Current::actor().unwrap_or_else(|| PrincipalId::new("unknown"));
 ```
 
 This means the handler never re-extracts the `Session` just to name the actor —
 the "who" is already resolved and ambiently available. [`Current::actor`] returns
-`Option<String>`:
+`Option<PrincipalId>`:
 
 - `Some(id)` inside an authenticated request — the resolved principal.
 - `None` inside a request that has not resolved a principal (an anonymous
@@ -123,7 +125,7 @@ with_actor("scheduler", async {
 .await;
 
 // Or a process-wide default for all non-request contexts:
-Current::set_default_actor(Some("scheduler".to_string()));
+Current::set_default_actor(Some("scheduler".into()));
 ```
 
 ## Sinks and stores

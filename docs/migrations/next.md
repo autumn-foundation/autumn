@@ -201,6 +201,47 @@ async fn whoami(ApiToken(principal): ApiToken) -> String { principal.into_string
 `ApiTokenStore` changes `&'a str` to `&'a PrincipalId` in `issue` and `list`,
 and returns `Option<PrincipalId>` from `verify`.
 
+### Auth: the acting principal is a `PrincipalId`
+
+**Why:** stage 2b of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+The actor that audit events, versioned rows and the rate limiter record is a
+user, a service or the system. It was a bare `String`, so any string compiled
+where the actor belongs.
+
+**You are affected if you read or set the current actor**, build an
+`AuditEvent`, read `MutationContext::actor`, or insert `RateLimitPrincipal` or
+`AgentActor` yourself. The stored shapes (audit rows, version entries, JSON)
+do not change. `set_actor`, `with_actor` and `AuditEvent::new` take
+`impl Into<PrincipalId>`, so a `&str`, a `String` or a `UserId` still works.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `Current::actor()`, `Current::default_actor()` | `Option<String>` | `Option<PrincipalId>` |
+| `Current::set_default_actor(..)` | `Option<String>` | `Option<PrincipalId>` |
+| `MutationContext::actor` | `Option<String>` | `Option<PrincipalId>` |
+| `AuditEvent::actor_id` | `String` | `PrincipalId` |
+| `RateLimitPrincipal` | `RateLimitPrincipal(pub String)` | `RateLimitPrincipal(pub PrincipalId)` |
+| `AgentActor` | `AgentActor(pub String)` | `AgentActor(pub PrincipalId)` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let actor = Current::actor().unwrap_or_else(|| "unknown".to_string());
+req.extensions_mut().insert(RateLimitPrincipal(user_id.to_string()));
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::auth::PrincipalId;
+
+let actor = Current::actor().unwrap_or_else(|| PrincipalId::new("unknown"));
+req.extensions_mut().insert(RateLimitPrincipal(user_id.to_string().into()));
+```
+
+**Automation:** `manual`. The compiler names each site. Where a `String` is
+needed, call `.into_string()`; where a `&str` is needed, call `.as_str()`.
+
 ### Auth: password digests are `PasswordDigest`
 
 **Why:** an attacker can crack a digest offline if it is in a JSON body or a
@@ -416,6 +457,7 @@ single most valuable section of the guide — keep it factual and short.
 | ``error[E0308]: mismatched types`` (expected `&PasswordDigest`, found `&str`) | `verify_password` call | wrap with `PasswordDigest::new(..)` |
 | ``field `password_digest` holds a secret `PasswordDigest` `` | `#[model]` field | add `#[private]` to the field |
 | ``no method named `as_deref` found for enum `Option<UserId>` `` | `ctx.user_id.as_deref()` | `ctx.user_id.as_ref().map(UserId::as_str)` |
+| ``expected `String`, found `PrincipalId` `` | `Current::actor()` or `AuditEvent::actor_id` read as a `String` | `.into_string()`, or keep the `PrincipalId` |
 
 ## Configuration changes
 
