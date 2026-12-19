@@ -403,16 +403,23 @@ pub fn has_capture(dir: &std::path::Path) -> bool {
 /// Returns an error for a missing capture or a failed gate.
 pub fn ledger_gate() -> Result<ExitCode> {
     let temp = std::env::var_os("RUNNER_TEMP").context("RUNNER_TEMP is not set")?;
-    let capture = std::path::Path::new(&temp).join("ledger-capture");
-    if !has_capture(&capture) {
+    ledger_gate_with(
+        &std::path::Path::new(&temp).join("ledger-capture"),
+        "python3",
+    )
+}
+
+/// The gate over `capture`, run with `python`.
+fn ledger_gate_with(capture: &std::path::Path, python: &str) -> Result<ExitCode> {
+    if !has_capture(capture) {
         let message =
             "the sweep wrote no Ledger capture; is ledger-capture still in its feature list?";
         println!("::error::{message}");
         bail!("{message}");
     }
-    sh::cmd("python3")
+    sh::cmd(python)
         .args(["scripts/check-perf-profiles.py", "ledger"])
-        .arg(&capture)
+        .arg(capture)
         .dir(crate::repo_root())
         .echo()
         .run()?;
@@ -463,6 +470,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_ledger_gate_refuses_no_capture_then_runs_the_check() {
+        use crate::journey::fixture::script;
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let python = dir.path().join("python3");
+        let args = dir.path().join("args");
+        script(&python, &format!("echo \"$@\" > '{}'", args.display()));
+        let python = python.display().to_string();
+        let capture = dir.path().join("ledger-capture");
+        let error = ledger_gate_with(&capture, &python).expect_err("no capture");
+        assert!(error.to_string().contains("no Ledger capture"), "{error}");
+        std::fs::create_dir_all(&capture).expect("mkdir");
+        std::fs::write(capture.join("capture-1.jsonl"), "{}").expect("write");
+        assert_eq!(
+            ledger_gate_with(&capture, &python).expect("the check passes"),
+            ExitCode::SUCCESS
+        );
+        let seen = std::fs::read_to_string(&args).expect("args");
+        assert_eq!(
+            seen.trim(),
+            format!(
+                "scripts/check-perf-profiles.py ledger {}",
+                capture.display()
+            )
+        );
+        assert!(ledger_gate_with(&capture, "/no/such/python").is_err());
     }
 
     #[test]

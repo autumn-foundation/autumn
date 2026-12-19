@@ -338,7 +338,13 @@ fn has_tool(tool: &str) -> bool {
 }
 
 fn client_tools(postgres: bool) -> Result<()> {
-    let missing = missing_packages(postgres, has_tool);
+    client_tools_with(postgres, has_tool, Path::new(""))
+}
+
+/// `client_tools` with the tools in `bin`. An empty `bin` finds them on
+/// `PATH`.
+fn client_tools_with(postgres: bool, has: impl Fn(&str) -> bool, bin: &Path) -> Result<()> {
+    let missing = missing_packages(postgres, has);
     if !missing.is_empty() {
         sudo().args(["apt-get", "update"]).run()?;
         sudo()
@@ -347,17 +353,25 @@ fn client_tools(postgres: bool) -> Result<()> {
             .run()?;
     }
     if postgres {
-        sh::cmd("pg_dump").arg("--version").echo().run()?;
-        sh::cmd("pg_restore").arg("--version").echo().run()?;
+        sh::cmd(bin.join("pg_dump")).arg("--version").echo().run()?;
+        sh::cmd(bin.join("pg_restore"))
+            .arg("--version")
+            .echo()
+            .run()?;
     }
-    sh::cmd("ssh").arg("-V").echo().run()
+    sh::cmd(bin.join("ssh")).arg("-V").echo().run()
 }
 
 /// The container of the Ledger plan server.
 pub const LEDGER_PLAN: &str = "ledger-plan";
 
 fn ledger_plan_server() -> Result<()> {
-    sh::cmd("docker")
+    ledger_plan_server_with("docker", 60, std::time::Duration::from_secs(1))
+}
+
+/// Start the plan server with `docker`, and poll it `tries` times.
+fn ledger_plan_server_with(docker: &str, tries: u32, pause: std::time::Duration) -> Result<()> {
+    sh::cmd(docker)
         .args(["run", "-d", "--name", LEDGER_PLAN, "-p", "55432:5432"])
         .args([
             "-e",
@@ -366,15 +380,15 @@ fn ledger_plan_server() -> Result<()> {
         ])
         .echo()
         .run()?;
-    for _ in 0..60 {
-        let ready = sh::cmd("docker")
+    for _ in 0..tries {
+        let ready = sh::cmd(docker)
             .args(["exec", LEDGER_PLAN, "pg_isready", "-U", "postgres", "-q"])
             .quiet()
             .success();
         if matches!(ready, Ok(true)) {
             return Ok(());
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::thread::sleep(pause);
     }
     println!("::error::the Ledger plan server did not start");
     bail!("the Ledger plan server did not start")
@@ -612,6 +626,57 @@ mod tests {
         assert!(on_path(Some(&path), "ssh"));
         assert!(!on_path(Some(&path), "scp"));
         assert!(!on_path(None, "ssh"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn client_tools_print_each_version_and_fail_on_a_broken_tool() {
+        use crate::journey::fixture::script;
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        for tool in ["pg_dump", "pg_restore", "ssh"] {
+            script(&dir.path().join(tool), "echo \"$0 $1\"");
+        }
+        client_tools_with(true, |_| true, dir.path()).expect("every tool runs");
+        client_tools_with(false, |_| true, dir.path()).expect("ssh runs");
+        script(&dir.path().join("pg_restore"), "exit 1");
+        assert!(client_tools_with(true, |_| true, dir.path()).is_err());
+        client_tools_with(false, |_| true, dir.path()).expect("no postgres tools");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_plan_server_waits_for_pg_isready() {
+        use crate::journey::fixture::script;
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let docker = dir.path().join("docker");
+        let calls = dir.path().join("calls");
+        script(
+            &docker,
+            &format!(
+                "echo \"$@\" >> '{}'; [ \"$1\" = run ] && exit 0; [ -f '{}' ] && exit 0; touch '{}'; exit 1",
+                calls.display(),
+                dir.path().join("ready").display(),
+                dir.path().join("ready").display()
+            ),
+        );
+        let docker = docker.display().to_string();
+        ledger_plan_server_with(&docker, 3, std::time::Duration::ZERO)
+            .expect("ready on the second poll");
+        let log = std::fs::read_to_string(&calls).expect("calls");
+        assert!(
+            log.starts_with("run -d --name ledger-plan -p 55432:5432"),
+            "{log}"
+        );
+        assert_eq!(
+            log.matches("exec ledger-plan pg_isready").count(),
+            2,
+            "{log}"
+        );
+        std::fs::remove_file(dir.path().join("ready")).expect("rm");
+        let error = ledger_plan_server_with(&docker, 1, std::time::Duration::ZERO)
+            .expect_err("never ready");
+        assert!(error.to_string().contains("did not start"), "{error}");
+        assert!(ledger_plan_server_with("/no/such/docker", 1, std::time::Duration::ZERO).is_err());
     }
 
     #[test]
