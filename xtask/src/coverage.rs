@@ -324,6 +324,14 @@ const DB_IGNORED: &[Run] = &[
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored --test-threads=1 outbox_pg::docker::"#,
         "outbox pg",
     ),
+    // The Postgres topic match of `SqlOutboundWebhookStore::get_subscriptions`
+    // runs only in this Docker test. The rest of `docker_webhook_store` stays
+    // out (see the leg above), so the test is named and counted.
+    ran_exactly(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored --exact integration::outbox_pg::docker_webhook_store::pg_sql_webhook_store_reads_only_the_topics_subscriptions"#,
+        "webhook dispatch topic pg",
+        1,
+    ),
     // Issue #3061: the Postgres side of the database idempotency store
     // runs only in these Docker tests, the `--lib` pg_tests and the
     // consolidated binary's idempotency suites. Both filters are checked
