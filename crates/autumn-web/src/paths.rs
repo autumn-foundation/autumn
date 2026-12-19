@@ -98,19 +98,10 @@ fn percent_encode_to(s: &str, out: &mut String) {
                 out.push(byte as char);
             }
             b => {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
                 out.push('%');
-                let hi = b >> 4;
-                let lo = b & 0xF;
-                out.push(
-                    char::from_digit(u32::from(hi), 16)
-                        .unwrap()
-                        .to_ascii_uppercase(),
-                );
-                out.push(
-                    char::from_digit(u32::from(lo), 16)
-                        .unwrap()
-                        .to_ascii_uppercase(),
-                );
+                out.push(char::from(HEX[usize::from(b >> 4)]));
+                out.push(char::from(HEX[usize::from(b & 0xF)]));
             }
         }
     }
@@ -132,6 +123,13 @@ mod tests {
             .with_query("page", 1)
             .with_query("size", 20);
         assert_eq!(url, "/posts?page=1&size=20");
+    }
+
+    #[test]
+    fn percent_encode_uses_upper_case_hex_for_every_byte() {
+        assert_eq!(percent_encode("é/\u{7f}\u{0}"), "%C3%A9%2F%7F%00");
+        assert_eq!(percent_encode("\u{ff}"), "%C3%BF");
+        assert_eq!(percent_encode("aZ09-_.~"), "aZ09-_.~");
     }
 
     #[test]

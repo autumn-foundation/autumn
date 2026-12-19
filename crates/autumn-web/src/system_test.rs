@@ -823,7 +823,7 @@ async fn spawn_console_error_capture(
                                     .map(remote_object_to_string)
                                     .collect::<Vec<_>>()
                                     .join(" ");
-                                sink.lock().unwrap().push(text);
+                                sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(text);
                             }
                         }
                         None => console_open = false,
@@ -832,7 +832,7 @@ async fn spawn_console_error_capture(
                 event = exception_events.next(), if exception_open => {
                     match event {
                         Some(event) => {
-                            sink.lock().unwrap().push(event.exception_details.text.clone());
+                            sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(event.exception_details.text.clone());
                         }
                         None => exception_open = false,
                     }
@@ -841,7 +841,7 @@ async fn spawn_console_error_capture(
                     match event {
                         Some(event) => {
                             if event.entry.level == LogEntryLevel::Error {
-                                sink.lock().unwrap().push(event.entry.text.clone());
+                                sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(event.entry.text.clone());
                             }
                         }
                         None => log_open = false,
@@ -1312,13 +1312,12 @@ impl Page {
     ///
     /// Useful for inspecting *why* [`Page::expect_no_console_errors`] failed,
     /// or for asserting on specific error text.
-    ///
-    /// # Panics
-    /// If the internal lock is poisoned (i.e. the console-capture task
-    /// panicked while holding it).
     #[must_use]
     pub fn console_errors(&self) -> Vec<String> {
-        self.console_errors.lock().unwrap().clone()
+        self.console_errors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Assert that the page has produced no `console.error(...)` calls and no

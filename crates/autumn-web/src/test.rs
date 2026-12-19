@@ -353,7 +353,10 @@ impl MailRecorder {
     }
 
     fn get_sent(&self) -> Vec<SentMail> {
-        self.mails.lock().unwrap().clone()
+        self.mails
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -373,7 +376,10 @@ impl crate::interceptor::MailInterceptor for MailRecorder {
         Box::pin(async move {
             let result = next.await;
             if result.is_ok() {
-                mails.lock().unwrap().push(snapshot);
+                mails
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(snapshot);
             }
             result
         })
@@ -449,13 +455,21 @@ impl JobRecorder {
     }
 
     fn recorded(&self) -> Vec<RecordedJob> {
-        self.jobs.lock().unwrap().clone()
+        self.jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Take the captured jobs, leaving the recorder empty — used by
     /// [`TestClient::perform_enqueued_jobs`] to drain the queue exactly once.
     fn drain(&self) -> Vec<RecordedJob> {
-        std::mem::take(&mut *self.jobs.lock().unwrap())
+        std::mem::take(
+            &mut *self
+                .jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 }
 
@@ -476,7 +490,9 @@ impl crate::interceptor::JobInterceptor for JobRecorder {
         let jobs = std::sync::Arc::clone(&self.jobs);
         Box::pin(async move {
             // Record, then let delivery proceed so the real backend still sees the job.
-            jobs.lock().unwrap().push(record);
+            jobs.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(record);
             next.await
         })
     }
@@ -656,7 +672,10 @@ impl BroadcastRecorder {
     }
 
     fn recorded(&self) -> Vec<RecordedBroadcast> {
-        self.events.lock().unwrap().clone()
+        self.events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -673,10 +692,13 @@ impl crate::interceptor::ChannelsInterceptor for BroadcastRecorder {
     ) -> Result<usize, crate::channels::ChannelPublishError> {
         let result = next(topic, msg);
         // Record even zero-subscriber publishes: tests assert on intent, not delivery.
-        self.events.lock().unwrap().push(RecordedBroadcast {
-            topic: topic.into(),
-            payload: msg.as_str().into(),
-        });
+        self.events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(RecordedBroadcast {
+                topic: topic.into(),
+                payload: msg.as_str().into(),
+            });
         result
     }
 }

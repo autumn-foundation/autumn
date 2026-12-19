@@ -742,11 +742,10 @@ impl ConfigRegistry {
 pub const COST_SIGNAL_KEY: &str = "autumn_cost_signal";
 
 fn is_valid_key_name(name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
     let mut chars = name.chars();
-    let first = chars.next().unwrap();
+    let Some(first) = chars.next() else {
+        return false;
+    };
     if !first.is_ascii_lowercase() {
         return false;
     }
