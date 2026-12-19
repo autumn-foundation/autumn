@@ -7,3 +7,5 @@
   headless renderer for tests, and to JSON for a native client. The crate is
   not published yet. `examples/view-tasks` shows one screen served to a browser
   and to a native GPUI window by the same autumn-web server, with CSRF on.
+  [no-plugin]: the crate is unpublished, so apps and agents cannot depend on
+  it yet; the plugin gains an entry when it is published.
