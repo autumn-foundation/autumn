@@ -410,3 +410,61 @@ fn status_when_diesel_fails_names_the_directory() {
         "\n\u{2717} Failed to check migration status for migrations.\n",
     );
 }
+
+#[test]
+fn check_with_safe_migrations_exits_0() {
+    let tmp = project();
+    let output = autumn(tmp.path(), &["migrate", "check"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    assert!(
+        stderr(&output).contains("\u{2713} All 1 migration(s) are safe for a rolling deploy."),
+        "{}",
+        describe(&output)
+    );
+}
+
+#[test]
+fn check_with_an_empty_migrations_directory_exits_0() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(tmp.path().join("migrations")).expect("mkdir");
+    let output = autumn(tmp.path(), &["migrate", "check"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+}
+
+#[test]
+fn an_unknown_shard_exits_1() {
+    let tmp = project();
+    let output = autumn(
+        tmp.path(),
+        &["migrate", "--shard", "eu"],
+        &[("AUTUMN_DATABASE__URL", UNREACHABLE)],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(
+        stderr(&output).contains("\u{2717} Unknown shard \"eu\"."),
+        "{}",
+        describe(&output)
+    );
+}
+
+#[test]
+fn check_collisions_without_a_migrations_directory_exits_0() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let output = autumn(tmp.path(), &["migrate", "check-collisions"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+}
+
+#[test]
+fn check_collisions_with_unique_versions_exits_0() {
+    let tmp = project();
+    let output = autumn(tmp.path(), &["migrate", "check-collisions"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+}
+
+#[test]
+fn check_collisions_with_a_shared_version_exits_1() {
+    let tmp = project();
+    write_migration(tmp.path(), "20990101000000_create_comments", "SELECT 1;\n");
+    let output = autumn(tmp.path(), &["migrate", "check-collisions"], &[]);
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+}
