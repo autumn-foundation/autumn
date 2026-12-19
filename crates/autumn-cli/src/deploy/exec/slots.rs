@@ -123,7 +123,7 @@ pub const LAST_DEPLOY_ROLLED_BACK: &str = "rolled back";
 /// [`first_deploy_teardown_ops`] for why a teardown REWRITES this marker instead of
 /// deleting it. See [`last_deploy_marker`].
 ///
-/// [`first_deploy_teardown_ops`]: super::rollback_ops::first_deploy_teardown_ops
+/// [`first_deploy_teardown_ops`]: super::rollback::first_deploy_teardown_ops
 pub const LAST_DEPLOY_TORN_DOWN: &str = "torn down";
 
 /// Shell fragment that records `result` into the [`last_deploy_marker`], written

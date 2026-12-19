@@ -37,7 +37,7 @@ use super::public_port_rebind::{
 use super::release_dir::{
     OldSlotState, ReleaseDirState, probe_release_dir, probe_rollback_target_dir, retry_drain_old,
 };
-use super::rollback_ops::{
+use super::rollback::{
     RollbackTarget, candidate_teardown_ops, first_deploy_teardown_ops, resolve_rollback_target,
     rollback_ops, rollback_teardown_ops,
 };

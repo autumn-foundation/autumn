@@ -133,9 +133,9 @@ pub fn execute_redeploy(
 /// [`DeployExecError::RollbackFailed`] on a pre-/at-flip failure, or the
 /// underlying executor error for a post-flip failure.
 ///
-/// [`rollback_ops`]: super::rollback_ops::rollback_ops
-/// [`resolve_rollback_target`]: super::rollback_ops::resolve_rollback_target
-/// [`rollback_teardown_ops`]: super::rollback_ops::rollback_teardown_ops
+/// [`rollback_ops`]: super::rollback::rollback_ops
+/// [`resolve_rollback_target`]: super::rollback::resolve_rollback_target
+/// [`rollback_teardown_ops`]: super::rollback::rollback_teardown_ops
 pub fn execute_rollback(
     checks: &[PreflightCheck],
     ops: &[DeployOp],

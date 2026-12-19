@@ -82,7 +82,7 @@ mod probe;
 mod proxy_readiness;
 mod public_port_rebind;
 mod release_dir;
-mod rollback_ops;
+mod rollback;
 mod run;
 mod slots;
 mod sqlite_data;
@@ -112,7 +112,7 @@ pub use self::public_port_rebind::{
 pub use self::release_dir::{
     OldSlotState, ReleaseDirState, probe_release_dir, probe_rollback_target_dir, retry_drain_old,
 };
-pub use self::rollback_ops::{
+pub use self::rollback::{
     candidate_teardown_ops, first_deploy_teardown_ops, resolve_rollback_target, rollback_ops,
     rollback_teardown_ops,
 };

@@ -129,7 +129,7 @@ pub(super) struct PrevMarkerFallback<'a> {
 /// now-live slot and its loopback port (candidate on cutover, target on rollback).
 ///
 /// [`cutover_ops`]: super::deploy_ops::cutover_ops
-/// [`rollback_ops`]: super::rollback_ops::rollback_ops
+/// [`rollback_ops`]: super::rollback::rollback_ops
 pub(super) fn commit_markers_command(
     cfg: &ResolvedDeployConfig,
     release_dir: &str,
