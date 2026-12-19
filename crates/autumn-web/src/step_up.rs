@@ -573,6 +573,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn validate_return_to_rejects_control_bytes_a_browser_strips() {
+        for url in [
+            "/\t/evil.com",
+            "/\n/evil.com",
+            "/\r/evil.com",
+            "/x\0y",
+            "/x\x7fy",
+        ] {
+            assert_eq!(
+                validate_return_to(url),
+                Err("return_to must not contain control characters"),
+                "{url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_return_to_rejects_a_backslash_anywhere() {
+        for url in ["/\\evil.com", "/a\\..\\..\\evil", "/ok/path\\evil.com"] {
+            assert_eq!(
+                validate_return_to(url),
+                Err("return_to must not be a protocol-relative URL"),
+                "{url:?}"
+            );
+        }
+    }
+
     // ── parse_max_age_str ─────────────────────────────────────────────────────
 
     #[test]
