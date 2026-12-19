@@ -407,7 +407,7 @@ mod pg {
             .await
             .expect("the store must work against the DDL the generator emits");
 
-        let rows = store.list_for("7").await.expect("list");
+        let rows = store.list_for(&"7".into()).await.expect("list");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].endpoint(), LIVE_ENDPOINT);
         assert_eq!(rows[0].principal_id(), "7");
@@ -436,17 +436,20 @@ mod pg {
             .await
             .expect("save");
 
-        let other = with_tenant("b".to_owned(), store.list_for("7"))
+        let other = with_tenant("b".to_owned(), store.list_for(&"7".into()))
             .await
             .expect("list");
         assert!(other.is_empty(), "tenant b must not see tenant a's devices");
-        let own = with_tenant("a".to_owned(), store.list_for("7"))
+        let own = with_tenant("a".to_owned(), store.list_for(&"7".into()))
             .await
             .expect("list");
         assert_eq!(own.len(), 1);
-        let removed = with_tenant("b".to_owned(), store.remove(LIVE_ENDPOINT, Some("7")))
-            .await
-            .expect("remove");
+        let removed = with_tenant(
+            "b".to_owned(),
+            store.remove(LIVE_ENDPOINT, Some(&"7".into())),
+        )
+        .await
+        .expect("remove");
         assert_eq!(removed, 0);
     }
 
@@ -475,9 +478,9 @@ mod pg {
         with_tenant("b".to_owned(), store.save(stored(7, LIVE_ENDPOINT)))
             .await
             .expect("move");
-        let a = with_tenant("a".to_owned(), store.list_for("7")).await;
+        let a = with_tenant("a".to_owned(), store.list_for(&"7".into())).await;
         assert!(a.expect("list").is_empty());
-        let b = with_tenant("b".to_owned(), store.list_for("7")).await;
+        let b = with_tenant("b".to_owned(), store.list_for(&"7".into())).await;
         assert_eq!(b.expect("list").len(), 1);
     }
 
@@ -490,7 +493,7 @@ mod pg {
             store.save(stored(7, LIVE_ENDPOINT)).await.expect("save");
         }
         assert_eq!(
-            store.list_for("7").await.expect("list").len(),
+            store.list_for(&"7".into()).await.expect("list").len(),
             1,
             "the UNIQUE index on `endpoint` is what makes the upsert atomic; without \
              it this is three rows and three duplicate notifications"
@@ -513,7 +516,7 @@ mod pg {
         let rotated = payload.decode(&7_i64.into()).expect("valid");
         store.save(rotated).await.expect("re-save with new keys");
 
-        let rows = store.list_for("7").await.expect("list");
+        let rows = store.list_for(&"7".into()).await.expect("list");
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].p256dh_base64url(),
@@ -542,11 +545,11 @@ mod pg {
             "knowing an endpoint URL must not be enough to take a device over"
         );
         assert_eq!(
-            store.list_for("7").await.expect("list").len(),
+            store.list_for(&"7".into()).await.expect("list").len(),
             1,
             "the original owner keeps the subscription"
         );
-        assert!(store.list_for("9").await.expect("list").is_empty());
+        assert!(store.list_for(&"9".into()).await.expect("list").is_empty());
 
         // The shared-device case: the SAME browser re-subscribes under a new
         // signed-in user, so it presents the same endpoint AND the same keys.
@@ -554,8 +557,8 @@ mod pg {
             .save(stored(9, LIVE_ENDPOINT))
             .await
             .expect("a genuine shared-device re-subscribe is honored");
-        assert!(store.list_for("7").await.expect("list").is_empty());
-        assert_eq!(store.list_for("9").await.expect("list").len(), 1);
+        assert!(store.list_for(&"7".into()).await.expect("list").is_empty());
+        assert_eq!(store.list_for(&"9".into()).await.expect("list").len(), 1);
     }
 
     #[tokio::test]
@@ -566,17 +569,17 @@ mod pg {
 
         assert_eq!(
             store
-                .remove(LIVE_ENDPOINT, Some("9"))
+                .remove(LIVE_ENDPOINT, Some(&"9".into()))
                 .await
                 .expect("remove"),
             0,
             "a different principal must not be able to delete this row"
         );
-        assert_eq!(store.list_for("7").await.expect("list").len(), 1);
+        assert_eq!(store.list_for(&"7".into()).await.expect("list").len(), 1);
 
         // The unscoped path is what a `410 Gone` takes.
         assert_eq!(store.remove(LIVE_ENDPOINT, None).await.expect("remove"), 1);
-        assert!(store.list_for("7").await.expect("list").is_empty());
+        assert!(store.list_for(&"7".into()).await.expect("list").is_empty());
     }
 
     #[tokio::test]
@@ -605,7 +608,7 @@ mod pg {
             .save(stored(7, "https://push.example.com/device-0"))
             .await
             .expect("re-saving an existing endpoint is never capped");
-        assert_eq!(store.list_for("7").await.expect("list").len(), max);
+        assert_eq!(store.list_for(&"7".into()).await.expect("list").len(), max);
     }
 
     #[tokio::test]
@@ -638,7 +641,7 @@ mod pg {
         }
         drop(conn);
 
-        let rows = store.list_for("7").await.expect("list");
+        let rows = store.list_for(&"7".into()).await.expect("list");
         let endpoints: Vec<&str> = rows
             .iter()
             .map(autumn_web::push::StoredSubscription::endpoint)

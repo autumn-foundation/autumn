@@ -242,6 +242,47 @@ req.extensions_mut().insert(RateLimitPrincipal(user_id.to_string().into()));
 **Automation:** `manual`. The compiler names each site. Where a `String` is
 needed, call `.into_string()`; where a `&str` is needed, call `.as_str()`.
 
+### Push and jobs: a stored principal is typed
+
+**Why:** stage 2c of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+`PushSubscriptionStore::remove(endpoint, principal)` took two `&str`s, so the
+two could be swapped and still compile.
+
+**You are affected if you implement `PushSubscriptionStore`**, call
+`StoredSubscription::principal_id`, or read `JobAdminRecord::principal_id`.
+The `push_subscriptions` table and the job payload keys do not change.
+`PushPrincipal` now converts from `PrincipalId` and `UserId`, and into
+`PrincipalId`, and compares with a `&str`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `PushSubscriptionStore::list_for` | `principal_id: &str` | `principal_id: &PushPrincipal` |
+| `PushSubscriptionStore::remove` | `principal_id: Option<&str>` | `principal_id: Option<&PushPrincipal>` |
+| `StoredSubscription::principal_id()` | `&str` | `&PushPrincipal` |
+| `JobAdminRecord::principal_id` | `Option<String>` | `Option<PrincipalId>` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+async fn list_for(&self, principal_id: &str) -> Result<Vec<StoredSubscription>, PushError> {
+    self.by_principal(principal_id).await
+}
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+async fn list_for(
+    &self,
+    principal_id: &PushPrincipal,
+) -> Result<Vec<StoredSubscription>, PushError> {
+    self.by_principal(principal_id.as_str()).await
+}
+```
+
+**Automation:** `manual`. The compiler names each site. Call `.as_str()`
+where the backend needs text.
+
 ### Auth: password digests are `PasswordDigest`
 
 **Why:** an attacker can crack a digest offline if it is in a JSON body or a

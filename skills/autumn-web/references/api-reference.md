@@ -1435,6 +1435,9 @@ to a downloadable PDF `IntoResponse` built on `Download`.
 - **(next, ADR 0061)**: the actor is a `PrincipalId`: `Current::actor`,
   `Current::{default_actor, set_default_actor}`, `MutationContext::actor`,
   `AuditEvent::actor_id`, `RateLimitPrincipal` and `AgentActor`.
+- **(next, ADR 0061)**: `PushSubscriptionStore::{list_for, remove}` take
+  `&PushPrincipal`; `StoredSubscription::principal_id` returns one;
+  `JobAdminRecord::principal_id` is `Option<PrincipalId>`.
 - Published 0.5.0: `autumn generate auth` session management (`{user}_sessions`
   table, `sessions()` / `revoke_session` / `revoke_other_sessions` /
   `revoke_all_sessions`, `/account/sessions` page, `[auth.sessions]` config).

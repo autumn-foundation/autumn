@@ -1911,8 +1911,10 @@ encryption (RFC 8291) are the framework's.
   several checked addresses, use `RequestBuilder::pin_to_addrs`. Do not loop
   over `pin_to`: a loop can send a `POST` body twice.
 - **`PushPrincipal` accepts both id shapes** — `i64` (as the notification feed
-  uses) and `&str`/`String` (as auth tokens carry) — so composing with #1148
-  needs no conversion.
+  uses) and `&str`/`String` (as auth tokens carry), plus `PrincipalId` and
+  `UserId` (next, ADR 0061) — so composing with #1148 needs no conversion. A
+  custom `PushSubscriptionStore` takes `&PushPrincipal` in `list_for` and
+  `remove` (next).
 - **Storage resolution** mirrors the feed's: `with_push_subscription_store(...)`
   → `DbPushSubscriptionStore` (the generated `push_subscriptions` table) →
   `MemoryPushSubscriptionStore`. `endpoint` is UNIQUE and the identity: a
