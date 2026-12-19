@@ -9419,3 +9419,72 @@ fn no_column_const_never_reaches_the_diesel_derives() {
         "the marker is stripped from every emitted struct: {generated}"
     );
 }
+
+fn searchable_weight_error(weight: &str) -> String {
+    model_macro(
+        TokenStream::new(),
+        quote! {
+            #[searchable]
+            pub struct Post {
+                #[id]
+                pub id: i64,
+                #[searchable(weight = #weight)]
+                pub title: String,
+            }
+        },
+    )
+    .to_string()
+}
+
+#[test]
+fn searchable_weight_must_be_one_of_a_to_d() {
+    assert!(
+        searchable_weight_error("AB").contains("must be a single character"),
+        "two characters"
+    );
+    assert!(
+        searchable_weight_error("").contains("must be a single character"),
+        "no character"
+    );
+    assert!(
+        searchable_weight_error("E").contains("must be A, B, C, or D"),
+        "out of range"
+    );
+    let ok = searchable_weight_error("B");
+    assert!(!ok.contains("compile_error"), "{ok}");
+}
+
+#[test]
+fn can_set_tenant_id_writes_the_field_only_when_the_model_has_one() {
+    let with = model_macro(
+        TokenStream::new(),
+        quote! {
+            pub struct Note {
+                #[id]
+                pub id: i64,
+                pub tenant_id: String,
+            }
+        },
+    )
+    .to_string();
+    assert!(
+        with.contains(
+            "fn set_tenant_id (& mut self , t : :: std :: string :: String) { self . tenant_id ="
+        ),
+        "{with}"
+    );
+    let without = model_macro(
+        TokenStream::new(),
+        quote! {
+            pub struct Note {
+                #[id]
+                pub id: i64,
+            }
+        },
+    )
+    .to_string();
+    assert!(
+        without.contains("fn set_tenant_id (& mut self , _t : :: std :: string :: String) { }"),
+        "{without}"
+    );
+}
