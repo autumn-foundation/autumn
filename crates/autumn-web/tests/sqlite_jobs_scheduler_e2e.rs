@@ -3109,6 +3109,26 @@ async fn sqlite_deferrable_job_waits_for_the_cost_signal() {
 
 static PREPARED_RAN: AtomicUsize = AtomicUsize::new(0);
 
+/// A pooled connection that no earlier checkout used, so its statement cache
+/// starts empty.
+///
+/// `retain` drops only idle connections. A connection the worker held at that
+/// moment comes back after it with its statements already compiled.
+async fn fresh_connection(
+    pool: &SqlitePool,
+) -> diesel_async::pooled_connection::deadpool::Object<RuntimeConnection> {
+    for _ in 0..400 {
+        let _ = pool.retain(|_, _| false);
+        let conn = pool.get().await.expect("a sqlite connection");
+        if diesel_async::pooled_connection::deadpool::Object::metrics(&conn).recycle_count == 0 {
+            return conn;
+        }
+        drop(conn);
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("no fresh sqlite connection within 400 checkouts");
+}
+
 /// The per-job statements (enqueue `INSERT`, ready probe, claim `UPDATE`, ack
 /// `UPDATE`) are compiled once per connection and then reused from its
 /// statement cache. Diesel never caches a raw `sql_query`, so without that
@@ -3160,8 +3180,7 @@ async fn sqlite_job_backend_compiles_each_per_job_statement_once() {
     let compiled = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let enqueued = Arc::new(AtomicUsize::new(0));
     {
-        let _ = pool.retain(|_, _| false);
-        let mut conn = pool.get().await.expect("a fresh sqlite connection");
+        let mut conn = fresh_connection(&pool).await;
         let compiled = Arc::clone(&compiled);
         let enqueued = Arc::clone(&enqueued);
         let recorder = move |event: InstrumentationEvent<'_>| match event {
