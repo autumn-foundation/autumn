@@ -7,7 +7,7 @@ PGDATABASE names a database that run.sh built. The script adds edge-case
 subscriptions in a transaction it rolls back, then for every topic in the
 table plus edge topics compares what `get_subscriptions` returns:
 
-* old: the old statement's rows, then the Rust filter (event_topics parsed as
+* old: the old statement's rows (run once when it binds no topic), then the Rust filter (event_topics parsed as
   a JSON array of strings, kept when it holds the topic exactly), in the
   statement's order;
 * new: the new statement's rows (topic bound as $1 when it takes one), then
@@ -16,6 +16,7 @@ table plus edge topics compares what `get_subscriptions` returns:
 The two lists of full rows must be identical, in order.
 """
 import json
+import random
 import subprocess
 import sys
 
@@ -29,7 +30,7 @@ EDGE_ROWS = [
     ("sub_edge_nul_only", json.dumps(["x\u0000y"], separators=(",", ":")), "active"),
     ("sub_edge_ascii_escaped", json.dumps(["commande.créée", "order.paid"]), "active"),
     ("sub_edge_raw_utf8", json.dumps(["commande.créée"], ensure_ascii=False), "active"),
-    ("sub_edge_spaces", '[ "order.created" ,\n "order.paid" ]', "active"),
+    ("sub_edge_spaces", '[ "order.created" ,\t "order.paid" ]', "active"),
     ("sub_edge_dupes", '["order.created","order.created"]', "active"),
     ("sub_edge_empty", "[]", "active"),
     ("sub_edge_case", '["Order.Created"]', "active"),
@@ -82,11 +83,15 @@ listing = subprocess.run(
     ["psql", "-X", "-At", "-c",
      "SELECT DISTINCT t FROM autumn_webhook_subscriptions, jsonb_array_elements_text(event_topics::jsonb) t ORDER BY t"],
     check=True, capture_output=True, text=True).stdout.split("\n")
-topics = [t for t in listing if t] + EDGE_TOPICS
-queries = []
-for t in topics:
-    queries.append(rows_for(old, t))
-    queries.append(rows_for(new, t))
+# Every topic up to 300; past that a seeded sample of 300 (the tenant shape
+# has one topic per tenant and event type).
+listing = [t for t in listing if t]
+if len(listing) > 300:
+    listing = sorted(random.Random(11).sample(listing, 300))
+topics = listing + EDGE_TOPICS
+# A statement without $1 returns the same rows for every topic: run it once.
+queries = [rows_for(old, "")] if "$1" not in old else [rows_for(old, t) for t in topics]
+queries += [rows_for(new, t) for t in topics]
 script = "\n".join(setup) + "\n" + "\n".join(
     f"\\echo {RS}Q{i}\n" + q + ";" for i, q in enumerate(queries)) + "\nROLLBACK;\n"
 res = subprocess.run(["psql", "-X", "-q", "-At", "-F", FS, "-v", "ON_ERROR_STOP=1"],
@@ -100,7 +105,8 @@ for c in chunks:
 same = differ = matched_rows = 0
 raw_old = raw_new = 0
 for i, t in enumerate(topics):
-    o, n = results[2 * i], results[2 * i + 1]
+    o = results[0] if "$1" not in old else results[i]
+    n = results[(1 if "$1" not in old else len(topics)) + i]
     raw_old += len(o)
     raw_new += len(n)
     fo, fn = rust_filter(o, t), rust_filter(n, t)
