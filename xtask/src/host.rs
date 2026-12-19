@@ -346,6 +346,7 @@ fn client_tools(postgres: bool) -> Result<()> {
 fn client_tools_with(postgres: bool, has: impl Fn(&str) -> bool, bin: &Path) -> Result<()> {
     let missing = missing_packages(postgres, has);
     if !missing.is_empty() {
+        let sudo = || sh::cmd(bin.join("sudo")).echo();
         sudo().args(["apt-get", "update"]).run()?;
         sudo()
             .args(["apt-get", "install", "-y"])
@@ -641,6 +642,20 @@ mod tests {
         script(&dir.path().join("pg_restore"), "exit 1");
         assert!(client_tools_with(true, |_| true, dir.path()).is_err());
         client_tools_with(false, |_| true, dir.path()).expect("no postgres tools");
+        let calls = dir.path().join("calls");
+        script(
+            &dir.path().join("sudo"),
+            &format!("echo \"$@\" >> '{}'", calls.display()),
+        );
+        client_tools_with(false, |tool| tool != "scp", dir.path()).expect("installs");
+        assert_eq!(
+            std::fs::read_to_string(&calls).expect("calls"),
+            "apt-get update\napt-get install -y openssh-client\n"
+        );
+        script(&dir.path().join("sudo"), "exit 100");
+        assert!(client_tools_with(false, |_| false, dir.path()).is_err());
+        assert!(has_tool("sh"));
+        assert!(!has_tool("no-such-tool-for-xtask"));
     }
 
     #[cfg(unix)]

@@ -402,11 +402,13 @@ pub fn has_capture(dir: &std::path::Path) -> bool {
 ///
 /// Returns an error for a missing capture or a failed gate.
 pub fn ledger_gate() -> Result<ExitCode> {
-    let temp = std::env::var_os("RUNNER_TEMP").context("RUNNER_TEMP is not set")?;
-    ledger_gate_with(
-        &std::path::Path::new(&temp).join("ledger-capture"),
-        "python3",
-    )
+    ledger_gate_in(std::env::var_os("RUNNER_TEMP"), "python3")
+}
+
+/// The gate over `ledger-capture` in `temp`, which is `RUNNER_TEMP`.
+fn ledger_gate_in(temp: Option<std::ffi::OsString>, python: &str) -> Result<ExitCode> {
+    let temp = temp.context("RUNNER_TEMP is not set")?;
+    ledger_gate_with(&std::path::Path::new(&temp).join("ledger-capture"), python)
 }
 
 /// The gate over `capture`, run with `python`.
@@ -499,6 +501,12 @@ mod tests {
             )
         );
         assert!(ledger_gate_with(&capture, "/no/such/python").is_err());
+        assert_eq!(
+            ledger_gate_in(Some(dir.path().into()), &python).expect("RUNNER_TEMP"),
+            ExitCode::SUCCESS
+        );
+        let error = ledger_gate_in(None, &python).expect_err("no RUNNER_TEMP");
+        assert!(error.to_string().contains("RUNNER_TEMP"), "{error}");
     }
 
     #[test]
