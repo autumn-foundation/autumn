@@ -24,18 +24,17 @@ pub(super) fn generate_topic_format(
 ) -> syn::Result<TokenStream> {
     let mut format_str = String::new();
     let mut args = Vec::new();
-    let mut chars = topic.chars().peekable();
+    let mut chars = topic.chars();
     while let Some(ch) = chars.next() {
         if ch == '{' {
             let mut field = String::new();
             let mut closed = false;
-            while let Some(&next_ch) = chars.peek() {
+            for next_ch in chars.by_ref() {
                 if next_ch == '}' {
-                    chars.next();
                     closed = true;
                     break;
                 }
-                field.push(chars.next().unwrap());
+                field.push(next_ch);
             }
             if closed {
                 let trimmed = field.trim();

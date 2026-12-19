@@ -4733,6 +4733,24 @@ fn generate_topic_ref_borrows_only_static_topics() {
     );
 }
 
+/// A closed `{field}` becomes a format argument; an unclosed `{` stays
+/// literal text with everything after it.
+#[test]
+fn generate_topic_format_reads_placeholders_and_keeps_an_unclosed_brace() {
+    let record = quote! { r };
+    let placeholder = generate_topic_format("feed:{category}:x", &record)
+        .expect("valid topic")
+        .to_string();
+    assert!(placeholder.contains("\"feed:{}:x\""), "{placeholder}");
+    assert!(placeholder.contains("r . category"), "{placeholder}");
+    assert_eq!(
+        generate_topic_format("a{b:c", &record)
+            .expect("unclosed brace is literal")
+            .to_string(),
+        ":: std :: string :: ToString :: to_string (\"a{b:c\")"
+    );
+}
+
 #[cfg(feature = "api")]
 #[test]
 fn repository_generates_typed_list_method() {
