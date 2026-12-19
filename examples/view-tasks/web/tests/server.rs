@@ -355,3 +355,25 @@ async fn fixture_buttons_are_disabled_so_they_never_act_on_the_shared_list() {
         );
     }
 }
+
+/// The GPUI client's CI smoke run draws `gpui/fixtures/screen.json`. It must be
+/// the screen this server really sends for the seed list, or the smoke run
+/// would draw a tree no server produces.
+#[tokio::test]
+async fn the_gpui_smoke_fixture_is_the_seed_screen() {
+    let client = client();
+    let response = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    response.assert_status(200);
+    let served: Value = response.json();
+    let fixture: Value = serde_json::from_str(include_str!("../../gpui/fixtures/screen.json"))
+        .expect("the fixture is JSON");
+    assert_eq!(
+        served, fixture,
+        "gpui/fixtures/screen.json is stale: write `GET /` (Accept: application/json) \
+         on a fresh server into it"
+    );
+}
