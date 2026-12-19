@@ -336,6 +336,7 @@ pub(super) const RESERVED_CONST_NAMES: &[&str] = &[
     "commentable_spec",
     "counter_caches",
     "dependents",
+    "etag",
     "factory",
     "is_translated",
     "load_associations",

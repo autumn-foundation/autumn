@@ -9371,6 +9371,26 @@ fn a_field_with_a_reserved_name_gets_no_column_const() {
 }
 
 #[test]
+fn an_etag_field_on_a_lock_version_model_gets_no_column_const() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct Feed {
+                #[id]
+                pub id: i64,
+                pub etag: Option<String>,
+                #[lock_version]
+                pub lock_version: i32,
+            }
+        },
+    );
+    // `Feed::etag()` is generated for the lock version. A const of that name
+    // is a second definition (E0592).
+    assert!(generated.contains("pub fn etag"), "{generated}");
+    assert!(!generated.contains("pub const etag :"), "{generated}");
+}
+
+#[test]
 fn every_reserved_const_name_is_sorted_and_unique() {
     let names = super::columns::RESERVED_CONST_NAMES;
     let mut sorted = names.to_vec();

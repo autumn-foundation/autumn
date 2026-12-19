@@ -385,3 +385,111 @@ async fn custom_mail_suppression_store_is_consulted_under_testapp() {
         "deliverable recipient is written"
     );
 }
+
+// ── PgSuppressionStore against a real Postgres ────────────────────────────────
+
+/// `PgSuppressionStore` answers a whole recipient list at once: canonical
+/// matching (case, display name), duplicates, survivors in order, and an empty
+/// list, against the table its docs tell apps to create.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn pg_store_filters_a_multi_recipient_send_in_one_lookup() {
+    use autumn_web::mail::suppression::PgSuppressionStore;
+    use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+    use diesel_async::pooled_connection::deadpool::Pool;
+    use diesel_async::{AsyncPgConnection, RunQueryDsl};
+    use testcontainers::runners::AsyncRunner;
+    use testcontainers_modules::postgres::Postgres;
+
+    let container = Postgres::default().start().await.expect("start postgres");
+    let host = container.get_host().await.expect("host");
+    let port = container.get_host_port_ipv4(5432).await.expect("port");
+    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+    let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&url);
+    let pool = Pool::builder(manager).max_size(2).build().expect("pool");
+    {
+        let mut conn = pool.get().await.expect("conn");
+        diesel::sql_query(
+            "CREATE TABLE mail_suppressions (\
+                address TEXT PRIMARY KEY, reason TEXT NOT NULL, \
+                suppressed_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("create table");
+    }
+
+    let store = PgSuppressionStore::new(pool);
+    store
+        .suppress("Bounced@X.com", SuppressionReason::HardBounce)
+        .await
+        .expect("suppress");
+    store
+        .suppress("complained@x.com", SuppressionReason::Complaint)
+        .await
+        .expect("suppress");
+
+    let hits = store
+        .is_suppressed_many(&[
+            "ok@x.com",
+            "Ada <bounced@x.com>",
+            "COMPLAINED@x.com",
+            "bounced@x.com",
+            "other@x.com",
+        ])
+        .await
+        .expect("batch lookup");
+    assert_eq!(
+        hits,
+        std::collections::HashSet::from([
+            "bounced@x.com".to_owned(),
+            "complained@x.com".to_owned()
+        ])
+    );
+    assert!(
+        store
+            .is_suppressed_many(&[])
+            .await
+            .expect("empty")
+            .is_empty()
+    );
+    assert!(store.is_suppressed("BOUNCED@x.com").await.expect("single"));
+
+    let transport = RecordingTransport::default();
+    let mailer = Mailer::with_transport(transport.clone())
+        .with_suppression(SuppressionStoreHandle::new(store.clone()));
+    let mail = Mail::builder()
+        .from("app@example.com")
+        .to("first@x.com")
+        .to("Ada <Bounced@x.com>")
+        .to("second@x.com")
+        .to("complained@x.com")
+        .to("first@x.com")
+        .subject("Team update")
+        .text("Body")
+        .build()
+        .expect("valid mail");
+    mailer.send(mail).await.expect("survivors deliver");
+    assert_eq!(
+        transport.recipients(),
+        ["first@x.com", "second@x.com", "first@x.com"]
+    );
+
+    let outcome = mailer
+        .send(
+            Mail::builder()
+                .from("app@example.com")
+                .to("bounced@x.com")
+                .to("complained@x.com")
+                .subject("Hi")
+                .text("Body")
+                .build()
+                .expect("valid mail"),
+        )
+        .await;
+    assert!(
+        matches!(outcome, Err(MailError::AllRecipientsSuppressed)),
+        "{outcome:?}"
+    );
+}
