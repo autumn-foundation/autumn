@@ -569,7 +569,7 @@ serde_path_to_error = "0.1"
 # Writes `openapi.yaml` next to `openapi.json`. Safe-Rust YAML (no
 # `unsafe-libyaml`, whose RUSTSEC-2024-0449 unmaintained notice `serde_yaml`
 # carried).
-serde-saphyr = { version = "2", optional = true }
+serde-saphyr = { version = "3", optional = true }
 fd-lock = { version = "4", optional = true }
 pulldown-cmark = { workspace = true, optional = true }
 ammonia = { workspace = true, optional = true }
