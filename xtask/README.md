@@ -53,10 +53,13 @@ A workflow step with logic is a command here, not a `run: |` script.
 | `cargo xtask release package --target <triple>` | [`src/release.rs`](src/release.rs) | `cli-release.yml`: one archive and its checksum for each target |
 | `cargo xtask runner pg-client-16` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-docker`, `generator-conformance.yml` `scaffold-postgres`: put the `PostgreSQL` 16 client first on `PATH` |
 | `cargo xtask runner disk-usage` | [`src/host.rs`](src/host.rs) | `generator-conformance.yml` `compile-and-serve`: the free disk and the size of the shared target dir |
+| `cargo xtask runner client-tools [--postgres]` | [`src/host.rs`](src/host.rs) | `ci.yml`: install the ssh client, and with `--postgres` the `PostgreSQL` client tools, when they are not on `PATH` |
+| `cargo xtask runner ledger-plan-server` | [`src/host.rs`](src/host.rs) | `ci.yml` `test-docker`: start the `ledger-plan` Postgres container on port 55432 and wait for it |
 | `cargo xtask conformance run --test <target> <filter> -- --ignored --exact` | [`src/conformance.rs`](src/conformance.rs) | every gate of `generator-conformance.yml`. It fails when no test passed (#2538). |
 | `cargo xtask conformance prefetch-totp` | [`src/conformance.rs`](src/conformance.rs) | `generator-conformance.yml` `app-variant-conformance`, the `totp` leg |
 | `cargo xtask feature-lane <lane>` | [`src/feature_lanes.rs`](src/feature_lanes.rs) | `ci.yml` `test-features`: the suites of one leg. A suite with a pass-count check fails when its filter matches no test. |
 | `cargo xtask docker-sweep` | [`src/docker_sweep.rs`](src/docker_sweep.rs) | `ci.yml` `test-docker`: every Docker and testcontainer suite, with the pass-count checks |
+| `cargo xtask ledger-gate` | [`src/docker_sweep.rs`](src/docker_sweep.rs) | `ci.yml` `test-docker`: check that every captured query has a Ledger profile |
 | `cargo xtask coverage <lane>` | [`src/coverage.rs`](src/coverage.rs) | `ci.yml` `coverage`: the instrumented legs of one lane, with the pass-count checks, then `lcov.info` |
 | `cargo xtask journey <phase>` | [`src/journey/`](src/journey/mod.rs) | `ci.yml` `windows-tier1`: one step of the Windows Tier 1 journey, e.g. `daemon`. The phases run in order and share paths through `GITHUB_ENV`. |
 | `cargo xtask sqlite <suite>` | [`src/sqlite_runtime.rs`](src/sqlite_runtime.rs) | `ci.yml` `sqlite-runtime` and `sqlite-fleet-windows`: one scripted step, with its pass-count checks. `sqlite-only` runs clippy on the `SQLITE_ONLY_FEATURES` graph and refuses a Postgres crate in its tree. |
