@@ -338,6 +338,9 @@ mod tests {
         // The devtools protocol core for autumn-web; it registers no plugin.
         "crates/autumn-devtools-core",
         "crates/autumn-plugin-reference",
+        // The semantic UI tree of ADR 0060; `publish = false`, and it
+        // registers no plugin.
+        "crates/autumn-view",
         // The maintainer task runner (`cargo xtask`); `publish = false`.
         "xtask",
     ];
