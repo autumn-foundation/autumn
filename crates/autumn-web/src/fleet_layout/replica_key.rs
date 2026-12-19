@@ -543,8 +543,12 @@ mod tests {
         assert!(!listings_overlap("a/tenants/", "a/tenant/"));
     }
 
+    /// A valid tenant id. The pattern alone also yields Windows device names
+    /// such as `prn` and `con`, which `TenantDbId::parse` refuses, so those
+    /// are filtered out rather than left to fail a round trip at random.
     fn id() -> impl Strategy<Value = String> {
         "[a-z0-9][a-z0-9_-]{0,12}"
+            .prop_filter("a valid tenant id", |id| TenantDbId::parse(id).is_ok())
     }
 
     proptest! {
