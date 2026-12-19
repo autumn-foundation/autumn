@@ -64,7 +64,7 @@ mod tests {
         let session = Session::new_for_test(String::new(), HashMap::new());
         PolicyContext {
             session,
-            user_id: user_id.map(str::to_owned),
+            user_id: user_id.map(Into::into),
             roles: role.into_iter().map(str::to_owned).collect(),
             scopes: Vec::new(),
             pool: None,
