@@ -9419,3 +9419,66 @@ fn no_column_const_never_reaches_the_diesel_derives() {
         "the marker is stripped from every emitted struct: {generated}"
     );
 }
+
+fn tenant_model(ty: &TokenStream, attrs: &TokenStream, field_attrs: &TokenStream) -> String {
+    let input: TokenStream = quote! {
+        #attrs
+        pub struct Note {
+            #[id]
+            pub id: i64,
+            #field_attrs
+            pub tenant_id: #ty,
+        }
+    };
+    model_macro(quote! {}, input).to_string()
+}
+
+#[test]
+fn a_string_tenant_id_calls_the_deprecated_marker() {
+    for ty in [
+        quote! { String },
+        quote! { Option<String> },
+        quote! { std::string::String },
+    ] {
+        let expanded = tenant_model(&ty, &quote! {}, &quote! {});
+        assert!(
+            expanded.contains("string_tenant_id_field"),
+            "{ty}: {expanded}"
+        );
+        assert!(!expanded.contains("allow (deprecated)"), "{ty}: {expanded}");
+    }
+}
+
+#[test]
+fn a_typed_or_non_string_tenant_id_is_not_deprecated() {
+    for ty in [
+        quote! { TenantId },
+        quote! { Option<autumn_web::tenancy::TenantId> },
+        quote! { i64 },
+    ] {
+        let expanded = tenant_model(&ty, &quote! {}, &quote! {});
+        assert!(
+            !expanded.contains("string_tenant_id_field"),
+            "{ty}: {expanded}"
+        );
+    }
+}
+
+#[test]
+fn allow_deprecated_on_the_struct_or_the_field_silences_the_marker() {
+    let allow = quote! { #[allow(deprecated)] };
+    for (attrs, field_attrs) in [(allow.clone(), quote! {}), (quote! {}, allow.clone())] {
+        let expanded = tenant_model(&quote! { String }, &attrs, &field_attrs);
+        let marker = expanded
+            .find("string_tenant_id_field")
+            .expect("the marker is still emitted");
+        let before = &expanded[..marker];
+        let const_at = before.rfind("const _").expect("a const item");
+        assert!(
+            before[..const_at]
+                .trim_end()
+                .ends_with("# [allow (deprecated)]"),
+            "{expanded}"
+        );
+    }
+}

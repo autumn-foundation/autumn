@@ -19,6 +19,7 @@ pub struct Post {
     #[id]
     pub id: i64,
     pub title: String,
+    #[allow(deprecated)]
     pub tenant_id: Option<String>,
 }
 

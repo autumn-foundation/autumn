@@ -992,6 +992,15 @@ pub mod __private {
     pub fn current_tenant_string() -> Option<String> {
         crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string)
     }
+
+    /// `#[model]` calls this for a `tenant_id: String` or
+    /// `tenant_id: Option<String>` field, so the build warns at the field.
+    #[deprecated(
+        since = "0.13.0",
+        note = "declare `tenant_id: autumn_web::tenancy::TenantId` (or \
+                `Option<TenantId>`); a `String` tenant_id goes away in a later release"
+    )]
+    pub const fn string_tenant_id_field() {}
     #[cfg(feature = "db")]
     pub use crate::db::is_retryable_txn_error;
     #[cfg(feature = "db")]

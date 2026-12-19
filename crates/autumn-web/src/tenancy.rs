@@ -895,7 +895,7 @@ pub async fn tenancy_middleware(
     let acquired = bulkheads
         .requests
         .as_ref()
-        .map(|bulkhead| bulkhead.try_acquire(tenant_id.as_str()));
+        .map(|bulkhead| bulkhead.try_acquire(&tenant_id));
     if matches!(acquired, Some(None)) {
         state.metrics.record_tenant_request_rejection();
         let origin = parts.headers.get(axum::http::header::ORIGIN);
@@ -1266,6 +1266,21 @@ mod tests {
             Some(true),
             "the body's checkout counts against the tenant's cap"
         );
+    }
+
+    /// The cell registry and the handle take a `TenantId` or a string, and
+    /// both name the same cell.
+    #[test]
+    fn tenant_cell_registry_takes_a_typed_tenant_id() {
+        let reg = crate::tenant_cell::TenantCellRegistry::new();
+        let acme = TenantId::new("acme");
+        let typed = reg.get_or_create(&acme, 1_000);
+        let plain = reg.get("acme").expect("resident");
+        assert!(std::sync::Arc::ptr_eq(&typed, &plain));
+        let handle = crate::tenant_cell::TenantCellHandle::new(reg.clone(), &acme, 1_000);
+        assert!(std::sync::Arc::ptr_eq(&handle.cell(), &typed));
+        assert!(reg.evict(&acme).is_some());
+        assert!(reg.get(&acme).is_none());
     }
 
     /// The middleware clones the tenant-cell handle for the body, and the body

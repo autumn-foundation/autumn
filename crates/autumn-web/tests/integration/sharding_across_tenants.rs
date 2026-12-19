@@ -39,6 +39,7 @@ use schema::sharded_tenant_posts;
 pub struct ShardedTenantPost {
     #[id]
     pub id: i64,
+    #[allow(deprecated)]
     pub tenant_id: String,
     pub title: String,
     pub deleted_at: Option<autumn_web::time::civil::DateTime>,
