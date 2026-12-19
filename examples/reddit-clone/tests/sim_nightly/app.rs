@@ -304,7 +304,7 @@ async fn edit(
         .ok_or_else(|| AutumnError::not_found_msg("no such post"))?;
     let ctx = PolicyContext {
         session: Session::new_for_test(String::new(), std::collections::HashMap::new()),
-        user_id: Some(actor_id.to_string()),
+        user_id: Some(actor_id.to_string().into()),
         roles: if admin {
             vec!["admin".to_owned()]
         } else {
