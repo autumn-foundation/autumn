@@ -10670,3 +10670,69 @@ fn deny_outside_tests_detector_reads_the_attribute_shapes() {
         "clippy::unwrap_used"
     ));
 }
+
+/// The GPUI client (`examples/view-tasks/gpui`) is its own workspace, so no
+/// ci.yml job builds it; `view-tasks-gpui.yml` does. It has to run when the
+/// client or a crate it builds from changes, on the toolchain the client's
+/// own `rust-toolchain.toml` pins, and it has to draw the client, not only
+/// compile it.
+#[test]
+fn gpui_client_workflow_builds_tests_and_draws_the_client() {
+    let root = workspace_root();
+    let path = root.join(".github/workflows/view-tasks-gpui.yml");
+    let body = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+
+    for watched in [
+        "examples/view-tasks/gpui/**",
+        "crates/autumn-view/**",
+        "crates/autumn-ui/**",
+        ".github/workflows/view-tasks-gpui.yml",
+    ] {
+        // Once in the `pull_request` filter and once in the `push` filter.
+        assert!(
+            body.matches(&format!("\"{watched}\"")).count() >= 2,
+            "view-tasks-gpui.yml does not run on changes to {watched} for both triggers"
+        );
+    }
+    assert!(
+        body.contains("working-directory: examples/view-tasks/gpui"),
+        "view-tasks-gpui.yml must run its commands in the client's workspace"
+    );
+
+    let commands = workflow_commands(&body);
+    for expected in [
+        "rustup toolchain install",
+        "cargo fmt --check",
+        "cargo clippy --all-targets --locked -- -D warnings",
+        "cargo test --locked",
+        "cargo build --locked",
+    ] {
+        assert!(
+            commands.iter().any(|command| command.contains(expected)),
+            "view-tasks-gpui.yml does not run `{expected}`: {commands:#?}"
+        );
+    }
+    // The smoke step starts Xvfb and, inside it, the client on the fixture.
+    for expected in [
+        "xvfb-run",
+        "view-tasks-gpui --json-file fixtures/screen.json",
+    ] {
+        assert!(
+            commands.iter().any(|command| command.contains(expected)),
+            "view-tasks-gpui.yml must draw fixtures/screen.json under Xvfb (`{expected}`)"
+        );
+    }
+    // A filter that matches nothing exits 0, so the test step checks a count.
+    assert!(
+        body.contains("passed' \"${RUNNER_TEMP}/gpui-tests.log\""),
+        "view-tasks-gpui.yml must check a non-zero pass count for the unit tests"
+    );
+
+    for file in ["rust-toolchain.toml", "Cargo.lock", "fixtures/screen.json"] {
+        assert!(
+            root.join("examples/view-tasks/gpui").join(file).is_file(),
+            "examples/view-tasks/gpui/{file} is missing; the workflow needs it"
+        );
+    }
+}
