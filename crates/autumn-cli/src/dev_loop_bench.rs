@@ -200,7 +200,7 @@ pub fn compute_stats(samples: &[u64]) -> ClassStats {
     ClassStats {
         p50_ms: percentile(50),
         p95_ms: percentile(95),
-        max_ms: *sorted.last().unwrap(),
+        max_ms: sorted.last().copied().unwrap_or_default(),
         sample_count: n,
     }
 }
@@ -415,54 +415,50 @@ pub fn format_json_report(report: &FullReport) -> String {
 pub fn format_human_summary(report: &FullReport) -> String {
     let mut out = String::new();
 
-    writeln!(
+    let _ = writeln!(
         out,
         "Autumn dev-loop latency report — {}",
         report.timestamp_utc
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "Runner: {}  Rust: {}  autumn-web: {}",
         report.runner_os, report.rust_version, report.autumn_version
-    )
-    .unwrap();
-    match &report.cpu_model {
-        Some(model) => writeln!(out, "CPU: {} x {model}", report.cpu_count).unwrap(),
-        None => writeln!(out, "CPU: {} cores", report.cpu_count).unwrap(),
-    }
-    writeln!(out, "Example: {}", report.example_name).unwrap();
+    );
+    let _ = match &report.cpu_model {
+        Some(model) => writeln!(out, "CPU: {} x {model}", report.cpu_count),
+        None => writeln!(out, "CPU: {} cores", report.cpu_count),
+    };
+    let _ = writeln!(out, "Example: {}", report.example_name);
     if let Some(ms) = report.prepare_ms {
-        writeln!(out, "Preparation (not in the samples): {ms} ms").unwrap();
+        let _ = writeln!(out, "Preparation (not in the samples): {ms} ms");
     }
     out.push('\n');
 
     let col_w = 46usize;
-    writeln!(
+    let _ = writeln!(
         out,
         "{:<col_w$}  {:>8}  {:>8}  {:>8}  Status",
         "Change class", "p50 ms", "p95 ms", "max ms",
-    )
-    .unwrap();
-    writeln!(out, "{}", "-".repeat(col_w + 40)).unwrap();
+    );
+    let _ = writeln!(out, "{}", "-".repeat(col_w + 40));
 
     for r in &report.results {
         let status = if r.passed { "PASS" } else { "FAIL" };
-        writeln!(
+        let _ = writeln!(
             out,
             "{:<col_w$}  {:>8}  {:>8}  {:>8}  {}",
             r.journey_name, r.stats.p50_ms, r.stats.p95_ms, r.stats.max_ms, status,
-        )
-        .unwrap();
+        );
         if !r.passed {
-            writeln!(out, "  ↳ {}", r.diagnosis).unwrap();
-            writeln!(out, "  ↳ Next: {}", r.next_action).unwrap();
+            let _ = writeln!(out, "  ↳ {}", r.diagnosis);
+            let _ = writeln!(out, "  ↳ Next: {}", r.next_action);
         }
     }
 
     out.push('\n');
     let overall = if report.all_passed { "PASS" } else { "FAIL" };
-    writeln!(out, "Overall: {overall}").unwrap();
+    let _ = writeln!(out, "Overall: {overall}");
 
     out
 }
@@ -601,33 +597,30 @@ pub fn emit_report(report: &FullReport, sink: ReportSink<'_>) -> i32 {
 fn format_budget_table(title: &str, classes: &[ChangeClass]) -> String {
     let mut out = String::new();
     let col_w = 46usize;
-    writeln!(out, "{title}\n").unwrap();
-    writeln!(
+    let _ = writeln!(out, "{title}\n");
+    let _ = writeln!(
         out,
         "{:<col_w$}  {:>10}  {:>10}  {:>10}",
         "Change class", "p50 ms", "p95 ms", "max ms"
-    )
-    .unwrap();
-    writeln!(out, "{}", "-".repeat(col_w + 36)).unwrap();
+    );
+    let _ = writeln!(out, "{}", "-".repeat(col_w + 36));
 
     for &class in classes {
         let b = budget_for(class);
-        writeln!(
+        let _ = writeln!(
             out,
             "{:<col_w$}  {:>10}  {:>10}  {:>10}",
             class.journey_name(),
             b.p50_ms,
             b.p95_ms,
             b.max_ms
-        )
-        .unwrap();
+        );
     }
 
-    writeln!(
+    let _ = writeln!(
         out,
         "\nSee docs/guide/dev-loop-latency.md for methodology and prerequisites."
-    )
-    .unwrap();
+    );
     out
 }
 
@@ -1247,39 +1240,33 @@ pub fn build_overload_report(
 pub fn format_overload_budget_table() -> String {
     let budget = overload_budget();
     let mut out = String::new();
-    writeln!(
+    let _ = writeln!(
         out,
         "Autumn overload / load-shedding budget (issue #1006)\n"
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "Offered load = 2x the configured `server.max_concurrent_requests` ceiling, \
          against handlers that block ~200ms."
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "  Admitted-request p99 latency   ≤ {:.0}% of unloaded baseline p99",
         budget.max_p99_ratio * 100.0
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "  Shed (503) response latency    ≤ {}ms",
         budget.max_shed_ms
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "  RSS during overload             must not grow unboundedly"
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "\nSee docs/guide/dev-loop-latency.md for methodology and prerequisites."
-    )
-    .unwrap();
+    );
     out
 }
 
@@ -1292,36 +1279,32 @@ pub fn format_overload_json(report: &OverloadReport) -> String {
 /// Format an [`OverloadReport`] as a human-readable summary.
 pub fn format_overload_human(report: &OverloadReport) -> String {
     let mut out = String::new();
-    writeln!(
+    let _ = writeln!(
         out,
         "Autumn overload benchmark report — {}",
         report.timestamp_utc
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "Runner: {}  Rust: {}  autumn-web: {}",
         report.runner_os, report.rust_version, report.autumn_version
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "Ceiling: {}  Block: {}ms  Offered load: {}x ceiling\n",
         report.ceiling, report.block_ms, report.load_multiplier
-    )
-    .unwrap();
+    );
 
     let r = &report.result;
-    writeln!(out, "Baseline p99:  {} ms", r.baseline_p99_ms).unwrap();
+    let _ = writeln!(out, "Baseline p99:  {} ms", r.baseline_p99_ms);
     if r.baseline_shed_count > 0 {
-        writeln!(
+        let _ = writeln!(
             out,
             "  ⚠ {} baseline request(s) were not admitted (offered load == ceiling should never shed) — baseline p99 may be unreliable",
             r.baseline_shed_count
-        )
-        .unwrap();
+        );
     }
-    writeln!(
+    let _ = writeln!(
         out,
         "Admitted p99:  {} ms ({:.0}% of baseline) — {}",
         r.admitted_p99_ms,
@@ -1331,9 +1314,8 @@ pub fn format_overload_human(report: &OverloadReport) -> String {
         } else {
             "FAIL"
         }
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "Shed requests: {} (max latency {} ms) — {}",
         r.shed_count,
@@ -1343,46 +1325,40 @@ pub fn format_overload_human(report: &OverloadReport) -> String {
         } else {
             "FAIL"
         }
-    )
-    .unwrap();
+    );
     if !r.admission_gate_verified {
-        writeln!(
+        let _ = writeln!(
             out,
             "  ⚠ no requests were shed at offered load = ceiling × load_multiplier — the admission gate may not be enforcing the ceiling"
-        )
-        .unwrap();
+        );
     }
     if r.transport_error_count > 0 {
-        writeln!(
+        let _ = writeln!(
             out,
             "  ⚠ {} request(s) failed at the transport level (excluded from shed latency above) — benchmark host may be overwhelmed",
             r.transport_error_count
-        )
-        .unwrap();
+        );
     }
     if r.rss_skipped {
-        writeln!(
+        let _ = writeln!(
             out,
             "RSS bounded:   skipped (not supported on this platform)"
-        )
-        .unwrap();
+        );
     } else {
-        writeln!(
+        let _ = writeln!(
             out,
             "RSS bounded:   {}",
             if r.rss_bounded { "PASS" } else { "FAIL" }
-        )
-        .unwrap();
+        );
     }
     out.push('\n');
-    writeln!(out, "  ↳ {}", r.diagnosis).unwrap();
+    let _ = writeln!(out, "  ↳ {}", r.diagnosis);
     out.push('\n');
-    writeln!(
+    let _ = writeln!(
         out,
         "Overall: {}",
         if report.all_passed { "PASS" } else { "FAIL" }
-    )
-    .unwrap();
+    );
     out
 }
 

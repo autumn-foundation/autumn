@@ -147,7 +147,7 @@ pub(super) fn render_update_columns(plural: &str, fields: &[Field]) -> String {
         // This `.set((…))` is a raw diesel write that skips the `serialize_as` wrapper `#[model]`
         // puts on an `#[encrypted]` field (#1340). Bind through the same wrapper, or the column
         // stores plaintext and the next read fails with `MalformedEnvelope`.
-        match f.encrypted_mode() {
+        let _ = match f.encrypted_mode() {
             Some(mode) => write!(
                 out,
                 "{plural}::{name}.eq(autumn_web::encryption::{wrapper}::from(new.{name}.clone()))",
@@ -171,8 +171,7 @@ pub(super) fn render_update_columns(plural: &str, fields: &[Field]) -> String {
                 "{plural}::{name}.eq(new.{name}.clone())",
                 name = f.name
             ),
-        }
-        .unwrap();
+        };
     }
     out
 }
