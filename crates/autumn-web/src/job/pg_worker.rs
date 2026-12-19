@@ -253,7 +253,7 @@ pub(super) async fn pg_update_queue_depth_gauges(pool: &PgPool, state: &AppState
 pub(super) async fn pg_ack_success(
     pool: &PgPool,
     job_id: &str,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
 ) -> AutumnResult<bool> {
     use diesel_async::RunQueryDsl as _;
 
@@ -269,7 +269,7 @@ pub(super) async fn pg_ack_success(
          WHERE id = $1 AND claimed_by = $2 AND status = 'running'",
         )
         .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id),
+        .bind::<diesel::sql_types::Text, _>(worker_id.as_str()),
     )
     .execute(&mut *conn)
     .await
@@ -284,7 +284,7 @@ pub(super) async fn pg_ack_success(
 pub(super) async fn pg_nack_failure(
     pool: &PgPool,
     job_id: &str,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     error: &str,
     row: &PgJobRow,
     pending_unique_key: Option<&str>,
@@ -337,7 +337,7 @@ pub(super) async fn pg_nack_failure(
             .bind::<diesel::sql_types::BigInt, _>(delay_ms)
             .bind::<diesel::sql_types::Text, _>(error)
             .bind::<diesel::sql_types::Text, _>(job_id)
-            .bind::<diesel::sql_types::Text, _>(worker_id)
+            .bind::<diesel::sql_types::Text, _>(worker_id.as_str())
             .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key),
         )
         .execute(&mut *conn)
@@ -358,7 +358,7 @@ pub(super) async fn pg_nack_failure(
             )
             .bind::<diesel::sql_types::Text, _>(error)
             .bind::<diesel::sql_types::Text, _>(job_id)
-            .bind::<diesel::sql_types::Text, _>(worker_id),
+            .bind::<diesel::sql_types::Text, _>(worker_id.as_str()),
         )
         .execute(&mut *conn)
         .await
@@ -376,7 +376,7 @@ pub(super) async fn pg_nack_failure(
 pub(super) async fn pg_ack_dead_letter(
     pool: &PgPool,
     job_id: &str,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     error: &str,
 ) -> AutumnResult<bool> {
     use diesel_async::RunQueryDsl as _;
@@ -397,7 +397,7 @@ pub(super) async fn pg_ack_dead_letter(
         )
         .bind::<diesel::sql_types::Text, _>(error)
         .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id),
+        .bind::<diesel::sql_types::Text, _>(worker_id.as_str()),
     )
     .execute(&mut *conn)
     .await
@@ -546,7 +546,11 @@ pub(super) async fn pg_recover_stale_claims(
 
 /// Move a running job's claim expiry forward, if this worker still holds it.
 #[cfg(feature = "postgres")]
-pub(super) async fn pg_renew_claim(pool: &PgPool, job_id: &str, worker_id: &str) -> LeaseRenewal {
+pub(super) async fn pg_renew_claim(
+    pool: &PgPool,
+    job_id: &str,
+    worker_id: &super::WorkerId,
+) -> LeaseRenewal {
     use diesel_async::RunQueryDsl as _;
 
     let mut conn = match pool.get().await {
@@ -559,7 +563,7 @@ pub(super) async fn pg_renew_claim(pool: &PgPool, job_id: &str, worker_id: &str)
          WHERE id = $1 AND claimed_by = $2 AND status = 'running'",
         )
         .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id),
+        .bind::<diesel::sql_types::Text, _>(worker_id.as_str()),
     )
     .execute(&mut *conn)
     .await
@@ -576,12 +580,12 @@ pub(super) async fn pg_lease_heartbeat(
     pool: &PgPool,
     row: &PgJobRow,
     claimed_at: tokio::time::Instant,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     visibility_timeout_ms: u64,
 ) -> LeaseHeartbeat {
     let pool = pool.clone();
     let job_id = row.id.clone();
-    let worker_id = worker_id.to_owned();
+    let worker_id = worker_id.clone();
     LeaseHeartbeat::start(claimed_at, visibility_timeout_ms, move || {
         let pool = pool.clone();
         let job_id = job_id.clone();
@@ -599,7 +603,7 @@ pub(super) async fn pg_execute_job(
     claimed_at: tokio::time::Instant,
     jobs_by_name: &Arc<RwLock<HashMap<String, JobInfo>>>,
     pool: &PgPool,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     state: &AppState,
     job_admin: &JobAdminMemoryBackend,
     visibility_timeout_ms: u64,
@@ -727,7 +731,7 @@ pub(super) async fn pg_settle_outcome(
     pending: PendingSettle,
     row: &PgJobRow,
     pool: &PgPool,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     state: &AppState,
     job_admin: &JobAdminMemoryBackend,
     pending_unique_key: Option<&str>,
@@ -928,7 +932,7 @@ pub(super) async fn pg_cleanup_expired_tracking_rows(pool: &PgPool, state: &AppS
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn pg_worker_loop(
     pool: PgPool,
-    worker_id: String,
+    worker_id: super::WorkerId,
     jobs_by_name: Arc<RwLock<HashMap<String, JobInfo>>>,
     state: AppState,
     job_admin: JobAdminMemoryBackend,

@@ -7662,26 +7662,26 @@ mod pg {
 
         let queues = ["default".to_string()];
         let parked = vec!["parked".to_string()];
-        let first = pg_claim_next_job_except(&pool, "w", false, &queues, &parked)
+        let first = pg_claim_next_job_except(&pool, &"w".into(), false, &queues, &parked)
             .await
             .expect("a runnable job exists behind the parked ones");
         assert_eq!(
             first.id, "o1",
             "earliest runnable job; parked and capped skipped"
         );
-        let second = pg_claim_next_job_except(&pool, "w", false, &queues, &parked)
+        let second = pg_claim_next_job_except(&pool, &"w".into(), false, &queues, &parked)
             .await
             .expect("the next runnable job");
         assert_eq!(second.id, "o2");
         assert!(
-            pg_claim_next_job_except(&pool, "w", false, &queues, &parked)
+            pg_claim_next_job_except(&pool, &"w".into(), false, &queues, &parked)
                 .await
                 .is_none(),
             "parked, concurrency-capped and future jobs are not claimable"
         );
 
         // With nothing deferred the plain claim still takes the oldest job.
-        let oldest = pg_claim_next_job(&pool, "w", false, &queues)
+        let oldest = pg_claim_next_job(&pool, &"w".into(), false, &queues)
             .await
             .expect("parked job claimable once not deferred");
         assert_eq!(oldest.id, "p1");
@@ -7714,9 +7714,14 @@ mod pg {
         .await
         .expect("enqueue should succeed");
 
-        let claimed = pg_claim_next_job(&pool, "test-worker", false, &["default".to_string()])
-            .await
-            .expect("claim should return a job");
+        let claimed = pg_claim_next_job(
+            &pool,
+            &"test-worker".into(),
+            false,
+            &["default".to_string()],
+        )
+        .await
+        .expect("claim should return a job");
 
         assert_eq!(claimed.id, job_id);
         assert_eq!(claimed.name, "send_email");
@@ -7724,7 +7729,7 @@ mod pg {
         assert_eq!(claimed.attempt, 1);
         assert_eq!(claimed.claimed_by.as_deref(), Some("test-worker"));
 
-        pg_ack_success(&pool, &job_id, "test-worker")
+        pg_ack_success(&pool, &job_id, &"test-worker".into())
             .await
             .expect("ack should succeed");
 
@@ -7770,7 +7775,7 @@ mod pg {
         .expect("delayed enqueue should succeed");
 
         assert!(
-            pg_claim_next_job(&pool, "worker-1", false, &["default".to_string()])
+            pg_claim_next_job(&pool, &"worker-1".into(), false, &["default".to_string()])
                 .await
                 .is_none(),
             "delayed job must not be claimable before its due time"
@@ -7780,26 +7785,26 @@ mod pg {
         drop(pool);
         let pool = pg_test_pool(&url);
         assert!(
-            pg_claim_next_job(&pool, "worker-2", false, &["default".to_string()])
+            pg_claim_next_job(&pool, &"worker-2".into(), false, &["default".to_string()])
                 .await
                 .is_none(),
             "delayed job must still be invisible right after a restart"
         );
 
         tokio::time::sleep(Duration::from_millis(2_500)).await;
-        let claimed = pg_claim_next_job(&pool, "worker-2", false, &["default".to_string()])
+        let claimed = pg_claim_next_job(&pool, &"worker-2".into(), false, &["default".to_string()])
             .await
             .expect("delayed job should be claimable once due");
         assert_eq!(claimed.id, job_id);
         assert_eq!(claimed.attempt, 1);
         assert!(
-            pg_claim_next_job(&pool, "worker-2", false, &["default".to_string()])
+            pg_claim_next_job(&pool, &"worker-2".into(), false, &["default".to_string()])
                 .await
                 .is_none(),
             "a due job must be delivered to exactly one worker"
         );
 
-        pg_ack_success(&pool, &job_id, "worker-2")
+        pg_ack_success(&pool, &job_id, &"worker-2".into())
             .await
             .expect("ack should succeed");
         let finished = pg_fetch_by_id(&pool, &job_id).await.expect("row exists");
@@ -7958,12 +7963,12 @@ mod pg {
             "default".to_string(),
             "low".to_string(),
         ];
-        let first = pg_claim_next_job(&pool, "w1", false, &order)
+        let first = pg_claim_next_job(&pool, &"w1".into(), false, &order)
             .await
             .expect("first claim");
         assert_eq!(first.id, "crit-1");
         assert_eq!(first.queue, "critical");
-        let second = pg_claim_next_job(&pool, "w1", false, &order)
+        let second = pg_claim_next_job(&pool, &"w1".into(), false, &order)
             .await
             .expect("second claim");
         assert_eq!(second.id, "low-1");
@@ -8092,7 +8097,7 @@ mod pg {
         assert_eq!(first.id, "c1");
 
         // Worker 2 must get the default head, not skip it for `low`.
-        let second = pg_claim_next_job(&pool, "w2", false, &pg_three_queues())
+        let second = pg_claim_next_job(&pool, &"w2".into(), false, &pg_three_queues())
             .await
             .expect("a job is claimable");
         assert_eq!(
@@ -8150,7 +8155,7 @@ mod pg {
             pg_exec(&pool, "SELECT pg_stat_statements_reset()").await;
             let mut previous = None;
             for _ in 0..CLAIMS {
-                let job = pg_claim_next_job(&pool, "w", false, &pg_three_queues())
+                let job = pg_claim_next_job(&pool, &"w".into(), false, &pg_three_queues())
                     .await
                     .expect("the backlog has ready jobs");
                 assert_eq!(job.queue, "default");
@@ -8316,9 +8321,13 @@ mod pg {
         .unwrap();
 
         let order = ["default".to_string()];
+        let (worker_a, worker_b) = (
+            crate::job::WorkerId::from("worker-a"),
+            crate::job::WorkerId::from("worker-b"),
+        );
         let (claim_a, claim_b) = tokio::join!(
-            pg_claim_next_job(&pool, "worker-a", false, &order),
-            pg_claim_next_job(&pool, "worker-b", false, &order)
+            pg_claim_next_job(&pool, &worker_a, false, &order),
+            pg_claim_next_job(&pool, &worker_b, false, &order)
         );
 
         let both = claim_a.is_some() && claim_b.is_some();
@@ -8355,14 +8364,14 @@ mod pg {
         .unwrap();
 
         // Attempt 1: claim and fail
-        let job = pg_claim_next_job(&pool, "worker-1", false, &["default".to_string()])
+        let job = pg_claim_next_job(&pool, &"worker-1".into(), false, &["default".to_string()])
             .await
             .expect("first claim should succeed");
         assert_eq!(job.attempt, 1);
         pg_nack_failure(
             &pool,
             &job_id,
-            "worker-1",
+            &"worker-1".into(),
             "first failure",
             &job,
             None,
@@ -8383,14 +8392,14 @@ mod pg {
         .await;
 
         // Attempt 2: claim and fail again (max_attempts = 2 → dead-letter)
-        let job2 = pg_claim_next_job(&pool, "worker-1", false, &["default".to_string()])
+        let job2 = pg_claim_next_job(&pool, &"worker-1".into(), false, &["default".to_string()])
             .await
             .expect("second claim should succeed");
         assert_eq!(job2.attempt, 2);
         pg_nack_failure(
             &pool,
             &job_id,
-            "worker-1",
+            &"worker-1".into(),
             "second failure",
             &job2,
             None,
@@ -8431,9 +8440,14 @@ mod pg {
         .await
         .unwrap();
 
-        let _ = pg_claim_next_job(&pool, "crashed-worker", false, &["default".to_string()])
-            .await
-            .unwrap();
+        let _ = pg_claim_next_job(
+            &pool,
+            &"crashed-worker".into(),
+            false,
+            &["default".to_string()],
+        )
+        .await
+        .unwrap();
 
         // Expire the claim.
         pg_exec(&pool, &format!(
@@ -8502,7 +8516,7 @@ mod pg {
         )
         .await
         .unwrap();
-        let _ = pg_claim_next_job(&pool, "w1", false, &["default".to_string()]).await;
+        let _ = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()]).await;
 
         // Completed
         pg_enqueue_job(
@@ -8523,10 +8537,12 @@ mod pg {
             "UPDATE autumn_jobs SET run_at = NOW() - INTERVAL '1 second' WHERE id = 'cmp-1'",
         )
         .await;
-        let job_c = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let job_c = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("completed job to claim");
-        pg_ack_success(&pool, &job_c.id, "w1").await.unwrap();
+        pg_ack_success(&pool, &job_c.id, &"w1".into())
+            .await
+            .unwrap();
 
         // Failed
         pg_enqueue_job(
@@ -8546,13 +8562,13 @@ mod pg {
             "UPDATE autumn_jobs SET run_at = NOW() - INTERVAL '1 second' WHERE id = 'fail-1'",
         )
         .await;
-        let job_f = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let job_f = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("failed job to claim");
         pg_nack_failure(
             &pool,
             &job_f.id,
-            "w1",
+            &"w1".into(),
             "server down",
             &job_f,
             None,
@@ -8611,13 +8627,13 @@ mod pg {
         )
         .await
         .unwrap();
-        let jf = pg_claim_next_job(&pool, "w", false, &["default".to_string()])
+        let jf = pg_claim_next_job(&pool, &"w".into(), false, &["default".to_string()])
             .await
             .unwrap();
         pg_nack_failure(
             &pool,
             &jf.id,
-            "w",
+            &"w".into(),
             "boom",
             &jf,
             None,
@@ -8652,13 +8668,13 @@ mod pg {
             "UPDATE autumn_jobs SET run_at = NOW() - INTERVAL '1 second' WHERE id = 'fail-d'",
         )
         .await;
-        let jd = pg_claim_next_job(&pool, "w", false, &["default".to_string()])
+        let jd = pg_claim_next_job(&pool, &"w".into(), false, &["default".to_string()])
             .await
             .unwrap();
         pg_nack_failure(
             &pool,
             &jd.id,
-            "w",
+            &"w".into(),
             "boom",
             &jd,
             None,
@@ -8957,13 +8973,13 @@ mod pg {
         )
         .await
         .unwrap();
-        let claimed = pg_claim_next_job(&pool, "w", false, &["default".to_string()])
+        let claimed = pg_claim_next_job(&pool, &"w".into(), false, &["default".to_string()])
             .await
             .unwrap();
         pg_nack_failure(
             &pool,
             &claimed.id,
-            "w",
+            &"w".into(),
             "boom",
             &claimed,
             None,
@@ -9123,11 +9139,11 @@ mod pg {
         );
 
         // Exactly one row exists and exactly one execution happens.
-        let row = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let row = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("one job");
         assert!(
-            pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+            pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
                 .await
                 .is_none()
         );
@@ -9148,7 +9164,7 @@ mod pg {
         assert_eq!(blocked, EnqueueOutcome::Deduplicated);
 
         // Success releases the key; the next enqueue is accepted.
-        assert!(pg_ack_success(&pool, &row.id, "w1").await.unwrap());
+        assert!(pg_ack_success(&pool, &row.id, &"w1".into()).await.unwrap());
         let after = pg_enqueue_job(
             &pool,
             "uniq-4".to_string(),
@@ -9207,7 +9223,7 @@ mod pg {
 
         // Claiming clears the key, so a new enqueue is accepted while the
         // original is still running.
-        let claimed = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let claimed = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("claim");
         assert_eq!(claimed.id, "pend-1");
@@ -9251,10 +9267,10 @@ mod pg {
         )
         .await
         .unwrap();
-        let row = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let row = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("claim");
-        assert!(pg_ack_success(&pool, &row.id, "w1").await.unwrap());
+        assert!(pg_ack_success(&pool, &row.id, &"w1".into()).await.unwrap());
 
         // Completed, but still inside the TTL window: coalesced.
         let inside = pg_enqueue_job(
@@ -9453,24 +9469,28 @@ mod pg {
         }
 
         // Limit 1: only one claim succeeds even with serialized claims on.
-        let first = pg_claim_next_job(&pool, "w1", true, &["default".to_string()])
+        let first = pg_claim_next_job(&pool, &"w1".into(), true, &["default".to_string()])
             .await
             .expect("claim one");
         assert!(
-            pg_claim_next_job(&pool, "w2", true, &["default".to_string()])
+            pg_claim_next_job(&pool, &"w2".into(), true, &["default".to_string()])
                 .await
                 .is_none(),
             "second claim must wait for the concurrency slot"
         );
 
         // Settling the running job frees the slot for the next claim.
-        assert!(pg_ack_success(&pool, &first.id, "w1").await.unwrap());
-        let second = pg_claim_next_job(&pool, "w2", true, &["default".to_string()])
+        assert!(
+            pg_ack_success(&pool, &first.id, &"w1".into())
+                .await
+                .unwrap()
+        );
+        let second = pg_claim_next_job(&pool, &"w2".into(), true, &["default".to_string()])
             .await
             .expect("next claim");
         assert_ne!(second.id, first.id);
         assert!(
-            pg_claim_next_job(&pool, "w3", true, &["default".to_string()])
+            pg_claim_next_job(&pool, &"w3".into(), true, &["default".to_string()])
                 .await
                 .is_none()
         );
@@ -9489,7 +9509,7 @@ mod pg {
         )
         .await
         .unwrap();
-        let other = pg_claim_next_job(&pool, "w3", true, &["default".to_string()])
+        let other = pg_claim_next_job(&pool, &"w3".into(), true, &["default".to_string()])
             .await
             .expect("other scope");
         assert_eq!(other.id, "cap-other");
@@ -9527,7 +9547,7 @@ mod pg {
         .unwrap();
 
         // Simulate a worker crash: claim and never settle.
-        let row = pg_claim_next_job(&pool, "dead-worker", true, &["default".to_string()])
+        let row = pg_claim_next_job(&pool, &"dead-worker".into(), true, &["default".to_string()])
             .await
             .expect("claim");
         assert_eq!(row.id, "crash-1");
@@ -9569,7 +9589,7 @@ mod pg {
             "a dead worker must not deadlock the unique key"
         );
         assert!(
-            pg_claim_next_job(&pool, "w2", true, &["default".to_string()])
+            pg_claim_next_job(&pool, &"w2".into(), true, &["default".to_string()])
                 .await
                 .is_some(),
             "the concurrency slot must be free after stale recovery"
@@ -9619,9 +9639,14 @@ mod pg {
         .unwrap();
 
         // Simulate a crashed worker: claim, never settle.
-        let row = pg_claim_next_job(&pool, "dead-worker", false, &["default".to_string()])
-            .await
-            .expect("claim");
+        let row = pg_claim_next_job(
+            &pool,
+            &"dead-worker".into(),
+            false,
+            &["default".to_string()],
+        )
+        .await
+        .expect("claim");
         assert_eq!(row.id, "pg-crash-1");
         tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -9669,14 +9694,14 @@ mod pg {
         .await
         .unwrap();
         // Dead-letter it: claim, then terminal nack (attempt == max).
-        let row = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let row = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("claim");
         assert!(
             pg_nack_failure(
                 &pool,
                 &row.id,
-                "w1",
+                &"w1".into(),
                 "boom",
                 &row,
                 None,
@@ -9715,10 +9740,10 @@ mod pg {
 
         // Once the twin settles, the retry goes through and the retried
         // row still carries its unique key.
-        let twin = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let twin = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("claim twin");
-        assert!(pg_ack_success(&pool, &twin.id, "w1").await.unwrap());
+        assert!(pg_ack_success(&pool, &twin.id, &"w1".into()).await.unwrap());
         backend.pg_retry_failed("fail-uq").await.unwrap();
         let retried = pg_fetch_by_id(&pool, "fail-uq").await.unwrap();
         assert_eq!(retried.status, "enqueued");
@@ -9778,13 +9803,21 @@ mod pg {
         };
         assert_eq!(enqueue("pend-fail").await, EnqueueOutcome::Queued);
         // Claim moves the key to `pending_unique_key`; a final nack fails the row.
-        let row = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let row = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("claim");
         assert!(
-            pg_nack_failure(&pool, &row.id, "w1", "boom", &row, Some("acct-9"), 0)
-                .await
-                .unwrap()
+            pg_nack_failure(
+                &pool,
+                &row.id,
+                &"w1".into(),
+                "boom",
+                &row,
+                Some("acct-9"),
+                0
+            )
+            .await
+            .unwrap()
         );
 
         backend.pg_retry_failed("pend-fail").await.unwrap();
@@ -9792,7 +9825,7 @@ mod pg {
         // The retried row holds its key again, so a twin is deduplicated.
         assert_eq!(enqueue("pend-twin").await, EnqueueOutcome::Deduplicated);
         // The claim moves the key back, so the key is not lost.
-        let claimed = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let claimed = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("claim retried");
         assert_eq!(claimed.id, "pend-fail");
@@ -9836,13 +9869,21 @@ mod pg {
             }
         };
         assert_eq!(enqueue("held-fail").await, EnqueueOutcome::Queued);
-        let row = pg_claim_next_job(&pool, "w1", false, &["default".to_string()])
+        let row = pg_claim_next_job(&pool, &"w1".into(), false, &["default".to_string()])
             .await
             .expect("claim");
         assert!(
-            pg_nack_failure(&pool, &row.id, "w1", "boom", &row, Some("acct-10"), 0)
-                .await
-                .unwrap()
+            pg_nack_failure(
+                &pool,
+                &row.id,
+                &"w1".into(),
+                "boom",
+                &row,
+                Some("acct-10"),
+                0
+            )
+            .await
+            .unwrap()
         );
         // The claim freed the key, so a twin takes it while the row is failed.
         assert_eq!(enqueue("held-twin").await, EnqueueOutcome::Queued);
@@ -9915,16 +9956,16 @@ mod pg {
         // Twice each, so the second run of every claim text is a cache hit.
         for serialize in [false, true, false, true] {
             let id = enqueue(&pool, "single", "default", 3).await;
-            let row = pg_claim_next_job_except(&pool, "w", serialize, &one("default"), &[])
+            let row = pg_claim_next_job_except(&pool, &"w".into(), serialize, &one("default"), &[])
                 .await
                 .expect("single-queue claim");
             assert_eq!(row.id, id);
-            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+            assert!(pg_ack_success(&pool, &id, &"w".into()).await.unwrap());
 
             let id = enqueue(&pool, "kept", "default", 3).await;
             let row = pg_claim_next_job_except(
                 &pool,
-                "w",
+                &"w".into(),
                 serialize,
                 &one("default"),
                 &["parked".to_owned()],
@@ -9932,31 +9973,31 @@ mod pg {
             .await
             .expect("deferred claim");
             assert_eq!(row.id, id);
-            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+            assert!(pg_ack_success(&pool, &id, &"w".into()).await.unwrap());
 
             let id = enqueue(&pool, "multi", "default", 3).await;
-            let row = pg_claim_next_job_except(&pool, "w", serialize, &both, &[])
+            let row = pg_claim_next_job_except(&pool, &"w".into(), serialize, &both, &[])
                 .await
                 .expect("multi-queue claim");
             assert_eq!(row.id, id);
-            assert!(pg_ack_success(&pool, &id, "w").await.unwrap());
+            assert!(pg_ack_success(&pool, &id, &"w".into()).await.unwrap());
         }
 
         // Lease renewal, then a retry, then the final-attempt dead-letter.
         let id = enqueue(&pool, "flaky", "default", 2).await;
-        let row = pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+        let row = pg_claim_next_job_except(&pool, &"w".into(), false, &one("default"), &[])
             .await
             .expect("claim flaky");
         assert!(matches!(
-            crate::job::pg_worker::pg_renew_claim(&pool, &id, "w").await,
+            crate::job::pg_worker::pg_renew_claim(&pool, &id, &"w".into()).await,
             crate::job::execution::LeaseRenewal::Renewed
         ));
         assert!(matches!(
-            crate::job::pg_worker::pg_renew_claim(&pool, &id, "other").await,
+            crate::job::pg_worker::pg_renew_claim(&pool, &id, &"other".into()).await,
             crate::job::execution::LeaseRenewal::Lost
         ));
         assert!(
-            pg_nack_failure(&pool, &id, "w", "boom", &row, None, 0)
+            pg_nack_failure(&pool, &id, &"w".into(), "boom", &row, None, 0)
                 .await
                 .unwrap()
         );
@@ -9964,12 +10005,12 @@ mod pg {
             pg_fetch_by_id(&pool, &id).await.unwrap().status,
             PG_STATUS_ENQUEUED
         );
-        let row = pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+        let row = pg_claim_next_job_except(&pool, &"w".into(), false, &one("default"), &[])
             .await
             .expect("claim the retry");
         assert_eq!(row.attempt, 2);
         assert!(
-            pg_nack_failure(&pool, &id, "w", "boom again", &row, None, 0)
+            pg_nack_failure(&pool, &id, &"w".into(), "boom again", &row, None, 0)
                 .await
                 .unwrap()
         );
@@ -9980,11 +10021,11 @@ mod pg {
 
         // A panic dead-letters on its first attempt.
         let id = enqueue(&pool, "panics", "default", 3).await;
-        pg_claim_next_job_except(&pool, "w", false, &one("default"), &[])
+        pg_claim_next_job_except(&pool, &"w".into(), false, &one("default"), &[])
             .await
             .expect("claim panics");
         assert!(
-            crate::job::pg_worker::pg_ack_dead_letter(&pool, &id, "w", "panicked")
+            crate::job::pg_worker::pg_ack_dead_letter(&pool, &id, &"w".into(), "panicked")
                 .await
                 .unwrap()
         );

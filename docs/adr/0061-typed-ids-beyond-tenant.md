@@ -94,9 +94,10 @@ One PR per stage.
    - 4a: `JobAdminBackend::{retry, discard, cancel}` take `&JobId`, and
      `JobAdminRecord::id` is one. `JobId` has a `Default` (empty) because
      `JobAdminRecord` is built with `..Default::default()`.
-   - 4b: the worker internals (`pg_renew_claim`, `pg_ack_success` and
-     their kin) take a `&JobId` and a crate-private `WorkerId`. No public
-     API changes, so it can land any time after 4a.
+   - 4b: the Postgres and SQLite worker internals (`pg_renew_claim`,
+     `pg_ack_success`, the claim calls and their kin) take a crate-private
+     `WorkerId`. A job id and a worker id then have different types, so the
+     two can no longer be swapped. No public API changes.
 5. **Extension crates.** Billing (`Customer::user_id` as `UserId`, the
    customer and subscription ids), webhook subscriptions, outbox messages,
    the admin plugin and the generators.

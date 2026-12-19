@@ -19,6 +19,41 @@ impl Default for JobId {
     }
 }
 
+/// The id a worker claims rows under, written to each claimed row's lease.
+///
+/// Crate-private: it never crosses the public API. A distinct type keeps a
+/// worker id and a job id, both text in the same calls, from being swapped.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct WorkerId(String);
+
+impl WorkerId {
+    pub(crate) fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for WorkerId {
+    fn from(id: &str) -> Self {
+        Self::new(id)
+    }
+}
+
+impl std::fmt::Debug for WorkerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("WorkerId").field(&self.0).finish()
+    }
+}
+
+impl std::fmt::Display for WorkerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

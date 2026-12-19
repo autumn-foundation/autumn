@@ -585,7 +585,7 @@ async fn evict_expired_unique_key(
 /// and keeps its attempt.
 async fn claim_next_job(
     pool: &SqlitePool,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     queue: &str,
     now: i64,
     deferred: &[String],
@@ -639,7 +639,7 @@ async fn claim_next_job(
          RETURNING {JOB_SELECT_COLS}"
     ))
     .bind::<diesel::sql_types::BigInt, _>(now)
-    .bind::<diesel::sql_types::Text, _>(worker_id)
+    .bind::<diesel::sql_types::Text, _>(worker_id.as_str())
     .bind::<diesel::sql_types::BigInt, _>(now)
     .bind::<diesel::sql_types::BigInt, _>(now)
     .bind::<diesel::sql_types::Text, _>(queue)
@@ -662,7 +662,7 @@ async fn ack_success(
     pool: &SqlitePool,
     now: i64,
     job_id: &str,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
 ) -> AutumnResult<bool> {
     use diesel_async::RunQueryDsl as _;
 
@@ -678,7 +678,7 @@ async fn ack_success(
         ))
         .bind::<diesel::sql_types::BigInt, _>(now)
         .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id),
+        .bind::<diesel::sql_types::Text, _>(worker_id.as_str()),
     )
     .execute(&mut *conn)
     .await
@@ -698,7 +698,7 @@ async fn nack_failure(
     pool: &SqlitePool,
     now: i64,
     job_id: &str,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     error: &str,
     row: &SqliteJobRow,
     pending_unique_key: Option<&str>,
@@ -746,7 +746,7 @@ async fn nack_failure(
         .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
         .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
         .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id),
+        .bind::<diesel::sql_types::Text, _>(worker_id.as_str()),
     )
     .execute(&mut *conn)
     .await
@@ -762,7 +762,7 @@ async fn ack_dead_letter(
     pool: &SqlitePool,
     now: i64,
     job_id: &str,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     error: &str,
 ) -> AutumnResult<bool> {
     let mut conn = pool.get().await.map_err(|error| {
@@ -775,7 +775,7 @@ async fn dead_letter_on(
     conn: &mut RuntimeConnection,
     now: i64,
     job_id: &str,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     error: &str,
 ) -> AutumnResult<bool> {
     use diesel_async::RunQueryDsl as _;
@@ -790,7 +790,7 @@ async fn dead_letter_on(
         .bind::<diesel::sql_types::BigInt, _>(now)
         .bind::<diesel::sql_types::Text, _>(error)
         .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id),
+        .bind::<diesel::sql_types::Text, _>(worker_id.as_str()),
     )
     .execute(&mut *conn)
     .await
@@ -1179,7 +1179,7 @@ async fn renew_claim(
     pool: &SqlitePool,
     clock: &dyn crate::time::ClockSource,
     job_id: &str,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
 ) -> LeaseRenewal {
     use diesel_async::RunQueryDsl as _;
 
@@ -1197,7 +1197,7 @@ async fn renew_claim(
         ))
         .bind::<diesel::sql_types::BigInt, _>(now)
         .bind::<diesel::sql_types::Text, _>(job_id)
-        .bind::<diesel::sql_types::Text, _>(worker_id),
+        .bind::<diesel::sql_types::Text, _>(worker_id.as_str()),
     )
     .execute(&mut *conn)
     .await
@@ -1213,13 +1213,13 @@ async fn lease_heartbeat(
     pool: &SqlitePool,
     row: &SqliteJobRow,
     claimed_at: tokio::time::Instant,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     state: &AppState,
     visibility_timeout_ms: u64,
 ) -> LeaseHeartbeat {
     let pool = pool.clone();
     let job_id = row.id.clone();
-    let worker_id = worker_id.to_owned();
+    let worker_id = worker_id.clone();
     let clock = state.clock_arc();
     LeaseHeartbeat::start(claimed_at, visibility_timeout_ms, move || {
         let pool = pool.clone();
@@ -1238,7 +1238,7 @@ async fn execute_job(
     claimed_at: tokio::time::Instant,
     jobs_by_name: &Arc<RwLock<HashMap<String, JobInfo>>>,
     pool: &SqlitePool,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     state: &AppState,
     job_admin: &JobAdminMemoryBackend,
     visibility_timeout_ms: u64,
@@ -1370,7 +1370,7 @@ async fn settle_outcome(
     pending: PendingSettle,
     row: &SqliteJobRow,
     pool: &SqlitePool,
-    worker_id: &str,
+    worker_id: &super::WorkerId,
     state: &AppState,
     job_admin: &JobAdminMemoryBackend,
     pending_unique_key: Option<&str>,
@@ -1459,7 +1459,7 @@ async fn settle_outcome(
 #[allow(clippy::too_many_arguments)]
 async fn worker_loop(
     queue_handle: SqliteJobQueue,
-    worker_id: String,
+    worker_id: super::WorkerId,
     jobs_by_name: Arc<RwLock<HashMap<String, JobInfo>>>,
     state: AppState,
     job_admin: JobAdminMemoryBackend,
@@ -1746,7 +1746,11 @@ pub(super) fn start_runtime(
         let schedule = schedule.clone();
         let slots = Arc::clone(&slots);
         crate::sim::spawn_app_task(&state.clone(), async move {
-            let worker_id = format!("{}:{}", std::process::id(), state.entropy().uuid_v4());
+            let worker_id = super::WorkerId::new(format!(
+                "{}:{}",
+                std::process::id(),
+                state.entropy().uuid_v4()
+            ));
             worker_loop(
                 queue_handle,
                 worker_id,
