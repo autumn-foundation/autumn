@@ -156,6 +156,19 @@ ledger = "postgres"
 
 [[workload]]
 package = "autumn-web"
+bench = "job_pg_tracked"
+mode = "marginal"
+args = ["--jobs", "{n}"]
+callgrind_n = 500
+dhat_n = 200
+# Needs a TLS-free Postgres. The runner passes BOLT_PG_URL through as
+# DATABASE_URL. The bench drops and recreates autumn_jobs and
+# autumn_job_tracking there.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+ledger = "postgres"
+
+[[workload]]
+package = "autumn-web"
 bench = "job_sqlite_drain"
 features = ["sqlite"]
 mode = "marginal"
