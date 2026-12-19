@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/job_sqlite_drain
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          51,631    4.1%  _int_malloc
+          51,120    4.0%  sqlite3RunParser
+          48,681    3.9%  __memset_avx2_unaligned_erms
+          43,836    3.5%  _int_free
+          40,782    3.2%  yy_reduce.isra.0
+          40,193    3.2%  walChecksumBytes
+          39,203    3.1%  pthread_mutex_lock@@GLIBC_2.2.5
+          36,095    2.9%  sqlite3VdbeExec
+          34,158    2.7%  malloc
+          28,963    2.3%  pthread_mutex_unlock@@GLIBC_2.2.5
+          26,112    2.1%  walFindFrame.constprop.0
+          24,720    2.0%  free
+          23,090    1.8%  __memcpy_avx_unaligned_erms
+          17,511    1.4%  sqlite3GetToken
+          17,057    1.4%  sqlite3Malloc.part.0
+          16,010    1.3%  sqlite3ColumnIndex
+          12,170    1.0%  resolveExprStep
+          12,162    1.0%  malloc_consolidate
+          11,567    0.9%  keywordCode.constprop.0
+          11,315    0.9%  sqlite3DbMallocRawNN
+          11,224    0.9%  walIndexAppend
+           9,905    0.8%  sqlite3_str_vappendf
+           9,887    0.8%  sqlite3ExprCompare.part.0
+           9,182    0.7%  sqlite3_free
+           9,182    0.7%  sqlite3WalkExprNN'2
+           8,513    0.7%  sqlite3WalkExprNN
+           8,351    0.7%  sqlite3ExprImpliesExpr
+           8,310    0.7%  sqlite3MemMalloc
+           7,904    0.6%  tokenExpr
+           7,591    0.6%  sqlite3GenerateConstraintChecks
+
+       1,262,348  100.0%  TOTAL

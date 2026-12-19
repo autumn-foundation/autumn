@@ -799,6 +799,13 @@ name = "job_pg_drain"
 harness = false
 required-features = ["postgres"]
 
+# Drains a backlog of jobs through the SQLite job runtime on a temporary file
+# database (enqueue, claim, ack per job). See the file header.
+[[bench]]
+name = "job_sqlite_drain"
+harness = false
+required-features = ["sqlite"]
+
 [[bench]]
 name = "experiment_assign"
 harness = false
