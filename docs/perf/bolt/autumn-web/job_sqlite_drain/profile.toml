@@ -3,7 +3,7 @@ package = "autumn-web"
 bench = "job_sqlite_drain"
 mode = "marginal"
 date = "2026-12-19"
-commit = "bbaf621fbfed"
+commit = "703e5ad95b7e"
 rustc = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "b8e1dbd9ae5699227eedcf97e8732c267fc7d6c1591bce31c3a1c288fea8dbce"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --jobs 200  
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 1262348
-alloc_bytes = 562348
-alloc_blocks = 685
-peak_live_bytes = 1269010
+instructions = 528563
+alloc_bytes = 477117
+alloc_blocks = 309
+peak_live_bytes = 1315350
 callgrind_n = 500
 dhat_n = 200
-instructions_base = 40816709
-instructions_run = 671990909
-alloc_bytes_base = 23449736
-alloc_bytes_run = 135919375
-top_function = "_int_malloc"
-top_function_share = 4.1
+instructions_base = 29134350
+instructions_run = 293415619
+alloc_bytes_base = 22096384
+alloc_bytes_run = 117519715
+top_function = "__memset_avx2_unaligned_erms"
+top_function_share = 9.0

@@ -3106,3 +3106,116 @@ async fn sqlite_deferrable_job_waits_for_the_cost_signal() {
     shutdown.cancel();
     job::clear_global_job_client();
 }
+
+static PREPARED_RAN: AtomicUsize = AtomicUsize::new(0);
+
+/// The per-job statements (enqueue `INSERT`, ready probe, claim `UPDATE`, ack
+/// `UPDATE`) are compiled once per connection and then reused from its
+/// statement cache. Diesel never caches a raw `sql_query`, so without that
+/// `SQLite` parses and plans each of them again on every job.
+///
+/// One pooled connection serves the runtime. It is replaced by a fresh one,
+/// with an empty statement cache and an instrumentation that records each
+/// statement diesel compiles into the cache, before three jobs run on it.
+#[tokio::test]
+async fn sqlite_job_backend_compiles_each_per_job_statement_once() {
+    use autumn_web::reexports::diesel::connection::InstrumentationEvent;
+    use diesel_async::AsyncConnection as _;
+
+    let _guard = job::global_job_runtime_test_lock().lock().await;
+    PREPARED_RAN.store(0, Ordering::SeqCst);
+
+    let tmp = tempfile::TempDir::new().expect("temp dir");
+    let pool = build_single_slot_sqlite_pool(&tmp);
+    let state = AppState::for_test()
+        .with_profile("dev")
+        .with_pool(pool.clone());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let mut config = sqlite_job_config(3);
+    config.workers = 1;
+    job::start_runtime(
+        vec![job_info("sqlite_prepared_job", 3, |_state, _payload| {
+            Box::pin(async move {
+                PREPARED_RAN.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+        })],
+        &state,
+        &shutdown,
+        &config,
+        true,
+    )
+    .expect("the durable sqlite job runtime starts");
+
+    // The first job creates the queue schema, which drops every pooled
+    // connection opened before it.
+    job::enqueue("sqlite_prepared_job", serde_json::json!({ "n": 0 }))
+        .await
+        .expect("enqueue routes to the sqlite backend");
+    eventually(400, "the first job to complete", async || {
+        PREPARED_RAN.load(Ordering::SeqCst) == 1
+    })
+    .await;
+
+    let compiled = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let enqueued = Arc::new(AtomicUsize::new(0));
+    {
+        let _ = pool.retain(|_, _| false);
+        let mut conn = pool.get().await.expect("a fresh sqlite connection");
+        let compiled = Arc::clone(&compiled);
+        let enqueued = Arc::clone(&enqueued);
+        let recorder = move |event: InstrumentationEvent<'_>| match event {
+            InstrumentationEvent::CacheQuery { sql, .. } => compiled
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(sql.to_owned()),
+            InstrumentationEvent::StartQuery { query, .. }
+                if query.to_string().contains("INSERT INTO autumn_jobs") =>
+            {
+                enqueued.fetch_add(1, Ordering::SeqCst);
+            }
+            _ => {}
+        };
+        conn.set_instrumentation(recorder);
+    }
+
+    for n in 1..=3 {
+        job::enqueue("sqlite_prepared_job", serde_json::json!({ "n": n }))
+            .await
+            .expect("enqueue routes to the sqlite backend");
+    }
+    eventually(400, "every job to complete", async || {
+        count(
+            &pool,
+            "SELECT COUNT(*) AS value FROM autumn_jobs WHERE status = 'completed'",
+        )
+        .await
+            == 4
+    })
+    .await;
+    shutdown.cancel();
+    job::clear_global_job_client();
+
+    assert_eq!(
+        enqueued.load(Ordering::SeqCst),
+        3,
+        "the three enqueues ran on the instrumented connection"
+    );
+    let compiled = compiled
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let times = |needle: &str| compiled.iter().filter(|sql| sql.contains(needle)).count();
+    for (step, needle) in [
+        ("enqueue INSERT", "INSERT INTO autumn_jobs"),
+        ("ready probe", "SELECT COUNT(*) AS count FROM ("),
+        ("claim UPDATE", "SET status = 'running'"),
+        ("ack UPDATE", "SET status = 'completed'"),
+    ] {
+        assert_eq!(
+            times(needle),
+            1,
+            "the {step} must be compiled once and then reused; compiled: {compiled:#?}"
+        );
+    }
+}
