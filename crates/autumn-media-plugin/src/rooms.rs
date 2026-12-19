@@ -2330,7 +2330,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "member-session",
+                &"member-session".into(),
                 HashMap::from([("user_id".to_owned(), "member-1".to_owned())]),
             )
             .await
@@ -2563,7 +2563,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "member-session",
+                &"member-session".into(),
                 HashMap::from([("user_id".to_owned(), "member-1".to_owned())]),
             )
             .await
@@ -3175,7 +3175,7 @@ mod tests {
         let sessions = MemoryStore::new();
         sessions
             .save(
-                "member-session",
+                &"member-session".into(),
                 HashMap::from([("user_id".to_owned(), "member-1".to_owned())]),
             )
             .await

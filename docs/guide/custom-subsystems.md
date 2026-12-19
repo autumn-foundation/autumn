@@ -144,14 +144,14 @@ inside `init`.
 
 ```rust,no_run
 use std::collections::HashMap;
-use autumn_web::session::{SessionStore, SessionStoreError};
+use autumn_web::session::{SessionId, SessionStore, SessionStoreError};
 
 pub struct EncryptedCookieStore;
 
 impl SessionStore for EncryptedCookieStore {
     async fn load(
         &self,
-        _id: &str,
+        _id: &SessionId,
     ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
         // Decrypt cookie payload, deserialize, return.
         Ok(None)
@@ -159,14 +159,14 @@ impl SessionStore for EncryptedCookieStore {
 
     async fn save(
         &self,
-        _id: &str,
+        _id: &SessionId,
         _data: HashMap<String, String>,
     ) -> Result<(), SessionStoreError> {
         // Serialize, encrypt, set cookie via response handler.
         Ok(())
     }
 
-    async fn destroy(&self, _id: &str) -> Result<(), SessionStoreError> {
+    async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
         Ok(())
     }
 }

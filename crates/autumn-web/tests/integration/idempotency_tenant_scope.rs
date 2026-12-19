@@ -27,7 +27,8 @@ use autumn_web::idempotency::{
     MemoryIdempotencyStore,
 };
 use autumn_web::session::{
-    MemoryStore as SessionMemoryStore, Session, SessionConfig, SessionLayer, SessionStore,
+    MemoryStore as SessionMemoryStore, Session, SessionConfig, SessionId, SessionLayer,
+    SessionStore,
 };
 use autumn_web::tenancy::tenancy_middleware;
 use autumn_web::test::TestApp;
@@ -338,7 +339,7 @@ async fn manually_composed_stack_uses_finalized_tenant_after_switch() {
     let mut seed = std::collections::HashMap::new();
     seed.insert("tenant_id".to_owned(), "org-a".to_owned());
     session_store
-        .save("manual-session", seed)
+        .save(&"manual-session".into(), seed)
         .await
         .expect("seeding the session store must succeed");
 
@@ -404,7 +405,7 @@ struct GatedSaveStore {
 impl SessionStore for GatedSaveStore {
     async fn load(
         &self,
-        id: &str,
+        id: &SessionId,
     ) -> Result<
         Option<std::collections::HashMap<String, String>>,
         autumn_web::session::SessionStoreError,
@@ -414,7 +415,7 @@ impl SessionStore for GatedSaveStore {
 
     async fn save(
         &self,
-        id: &str,
+        id: &SessionId,
         data: std::collections::HashMap<String, String>,
     ) -> Result<(), autumn_web::session::SessionStoreError> {
         self.inner.save(id, data).await?;
@@ -426,7 +427,7 @@ impl SessionStore for GatedSaveStore {
         Ok(())
     }
 
-    async fn destroy(&self, id: &str) -> Result<(), autumn_web::session::SessionStoreError> {
+    async fn destroy(&self, id: &SessionId) -> Result<(), autumn_web::session::SessionStoreError> {
         self.inner.destroy(id).await
     }
 }
@@ -455,7 +456,10 @@ async fn concurrent_retry_during_session_commit_does_not_rerun_handler() {
     let inner = SessionMemoryStore::new();
     let mut seed = std::collections::HashMap::new();
     seed.insert("tenant_id".to_owned(), "org-a".to_owned());
-    inner.save("gated-session", seed).await.expect("seed");
+    inner
+        .save(&"gated-session".into(), seed)
+        .await
+        .expect("seed");
     let saved = Arc::new(tokio::sync::Notify::new());
     let resume = Arc::new(tokio::sync::Notify::new());
     let store = GatedSaveStore {
@@ -582,7 +586,7 @@ async fn alias_lock_failure_returns_503_and_keeps_the_old_session() {
     let mut seed = std::collections::HashMap::new();
     seed.insert("tenant_id".to_owned(), "org-a".to_owned());
     session_store
-        .save("refused-session", seed)
+        .save(&"refused-session".into(), seed)
         .await
         .expect("seed");
 
@@ -621,7 +625,7 @@ async fn alias_lock_failure_returns_503_and_keeps_the_old_session() {
     );
     assert_eq!(REFUSED_HANDLER_CALLS.load(Ordering::SeqCst), 1);
     let stored = session_store
-        .load("refused-session")
+        .load(&"refused-session".into())
         .await
         .expect("load")
         .expect("session row");

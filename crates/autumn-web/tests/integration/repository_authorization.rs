@@ -191,7 +191,7 @@ async fn seed_session(store: &MemoryStore, sid: &str, user_id: &str, role: Optio
     if let Some(r) = role {
         data.insert("role".to_owned(), r.to_owned());
     }
-    store.save(sid, data).await.unwrap();
+    store.save(&sid.into(), data).await.unwrap();
 }
 
 fn build_app(

@@ -235,7 +235,7 @@ async fn roles_and_scopes_require_both_session_role_and_token_scope() {
     admin_session.insert("user_id".to_owned(), "1".to_owned());
     admin_session.insert("role".to_owned(), "admin".to_owned());
     session_store
-        .save("sid-admin", admin_session)
+        .save(&"sid-admin".into(), admin_session)
         .await
         .unwrap();
 

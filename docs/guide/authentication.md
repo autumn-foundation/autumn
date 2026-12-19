@@ -1069,7 +1069,9 @@ app.on_session_rotation(|rotation| async move {
 
 The hook runs after the new session is stored. It sees one event per request,
 from the first old id to the last new id. `earlier_ids` lists every id in
-between. It does not run for a destroyed
+between. Each id is a `SessionId`: read its text with `as_str()`. Its
+`Debug` prints `SessionId(<redacted>)`, so a logged event never shows a
+live id. It does not run for a destroyed
 session. A hook error is logged and does not change the response.
 
 `autumn generate auth` registers a hook that re-points the tracked-session row.

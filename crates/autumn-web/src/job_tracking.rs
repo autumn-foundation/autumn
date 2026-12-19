@@ -75,7 +75,7 @@ impl TrackedJobOwner {
         if !session.is_cookie_backed().await {
             session.touch().await;
         }
-        Self::Session(session.id().await)
+        Self::Session(session.id().await.into_string())
     }
 
     #[cfg_attr(not(feature = "job-tracking"), allow(dead_code))]

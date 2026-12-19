@@ -1429,6 +1429,10 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   `PolicyContext::user_id`, `ImpersonationState`, `ImpersonationTarget::user_id`,
   `impersonator_id`, `audit_actor_id`, `LogFields::user_id` and
   `ExportManifest::user_id` hold it. `UserId::from_session(&session, key)`.
+- **(next, ADR 0061)**: `autumn_web::session::SessionId`, a bearer secret
+  with a redacted `Debug` and no `Display`/`Serialize`.
+  `SessionStore::{load, save, destroy}` take `&SessionId`; `Session::id`
+  and `SessionRotation`'s ids are `SessionId`.
 - Published 0.5.0: `autumn generate auth` session management (`{user}_sessions`
   table, `sessions()` / `revoke_session` / `revoke_other_sessions` /
   `revoke_all_sessions`, `/account/sessions` page, `[auth.sessions]` config).

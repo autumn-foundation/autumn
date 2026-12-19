@@ -3205,7 +3205,7 @@ mod tests {
 
         let store = MemoryStore::new();
         store
-            .save("live", HashMap::new())
+            .save(&"live".into(), HashMap::new())
             .await
             .expect("memory store should save");
         let service = SessionLayer::new(store, SessionConfig::default()).layer(tower::service_fn(
@@ -3290,7 +3290,7 @@ mod tests {
         let mut existing = HashMap::new();
         existing.insert("marker".to_owned(), "old-session".to_owned());
         session_store
-            .save("old-session-id", existing)
+            .save(&"old-session-id".into(), existing)
             .await
             .expect("memory store should save");
 
