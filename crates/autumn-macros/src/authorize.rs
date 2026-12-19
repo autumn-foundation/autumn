@@ -119,7 +119,7 @@ fn first_string_literal(action: Option<&String>) -> Option<String> {
 
 fn expect_ident(expr: &Expr, hint: &str) -> syn::Result<Ident> {
     match expr {
-        Expr::Path(p) if p.path.get_ident().is_some() => Ok(p.path.get_ident().unwrap().clone()),
+        Expr::Path(p) if let Some(ident) = p.path.get_ident() => Ok(ident.clone()),
         Expr::Lit(ExprLit {
             lit: Lit::Str(s), ..
         }) => Ok(format_ident!("{}", s.value())),
@@ -489,6 +489,17 @@ pub fn reject_if_ambiguous_authorize_shape(input_fn: &syn::ItemFn) -> Option<Tok
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expect_ident_takes_a_bare_path_or_a_string_and_rejects_the_rest() {
+        let bare: Expr = syn::parse_quote!(Post);
+        assert_eq!(expect_ident(&bare, "resource = T").unwrap(), "Post");
+        let quoted: Expr = syn::parse_quote!("Note");
+        assert_eq!(expect_ident(&quoted, "resource = T").unwrap(), "Note");
+        let qualified: Expr = syn::parse_quote!(models::Post);
+        let err = expect_ident(&qualified, "resource = T").unwrap_err();
+        assert_eq!(err.to_string(), "expected `resource = T`");
+    }
 
     /// Characterization test (Echo refactor, clone class: the
     /// `split_leading_items_and_fn` + asyncness-check + marker-check preamble

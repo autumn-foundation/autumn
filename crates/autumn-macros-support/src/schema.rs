@@ -1372,8 +1372,9 @@ fn emit_schema_body(
         .map(|f| (f, patch_nullable))
         .chain(extra_required.iter().map(|f| (f, false)))
         .map(|(f, nullable)| {
-            let field_name =
-                resolve_name(f).unwrap_or_else(|| f.ident.as_ref().unwrap().to_string());
+            let field_name = resolve_name(f)
+                .or_else(|| f.ident.as_ref().map(ToString::to_string))
+                .unwrap_or_default();
             let base = emit_json_schema_tokens_for_field(f);
             // `Option<T>` already emits `oneOf [T, null]`, so wrapping it again
             // would only nest a second, redundant null branch.

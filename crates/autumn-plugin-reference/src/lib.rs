@@ -28,6 +28,9 @@
 //! trivial route and installs deliberately inert subsystem providers. The
 //! *shape* of each call is the deliverable, not its behaviour.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 use autumn_web::app::AppBuilder;
 use autumn_web::plugin::Plugin;
 // surface: plugin_contract
