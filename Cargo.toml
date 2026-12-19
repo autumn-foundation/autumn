@@ -1,15 +1,18 @@
 [workspace]
-members = ["crates/autumn-web", "crates/autumn-macros", "crates/autumn-macros-model", "crates/autumn-macros-repository", "crates/autumn-macros-support", "crates/autumn-cli", "crates/autumn-schema-core", "crates/autumn-sketch", "crates/autumn-ui", "crates/autumn-admin-plugin", "crates/autumn-media-plugin", "crates/autumn-storage-s3", "crates/autumn-cache-redis", "crates/autumn-search", "crates/autumn-edge", "crates/autumn-plugin-reference", "crates/autumn-billing", "crates/autumn-devtools-core", "examples/hello", "examples/edge-greeting", "examples/hot-upgrade", "examples/flock", "examples/todo-app", "examples/todo-app-ui", "examples/collab-notes", "examples/blog", "examples/cms", "examples/bookmarks", "examples/bookmarks-distributed", "examples/bookmarks-sharded", "examples/wiki", "examples/reddit-clone", "examples/saas", "examples/teams", "examples/media-room", "examples/invoice", "examples/react-graphql", "examples/escape-hatches", "examples/mesh-catalog", "examples/mesh-storefront", "benchmarks/runtime/gate", "example-e2e", "verification/models", "xtask"]
+members = ["crates/autumn-web", "crates/autumn-macros", "crates/autumn-macros-model", "crates/autumn-macros-repository", "crates/autumn-macros-support", "crates/autumn-cli", "crates/autumn-schema-core", "crates/autumn-sketch", "crates/autumn-ui", "crates/autumn-view", "crates/autumn-admin-plugin", "crates/autumn-media-plugin", "crates/autumn-storage-s3", "crates/autumn-cache-redis", "crates/autumn-search", "crates/autumn-edge", "crates/autumn-plugin-reference", "crates/autumn-billing", "crates/autumn-devtools-core", "examples/hello", "examples/edge-greeting", "examples/hot-upgrade", "examples/flock", "examples/todo-app", "examples/todo-app-ui", "examples/view-tasks/app", "examples/view-tasks/web", "examples/collab-notes", "examples/blog", "examples/cms", "examples/bookmarks", "examples/bookmarks-distributed", "examples/bookmarks-sharded", "examples/wiki", "examples/reddit-clone", "examples/saas", "examples/teams", "examples/media-room", "examples/invoice", "examples/react-graphql", "examples/escape-hatches", "examples/mesh-catalog", "examples/mesh-storefront", "benchmarks/runtime/gate", "example-e2e", "verification/models", "xtask"]
 # The cargo-fuzz crate builds only under nightly with sanitizers and pulls
 # `autumn` in as a path dependency. Excluding it keeps `cargo build/test
 # --workspace` (and the publish gate) untouched; `fuzz/Cargo.toml` is also its
 # own workspace root. It is intentionally NOT a member.
-exclude = ["fuzz", "examples/island-flock"]
+exclude = ["fuzz", "examples/island-flock", "examples/view-tasks/gpui"]
 # `examples/island-flock` is a Yew CSR "island" SPIKE that ONLY builds
 # for wasm32-unknown-unknown (it links `yew` and cannot compile for the host
 # target). Excluding it keeps `cargo build/clippy --workspace` from ever
 # building it natively; it is its own workspace root too. Build it via
 # `examples/island-flock/build-island.sh`. See docs/guide/wasm-islands.md.
+# `examples/view-tasks/gpui` is a native GPUI client (ADR 0060). It is its
+# own workspace root, so GPUI never joins `cargo build --workspace` or the
+# workspace's feature unification.
 resolver = "3"
 
 # `cargo test --workspace` builds every example, plugin, integration test, and

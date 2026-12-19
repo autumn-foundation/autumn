@@ -1,0 +1,866 @@
+//! HTML for the web, through autumn-ui's widgets.
+//!
+//! [`render`] turns a [`View`] into markup. A card and a button are
+//! autumn-ui's own widgets, so they look and behave like every other Autumn
+//! page. Layout comes from the classes in [`VIEW_CSS`]; the markup carries no
+//! inline style, so a page passes a strict `style-src 'self'` policy.
+//!
+//! A button posts its action with htmx. It sends the action as `hx-vals`:
+//! `_action` holds the name and `f.<field>` holds each field.
+//! [`action_from_form`] reads those pairs back. The server answers with
+//! [`outcome_fragments`]: each replaced region as an out-of-band swap, so one
+//! press can update several parts of the page.
+//!
+//! ```
+//! use autumn_view::html::{HtmlOptions, render};
+//! use autumn_view::{ActionRef, Key, button, region};
+//!
+//! let view = region(Key::new("count")?, button("Clear", ActionRef::new("clear")?));
+//! let html = render(&view, &HtmlOptions::default())?.into_string();
+//! assert!(html.contains(r#"id="view-region-count""#));
+//! assert!(html.contains(r#"hx-post="/_view/action""#));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+use std::fmt;
+
+use autumn_ui::widgets::{ButtonConfig, ButtonVariant, CardConfig, button, card, empty_state};
+use maud::{Markup, PreEscaped, html};
+
+use crate::action::ActionRef;
+use crate::key::{Key, KeyError};
+use crate::outcome::{ActionOutcome, Effect};
+use crate::token::{Level, Space, Tone, Variant};
+use crate::view::{View, ViewError};
+
+/// The form field that holds an action's name.
+pub const ACTION_FIELD: &str = "_action";
+
+/// The prefix of the form field that holds one action field, as in `f.id`.
+pub const FIELD_PREFIX: &str = "f.";
+
+/// Served path of [`VIEW_CSS`].
+pub const VIEW_CSS_PATH: &str = "/static/css/autumn-view.css";
+
+/// The layout rules the rendered markup uses.
+///
+/// It covers stacks, rows, gaps, muted text and bare lists. Colors and sizes
+/// come from the custom properties in autumn-ui's `tokens.css`, which
+/// autumn-ui's widget stylesheet declares. Link it after that stylesheet.
+pub const VIEW_CSS: &str = "\
+.autumn-view-stack{display:flex;flex-direction:column}
+.autumn-view-row{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center}
+.autumn-view-gap-none{gap:0}
+.autumn-view-gap-xs{gap:var(--space-1)}
+.autumn-view-gap-sm{gap:var(--space-2)}
+.autumn-view-gap-md{gap:var(--space-4)}
+.autumn-view-gap-lg{gap:var(--space-6)}
+.autumn-view-gap-xl{gap:var(--space-8)}
+.autumn-view-heading,.autumn-view-text{margin:0}
+.autumn-view-muted{color:var(--text-muted)}
+.autumn-view-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
+";
+
+/// Where a rendered page sends its actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HtmlOptions<'a> {
+    /// The path each button posts to. The default is `/_view/action`.
+    pub action_path: &'a str,
+}
+
+impl Default for HtmlOptions<'_> {
+    fn default() -> Self {
+        Self {
+            action_path: "/_view/action",
+        }
+    }
+}
+
+/// Render a view as HTML.
+///
+/// # Errors
+///
+/// The first [`ViewError`] [`View::check`] finds.
+pub fn render(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
+    view.check()?;
+    node(view, opts)
+}
+
+/// Render an action's replaced regions as htmx out-of-band swaps.
+///
+/// Each region is written with the id and class [`render`] gives it, plus
+/// `hx-swap-oob="outerHTML"`, so htmx swaps it in place of the region already
+/// on the page. A button posts with `hx-swap="none"`, so these swaps are the
+/// whole answer.
+///
+/// # Errors
+///
+/// The first [`ViewError`] [`ActionOutcome::check`] finds.
+pub fn outcome_fragments(
+    outcome: &ActionOutcome,
+    opts: &HtmlOptions<'_>,
+) -> Result<Markup, ViewError> {
+    outcome.check()?;
+    let mut out = String::new();
+    for replaced in &outcome.replaced {
+        let child = node(&replaced.view, opts)?;
+        let fragment = html! {
+            div id=(region_id(&replaced.key)) class="autumn-view-region" hx-swap-oob="outerHTML" {
+                (child)
+            }
+        };
+        out.push_str(&fragment.into_string());
+    }
+    Ok(PreEscaped(out))
+}
+
+/// The htmx response headers for an outcome's effects.
+///
+/// [`Effect::Navigate`] becomes `HX-Location`. Only the first effect is
+/// mapped: the client stops at the first effect, and a page can go to only
+/// one place. Every value is printable ASCII, so it is a valid header value.
+///
+/// # Errors
+///
+/// The first [`ViewError`] [`ActionOutcome::check`] finds, such as a
+/// navigate path on another site.
+pub fn htmx_headers(outcome: &ActionOutcome) -> Result<Vec<(&'static str, String)>, ViewError> {
+    outcome.check()?;
+    Ok(outcome
+        .effects
+        .first()
+        .map(|effect| match effect {
+            Effect::Navigate { path } => ("HX-Location", path.clone()),
+        })
+        .into_iter()
+        .collect())
+}
+
+/// Why a posted form did not decode into an action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormError {
+    /// The form has no `_action` field.
+    MissingAction,
+    /// The form names the action, or one field, more than once.
+    Repeated(String),
+    /// The name, a field name or a value breaks [`ActionRef`]'s rules.
+    Invalid(KeyError),
+}
+
+impl fmt::Display for FormError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingAction => write!(f, "the form has no {ACTION_FIELD:?} field"),
+            Self::Repeated(name) => write!(f, "the form sends {name:?} more than once"),
+            Self::Invalid(err) => write!(f, "the form's action is invalid: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for FormError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Invalid(err) => Some(err),
+            _ => None,
+        }
+    }
+}
+
+/// Decode the action a rendered button posted, from the form's decoded
+/// name and value pairs.
+///
+/// `_action` holds the name and each `f.<field>` holds a field. Other pairs
+/// are ignored: htmx, a CSRF helper or an enclosing form may add their own.
+/// A name or field sent twice is refused rather than guessed at.
+///
+/// # Errors
+///
+/// [`FormError`] when `_action` is missing, a pair repeats, or the result
+/// breaks [`ActionRef`]'s rules.
+pub fn action_from_form(
+    pairs: impl IntoIterator<Item = (String, String)>,
+) -> Result<ActionRef, FormError> {
+    let mut name = None;
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for (key, value) in pairs {
+        if key == ACTION_FIELD {
+            if name.replace(value).is_some() {
+                return Err(FormError::Repeated(key));
+            }
+        } else if let Some(field) = key.strip_prefix(FIELD_PREFIX) {
+            if fields.iter().any(|(seen, _)| seen == field) {
+                return Err(FormError::Repeated(key));
+            }
+            fields.push((field.to_owned(), value));
+        }
+    }
+    let mut action =
+        ActionRef::new(name.ok_or(FormError::MissingAction)?).map_err(FormError::Invalid)?;
+    for (field, value) in fields {
+        action = action.with(field, value).map_err(FormError::Invalid)?;
+    }
+    Ok(action)
+}
+
+fn node(view: &View, opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
+    Ok(match view {
+        View::Region { key, child } => {
+            let child = node(child, opts)?;
+            html! { div id=(region_id(key)) class="autumn-view-region" { (child) } }
+        }
+        View::Stack { gap, children } => {
+            let children = nodes(children, opts)?;
+            html! { div class={ "autumn-view-stack " (gap_class(*gap)) } { (children) } }
+        }
+        View::Row { gap, children } => {
+            let children = nodes(children, opts)?;
+            html! { div class={ "autumn-view-row " (gap_class(*gap)) } { (children) } }
+        }
+        View::Card {
+            title,
+            body,
+            footer,
+        } => {
+            let mut config = CardConfig::new();
+            if let Some(title) = title {
+                config = config.title(title);
+            }
+            if !footer.is_empty() {
+                let footer = nodes(footer, opts)?;
+                config = config.footer(html! {
+                    div class={ "autumn-view-row " (gap_class(Space::Sm)) } { (footer) }
+                });
+            }
+            card(&nodes(body, opts)?, &config)
+        }
+        View::Heading { level, text } => match level {
+            Level::H1 => html! { h1 class="autumn-view-heading" { (text) } },
+            Level::H2 => html! { h2 class="autumn-view-heading" { (text) } },
+            Level::H3 => html! { h3 class="autumn-view-heading" { (text) } },
+        },
+        View::Text { text, tone } => match tone {
+            Tone::Default => html! { p class="autumn-view-text" { (text) } },
+            Tone::Muted => html! { p class="autumn-view-text autumn-view-muted" { (text) } },
+        },
+        View::Button {
+            label,
+            variant,
+            action,
+            disabled,
+        } => action_button(label, *variant, action, *disabled, opts),
+        View::Link { label, href } => html! { a class="autumn-view-link" href=(href) { (label) } },
+        View::List { key, items } => {
+            let mut rendered = Vec::with_capacity(items.len());
+            for item in items {
+                rendered.push((item_id(key, &item.key), node(&item.view, opts)?));
+            }
+            html! {
+                ul id={ "view-list-" (key) } class="autumn-view-list" {
+                    @for (id, view) in &rendered {
+                        li id=(id) class="autumn-view-item" { (view) }
+                    }
+                }
+            }
+        }
+        View::Empty { title, body } => empty_state(title, body, None),
+        View::Raw { html } => PreEscaped(html.clone()),
+    })
+}
+
+fn nodes(views: &[View], opts: &HtmlOptions<'_>) -> Result<Markup, ViewError> {
+    let mut out = String::new();
+    for view in views {
+        out.push_str(&node(view, opts)?.into_string());
+    }
+    Ok(PreEscaped(out))
+}
+
+/// A button through autumn-ui's widget. An enabled one posts its action; a
+/// disabled one posts nothing, so it carries no htmx attributes.
+fn action_button(
+    label: &str,
+    variant: Variant,
+    action: &ActionRef,
+    disabled: bool,
+    opts: &HtmlOptions<'_>,
+) -> Markup {
+    let config = ButtonConfig::new().variant(button_variant(variant));
+    if disabled {
+        return button(label, &config.disabled());
+    }
+    let vals = hx_vals(action);
+    let attrs = [
+        ("hx-post", opts.action_path),
+        ("hx-swap", "none"),
+        ("hx-vals", vals.as_str()),
+    ];
+    button(label, &config.attrs(&attrs))
+}
+
+/// The action as the JSON object htmx sends as form fields.
+fn hx_vals(action: &ActionRef) -> String {
+    let mut out = String::from("{");
+    push_json_string(&mut out, ACTION_FIELD);
+    out.push(':');
+    push_json_string(&mut out, action.name());
+    for (field, value) in action.fields() {
+        out.push(',');
+        push_json_string(&mut out, &format!("{FIELD_PREFIX}{field}"));
+        out.push(':');
+        push_json_string(&mut out, value);
+    }
+    out.push('}');
+    out
+}
+
+/// Write `text` as a JSON string literal: quoted, with `"`, `\` and control
+/// characters escaped. Other characters, non-ASCII ones too, pass through.
+fn push_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => {
+                let code = u32::from(c);
+                out.push_str("\\u00");
+                out.push(hex_digit(code >> 4));
+                out.push(hex_digit(code & 0xf));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// One lowercase hex digit for `nibble`, which is below 16.
+fn hex_digit(nibble: u32) -> char {
+    char::from_digit(nibble, 16).unwrap_or('0')
+}
+
+const fn button_variant(variant: Variant) -> ButtonVariant {
+    match variant {
+        Variant::Primary => ButtonVariant::Primary,
+        Variant::Secondary => ButtonVariant::Secondary,
+        Variant::Ghost => ButtonVariant::Ghost,
+        Variant::Destructive => ButtonVariant::Destructive,
+    }
+}
+
+fn gap_class(gap: Space) -> String {
+    format!("autumn-view-gap-{}", gap.name())
+}
+
+fn region_id(key: &Key) -> String {
+    format!("view-region-{key}")
+}
+
+/// A key holds `a-z`, `0-9` and `-` only, so `_` cannot occur in either part
+/// and the id of one item never equals the id of another.
+fn item_id(list: &Key, item: &Key) -> String {
+    format!("view-item-{list}_{item}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::{
+        button as view_button, card as view_card, empty, heading, item, link, list, muted, region,
+        row, stack, text,
+    };
+
+    fn k(s: &str) -> Key {
+        Key::new(s).expect("test key")
+    }
+
+    fn act(name: &str) -> ActionRef {
+        ActionRef::new(name).expect("test action")
+    }
+
+    fn render_str(view: &View) -> String {
+        render(view, &HtmlOptions::default())
+            .expect("renders")
+            .into_string()
+    }
+
+    /// The value of the first `name="…"` attribute, with the four entities
+    /// autumn-ui and maud write turned back into characters.
+    fn attr(html: &str, name: &str) -> String {
+        let start = html
+            .find(&format!(" {name}=\""))
+            .unwrap_or_else(|| panic!("no {name} in {html}"))
+            + name.len()
+            + 3;
+        let end = start + html[start..].find('"').expect("closing quote");
+        html[start..end]
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+    }
+
+    /// A JSON object whose values are strings, as `hx_vals` writes it. It
+    /// reads the escapes JSON allows, so a round trip proves the writer.
+    fn parse_object(json: &str) -> Vec<(String, String)> {
+        let mut chars = json.chars().peekable();
+        let mut pairs = Vec::new();
+        assert_eq!(chars.next(), Some('{'));
+        loop {
+            match chars.next() {
+                Some('}') => break,
+                Some(',') => continue,
+                Some('"') => {}
+                other => panic!("unexpected {other:?} in {json}"),
+            }
+            let key = parse_string(&mut chars);
+            assert_eq!(chars.next(), Some(':'));
+            assert_eq!(chars.next(), Some('"'));
+            let value = parse_string(&mut chars);
+            pairs.push((key, value));
+        }
+        assert_eq!(chars.next(), None, "trailing input in {json}");
+        pairs
+    }
+
+    fn parse_string(chars: &mut impl Iterator<Item = char>) -> String {
+        let mut out = String::new();
+        loop {
+            match chars.next().expect("unterminated string") {
+                '"' => return out,
+                '\\' => match chars.next().expect("escape") {
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'u' => {
+                        let hex: String = chars.take(4).collect();
+                        let code = u32::from_str_radix(&hex, 16).expect("hex escape");
+                        out.push(char::from_u32(code).expect("scalar value"));
+                    }
+                    c => out.push(c),
+                },
+                c => {
+                    assert!(u32::from(c) >= 0x20, "raw control character {c:?}");
+                    out.push(c);
+                }
+            }
+        }
+    }
+
+    fn every_variant() -> View {
+        stack(
+            Space::Lg,
+            [
+                heading(Level::H1, "Title"),
+                heading(Level::H2, "Section"),
+                heading(Level::H3, "Sub"),
+                region(k("summary"), muted("2 open")),
+                view_card()
+                    .title("Today")
+                    .child(list(
+                        k("tasks"),
+                        [item(
+                            k("1"),
+                            row(
+                                Space::Sm,
+                                [text("Write"), view_button("Go", act("go")).into()],
+                            ),
+                        )],
+                    ))
+                    .footer(link("All", "/all"))
+                    .into(),
+                empty("Nothing", "Add one."),
+                View::Raw {
+                    html: "<b>raw</b>".into(),
+                },
+            ],
+        )
+    }
+
+    #[test]
+    fn every_variant_renders() {
+        let html = render_str(&every_variant());
+        for needle in [
+            r#"<div class="autumn-view-stack autumn-view-gap-lg">"#,
+            r#"<h1 class="autumn-view-heading">Title</h1>"#,
+            r#"<h2 class="autumn-view-heading">Section</h2>"#,
+            r#"<h3 class="autumn-view-heading">Sub</h3>"#,
+            r#"<div id="view-region-summary" class="autumn-view-region">"#,
+            r#"<p class="autumn-view-text autumn-view-muted">2 open</p>"#,
+            r#"class="autumn-card""#,
+            r#"<h2 class="autumn-card__title">Today</h2>"#,
+            r#"<ul id="view-list-tasks" class="autumn-view-list">"#,
+            r#"<li id="view-item-tasks_1" class="autumn-view-item">"#,
+            r#"<div class="autumn-view-row autumn-view-gap-sm">"#,
+            r#"<p class="autumn-view-text">Write</p>"#,
+            "autumn-button--primary",
+            r#"<div class="autumn-card__footer">"#,
+            r#"<a class="autumn-view-link" href="/all">All</a>"#,
+            r#"class="autumn-empty-state""#,
+            "<b>raw</b>",
+        ] {
+            assert!(html.contains(needle), "missing {needle} in {html}");
+        }
+    }
+
+    #[test]
+    fn the_markup_has_no_inline_style() {
+        let html = render_str(&every_variant());
+        assert!(!html.contains("style="), "{html}");
+        assert!(!html.contains("<style"), "{html}");
+    }
+
+    #[test]
+    fn text_labels_and_titles_are_escaped() {
+        let view = stack(
+            Space::Md,
+            [
+                text("<script>alert(1)</script>"),
+                view_button("<script>x</script>", act("go")).into(),
+                view_card().title("<script>t</script>").into(),
+                heading(Level::H1, "<script>h</script>"),
+                link("<script>l</script>", "/a?b=\"c\""),
+                empty("<script>e</script>", "<script>b</script>"),
+            ],
+        );
+        let html = render_str(&view);
+        assert!(!html.contains("<script"), "{html}");
+        assert!(
+            html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+            "{html}"
+        );
+        assert!(html.contains(r#"href="/a?b=&quot;c&quot;""#), "{html}");
+    }
+
+    #[test]
+    fn hx_vals_round_trip_quotes_backslashes_newlines_and_non_ascii() {
+        let tricky = "say \"hi\"\\ now\nthen\ttab\r\u{1}ünïcødé ✓ </button>";
+        let action = act("task.rename")
+            .with("id", "7")
+            .and_then(|a| a.with("title", tricky))
+            .expect("valid action");
+        let html = render_str(&view_button("Rename", action.clone()).into());
+        let vals = attr(&html, "hx-vals");
+        assert_eq!(
+            vals,
+            "{\"_action\":\"task.rename\",\"f.id\":\"7\",\"f.title\":\"say \\\"hi\\\"\\\\ now\\nthen\\ttab\\r\\u0001ünïcødé ✓ </button>\"}"
+        );
+        let pairs = parse_object(&vals);
+        assert_eq!(action_from_form(pairs), Ok(action));
+    }
+
+    #[test]
+    fn a_button_posts_to_the_action_path_and_swaps_nothing() {
+        let opts = HtmlOptions {
+            action_path: "/app/act",
+        };
+        let html = render(&view_button("Go", act("go")).into(), &opts)
+            .expect("renders")
+            .into_string();
+        assert_eq!(attr(&html, "hx-post"), "/app/act");
+        assert_eq!(attr(&html, "hx-swap"), "none");
+        assert_eq!(attr(&html, "hx-vals"), r#"{"_action":"go"}"#);
+    }
+
+    #[test]
+    fn a_disabled_button_is_disabled_and_posts_nothing() {
+        let html = render_str(&view_button("Clear", act("clear")).disabled(true).into());
+        assert!(html.contains(" disabled"), "{html}");
+        assert!(!html.contains("hx-post"), "{html}");
+        assert!(!html.contains("hx-vals"), "{html}");
+    }
+
+    #[test]
+    fn a_card_renders_as_autumn_ui_renders_it() {
+        let view: View = view_card()
+            .title("Today")
+            .child(text("body"))
+            .footer(link("All", "/all"))
+            .into();
+        let body = html! { p class="autumn-view-text" { "body" } };
+        let footer = html! {
+            div class="autumn-view-row autumn-view-gap-sm" {
+                a class="autumn-view-link" href="/all" { "All" }
+            }
+        };
+        let direct = card(&body, &CardConfig::new().title("Today").footer(footer));
+        assert_eq!(render_str(&view), direct.into_string());
+
+        let bare: View = view_card().child(text("body")).into();
+        let direct = card(&body, &CardConfig::new());
+        assert_eq!(render_str(&bare), direct.into_string());
+    }
+
+    #[test]
+    fn a_button_renders_as_autumn_ui_renders_it() {
+        let action = act("task.delete").with("id", "3").expect("valid");
+        let view: View = view_button("Delete", action)
+            .variant(Variant::Destructive)
+            .into();
+        let config = ButtonConfig::new()
+            .variant(ButtonVariant::Destructive)
+            .attrs(&[
+                ("hx-post", "/_view/action"),
+                ("hx-swap", "none"),
+                ("hx-vals", r#"{"_action":"task.delete","f.id":"3"}"#),
+            ]);
+        assert_eq!(render_str(&view), button("Delete", &config).into_string());
+
+        let disabled: View = view_button("Clear", act("clear"))
+            .variant(Variant::Secondary)
+            .disabled(true)
+            .into();
+        let config = ButtonConfig::new()
+            .variant(ButtonVariant::Secondary)
+            .disabled();
+        assert_eq!(
+            render_str(&disabled),
+            button("Clear", &config).into_string()
+        );
+    }
+
+    #[test]
+    fn every_variant_maps_to_its_autumn_ui_variant() {
+        for (variant, class) in [
+            (Variant::Primary, "autumn-button--primary"),
+            (Variant::Secondary, "autumn-button--secondary"),
+            (Variant::Ghost, "autumn-button--ghost"),
+            (Variant::Destructive, "autumn-button--destructive"),
+        ] {
+            let html = render_str(&view_button("Go", act("go")).variant(variant).into());
+            assert!(html.contains(class), "{variant:?}: {html}");
+        }
+    }
+
+    #[test]
+    fn render_checks_the_tree_first() {
+        let twice = stack(
+            Space::Md,
+            [region(k("a"), text("1")), region(k("a"), text("2"))],
+        );
+        assert_eq!(
+            render(&twice, &HtmlOptions::default()).map(Markup::into_string),
+            Err(ViewError::DuplicateRegion(k("a")))
+        );
+        assert_eq!(
+            render(&empty(" ", "body"), &HtmlOptions::default()).map(Markup::into_string),
+            Err(ViewError::Unlabelled)
+        );
+    }
+
+    #[test]
+    fn item_ids_are_unique_across_lists_whose_keys_share_dashes() {
+        let view = stack(
+            Space::Md,
+            [
+                list(k("a-b"), [item(k("c"), text("1"))]),
+                list(k("a"), [item(k("b-c"), text("2"))]),
+            ],
+        );
+        let html = render_str(&view);
+        assert!(html.contains(r#"id="view-item-a-b_c""#), "{html}");
+        assert!(html.contains(r#"id="view-item-a_b-c""#), "{html}");
+    }
+
+    #[test]
+    fn outcome_fragments_swap_each_region_out_of_band() {
+        let outcome = ActionOutcome::new()
+            .replace(k("summary"), muted("1 open"))
+            .replace(k("task-list"), empty("No tasks", "Add one."));
+        let html = outcome_fragments(&outcome, &HtmlOptions::default())
+            .expect("renders")
+            .into_string();
+        let page = render_str(&region(k("summary"), muted("2 open")));
+        let page_open = &page[..=page.find('>').expect("tag")];
+        assert!(
+            html.starts_with(&page_open.replace('>', r#" hx-swap-oob="outerHTML">"#)),
+            "{html}"
+        );
+        assert!(html.contains(
+            r#"<div id="view-region-task-list" class="autumn-view-region" hx-swap-oob="outerHTML">"#
+        ));
+        assert_eq!(html.matches("hx-swap-oob").count(), 2, "{html}");
+        assert!(
+            html.contains("1 open") && html.contains("No tasks"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn outcome_fragments_check_each_view() {
+        let outcome = ActionOutcome::new().replace(k("a"), view_button(" ", act("go")));
+        assert_eq!(
+            outcome_fragments(&outcome, &HtmlOptions::default()).map(Markup::into_string),
+            Err(ViewError::Unlabelled)
+        );
+        assert_eq!(
+            outcome_fragments(&ActionOutcome::new(), &HtmlOptions::default())
+                .map(Markup::into_string),
+            Ok(String::new())
+        );
+    }
+
+    #[test]
+    fn htmx_headers_map_the_first_navigate() {
+        assert_eq!(htmx_headers(&ActionOutcome::new()), Ok(vec![]));
+        let outcome = ActionOutcome::new()
+            .effect(Effect::Navigate {
+                path: "/done".into(),
+            })
+            .effect(Effect::Navigate {
+                path: "/later".into(),
+            });
+        assert_eq!(
+            htmx_headers(&outcome),
+            Ok(vec![("HX-Location", "/done".to_owned())])
+        );
+    }
+
+    #[test]
+    fn a_foreign_or_unprintable_navigate_never_reaches_a_header() {
+        for path in ["https://evil.test/", "/t\u{e2}ches"] {
+            let outcome = ActionOutcome::new().effect(Effect::Navigate { path: path.into() });
+            assert_eq!(
+                htmx_headers(&outcome),
+                Err(ViewError::BadNavigate(path.to_owned()))
+            );
+            assert_eq!(
+                outcome_fragments(&outcome, &HtmlOptions::default()).map(Markup::into_string),
+                Err(ViewError::BadNavigate(path.to_owned()))
+            );
+        }
+    }
+
+    #[test]
+    fn zero_width_labels_are_refused_not_panicked_on() {
+        for blank in ["\u{200B}", "\u{FEFF}", "\u{2060}"] {
+            let opts = HtmlOptions::default();
+            assert_eq!(
+                render(&view_button(blank, act("go")).into(), &opts).map(Markup::into_string),
+                Err(ViewError::Unlabelled)
+            );
+            assert_eq!(
+                render(&empty(blank, "body"), &opts).map(Markup::into_string),
+                Err(ViewError::Unlabelled)
+            );
+            let outcome = ActionOutcome::new().replace(k("a"), view_button(blank, act("go")));
+            assert_eq!(
+                outcome_fragments(&outcome, &opts).map(Markup::into_string),
+                Err(ViewError::Unlabelled)
+            );
+        }
+    }
+
+    #[test]
+    fn the_core_blank_rule_matches_autumn_ui() {
+        for text in [
+            "",
+            " ",
+            "\u{200B}",
+            "\u{200C}\u{200D}",
+            "\u{2060}",
+            "\u{FEFF}",
+            "a",
+            "a\u{200B}",
+            "\u{00A0}",
+        ] {
+            assert_eq!(
+                crate::view::is_blank(text),
+                autumn_ui::a11y::is_blank(text),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn action_from_form_reads_name_and_fields_and_ignores_the_rest() {
+        let pairs = [
+            ("_csrf", "token"),
+            ("_action", "task.toggle"),
+            ("f.id", "4"),
+            ("title", "ignored"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        let expected = act("task.toggle").with("id", "4").expect("valid");
+        assert_eq!(action_from_form(pairs), Ok(expected));
+    }
+
+    #[test]
+    fn action_from_form_refuses_missing_repeated_and_invalid() {
+        let pairs = |list: &[(&str, &str)]| {
+            list.iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            action_from_form(pairs(&[("f.id", "1")])),
+            Err(FormError::MissingAction)
+        );
+        assert_eq!(
+            action_from_form(pairs(&[("_action", "a"), ("_action", "b")])),
+            Err(FormError::Repeated("_action".into()))
+        );
+        assert_eq!(
+            action_from_form(pairs(&[("_action", "a"), ("f.id", "1"), ("f.id", "2")])),
+            Err(FormError::Repeated("f.id".into()))
+        );
+        assert_eq!(
+            action_from_form(pairs(&[("_action", "DROP TABLE")])),
+            Err(FormError::Invalid(KeyError::BadByte(0)))
+        );
+        assert_eq!(
+            action_from_form(pairs(&[("_action", "a"), ("f.Bad", "1")])),
+            Err(FormError::Invalid(KeyError::BadByte(0)))
+        );
+        assert!(matches!(
+            action_from_form(pairs(&[("_action", "a"), ("f.", "1")])),
+            Err(FormError::Invalid(KeyError::Empty))
+        ));
+    }
+
+    #[test]
+    fn view_css_has_a_gap_class_per_space_using_its_token() {
+        for space in Space::ALL {
+            let rule = space.css_var().map_or_else(
+                || format!(".autumn-view-gap-{}{{gap:0}}", space.name()),
+                |var| format!(".autumn-view-gap-{}{{gap:var({var})}}", space.name()),
+            );
+            assert!(VIEW_CSS.contains(&rule), "missing {rule}");
+        }
+        assert!(VIEW_CSS.contains(".autumn-view-muted{color:var(--text-muted)}"));
+    }
+
+    #[test]
+    fn every_var_in_view_css_is_declared_in_tokens_css() {
+        let tokens = include_str!("../../autumn-ui/src/tokens.css");
+        for part in VIEW_CSS.split("var(").skip(1) {
+            let name = &part[..part.find(')').expect("closing paren")];
+            assert!(
+                tokens.contains(&format!("{name}:")),
+                "{name} is not in tokens.css"
+            );
+        }
+    }
+
+    #[test]
+    fn every_class_the_renderer_writes_has_a_rule_or_is_a_hook() {
+        // Regions, items and links need no layout of their own; they are
+        // hooks for an app's stylesheet.
+        let hooks = ["autumn-view-region", "autumn-view-item", "autumn-view-link"];
+        let html = render_str(&every_variant());
+        for class in html
+            .split("class=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .flat_map(str::split_whitespace)
+            .filter(|class| class.starts_with("autumn-view-"))
+        {
+            assert!(
+                hooks.contains(&class) || VIEW_CSS.contains(&format!(".{class}")),
+                "{class} has no rule in VIEW_CSS"
+            );
+        }
+    }
+}

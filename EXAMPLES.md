@@ -395,6 +395,24 @@ The companion narrative is `docs/guide/ui-preview.md`.
 
 ---
 
+### `examples/view-tasks` — One View, Three Targets (ADR 0060)
+
+<!-- catalog:example name=view-tasks tier=experimental -->
+
+| Field | Value |
+|-------|-------|
+| **Persona** | Framework contributor evaluating ADR 0060: one semantic UI tree rendered to HTML, to a headless test screen and to a native client |
+| **Journey** | Semantic view: describe a task list once as an `autumn_view::View`, answer each typed action with the regions it changed, and serve the same screen as htmx out-of-band fragments to a browser and as JSON trees to a native client, both behind the CSRF check |
+| **Key capabilities** | `autumn_view::{View, Action, ActionOutcome}`, `autumn_view::headless::Screen`, `autumn_view::html::{render, outcome_fragments, action_from_form}`, `autumn_view::wire`, `Negotiate`, the `autumn-csrf` double-submit cookie |
+| **Prerequisites** | Rust 1.97.0+. No database, no config file. The native client also needs GPUI's system libraries |
+| **Run command** | `cargo run -p view-tasks-web`, then open `http://127.0.0.1:3000/`; the native client is `cargo run --manifest-path examples/view-tasks/gpui/Cargo.toml -- --url http://127.0.0.1:3000/` |
+| **Success proof** | `cargo test -p view-tasks` drives the screen headlessly; `cargo test -p view-tasks-web` checks both representations, the JSON and htmx action paths and the CSRF refusal |
+| **Rationale for the tier** | A proof of concept for a proposed ADR. Three packages: `examples/view-tasks/app` (the views and actions, autumn-view core only), `examples/view-tasks/web` (the Autumn server) and `examples/view-tasks/gpui` (a native GPUI client, its own workspace, listed in `exclude`). Its proof is the headless and server tests, not the Chromium smoke of the fleet, and it has no posture baseline. |
+
+See `examples/view-tasks/README.md` and `docs/adr/0060-autumn-view-semantic-ui.md`.
+
+---
+
 ## Excluded Examples
 
 Excluded examples are intentionally kept out of the workspace and the normal

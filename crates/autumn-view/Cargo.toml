@@ -1,0 +1,35 @@
+[package]
+name = "autumn-view"
+description = "Experimental: one semantic UI tree for Autumn, rendered to HTML, to a headless test screen, and to native clients (ADR 0060)"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://github.com/autumn-foundation/autumn"
+readme = "README.md"
+keywords = ["ui", "htmx", "gpui", "headless", "testing"]
+categories = ["gui", "web-programming"]
+# A proof of concept for ADR 0060. It is not published until the ADR is
+# accepted and its open questions are settled.
+publish = false
+
+# The core uses std only, so a crate of views builds in seconds and a native
+# client can depend on it without the web stack. `tests/boundary.rs` holds the
+# manifest to that.
+[features]
+default = []
+# Render a view with autumn-ui's widgets, and answer an action with htmx
+# out-of-band fragments.
+html = ["dep:autumn-ui", "dep:maud"]
+# serde for every type, and bounded decoders for what crosses the network.
+wire = ["dep:serde", "dep:serde_json"]
+
+[dependencies]
+autumn-ui = { path = "../autumn-ui", default-features = false, features = ["maud"], optional = true }
+maud = { version = "0.27", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,357 @@
+//! The server end to end, in process: both representations of the screen, the
+//! action route over JSON and over htmx, and the CSRF check in front of it.
+
+use autumn_web::config::AutumnConfig;
+use autumn_web::test::{TestApp, TestClient, TestResponse};
+use serde_json::Value;
+
+/// The app with CSRF on, as `main` runs it. `TestApp` turns CSRF off by
+/// default.
+fn client() -> TestClient {
+    let mut config = AutumnConfig {
+        profile: Some("test".into()),
+        ..AutumnConfig::default()
+    };
+    config.security.csrf.enabled = true;
+    TestApp::new()
+        .config(config)
+        .state_initializer(view_tasks_web::install)
+        .routes(view_tasks_web::routes())
+        .build()
+}
+
+/// The `autumn-csrf` cookie a response set.
+fn csrf_cookie(response: &TestResponse) -> String {
+    response
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .find_map(|(_, value)| value.strip_prefix("autumn-csrf="))
+        .and_then(|rest| rest.split(';').next())
+        .map(str::to_owned)
+        .expect("a GET sets the autumn-csrf cookie")
+}
+
+/// GET `/` as a native client, and return the CSRF token from its cookie.
+async fn token(client: &TestClient) -> String {
+    let response = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    response.assert_status(200);
+    csrf_cookie(&response)
+}
+
+fn region_keys(outcome: &Value) -> Vec<&str> {
+    outcome["replaced"]
+        .as_array()
+        .expect("replaced is an array")
+        .iter()
+        .filter_map(|r| r["key"].as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn get_root_as_json_is_the_view_tree() {
+    let client = client();
+    let response = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    response
+        .assert_status(200)
+        .assert_header_contains("content-type", "application/json")
+        .assert_header("vary", "Accept");
+    let view: Value = response.json();
+    assert_eq!(view["kind"], "stack");
+    let json = response.text();
+    for needle in [
+        r#""kind":"region","key":"summary""#,
+        r#""key":"task-list""#,
+        r#""name":"task.delete","fields":[["id","1"]]"#,
+        "3 of 4 open",
+    ] {
+        assert!(json.contains(needle), "missing {needle} in {json}");
+    }
+    // The client's own decoder accepts what the server sends.
+    autumn_view::wire::decode_view(&json, &autumn_view::wire::Limits::default())
+        .expect("the tree decodes");
+}
+
+#[tokio::test]
+async fn get_root_as_html_is_a_page_with_the_regions() {
+    let client = client();
+    let response = client.get("/").header("accept", "text/html").send().await;
+    response
+        .assert_status(200)
+        .assert_header_contains("content-type", "text/html")
+        .assert_selector("#view-region-summary")
+        .assert_selector("#view-region-task-list")
+        .assert_selector("#view-region-clear-done")
+        .assert_selector("ul#view-list-tasks li#view-item-tasks_1")
+        .assert_selector(r#"script[src="/static/js/htmx.min.js"]"#)
+        .assert_selector(r#"script[src="/static/js/autumn-htmx-csrf.js"]"#)
+        .assert_selector(r#"link[href="/static/css/autumn-widgets.css"]"#)
+        .assert_selector(r#"link[href="/static/css/autumn-view.css"]"#)
+        .assert_selector(r#"link[href="/static/css/view-tasks.css"]"#)
+        .assert_selector(r#"meta[name="csrf-token"]"#)
+        .assert_attr(
+            "#view-region-task-list button.autumn-button--destructive",
+            "hx-post",
+            "/_view/action",
+        );
+    // The meta tag carries the token the cookie holds, for the htmx helper.
+    let cookie = csrf_cookie(&response);
+    response.assert_attr(r#"meta[name="csrf-token"]"#, "content", &cookie);
+    assert!(!response.text().contains("style="), "no inline style");
+}
+
+#[tokio::test]
+async fn a_json_action_with_the_csrf_token_returns_an_outcome() {
+    let client = client();
+    let token = token(&client).await;
+    let response = client
+        .post("/_view/action")
+        .header("accept", "application/json")
+        .header("x-csrf-token", &token)
+        .json(&serde_json::json!({ "name": "task.toggle", "fields": [["id", "2"]] }))
+        .send()
+        .await;
+    response.assert_status(200);
+    let outcome: Value = response.json();
+    assert_eq!(
+        region_keys(&outcome),
+        ["summary", "task-list", "clear-done"]
+    );
+    assert!(
+        response.text().contains("2 of 4 open"),
+        "{}",
+        response.text()
+    );
+    autumn_view::wire::decode_outcome(&response.text(), &autumn_view::wire::Limits::default())
+        .expect("the outcome decodes");
+
+    // The change is stored: the next screen shows it.
+    let screen = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    assert!(screen.text().contains("2 of 4 open"));
+}
+
+#[tokio::test]
+async fn an_action_without_the_csrf_token_is_refused() {
+    let client = client();
+    // The client holds the cookie, but sends no header.
+    let _ = token(&client).await;
+    let response = client
+        .post("/_view/action")
+        .header("accept", "application/json")
+        .json(&serde_json::json!({ "name": "task.clear-done", "fields": [] }))
+        .send()
+        .await;
+    response.assert_status(403);
+
+    // A wrong token is refused too, and nothing changed.
+    let response = client
+        .post("/_view/action")
+        .header("accept", "application/json")
+        .header("x-csrf-token", "not-the-token")
+        .json(&serde_json::json!({ "name": "task.clear-done", "fields": [] }))
+        .send()
+        .await;
+    response.assert_status(403);
+    let screen = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    assert!(screen.text().contains("3 of 4 open"));
+}
+
+#[tokio::test]
+async fn an_htmx_form_action_returns_out_of_band_fragments() {
+    let client = client();
+    let token = token(&client).await;
+    let response = client
+        .post("/_view/action")
+        .header("hx-request", "true")
+        .header("x-csrf-token", &token)
+        .form("_action=task.delete&f.id=1")
+        .send()
+        .await;
+    response
+        .assert_status(200)
+        .assert_header_contains("content-type", "text/html")
+        .assert_selector(r#"#view-region-summary[hx-swap-oob="outerHTML"]"#)
+        .assert_selector(r#"#view-region-task-list[hx-swap-oob="outerHTML"]"#)
+        .assert_selector(r#"#view-region-clear-done[hx-swap-oob="outerHTML"]"#)
+        .assert_selector_count("[hx-swap-oob]", 3)
+        .assert_selector_count("#view-region-task-list li", 3)
+        .assert_text("#view-region-summary p", "3 of 3 open");
+    assert!(!response.text().contains("Write the ADR"));
+    // Nothing was done any more, so "Clear done" came back disabled.
+    response.assert_selector("#view-region-clear-done button[disabled]");
+}
+
+#[tokio::test]
+async fn bad_actions_map_to_their_statuses() {
+    let client = client();
+    let token = token(&client).await;
+    let post = |body: Value| {
+        client
+            .post("/_view/action")
+            .header("accept", "application/json")
+            .header("x-csrf-token", &token)
+            .json(&body)
+    };
+
+    post(serde_json::json!({ "name": "task.rename", "fields": [] }))
+        .send()
+        .await
+        .assert_status(400);
+    post(serde_json::json!({ "name": "task.toggle", "fields": [["id", "x"]] }))
+        .send()
+        .await
+        .assert_status(400);
+    post(serde_json::json!({ "name": "BAD NAME", "fields": [] }))
+        .send()
+        .await
+        .assert_status(400);
+    post(serde_json::json!({ "name": "task.delete", "fields": [["id", "99"]] }))
+        .send()
+        .await
+        .assert_status(404);
+
+    client
+        .post("/_view/action")
+        .header("x-csrf-token", &token)
+        .header("content-type", "text/plain")
+        .body("task.toggle")
+        .send()
+        .await
+        .assert_status(415);
+    client
+        .post("/_view/action")
+        .header("x-csrf-token", &token)
+        .form("f.id=1")
+        .send()
+        .await
+        .assert_status(400);
+}
+
+#[tokio::test]
+async fn fixtures_render_and_unknown_ones_are_not_found() {
+    let client = client();
+    let response = client
+        .get("/fixtures/read-only")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    response.assert_status(200);
+    assert!(
+        !response.text().contains("task.delete"),
+        "read-only has no actions"
+    );
+
+    client
+        .get("/fixtures/empty")
+        .header("accept", "text/html")
+        .send()
+        .await
+        .assert_status(200)
+        .assert_selector(".autumn-empty-state");
+
+    client
+        .get("/fixtures/nope")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .assert_status(404);
+}
+
+#[tokio::test]
+async fn the_view_stylesheet_is_served() {
+    let client = client();
+    client
+        .get(autumn_view::html::VIEW_CSS_PATH)
+        .send()
+        .await
+        .assert_status(200)
+        .assert_header_contains("content-type", "text/css")
+        .assert_body_contains(".autumn-view-stack");
+}
+
+#[tokio::test]
+async fn the_page_stylesheet_is_served_and_sets_the_token_font() {
+    let client = client();
+    client
+        .get(view_tasks_web::PAGE_CSS_PATH)
+        .send()
+        .await
+        .assert_status(200)
+        .assert_header_contains("content-type", "text/css")
+        .assert_body_contains("font-family:var(--font-family)")
+        .assert_body_contains(".view-tasks{");
+}
+
+#[tokio::test]
+async fn a_read_only_viewer_is_refused_over_http_and_the_list_is_unchanged() {
+    let client = client();
+    let token = token(&client).await;
+    let response = client
+        .post("/_view/action")
+        .header("accept", "application/json")
+        .header("x-csrf-token", &token)
+        .header(view_tasks_web::VIEWER_HEADER, "read-only")
+        .json(&serde_json::json!({ "name": "task.clear-done", "fields": [] }))
+        .send()
+        .await;
+    response.assert_status(403);
+
+    let screen = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    assert!(
+        screen.text().contains("Write the ADR"),
+        "the done task is still listed: {}",
+        screen.text()
+    );
+
+    let read_only = client
+        .get("/")
+        .header("accept", "application/json")
+        .header(view_tasks_web::VIEWER_HEADER, "read-only")
+        .send()
+        .await;
+    read_only.assert_status(200);
+    assert!(
+        !read_only.text().contains(r#""kind":"button""#),
+        "a read-only viewer gets no buttons: {}",
+        read_only.text()
+    );
+}
+
+#[tokio::test]
+async fn fixture_buttons_are_disabled_so_they_never_act_on_the_shared_list() {
+    let client = client();
+    for name in ["some", "all-done"] {
+        let response = client
+            .get(&format!("/fixtures/{name}"))
+            .header("accept", "application/json")
+            .send()
+            .await;
+        response.assert_status(200);
+        let json = response.text();
+        assert!(json.contains(r#""kind":"button""#), "{name}: {json}");
+        assert!(
+            !json.contains(r#""disabled":false"#),
+            "{name} has a live button: {json}"
+        );
+    }
+}

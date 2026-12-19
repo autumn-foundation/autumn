@@ -1,0 +1,7 @@
+# GPUI tracks the latest stable Rust and declares no MSRV. gpui-macros 0.3.0
+# calls `str::trim_prefix`, which the workspace's 1.97 toolchain lacks, so
+# this client pins its own toolchain. The framework workspace is unaffected.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
