@@ -141,7 +141,9 @@ fn app(store: &LocalBlobStore, config: AutumnConfig) -> TestClient {
                 let url = store
                     .presigned_url(&blob.key, Duration::from_secs(300))
                     .await
-                    .map_err(|e| autumn_web::AutumnError::internal_server_error_msg(e.to_string()))?;
+                    .map_err(|e| {
+                        autumn_web::AutumnError::internal_server_error_msg(e.to_string())
+                    })?;
                 Ok::<_, autumn_web::AutumnError>(format!("{url}\n{}", blob.content_type))
             }
         }),
@@ -239,7 +241,11 @@ async fn a_blob_already_stored_with_a_split_type_is_not_served_as_html() {
     let served = client.get(&url).send().await;
     served.assert_status(200);
     let served = served.header("content-type").expect("content type");
-    assert_eq!(browser_essence(served).as_deref(), Some("image/png"), "{served:?}");
+    assert_eq!(
+        browser_essence(served).as_deref(),
+        Some("image/png"),
+        "{served:?}"
+    );
 }
 
 /// `Download::from_blob` answers from the app's own routes with the blob's
@@ -270,7 +276,11 @@ async fn a_download_of_a_split_type_blob_is_not_served_as_html() {
     let served = client.get("/cover").send().await;
     served.assert_status(200);
     let served = served.header("content-type").expect("content type");
-    assert_eq!(browser_essence(served).as_deref(), Some("image/png"), "{served:?}");
+    assert_eq!(
+        browser_essence(served).as_deref(),
+        Some("image/png"),
+        "{served:?}"
+    );
 }
 
 /// Plain types and their simple parameters still round-trip unchanged.
