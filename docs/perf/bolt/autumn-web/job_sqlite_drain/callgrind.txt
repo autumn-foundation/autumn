@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/job_sqlite_drain
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          47,655    9.0%  __memset_avx2_unaligned_erms
+          40,147    7.6%  walChecksumBytes
+          35,472    6.7%  sqlite3VdbeExec
+          26,059    4.9%  walFindFrame.constprop.0
+          20,474    3.9%  _int_malloc
+          17,691    3.3%  _int_free
+          13,849    2.6%  malloc
+          12,120    2.3%  __memcpy_avx_unaligned_erms
+          11,907    2.3%  pthread_mutex_lock@@GLIBC_2.2.5
+          11,198    2.1%  walIndexAppend
+          10,118    1.9%  free
+           9,207    1.7%  pthread_mutex_unlock@@GLIBC_2.2.5
+           6,957    1.3%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+           5,494    1.0%  vdbeRecordCompareString
+           5,017    0.9%  sqlite3BtreeIndexMoveto
+           4,747    0.9%  sqlite3VdbeRecordCompareWithSkip
+           4,307    0.8%  __memcmp_avx2_movbe
+           4,185    0.8%  releaseMemArray.part.0
+           3,492    0.7%  _int_free_merge_chunk
+           3,359    0.6%  <deadpool::managed::pool::Pool>::get::{closure#0}
+           3,358    0.6%  pcache1FetchStage2
+           3,356    0.6%  core::ptr::drop_glue
+           3,146    0.6%  sqlite3BtreeInsert
+           3,046    0.6%  sqlite3VdbeMemGrow
+           2,997    0.6%  getPageNormal
+           2,966    0.6%  malloc_consolidate
+           2,937    0.6%  <std::sys::pal::unix::time::Timespec>::sub_timespec
+           2,928    0.6%  pcache1TruncateUnsafe
+           2,850    0.5%  allocateCursor
+           2,757    0.5%  sqlite3Malloc.part.0
+
+         528,563  100.0%  TOTAL

@@ -70,6 +70,7 @@ use super::{
     sql_row_retry_delay_ms, validate_unique_job_names, warn_pinned_uncovered_queues,
 };
 use crate::db::RuntimeConnection;
+use crate::db::cached_sql::cached;
 use crate::job_tracking::PendingSettle;
 use crate::state::AppState;
 use crate::time::Timestamp;
@@ -478,8 +479,9 @@ pub(super) async fn enqueue_job_at(
              AND dup.status IN ('enqueued', 'running') \
              AND ? IS NULL)"
     };
-    let inserted = diesel::sql_query(format!(
-        "INSERT INTO autumn_jobs \
+    let inserted = cached(
+        diesel::sql_query(format!(
+            "INSERT INTO autumn_jobs \
          (id, name, queue, payload, status, attempt, max_attempts, initial_backoff_ms, \
           enqueued_at, run_at, unique_key, unique_window, unique_ttl_ms, concurrency_key, \
           concurrency_limit, traceparent, tracestate) \
@@ -488,27 +490,32 @@ pub(super) async fn enqueue_job_at(
          ON CONFLICT (name, unique_key) \
            WHERE unique_key IS NOT NULL AND status IN ('{STATUS_ENQUEUED}', '{STATUS_RUNNING}') \
            DO NOTHING"
-    ))
-    .bind::<diesel::sql_types::Text, _>(id)
-    .bind::<diesel::sql_types::Text, _>(name)
-    .bind::<diesel::sql_types::Text, _>(&queue)
-    .bind::<diesel::sql_types::Text, _>(payload_str)
-    .bind::<diesel::sql_types::Integer, _>(i32::try_from(max_attempts).unwrap_or(i32::MAX))
-    .bind::<diesel::sql_types::BigInt, _>(i64::try_from(initial_backoff_ms).unwrap_or(i64::MAX))
-    .bind::<diesel::sql_types::BigInt, _>(now)
-    .bind::<diesel::sql_types::BigInt, _>(run_at_ms)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(constraints.unique_key.clone())
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(
-        constraints.unique_window_tag().map(str::to_owned),
+        ))
+        .bind::<diesel::sql_types::Text, _>(id)
+        .bind::<diesel::sql_types::Text, _>(name)
+        .bind::<diesel::sql_types::Text, _>(&queue)
+        .bind::<diesel::sql_types::Text, _>(payload_str)
+        .bind::<diesel::sql_types::Integer, _>(i32::try_from(max_attempts).unwrap_or(i32::MAX))
+        .bind::<diesel::sql_types::BigInt, _>(i64::try_from(initial_backoff_ms).unwrap_or(i64::MAX))
+        .bind::<diesel::sql_types::BigInt, _>(now)
+        .bind::<diesel::sql_types::BigInt, _>(run_at_ms)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(
+            constraints.unique_key.clone(),
+        )
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(
+            constraints.unique_window_tag().map(str::to_owned),
+        )
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::BigInt>, _>(unique_ttl_ms)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(concurrency_key)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Integer>, _>(concurrency_limit)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(traceparent)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(tracestate)
+        .bind::<diesel::sql_types::Text, _>(name)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(
+            constraints.unique_key.clone(),
+        )
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::BigInt>, _>(ttl_cutoff),
     )
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::BigInt>, _>(unique_ttl_ms)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(concurrency_key)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Integer>, _>(concurrency_limit)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(traceparent)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(tracestate)
-    .bind::<diesel::sql_types::Text, _>(name)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(constraints.unique_key.clone())
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::BigInt>, _>(ttl_cutoff)
     .execute(&mut *conn)
     .await
     .map_err(|error| {
@@ -547,14 +554,16 @@ async fn evict_expired_unique_key(
 ) -> AutumnResult<()> {
     use diesel_async::RunQueryDsl as _;
 
-    diesel::sql_query(format!(
-        "UPDATE autumn_jobs SET unique_key = NULL \
+    cached(
+        diesel::sql_query(format!(
+            "UPDATE autumn_jobs SET unique_key = NULL \
          WHERE name = ? AND unique_key = ? AND unique_window = 'ttl' \
            AND enqueued_at <= ? AND status IN ('{STATUS_ENQUEUED}', '{STATUS_RUNNING}')"
-    ))
-    .bind::<diesel::sql_types::Text, _>(name)
-    .bind::<diesel::sql_types::Text, _>(key)
-    .bind::<diesel::sql_types::BigInt, _>(cutoff)
+        ))
+        .bind::<diesel::sql_types::Text, _>(name)
+        .bind::<diesel::sql_types::Text, _>(key)
+        .bind::<diesel::sql_types::BigInt, _>(cutoff),
+    )
     .execute(&mut *conn)
     .await
     .map_err(|error| {
@@ -588,16 +597,18 @@ async fn claim_next_job(
     let mut conn = pool.get().await.ok()?;
     // Probe with a read first: the claim UPDATE takes SQLite's single writer lock even when it
     // matches nothing, so idle workers would contend with the app's writes on every poll.
-    let ready = diesel::sql_query(format!(
-        "SELECT COUNT(*) AS count FROM ( \
+    let ready = cached(
+        diesel::sql_query(format!(
+            "SELECT COUNT(*) AS count FROM ( \
            SELECT 1 FROM autumn_jobs \
            WHERE status = '{STATUS_ENQUEUED}' AND run_at <= ? AND queue = ? \
              AND name NOT IN (SELECT value FROM json_each(?)) \
            LIMIT 1)"
-    ))
-    .bind::<diesel::sql_types::BigInt, _>(now)
-    .bind::<diesel::sql_types::Text, _>(queue)
-    .bind::<diesel::sql_types::Text, _>(deferred.as_str())
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(now)
+        .bind::<diesel::sql_types::Text, _>(queue)
+        .bind::<diesel::sql_types::Text, _>(deferred.as_str()),
+    )
     .get_result::<CountRow>(&mut *conn)
     .await;
     match ready {
@@ -608,7 +619,7 @@ async fn claim_next_job(
             return None;
         }
     }
-    let claimed = diesel::sql_query(format!(
+    let claimed = cached(diesel::sql_query(format!(
         "UPDATE autumn_jobs \
          SET status = '{STATUS_RUNNING}', started_at = ?, claimed_by = ?, claimed_at = ?, \
              pending_unique_key = CASE WHEN unique_window = 'pending' THEN unique_key ELSE NULL END, \
@@ -631,7 +642,7 @@ async fn claim_next_job(
     .bind::<diesel::sql_types::BigInt, _>(now)
     .bind::<diesel::sql_types::BigInt, _>(now)
     .bind::<diesel::sql_types::Text, _>(queue)
-    .bind::<diesel::sql_types::Text, _>(deferred.as_str())
+    .bind::<diesel::sql_types::Text, _>(deferred.as_str()))
     .get_result::<SqliteJobRow>(&mut *conn)
     .await
     .optional();
@@ -657,15 +668,17 @@ async fn ack_success(
     let mut conn = pool.get().await.map_err(|error| {
         AutumnError::internal_server_error_msg(format!("sqlite jobs pool error: {error}"))
     })?;
-    diesel::sql_query(format!(
-        "UPDATE autumn_jobs \
+    cached(
+        diesel::sql_query(format!(
+            "UPDATE autumn_jobs \
          SET status = '{STATUS_COMPLETED}', finished_at = ?, claimed_by = NULL, \
              claimed_at = NULL, last_error = NULL \
          WHERE id = ? AND claimed_by = ? AND status = '{STATUS_RUNNING}'"
-    ))
-    .bind::<diesel::sql_types::BigInt, _>(now)
-    .bind::<diesel::sql_types::Text, _>(job_id)
-    .bind::<diesel::sql_types::Text, _>(worker_id)
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(now)
+        .bind::<diesel::sql_types::Text, _>(job_id)
+        .bind::<diesel::sql_types::Text, _>(worker_id),
+    )
     .execute(&mut *conn)
     .await
     .map(|rows| rows > 0)
@@ -703,8 +716,9 @@ async fn nack_failure(
     let delay_ms = i64::try_from(retry_delay_ms).unwrap_or(i64::MAX);
     // Restore a pending-window unique key in the same UPDATE that re-enqueues the row, so a
     // concurrent enqueue cannot slip past the dedup index while the row is claimable keyless.
-    diesel::sql_query(format!(
-        "UPDATE autumn_jobs \
+    cached(
+        diesel::sql_query(format!(
+            "UPDATE autumn_jobs \
          SET status = '{STATUS_ENQUEUED}', \
              attempt = attempt + 1, \
              run_at = ?, \
@@ -724,14 +738,15 @@ async fn nack_failure(
              END, \
              pending_unique_key = NULL \
          WHERE id = ? AND claimed_by = ? AND status = '{STATUS_RUNNING}'"
-    ))
-    .bind::<diesel::sql_types::BigInt, _>(now.saturating_add(delay_ms))
-    .bind::<diesel::sql_types::Text, _>(error)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
-    .bind::<diesel::sql_types::Text, _>(job_id)
-    .bind::<diesel::sql_types::Text, _>(worker_id)
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(now.saturating_add(delay_ms))
+        .bind::<diesel::sql_types::Text, _>(error)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(pending_unique_key)
+        .bind::<diesel::sql_types::Text, _>(job_id)
+        .bind::<diesel::sql_types::Text, _>(worker_id),
+    )
     .execute(&mut *conn)
     .await
     .map(|rows| rows > 0)
@@ -764,16 +779,18 @@ async fn dead_letter_on(
 ) -> AutumnResult<bool> {
     use diesel_async::RunQueryDsl as _;
 
-    diesel::sql_query(format!(
-        "UPDATE autumn_jobs \
+    cached(
+        diesel::sql_query(format!(
+            "UPDATE autumn_jobs \
          SET status = '{STATUS_FAILED}', finished_at = ?, claimed_by = NULL, \
              claimed_at = NULL, last_error = ? \
          WHERE id = ? AND claimed_by = ? AND status = '{STATUS_RUNNING}'"
-    ))
-    .bind::<diesel::sql_types::BigInt, _>(now)
-    .bind::<diesel::sql_types::Text, _>(error)
-    .bind::<diesel::sql_types::Text, _>(job_id)
-    .bind::<diesel::sql_types::Text, _>(worker_id)
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(now)
+        .bind::<diesel::sql_types::Text, _>(error)
+        .bind::<diesel::sql_types::Text, _>(job_id)
+        .bind::<diesel::sql_types::Text, _>(worker_id),
+    )
     .execute(&mut *conn)
     .await
     .map(|rows| rows > 0)
@@ -1172,13 +1189,15 @@ async fn renew_claim(
     // Read the time after the connection wait so the wait does not age the claim. `MAX` keeps a
     // late renewal (stuck on the write lock, or from an earlier attempt) from moving it back.
     let now = clock.now().as_millisecond();
-    match diesel::sql_query(format!(
-        "UPDATE autumn_jobs SET claimed_at = MAX(COALESCE(claimed_at, 0), ?) \
+    match cached(
+        diesel::sql_query(format!(
+            "UPDATE autumn_jobs SET claimed_at = MAX(COALESCE(claimed_at, 0), ?) \
          WHERE id = ? AND claimed_by = ? AND status = '{STATUS_RUNNING}'"
-    ))
-    .bind::<diesel::sql_types::BigInt, _>(now)
-    .bind::<diesel::sql_types::Text, _>(job_id)
-    .bind::<diesel::sql_types::Text, _>(worker_id)
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(now)
+        .bind::<diesel::sql_types::Text, _>(job_id)
+        .bind::<diesel::sql_types::Text, _>(worker_id),
+    )
     .execute(&mut *conn)
     .await
     {
