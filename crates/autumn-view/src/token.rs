@@ -1,0 +1,179 @@
+//! Design choices as types, named after the custom properties in autumn-ui's
+//! `tokens.css`.
+//!
+//! The values stay in `tokens.css` for now. A renderer maps each choice to
+//! its own form: a CSS class on the web, a length or a color natively. ADR 0060
+//! moves the canonical values into Rust in a separate change.
+
+/// A gap or padding size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+    feature = "wire",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum Space {
+    /// No gap.
+    None,
+    /// `--space-1`, 0.25 rem.
+    Xs,
+    /// `--space-2`, 0.5 rem.
+    Sm,
+    /// `--space-4`, 1 rem. The default.
+    #[default]
+    Md,
+    /// `--space-6`, 1.5 rem.
+    Lg,
+    /// `--space-8`, 2 rem.
+    Xl,
+}
+
+impl Space {
+    /// Every size, smallest first.
+    pub const ALL: [Self; 6] = [Self::None, Self::Xs, Self::Sm, Self::Md, Self::Lg, Self::Xl];
+
+    /// The custom property in `tokens.css`, or `None` for no gap.
+    #[must_use]
+    pub const fn css_var(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Xs => Some("--space-1"),
+            Self::Sm => Some("--space-2"),
+            Self::Md => Some("--space-4"),
+            Self::Lg => Some("--space-6"),
+            Self::Xl => Some("--space-8"),
+        }
+    }
+
+    /// The size in rem at comfortable density, as `tokens.css` declares it.
+    #[must_use]
+    pub const fn rem(self) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::Xs => 0.25,
+            Self::Sm => 0.5,
+            Self::Md => 1.0,
+            Self::Lg => 1.5,
+            Self::Xl => 2.0,
+        }
+    }
+
+    /// The suffix of the HTML renderer's gap class, as in `autumn-view-gap-md`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Xs => "xs",
+            Self::Sm => "sm",
+            Self::Md => "md",
+            Self::Lg => "lg",
+            Self::Xl => "xl",
+        }
+    }
+}
+
+/// The look of a button. The same choices as autumn-ui's `ButtonVariant`,
+/// less the link look, which is [`crate::View::Link`] here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+    feature = "wire",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum Variant {
+    /// The main action. The default.
+    #[default]
+    Primary,
+    /// A second action.
+    Secondary,
+    /// A quiet action.
+    Ghost,
+    /// An action that deletes data or cannot be undone.
+    Destructive,
+}
+
+/// How text reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+    feature = "wire",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum Tone {
+    /// `--text`. The default.
+    #[default]
+    Default,
+    /// `--text-muted`, for secondary or finished items.
+    Muted,
+}
+
+impl Tone {
+    /// The color token in `tokens.css`, without the leading `--`.
+    #[must_use]
+    pub const fn color_token(self) -> &'static str {
+        match self {
+            Self::Default => "text",
+            Self::Muted => "text-muted",
+        }
+    }
+}
+
+/// A heading level. Three are enough for a screen; a page title is `H1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+    feature = "wire",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub enum Level {
+    /// The page title.
+    #[default]
+    H1,
+    /// A section.
+    H2,
+    /// A subsection.
+    H3,
+}
+
+impl Level {
+    /// The font size in rem a native renderer uses.
+    #[must_use]
+    pub const fn rem(self) -> f32 {
+        match self {
+            Self::H1 => 1.75,
+            Self::H2 => 1.375,
+            Self::H3 => 1.125,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_sizes_grow_and_match_their_names() {
+        let rems: Vec<f32> = Space::ALL.iter().map(|s| s.rem()).collect();
+        assert!(rems.windows(2).all(|w| w[0] < w[1]), "{rems:?}");
+        assert_eq!(Space::None.css_var(), None);
+        let names: Vec<&str> = Space::ALL.iter().map(|s| s.name()).collect();
+        assert_eq!(names, ["none", "xs", "sm", "md", "lg", "xl"]);
+    }
+
+    #[test]
+    fn every_space_var_is_declared_in_tokens_css() {
+        let css = include_str!("../../autumn-ui/src/tokens.css");
+        for space in Space::ALL {
+            if let Some(var) = space.css_var() {
+                assert!(
+                    css.contains(&format!("{var}:")),
+                    "{var} is not in tokens.css"
+                );
+            }
+        }
+        for tone in [Tone::Default, Tone::Muted] {
+            let var = format!("--{}:", tone.color_token());
+            assert!(css.contains(&var), "{var} is not in tokens.css");
+        }
+    }
+}
