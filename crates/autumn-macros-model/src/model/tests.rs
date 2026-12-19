@@ -9487,7 +9487,7 @@ fn a_typed_or_non_string_tenant_id_is_not_deprecated() {
 #[test]
 fn allow_deprecated_on_the_struct_or_the_field_silences_the_marker() {
     let allow = quote! { #[allow(deprecated)] };
-    for (attrs, field_attrs) in [(allow.clone(), quote! {}), (quote! {}, allow.clone())] {
+    for (attrs, field_attrs) in [(allow.clone(), quote! {}), (quote! {}, allow)] {
         let expanded = tenant_model(&quote! { String }, &attrs, &field_attrs);
         let marker = expanded
             .find("string_tenant_id_field")

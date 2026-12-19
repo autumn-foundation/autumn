@@ -1288,8 +1288,7 @@ mod tests {
     #[test]
     fn tenant_cell_handle_clones_share_one_tenant_id() {
         let reg = crate::tenant_cell::TenantCellRegistry::new();
-        let handle =
-            crate::tenant_cell::TenantCellHandle::new(reg.clone(), "acme".to_owned(), 1_000);
+        let handle = crate::tenant_cell::TenantCellHandle::new(reg.clone(), "acme", 1_000);
         let clone = handle.clone();
         assert_eq!(clone.tenant_id(), "acme");
         assert!(
