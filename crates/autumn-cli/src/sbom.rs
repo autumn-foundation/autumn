@@ -26,10 +26,6 @@
 //! byte-identical for a given source tree and CLI version regardless of the
 //! order `cargo metadata` happens to emit packages in.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -1511,11 +1507,8 @@ fn execute(opts: &SbomOptions) -> Result<(), SbomError> {
 }
 
 /// Run `autumn sbom`, exiting non-zero on any failure.
-pub fn run(opts: &SbomOptions) {
-    if let Err(e) = execute(opts) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
+pub fn run(opts: &SbomOptions) -> Result<(), crate::exit::Exit> {
+    execute(opts).map_err(|e| crate::exit::Exit::failure(format!("Error: {e}")))
 }
 
 #[cfg(test)]
