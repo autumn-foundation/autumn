@@ -64,7 +64,7 @@ use autumn_web::lock;
 use autumn_web::scheduler;
 use autumn_web::task::TaskCoordination;
 
-use diesel_async::pooled_connection::deadpool::Pool;
+use diesel_async::pooled_connection::deadpool::{Object, Pool};
 
 type SqlitePool = Pool<RuntimeConnection>;
 
@@ -3160,8 +3160,19 @@ async fn sqlite_job_backend_compiles_each_per_job_statement_once() {
     let compiled = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let enqueued = Arc::new(AtomicUsize::new(0));
     {
+        // `retain` drops only idle connections. A worker poll that holds
+        // the one slot keeps its connection, with its statements already
+        // compiled, and hands it back afterwards. So discard every
+        // connection that has served a checkout before, until the pool
+        // gives out one it has just opened.
         let _ = pool.retain(|_, _| false);
-        let mut conn = pool.get().await.expect("a fresh sqlite connection");
+        let mut conn = loop {
+            let conn = pool.get().await.expect("a sqlite connection");
+            if Object::metrics(&conn).recycle_count == 0 {
+                break conn;
+            }
+            drop(Object::take(conn));
+        };
         let compiled = Arc::clone(&compiled);
         let enqueued = Arc::clone(&enqueued);
         let recorder = move |event: InstrumentationEvent<'_>| match event {
