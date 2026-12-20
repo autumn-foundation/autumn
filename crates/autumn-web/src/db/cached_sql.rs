@@ -119,3 +119,69 @@ mod tests {
         assert!(Cached::<diesel::query_builder::SqlQuery>::query_id().is_none());
     }
 }
+
+#[cfg(all(test, feature = "offline-sync"))]
+mod execute_sync_tests {
+    use std::sync::{Arc, Mutex};
+
+    use diesel::connection::{Instrumentation, InstrumentationEvent, SimpleConnection};
+    use diesel::sql_types::BigInt;
+    use diesel::{Connection, RunQueryDsl, SqliteConnection};
+
+    use super::*;
+
+    #[derive(Default, Clone)]
+    struct Compiled(Arc<Mutex<Vec<String>>>);
+
+    impl Instrumentation for Compiled {
+        fn on_connection_event(&mut self, event: InstrumentationEvent<'_>) {
+            if let InstrumentationEvent::CacheQuery { sql, .. } = event {
+                self.0.lock().expect("log").push(sql.to_owned());
+            }
+        }
+    }
+
+    fn connection() -> (SqliteConnection, Compiled) {
+        let mut conn = SqliteConnection::establish(":memory:").expect("in-memory database");
+        conn.batch_execute("CREATE TABLE t (id BIGINT PRIMARY KEY)")
+            .expect("schema");
+        let compiled = Compiled::default();
+        conn.set_instrumentation(compiled.clone());
+        (conn, compiled)
+    }
+
+    #[test]
+    fn execute_sync_runs_the_statement_and_compiles_it_once() {
+        let (mut conn, compiled) = connection();
+        for id in 0..3_i64 {
+            // RETURNING hands back a row, which execute_sync drains.
+            cached(
+                diesel::sql_query("INSERT INTO t (id) VALUES (?) RETURNING id")
+                    .bind::<BigInt, _>(id),
+            )
+            .execute_sync(&mut conn)
+            .expect("insert");
+        }
+        let count: i64 = diesel::select(diesel::dsl::sql::<BigInt>("(SELECT COUNT(*) FROM t)"))
+            .get_result(&mut conn)
+            .expect("count");
+        assert_eq!(count, 3, "every insert ran");
+        assert_eq!(
+            *compiled.0.lock().expect("log"),
+            ["INSERT INTO t (id) VALUES (?) RETURNING id"],
+            "compiled once, then reused"
+        );
+    }
+
+    #[test]
+    fn execute_sync_returns_the_statement_error() {
+        let (mut conn, _) = connection();
+        let insert =
+            || cached(diesel::sql_query("INSERT INTO t (id) VALUES (?)").bind::<BigInt, _>(1_i64));
+        insert().execute_sync(&mut conn).expect("first insert");
+        let err = insert()
+            .execute_sync(&mut conn)
+            .expect_err("duplicate key must fail");
+        assert!(err.to_string().contains("UNIQUE"), "{err}");
+    }
+}
