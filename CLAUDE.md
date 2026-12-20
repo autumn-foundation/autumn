@@ -195,6 +195,13 @@ so it is usually automatic:
 `#[ignore]`d and need the `system-tests` feature, so no other job runs them.
 See CONTRIBUTING.md "Widget browser gate".
 
+`view-tasks-gpui` (own workflow, `view-tasks-gpui.yml`) builds the GPUI
+client in `examples/view-tasks/gpui`, which is its own workspace and so in no
+ci.yml job. It runs fmt, clippy and tests on the toolchain that directory's
+`rust-toolchain.toml` pins, and draws the client under Xvfb. A `paths:`
+filter keeps it to changes in that directory, `crates/autumn-view` and
+`crates/autumn-ui`.
+
 `macos` (own workflow, `macos.yml`) builds the macOS archive and runs the
 same `test` shards on `macos-15-intel`: every night, on each pull request into
 `trunk`, and on demand. It is not on the pull request path, because the

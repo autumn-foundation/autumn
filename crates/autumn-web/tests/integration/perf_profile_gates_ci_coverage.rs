@@ -63,15 +63,21 @@ fn docker_sweep_builds_with_ledger_capture_and_gates_it() {
     );
     // Most testcontainers run Postgres 11, which cannot `EXPLAIN (GENERIC_PLAN)`.
     // Without a plan server their statements get no plan.
+    // `cargo xtask runner ledger-plan-server` and `cargo xtask ledger-gate`
+    // run these steps: xtask/src/host.rs and xtask/src/docker_sweep.rs.
+    let host = std::fs::read_to_string(workspace_root().join("xtask/src/host.rs"))
+        .expect("read xtask/src/host.rs");
     assert!(
         ci.contains("AUTUMN_LEDGER_PLAN_URL: postgres://postgres@127.0.0.1:55432/postgres")
-            && ci.contains("docker run -d --name ledger-plan -p 55432:5432"),
+            && ci.contains("run: cargo xtask runner ledger-plan-server")
+            && host.contains(r#"pub const LEDGER_PLAN: &str = "ledger-plan";"#)
+            && host.contains(r#""-p", "55432:5432""#),
         "the Docker job must start the Ledger plan server and point the capture at it"
     );
     assert!(
-        ci.contains(
-            "python3 scripts/check-perf-profiles.py ledger \"${RUNNER_TEMP}/ledger-capture\""
-        ),
+        ci.contains("run: cargo xtask ledger-gate")
+            && runs.contains(r#".args(["scripts/check-perf-profiles.py", "ledger"])"#)
+            && runs.contains(r#".join("ledger-capture")"#),
         "ci.yml must run the ledger gate on the sweep's capture"
     );
 }
