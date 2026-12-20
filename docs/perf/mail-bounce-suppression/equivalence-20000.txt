@@ -1,0 +1,4 @@
+# suppressions=500000 recipients=20000
+recipients: 20000  distinct: 19800
+suppressed before: 616  after: 616
+IDENTICAL

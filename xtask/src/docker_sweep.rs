@@ -10,7 +10,8 @@
 
 use std::process::ExitCode;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
+use smop::sh;
 
 use crate::feature_lanes::{Run, exit, ran, ran_exactly, run_logged};
 
@@ -380,6 +381,53 @@ pub const RUNS: &[Run] = &[
     exit("cargo test -p cms --test integration_test -- --ignored --test-threads=1"),
 ];
 
+/// Whether `dir` holds a Ledger capture file, `capture-*.jsonl`.
+pub fn has_capture(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("capture-") && name.ends_with(".jsonl")
+        })
+    })
+}
+
+/// The Ledger profile gate: every query the sweep captured has a profile.
+///
+/// The capture is in `RUNNER_TEMP/ledger-capture`. No capture at all means
+/// the sweep lost `ledger-capture` from its feature list, and the gate would
+/// pass on nothing.
+///
+/// # Errors
+///
+/// Returns an error for a missing capture or a failed gate.
+pub fn ledger_gate() -> Result<ExitCode> {
+    ledger_gate_in(std::env::var_os("RUNNER_TEMP"), "python3")
+}
+
+/// The gate over `ledger-capture` in `temp`, which is `RUNNER_TEMP`.
+fn ledger_gate_in(temp: Option<std::ffi::OsString>, python: &str) -> Result<ExitCode> {
+    let temp = temp.context("RUNNER_TEMP is not set")?;
+    ledger_gate_with(&std::path::Path::new(&temp).join("ledger-capture"), python)
+}
+
+/// The gate over `capture`, run with `python`.
+fn ledger_gate_with(capture: &std::path::Path, python: &str) -> Result<ExitCode> {
+    if !has_capture(capture) {
+        let message =
+            "the sweep wrote no Ledger capture; is ledger-capture still in its feature list?";
+        println!("::error::{message}");
+        bail!("{message}");
+    }
+    sh::cmd(python)
+        .args(["scripts/check-perf-profiles.py", "ledger"])
+        .arg(capture)
+        .dir(crate::repo_root())
+        .echo()
+        .run()?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Runs every suite of the sweep.
 ///
 /// # Errors
@@ -424,5 +472,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_ledger_gate_refuses_no_capture_then_runs_the_check() {
+        use crate::journey::fixture::script;
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let python = dir.path().join("python3");
+        let args = dir.path().join("args");
+        script(&python, &format!("echo \"$@\" > '{}'", args.display()));
+        let python = python.display().to_string();
+        let capture = dir.path().join("ledger-capture");
+        let error = ledger_gate_with(&capture, &python).expect_err("no capture");
+        assert!(error.to_string().contains("no Ledger capture"), "{error}");
+        std::fs::create_dir_all(&capture).expect("mkdir");
+        std::fs::write(capture.join("capture-1.jsonl"), "{}").expect("write");
+        assert_eq!(
+            ledger_gate_with(&capture, &python).expect("the check passes"),
+            ExitCode::SUCCESS
+        );
+        let seen = std::fs::read_to_string(&args).expect("args");
+        assert_eq!(
+            seen.trim(),
+            format!(
+                "scripts/check-perf-profiles.py ledger {}",
+                capture.display()
+            )
+        );
+        assert!(ledger_gate_with(&capture, "/no/such/python").is_err());
+        assert_eq!(
+            ledger_gate_in(Some(dir.path().into()), &python).expect("RUNNER_TEMP"),
+            ExitCode::SUCCESS
+        );
+        let error = ledger_gate_in(None, &python).expect_err("no RUNNER_TEMP");
+        assert!(error.to_string().contains("RUNNER_TEMP"), "{error}");
+    }
+
+    #[test]
+    fn has_capture_needs_a_capture_file() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        assert!(!has_capture(&dir.path().join("missing")));
+        assert!(!has_capture(dir.path()));
+        std::fs::write(dir.path().join("capture-1.json"), "").expect("write");
+        assert!(!has_capture(dir.path()));
+        std::fs::write(dir.path().join("capture-1.jsonl"), "").expect("write");
+        assert!(has_capture(dir.path()));
     }
 }

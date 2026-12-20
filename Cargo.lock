@@ -963,6 +963,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "autumn-view-constela"
+version = "0.12.0"
+dependencies = [
+ "autumn-view",
+ "autumn-web",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "autumn-web"
 version = "0.12.0"
 dependencies = [
@@ -11040,6 +11052,7 @@ version = "0.1.0"
 dependencies = [
  "autumn-ui",
  "autumn-view",
+ "autumn-view-constela",
  "autumn-web",
  "form_urlencoded",
  "maud",
