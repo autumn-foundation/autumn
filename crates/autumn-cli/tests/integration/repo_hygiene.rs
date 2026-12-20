@@ -949,7 +949,8 @@ fn deploy_e2e_runs_in_its_own_ci_job_on_a_fresh_disk() {
         "`test-docker-deploy` must reclaim disk and report it"
     );
     assert!(
-        job.contains("openssh-client") && job.contains("ci-docker-hub-mirror.sh"),
+        job.contains("run: cargo xtask runner client-tools")
+            && job.contains("ci-docker-hub-mirror.sh"),
         "`test-docker-deploy` must install the ssh client and use the Docker Hub mirror"
     );
     let gate = ci_job(&ci, "test-gate");
