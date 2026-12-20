@@ -1,0 +1,12 @@
+# suppressions=500000 recipients=200
+# after: is_suppressed_many, one per send
+ calls | buffers | hit | read | temp_written | rows |                                                     query                                                      
+-------+---------+-----+------+--------------+------+----------------------------------------------------------------------------------------------------------------
+     1 |     598 | 598 |    0 |            0 |    4 | PREPARE is_suppressed_many(text[]) AS SELECT "mail_suppressions"."address" FROM "mail_suppressions" WHERE ("ma
+(1 row)
+
+ idx_scan | idx_tup_fetch | seq_scan | seq_tup_read 
+----------+---------------+----------+--------------
+      198 |             0 |        0 |            0
+(1 row)
+

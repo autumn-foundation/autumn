@@ -1,0 +1,43 @@
+# suppressions=500000 recipients=20000
+before: is_suppressed (one of N per send)
+                                                                QUERY PLAN                                                                
+------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=4.44..4.45 rows=1 width=8) (actual rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=3
+   ->  Index Only Scan using mail_suppressions_pkey on public.mail_suppressions  (cost=0.42..4.44 rows=1 width=0) (actual rows=0 loops=1)
+         Output: address
+         Index Cond: (mail_suppressions.address = 'reader.fcaeafaf05acd304840e903c30a0d938.1@corp239.example'::text)
+         Heap Fetches: 0
+         Buffers: shared hit=3
+ Query Identifier: 792564927375949008
+ Planning:
+   Buffers: shared hit=100
+ Planning Time: 0.455 ms
+ Execution Time: 0.109 ms
+(13 rows)
+
+after: is_suppressed_many (one per send)
+                                                                                                                                                                                                         …(array literal cut)
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- …(array literal cut)
+ Gather  (cost=1049.50..13007.50 rows=19800 width=61) (actual rows=616 loops=1)
+   Output: address
+   Workers Planned: 2
+   Workers Launched: 2
+   Buffers: shared hit=6853
+   ->  Parallel Seq Scan on public.mail_suppressions  (cost=49.50..10027.50 rows=8250 width=61) (actual rows=205 loops=3)
+         Output: address
+         Filter: (mail_suppressions.address = ANY ('{bounced.004b26f7b7a003906883f3213573f2d9.134236@outlook.com,bounced.01401cd2744e17d7ef28ca785e0a7e1a.292937@gmail.com,bounced.0177713f75b1aa4e43cbb …(array literal cut)
+         Rows Removed by Filter: 166461
+         Buffers: shared hit=6853
+         Worker 0:  actual rows=136 loops=1
+           Buffers: shared hit=1501
+         Worker 1:  actual rows=66 loops=1
+           Buffers: shared hit=891
+ Query Identifier: 2304153997050092301
+ Planning:
+   Buffers: shared hit=59
+ Planning Time: 3.962 ms
+ Execution Time: 90.591 ms
+(19 rows)
+

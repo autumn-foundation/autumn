@@ -6,18 +6,22 @@ publish = false
 description = "Serves the view-tasks screen (ADR 0060): HTML and htmx to a browser, JSON trees to a native client, one action route for both."
 
 [dependencies]
-autumn-web = { path = "../../../crates/autumn-web" }
+# `constela` parses and evaluates the generated document behind `/generated`.
+autumn-web = { path = "../../../crates/autumn-web", features = ["constela"] }
 # The document shell (`Document`) that links htmx, the CSRF helper and the
 # stylesheets.
 autumn-ui = { path = "../../../crates/autumn-ui" }
 autumn-view = { path = "../../../crates/autumn-view", features = ["html", "wire"] }
+# Lowers the generated document to an autumn-view tree (ADR 0060 phase 2).
+autumn-view-constela = { path = "../../../crates/autumn-view-constela" }
 view-tasks = { path = "../app" }
 maud = "0.27"
 # Decodes the urlencoded body htmx posts. Already in the graph through `url`.
 form_urlencoded = "1"
+# The generated document's state is a JSON map.
+serde_json = "1"
 
 [dev-dependencies]
-serde_json = "1"
 tokio = { workspace = true }
 
 # The workspace's pedantic and nursery lints, so the example meets the same
