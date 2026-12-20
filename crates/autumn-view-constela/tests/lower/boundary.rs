@@ -150,7 +150,12 @@ fn the_crate_builds_view_raw_in_exactly_one_place() {
     let mut sites = Vec::new();
     for (name, source) in sources() {
         for (n, line) in production(&source).lines().enumerate() {
-            let code = line.split("//").next().unwrap_or_default();
+            // `View::Raw { .. }` is a pattern: a rest pattern cannot build one.
+            let code = line
+                .split("//")
+                .next()
+                .unwrap_or_default()
+                .replace("View::Raw { .. }", "");
             if code.contains("View::Raw {") || code.contains("View::Raw{") {
                 sites.push(format!("{name}:{}", n + 1));
             }

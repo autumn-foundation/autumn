@@ -443,6 +443,9 @@ impl<A: Action> Walker<'_, '_, A> {
             )
         })?;
         offers_kept(&view, &fixed, name, path)?;
+        if self.lowering.portable {
+            portable_host(&view, name, path)?;
+        }
         Ok(view)
     }
 
@@ -552,6 +555,28 @@ fn offers_kept(
                     excerpt(label),
                     offer.variant().unwrap_or(*variant),
                     excerpt(offer.label().unwrap_or(label)),
+                ),
+            ));
+        }
+        pending.extend(node.children());
+    }
+    Ok(())
+}
+
+/// Refuse an app host's view that holds `View::Raw` when the lowering must
+/// draw on every renderer: the host's output gets the same rule as the
+/// document's own markup.
+fn portable_host(view: &View, name: &str, path: &TreePath) -> Result<(), LowerError> {
+    // Iterative: the app's view is not bounded until `bound` runs.
+    let mut pending = vec![view];
+    while let Some(node) = pending.pop() {
+        if matches!(node, View::Raw { .. }) {
+            return Err(LowerError::one(
+                path.as_str(),
+                codes::WEB_ONLY,
+                format!(
+                    "host {name:?} returns web-only markup, and this page must draw on \
+                     every renderer; return portable views from it"
                 ),
             ));
         }

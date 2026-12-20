@@ -452,3 +452,27 @@ fn an_offer_with_no_look_of_its_own_leaves_the_host_free() {
         })
     );
 }
+
+#[test]
+fn require_portable_refuses_raw_an_app_host_returns() {
+    let actions = allow();
+    let raw = || View::Raw {
+        html: "<table></table>".into(),
+    };
+    let ui = evaluate(&document(host("legacy", json!({}), vec![])));
+    let portable = Lowering::new(&actions)
+        .host("legacy", move |_| {
+            Ok(stack(Space::Md, [view_text("a"), raw()]))
+        })
+        .expect("host")
+        .require_portable();
+    assert_eq!(
+        portable.lower(&ui).map_err(|e| e.code()),
+        Err(codes::WEB_ONLY)
+    );
+    // Without the flag the app's own markup is the app's choice.
+    let web = Lowering::new(&actions)
+        .host("legacy", move |_| Ok(raw()))
+        .expect("host");
+    assert_eq!(web.lower(&ui), Ok(raw()));
+}
