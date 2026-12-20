@@ -222,6 +222,9 @@ flowchart TD
    cannot make htmx send a request of its choosing.
 5. Document the divergence from upstream in `docs/guide/constela.md`.
 
+Steps 2 to 5 are built as amendment 1 below describes. It changes where step
+2's registry lives.
+
 ## How to prove it
 
 Phase 1 ends with one vertical slice:
@@ -276,3 +279,135 @@ Stop, or narrow the scope, if any of these holds:
    long-term home of every view?
 5. Does the web path move to out-of-band swaps now, or keep its `hx-target`
    wiring until a screen needs two regions?
+
+## Amendment 1 (2026-12-20): phase 2, steps 2 to 5
+
+Status stays Proposed. Phase 2 steps 2 to 5 are built as one crate,
+`crates/autumn-view-constela` (`publish = false`), with no change to
+autumn-web. The guide section is "Rendering through autumn-view" in
+`docs/guide/constela.md`, with a table of every divergence from upstream.
+
+### The crate, and how it folds in
+
+It depends on autumn-view's core and on autumn-web with only the `constela`
+feature, plus serde, serde_json and thiserror. `tests/lower/boundary.rs` pins
+that list, and checks that autumn-web never names autumn-view and that
+autumn-view never names this crate. Once the ADR is accepted the crate becomes
+autumn-view's `constela = ["dep:autumn-web"]` feature, and its paths change
+from `autumn_view_constela::` to `autumn_view::constela::`.
+
+That fold-in is a package cycle if autumn-web ever depends on autumn-view.
+So phase 1 step 8, the typed action route, does not go into autumn-web. It
+goes into autumn-view (behind a feature) or into a crate of its own. If it
+must live in autumn-web, this crate stays separate for good.
+
+### Step 2: the registry lives in the lowering
+
+Step 2 asked for host-component resolution behind a registry the app opts
+into. It is in the lowering, not in autumn-web:
+
+- autumn-web cannot name `View`, so a registry there could only emit markup
+  or a placeholder, and the lowering would need a second registry. Two
+  registries drift.
+- It would make `Document::parse` depend on the app, against the fixed lists
+  `policy.rs` states.
+- It would touch evaluation, the ADR 0025 meter, the fuzz target and
+  `constela_memory` right after step 1 settled them, and grow a published API.
+
+A document names a host with a plain attribute, `data-view="<name>"`, and
+passes props as `data-view-<prop>`. Constela already allows both, and no
+script on an Autumn page reads them, so one document is valid upstream (the
+attribute is inert), renders through `Document::render`, and lowers. The
+marker cannot be spelled `data-autumn-*`: #4057 refuses that prefix. Built in
+are `stack`, `row`, `card`, `list`, `item` and `empty`; `region` and `footer`
+are reserved. The app registers more with `Lowering::host`, a closure built
+per request that gets the lowered children and the element's allowlisted
+actions, each with the variant and label its offer fixes
+(`Host::offer`, `HostAction::button`). A host view that draws a bound action
+on a button without that variant or label refuses the document
+(`view.host_offer`), so the app's look for a destructive action holds through
+its hosts too. Props are strings and unknown names are caught at lowering, not
+at validation; `check` reports literal ones statically, at JSON paths.
+
+### Step 3: the lowering
+
+Headings `h1` to `h3`, text-only paragraphs, same-app links, buttons bound to
+offered actions, and plain `div`s (as a transparent stack) lower to their
+views; islands lower to their content. Lists and cards come only from host
+markers; regions come only from the app. Every other element, and markdown,
+lowers whole to `View::Raw`, which the crate builds in one place, from
+`Node::to_markup`, so every byte stays behind Constela's escaping guarantee.
+Before it does, an iterative scan refuses a binding, a host marker, an id, id
+reference or URL fragment (in any URL attribute or markdown link) in the
+`view-` namespace autumn-view's HTML renderer writes ids in, markup that would
+submit a request (an `action`, a `formaction`, a form that posts, a field
+named like the action route's), and any node kind the crate does not know.
+`require_portable` refuses `Raw` outright.
+
+A lowered tree holds no `View::Region`: the app wraps it in its own region,
+and an action answers by replacing that region. List keys get the app's
+prefix (`gen` by default), so a generated list cannot take an app list's key.
+A tree nests at most 20 levels, holds at most 9 000 nodes and encodes to at
+most 960 KiB, counted as it is written. Each bound sits inside
+`wire::Limits::default()` with room for the page the app builds around the
+view (a region in a stack, 1 000 nodes, 64 KiB), so a native client decodes
+the page and its outcomes. Counting bytes is why the crate turns on
+autumn-view's `wire` feature; it adds no crate to its graph. Portals are
+refused.
+
+### Step 4: actions through an allowlist
+
+#4057 is not an app-supplied allowlist: it is the fixed
+`policy::SCRIPT_DATA_PREFIXES` refusal, and it stays as it is, keeping htmx
+attributes out of `Raw`. Step 4 keeps its principle, that a document cannot
+choose a request its page makes, with a new mechanism the app supplies at the
+lowering: bindings lower only through offers, and `Raw` may not hold a form
+that submits. `Raw` may still link to other pages; a request there meets that
+route's handler and CSRF check, and `require_portable` removes `Raw`.
+
+An `Allowlist` holds `Offer`s. `Offer::new("toggle", TaskAction::TOGGLE)`
+maps a document action to an app action name. A binding lowers only through
+an offer: its payload is parsed as a flat JSON object of at most 16 scalar
+fields, in at most 8 KiB checked before parsing; an `ActionRef` is built under
+the app's name; the app's `Action::from_ref` decodes it; and `to_ref` must
+write back the same name and fields. A field the action does not take, or a
+non-canonical value, refuses the document. So every action in a lowered tree is
+one the app's own code produced. The document still picks field values, so
+the handler's authorization stays the trust boundary. On the route,
+`Allowlist::decode` answers `403` for an action the page does not offer and
+`422` for one that does not decode or is not canonical, so the route accepts
+exactly the actions a lowered page can carry.
+
+The app picks a button's look (`Offer::variant`) and may fix its text
+(`Offer::label`). A destructive offer must carry the app's label, and a
+document cannot ask for the destructive look. A binding the lowering cannot
+carry, anywhere, including inside `Raw`, refuses the document with a located
+diagnostic; there is no option to strip it. The document's own action steps do
+not run on this path.
+
+A `LowerError` converts into `ConstelaError::Invalid`, so Autumn answers it
+with `422` and the same repair JSON as a validation fault.
+
+### Step 5
+
+`docs/guide/constela.md` gains "Rendering through autumn-view" and "Where
+Autumn diverges from upstream".
+
+### Consequences
+
+- The crate, and `examples/view-tasks/web`, turn on autumn-web's `constela`
+  feature in every `cargo build --workspace` and `cargo test --workspace`.
+  The constela unit tests, the `constela` module of the `integration_tests`
+  binary (with `markdown`, which `examples/wiki` already unifies), the
+  `constela_memory` binary and the constela doctests now run in the default
+  `test` and `doctest` lanes too. Locally, building autumn-web's library with
+  and without the feature took the same time within noise (about 85 s either
+  way; the module is 1.6 % of the crate's lines). The `test-features`
+  `constela` leg stays: it keeps the generated-UI corpus in a lane of its own
+  if the workspace stops unifying the feature.
+- The example serves `/generated` and `/generated/action`. The GPUI client
+  still posts to `/_view/action`, so it needs a per-page action path before
+  it can open `/generated`; that is deferred.
+- Not done here: regions supplied by a document, offers that pin field values,
+  running a document's steps on the lowered path, and portals as web-only
+  markup for the app to place.

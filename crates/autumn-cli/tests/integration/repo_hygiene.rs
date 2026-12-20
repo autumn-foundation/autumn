@@ -10612,6 +10612,7 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-sketch",
     "autumn-storage-s3",
     "autumn-ui",
+    "autumn-view-constela",
 ];
 
 /// `true` when `source` has a `#![cfg_attr(not(test), deny(...))]` inner

@@ -35,7 +35,8 @@ cargo test -p view-tasks
 cargo test -p view-tasks-web
 ```
 
-Open `http://127.0.0.1:3000/` and press a button. Each press updates the
+Open `http://127.0.0.1:3000/` and press a button. `/generated` is the same
+list, written as a Constela document. Each press updates the
 open count, the list and the "Clear done" button in one round trip.
 `/fixtures/some`, `/fixtures/empty`, `/fixtures/all-done` and
 `/fixtures/read-only` show the named states. Each fixture has its own task
@@ -49,6 +50,8 @@ shared list, not the one its label names.
 | `GET /` | the page, as HTML | the `View` tree, as JSON |
 | `GET /fixtures/{name}` | a named state, as HTML | the same, as JSON; `404` for an unknown name |
 | `POST /_view/action` | htmx posts a form; the answer is out-of-band fragments, one per replaced region | post an `ActionRef` as JSON; the answer is an `ActionOutcome` as JSON |
+| `GET /generated` | the task list as a model wrote it: a Constela document, lowered to a `View`, as HTML | the lowered `View`, as JSON |
+| `POST /generated/action` | the generated page's buttons; the answer replaces the `generated` region | the same, as JSON |
 | `GET /static/css/autumn-view.css` | the layout rules the markup uses | - |
 | `GET /static/css/view-tasks.css` | the page frame: background, text color, font and column, from the same tokens the native client reads | - |
 
@@ -58,6 +61,29 @@ was. The example has no sign-in, so a request names its viewer in the
 `X-Demo-Viewer` header (`read-only`, else an editor), a stand-in for the role a
 real app reads from its session. A body that is neither
 JSON nor a form is `415`, and one over 16 KiB is `413`.
+
+## The generated page
+
+`/generated` shows the same task list from a Constela document
+(`web/src/generated.json`), the kind of JSON a language model returns. The
+server evaluates it against state built from the store and lowers it with
+`autumn-view-constela` (ADR 0060 phase 2), so the browser, the headless tests
+and a native client all get an ordinary `View`:
+
+- `data-view` attributes in the document name the layout: a `card`, a `list`
+  of `item`s, `row`s, and `task-summary`, a host the app registers to show its
+  own open count.
+- The document's `toggle` and `clearDone` actions are offered as
+  `task.toggle` and `task.clear-done`. It also declares `delete`, which is not
+  offered: a document that binds it does not lower (`422`), and
+  `POST /generated/action` refuses `task.delete` with `403` even though the
+  hand-written page offers it.
+- An offered action that does not decode is `422`. The handler's own checks
+  still answer: a read-only viewer is `403`, an unknown task `404`.
+- The lowering refuses web-only markup, so the whole page is portable.
+
+The generated page's buttons post to `/generated/action`. The GPUI client
+still posts to `/_view/action`, so it does not open `/generated` yet.
 
 ## The CSRF flow
 

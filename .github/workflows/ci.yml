@@ -1452,14 +1452,17 @@ jobs:
         run: cargo xtask feature-lane markdown
       - name: Run constela-gated tests (generated-UI allowlist)
         if: matrix.lane == 'constela'
-        # `constela` is not a default feature, so the `test` job's `cargo test
-        # --workspace` compiles neither the module's in-module suites nor
-        # `crates/autumn-web/tests/integration/constela.rs` (gated on `constela`). That
-        # integration module IS the safety claim for the generated-UI path: an
-        # adversarial corpus of script-bearing tags, `on*` handlers, obfuscated
-        # `javascript:` spellings, attribute-quote breakouts and runtime-
-        # assembled URLs, each asserted to be refused at validation or at
-        # render. A regression there is stored XSS in an app serving
+        # `constela` is not a default feature of autumn-web. The `test` job's
+        # `cargo test --workspace` compiles it today only because
+        # `autumn-view-constela` and `examples/view-tasks/web` turn it on and
+        # the workspace unifies features. This lane keeps the module's
+        # in-module suites and `crates/autumn-web/tests/integration/constela.rs`
+        # (gated on `constela`) in a lane of their own if that unification ever
+        # goes away. That integration module IS the safety claim for the
+        # generated-UI path: an adversarial corpus of script-bearing tags,
+        # `on*` handlers, obfuscated `javascript:` spellings, attribute-quote
+        # breakouts and runtime-assembled URLs, each asserted to be refused at
+        # validation or at render. A regression there is stored XSS in an app serving
         # model-generated UI, so it has to run in a lane that blocks merge.
         #
         # The second invocation adds `markdown`, which is what makes the

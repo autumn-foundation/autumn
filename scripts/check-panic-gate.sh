@@ -176,6 +176,9 @@ REQUEST_PATH_MODULES=(
   crates/autumn-web/src/plugin_sandbox/slots.rs:plugin-sandbox
   crates/autumn-web/src/plugin_sandbox/dynamic.rs:plugin-sandbox
   crates/autumn-search/src/lib.rs:default
+  # Lowers a model-written Constela document on every request that renders
+  # one. The crate-root header covers every module of the crate.
+  crates/autumn-view-constela/src/lib.rs:default
   crates/autumn-web/src/replication/wal.rs:db
   crates/autumn-web/src/replication/segment.rs:db
   crates/autumn-web/src/replication/destination.rs:db
@@ -209,7 +212,7 @@ REQUEST_PATH_MODULES=(
 # cannot quietly shrink the gate's surface. It tracks the manifest's length, so
 # it moves with every addition too — otherwise a one-entry revert would shrink
 # the manifest back under the floor while the gate still passed.
-MODULE_COUNT_FLOOR=91
+MODULE_COUNT_FLOOR=92
 
 # Gated modules whose feature is KNOWINGLY not enabled by any enforcing CI clippy
 # lane, as `<path>:<feature>`. Their headers are real but unenforced: the deny
@@ -237,7 +240,7 @@ GATE_FEATURE_EXEMPT=(${FEATURE_LINT_EXEMPT[@]+"${FEATURE_LINT_EXEMPT[@]}"})
 # path is a hole, so the sibling framework crates are swept too. `autumn-cli`
 # (an operator tool) and `autumn-macros` (compile-time proc-macro internals) are
 # deliberately EXEMPT and absent here.
-SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-ui/src,crates/autumn-devtools-core/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src"
+SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-ui/src,crates/autumn-devtools-core/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src,crates/autumn-view-constela/src"
 
 # Read-only inputs for the feature-reachability check.
 CI_WORKFLOW=".github/workflows/ci.yml"
