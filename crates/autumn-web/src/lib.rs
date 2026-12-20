@@ -165,6 +165,7 @@ mod hashing;
 mod media_type; // Case-insensitive media-type match shared by the form gates (#3267).
 #[cfg(test)]
 pub(crate) mod test_urls;
+mod typed_id; // The shared string-id newtype macro (ADR 0061).
 /// The edge capsule's read lane (issue #1790), re-exported from `autumn-edge`.
 ///
 /// [`EdgeRoute`](autumn_edge::EdgeRoute), [`EdgeCache`](autumn_edge::EdgeCache),

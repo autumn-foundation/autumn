@@ -1475,7 +1475,10 @@ under a reserved `impersonator_id` key, so `#[secured]` / `RequireAuth` /
 events) stays the **real impersonator**. `end_impersonation(&state, &session)`
 reverts. `impersonator_id(&state, &session)` is the separate accessor;
 `impersonation_state(&state, &session)` returns both ids, and the
-`Impersonation` extractor is the handler-side form. Register the gate with
+`Impersonation` extractor is the handler-side form. Every user id here is an
+`autumn_web::auth::UserId` (also `PolicyContext::user_id`), read with
+`as_str()` or `UserId::from_session(&session, key)`; it has no `Deref`, so
+`ctx.user_id.as_deref()` is `ctx.user_id.as_ref().map(UserId::as_str)`. Register the gate with
 `AppBuilder::impersonation_gate(...)`.
 
 Default-deny: it needs an `ImpersonationGate` in `AppState` —

@@ -101,6 +101,9 @@ pub use remember::{
 };
 pub use secret::{PasswordDigest, TokenDigest};
 
+pub mod user_id;
+pub use user_id::UserId;
+
 // ── Password hashing ────────────────────────────────────────────
 
 /// Default bcrypt cost factor.
@@ -212,7 +215,7 @@ pub async fn __check_secured_with_key(
     auth_session_key: &str,
     roles: &[&str],
 ) -> crate::AutumnResult<()> {
-    let Some(user_id) = session.get(auth_session_key).await else {
+    let Some(user_id) = UserId::from_session(session, auth_session_key).await else {
         return Err(crate::AutumnError::unauthorized_msg(
             "authentication required",
         ));
@@ -413,7 +416,7 @@ where
             let session = req.extensions().get::<crate::session::Session>().cloned();
 
             let user_id = if let Some(ref session) = session {
-                session.get(&session_key).await
+                UserId::from_session(session, &session_key).await
             } else {
                 None
             };
@@ -426,7 +429,9 @@ where
                     None => user_id.clone(),
                 };
                 req.extensions_mut()
-                    .insert(crate::security::RateLimitPrincipal(throttle_id));
+                    .insert(crate::security::RateLimitPrincipal(
+                        throttle_id.into_string(),
+                    ));
                 // Same rules as `__check_secured_with_key`: the first resolver of the actor wins
                 // (#1383), the actor is the operator while impersonating (#1394), and the log
                 // context's `user_id` (#1169) is set unconditionally.

@@ -320,6 +320,7 @@ posture as a normal query.
 ```rust
 use autumn_search::{BoxFuture, SearchError, SearchFilter, SearchVisibility};
 use autumn_web::authorization::PolicyContext;
+use autumn_web::auth::UserId;
 
 struct ArticleVisibility;
 
@@ -330,7 +331,7 @@ impl SearchVisibility for ArticleVisibility {
         _index: &'a str,
     ) -> BoxFuture<'a, Result<SearchFilter, SearchError>> {
         Box::pin(async move {
-            Ok(match ctx.user_id.as_deref() {
+            Ok(match ctx.user_id.as_ref().map(UserId::as_str) {
                 Some(user) => SearchFilter::default().equals("author_id", user),
                 // Fail closed, exactly like `Scope`'s default empty list.
                 None => SearchFilter::default().allow_ids(Vec::<i64>::new()),
