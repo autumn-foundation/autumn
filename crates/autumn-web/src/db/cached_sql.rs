@@ -13,7 +13,9 @@
 
 use diesel::QueryResult;
 use diesel::backend::Backend;
+use diesel::connection::LoadConnection;
 use diesel::query_builder::{AstPass, Query, QueryFragment, QueryId};
+use diesel::sql_types::Untyped;
 
 /// A raw SQL query whose prepared statement is cached. See [`cached`].
 #[derive(Debug, Clone)]
@@ -28,6 +30,30 @@ pub struct Cached<Q>(Q);
 /// connection's statement cache without bound.
 pub const fn cached<Q>(query: Q) -> Cached<Q> {
     Cached(query)
+}
+
+impl<Q> Cached<Q> {
+    /// Run a statement that returns no rows on a synchronous diesel
+    /// connection, keeping its compiled statement.
+    ///
+    /// Use this instead of `execute` on a synchronous connection. diesel's
+    /// synchronous `execute` passes the query on by reference, and the
+    /// `&T` impl of `QueryFragment` does not forward
+    /// `is_safe_to_cache_prepared`, so the reference reads as an uncached
+    /// `sql_query` and the statement is compiled again on every call.
+    /// `load` takes the query by value. diesel-async's `execute` reads the
+    /// flag from the owned query, so async connections keep using `execute`.
+    pub(crate) fn execute_sync<C>(self, conn: &mut C) -> QueryResult<()>
+    where
+        C: LoadConnection,
+        Q: Query<SqlType = Untyped> + QueryFragment<C::Backend>,
+        C::Backend: diesel::expression::QueryMetadata<Untyped>,
+    {
+        for row in conn.load(self)? {
+            row?;
+        }
+        Ok(())
+    }
 }
 
 impl<DB: Backend, Q: QueryFragment<DB>> QueryFragment<DB> for Cached<Q> {
