@@ -2,9 +2,11 @@
 
 - **autumn-sketch:** `Reservoir::share(test)` (and `Sampler::share`) estimates
   what share of the whole stream matched a test from the sample, as a `Share`
-  with `fraction()`, `estimated_count()`, `standard_error()` and a Wilson
-  `interval(z)` corrected for sampling without replacement. It is exact while
-  the reservoir has room and never claims fewer matches than the sample shows
+  with `fraction()`, `estimated_count()`, `standard_error()` and an exact
+  `interval(confidence)`: the finite-population (hypergeometric) form of the
+  Clopper-Pearson interval, which covers the true share at least
+  `confidence` of the time, rare matches included. It is a point while the
+  reservoir has room and never claims fewer matches than the sample shows
   (issue #4083).
 - **autumn-sketch:** `Reservoir::from_sample(capacity, seen, items)` (and
   `from_sample_with_seed`) rebuilds a reservoir from a stored sample and its

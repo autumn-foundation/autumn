@@ -384,7 +384,7 @@ proptest! {
         }
     }
 
-    /// reservoir: a share's interval holds its estimate, stays inside what
+    /// reservoir: a share's interval holds its estimate (to the item), stays inside what
     /// the sample proves, is exact for a reservoir with room, and a sample
     /// rebuilt with `from_sample` reports the same share.
     #[test]
@@ -392,7 +392,7 @@ proptest! {
         items in prop::collection::vec(any::<u8>(), 0..300),
         capacity in 0_usize..40,
         threshold in any::<u8>(),
-        z in prop_oneof![Just(1.96_f64), 0.0_f64..6.0],
+        confidence in prop_oneof![Just(0.95_f64), 0.0_f64..1.0],
         seed in any::<u64>(),
     ) {
         let mut reservoir = Reservoir::with_seed(capacity, seed);
@@ -400,9 +400,13 @@ proptest! {
             reservoir.offer(item);
         }
         let share = reservoir.share(|&item| item < threshold);
-        let (low, high) = share.interval(z);
+        let (low, high) = share.interval(confidence);
         let fraction = share.fraction();
-        prop_assert!(low <= fraction + 1e-12 && fraction <= high + 1e-12);
+        // The bounds are whole stream counts, so the estimate may sit up to
+        // one item outside them.
+        let step = 1.0 / share.seen().max(1) as f64 + 1e-12;
+        prop_assert!(low <= high, "({low}, {high})");
+        prop_assert!(low <= fraction + step && fraction <= high + step, "{fraction} outside ({low}, {high})");
         if share.seen() > 0 {
             let seen = share.seen() as f64;
             prop_assert!(low >= share.matched() as f64 / seen - 1e-12);

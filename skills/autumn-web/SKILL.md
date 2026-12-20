@@ -3065,13 +3065,13 @@ if slow.offer(request_id) { capture_trace(request_id); } // kept: worth the cost
 let window = slow.take();                 // fresh window, old Reservoir back
 fleet.merge(&window)?;                    // CapacityMismatch if capacities differ
 let hit = fleet.share(|id| cached.contains(id)); // share of the stream
-let (low, high) = hit.interval(1.96);     // ~95 %, exact while it has room
+let (low, high) = hit.interval(0.95);     // 95 %, a point while it has room
 let back = Reservoir::from_sample(20, seen, items)?; // after a restart
 ```
 
 `share` estimates the matching share of the whole stream, with
-`standard_error` and a Wilson `interval` corrected for sampling without
-replacement. Store `as_slice()` and `seen()` and rebuild with `from_sample`
+`standard_error` and an exact (hypergeometric) `interval(confidence)`, which
+keeps its coverage for rare matches. Store `as_slice()` and `seen()` and rebuild with `from_sample`
 (`InvalidSample` if no reservoir could hold it), so a later merge still weighs
 the reservoir by everything it saw.
 

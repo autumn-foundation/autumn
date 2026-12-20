@@ -24,9 +24,10 @@
 //!   items after a merge keeps the sample uniform over everything.
 //! - [`share`](Reservoir::share) answers "what share of the stream matched
 //!   this?" from the sample, with a [`Share::standard_error`] and a
-//!   [`Share::interval`] that account for sampling without replacement:
-//!   exact while the reservoir has room, and never claiming fewer matches
-//!   than the sample itself shows.
+//!   [`Share::interval`] that account for sampling without replacement. The
+//!   interval is exact (hypergeometric), so it keeps its coverage for rare
+//!   matches, is a point while the reservoir has room, and never claims
+//!   fewer matches than the sample itself shows.
 //! - [`Reservoir::from_sample`] rebuilds a reservoir from a stored sample and
 //!   its [`seen`](Reservoir::seen) count (after a restart, or from another
 //!   process), so a later merge still weighs it by its whole stream.
@@ -54,7 +55,7 @@
 //!     requests.offer(id % 5 == 0);
 //! }
 //! let bots = requests.share(|&is_bot| is_bot);
-//! let (low, high) = bots.interval(1.96); // about 95 %
+//! let (low, high) = bots.interval(0.95);
 //! assert!(low < 0.2 && 0.2 < high);
 //! assert!(high - low < 0.08);
 //! ```
@@ -228,45 +229,50 @@ impl Share {
         (p * (1.0 - p) * self.correction()).sqrt()
     }
 
-    /// A confidence interval for the share of the stream that matched, `z`
-    /// standard errors wide on each side: 1.96 for about 95 %, 2.58 for
-    /// about 99 %.
+    /// A confidence interval for the share of the stream that matched, at
+    /// `confidence` (0.95 for 95 %).
     ///
-    /// It is the Wilson score interval, which stays sensible for a share
-    /// near 0 or 1 where `fraction ± z · standard_error` does not, with the
-    /// sample size scaled up by the finite-population correction. It is
-    /// then held inside what the sample proves: at least `matched` of the
+    /// It is exact, not an approximation: the sample is a draw without
+    /// replacement, so the number of matches in it follows a hypergeometric
+    /// distribution, and the interval holds every stream count of matches
+    /// that is not ruled out at `(1 - confidence) / 2` in either tail (the
+    /// finite-population form of the Clopper-Pearson interval). It covers the
+    /// true share at least `confidence` of the time, for rare matches too,
+    /// and it never leaves what the sample proves: at least `matched` of the
     /// stream matched and at least `sampled - matched` did not. A sample of
-    /// the whole stream gives the exact share at both ends. A `z` that is
-    /// negative or not finite gives that proven range alone.
+    /// the whole stream gives the exact share at both ends. A `confidence`
+    /// outside `0..1`, or NaN, gives that proven range alone.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
-    pub fn interval(&self, z: f64) -> (f64, f64) {
+    pub fn interval(&self, confidence: f64) -> (f64, f64) {
         if self.seen == 0 {
             return (0.0, 1.0);
         }
-        let seen = self.seen as f64;
-        let floor = self.matched as f64 / seen;
-        let ceiling = 1.0 - self.sampled.saturating_sub(self.matched) as f64 / seen;
-        if self.is_exact() || self.sampled == 0 || !z.is_finite() || z < 0.0 {
-            return (floor, ceiling);
+        let population = self.seen;
+        let sampled = u64::try_from(self.sampled).unwrap_or(u64::MAX);
+        let matched = u64::try_from(self.matched).unwrap_or(u64::MAX);
+        let floor = matched;
+        let ceiling = population.saturating_sub(sampled.saturating_sub(matched));
+        let (mut low, mut high) = (floor, ceiling.max(floor));
+        // NaN fails both comparisons.
+        if sampled > 0 && confidence > 0.0 && confidence < 1.0 {
+            let tail = (1.0 - confidence) / 2.0;
+            // Fewer matches in the sample get likelier as the stream holds
+            // fewer, so each bound is a binary search over the stream count.
+            high = last_where(low, high, |count| {
+                at_most(population, count, sampled, matched) > tail
+            });
+            low = first_where(low, high, |count| {
+                at_most(
+                    population,
+                    population.saturating_sub(count),
+                    sampled,
+                    sampled.saturating_sub(matched),
+                ) > tail
+            });
         }
-        let p = self.fraction();
-        // `correction` is the variance factor `(N - n) / (n (N - 1))`; the
-        // Wilson formula wants the equivalent sample size, its inverse.
-        let variance = self.correction();
-        let z2 = z * z;
-        let denominator = z2.mul_add(variance, 1.0);
-        let center = (p + z2 * variance / 2.0) / denominator;
-        let half = z
-            * (p * (1.0 - p))
-                .mul_add(variance, z2 * variance * variance / 4.0)
-                .sqrt()
-            / denominator;
-        (
-            (center - half).clamp(floor, ceiling),
-            (center + half).clamp(floor, ceiling),
-        )
+        let population = population as f64;
+        (low as f64 / population, high as f64 / population)
     }
 
     /// `(N - n) / (n (N - 1))`: the variance of a sample share per unit of
@@ -280,6 +286,114 @@ impl Share {
         }
         (population - n) / (n * (population - 1.0))
     }
+}
+
+/// The largest value in `low..=high` where `keep` holds, for a `keep` that
+/// holds at `low` and, once false, stays false.
+fn last_where(mut low: u64, mut high: u64, keep: impl Fn(u64) -> bool) -> u64 {
+    while low < high {
+        let mid = low.saturating_add(high.saturating_sub(low).saturating_add(1).wrapping_shr(1));
+        if keep(mid) {
+            low = mid;
+        } else {
+            high = mid.saturating_sub(1);
+        }
+    }
+    low
+}
+
+/// The smallest value in `low..=high` where `keep` holds, for a `keep` that
+/// holds at `high` and, once true, stays true.
+fn first_where(mut low: u64, mut high: u64, keep: impl Fn(u64) -> bool) -> u64 {
+    while low < high {
+        let mid = low.saturating_add(high.saturating_sub(low).wrapping_shr(1));
+        if keep(mid) {
+            high = mid;
+        } else {
+            low = mid.saturating_add(1);
+        }
+    }
+    low
+}
+
+/// `P(X <= k)` for `X` the matches in `n` items drawn without replacement
+/// from `population` items of which `marked` match (hypergeometric).
+#[allow(clippy::cast_precision_loss)]
+fn at_most(population: u64, marked: u64, n: u64, k: u64) -> f64 {
+    let n = n.min(population);
+    let marked = marked.min(population);
+    let lowest = n.saturating_sub(population.saturating_sub(marked));
+    let highest = n.min(marked);
+    if k < lowest {
+        return 0.0;
+    }
+    if k >= highest {
+        return 1.0;
+    }
+    // Sum the shorter side, term by term from its first: each term is the
+    // last times `P(x + 1) / P(x)`, kept in logs so none underflows.
+    let below = k.saturating_sub(lowest) <= highest.saturating_sub(k);
+    let (first, last) = if below {
+        (lowest, k)
+    } else {
+        (k.saturating_add(1), highest)
+    };
+    let mut log_term = ln_choose(marked, first)
+        + ln_choose(population.saturating_sub(marked), n.saturating_sub(first))
+        - ln_choose(population, n);
+    let (pop, m, n) = (population as f64, marked as f64, n as f64);
+    let mut sum = 0.0_f64;
+    let mut x = first;
+    loop {
+        sum += log_term.exp();
+        if x >= last {
+            break;
+        }
+        let xf = x as f64;
+        log_term += ((m - xf) * (n - xf) / ((xf + 1.0) * (pop - m - n + xf + 1.0))).ln();
+        x = x.saturating_add(1);
+    }
+    let sum = sum.clamp(0.0, 1.0);
+    if below { sum } else { 1.0 - sum }
+}
+
+/// `ln C(a, b)`. Exact term by term for a small `b` (or `a - b`), which is
+/// precise even for a huge `a`; by the log-gamma function past that.
+#[allow(clippy::cast_precision_loss)]
+fn ln_choose(a: u64, b: u64) -> f64 {
+    let b = b.min(a.saturating_sub(b));
+    if b <= 4_096 {
+        let mut sum = 0.0;
+        for i in 0..b {
+            sum += (a.saturating_sub(i) as f64 / i.saturating_add(1) as f64).ln();
+        }
+        return sum;
+    }
+    let (a, b) = (a as f64, b as f64);
+    ln_gamma(a + 1.0) - ln_gamma(b + 1.0) - ln_gamma(a - b + 1.0)
+}
+
+/// `ln Γ(x)` for `x >= 1` (Lanczos, g = 7), to about 15 significant digits.
+fn ln_gamma(x: f64) -> f64 {
+    const COEFFICIENTS: [f64; 8] = [
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    let x = x - 1.0;
+    let mut series = 0.999_999_999_999_809_9;
+    let mut offset = 1.0;
+    for coefficient in COEFFICIENTS {
+        series += coefficient / (x + offset);
+        offset += 1.0;
+    }
+    let t = x + 7.5;
+    (x + 0.5).mul_add(t.ln(), 0.5 * std::f64::consts::TAU.ln()) - t + series.ln()
 }
 
 /// A fixed-size uniform sample of a stream. See the [module docs](self).
@@ -965,7 +1079,7 @@ mod tests {
         assert!((share.fraction() - 0.25).abs() < 1e-12);
         assert!((share.estimated_count() - 10.0).abs() < 1e-9);
         assert!(share.standard_error().abs() < 1e-12);
-        assert_eq!(share.interval(1.96), (0.25, 0.25));
+        assert_eq!(share.interval(0.95), (0.25, 0.25));
     }
 
     #[test]
@@ -973,30 +1087,30 @@ mod tests {
         let share = Reservoir::<u32>::with_seed(4, 1).share(|_| true);
         assert!(share.fraction().abs() < f64::EPSILON);
         assert!((share.standard_error() - 0.5).abs() < f64::EPSILON);
-        assert_eq!(share.interval(1.96), (0.0, 1.0));
+        assert_eq!(share.interval(0.95), (0.0, 1.0));
     }
 
     #[test]
     fn the_interval_stays_inside_what_the_sample_proves() {
         // Every one of 10 sampled items matched, out of 11 seen: at least 10
-        // of the 11 matched, whatever Wilson says.
+        // of the 11 matched.
         let mut reservoir = Reservoir::with_seed(10, 3);
         fill(&mut reservoir, 0..11);
         let share = reservoir.share(|_| true);
-        let (low, high) = share.interval(1.96);
+        let (low, high) = share.interval(0.95);
         assert!(low >= 10.0 / 11.0 - 1e-12, "low {low}");
         assert!((high - 1.0).abs() < 1e-12);
-        // A z that is not a width gives the proven range alone.
+        // A confidence that is not one gives the proven range alone.
         let none = reservoir.share(|&item| item == 0 || item == 1);
-        for z in [f64::NAN, -1.0, f64::INFINITY] {
-            let (low, high) = none.interval(z);
+        for confidence in [f64::NAN, -1.0, 0.0, 1.0, f64::INFINITY] {
+            let (low, high) = none.interval(confidence);
             assert!(low <= none.fraction() && none.fraction() <= high);
             assert!(low >= 0.0 && high <= 1.0 - 8.0 / 11.0 + 1e-12);
         }
     }
 
     /// The share of `trials` seeded reservoirs of `capacity` over `population`
-    /// items (the first `matching` of them match) whose `z` interval covers
+    /// items (the first `matching` of them match) whose 95 % interval covers
     /// the true share, and the spread of their estimates over their mean
     /// reported standard error.
     fn coverage(population: u32, matching: u32, capacity: usize, trials: u64) -> (f64, f64) {
@@ -1006,7 +1120,7 @@ mod tests {
             let mut reservoir = Reservoir::with_seed(capacity, seed);
             fill(&mut reservoir, 0..population);
             let share = reservoir.share(|&item| item < matching);
-            let (low, high) = share.interval(1.96);
+            let (low, high) = share.interval(0.95);
             if low <= truth && truth <= high {
                 covered += 1;
             }
@@ -1022,9 +1136,9 @@ mod tests {
     }
 
     #[test]
-    fn a_95_percent_interval_covers_the_share_about_95_percent_of_the_time() {
+    fn a_95_percent_interval_covers_the_share_at_least_95_percent_of_the_time() {
         let (covered, spread) = coverage(5_000, 1_500, 200, 2_000);
-        assert!((0.93..0.975).contains(&covered), "covered {covered}");
+        assert!((0.95..0.99).contains(&covered), "covered {covered}");
         assert!((0.9..1.1).contains(&spread), "spread {spread}");
     }
 
@@ -1034,8 +1148,76 @@ mod tests {
         // sqrt(100 / 499) ~ 0.45. Without it, a 95 % interval covers almost
         // every time.
         let (covered, spread) = coverage(500, 150, 400, 2_000);
-        assert!((0.93..0.975).contains(&covered), "covered {covered}");
+        assert!((0.95..0.99).contains(&covered), "covered {covered}");
         assert!((0.9..1.1).contains(&spread), "spread {spread}");
+    }
+
+    #[test]
+    fn a_rare_match_the_sample_missed_stays_inside_the_interval() {
+        // One match in 500, a sample of 400: the sample misses it 20 % of the
+        // time, and a 95 % interval must still reach 1 / 500 then.
+        let (covered, _) = coverage(500, 1, 400, 2_000);
+        assert!(covered >= 0.95, "covered {covered}");
+        let missed = Share {
+            matched: 0,
+            sampled: 400,
+            seen: 500,
+        };
+        let (low, high) = missed.interval(0.95);
+        assert!(low.abs() < f64::EPSILON);
+        assert!(high >= 1.0 / 500.0, "high {high}");
+    }
+
+    #[test]
+    fn rare_matches_in_a_long_stream_are_covered() {
+        let (covered, _) = coverage(20_000, 20, 300, 2_000);
+        assert!(covered >= 0.95, "covered {covered}");
+    }
+
+    /// `P(X <= k)` by summing every term from exact binomials.
+    #[allow(clippy::cast_precision_loss)]
+    fn exact_at_most(population: u64, marked: u64, n: u64, k: u64) -> f64 {
+        fn choose(a: u64, b: u64) -> f64 {
+            if b > a {
+                return 0.0;
+            }
+            (0..b).fold(1.0, |acc, i| acc * (a - i) as f64 / (i + 1) as f64)
+        }
+        let total = choose(population, n);
+        (0..=k.min(n))
+            .map(|x| choose(marked, x) * choose(population - marked, n - x) / total)
+            .sum()
+    }
+
+    #[test]
+    fn at_most_matches_the_exact_hypergeometric() {
+        for (population, n) in [(20_u64, 7_u64), (60, 30), (100, 99), (5, 5)] {
+            for marked in 0..=population {
+                for k in 0..=n {
+                    let fast = at_most(population, marked, n, k);
+                    let exact = exact_at_most(population, marked, n, k).min(1.0);
+                    assert!(
+                        (fast - exact).abs() < 1e-9,
+                        "N {population} M {marked} n {n} k {k}: {fast} vs {exact}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ln_gamma_matches_factorials() {
+        let mut factorial = 1.0_f64;
+        for n in 1..30_u32 {
+            factorial *= f64::from(n);
+            let got = ln_gamma(f64::from(n) + 1.0);
+            assert!((got - factorial.ln()).abs() < 1e-9, "{n}! : {got}");
+        }
+        // Past the term-by-term cut-off the two forms of ln C agree.
+        let by_terms: f64 = (0..5_000_u32)
+            .map(|i| (f64::from(1_000_000 - i) / f64::from(i + 1)).ln())
+            .sum();
+        assert!((ln_choose(1_000_000, 5_000) - by_terms).abs() / by_terms < 1e-10);
     }
 
     #[test]
@@ -1048,7 +1230,7 @@ mod tests {
         // B's 1,000 items are 10 % of the fleet, not half of it.
         let share = a.share(|&item| item >= 9_000);
         assert_eq!(share.seen(), 10_000);
-        let (low, high) = share.interval(2.58);
+        let (low, high) = share.interval(0.99);
         assert!(low < 0.1 && 0.1 < high, "({low}, {high})");
     }
 
