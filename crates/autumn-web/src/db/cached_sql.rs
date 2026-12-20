@@ -13,8 +13,10 @@
 
 use diesel::QueryResult;
 use diesel::backend::Backend;
+#[cfg(feature = "offline-sync")]
 use diesel::connection::LoadConnection;
 use diesel::query_builder::{AstPass, Query, QueryFragment, QueryId};
+#[cfg(feature = "offline-sync")]
 use diesel::sql_types::Untyped;
 
 /// A raw SQL query whose prepared statement is cached. See [`cached`].
@@ -32,6 +34,9 @@ pub const fn cached<Q>(query: Q) -> Cached<Q> {
     Cached(query)
 }
 
+// Only the offline-sync client store runs cached statements on a
+// synchronous connection.
+#[cfg(feature = "offline-sync")]
 impl<Q> Cached<Q> {
     /// Run a statement that returns no rows on a synchronous diesel
     /// connection, keeping its compiled statement.
