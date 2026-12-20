@@ -295,10 +295,11 @@ const DB_IGNORED: &[Run] = &[
     // `DirectoryShardRouter` lookup (`directory_shard_router`). So does the
     // Postgres commit-hook queue's claim, ack and prepared-statement check
     // (`commit_hook_drain`), and the counter cache's Postgres statements
-    // (`model_counter_cache`, `model_derivation`). A filter that matches
-    // nothing exits 0, so check the count.
+    // (`model_counter_cache`, `model_derivation`), and `PgSuppressionStore`
+    // (`mail_suppression::pg_store_`). A filter that matches nothing exits 0,
+    // so check the count.
     ran(
-        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: directory_shard_router:: commit_hook_drain:: model_counter_cache:: model_derivation::"#,
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored shard_local_jobs:: tenant_db_bulkhead:: ledger_postgres:: data_capsule_pg:: scheduled_coordination_pg:: directory_shard_router:: commit_hook_drain:: model_counter_cache:: model_derivation:: mail_suppression::pg_store_"#,
         "isolation",
     ),
     // Issue #2555: the Postgres `TestDb::reset_table` runs only in this

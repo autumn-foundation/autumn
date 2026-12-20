@@ -2975,12 +2975,16 @@ use `autumn_sketch::heavy_hitters::HeavyHitters` (the `autumn-sketch` crate). It
 holds `capacity` counters (Space-Saving): every key over `total / capacity`
 stays in the table, and each `Hitter` carries `count` (never below the truth)
 and `guaranteed()` (never above it). `frequent(share_ppm)` has no false
-positives; `take()` hands back the window and starts a fresh one:
+positives; `take()` hands back the window and starts a fresh one. Tables of
+the same capacity `merge` into the fleet's table with the same bounds; a
+replica ships `top(capacity)` + `total()` and the collector rebuilds it with
+`SpaceSaving::from_hitters`:
 
 ```rust
 let hot = Arc::new(HeavyHitters::new(100));
 hot.observe(tenant_id.clone());          // or observe_n(route, bytes)
 for hit in hot.frequent(50_000) { /* each is surely >= 5 % of traffic */ }
+fleet.merge(&SpaceSaving::from_hitters(100, peer_total, peer_hitters)?)?;
 ```
 
 ### Distinct counts of a stream — `distinct` (unreleased)

@@ -66,5 +66,14 @@ it in its place.
 
 - `http://` only. The client is built without TLS.
 - One window, one screen. No text input: `View` has no input node yet.
-- GPUI is pre-1.0. A new GPUI release can break this crate; the framework's
-  CI does not build it.
+- GPUI is pre-1.0. A new GPUI release can break this crate.
+
+## CI
+
+`.github/workflows/view-tasks-gpui.yml` builds this workspace on the toolchain
+`rust-toolchain.toml` pins, runs fmt, clippy and the unit tests, and draws
+`fixtures/screen.json` under Xvfb with Mesa's software Vulkan driver. It runs
+when this directory, `crates/autumn-view` or `crates/autumn-ui` changes, and
+weekly. `fixtures/screen.json` is the seed screen the web server sends; the
+server's test `the_gpui_smoke_fixture_is_the_seed_screen` fails when it goes
+stale.
