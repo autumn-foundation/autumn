@@ -353,19 +353,50 @@ pub const fn swap_applies(linux: bool, hosted: bool, gib: u32) -> bool {
     linux && hosted && gib > 0
 }
 
+/// What [`RunnerStep::Swap`] sees of the host.
+#[derive(Debug, Clone, Copy)]
+pub struct SwapHost {
+    /// Whether the host is Linux.
+    pub linux: bool,
+    /// Whether the runner is GitHub-hosted.
+    pub hosted: bool,
+    /// Whether [`SWAP_FILE`] exists already.
+    pub exists: bool,
+}
+
+/// Adds the swap file on `host` through `run`, and returns the line to
+/// print.
+///
+/// # Errors
+///
+/// Returns the first error from `run`.
+pub fn add_swap_with(
+    host: SwapHost,
+    gib: u32,
+    mut run: impl FnMut(Vec<String>) -> Result<()>,
+) -> Result<String> {
+    if !swap_applies(host.linux, host.hosted, gib) {
+        return Ok("swap: not a GitHub-hosted Linux runner, nothing to do".to_owned());
+    }
+    if host.exists {
+        return Ok(format!("swap: {SWAP_FILE} exists already"));
+    }
+    for cmd in swap_commands(SWAP_FILE, gib) {
+        run(cmd)?;
+    }
+    Ok(format!("swap: added {gib} GiB at {SWAP_FILE}"))
+}
+
 fn add_swap(gib: u32) -> Result<()> {
-    let hosted = std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted");
-    if !swap_applies(cfg!(target_os = "linux"), hosted, gib) {
-        println!("swap: not a GitHub-hosted Linux runner, nothing to do");
-        return Ok(());
-    }
-    if Path::new(SWAP_FILE).exists() {
-        println!("swap: {SWAP_FILE} exists already");
-    } else {
-        for cmd in swap_commands(SWAP_FILE, gib) {
-            sudo().args(cmd).run()?;
-        }
-    }
+    let host = SwapHost {
+        linux: cfg!(target_os = "linux"),
+        hosted: std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted"),
+        exists: Path::new(SWAP_FILE).exists(),
+    };
+    println!(
+        "{}",
+        add_swap_with(host, gib, |cmd| sudo().args(cmd).run())?
+    );
     let _ = sh::cmd("free").arg("-h").echo().run();
     Ok(())
 }
@@ -555,6 +586,53 @@ mod tests {
         );
         assert!(!swap_applies(false, true, 16), "not Linux");
         assert!(!swap_applies(true, true, 0), "a zero size adds nothing");
+    }
+
+    fn swap_host(linux: bool, hosted: bool, exists: bool) -> SwapHost {
+        SwapHost {
+            linux,
+            hosted,
+            exists,
+        }
+    }
+
+    #[test]
+    fn swap_runs_its_commands_on_a_hosted_linux_runner() {
+        let mut ran = Vec::new();
+        let line = add_swap_with(swap_host(true, true, false), 8, |cmd| {
+            ran.push(cmd.join(" "));
+            Ok(())
+        })
+        .expect("adds swap");
+        assert_eq!(line, format!("swap: added 8 GiB at {SWAP_FILE}"));
+        assert_eq!(
+            ran,
+            swap_commands(SWAP_FILE, 8)
+                .iter()
+                .map(|c| c.join(" "))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn swap_runs_nothing_where_it_does_not_apply_or_exists() {
+        let refuse = |_: Vec<String>| -> Result<()> { panic!("no command may run") };
+        let line = add_swap_with(swap_host(true, false, false), 16, refuse).expect("skips");
+        assert!(line.contains("nothing to do"), "{line}");
+        let line = add_swap_with(swap_host(true, true, true), 16, refuse).expect("skips");
+        assert!(line.contains("exists already"), "{line}");
+    }
+
+    #[test]
+    fn swap_stops_at_the_first_failed_command() {
+        let mut ran = 0;
+        let err = add_swap_with(swap_host(true, true, false), 16, |_| {
+            ran += 1;
+            bail!("fallocate failed")
+        })
+        .expect_err("a failed command fails the step");
+        assert_eq!(ran, 1);
+        assert!(err.to_string().contains("fallocate failed"));
     }
 
     #[test]
