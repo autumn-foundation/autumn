@@ -15,7 +15,7 @@
 
 use autumn_web::constela::{
     ConstelaError, Document, Effect, Limits, MAX_DIAGNOSTIC_FIELD_BYTES, MAX_DIAGNOSTICS,
-    RenderContext, RenderLimits, RouteValues, codes,
+    RenderContext, RenderLimits, RouteValues, codes, tree::Node,
 };
 use serde_json::{Map, Value, json};
 
@@ -1990,4 +1990,257 @@ fn a_dispatch_charges_the_list_update_that_scans() {
         .dispatch("go", &mut state, &Map::new())
         .expect_err("2 000 scans of 800 KB are over the fuel");
     assert!(err.diagnostics()[0].message.contains("fuel"));
+}
+
+// ---------------------------------------------------------------------------
+// The evaluated tree
+// ---------------------------------------------------------------------------
+
+/// Render `document` both ways: in one call, and as the evaluated tree
+/// written out. The two must agree byte for byte, portals and metadata too.
+fn assert_tree_writes_the_render(document: &Document, ctx: &RenderContext) {
+    let rendered = document.render(ctx).expect("renders");
+    let evaluated = document.evaluate(ctx).expect("evaluates");
+    for written in [evaluated.to_rendered(), evaluated.into_rendered()] {
+        assert_eq!(written.body.0, rendered.body.0);
+        assert_eq!(written.title, rendered.title);
+        assert_eq!(written.meta, rendered.meta);
+        assert_eq!(written.portals.len(), rendered.portals.len());
+        for (a, b) in written.portals.iter().zip(&rendered.portals) {
+            assert_eq!(a.target, b.target);
+            assert_eq!(a.content.0, b.content.0);
+        }
+    }
+}
+
+#[test]
+fn an_evaluated_document_holds_its_final_elements_and_bindings() {
+    let document = document(
+        r#"{"version":"1.0",
+            "state":{"todos":{"type":"list","initial":[{"id":1,"title":"Buy <milk>"}]}},
+            "actions":[{"name":"toggle","steps":[]}],
+            "view":{"kind":"element","tag":"ul","children":[
+              {"kind":"each","items":{"expr":"state","name":"todos"},"as":"t",
+               "body":{"kind":"element","tag":"li","props":{
+                 "id":{"expr":"concat","items":[{"expr":"lit","value":"todo-"},
+                   {"expr":"get","base":{"expr":"var","name":"t"},"path":"id"}]},
+                 "onClick":{"event":"click","action":"toggle",
+                   "payload":{"id":{"expr":"get","base":{"expr":"var","name":"t"},"path":"id"}}}},
+                 "children":[{"kind":"text","value":
+                   {"expr":"get","base":{"expr":"var","name":"t"},"path":"title"}}]}}]}}"#,
+    );
+    let ctx = RenderContext {
+        state: document.initial_state(),
+        ..RenderContext::default()
+    };
+    let ui = document.evaluate(&ctx).expect("evaluates");
+    let [Node::Element(list)] = ui.body() else {
+        panic!("expected one element, got {:?}", ui.body());
+    };
+    assert_eq!(list.tag(), "ul");
+    let [Node::Element(item)] = list.children() else {
+        panic!("expected one item, got {:?}", list.children());
+    };
+    // Decided at evaluation: the id carries the prefix, the text is the
+    // value itself, and the binding is structured.
+    assert_eq!(item.attribute("id"), Some("c-todo-1"));
+    assert_eq!(
+        item.children(),
+        [Node::Text("Buy <milk>".into())].as_slice()
+    );
+    let [binding] = item.events() else {
+        panic!("expected one binding, got {:?}", item.events());
+    };
+    assert_eq!(
+        (binding.event(), binding.action(), binding.payload_json()),
+        ("click", "toggle", Some(r#"{"id":1}"#))
+    );
+    assert_eq!(
+        ui.to_rendered().body.0,
+        concat!(
+            r#"<ul><li id="c-todo-1" data-constela-on-click="toggle""#,
+            r#" data-constela-payload-click="{&quot;id&quot;:1}">Buy &lt;milk&gt;</li></ul>"#
+        )
+    );
+}
+
+#[test]
+fn evaluation_fails_with_the_diagnostic_the_render_fails_with() {
+    let link = document(
+        r#"{"version":"1.0",
+            "state":{"u":{"type":"string","initial":"javascript:alert(1)"}},
+            "view":{"kind":"element","tag":"div","children":[
+              {"kind":"element","tag":"a","props":{"href":{"expr":"state","name":"u"}}}]}}"#,
+    );
+    let ctx = RenderContext {
+        state: link.initial_state(),
+        ..RenderContext::default()
+    };
+    let evaluated = link.evaluate(&ctx).expect_err("a computed javascript: URL");
+    let rendered = link.render(&ctx).expect_err("a computed javascript: URL");
+    assert_eq!(evaluated.diagnostics(), rendered.diagnostics());
+    assert_eq!(evaluated.diagnostics()[0].code, codes::URL_SCHEME);
+    assert_eq!(
+        evaluated.diagnostics()[0].path,
+        "view.children[0].props.href"
+    );
+
+    // A limit the markup reaches is reported at the same node either way.
+    let ctx = RenderContext {
+        limits: RenderLimits {
+            max_output_bytes: 8,
+            ..RenderLimits::default()
+        },
+        ..RenderContext::default()
+    };
+    let small = document(&view(
+        r#"{"kind":"element","tag":"p","children":[{"kind":"text","value":{"expr":"lit","value":"too long"}}]}"#,
+    ));
+    let evaluated = small.evaluate(&ctx).expect_err("over 8 bytes");
+    let rendered = small.render(&ctx).expect_err("over 8 bytes");
+    assert_eq!(evaluated.diagnostics(), rendered.diagnostics());
+    assert_eq!(evaluated.diagnostics()[0].code, codes::RENDER_LIMIT);
+    assert_eq!(evaluated.diagnostics()[0].path, "view.children[0]");
+}
+
+#[test]
+fn writing_the_evaluated_tree_is_the_render() {
+    let documents = [
+        // Escaping in text, attributes, payloads and island ids.
+        r#"{"version":"1.0",
+            "actions":[{"name":"go","steps":[]}],
+            "view":{"kind":"element","tag":"div","props":{"title":{"expr":"lit","value":"\"<'&>"}},
+              "children":[
+                {"kind":"text","value":{"expr":"lit","value":"é <b>&amp;</b> \u0001"}},
+                {"kind":"element","tag":"button","ref":"save","props":{
+                  "onClick":{"event":"click","action":"go","throttle":5,
+                    "payload":{"expr":"lit","value":"a\"<"}}}},
+                {"kind":"island","id":"i\"d","strategy":"idle",
+                  "content":{"kind":"code","language":{"expr":"lit","value":"rust"},
+                    "content":{"expr":"lit","value":"<fn>"}}}]}}"#,
+        // Ids, fragment links, id references and blank targets.
+        r##"{"version":"1.0","view":{"kind":"element","tag":"form","children":[
+              {"kind":"element","tag":"label","props":{"htmlFor":{"expr":"lit","value":"email"}}},
+              {"kind":"element","tag":"input","props":{"id":{"expr":"lit","value":"email"},
+                "aria-describedby":{"expr":"lit","value":"email hint"},"required":{"expr":"lit","value":true}}},
+              {"kind":"element","tag":"a","props":{"href":{"expr":"lit","value":"#email"},
+                "target":{"expr":"lit","value":"_blank"},"rel":{"expr":"lit","value":"nofollow"}}},
+              {"kind":"element","tag":"a","props":{"href":{"expr":"lit","value":"/x"},
+                "target":{"expr":"lit","value":"_blank"}}}]}}"##,
+        // Components, slots, loops, nested portals and route metadata.
+        r#"{"version":"1.0",
+            "state":{"rows":{"type":"list","initial":["a","b"]}},
+            "route":{"path":"/","title":{"expr":"lit","value":"T&"},
+              "meta":{"description":{"expr":"lit","value":"d"}}},
+            "components":{"Row":{"params":{"v":{"type":"string"}},
+              "view":{"kind":"element","tag":"li","children":[
+                {"kind":"text","value":{"expr":"param","name":"v"}},{"kind":"slot"}]}}},
+            "view":{"kind":"element","tag":"ul","children":[
+              {"kind":"each","items":{"expr":"state","name":"rows"},"as":"r","index":"i",
+               "body":{"kind":"component","name":"Row","props":{"v":{"expr":"var","name":"r"}},
+                 "children":[{"kind":"text","value":{"expr":"var","name":"i"}}]}},
+              {"kind":"portal","target":"body","children":[
+                {"kind":"text","value":{"expr":"lit","value":"outer"}},
+                {"kind":"portal","target":"head","children":[
+                  {"kind":"text","value":{"expr":"lit","value":"inner"}}]}]}]}}"#,
+    ];
+    for source in documents {
+        let document = document(source);
+        let ctx = RenderContext {
+            state: document.initial_state(),
+            ..RenderContext::default()
+        };
+        assert_tree_writes_the_render(&document, &ctx);
+    }
+}
+
+#[test]
+fn a_lowered_markup_cap_bounds_the_tree_without_refusing_what_fits() {
+    // 16 000 `<br>` are 64 011 bytes of markup and about 2 MB of tree. Under
+    // a 64 KiB cap the markup fits, so the render does.
+    let document = document(
+        r#"{"version":"1.0",
+            "state":{"rows":{"type":"list","initial":[]},"cols":{"type":"list","initial":[]}},
+            "view":{"kind":"element","tag":"div","children":[
+              {"kind":"each","items":{"expr":"state","name":"rows"},"as":"r",
+               "body":{"kind":"each","items":{"expr":"state","name":"cols"},"as":"c",
+                 "body":{"kind":"element","tag":"br"}}}]}}"#,
+    );
+    let mut ctx = RenderContext {
+        state: document.initial_state(),
+        ..RenderContext::default()
+    };
+    ctx.state.insert("rows".into(), json!([1, 2, 3, 4]));
+    ctx.state
+        .insert("cols".into(), Value::Array(vec![Value::Null; 4_000]));
+    ctx.limits.max_output_bytes = 64 * 1024;
+    let rendered = document.render(&ctx).expect("64 011 bytes fit 64 KiB");
+    assert_eq!(rendered.body.0.len(), 64_011);
+    assert_tree_writes_the_render(&document, &ctx);
+
+    // A byte under what the markup needs fails on the markup, as it would
+    // without a tree.
+    ctx.limits.max_output_bytes = 64_010;
+    let err = document.render(&ctx).expect_err("one byte short");
+    assert!(
+        err.diagnostics()[0].message.contains("bytes of markup"),
+        "{err}"
+    );
+}
+
+#[test]
+fn an_elements_attributes_are_read_in_written_order() {
+    let document = document(&view(
+        r#"{"kind":"element","tag":"a","props":{
+            "target":{"expr":"lit","value":"_blank"},"hidden":{"expr":"lit","value":true},
+            "title":{"expr":"lit","value":"é <x>"}}}"#,
+    ));
+    let ui = document
+        .evaluate(&RenderContext::default())
+        .expect("evaluates");
+    let [Node::Element(link)] = ui.body() else {
+        panic!("expected one element, got {:?}", ui.body());
+    };
+    let attributes = link.attributes();
+    assert_eq!(attributes.len(), 4);
+    let read: Vec<(&str, &str)> = attributes
+        .map(|attribute| (attribute.name(), attribute.value()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("hidden", ""),
+            ("target", "_blank"),
+            ("title", "é <x>"),
+            ("rel", "noopener noreferrer"),
+        ]
+    );
+    assert_eq!(link.attribute("title"), Some("é <x>"));
+}
+
+#[test]
+fn long_attribute_names_and_values_read_back_whole() {
+    // Lengths of 128 bytes and more take two bytes in the packed table.
+    let title = "é".repeat(150);
+    let name = format!("data-{}", "n".repeat(130));
+    let document = document(&view(&format!(
+        r#"{{"kind":"element","tag":"p","props":{{
+            "{name}":{{"expr":"lit","value":"x"}},
+            "title":{{"expr":"lit","value":"{title}"}}}}}}"#
+    )));
+    let ctx = RenderContext::default();
+    let ui = document.evaluate(&ctx).expect("evaluates");
+    let [Node::Element(paragraph)] = ui.body() else {
+        panic!("expected one element, got {:?}", ui.body());
+    };
+    let read: Vec<(&str, &str)> = paragraph
+        .attributes()
+        .map(|attribute| (attribute.name(), attribute.value()))
+        .collect();
+    assert_eq!(read, [(name.as_str(), "x"), ("title", title.as_str())]);
+    let rendered = document.render(&ctx).expect("renders");
+    assert_eq!(
+        rendered.body.into_string(),
+        format!(r#"<p {name}="x" title="{title}"></p>"#)
+    );
 }

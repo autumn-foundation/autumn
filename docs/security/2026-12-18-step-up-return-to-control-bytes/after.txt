@@ -1,0 +1,10 @@
+$ cargo test -p autumn-web --features test-support --test integration_tests security::step_up_return_to_redirect
+     Running the module alone (a local [[test]] target with only this module; the consolidated binary does not fit this machine's memory) 
+
+running 3 tests
+test security::step_up_return_to_redirect::validate_return_to_refuses_what_a_browser_reads_as_another_host ... ok
+test security::step_up_return_to_redirect::reauth_still_returns_to_a_same_origin_path ... ok
+test security::step_up_return_to_redirect::reauth_never_redirects_to_another_host ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

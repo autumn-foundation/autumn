@@ -61,7 +61,8 @@ use super::eval::{
 };
 use super::path::Path;
 
-/// A browser-side step [`dispatch`] declined to perform, with its operands
+/// A browser-side step [`Document::dispatch`](super::Document::dispatch)
+/// declined to perform, with its operands
 /// already evaluated.
 ///
 /// Handing these back rather than swallowing them keeps the decision where it

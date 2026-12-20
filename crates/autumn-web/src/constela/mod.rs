@@ -21,8 +21,8 @@
 //! # Pipeline
 //!
 //! ```text
-//!  JSON  ──parse──▶  Program  ──validate──▶  Document  ──render──▶  Markup
-//!         limits              references,               escaping,
+//!  JSON  ──parse──▶  Program  ──validate──▶  Document  ──evaluate──▶  EvaluatedUi  ──write──▶  Markup
+//!         limits              references,               policy,                   escaping
 //!         depth               allowlists,               id prefixing,
 //!         size                shapes                    render limits
 //! ```
@@ -30,7 +30,9 @@
 //! [`parse`] runs the first two stages. Both constructors of [`Document`] —
 //! that one and [`Document::from_program`] — go through
 //! [`validate`], and there is no third, so a value of that type is a proof
-//! that the checks ran.
+//! that the checks ran. [`Document::render`] runs the last two:
+//! [`Document::evaluate`] builds the [`tree`], and
+//! [`EvaluatedUi::to_rendered`] writes it.
 //!
 //! # Quick start
 //!
@@ -65,7 +67,7 @@
 //! `on*` handler and every `data-*` name a page script acts on
 //! ([`policy::SCRIPT_DATA_PREFIXES`]) rejected, allowlisted URL schemes
 //! checked both statically and again on every computed value, and every byte of document-derived output
-//! routed through one of the renderer's two escape functions — with tag and
+//! routed through the serializer's escape function in [`tree`] — with tag and
 //! attribute names written only after passing the allowlists, so they are
 //! fixed strings from a fixed set. On top of that, every element
 //! id a document writes is rewritten with
@@ -145,6 +147,7 @@ mod parse;
 mod path;
 pub mod policy;
 mod render;
+pub mod tree;
 mod validate;
 
 use serde_json::{Map, Value};
@@ -157,6 +160,9 @@ pub use error::{ConstelaError, Diagnostic, MAX_DIAGNOSTIC_FIELD_BYTES, codes};
 pub use eval::RouteValues;
 pub use parse::{Limits, parse_program};
 pub use render::{RenderContext, RenderLimits, RenderedPortal, RenderedUi};
+pub use tree::{
+    Attribute, Element, EvaluatedPortal, EvaluatedUi, EventBinding, Island, SanitizedHtml,
+};
 pub use validate::{MAX_DIAGNOSTICS, SUPPORTED_VERSIONS, validate};
 
 /// A Constela program that has passed [`validate`].
@@ -225,7 +231,8 @@ impl Document {
             .collect()
     }
 
-    /// Render the document against `ctx`.
+    /// Render the document against `ctx`: [`Self::evaluate`], then
+    /// [`EvaluatedUi::into_rendered`].
     ///
     /// # Errors
     ///
@@ -234,6 +241,41 @@ impl Document {
     /// to use a scheme the [`policy`] allowlist rejects.
     pub fn render(&self, ctx: &RenderContext) -> Result<RenderedUi, ConstelaError> {
         render::render(self, ctx)
+    }
+
+    /// Evaluate the document against `ctx` into the tree a render writes as
+    /// HTML.
+    ///
+    /// Every check a render makes is made here, with the same diagnostics:
+    /// a document that fails to render fails to evaluate. The tree holds the
+    /// final tag, attributes, text and event bindings, so a renderer that is
+    /// not a browser can read it. See [`tree`].
+    ///
+    /// ```
+    /// # use autumn_web::constela::{Document, Limits, RenderContext, tree::Node};
+    /// let document = Document::parse(r#"{
+    ///   "version": "1.0",
+    ///   "actions": [{ "name": "save", "steps": [] }],
+    ///   "view": { "kind": "element", "tag": "button",
+    ///             "props": { "onClick": { "event": "click", "action": "save" } },
+    ///             "children": [{ "kind": "text", "value": { "expr": "lit", "value": "Save" } }] }
+    /// }"#, &Limits::default())?;
+    ///
+    /// let ui = document.evaluate(&RenderContext::default())?;
+    /// let [Node::Element(button)] = ui.body() else { unreachable!() };
+    /// assert_eq!(button.events()[0].action(), "save");
+    /// assert_eq!(
+    ///     ui.to_rendered().body.0,
+    ///     r#"<button data-constela-on-click="save">Save</button>"#
+    /// );
+    /// # Ok::<(), autumn_web::constela::ConstelaError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::render`].
+    pub fn evaluate(&self, ctx: &RenderContext) -> Result<EvaluatedUi, ConstelaError> {
+        render::evaluate(self, ctx)
     }
 
     /// Run the named action's pure steps against `state`.

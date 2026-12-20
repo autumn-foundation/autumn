@@ -120,6 +120,8 @@ enum Command {
     Conformance(conformance::ConformanceStep),
     /// Run the Docker and testcontainer suites of the `test-docker` job.
     DockerSweep,
+    /// Run the Ledger profile gate on the capture of the Docker sweep.
+    LedgerGate,
     /// Run the instrumented legs of one lane of the `coverage` job of
     /// `ci.yml`, e.g. `db-ignored`, and write `lcov.info`.
     Coverage {
@@ -235,6 +237,7 @@ fn dispatch(cli: Cli, out: &mut impl Write) -> Result<ExitCode> {
         Command::Conformance(step) => conformance::conformance(step),
         Command::FeatureLane { lane } => feature_lanes::feature_lane(&lane),
         Command::DockerSweep => docker_sweep::docker_sweep(),
+        Command::LedgerGate => docker_sweep::ledger_gate(),
         Command::Coverage { lane } => coverage::coverage(&lane),
         Command::Journey { phase } => journey::journey(phase),
         Command::Sqlite { suite } => sqlite_runtime::sqlite(&suite),

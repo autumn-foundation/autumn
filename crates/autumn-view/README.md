@@ -42,3 +42,9 @@ Text input, an effect a client completes and resumes (ADR 0060, decision 5),
 the canonical Rust tokens (decision 10) and the autumn-web action route
 (decision 8). `examples/view-tasks` shows the whole loop on the web, in tests
 and in a native GPUI window.
+
+## Model-written UI
+
+[`autumn-view-constela`](../autumn-view-constela/README.md) lowers a Constela
+document to a `View` (ADR 0060 phase 2), so generated UI reaches the same
+renderers.
