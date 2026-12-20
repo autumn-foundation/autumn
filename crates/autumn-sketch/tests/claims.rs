@@ -384,6 +384,44 @@ proptest! {
         }
     }
 
+    /// reservoir: a share's interval holds its estimate, stays inside what
+    /// the sample proves, is exact for a reservoir with room, and a sample
+    /// rebuilt with `from_sample` reports the same share.
+    #[test]
+    fn reservoir_share_interval_stays_inside_what_the_sample_proves(
+        items in prop::collection::vec(any::<u8>(), 0..300),
+        capacity in 0_usize..40,
+        threshold in any::<u8>(),
+        z in prop_oneof![Just(1.96_f64), 0.0_f64..6.0],
+        seed in any::<u64>(),
+    ) {
+        let mut reservoir = Reservoir::with_seed(capacity, seed);
+        for &item in &items {
+            reservoir.offer(item);
+        }
+        let share = reservoir.share(|&item| item < threshold);
+        let (low, high) = share.interval(z);
+        let fraction = share.fraction();
+        prop_assert!(low <= fraction + 1e-12 && fraction <= high + 1e-12);
+        if share.seen() > 0 {
+            let seen = share.seen() as f64;
+            prop_assert!(low >= share.matched() as f64 / seen - 1e-12);
+            prop_assert!(high <= 1.0 - (share.sampled() - share.matched()) as f64 / seen + 1e-12);
+        }
+        if share.is_exact() && share.seen() > 0 {
+            let truth = items.iter().filter(|&&item| item < threshold).count() as f64
+                / items.len() as f64;
+            prop_assert!((low - truth).abs() < 1e-12 && (high - truth).abs() < 1e-12);
+        }
+        let rebuilt = Reservoir::from_sample(
+            reservoir.capacity(),
+            reservoir.seen(),
+            reservoir.as_slice().to_vec(),
+        )
+        .unwrap();
+        prop_assert_eq!(rebuilt.share(|&item| item < threshold), share);
+    }
+
     /// drift: "The measured distance is therefore never larger than the
     /// exact one", folded or not, and it is a distance: in `0..=1`,
     /// symmetric, and 0 from a sketch to itself.

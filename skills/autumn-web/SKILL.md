@@ -3064,7 +3064,16 @@ let slow = Arc::new(Sampler::new(20));
 if slow.offer(request_id) { capture_trace(request_id); } // kept: worth the cost
 let window = slow.take();                 // fresh window, old Reservoir back
 fleet.merge(&window)?;                    // CapacityMismatch if capacities differ
+let hit = fleet.share(|id| cached.contains(id)); // share of the stream
+let (low, high) = hit.interval(1.96);     // ~95 %, exact while it has room
+let back = Reservoir::from_sample(20, seen, items)?; // after a restart
 ```
+
+`share` estimates the matching share of the whole stream, with
+`standard_error` and a Wilson `interval` corrected for sampling without
+replacement. Store `as_slice()` and `seen()` and rebuild with `from_sample`
+(`InvalidSample` if no reservoir could hold it), so a later merge still weighs
+the reservoir by everything it saw.
 
 ### Have we seen this before? — `bloom` (unreleased)
 
@@ -3088,7 +3097,8 @@ fleet.merge(&BloomFilter::from_bytes(&peer_bytes).unwrap())?; // ShapeMismatch i
 To catch reworded spam, near-duplicate posts or overlapping traffic without
 keeping either set, use `autumn_sketch::minhash::MinHash` (the `autumn-sketch` crate).
 It estimates the Jaccard similarity `|A ∩ B| / |A ∪ B|` from a fixed number of
-slots (128 slots is 1 KiB, about ±0.09; `standard_error` is `1/sqrt(slots)`).
+slots (128 slots is 1 KiB, about ±0.09; `standard_error` is at most
+`0.5/sqrt(slots)`, `standard_error_at(j)` is `sqrt(j (1 - j) / slots)`).
 `of_text(text, width, slots)` sketches word shingles, ignoring case and
 punctuation. Sketches with the same slot count `merge` into the exact sketch of
 the union, and `to_bytes`/`from_bytes` store one per row:
