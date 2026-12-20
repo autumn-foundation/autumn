@@ -341,6 +341,9 @@ mod tests {
         // The semantic UI tree of ADR 0060; `publish = false`, and it
         // registers no plugin.
         "crates/autumn-view",
+        // Lowers Constela to autumn-view (ADR 0060 phase 2); `publish = false`,
+        // and it registers no plugin.
+        "crates/autumn-view-constela",
         // The maintainer task runner (`cargo xtask`); `publish = false`.
         "xtask",
     ];
