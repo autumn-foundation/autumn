@@ -99,8 +99,11 @@ One PR per stage.
      id. `Customer::user_id` stays a `String`: under tenancy it holds the
      tenant-scoped identity (`gate::scope_identity`), which is not a user id.
      The ids come from the shared macro, exported for this (see below).
-   - **5b, webhooks and outbox.** Webhook subscription and delivery ids, and
-     outbox message ids, in autumn-web.
+   - **5b, webhooks and outbox.** `outbox::OutboxMessageId` for
+     `OutboxMessage::id`, `current_message_id` and `Inbox::seen`, and
+     `webhook_outbound::{WebhookSubscriptionId, WebhookDeliveryId}` for the
+     subscription and delivery log ids and the handler lookups. The delivery
+     id made for an outbox message is a function of the two typed ids.
 
 Each stage changes the public API, so each one appends a section to the
 migration guide.

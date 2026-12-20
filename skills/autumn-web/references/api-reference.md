@@ -1434,6 +1434,10 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   take `&CustomerId` / `&SubscriptionId` / `&InvoiceId`;
   `CustomerRequest::user_id` is a `UserId`. `Customer::user_id` stays `String`
   (tenant-scoped identity).
+- **(next, ADR 0061 stage 5b)**: `autumn_web::outbox::OutboxMessageId`
+  (`OutboxMessage::id`, `current_message_id()`, `Inbox::seen(conn, &id)`) and
+  `autumn_web::webhook_outbound::{WebhookSubscriptionId, WebhookDeliveryId}`
+  (subscription / delivery-log ids; `OutboundWebhookHandler` lookups take them).
 - Published 0.5.0: `autumn generate auth` session management (`{user}_sessions`
   table, `sessions()` / `revoke_session` / `revoke_other_sessions` /
   `revoke_all_sessions`, `/account/sessions` page, `[auth.sessions]` config).

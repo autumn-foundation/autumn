@@ -14,7 +14,8 @@ use diesel_async::pooled_connection::deadpool::Pool;
 use diesel_async::{RunQueryDsl as _, SimpleAsyncConnection as _};
 
 use super::{
-    OutboundWebhookHandler, WebhookDeliveryLog, WebhookSubscription, WebhookSubscriptionStatus,
+    OutboundWebhookHandler, WebhookDeliveryId, WebhookDeliveryLog, WebhookSubscription,
+    WebhookSubscriptionId, WebhookSubscriptionStatus,
 };
 use crate::db::RuntimeConnection;
 use crate::db::cached_sql::cached;
@@ -191,7 +192,7 @@ impl SubscriptionRow {
                 .map_err(|error| db_error("event_topics", &error))?,
             status: parse_status(&self.status)?,
             consecutive_failures: u32::try_from(self.consecutive_failures).unwrap_or(0),
-            id: self.id,
+            id: self.id.into(),
             target_url: self.target_url,
             secret: self.secret,
         })
@@ -240,8 +241,8 @@ impl LogRow {
             attempt: u32::try_from(self.attempt).unwrap_or(0),
             max_attempts: u32::try_from(self.max_attempts).unwrap_or(0),
             timestamp: Timestamp::from_millisecond(self.logged_at).unwrap_or(Timestamp::MIN),
-            id: self.id,
-            subscription_id: self.subscription_id,
+            id: self.id.into(),
+            subscription_id: self.subscription_id.into(),
             topic: self.topic,
             payload: self.payload,
             response_body: self.response_body,
@@ -440,7 +441,11 @@ impl SqlOutboundWebhookStore {
     }
 
     /// Run `query`, one of the subscription `UPDATE` constants, for `id`.
-    async fn update_subscription(&self, query: &'static str, id: &str) -> AutumnResult<()> {
+    async fn update_subscription(
+        &self,
+        query: &'static str,
+        id: &WebhookSubscriptionId,
+    ) -> AutumnResult<()> {
         cached(diesel::sql_query(sql(query)).bind::<Text, _>(id))
             .execute(&mut self.conn().await?)
             .await
@@ -448,7 +453,10 @@ impl SqlOutboundWebhookStore {
         Ok(())
     }
 
-    async fn subscription(&self, id: &str) -> AutumnResult<Option<WebhookSubscription>> {
+    async fn subscription(
+        &self,
+        id: &WebhookSubscriptionId,
+    ) -> AutumnResult<Option<WebhookSubscription>> {
         cached(
             diesel::sql_query(sql(&format!(
                 "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions WHERE id = $1"
@@ -613,7 +621,10 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         Box::pin(async move { store.write_log(&log).await })
     }
 
-    fn get_subscription(&self, id: &str) -> StoreFuture<Option<WebhookSubscription>> {
+    fn get_subscription(
+        &self,
+        id: &WebhookSubscriptionId,
+    ) -> StoreFuture<Option<WebhookSubscription>> {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move { store.subscription(&id).await })
@@ -634,7 +645,7 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         })
     }
 
-    fn get_delivery_log(&self, id: &str) -> StoreFuture<Option<WebhookDeliveryLog>> {
+    fn get_delivery_log(&self, id: &WebhookDeliveryId) -> StoreFuture<Option<WebhookDeliveryLog>> {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move {
@@ -653,13 +664,13 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         })
     }
 
-    fn reset_subscription_failures(&self, id: &str) -> StoreFuture<()> {
+    fn reset_subscription_failures(&self, id: &WebhookSubscriptionId) -> StoreFuture<()> {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move { store.update_subscription(RESET_FAILURES_SQL, &id).await })
     }
 
-    fn reactivate_failed_subscription(&self, id: &str) -> StoreFuture<()> {
+    fn reactivate_failed_subscription(&self, id: &WebhookSubscriptionId) -> StoreFuture<()> {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move { store.update_subscription(REACTIVATE_SQL, &id).await })
@@ -672,8 +683,8 @@ mod tests {
 
     fn log(status: Option<u16>, error: Option<&str>) -> WebhookDeliveryLog {
         WebhookDeliveryLog {
-            id: "l".to_owned(),
-            subscription_id: "s".to_owned(),
+            id: "l".into(),
+            subscription_id: "s".into(),
             topic: "t".to_owned(),
             payload: "{}".to_owned(),
             request_headers: HashMap::new(),

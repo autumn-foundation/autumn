@@ -1214,7 +1214,7 @@ fn test_state_with_webhook_outbound(
 #[cfg(feature = "http-client")]
 fn replay_test_subscription() -> crate::webhook_outbound::WebhookSubscription {
     crate::webhook_outbound::WebhookSubscription {
-        id: "sub-replay".to_string(),
+        id: "sub-replay".into(),
         target_url: "https://example.test/webhook".to_string(),
         event_topics: vec!["order.created".to_string()],
         secret: "secret".to_string(),
@@ -1226,8 +1226,8 @@ fn replay_test_subscription() -> crate::webhook_outbound::WebhookSubscription {
 #[cfg(feature = "http-client")]
 fn replay_test_dlq_log() -> crate::webhook_outbound::WebhookDeliveryLog {
     crate::webhook_outbound::WebhookDeliveryLog {
-        id: "log-replay".to_string(),
-        subscription_id: "sub-replay".to_string(),
+        id: "log-replay".into(),
+        subscription_id: "sub-replay".into(),
         topic: "order.created".to_string(),
         payload: "{\"id\":123}".to_string(),
         request_headers: std::collections::HashMap::new(),
@@ -1263,7 +1263,7 @@ async fn webhooks_replay_preserves_dlq_log_and_failures_when_enqueue_is_unavaila
         .await
         .expect("dlq log setup");
     let failures_before_replay = handler
-        .get_subscription("sub-replay")
+        .get_subscription(&"sub-replay".into())
         .await
         .expect("subscription lookup")
         .expect("subscription should exist")
@@ -1293,7 +1293,7 @@ async fn webhooks_replay_preserves_dlq_log_and_failures_when_enqueue_is_unavaila
     assert_eq!(stored_log.response_body, original_log.response_body);
 
     let subscription = handler
-        .get_subscription("sub-replay")
+        .get_subscription(&"sub-replay".into())
         .await
         .expect("subscription lookup")
         .expect("subscription should exist");
@@ -1358,7 +1358,7 @@ async fn webhooks_replay_rejects_disabled_subscription_without_removing_dlq() {
     assert_eq!(stored_log.last_error, original_log.last_error);
 
     let subscription = handler
-        .get_subscription("sub-replay")
+        .get_subscription(&"sub-replay".into())
         .await
         .expect("subscription lookup")
         .expect("subscription should exist");
@@ -1430,7 +1430,7 @@ async fn webhooks_replay_rejects_missing_subscription_without_removing_dlq() {
 
     assert!(
         handler
-            .get_subscription("sub-replay")
+            .get_subscription(&"sub-replay".into())
             .await
             .expect("subscription lookup")
             .is_none(),
@@ -1507,7 +1507,7 @@ async fn webhooks_replay_resets_log_and_failures_after_enqueue_succeeds() {
     assert_eq!(stored_log.response_body, None);
 
     let subscription = handler
-        .get_subscription("sub-replay")
+        .get_subscription(&"sub-replay".into())
         .await
         .expect("subscription lookup")
         .expect("subscription should exist");

@@ -256,7 +256,7 @@ async fn webhook_dispatch_from_the_outbox_survives_a_second_relay_send() {
     let state = sim.client().state().clone();
     store
         .create_subscription(WebhookSubscription {
-            id: "sub-1".to_owned(),
+            id: "sub-1".into(),
             target_url: "http://mock-receiver/hooks".to_owned(),
             event_topics: vec!["order.paid".to_owned()],
             secret: "whsec_test_secret_with_32_bytes_ok!!".to_owned(),
@@ -319,7 +319,7 @@ mod sql_webhook_store {
 
     fn subscription(id: &str) -> WebhookSubscription {
         WebhookSubscription {
-            id: id.to_owned(),
+            id: id.into(),
             target_url: "https://receiver.example/hooks".to_owned(),
             event_topics: vec!["order.paid".to_owned(), "order.refunded".to_owned()],
             secret: "whsec_test_secret_with_32_bytes_ok!!".to_owned(),
@@ -330,8 +330,8 @@ mod sql_webhook_store {
 
     fn log(id: &str, status: Option<u16>, error: Option<&str>) -> WebhookDeliveryLog {
         WebhookDeliveryLog {
-            id: id.to_owned(),
-            subscription_id: "sub-1".to_owned(),
+            id: id.into(),
+            subscription_id: "sub-1".into(),
             topic: "order.paid".to_owned(),
             payload: "{\"id\":1}".to_owned(),
             request_headers: HashMap::from([("webhook-id".to_owned(), id.to_owned())]),
@@ -369,10 +369,13 @@ mod sql_webhook_store {
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0], subscription("sub-1"));
         assert_eq!(
-            restarted.get_delivery_log("log-1").await.unwrap(),
+            restarted.get_delivery_log(&"log-1".into()).await.unwrap(),
             Some(entry)
         );
-        assert_eq!(restarted.get_delivery_log("nope").await.unwrap(), None);
+        assert_eq!(
+            restarted.get_delivery_log(&"nope".into()).await.unwrap(),
+            None
+        );
         assert_eq!(restarted.get_delivery_logs(10).await.unwrap().len(), 1);
     }
 
@@ -396,13 +399,21 @@ mod sql_webhook_store {
             .await
             .unwrap();
         let mut other = log("ok-2", Some(200), None);
-        other.subscription_id = "sub-2".to_owned();
+        other.subscription_id = "sub-2".into();
         store.log_delivery(other).await.unwrap();
 
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sub.status, WebhookSubscriptionStatus::Active);
         assert_eq!(sub.consecutive_failures, 0);
-        let sub = store.get_subscription("sub-2").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-2".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             sub.status,
             WebhookSubscriptionStatus::Disabled,
@@ -431,10 +442,14 @@ mod sql_webhook_store {
         pending.attempt = 2;
         store.log_delivery(pending).await.unwrap();
 
-        let stored = store.get_delivery_log("l").await.unwrap().unwrap();
+        let stored = store.get_delivery_log(&"l".into()).await.unwrap().unwrap();
         assert_eq!(stored.response_status, Some(200));
         assert_eq!(stored.attempt, 1);
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sub.consecutive_failures, 0);
     }
 
@@ -452,16 +467,29 @@ mod sql_webhook_store {
         let mut failed = log("l", Some(500), Some("500"));
         store.log_delivery(failed.clone()).await.unwrap();
         store.log_delivery(failed.clone()).await.unwrap();
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sub.consecutive_failures, 1);
 
         failed.is_dlq = true;
         store.log_delivery(failed).await.unwrap();
         assert!(
-            store.get_delivery_log("l").await.unwrap().unwrap().is_dlq,
+            store
+                .get_delivery_log(&"l".into())
+                .await
+                .unwrap()
+                .unwrap()
+                .is_dlq,
             "the DLQ move is stored"
         );
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             sub.consecutive_failures, 1,
             "a DLQ move is not a new failure"
@@ -476,9 +504,13 @@ mod sql_webhook_store {
             .log_delivery(log("l2", Some(200), None))
             .await
             .unwrap();
-        let stored = store.get_delivery_log("l2").await.unwrap().unwrap();
+        let stored = store.get_delivery_log(&"l2".into()).await.unwrap().unwrap();
         assert_eq!(stored.response_status, Some(200));
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sub.consecutive_failures, 0);
     }
 
@@ -500,9 +532,13 @@ mod sql_webhook_store {
             .log_delivery(log("l", Some(500), Some("500")))
             .await
             .unwrap();
-        let stored = store.get_delivery_log("l").await.unwrap().unwrap();
+        let stored = store.get_delivery_log(&"l".into()).await.unwrap().unwrap();
         assert_eq!((stored.attempt, stored.response_status), (2, None));
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sub.consecutive_failures, 0);
 
         let mut dead = log("dead", Some(500), Some("500"));
@@ -510,7 +546,11 @@ mod sql_webhook_store {
         dead.is_dlq = true;
         store.log_delivery(dead).await.unwrap();
         store.log_delivery(log("dead", None, None)).await.unwrap();
-        let stored = store.get_delivery_log("dead").await.unwrap().unwrap();
+        let stored = store
+            .get_delivery_log(&"dead".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             (stored.attempt, stored.is_dlq),
             (1, false),
@@ -547,10 +587,17 @@ mod sql_webhook_store {
 
         let cutoff = Timestamp::from_millisecond(1_750_000_000_000).unwrap();
         assert_eq!(store.purge_deliveries_before(cutoff).await.unwrap(), 1);
-        assert_eq!(store.get_delivery_log("delivered").await.unwrap(), None);
+        assert_eq!(
+            store.get_delivery_log(&"delivered".into()).await.unwrap(),
+            None
+        );
         for kept in ["pending", "retrying", "timed-out", "dead", "fresh"] {
             assert!(
-                store.get_delivery_log(kept).await.unwrap().is_some(),
+                store
+                    .get_delivery_log(&kept.into())
+                    .await
+                    .unwrap()
+                    .is_some(),
                 "{kept} is kept"
             );
         }
@@ -572,7 +619,11 @@ mod sql_webhook_store {
                 .await
                 .unwrap();
         }
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sub.consecutive_failures, 49);
         assert_eq!(sub.status, WebhookSubscriptionStatus::Active);
 
@@ -583,7 +634,7 @@ mod sql_webhook_store {
             .unwrap();
         assert_eq!(
             store
-                .get_subscription("sub-1")
+                .get_subscription(&"sub-1".into())
                 .await
                 .unwrap()
                 .unwrap()
@@ -595,7 +646,11 @@ mod sql_webhook_store {
             .log_delivery(log("f49", None, Some("timeout")))
             .await
             .unwrap();
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sub.status, WebhookSubscriptionStatus::Failed);
         assert!(
             store
@@ -605,8 +660,15 @@ mod sql_webhook_store {
                 .is_empty()
         );
 
-        store.reactivate_failed_subscription("sub-1").await.unwrap();
-        let sub = store.get_subscription("sub-1").await.unwrap().unwrap();
+        store
+            .reactivate_failed_subscription(&"sub-1".into())
+            .await
+            .unwrap();
+        let sub = store
+            .get_subscription(&"sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(sub.status, WebhookSubscriptionStatus::Active);
         assert_eq!(sub.consecutive_failures, 0);
 
@@ -620,7 +682,7 @@ mod sql_webhook_store {
             .unwrap();
         assert_eq!(
             store
-                .get_subscription("sub-1")
+                .get_subscription(&"sub-1".into())
                 .await
                 .unwrap()
                 .unwrap()
