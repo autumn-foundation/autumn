@@ -355,3 +355,207 @@ async fn fixture_buttons_are_disabled_so_they_never_act_on_the_shared_list() {
         );
     }
 }
+
+/// The GPUI client's CI smoke run draws `gpui/fixtures/screen.json`. It must be
+/// the screen this server really sends for the seed list, or the smoke run
+/// would draw a tree no server produces.
+#[tokio::test]
+async fn the_gpui_smoke_fixture_is_the_seed_screen() {
+    let client = client();
+    let response = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    response.assert_status(200);
+    let served: Value = response.json();
+    let fixture: Value = serde_json::from_str(include_str!("../../gpui/fixtures/screen.json"))
+        .expect("the fixture is JSON");
+    assert_eq!(
+        served, fixture,
+        "gpui/fixtures/screen.json is stale: write `GET /` (Accept: application/json) \
+         on a fresh server into it"
+    );
+}
+
+#[tokio::test]
+async fn generated_page_serves_html_and_json() {
+    let client = client();
+    let response = client
+        .get("/generated")
+        .header("accept", "text/html")
+        .send()
+        .await;
+    response
+        .assert_status(200)
+        .assert_header_contains("content-type", "text/html")
+        .assert_selector("#view-region-generated")
+        .assert_selector(
+            "#view-region-generated ul#view-list-gen-tasks li#view-item-gen-tasks_task-1",
+        )
+        .assert_selector(r#"meta[name="csrf-token"]"#)
+        .assert_attr(
+            "#view-region-generated li#view-item-gen-tasks_task-2 button",
+            "hx-post",
+            "/generated/action",
+        )
+        .assert_selector_count("#view-region-generated button", 5);
+    let html = response.text();
+    assert!(html.contains("Tasks (generated)"), "{html}");
+    assert!(
+        html.contains("3 of 4 open"),
+        "the app's summary host: {html}"
+    );
+    assert!(!html.contains("data-constela"), "{html}");
+    assert!(!html.contains("data-view"), "{html}");
+
+    let json = client
+        .get("/generated")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    json.assert_status(200)
+        .assert_header_contains("content-type", "application/json");
+    let text = json.text();
+    let view = autumn_view::wire::decode_view(&text, &autumn_view::wire::Limits::default())
+        .expect("the lowered tree decodes");
+    assert!(view.is_portable(), "no web-only markup: {text}");
+    assert!(
+        text.contains(r#""name":"task.toggle","fields":[["id","2"]]"#),
+        "{text}"
+    );
+    assert!(!text.contains(r#""name":"toggle""#), "{text}");
+}
+
+#[tokio::test]
+async fn generated_action_toggles_and_answers_the_regenerated_region() {
+    let client = client();
+    let token = token(&client).await;
+    let response = client
+        .post("/generated/action")
+        .header("hx-request", "true")
+        .header("x-csrf-token", &token)
+        .form("_action=task.toggle&f.id=2")
+        .send()
+        .await;
+    response
+        .assert_status(200)
+        .assert_header_contains("content-type", "text/html")
+        .assert_selector(r#"#view-region-generated[hx-swap-oob="outerHTML"]"#)
+        .assert_selector_count("[hx-swap-oob]", 1)
+        .assert_attr(
+            "#view-region-generated li#view-item-gen-tasks_task-2 button",
+            "hx-post",
+            "/generated/action",
+        );
+    let html = response.text();
+    assert!(html.contains("2 of 4 open"), "{html}");
+    assert!(
+        html.contains("Mark “Build the headless renderer” not done"),
+        "{html}"
+    );
+
+    // Over JSON, the outcome replaces the one region, and the change is
+    // stored for both screens.
+    let response = client
+        .post("/generated/action")
+        .header("accept", "application/json")
+        .header("x-csrf-token", &token)
+        .json(&serde_json::json!({ "name": "task.clear-done", "fields": [] }))
+        .send()
+        .await;
+    response.assert_status(200);
+    let outcome: Value = response.json();
+    assert_eq!(region_keys(&outcome), ["generated"]);
+    autumn_view::wire::decode_outcome(&response.text(), &autumn_view::wire::Limits::default())
+        .expect("the outcome decodes");
+    let root = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    assert!(root.text().contains("2 of 2 open"), "{}", root.text());
+}
+
+#[tokio::test]
+async fn generated_action_refuses_an_unoffered_action_with_403() {
+    let client = client();
+    let token = token(&client).await;
+    // `task.delete` is one of the app's actions, and the hand-written page
+    // offers it; the generated page does not.
+    let response = client
+        .post("/generated/action")
+        .header("accept", "application/json")
+        .header("x-csrf-token", &token)
+        .json(&serde_json::json!({ "name": "task.delete", "fields": [["id", "1"]] }))
+        .send()
+        .await;
+    response.assert_status(403);
+    // An offered action that does not decode is 422.
+    let response = client
+        .post("/generated/action")
+        .header("accept", "application/json")
+        .header("x-csrf-token", &token)
+        .json(&serde_json::json!({ "name": "task.toggle", "fields": [["id", "two"]] }))
+        .send()
+        .await;
+    response.assert_status(422);
+    // So is one written another way than the app writes it, or with a field
+    // the action does not take: no generated page carries either.
+    for fields in [
+        serde_json::json!([["id", "01"]]),
+        serde_json::json!([["id", "+1"]]),
+        serde_json::json!([["id", "1"], ["extra", "9"]]),
+    ] {
+        let response = client
+            .post("/generated/action")
+            .header("accept", "application/json")
+            .header("x-csrf-token", &token)
+            .json(&serde_json::json!({ "name": "task.toggle", "fields": fields }))
+            .send()
+            .await;
+        response.assert_status(422);
+    }
+    // A task that does not exist is still the handler's 404.
+    let response = client
+        .post("/generated/action")
+        .header("accept", "application/json")
+        .header("x-csrf-token", &token)
+        .json(&serde_json::json!({ "name": "task.toggle", "fields": [["id", "99"]] }))
+        .send()
+        .await;
+    response.assert_status(404);
+    let root = client
+        .get("/")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    assert!(root.text().contains("Write the ADR"), "nothing was deleted");
+}
+
+#[tokio::test]
+async fn generated_action_refuses_a_read_only_viewer() {
+    let client = client();
+    let token = token(&client).await;
+    let response = client
+        .post("/generated/action")
+        .header("accept", "application/json")
+        .header("x-csrf-token", &token)
+        .header(view_tasks_web::VIEWER_HEADER, "read-only")
+        .json(&serde_json::json!({ "name": "task.toggle", "fields": [["id", "2"]] }))
+        .send()
+        .await;
+    response.assert_status(403);
+
+    let read_only = client
+        .get("/generated")
+        .header("accept", "text/html")
+        .header(view_tasks_web::VIEWER_HEADER, "read-only")
+        .send()
+        .await;
+    read_only
+        .assert_status(200)
+        .assert_selector_count("#view-region-generated button", 5)
+        .assert_selector_count("#view-region-generated button[disabled]", 5);
+    assert!(read_only.text().contains("3 of 4 open"), "unchanged");
+}

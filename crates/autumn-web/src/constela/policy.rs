@@ -4,11 +4,9 @@
 //!
 //! A Constela document reaching this module was written by a language model,
 //! usually from a prompt a user typed. That makes it exactly as trustworthy as
-//! the request body in [`markdown::render_user_content`][uc] — the author is an
+//! the request body in `markdown::render_user_content` — the author is an
 //! attacker until proven otherwise — and this module is the counterpart of that
 //! path's allowlist, applied to a UI tree instead of prose.
-//!
-//! [uc]: crate::markdown::render_user_content
 //!
 //! # The guarantee
 //!
@@ -32,14 +30,14 @@
 //!    scheme. `javascript:`, `data:`, `vbscript:` and `file:` are rejected —
 //!    including obfuscated spellings such as `java\tscript:`.
 //! 4. **Text is escaped, never interpolated.** Every byte of document-derived
-//!    output goes through one of the renderer's two escape functions, and tag
-//!    and attribute *names* are written only after clearing the allowlists
-//!    above — so they are fixed strings from a fixed set rather than document
-//!    text at all. There is no other path from a document to raw HTML: the one
-//!    node that produces markup from text,
+//!    output goes through the escape function of the serializer in
+//!    [`tree`](super::tree), and tag and attribute *names* are written only
+//!    after clearing the allowlists above — so they are fixed strings from a
+//!    fixed set rather than document text at all. There is no other path from
+//!    a document to raw HTML: the one node that produces markup from text,
 //!    [`Node::Markdown`](super::ast::Node::Markdown), routes through
-//!    [`markdown::render_user_content`][uc]'s sanitizer. The enumeration of
-//!    every write is in the header of `src/constela/render.rs`.
+//!    `markdown::render_user_content`'s sanitizer. The enumeration of
+//!    every write is in the header of `src/constela/tree.rs`.
 //!
 //! Controls 1–3 are checked during validation and are therefore visible to the
 //! author as diagnostics; control 4 is structural and cannot be switched off.
@@ -47,7 +45,7 @@
 //! # Why the lists are fixed
 //!
 //! There is no per-document or per-app configuration here, for the same reason
-//! [`RICH_TEXT_ALLOWED_TAGS`](crate::markdown::RICH_TEXT_ALLOWED_TAGS) has
+//! `markdown::RICH_TEXT_ALLOWED_TAGS` has
 //! none: a guarantee that varies per call site is a guarantee nobody can state.
 //! One list, one behaviour, reasoned about once.
 
