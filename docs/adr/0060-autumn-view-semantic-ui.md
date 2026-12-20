@@ -208,7 +208,9 @@ flowchart TD
    `crates/autumn-web/tests/integration/constela.rs`. The fuzz target and
    `crates/autumn-web/tests/constela_memory.rs` keep passing (ADR 0025,
    constela retention accounting); they check for panics and peak memory,
-   not output.
+   not output. Step 1 keeps the tree under its own meter,
+   `max_nodes × STRUCT_PER_NODE + 4 × max_output_bytes`, which no document
+   inside the node and markup limits can reach (ADR 0025, amendment).
 2. Add host-component resolution behind an explicit registry the app opts
    into.
 3. Lower Constela to autumn-view. A generic `element` subtree becomes a `Raw`

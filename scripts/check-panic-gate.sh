@@ -194,6 +194,7 @@ REQUEST_PATH_MODULES=(
   crates/autumn-web/src/constela/eval.rs:constela
   crates/autumn-web/src/constela/validate.rs:constela
   crates/autumn-web/src/constela/render.rs:constela
+  crates/autumn-web/src/constela/tree.rs:constela
   crates/autumn-web/src/constela/dispatch.rs:constela
   crates/autumn-web/src/constela/budget.rs:constela
   crates/autumn-web/src/constela/path.rs:constela

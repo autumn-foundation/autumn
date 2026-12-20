@@ -66,6 +66,20 @@ pub enum RunnerStep {
         #[arg(long, default_value_t = 16)]
         gib: u32,
     },
+    /// Install `ssh` and `scp`, and with `--postgres` also `pg_dump` and
+    /// `pg_restore`, when one is missing. apt runs only then. It prints the
+    /// version of each tool.
+    ClientTools {
+        /// Also the `PostgreSQL` client tools.
+        #[arg(long)]
+        postgres: bool,
+    },
+    /// Start the Ledger plan server: `postgres:16-alpine` in Docker on port
+    /// 55432, with trust auth, and wait until it is ready.
+    ///
+    /// Most testcontainers run Postgres 11, which cannot
+    /// `EXPLAIN (GENERIC_PLAN)`. The capture asks this server for a plan.
+    LedgerPlanServer,
 }
 
 /// Each step of `cargo xtask nextest`.
@@ -171,6 +185,8 @@ pub fn runner(step: RunnerStep) -> Result<ExitCode> {
         RunnerStep::PgClient16 => pg_client_16()?,
         RunnerStep::DiskUsage => disk_usage(),
         RunnerStep::Swap { gib } => add_swap(gib)?,
+        RunnerStep::ClientTools { postgres } => client_tools(postgres)?,
+        RunnerStep::LedgerPlanServer => ledger_plan_server()?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -306,6 +322,91 @@ fn install_client_16() -> bool {
         return false;
     }
     ok(sudo().args(["apt-get", "install", "-y", "postgresql-client-16"]))
+}
+
+/// The apt packages that give each set of client tools.
+pub const CLIENT_PACKAGES: &[(&[&str], &str, bool)] = &[
+    (&["pg_dump", "pg_restore"], "postgresql-client", true),
+    (&["ssh", "scp"], "openssh-client", false),
+];
+
+/// The packages to install: each one with a missing tool. A Postgres
+/// package counts only with `postgres`.
+pub fn missing_packages(postgres: bool, has: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    CLIENT_PACKAGES
+        .iter()
+        .filter(|(_, _, pg)| postgres || !pg)
+        .filter(|(tools, _, _)| !tools.iter().all(|tool| has(tool)))
+        .map(|(_, package, _)| *package)
+        .collect()
+}
+
+/// Whether `tool` is a file in a directory of `path`, as `command -v`
+/// finds it.
+pub fn on_path(path: Option<&std::ffi::OsStr>, tool: &str) -> bool {
+    path.is_some_and(|path| std::env::split_paths(path).any(|dir| dir.join(tool).is_file()))
+}
+
+fn has_tool(tool: &str) -> bool {
+    on_path(std::env::var_os("PATH").as_deref(), tool)
+}
+
+fn client_tools(postgres: bool) -> Result<()> {
+    client_tools_with(postgres, has_tool, Path::new(""))
+}
+
+/// `client_tools` with the tools in `bin`. An empty `bin` finds them on
+/// `PATH`.
+fn client_tools_with(postgres: bool, has: impl Fn(&str) -> bool, bin: &Path) -> Result<()> {
+    let missing = missing_packages(postgres, has);
+    if !missing.is_empty() {
+        let sudo = || sh::cmd(bin.join("sudo")).echo();
+        sudo().args(["apt-get", "update"]).run()?;
+        sudo()
+            .args(["apt-get", "install", "-y"])
+            .args(&missing)
+            .run()?;
+    }
+    if postgres {
+        sh::cmd(bin.join("pg_dump")).arg("--version").echo().run()?;
+        sh::cmd(bin.join("pg_restore"))
+            .arg("--version")
+            .echo()
+            .run()?;
+    }
+    sh::cmd(bin.join("ssh")).arg("-V").echo().run()
+}
+
+/// The container of the Ledger plan server.
+pub const LEDGER_PLAN: &str = "ledger-plan";
+
+fn ledger_plan_server() -> Result<()> {
+    ledger_plan_server_with("docker", 60, std::time::Duration::from_secs(1))
+}
+
+/// Start the plan server with `docker`, and poll it `tries` times.
+fn ledger_plan_server_with(docker: &str, tries: u32, pause: std::time::Duration) -> Result<()> {
+    sh::cmd(docker)
+        .args(["run", "-d", "--name", LEDGER_PLAN, "-p", "55432:5432"])
+        .args([
+            "-e",
+            "POSTGRES_HOST_AUTH_METHOD=trust",
+            "postgres:16-alpine",
+        ])
+        .echo()
+        .run()?;
+    for _ in 0..tries {
+        let ready = sh::cmd(docker)
+            .args(["exec", LEDGER_PLAN, "pg_isready", "-U", "postgres", "-q"])
+            .quiet()
+            .success();
+        if matches!(ready, Ok(true)) {
+            return Ok(());
+        }
+        std::thread::sleep(pause);
+    }
+    println!("::error::the Ledger plan server did not start");
+    bail!("the Ledger plan server did not start")
 }
 
 fn disk_usage() {
@@ -688,6 +789,96 @@ mod tests {
         let host = pg_host(dir.path(), false, true);
         ensure_client_16(&host, || Some(16), || panic!("16 restores everywhere")).expect("ok");
         assert!(!dir.path().join("github_path").exists());
+    }
+
+    #[test]
+    fn on_path_finds_a_file_in_a_path_directory() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        std::fs::write(dir.path().join("ssh"), "").expect("write");
+        let path = std::env::join_paths([Path::new("/no/such/dir"), dir.path()]).expect("join");
+        assert!(on_path(Some(&path), "ssh"));
+        assert!(!on_path(Some(&path), "scp"));
+        assert!(!on_path(None, "ssh"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn client_tools_print_each_version_and_fail_on_a_broken_tool() {
+        use crate::journey::fixture::script;
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        for tool in ["pg_dump", "pg_restore", "ssh"] {
+            script(&dir.path().join(tool), "echo \"$0 $1\"");
+        }
+        client_tools_with(true, |_| true, dir.path()).expect("every tool runs");
+        client_tools_with(false, |_| true, dir.path()).expect("ssh runs");
+        script(&dir.path().join("pg_restore"), "exit 1");
+        assert!(client_tools_with(true, |_| true, dir.path()).is_err());
+        client_tools_with(false, |_| true, dir.path()).expect("no postgres tools");
+        let calls = dir.path().join("calls");
+        script(
+            &dir.path().join("sudo"),
+            &format!("echo \"$@\" >> '{}'", calls.display()),
+        );
+        client_tools_with(false, |tool| tool != "scp", dir.path()).expect("installs");
+        assert_eq!(
+            std::fs::read_to_string(&calls).expect("calls"),
+            "apt-get update\napt-get install -y openssh-client\n"
+        );
+        script(&dir.path().join("sudo"), "exit 100");
+        assert!(client_tools_with(false, |_| false, dir.path()).is_err());
+        assert!(has_tool("sh"));
+        assert!(!has_tool("no-such-tool-for-xtask"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_plan_server_waits_for_pg_isready() {
+        use crate::journey::fixture::script;
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let docker = dir.path().join("docker");
+        let calls = dir.path().join("calls");
+        script(
+            &docker,
+            &format!(
+                "echo \"$@\" >> '{}'; [ \"$1\" = run ] && exit 0; [ -f '{}' ] && exit 0; touch '{}'; exit 1",
+                calls.display(),
+                dir.path().join("ready").display(),
+                dir.path().join("ready").display()
+            ),
+        );
+        let docker = docker.display().to_string();
+        ledger_plan_server_with(&docker, 3, std::time::Duration::ZERO)
+            .expect("ready on the second poll");
+        let log = std::fs::read_to_string(&calls).expect("calls");
+        assert!(
+            log.starts_with("run -d --name ledger-plan -p 55432:5432"),
+            "{log}"
+        );
+        assert_eq!(
+            log.matches("exec ledger-plan pg_isready").count(),
+            2,
+            "{log}"
+        );
+        std::fs::remove_file(dir.path().join("ready")).expect("rm");
+        let error = ledger_plan_server_with(&docker, 1, std::time::Duration::ZERO)
+            .expect_err("never ready");
+        assert!(error.to_string().contains("did not start"), "{error}");
+        assert!(ledger_plan_server_with("/no/such/docker", 1, std::time::Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn missing_packages_name_each_package_with_a_missing_tool() {
+        let all = |_: &str| true;
+        assert!(missing_packages(true, all).is_empty());
+        let none = |_: &str| false;
+        assert_eq!(
+            missing_packages(true, none),
+            ["postgresql-client", "openssh-client"]
+        );
+        assert_eq!(missing_packages(false, none), ["openssh-client"]);
+        let no_restore = |tool: &str| tool != "pg_restore";
+        assert_eq!(missing_packages(true, no_restore), ["postgresql-client"]);
+        assert!(missing_packages(false, no_restore).is_empty());
     }
 
     #[test]
