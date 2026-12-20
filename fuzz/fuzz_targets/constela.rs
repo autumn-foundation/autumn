@@ -13,8 +13,12 @@ use autumn::constela::{Document, Limits, RenderContext};
 use libfuzzer_sys::fuzz_target;
 use serde_json::{Map, Value};
 
-/// Fixed headroom for one render: its allocation budget, its output, buffer
-/// growth slack, and escape copies. Same as `crates/autumn-web/tests/constela_memory.rs`.
+/// Fixed headroom for one render: its allocation budget, its evaluated tree
+/// (at most `max_nodes × STRUCT_PER_NODE + 4 × max_output_bytes`, about
+/// 30 MiB at the default limits; the largest real one measured peaks at about
+/// 25 MiB with its output), its output, buffer growth slack, and escape
+/// copies. Same as `crates/autumn-web/tests/constela_memory.rs`, which
+/// explains the tree's share.
 const FIXED: u64 = 40 * 1024 * 1024;
 
 /// Bytes the pipeline may use for each byte of input.

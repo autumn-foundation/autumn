@@ -115,8 +115,11 @@ The generated auth scaffold includes a `/reauth` endpoint that:
 ### Same-origin validation
 
 `return_to` is rejected if it:
-- Does not start with `/`, or
-- Starts with `//` (protocol-relative URL that would leave the origin).
+- Does not start with `/`,
+- Starts with `//` (protocol-relative URL that would leave the origin),
+- Contains a backslash (a browser reads `/\evil.example` as `//evil.example`), or
+- Contains an ASCII control byte (a browser removes tab and newline before it
+  parses a URL, so `/%09/evil.example` is `//evil.example`).
 
 ---
 
