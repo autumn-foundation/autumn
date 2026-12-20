@@ -1,0 +1,228 @@
+{
+  "kind": "stack",
+  "gap": "lg",
+  "children": [
+    {
+      "kind": "heading",
+      "level": "h1",
+      "text": "Tasks"
+    },
+    {
+      "kind": "region",
+      "key": "summary",
+      "child": {
+        "kind": "text",
+        "text": "3 of 4 open",
+        "tone": "muted"
+      }
+    },
+    {
+      "kind": "card",
+      "title": "Today",
+      "body": [
+        {
+          "kind": "region",
+          "key": "task-list",
+          "child": {
+            "kind": "list",
+            "key": "tasks",
+            "items": [
+              {
+                "key": "1",
+                "view": {
+                  "kind": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Write the ADR",
+                      "tone": "muted"
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Mark “Write the ADR” not done",
+                      "variant": "ghost",
+                      "action": {
+                        "name": "task.toggle",
+                        "fields": [
+                          [
+                            "id",
+                            "1"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Delete “Write the ADR”",
+                      "variant": "destructive",
+                      "action": {
+                        "name": "task.delete",
+                        "fields": [
+                          [
+                            "id",
+                            "1"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              {
+                "key": "2",
+                "view": {
+                  "kind": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Build the headless renderer",
+                      "tone": "default"
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Mark “Build the headless renderer” done",
+                      "variant": "ghost",
+                      "action": {
+                        "name": "task.toggle",
+                        "fields": [
+                          [
+                            "id",
+                            "2"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Delete “Build the headless renderer”",
+                      "variant": "destructive",
+                      "action": {
+                        "name": "task.delete",
+                        "fields": [
+                          [
+                            "id",
+                            "2"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              {
+                "key": "3",
+                "view": {
+                  "kind": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Render through autumn-ui",
+                      "tone": "default"
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Mark “Render through autumn-ui” done",
+                      "variant": "ghost",
+                      "action": {
+                        "name": "task.toggle",
+                        "fields": [
+                          [
+                            "id",
+                            "3"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Delete “Render through autumn-ui”",
+                      "variant": "destructive",
+                      "action": {
+                        "name": "task.delete",
+                        "fields": [
+                          [
+                            "id",
+                            "3"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              {
+                "key": "4",
+                "view": {
+                  "kind": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Draw it natively",
+                      "tone": "default"
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Mark “Draw it natively” done",
+                      "variant": "ghost",
+                      "action": {
+                        "name": "task.toggle",
+                        "fields": [
+                          [
+                            "id",
+                            "4"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Delete “Draw it natively”",
+                      "variant": "destructive",
+                      "action": {
+                        "name": "task.delete",
+                        "fields": [
+                          [
+                            "id",
+                            "4"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "footer": [
+        {
+          "kind": "region",
+          "key": "clear-done",
+          "child": {
+            "kind": "button",
+            "label": "Clear done",
+            "variant": "secondary",
+            "action": {
+              "name": "task.clear-done",
+              "fields": []
+            },
+            "disabled": false
+          }
+        }
+      ]
+    }
+  ]
+}

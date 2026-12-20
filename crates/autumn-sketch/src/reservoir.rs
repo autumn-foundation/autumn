@@ -171,6 +171,11 @@ impl<T> Reservoir<T> {
     /// Folds `other` in, so this reservoir is a uniform sample of both
     /// streams together, as if every item had been offered to it.
     ///
+    /// Which items survive is a random draw from this reservoir's own
+    /// generator. Two reservoirs built [`with_seed`](Self::with_seed) and the
+    /// same seed merge the same inputs to the same sample; with other seeds
+    /// the sample differs, and each is uniform.
+    ///
     /// # Errors
     ///
     /// [`CapacityMismatch`] when the capacities differ; nothing changes.
