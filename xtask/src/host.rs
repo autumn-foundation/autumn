@@ -53,6 +53,19 @@ pub enum RunnerStep {
     /// Print the free disk of `RUNNER_TEMP` and the size of
     /// `CARGO_TARGET_DIR`. It never fails.
     DiskUsage,
+    /// Add a swap file before a build that can pass the runner's memory.
+    ///
+    /// A GitHub-hosted Linux runner has 16 GiB of memory. The instrumented
+    /// link of the largest test binaries can pass it. The kernel then stops
+    /// the runner agent, and the job ends with "The runner has received a
+    /// shutdown signal" and no error from cargo. Swap lets the link finish.
+    /// A self-hosted runner, and a host that is not Linux, keeps its own
+    /// memory setup.
+    Swap {
+        /// The size of the swap file, in GiB.
+        #[arg(long, default_value_t = 16)]
+        gib: u32,
+    },
 }
 
 /// Each step of `cargo xtask nextest`.
@@ -157,6 +170,7 @@ pub fn runner(step: RunnerStep) -> Result<ExitCode> {
         }
         RunnerStep::PgClient16 => pg_client_16()?,
         RunnerStep::DiskUsage => disk_usage(),
+        RunnerStep::Swap { gib } => add_swap(gib)?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -317,6 +331,45 @@ fn free_disk_linux(light: bool) -> Result<()> {
     Ok(())
 }
 
+/// The swap file that [`RunnerStep::Swap`] adds.
+pub const SWAP_FILE: &str = "/swapfile-xtask";
+
+/// The commands that add a swap file of `gib` GiB at `path`.
+pub fn swap_commands(path: &str, gib: u32) -> Vec<Vec<String>> {
+    let size = format!("{gib}G");
+    [
+        vec!["fallocate", "-l", size.as_str(), path],
+        vec!["chmod", "600", path],
+        vec!["mkswap", path],
+        vec!["swapon", path],
+    ]
+    .into_iter()
+    .map(|cmd| cmd.into_iter().map(str::to_owned).collect())
+    .collect()
+}
+
+/// Whether [`RunnerStep::Swap`] changes this host.
+pub const fn swap_applies(linux: bool, hosted: bool, gib: u32) -> bool {
+    linux && hosted && gib > 0
+}
+
+fn add_swap(gib: u32) -> Result<()> {
+    let hosted = std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted");
+    if !swap_applies(cfg!(target_os = "linux"), hosted, gib) {
+        println!("swap: not a GitHub-hosted Linux runner, nothing to do");
+        return Ok(());
+    }
+    if Path::new(SWAP_FILE).exists() {
+        println!("swap: {SWAP_FILE} exists already");
+    } else {
+        for cmd in swap_commands(SWAP_FILE, gib) {
+            sudo().args(cmd).run()?;
+        }
+    }
+    let _ = sh::cmd("free").arg("-h").echo().run();
+    Ok(())
+}
+
 /// Expands a leading `~` and `$RUNNER_TOOL_CACHE` in an entry of
 /// [`MACOS_UNUSED`]. An entry whose variable is unset is skipped.
 pub fn expand(entry: &str, home: Option<&Path>, tool_cache: Option<&Path>) -> Option<PathBuf> {
@@ -470,12 +523,53 @@ mod tests {
             #[command(subcommand)]
             step: RunnerStep,
         }
-        for name in ["free-disk", "pg-client-16", "disk-usage"] {
+        for name in ["free-disk", "pg-client-16", "disk-usage", "swap"] {
             assert!(
                 Cli::try_parse_from(["runner", name]).is_ok(),
                 "`cargo xtask runner {name}` must parse: a workflow calls it"
             );
         }
+    }
+
+    #[test]
+    fn swap_makes_a_private_file_and_turns_it_on() {
+        let cmds = swap_commands("/swapfile-test", 16);
+        let joined: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
+        assert_eq!(
+            joined,
+            [
+                "fallocate -l 16G /swapfile-test",
+                "chmod 600 /swapfile-test",
+                "mkswap /swapfile-test",
+                "swapon /swapfile-test",
+            ]
+        );
+    }
+
+    #[test]
+    fn swap_changes_only_a_github_hosted_linux_runner() {
+        assert!(swap_applies(true, true, 16));
+        assert!(
+            !swap_applies(true, false, 16),
+            "self-hosted keeps its setup"
+        );
+        assert!(!swap_applies(false, true, 16), "not Linux");
+        assert!(!swap_applies(true, true, 0), "a zero size adds nothing");
+    }
+
+    #[test]
+    fn swap_defaults_to_16_gib() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            step: RunnerStep,
+        }
+        let cli = Cli::try_parse_from(["runner", "swap"]).expect("parses");
+        assert!(matches!(cli.step, RunnerStep::Swap { gib: 16 }));
+        let cli = Cli::try_parse_from(["runner", "swap", "--gib", "8"]).expect("parses");
+        assert!(matches!(cli.step, RunnerStep::Swap { gib: 8 }));
     }
 
     fn pg_host(dir: &Path, with_restore: bool, hosted: bool) -> PgHost {
