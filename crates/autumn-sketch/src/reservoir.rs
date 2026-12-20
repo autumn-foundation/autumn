@@ -338,10 +338,13 @@ fn at_most(population: u64, marked: u64, n: u64, k: u64) -> f64 {
     } else {
         (k.saturating_add(1), highest)
     };
-    let mut log_term = ln_choose(marked, first)
-        + ln_choose(population.saturating_sub(marked), n.saturating_sub(first))
-        - ln_choose(population, n);
-    let (pop, m, n) = (population as f64, marked as f64, n as f64);
+    let mut log_term = ln_pmf(population, marked, n, first);
+    // `N - M` is taken in integers: as floats, two huge counts would cancel.
+    let (rest, m, n) = (
+        population.saturating_sub(marked) as f64,
+        marked as f64,
+        n as f64,
+    );
     let mut sum = 0.0_f64;
     let mut x = first;
     loop {
@@ -350,50 +353,38 @@ fn at_most(population: u64, marked: u64, n: u64, k: u64) -> f64 {
             break;
         }
         let xf = x as f64;
-        log_term += ((m - xf) * (n - xf) / ((xf + 1.0) * (pop - m - n + xf + 1.0))).ln();
+        log_term += ((m - xf) * (n - xf) / ((xf + 1.0) * (rest - n + xf + 1.0))).ln();
         x = x.saturating_add(1);
     }
     let sum = sum.clamp(0.0, 1.0);
     if below { sum } else { 1.0 - sum }
 }
 
-/// `ln C(a, b)`. Exact term by term for a small `b` (or `a - b`), which is
-/// precise even for a huge `a`; by the log-gamma function past that.
+/// `ln P(X = x)` for the hypergeometric `X` of [`at_most`], with `x` in its
+/// support.
+///
+/// `C(M, x) C(N - M, n - x) / C(N, n)` is written as `C(n, x)` times `n`
+/// ratios of falling factors, each in `0..=1`, so no two huge logarithms are
+/// subtracted: it stays precise for any stream count, in `O(n)`.
 #[allow(clippy::cast_precision_loss)]
-fn ln_choose(a: u64, b: u64) -> f64 {
-    let b = b.min(a.saturating_sub(b));
-    if b <= 4_096 {
-        let mut sum = 0.0;
-        for i in 0..b {
-            sum += (a.saturating_sub(i) as f64 / i.saturating_add(1) as f64).ln();
-        }
-        return sum;
+fn ln_pmf(population: u64, marked: u64, n: u64, x: u64) -> f64 {
+    let rest = population.saturating_sub(marked);
+    let mut sum = 0.0_f64;
+    // `C(n, x)`, over the shorter side.
+    let short = x.min(n.saturating_sub(x));
+    for i in 0..short {
+        sum += (n.saturating_sub(i) as f64 / i.saturating_add(1) as f64).ln();
     }
-    let (a, b) = (a as f64, b as f64);
-    ln_gamma(a + 1.0) - ln_gamma(b + 1.0) - ln_gamma(a - b + 1.0)
-}
-
-/// `ln Γ(x)` for `x >= 1` (Lanczos, g = 7), to about 15 significant digits.
-fn ln_gamma(x: f64) -> f64 {
-    const COEFFICIENTS: [f64; 8] = [
-        676.520_368_121_885_1,
-        -1_259.139_216_722_402_8,
-        771.323_428_777_653_1,
-        -176.615_029_162_140_6,
-        12.507_343_278_686_905,
-        -0.138_571_095_265_720_12,
-        9.984_369_578_019_572e-6,
-        1.505_632_735_149_311_6e-7,
-    ];
-    let x = x - 1.0;
-    let mut series = 0.999_999_999_999_809_9;
-    let mut offset = 1.0;
-    for coefficient in COEFFICIENTS {
-        series += coefficient / (x + offset);
-        offset += 1.0;
+    // `M (M - 1) … (M - x + 1) / (N (N - 1) … (N - x + 1))`.
+    for i in 0..x {
+        sum += (marked.saturating_sub(i) as f64 / population.saturating_sub(i) as f64).ln();
     }
-    let t = x + 7.5;
-    (x + 0.5).mul_add(t.ln(), 0.5 * std::f64::consts::TAU.ln()) - t + series.ln()
+    // `(N - M) … (N - M - (n - x) + 1) / ((N - x) … (N - n + 1))`.
+    let below = population.saturating_sub(x);
+    for j in 0..n.saturating_sub(x) {
+        sum += (rest.saturating_sub(j) as f64 / below.saturating_sub(j) as f64).ln();
+    }
+    sum
 }
 
 /// A fixed-size uniform sample of a stream. See the [module docs](self).
@@ -1206,18 +1197,27 @@ mod tests {
     }
 
     #[test]
-    fn ln_gamma_matches_factorials() {
-        let mut factorial = 1.0_f64;
-        for n in 1..30_u32 {
-            factorial *= f64::from(n);
-            let got = ln_gamma(f64::from(n) + 1.0);
-            assert!((got - factorial.ln()).abs() < 1e-9, "{n}! : {got}");
-        }
-        // Past the term-by-term cut-off the two forms of ln C agree.
-        let by_terms: f64 = (0..5_000_u32)
-            .map(|i| (f64::from(1_000_000 - i) / f64::from(i + 1)).ln())
-            .sum();
-        assert!((ln_choose(1_000_000, 5_000) - by_terms).abs() / by_terms < 1e-10);
+    fn a_huge_stream_with_a_large_sample_keeps_its_interval() {
+        // 2,500 of 5,000 sampled items match, from a stream of 10^16: the
+        // share is 0.5 within about ±0.014, however long the stream.
+        let items: Vec<bool> = (0..5_000).map(|i| i % 2 == 0).collect();
+        let reservoir =
+            Reservoir::from_sample_with_seed(5_000, 10_000_000_000_000_000, items, 1).unwrap();
+        let (low, high) = reservoir.share(|&hit| hit).interval(0.95);
+        assert!((0.484..0.488).contains(&low), "low {low}");
+        assert!((0.512..0.516).contains(&high), "high {high}");
+    }
+
+    #[test]
+    fn ln_pmf_is_precise_for_huge_streams() {
+        // With N far above n the hypergeometric is the binomial:
+        // P(X = 1) for n = 2 and M / N = 1 / 2 is 1 / 2.
+        let n = 10_000_000_000_000_000_u64;
+        let p = ln_pmf(n, n / 2, 2, 1).exp();
+        assert!((p - 0.5).abs() < 1e-12, "{p}");
+        // And a sum of the whole support is 1.
+        let total: f64 = (0..=50).map(|x| ln_pmf(n, n / 5, 50, x).exp()).sum();
+        assert!((total - 1.0).abs() < 1e-9, "{total}");
     }
 
     #[test]
