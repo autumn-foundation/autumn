@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/sync_offline_session
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 49,426
+blocks allocated: 272
+peak live bytes (whole run): 1,195,996
+
+         bytes      blocks  site
+
+        12,695           7  sqlite3MemMalloc
+         5,748          30  autumn_web::sync::store::replace_pending
+         3,822          23  <autumn_web::sync::protocol::PullResponse as serde_core::de::Deserialize>::deserialize
+         2,976          16  autumn_web::sync::store::upsert_remote_row
+         2,909          15  autumn_web::sync::store::upsert_row
+         2,516          30  autumn_web::sync::store::apply_remote_rows_inner
+         2,318          17  <autumn_web::sync::server::MemorySyncBackend as autumn_web::sync::server::SyncBackend>::pull_since
+         2,294           0  <hyper::proto::h1::io::Buffered>::poll_read_from_io
+         1,856          21  autumn_web::sync::store::base_version_for
+         1,278          19  <autumn_web::sync::store::SyncStore>::write_local
+         1,235           6  <autumn_web::sync::store::SyncStore>::pending_changes
+         1,147           0  <autumn_web::sync::server::build_router::{closure#1} as axum::handler::Handler>::call::{closure#0}
+         1,145           6  <autumn_web::sync::server::MemorySyncBackend as autumn_web::sync::server::SyncBackend>::apply_push
+         1,097           1  <autumn_web::sync::engine::SyncEngine>::push_pending::{closure#0}
+           852           7  autumn_web::sync::store::rebase_surviving_pending
+           705           8  autumn_web::sync::server::row_from_change
+           619           0  <http_body_util::util::BufList as bytes::buf::buf_impl::Buf>::copy_to_bytes
+           581           6  autumn_web::sync::store::record_acked_version
+           569           1  <<serde_json::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor as serde_core::de::Visitor>::visit_map
+           468           4  <autumn_web::sync::store::SyncStore>::list

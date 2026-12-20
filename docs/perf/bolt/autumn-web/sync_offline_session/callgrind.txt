@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/sync_offline_session
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+          70,487    7.7%  sqlite3RunParser
+          48,072    5.2%  yy_reduce.isra.0
+          29,396    3.2%  walChecksumBytes
+          29,060    3.2%  sqlite3VdbeExec
+          24,608    2.7%  sqlite3GetToken
+          21,423    2.3%  __memcpy_avx_unaligned_erms
+          19,985    2.2%  resolveExprStep
+          16,925    1.8%  sqlite3ColumnIndex
+          16,752    1.8%  _int_free
+          15,703    1.7%  sqlite3VdbeRecordCompareWithSkip
+          15,558    1.7%  keywordCode.constprop.0
+          15,439    1.7%  findElementWithHash.constprop.0
+          14,670    1.6%  _int_malloc
+          13,559    1.5%  sqlite3_str_vappendf
+          13,531    1.5%  pthread_mutex_lock@@GLIBC_2.2.5
+          13,154    1.4%  malloc
+          12,726    1.4%  serde_json::ser::format_escaped_str
+          11,215    1.2%  pthread_mutex_unlock@@GLIBC_2.2.5
+          10,523    1.1%  vdbeRecordCompareString
+          10,105    1.1%  __memcmp_avx2_movbe
+           9,472    1.0%  sqlite3WhereBegin
+           8,722    0.9%  tokenExpr
+           8,391    0.9%  free
+           8,079    0.9%  sqlite3GenerateConstraintChecks
+           7,439    0.8%  sqlite3BtreeIndexMoveto
+           7,179    0.8%  sqlite3DbMallocRawNN
+           6,900    0.8%  sqlite3Insert
+           6,852    0.7%  sqlite3ExprCodeTarget
+           6,349    0.7%  sqlite3VdbeDelete
+           6,144    0.7%  core::str::converts::from_utf8
+
+         919,865  100.0%  TOTAL

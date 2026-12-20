@@ -165,6 +165,15 @@ dhat_n = 200
 
 [[workload]]
 package = "autumn-web"
+bench = "sync_offline_session"
+features = ["offline-sync"]
+mode = "marginal"
+args = ["--notes", "{n}"]
+callgrind_n = 500
+dhat_n = 200
+
+[[workload]]
+package = "autumn-web"
 bench = "experiment_assign"
 mode = "marginal"
 args = ["--assigns", "{n}"]

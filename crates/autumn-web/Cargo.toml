@@ -806,6 +806,14 @@ name = "job_sqlite_drain"
 harness = false
 required-features = ["sqlite"]
 
+# Offline-first client session for profilers: SyncStore writes, then
+# SyncEngine push and pull against the sync router on loopback. No database
+# server needed. See the file header.
+[[bench]]
+name = "sync_offline_session"
+harness = false
+required-features = ["offline-sync"]
+
 [[bench]]
 name = "experiment_assign"
 harness = false
