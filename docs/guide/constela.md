@@ -57,8 +57,8 @@ describe a renderable UI is malformed input, the same class of fault a
 ## The pipeline
 
 ```text
- JSON  ──parse──▶  Program  ──validate──▶  Document  ──render──▶  Markup
-        limits              references,               escaping,
+ JSON  ──parse──▶  Program  ──validate──▶  Document  ──evaluate──▶  EvaluatedUi  ──write──▶  Markup
+        limits              references,               policy,                   escaping
         depth               allowlists,               id prefixing,
         size                shapes                    render limits
 ```
@@ -68,6 +68,14 @@ and `from_program`, for a `Program` you already have — go through validation,
 and there is no third, so holding a `Document` is a proof that the checks ran. A
 function taking one never has to ask whether the names in it resolve or whether
 its tags are allowed.
+
+`Document::render` runs the last two. `Document::evaluate` stops after the
+first: it returns the evaluated tree (`constela::tree`), with every loop,
+branch and component expanded and every check made, and the same diagnostics a
+render gives. An element in it holds its final tag and attribute values and
+its event bindings, structured: event, action name and payload JSON.
+`EvaluatedUi::to_rendered` writes the tree, byte for byte as `render` does.
+Read the tree to render a document somewhere other than a browser.
 
 ## The safety guarantee
 
@@ -98,10 +106,11 @@ otherwise. Four **independent** controls are applied, all of them:
    Literal URLs are checked during validation, and **every computed URL is
    checked again at render time**, where its value is finally known.
 4. **Text is escaped, never interpolated.** Every byte of document-derived
-   output goes through one of the renderer's two escape functions — one for
-   text, one for attribute values, which are always written inside double
-   quotes. Tag and attribute *names* are only ever written after passing the
-   allowlists above, so they are fixed strings from a fixed set. There is no
+   output goes through the serializer's escape function, which escapes
+   `&`, `<`, `>`, `"` and `'` in text and attribute values alike; attribute
+   values are always written inside double quotes. Tag and attribute *names*
+   are only ever written after passing the allowlists above, so they are
+   fixed strings from a fixed set. There is no
    other path from a document to the page: the one node that yields markup
    rather than text, `markdown`, is rendered through
    `markdown::render_user_content` — the same allowlist sanitizer the
@@ -377,6 +386,17 @@ does not copy it, and does not charge the budget. A copy costs about its JSON
 size, for example `set t = state(blob)`. A number or a list shown as text
 costs the text it makes. The module `constela::budget` holds this one
 budget. Each new path that keeps bytes must charge it (issue #2626).
+
+A render builds the evaluated tree before it writes any markup, and the tree
+has its own meter, sized from the two limits above: the most fixed structure
+one node can keep (296 bytes on a 64-bit target) for each node `max_nodes`
+allows, plus four bytes for each byte `max_output_bytes` allows. That is
+about 30 MiB at the defaults. Each node, attribute, event binding and string
+charges the bytes its allocation takes. No construct keeps more than four
+bytes of tree for each byte of markup it writes, beyond its fixed structure,
+so a document inside the node and markup limits is inside the tree's: no
+document that rendered before the tree existed fails because of it, under
+any `RenderLimits`. The proof is on `TreeBytes` in `constela::budget`.
 
 Two more bounds apply at validation. A portal `target` is at most 256 bytes. A
 failed validation reports at most 256 faults (`MAX_DIAGNOSTICS`), and then one

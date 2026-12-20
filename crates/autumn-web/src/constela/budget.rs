@@ -7,14 +7,18 @@
 //! a path that does not. They do not prove that each path charges. See
 //! `docs/adr/0025-constela-retention-accounting.md`.
 //!
-//! Two byte meters, because they bound two different things:
+//! Three byte meters, because they bound three different things:
 //!
 //! - [`Budget`]: values that the evaluator builds or copies, and values a
 //!   render keeps outside its markup (metadata, payloads, portal targets,
 //!   ids).
 //! - [`Output`]: markup bytes, for the body and every portal together.
+//! - [`TreeBytes`]: the evaluated view a render builds before it writes any
+//!   markup: its nodes, attributes and bindings, and the text they hold. It
+//!   is sized from the node and markup limits so that it never trips before
+//!   one of them does.
 //!
-//! A third meter, fuel, bounds work and not bytes. See [`Budget::burn`].
+//! One more meter, fuel, bounds work and not bytes. See [`Budget::burn`].
 
 // autumn-panic-gate: request-path module — it parses, validates and renders a
 // document written by a language model, so every panic in it is reachable by
@@ -44,6 +48,7 @@ use serde_json::Value;
 
 use super::error::{ConstelaError, Diagnostic, codes};
 use super::path::Path;
+use super::tree::{Element, EvaluatedPortal, EventBinding, Island, Node};
 
 /// The nominal bytes one value slot costs, before its contents.
 ///
@@ -263,8 +268,9 @@ impl std::io::Write for ChargingWriter<'_> {
 
 /// Bytes of markup that one render may write, across all its buffers.
 ///
-/// One meter for the body and every portal. Each buffer writes through
-/// [`Self::write`], so the total is exact and needs no per-buffer arithmetic.
+/// One meter for the body and every portal. Evaluation spends each byte the
+/// evaluated view will be written as, in the order the markup is written, so
+/// a render fails at the same node whether or not the markup exists yet.
 #[derive(Debug)]
 pub struct Output {
     written: Cell<usize>,
@@ -303,12 +309,174 @@ impl Output {
         Ok(())
     }
 
-    /// Append `text` to `out`. The only way markup reaches a buffer.
-    pub fn write(&self, out: &mut String, text: &str, path: Path<'_>) -> Result<(), ConstelaError> {
-        self.check(text.len(), path)?;
-        self.written
-            .set(self.written.get().saturating_add(text.len()));
-        out.push_str(text);
+    /// Spend `bytes` of markup, or fail with [`codes::RENDER_LIMIT`] at
+    /// `path` and spend nothing.
+    pub fn spend(&self, bytes: usize, path: Path<'_>) -> Result<(), ConstelaError> {
+        self.check(bytes, path)?;
+        self.written.set(self.written.get().saturating_add(bytes));
+        Ok(())
+    }
+}
+
+/// The bytes of one node's slot in the list that holds it.
+pub const NODE_BYTES: usize = size_of::<Node>();
+
+/// The fixed structure an element keeps: its slot, and the boxed
+/// [`Element`].
+pub const ELEMENT_STRUCT: usize = NODE_BYTES.saturating_add(size_of::<Element>());
+
+/// The fixed structure a `code` node keeps: the `pre` and `code` elements
+/// it is written as, and the slot of its text.
+pub const CODE_STRUCT: usize = ELEMENT_STRUCT.saturating_mul(2).saturating_add(NODE_BYTES);
+
+/// The fixed structure an island keeps: its slot, and the boxed [`Island`].
+pub const ISLAND_STRUCT: usize = NODE_BYTES.saturating_add(size_of::<Island>());
+
+/// The fixed structure a portal keeps: its [`EvaluatedPortal`] record, and
+/// its target, which validation caps at
+/// [`MAX_PORTAL_TARGET_BYTES`](super::policy::MAX_PORTAL_TARGET_BYTES).
+pub const PORTAL_STRUCT: usize =
+    size_of::<EvaluatedPortal>().saturating_add(super::policy::MAX_PORTAL_TARGET_BYTES);
+
+/// The most fixed structure one counted node can add to the evaluated view.
+///
+/// The largest of [`ELEMENT_STRUCT`], [`CODE_STRUCT`], [`ISLAND_STRUCT`],
+/// [`PORTAL_STRUCT`] and [`NODE_BYTES`] (a text or `markdown` node). On a
+/// 64-bit target that is the portal's, 296 bytes. See [`TreeBytes`].
+pub const STRUCT_PER_NODE: usize = max(
+    max(ELEMENT_STRUCT, CODE_STRUCT),
+    max(max(ISLAND_STRUCT, PORTAL_STRUCT), NODE_BYTES),
+);
+
+/// The bytes one event binding keeps besides its strings.
+pub const BINDING_STRUCT: usize = size_of::<EventBinding>();
+
+/// Bytes the evaluated view may keep, beyond its fixed structure, for each
+/// byte of markup a render spends.
+///
+/// The largest ratio of kept bytes to markup bytes is an event binding's
+/// with a one-byte event and an empty action: 65 bytes of view (the 64-byte
+/// [`EventBinding`] and the event) for 19 of markup
+/// (` data-constela-on-e`), 65 / 19 ≈ 3.42. Validation requires an action
+/// name, so no real binding gets that close: with a one-byte action it is
+/// 66 / 23. An attribute keeps at most 3 bytes for each byte it writes,
+/// whatever its name. Four covers all of them. See [`TreeBytes`].
+pub const TREE_BYTES_PER_OUTPUT_BYTE: usize = 4;
+
+const fn max(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
+
+/// Bytes the evaluated view of one render may keep:
+/// `max_nodes × STRUCT_PER_NODE + TREE_BYTES_PER_OUTPUT_BYTE ×
+/// max_output_bytes`, saturating.
+///
+/// Every node, attribute, binding and string of the view is charged here at
+/// the bytes its allocation asks for: no `String` or `Vec` with spare
+/// capacity stays in the view. Allocator overhead is not counted. The
+/// title and metadata are not part of the view; they are on the [`Budget`].
+///
+/// # Why this meter never trips
+///
+/// Each counted node charges this meter at most once, after the node meter
+/// counted it and after the output meter spent its markup. The charge is
+/// fixed structure plus variable bytes. In the table, `n` and `v` are an
+/// attribute's name and value bytes, `len(x)` is the 1 to 10 bytes its
+/// packed table takes to write the length `x` (1 under 128, and never more
+/// than `x` for `x ≥ 1`), and `k` is the element's attribute count:
+///
+/// | Construct | Structure (64-bit) | Variable bytes kept | Markup spent first |
+/// | --- | --- | --- | --- |
+/// | element | slot + [`Element`]: 24 + 96 = 120 | attributes: `len(k)`, then per attribute `n + v + len(n) + len(v)` | per attribute ` name`, or ` name="value"` escaped: ≥ 1 + n + v |
+/// | | | per binding: 64 + event + action + payload | ` data-constela-on-event`, then `="action"` when there is one: ≥ 18 + event + action, and ` data-constela-payload-event="payload"`: ≥ 26 + event + payload |
+/// | | | `ref`: its bytes | ` data-constela-ref`, then `="ref"`: ≥ 18 + ref |
+/// | `code` | `pre` and `code`: 2 × 120, and the text's slot: 24, only when there is text; 264 at most | class: `len(1) + len(5) + len(9 + language)` + 5 + 9 + language = 17 + language; text: its bytes | ` class="language-…"`: 18 + language; text escaped: ≥ its bytes |
+/// | island | slot + [`Island`]: 24 + 40 = 64 | id | the wrapper with the id escaped: ≥ 55 + id |
+/// | text | slot: 24 | text | text escaped: ≥ text |
+/// | `markdown` | slot: 24 | sanitized HTML | the same bytes |
+/// | portal | [`EvaluatedPortal`] + target: 40 + ≤ 256 = 296 | none | none |
+/// | `if`, `each`, `component`, `slot`, boundaries | none | none | none |
+///
+/// A portal writes no markup of its own, so its target is structure: a
+/// [`Document`](super::Document) is always validated, and validation caps a
+/// target at [`MAX_PORTAL_TARGET_BYTES`](super::policy::MAX_PORTAL_TARGET_BYTES).
+///
+/// Structure is at most [`STRUCT_PER_NODE`] per counted node. Variable bytes
+/// are at most [`TREE_BYTES_PER_OUTPUT_BYTE`] times the markup the same
+/// construct spent:
+///
+/// - attributes: `len(x) ≤ 1 + x`, and `len(k) ≤ k` gives each attribute at
+///   most one byte of count, so each keeps at most
+///   `n + v + (1 + n) + (1 + v) + 1 = 3 + 2n + 2v ≤ 3 × (1 + n + v)`: three
+///   bytes per markup byte, for a name of any length;
+/// - a binding: `64 + e + a ≤ 4 × (18 + e + a)` for any event and action,
+///   with 65 / 19 the worst (see [`TREE_BYTES_PER_OUTPUT_BYTE`]); a payload
+///   `p ≤ 26 + e + p`, and a `ref` `r ≤ 18 + r`;
+/// - the `code` class keeps fewer bytes than it writes, and text, ids and
+///   sanitized markup keep at most what they write.
+///
+/// The markup of different constructs is disjoint, so after `N` nodes and
+/// `O` bytes of markup the view holds at most `N × STRUCT_PER_NODE + 4 × O`.
+/// The node meter keeps `N ≤ max_nodes`, the output meter keeps
+/// `O ≤ max_output_bytes`, and both have passed when the charge is made, so
+/// the charge is within this limit.
+///
+/// While that inequality holds, no document reaches this meter's error: a
+/// render that fails, fails on the node, output or allocation meter, at the
+/// same place as before the view existed. The meter stays as a check on the
+/// inequality, which a new field or a new construct could break. The unit
+/// tests pin every size and ratio above, and the render tests compare each
+/// charge with the bytes the finished view holds.
+///
+/// At the default limits the view is at most 50 000 × 296 + 4 × 4 MiB =
+/// 31 577 216 bytes. While a list of nodes is being built its `Vec` can also
+/// hold up to its length again in spare capacity, which goes when the list
+/// is boxed.
+#[derive(Debug)]
+pub struct TreeBytes {
+    remaining: Cell<usize>,
+    limit: usize,
+}
+
+impl TreeBytes {
+    /// The meter for a render under `max_nodes` and `max_output_bytes`.
+    pub const fn new(max_nodes: usize, max_output_bytes: usize) -> Self {
+        let limit = max_nodes
+            .saturating_mul(STRUCT_PER_NODE)
+            .saturating_add(max_output_bytes.saturating_mul(TREE_BYTES_PER_OUTPUT_BYTE));
+        Self {
+            remaining: Cell::new(limit),
+            limit,
+        }
+    }
+
+    /// The bytes this meter allows in all.
+    #[cfg(test)]
+    pub const fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// The bytes charged so far.
+    #[cfg(test)]
+    pub const fn spent(&self) -> usize {
+        self.limit.saturating_sub(self.remaining.get())
+    }
+
+    /// Spend `bytes`, or fail with [`codes::RENDER_LIMIT`] at `path` and
+    /// spend nothing.
+    pub fn charge(&self, bytes: usize, path: Path<'_>) -> Result<(), ConstelaError> {
+        let remaining = self.remaining.get();
+        if bytes > remaining {
+            return Err(ConstelaError::Render(Diagnostic::new(
+                path.to_string(),
+                codes::RENDER_LIMIT,
+                format!(
+                    "the evaluated view keeps more than its {}-byte budget",
+                    self.limit
+                ),
+            )));
+        }
+        self.remaining.set(remaining.saturating_sub(bytes));
         Ok(())
     }
 }
@@ -429,19 +597,186 @@ mod tests {
     #[test]
     fn output_counts_every_buffer_against_one_limit() {
         let output = Output::new(8);
-        let mut body = String::new();
-        let mut portal = String::new();
-        output
-            .write(&mut body, "abcd", Path::root("a"))
-            .expect("fits");
-        output
-            .write(&mut portal, "efgh", Path::root("b"))
-            .expect("fits exactly");
-        output
-            .write(&mut body, "i", Path::root("c"))
-            .expect_err("over");
-        assert_eq!(body, "abcd");
-        assert_eq!(portal, "efgh");
+        // The body's bytes, then a portal's.
+        output.spend(4, Path::root("a")).expect("fits");
+        output.spend(4, Path::root("b")).expect("fits exactly");
+        let err = output.spend(1, Path::root("c")).expect_err("over");
+        assert_eq!(err.diagnostics()[0].code, codes::RENDER_LIMIT);
+        assert_eq!(err.diagnostics()[0].path, "c");
+        assert_eq!(output.remaining(), 0);
+    }
+
+    #[test]
+    fn a_failed_spend_spends_nothing() {
+        let output = Output::new(8);
+        output.spend(9, Path::root("a")).expect_err("over");
+        output.spend(8, Path::root("b")).expect("all of it is left");
+    }
+
+    #[test]
+    fn the_tree_meter_fails_past_its_limit_and_a_failed_charge_spends_nothing() {
+        // One node and 2 bytes of markup.
+        let tree = TreeBytes::new(1, 2);
+        let limit = STRUCT_PER_NODE + 2 * TREE_BYTES_PER_OUTPUT_BYTE;
+        tree.charge(limit + 1, Path::root("a")).expect_err("over");
+        tree.charge(limit, Path::root("b"))
+            .expect("all of it is left");
+        let err = tree.charge(1, Path::root("c")).expect_err("over");
+        assert_eq!(err.diagnostics()[0].code, codes::RENDER_LIMIT);
+        assert_eq!(err.diagnostics()[0].path, "c");
+        assert!(
+            err.diagnostics()[0]
+                .message
+                .contains(&format!("{limit}-byte")),
+            "{err}"
+        );
+    }
+
+    /// The sizes and ratios the proof on [`TreeBytes`] counts.
+    mod tree_proof {
+        use super::super::*;
+        use crate::constela::policy;
+        use crate::constela::tree::{
+            ISLAND_OPEN, ISLAND_OPEN_END, ISLAND_STRATEGY, PackedAttributes, len_bytes,
+        };
+
+        const R: usize = TREE_BYTES_PER_OUTPUT_BYTE;
+
+        #[cfg(target_pointer_width = "64")]
+        #[test]
+        fn the_sizes_are_the_ones_the_table_states() {
+            assert_eq!(size_of::<Node>(), 24);
+            assert_eq!(size_of::<Element>(), 96);
+            assert_eq!(size_of::<Island>(), 40);
+            assert_eq!(size_of::<EvaluatedPortal>(), 40);
+            assert_eq!(size_of::<EventBinding>(), 64);
+            assert_eq!(ELEMENT_STRUCT, 120);
+            assert_eq!(CODE_STRUCT, 264);
+            assert_eq!(ISLAND_STRUCT, 64);
+            assert_eq!(PORTAL_STRUCT, 296);
+            assert_eq!(STRUCT_PER_NODE, 296);
+            assert_eq!(
+                TreeBytes::new(50_000, 4 * 1024 * 1024).limit(),
+                31_577_216,
+                "the default-limit bound the docs quote"
+            );
+        }
+
+        #[test]
+        fn every_construct_fits_its_structure_allowance() {
+            for structure in [
+                ELEMENT_STRUCT,
+                CODE_STRUCT,
+                ISLAND_STRUCT,
+                PORTAL_STRUCT,
+                NODE_BYTES,
+            ] {
+                assert!(structure <= STRUCT_PER_NODE);
+            }
+            assert_eq!(
+                PORTAL_STRUCT,
+                size_of::<EvaluatedPortal>() + policy::MAX_PORTAL_TARGET_BYTES
+            );
+        }
+
+        /// The least markup an attribute is written as.
+        fn attribute_markup(name: usize, value: usize) -> usize {
+            if value == 0 {
+                1 + name
+            } else {
+                1 + name + 2 + value + 1
+            }
+        }
+
+        #[test]
+        fn an_attribute_keeps_at_most_three_bytes_per_markup_byte() {
+            // The bound the proof uses for a length, at every size class.
+            for x in (0..=300).chain([16_383, 16_384, 1 << 21, usize::MAX]) {
+                assert!(len_bytes(x) <= x.max(1), "{x}");
+            }
+            // Every allowed name, and the shortest of each family, with a
+            // range of values, alone and among many.
+            let mut names: Vec<&str> = policy::ALLOWED_ATTRS.to_vec();
+            names.extend(policy::URL_ATTRS);
+            names.extend(["data-a", "aria-a", "class", "rel"]);
+            for name in &names {
+                assert!(policy::is_allowed_attr(name), "{name}");
+            }
+            for value in [0, 1, 2, 127, 128, 300] {
+                let value = "v".repeat(value);
+                for count in [1, 2, 127, 128, 1_000] {
+                    for name in &names {
+                        let pairs = vec![(*name, value.as_str()); count];
+                        let kept = PackedAttributes::pack(&pairs).heap_bytes();
+                        let markup = count * attribute_markup(name.len(), value.len());
+                        assert!(kept <= 3 * markup, "{count} × {name}={}", value.len());
+                        assert!(kept <= R * markup);
+                    }
+                }
+            }
+            // The arithmetic bound, for names and values of any length,
+            // even the empty name no document can have.
+            for name in 0..300 {
+                for value in 0..300 {
+                    let kept = name + value + len_bytes(name) + len_bytes(value) + 1;
+                    assert!(kept <= 3 * attribute_markup(name, value), "{name}, {value}");
+                }
+            }
+        }
+
+        #[test]
+        fn a_binding_keeps_at_most_r_bytes_per_markup_byte() {
+            let on = " data-constela-on-".len();
+            let payload = " data-constela-payload-".len() + "=\"\"".len();
+            for event in 1..32 {
+                for action in 0..32 {
+                    let markup = on + event + if action == 0 { 0 } else { action + 3 };
+                    assert!(
+                        BINDING_STRUCT + event + action <= R * markup,
+                        "{event} {action}"
+                    );
+                    // A payload is never empty: JSON text is at least one byte.
+                    for json in [1, 2, 100] {
+                        assert!(json <= R * (payload + event + json));
+                    }
+                }
+            }
+            // The worst case is a one-byte event with no action, and on a
+            // 64-bit target four is the least whole ratio that covers it.
+            assert_eq!(on + 1, 19);
+            if cfg!(target_pointer_width = "64") {
+                assert_eq!(BINDING_STRUCT + 1, 65);
+                assert!(BINDING_STRUCT + 1 > (R - 1) * (on + 1));
+            }
+            // `ref`: its bytes, written as ` data-constela-ref="ref"`.
+            for name in 0..32 {
+                let markup = " data-constela-ref".len() + if name == 0 { 0 } else { name + 3 };
+                assert!(name <= R * markup);
+            }
+        }
+
+        #[test]
+        fn code_islands_text_and_markup_keep_at_most_r_bytes_per_markup_byte() {
+            // `code`: the class attribute against ` class="language-…"`.
+            for language in 1..=32 {
+                let class = format!("language-{}", "a".repeat(language));
+                let kept = PackedAttributes::pack(&[("class", class)]).heap_bytes();
+                assert_eq!(kept, 17 + language);
+                let markup = " class=\"language-".len() + language + 1;
+                assert!(kept <= markup, "{language}");
+            }
+            // An island keeps its id, written escaped inside the wrapper.
+            let wrapper = ISLAND_OPEN.len() + ISLAND_STRATEGY.len() + ISLAND_OPEN_END.len();
+            assert_eq!(wrapper, 55);
+            for id in 0..64 {
+                assert!(id <= R * (wrapper + id));
+            }
+            // Text keeps at most the bytes it writes escaped, and sanitized
+            // markup exactly the bytes it writes.
+            for text in ["", "a", "<&>\"'", "é€"] {
+                assert!(text.len() <= R * crate::constela::tree::escaped_len(text));
+            }
+        }
     }
 
     #[test]
