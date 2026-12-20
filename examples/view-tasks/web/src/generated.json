@@ -1,0 +1,338 @@
+{
+  "version": "1.0",
+  "route": {
+    "title": {
+      "expr": "lit",
+      "value": "Tasks (generated)"
+    }
+  },
+  "state": {
+    "tasks": {
+      "type": "list",
+      "initial": []
+    },
+    "hasTasks": {
+      "type": "boolean",
+      "initial": false
+    },
+    "canClear": {
+      "type": "boolean",
+      "initial": false
+    },
+    "readOnly": {
+      "type": "boolean",
+      "initial": true
+    }
+  },
+  "actions": [
+    {
+      "name": "toggle",
+      "steps": []
+    },
+    {
+      "name": "clearDone",
+      "steps": []
+    },
+    {
+      "name": "delete",
+      "steps": []
+    }
+  ],
+  "view": {
+    "kind": "element",
+    "tag": "div",
+    "props": {
+      "data-view": {
+        "expr": "lit",
+        "value": "stack"
+      },
+      "data-view-gap": {
+        "expr": "lit",
+        "value": "lg"
+      }
+    },
+    "children": [
+      {
+        "kind": "element",
+        "tag": "h1",
+        "props": {},
+        "children": [
+          {
+            "kind": "text",
+            "value": {
+              "expr": "lit",
+              "value": "Tasks (generated)"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "element",
+        "tag": "div",
+        "props": {
+          "data-view": {
+            "expr": "lit",
+            "value": "task-summary"
+          }
+        },
+        "children": []
+      },
+      {
+        "kind": "element",
+        "tag": "section",
+        "props": {
+          "data-view": {
+            "expr": "lit",
+            "value": "card"
+          },
+          "data-view-title": {
+            "expr": "lit",
+            "value": "Today"
+          }
+        },
+        "children": [
+          {
+            "kind": "if",
+            "condition": {
+              "expr": "state",
+              "name": "hasTasks"
+            },
+            "then": {
+              "kind": "element",
+              "tag": "ul",
+              "props": {
+                "data-view": {
+                  "expr": "lit",
+                  "value": "list"
+                },
+                "data-view-key": {
+                  "expr": "lit",
+                  "value": "tasks"
+                }
+              },
+              "children": [
+                {
+                  "kind": "each",
+                  "items": {
+                    "expr": "state",
+                    "name": "tasks"
+                  },
+                  "as": "task",
+                  "key": {
+                    "expr": "get",
+                    "base": {
+                      "expr": "var",
+                      "name": "task"
+                    },
+                    "path": "id"
+                  },
+                  "body": {
+                    "kind": "element",
+                    "tag": "li",
+                    "props": {
+                      "data-view": {
+                        "expr": "lit",
+                        "value": "item"
+                      },
+                      "data-view-key": {
+                        "expr": "concat",
+                        "items": [
+                          {
+                            "expr": "lit",
+                            "value": "task-"
+                          },
+                          {
+                            "expr": "get",
+                            "base": {
+                              "expr": "var",
+                              "name": "task"
+                            },
+                            "path": "id"
+                          }
+                        ]
+                      }
+                    },
+                    "children": [
+                      {
+                        "kind": "element",
+                        "tag": "div",
+                        "props": {
+                          "data-view": {
+                            "expr": "lit",
+                            "value": "row"
+                          },
+                          "data-view-gap": {
+                            "expr": "lit",
+                            "value": "sm"
+                          }
+                        },
+                        "children": [
+                          {
+                            "kind": "element",
+                            "tag": "p",
+                            "props": {
+                              "data-view-tone": {
+                                "expr": "cond",
+                                "if": {
+                                  "expr": "get",
+                                  "base": {
+                                    "expr": "var",
+                                    "name": "task"
+                                  },
+                                  "path": "done"
+                                },
+                                "then": {
+                                  "expr": "lit",
+                                  "value": "muted"
+                                },
+                                "else": {
+                                  "expr": "lit",
+                                  "value": "default"
+                                }
+                              }
+                            },
+                            "children": [
+                              {
+                                "kind": "text",
+                                "value": {
+                                  "expr": "get",
+                                  "base": {
+                                    "expr": "var",
+                                    "name": "task"
+                                  },
+                                  "path": "title"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "kind": "element",
+                            "tag": "button",
+                            "props": {
+                              "data-view-variant": {
+                                "expr": "lit",
+                                "value": "ghost"
+                              },
+                              "disabled": {
+                                "expr": "state",
+                                "name": "readOnly"
+                              },
+                              "onClick": {
+                                "event": "click",
+                                "action": "toggle",
+                                "payload": {
+                                  "id": {
+                                    "expr": "get",
+                                    "base": {
+                                      "expr": "var",
+                                      "name": "task"
+                                    },
+                                    "path": "id"
+                                  }
+                                }
+                              }
+                            },
+                            "children": [
+                              {
+                                "kind": "text",
+                                "value": {
+                                  "expr": "concat",
+                                  "items": [
+                                    {
+                                      "expr": "lit",
+                                      "value": "Mark “"
+                                    },
+                                    {
+                                      "expr": "get",
+                                      "base": {
+                                        "expr": "var",
+                                        "name": "task"
+                                      },
+                                      "path": "title"
+                                    },
+                                    {
+                                      "expr": "lit",
+                                      "value": "” "
+                                    },
+                                    {
+                                      "expr": "cond",
+                                      "if": {
+                                        "expr": "get",
+                                        "base": {
+                                          "expr": "var",
+                                          "name": "task"
+                                        },
+                                        "path": "done"
+                                      },
+                                      "then": {
+                                        "expr": "lit",
+                                        "value": "not done"
+                                      },
+                                      "else": {
+                                        "expr": "lit",
+                                        "value": "done"
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "else": {
+              "kind": "element",
+              "tag": "div",
+              "props": {
+                "data-view": {
+                  "expr": "lit",
+                  "value": "empty"
+                },
+                "data-view-title": {
+                  "expr": "lit",
+                  "value": "No tasks"
+                },
+                "data-view-body": {
+                  "expr": "lit",
+                  "value": "Nothing is left to do."
+                }
+              },
+              "children": []
+            }
+          },
+          {
+            "kind": "element",
+            "tag": "button",
+            "props": {
+              "disabled": {
+                "expr": "not",
+                "operand": {
+                  "expr": "state",
+                  "name": "canClear"
+                }
+              },
+              "onClick": {
+                "event": "click",
+                "action": "clearDone"
+              }
+            },
+            "children": [
+              {
+                "kind": "text",
+                "value": {
+                  "expr": "lit",
+                  "value": "Clear done"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

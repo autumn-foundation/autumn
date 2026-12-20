@@ -7,6 +7,8 @@
 //! | `GET /` | a full HTML page, rendered through autumn-ui | the `View` tree as JSON (`Accept: application/json`) |
 //! | `GET /fixtures/{name}` | a named state of the screen | the same, as JSON |
 //! | `POST /_view/action` | htmx posts a form; the answer is out-of-band fragments | posts an `ActionRef` as JSON; the answer is an `ActionOutcome` as JSON |
+//! | `GET /generated` | the task list a model wrote as a Constela document, lowered to the same kind of tree, as HTML | the lowered tree as JSON |
+//! | `POST /generated/action` | the generated page's buttons; only the actions its allowlist offers | the same, as JSON |
 //!
 //! Both clients go through Autumn's CSRF check: the `autumn-csrf` cookie that
 //! any `GET` sets, echoed in the `X-CSRF-Token` header. [`CsrfOn`] turns the
@@ -17,6 +19,11 @@
 //! [`VIEWER_HEADER`] header instead, as a stand-in for the role a real app
 //! reads from its session, so the server's read-only check can be driven
 //! over HTTP.
+//!
+//! [`generated`] holds the Constela side: the document, its allowlist, and
+//! the lowering.
+
+pub mod generated;
 
 use std::sync::{Mutex, PoisonError};
 
@@ -24,6 +31,7 @@ use autumn_ui::{Document, Unhashed};
 use autumn_view::html::{self, FormError, HtmlOptions, VIEW_CSS, VIEW_CSS_PATH};
 use autumn_view::wire::{self, Limits, WireError};
 use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, View};
+use autumn_view_constela::Refusal;
 use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::body::Bytes;
@@ -32,6 +40,7 @@ use autumn_web::reexports::http::{HeaderMap, HeaderName, HeaderValue, StatusCode
 use autumn_web::security::CsrfToken;
 use autumn_web::ui::WIDGETS_CSS_PATH;
 use autumn_web::{AppState, AutumnError, AutumnResult, Route};
+use generated::GENERATED_ACTION_PATH;
 use view_tasks::{TaskAction, TaskError, Tasks, Viewer, fixtures, handle, page};
 
 /// The path every button posts its action to.
@@ -90,7 +99,15 @@ pub fn install(state: &AppState) {
 /// Every route of the example.
 #[must_use]
 pub fn routes() -> Vec<Route> {
-    routes![index, fixture, action, view_css, page_css]
+    routes![
+        index,
+        fixture,
+        action,
+        generated_page,
+        generated_action,
+        view_css,
+        page_css
+    ]
 }
 
 /// Autumn's usual config load (`autumn.toml`, profile files, `AUTUMN_*`
@@ -121,7 +138,13 @@ async fn index(
 ) -> AutumnResult<Response> {
     let who = viewer(&headers);
     let view = store(&state)?.with(|tasks| page(tasks, who));
-    screen("Tasks", &view, negotiate.format(), csrf.as_ref())
+    screen(
+        "Tasks",
+        &view,
+        negotiate.format(),
+        csrf.as_ref(),
+        ACTION_PATH,
+    )
 }
 
 /// A named state of the screen.
@@ -141,7 +164,13 @@ async fn fixture(
     let title = format!("Tasks: {}", name.as_str());
     let mut view = page(&tasks, viewer);
     inert(&mut view);
-    screen(&title, &view, negotiate.format(), csrf.as_ref())
+    screen(
+        &title,
+        &view,
+        negotiate.format(),
+        csrf.as_ref(),
+        ACTION_PATH,
+    )
 }
 
 /// Run one action and answer with the regions it changed.
@@ -166,7 +195,62 @@ async fn action(
     let outcome = store(&state)?
         .with(|tasks| handle(tasks, viewer(&headers), action))
         .map_err(|err| Refused::Task(err).into_error())?;
-    answer(&outcome, negotiate.format())
+    answer(&outcome, negotiate.format(), ACTION_PATH)
+}
+
+/// The generated task list: a Constela document evaluated against the store
+/// and lowered to a `View`, HTML for a browser and JSON for a native client.
+///
+/// A document that does not lower answers `422` with Constela's repair JSON.
+#[get("/generated")]
+#[public]
+async fn generated_page(
+    State(state): State<AppState>,
+    negotiate: Negotiate,
+    headers: HeaderMap,
+    csrf: Option<CsrfToken>,
+) -> AutumnResult<Response> {
+    let who = viewer(&headers);
+    let view = store(&state)?.with(|tasks| generated::page(tasks, who))?;
+    screen(
+        "Tasks (generated)",
+        &view,
+        negotiate.format(),
+        csrf.as_ref(),
+        GENERATED_ACTION_PATH,
+    )
+}
+
+/// Run an action the generated page offers, and answer with the page
+/// regenerated.
+///
+/// The posted action must be one the page's allowlist offers (`403`
+/// otherwise) and must decode (`422`). The handler's own checks still apply:
+/// a read-only viewer is `403` and an unknown task `404`. The answer replaces
+/// the one region the app wraps the generated view in.
+#[post("/generated/action")]
+#[public]
+async fn generated_action(
+    State(state): State<AppState>,
+    negotiate: Negotiate,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AutumnResult<Response> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let offers = generated::actions()?;
+    let action = decode_action(content_type, &body)
+        .and_then(|action| offers.decode(&action).map_err(Refused::Offer))
+        .map_err(Refused::into_error)?;
+    let who = viewer(&headers);
+    let view = store(&state)?.with(|tasks| {
+        handle(tasks, who, action).map_err(|err| Refused::Task(err).into_error())?;
+        let document = generated::document()?;
+        generated::lower(document, tasks, who)
+    })?;
+    let outcome = ActionOutcome::new().replace(generated::region_key()?, view);
+    answer(&outcome, negotiate.format(), GENERATED_ACTION_PATH)
 }
 
 /// The layout rules the rendered markup uses.
@@ -239,6 +323,8 @@ pub enum Refused {
     Form(FormError),
     /// The action is not one of the app's.
     Action(ActionError),
+    /// The generated page does not offer the action, or it does not decode.
+    Offer(Refusal),
     /// The app refused to run it.
     Task(TaskError),
 }
@@ -253,6 +339,7 @@ impl Refused {
             Self::NotUtf8 | Self::Wire(_) | Self::Form(_) | Self::Action(_) => {
                 StatusCode::BAD_REQUEST
             }
+            Self::Offer(refusal) => refusal.http_status(),
             Self::Task(TaskError::ReadOnly) => StatusCode::FORBIDDEN,
             Self::Task(TaskError::NotFound(_)) => StatusCode::NOT_FOUND,
         }
@@ -268,6 +355,7 @@ impl Refused {
             Self::Wire(err) => err.to_string(),
             Self::Form(err) => err.to_string(),
             Self::Action(err) => err.to_string(),
+            Self::Offer(err) => err.to_string(),
             Self::Task(err) => err.to_string(),
         }
     }
@@ -302,12 +390,13 @@ pub fn decode_action(content_type: Option<&str>, body: &[u8]) -> Result<ActionRe
     }
 }
 
-/// A screen as JSON or as a full page.
+/// A screen as JSON or as a full page whose buttons post to `action_path`.
 fn screen(
     title: &str,
     view: &View,
     format: Format,
     csrf: Option<&CsrfToken>,
+    action_path: &str,
 ) -> AutumnResult<Response> {
     match format {
         Format::Json => {
@@ -315,7 +404,7 @@ fn screen(
             Ok(respond("application/json", json))
         }
         Format::Html => {
-            let body = html::render(view, &options()).map_err(internal)?;
+            let body = html::render(view, &options(action_path)).map_err(internal)?;
             let mut document =
                 Document::new(title, maud::html! { main class="view-tasks" { (body) } })
                     .stylesheet(WIDGETS_CSS_PATH)
@@ -334,8 +423,9 @@ fn screen(
     }
 }
 
-/// An outcome as JSON, or as htmx fragments with htmx's effect headers.
-fn answer(outcome: &ActionOutcome, format: Format) -> AutumnResult<Response> {
+/// An outcome as JSON, or as htmx fragments with htmx's effect headers. The
+/// fragments' buttons post to `action_path`.
+fn answer(outcome: &ActionOutcome, format: Format, action_path: &str) -> AutumnResult<Response> {
     outcome.check().map_err(internal)?;
     match format {
         Format::Json => {
@@ -343,7 +433,8 @@ fn answer(outcome: &ActionOutcome, format: Format) -> AutumnResult<Response> {
             Ok(respond("application/json", json))
         }
         Format::Html => {
-            let fragments = html::outcome_fragments(outcome, &options()).map_err(internal)?;
+            let fragments =
+                html::outcome_fragments(outcome, &options(action_path)).map_err(internal)?;
             let mut response = respond("text/html; charset=utf-8", fragments.into_string());
             for (name, value) in html::htmx_headers(outcome).map_err(internal)? {
                 let name = HeaderName::from_bytes(name.as_bytes()).map_err(internal)?;
@@ -366,10 +457,8 @@ fn respond(content_type: &'static str, body: String) -> Response {
         .into_response()
 }
 
-const fn options() -> HtmlOptions<'static> {
-    HtmlOptions {
-        action_path: ACTION_PATH,
-    }
+const fn options(action_path: &str) -> HtmlOptions<'_> {
+    HtmlOptions { action_path }
 }
 
 fn internal(err: impl std::fmt::Display) -> AutumnError {

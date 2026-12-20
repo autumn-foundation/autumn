@@ -1,0 +1,4 @@
+# suppressions=500000 recipients=2000
+recipients: 2000  distinct: 1980
+suppressed before: 64  after: 64
+IDENTICAL
