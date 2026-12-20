@@ -1429,6 +1429,11 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   `PolicyContext::user_id`, `ImpersonationState`, `ImpersonationTarget::user_id`,
   `impersonator_id`, `audit_actor_id`, `LogFields::user_id` and
   `ExportManifest::user_id` hold it. `UserId::from_session(&session, key)`.
+- **(next, ADR 0061 stage 5a)**: `autumn_billing::{CustomerId, SubscriptionId,
+  InvoiceId}` type billing's local ids (same shape). `BillingStore` lookups
+  take `&CustomerId` / `&SubscriptionId` / `&InvoiceId`;
+  `CustomerRequest::user_id` is a `UserId`. `Customer::user_id` stays `String`
+  (tenant-scoped identity).
 - Published 0.5.0: `autumn generate auth` session management (`{user}_sessions`
   table, `sessions()` / `revoke_session` / `revoke_other_sessions` /
   `revoke_all_sessions`, `/account/sessions` page, `[auth.sessions]` config).
