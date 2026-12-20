@@ -573,6 +573,17 @@ mod tests {
         assert_eq!(server.join().expect("server").len(), 1);
     }
 
+    /// CI's smoke run draws this file, so the client's own decoder must
+    /// accept it. The web server's tests keep it equal to the real screen.
+    #[test]
+    fn the_smoke_fixture_decodes_as_a_screen() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/screen.json");
+        let view = read_screen(&file).expect("the fixture decodes");
+        assert!(view.is_portable(), "the smoke screen draws natively");
+        let key = autumn_view::Key::new("task-list").expect("key");
+        assert!(view.region(&key).is_some(), "the task list region is there");
+    }
+
     #[test]
     fn a_screen_file_decodes_and_a_bad_one_says_why() {
         let dir = std::env::temp_dir().join(format!("view-tasks-gpui-{}", std::process::id()));

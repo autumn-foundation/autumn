@@ -1,0 +1,34 @@
+# suppressions=500000 recipients=2000
+before: is_suppressed (one of N per send)
+                                                                QUERY PLAN                                                                
+------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=4.44..4.45 rows=1 width=8) (actual rows=1 loops=1)
+   Output: count(*)
+   Buffers: shared hit=3
+   ->  Index Only Scan using mail_suppressions_pkey on public.mail_suppressions  (cost=0.42..4.44 rows=1 width=0) (actual rows=0 loops=1)
+         Output: address
+         Index Cond: (mail_suppressions.address = 'reader.fcaeafaf05acd304840e903c30a0d938.1@corp239.example'::text)
+         Heap Fetches: 0
+         Buffers: shared hit=3
+ Query Identifier: 792564927375949008
+ Planning:
+   Buffers: shared hit=100
+ Planning Time: 0.450 ms
+ Execution Time: 0.102 ms
+(13 rows)
+
+after: is_suppressed_many (one per send)
+                                                                                                                                                                                                         …(array literal cut)
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- …(array literal cut)
+ Index Only Scan using mail_suppressions_pkey on public.mail_suppressions  (cost=0.42..7823.20 rows=1980 width=60) (actual rows=64 loops=1)
+   Output: address
+   Index Cond: (mail_suppressions.address = ANY ('{bounced.0247292a40b4dca60cf15a2492120c6d.34434@corp6434.example,bounced.026ff346ad6b1076b131e7758e314d8f.371432@gmail.com,bounced.02de472a79582c82e2e …(array literal cut)
+   Heap Fetches: 0
+   Buffers: shared hit=5944
+ Query Identifier: 2304153997050092301
+ Planning:
+   Buffers: shared hit=59
+ Planning Time: 0.644 ms
+ Execution Time: 3.389 ms
+(10 rows)
+

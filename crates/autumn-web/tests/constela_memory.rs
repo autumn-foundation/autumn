@@ -14,8 +14,20 @@ use autumn_web::constela::{Document, Limits, RenderContext};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
-/// Fixed headroom: one render may use its 4 MiB allocation budget, its 4 MiB
-/// output, the growth slack of the output buffer, and escape copies.
+/// Fixed headroom: one render may use its 4 MiB allocation budget, its
+/// evaluated tree, its 4 MiB output, the growth slack of the output buffer,
+/// and escape copies.
+///
+/// The evaluated tree is at most `max_nodes × STRUCT_PER_NODE + 4 ×
+/// max_output_bytes`, 31 577 216 bytes at the default limits (see
+/// `TreeBytes` in `src/constela/budget.rs`), and it is written into the
+/// output while it is alive. A real document stays well under that bound:
+/// the structure term is largest for portals with long targets, which the
+/// allocation budget stops long before the node limit, and a binding keeps
+/// under three bytes for each byte it writes. The largest tree measured,
+/// `tree_mix` below, is about 22 MB, and its render peaks at about 25 MiB
+/// with 4 MiB of markup; with a long title in the allocation budget as well
+/// the peak is about 25.3 MiB.
 const FIXED: u64 = 40 * 1024 * 1024;
 
 /// Bytes the pipeline may use for each byte of input. Parse keeps a JSON tree
@@ -103,6 +115,137 @@ fn missing_props(n: usize, name: usize) -> Case {
         source,
         state: Map::new(),
         state_bytes: 0,
+    }
+}
+
+/// An `each` of `rows` × `cols` copies of `body`, nested two deep so a
+/// document reaches the node limit under the 5 000-iteration limit.
+fn repeated(body: &str, rows: usize, cols: usize) -> Case {
+    let source = format!(
+        r#"{{"version":"1.0",
+            "state":{{"rows":{{"type":"list","initial":[]}},"cols":{{"type":"list","initial":[]}}}},
+            "actions":[{{"name":"a","steps":[]}}],
+            "view":{{"kind":"element","tag":"div","children":[
+              {{"kind":"each","items":{{"expr":"state","name":"rows"}},"as":"r",
+                "body":{{"kind":"each","items":{{"expr":"state","name":"cols"}},"as":"c","body":{body}}}}}]}}}}"#
+    );
+    let mut state = Map::new();
+    state.insert("rows".into(), Value::Array(vec![json!(1); rows]));
+    state.insert("cols".into(), Value::Array(vec![json!(1); cols]));
+    Case {
+        source,
+        state,
+        state_bytes: (rows + cols) * 8,
+    }
+}
+
+/// An element with `attrs` bare `data-*` attributes, `rows` × 5 000 times:
+/// the evaluated tree keeps each name and two bytes of length for each
+/// attribute, about as many bytes as the markup. 5 000 × 92 is just under
+/// the 4 MiB markup cap.
+fn attribute_flood(rows: usize, attrs: usize) -> Case {
+    let props: Vec<String> = (0..attrs)
+        .map(|i| format!(r#""data-a{i}":{{"expr":"lit","value":true}}"#))
+        .collect();
+    repeated(
+        &format!(
+            r#"{{"kind":"element","tag":"i","props":{{{}}}}}"#,
+            props.join(",")
+        ),
+        rows,
+        5_000,
+    )
+}
+
+/// One kind of small node, about 45 000 times: the tree's fixed structure
+/// at the node limit.
+fn node_flood(kind: usize) -> Case {
+    let body = match kind % 4 {
+        0 => r#"{"kind":"element","tag":"br"}"#,
+        1 => {
+            r#"{"kind":"code","language":{"expr":"lit","value":"rust"},"content":{"expr":"lit","value":"x"}}"#
+        }
+        2 => {
+            r#"{"kind":"element","tag":"i","props":{
+              "dir":{"expr":"lit","value":true},"rel":{"expr":"lit","value":true},
+              "min":{"expr":"lit","value":true},"max":{"expr":"lit","value":true},
+              "low":{"expr":"lit","value":true},"alt":{"expr":"lit","value":true},
+              "lang":{"expr":"lit","value":true},"open":{"expr":"lit","value":true},
+              "onA":{"event":"a","action":"a"},"onB":{"event":"b","action":"a"}}}"#
+        }
+        _ => {
+            r#"{"kind":"island","id":"x","strategy":"load","content":{"kind":"element","tag":"br"}}"#
+        }
+    };
+    let rows = if kind % 4 == 3 { 4 } else { 9 };
+    repeated(body, rows, 5_000)
+}
+
+/// The most evaluated tree a document fits under the default limits: near
+/// 50 000 nodes and 4 MiB of markup, spent where the tree keeps the most.
+///
+/// 13 600 empty portals with 256-byte targets (296 bytes of tree each, no
+/// markup), 34 400 empty `code` nodes (240 bytes of tree for 24 of markup),
+/// and 1 410 `br` elements with 100 bindings of one- and two-byte events
+/// each (about 66 bytes of tree for each 23 of markup). The tree comes to
+/// about 22 MB against its 31 577 216-byte bound, with 4.2 MB of markup.
+fn tree_mix() -> Case {
+    let events: Vec<String> = (b'a'..=b'z')
+        .map(|c| char::from(c).to_string())
+        .chain((b'a'..=b'z').flat_map(|a| {
+            (b'a'..=b'z').map(move |b| format!("{}{}", char::from(a), char::from(b)))
+        }))
+        .take(100)
+        .collect();
+    let bindings: Vec<String> = events
+        .iter()
+        .map(|event| format!(r#""on{event}":{{"event":"{event}","action":"a"}}"#))
+        .collect();
+    let each = |outer: &str, inner: &str, body: &str| {
+        format!(
+            r#"{{"kind":"each","items":{{"expr":"state","name":"{outer}"}},"as":"o",
+                "body":{{"kind":"each","items":{{"expr":"state","name":"{inner}"}},"as":"i","body":{body}}}}}"#
+        )
+    };
+    let portal = format!(
+        r#"{{"kind":"portal","target":"{}","children":[]}}"#,
+        "t".repeat(256)
+    );
+    let code = r#"{"kind":"code","language":{"expr":"lit","value":""},"content":{"expr":"lit","value":""}}"#;
+    let br = format!(
+        r#"{{"kind":"element","tag":"br","props":{{{}}}}}"#,
+        bindings.join(",")
+    );
+    let lists = [
+        ("p1", 100),
+        ("p2", 136),
+        ("c1", 200),
+        ("c2", 172),
+        ("b1", 10),
+        ("b2", 141),
+    ];
+    let declared: Vec<String> = lists
+        .iter()
+        .map(|(name, _)| format!(r#""{name}":{{"type":"list","initial":[]}}"#))
+        .collect();
+    let source = format!(
+        r#"{{"version":"1.0",
+            "state":{{{}}},
+            "actions":[{{"name":"a","steps":[]}}],
+            "view":{{"kind":"element","tag":"div","children":[{},{},{}]}}}}"#,
+        declared.join(","),
+        each("p1", "p2", &portal),
+        each("c1", "c2", code),
+        each("b1", "b2", &br),
+    );
+    let mut state = Map::new();
+    for (name, len) in lists {
+        state.insert(name.into(), Value::Array(vec![json!(1); len]));
+    }
+    Case {
+        source,
+        state,
+        state_bytes: 759 * 8,
     }
 }
 
@@ -218,6 +361,8 @@ fn cases() -> impl Strategy<Value = Case> {
         (500usize..=2_000, 8usize..=50).prop_map(|(n, kib)| missing_props(n, kib * 1024)),
         (8usize..=20, 256usize..=1_024).prop_map(|(d, kib)| nested_loops(d, kib * 1024)),
         (8usize..=40, 256usize..=1_024).prop_map(|(d, kib)| param_chain(d, kib * 1024)),
+        (1usize..=2, 1usize..=120).prop_map(|(rows, attrs)| attribute_flood(rows, attrs)),
+        (0usize..4).prop_map(node_flood),
     ]
 }
 
@@ -242,6 +387,19 @@ fn each_shape_at_its_largest_size_is_bounded() {
         ("missing props", missing_props(2_000, 50 * 1024)),
         ("nested loops", nested_loops(20, 1024 * 1024)),
         ("param chain", param_chain(40, 1024 * 1024)),
+        (
+            "attribute flood under the markup cap",
+            attribute_flood(1, 92),
+        ),
+        (
+            "attribute flood over the markup cap",
+            attribute_flood(1, 120),
+        ),
+        ("element flood", node_flood(0)),
+        ("code flood", node_flood(1)),
+        ("short attribute and binding flood", node_flood(2)),
+        ("island flood", node_flood(3)),
+        ("portals, empty code and short bindings", tree_mix()),
     ];
     // Check every shape before failing, so one run names each leak.
     let failures: Vec<String> = cases
@@ -249,6 +407,22 @@ fn each_shape_at_its_largest_size_is_bounded() {
         .filter_map(|(name, case)| check(case).err().map(|err| format!("{name}: {err}")))
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The mixed shape renders, so its tree is built whole rather than cut off
+/// by a limit.
+#[test]
+fn the_tree_mix_renders_at_the_default_limits() {
+    let case = tree_mix();
+    let document = Document::parse(&case.source, &Limits::default()).expect("valid");
+    let mut ctx = RenderContext {
+        state: document.initial_state(),
+        ..RenderContext::default()
+    };
+    ctx.state.extend(case.state);
+    let ui = document.render(&ctx).expect("inside every default limit");
+    assert_eq!(ui.portals.len(), 13_600);
+    assert!(ui.body.0.len() > 4_000_000, "{}", ui.body.0.len());
 }
 
 /// A small, ordinary document uses less than 1 MiB. This checks that the

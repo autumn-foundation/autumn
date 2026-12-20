@@ -1,0 +1,31 @@
+$ cargo test -p autumn-web --features test-support --test integration_tests security::step_up_return_to_redirect
+# trunk-dev 18c21e0 with the test commit only
+# Browser check: Chromium (Playwright), 303 Location "/<TAB>/evil.example/x" from 127.0.0.1 lands on http://evil.example/x
+     Running the module alone (a local [[test]] target with only this module; the consolidated binary does not fit this machine's memory)
+
+running 3 tests
+test security::step_up_return_to_redirect::validate_return_to_refuses_what_a_browser_reads_as_another_host ... FAILED
+test security::step_up_return_to_redirect::reauth_still_returns_to_a_same_origin_path ... ok
+test security::step_up_return_to_redirect::reauth_never_redirects_to_another_host ... FAILED
+
+failures:
+
+---- security::step_up_return_to_redirect::validate_return_to_refuses_what_a_browser_reads_as_another_host stdout ----
+
+thread 'security::step_up_return_to_redirect::validate_return_to_refuses_what_a_browser_reads_as_another_host' (9201) panicked at crates/autumn-web/tests/integration/security/step_up_return_to_redirect.rs:115:9:
+"/\t/evil.example" must be refused
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- security::step_up_return_to_redirect::reauth_never_redirects_to_another_host stdout ----
+
+thread 'security::step_up_return_to_redirect::reauth_never_redirects_to_another_host' (9199) panicked at crates/autumn-web/tests/integration/security/step_up_return_to_redirect.rs:82:9:
+return_to=%2F%09%2Fevil.example%2Flogin gave Location "/\t/evil.example/login", which a browser reads as "//evil.example/login": another host
+
+
+failures:
+    security::step_up_return_to_redirect::reauth_never_redirects_to_another_host
+    security::step_up_return_to_redirect::validate_return_to_refuses_what_a_browser_reads_as_another_host
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p autumn-web --test integration_tests`
