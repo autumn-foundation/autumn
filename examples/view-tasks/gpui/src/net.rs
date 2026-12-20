@@ -7,11 +7,18 @@
 //! cookie, and a mutating request echoes its value in `X-CSRF-Token` and
 //! sends the cookie back. The client keeps every cookie the server sets, so a
 //! session cookie travels the same way.
+//!
+//! A screen names the path its actions post to in the
+//! [`wire::ACTION_PATH_HEADER`] response header, or posts to
+//! [`DEFAULT_ACTION_PATH`] when it names none. The value comes from the
+//! network, so [`check_action_path`] accepts only a short path on the same
+//! app, and a screen that names anything else does not load.
 
 use std::fmt;
 use std::time::Duration;
 
 use autumn_view::ActionRef;
+pub use autumn_view::DEFAULT_ACTION_PATH;
 use autumn_view::wire::{self, Limits};
 
 /// The cookie that carries Autumn's CSRF token.
@@ -20,8 +27,12 @@ pub const CSRF_COOKIE: &str = "autumn-csrf";
 /// The header a mutating request echoes the token in.
 pub const CSRF_HEADER: &str = "X-CSRF-Token";
 
-/// The path the app answers actions on.
-pub const ACTION_PATH: &str = "/_view/action";
+/// The longest action path a screen may name, in bytes. A route is far
+/// shorter; the bound keeps a bad peer from filling the status line.
+pub const MAX_ACTION_PATH_LEN: usize = 256;
+
+/// The most of a refused action path an error repeats, in characters.
+const SHOWN_PATH_CHARS: usize = 64;
 
 /// The most cookies the client keeps. A server that sets more is ignored
 /// past this, so a bad peer cannot grow the jar without bound.
@@ -48,6 +59,12 @@ pub enum NetError {
     NotJson(String),
     /// The JSON did not decode to what was asked for.
     Decode(String),
+    /// The screen named an action path the client will not post to. It
+    /// holds the start of the value, as text.
+    BadActionPath(String),
+    /// The screen sent the action path header this many times. Each value
+    /// may be a path on the app; the client cannot tell which one was meant.
+    RepeatedActionPath(usize),
 }
 
 impl fmt::Display for NetError {
@@ -65,6 +82,16 @@ impl fmt::Display for NetError {
                 write!(f, "expected application/json, got {content_type:?}")
             }
             Self::Decode(err) => write!(f, "{err}"),
+            Self::BadActionPath(value) => write!(
+                f,
+                "the screen names {value:?} as its action path, which is not a path on \
+                 this app of 1 to {MAX_ACTION_PATH_LEN} visible ASCII bytes"
+            ),
+            Self::RepeatedActionPath(count) => write!(
+                f,
+                "the screen names its action path {count} times, so the client \
+                 posts to none of them"
+            ),
         }
     }
 }
@@ -135,6 +162,43 @@ pub fn is_local_path(path: &str) -> bool {
         && !path.starts_with("//")
         && !path.contains('\\')
         && !path.bytes().any(|b| b.is_ascii_control())
+}
+
+/// The action path a screen named, once it is one the client will post to:
+/// 1 to [`MAX_ACTION_PATH_LEN`] bytes of visible ASCII (no space, no control
+/// byte, nothing past `~`) that make a path on the same app, as
+/// [`is_local_path`] defines it, and that the HTTP client sends unchanged.
+/// So a byte it refuses in a path (`<`, `>`, `` ` ``) is refused here, and so
+/// is a fragment (`#`), which never reaches the server and would post the
+/// actions to a shorter path than the one named.
+///
+/// # Errors
+///
+/// [`NetError::BadActionPath`] for anything else, with the start of the
+/// value. The screen fails to load: falling back to the default would post
+/// its actions to a route the server did not name for them.
+pub fn check_action_path(value: &[u8]) -> Result<&str, NetError> {
+    let refuse = || {
+        let shown: String = String::from_utf8_lossy(value)
+            .chars()
+            .take(SHOWN_PATH_CHARS)
+            .collect();
+        NetError::BadActionPath(shown)
+    };
+    if value.is_empty()
+        || value.len() > MAX_ACTION_PATH_LEN
+        || !value.iter().all(u8::is_ascii_graphic)
+    {
+        return Err(refuse());
+    }
+    let path = std::str::from_utf8(value).map_err(|_| refuse())?;
+    let sent_as_is =
+        ureq::http::uri::PathAndQuery::try_from(path).is_ok_and(|sent| sent.as_str() == path);
+    if is_local_path(path) && sent_as_is {
+        Ok(path)
+    } else {
+        Err(refuse())
+    }
 }
 
 /// One `Set-Cookie` header, reduced to what the client uses.
@@ -230,6 +294,9 @@ pub struct Reply {
     pub content_type: String,
     /// Every `Set-Cookie` header value.
     pub set_cookies: Vec<String>,
+    /// Every [`wire::ACTION_PATH_HEADER`] value, as raw bytes: a value that
+    /// is not text must be refused, not read as absent.
+    pub action_paths: Vec<Vec<u8>>,
     /// The body.
     pub body: String,
 }
@@ -260,6 +327,23 @@ impl Reply {
             return Err(NetError::NotJson(self.content_type.clone()));
         }
         Ok(&self.body)
+    }
+
+    /// The path the screen in this reply posts its actions to: the one
+    /// [`wire::ACTION_PATH_HEADER`] names, or [`DEFAULT_ACTION_PATH`] when
+    /// the header is absent.
+    ///
+    /// # Errors
+    ///
+    /// [`NetError::BadActionPath`] when the value fails
+    /// [`check_action_path`]. [`NetError::RepeatedActionPath`] when the
+    /// header comes more than once.
+    pub fn action_path(&self) -> Result<String, NetError> {
+        match self.action_paths.as_slice() {
+            [] => Ok(DEFAULT_ACTION_PATH.to_owned()),
+            [value] => check_action_path(value).map(str::to_owned),
+            values => Err(NetError::RepeatedActionPath(values.len())),
+        }
     }
 }
 
@@ -351,14 +435,15 @@ impl Session {
         })
     }
 
-    /// A POST of `action` to [`ACTION_PATH`], with the CSRF token and the
-    /// cookies.
+    /// A POST of `action` to `path`, the action path of the screen it was
+    /// pressed on, with the CSRF token and the cookies.
     ///
     /// # Errors
     ///
+    /// [`NetError::NotLocal`] when `path` is not a path on this app.
     /// [`NetError::Decode`] if the action does not encode, which serde does
     /// not do for an [`ActionRef`].
-    pub fn action(&self, action: &ActionRef) -> Result<Request, NetError> {
+    pub fn action(&self, path: &str, action: &ActionRef) -> Result<Request, NetError> {
         let body = wire::encode(action).map_err(|err| NetError::Decode(err.to_string()))?;
         let mut headers = vec![
             ("Accept", "application/json".to_owned()),
@@ -372,7 +457,7 @@ impl Session {
         }
         Ok(Request {
             method: Method::Post,
-            url: self.origin.join(ACTION_PATH)?,
+            url: self.origin.join(path)?,
             headers,
             body: Some(body),
         })
@@ -433,6 +518,11 @@ pub fn send(agent: &ureq::Agent, request: &Request) -> Result<Reply, NetError> {
         .filter_map(|v| v.to_str().ok())
         .map(str::to_owned)
         .collect();
+    let action_paths = headers
+        .get_all(wire::ACTION_PATH_HEADER)
+        .iter()
+        .map(|v| v.as_bytes().to_vec())
+        .collect();
     let limit = u64::try_from(Limits::default().max_bytes).unwrap_or(u64::MAX);
     let body = response
         .body_mut()
@@ -444,6 +534,7 @@ pub fn send(agent: &ureq::Agent, request: &Request) -> Result<Reply, NetError> {
         status: response.status().as_u16(),
         content_type,
         set_cookies,
+        action_paths,
         body,
     })
 }
@@ -500,7 +591,7 @@ mod tests {
     fn paths_join_to_the_origin_and_foreign_ones_are_refused() {
         let s = session();
         assert_eq!(
-            s.origin().join(ACTION_PATH).as_deref(),
+            s.origin().join(DEFAULT_ACTION_PATH).as_deref(),
             Ok("http://127.0.0.1:3000/_view/action")
         );
         assert_eq!(
@@ -623,7 +714,7 @@ mod tests {
         let action = ActionRef::new("task.toggle")
             .and_then(|a| a.with("id", "2"))
             .expect("valid action");
-        let request = s.action(&action).expect("encodes");
+        let request = s.action(DEFAULT_ACTION_PATH, &action).expect("encodes");
         assert_eq!(request.method, Method::Post);
         assert_eq!(request.url, "http://127.0.0.1:3000/_view/action");
         assert_eq!(request.header("Accept"), Some("application/json"));
@@ -639,7 +730,7 @@ mod tests {
     #[test]
     fn an_action_before_any_cookie_has_no_csrf_header() {
         let request = session()
-            .action(&ActionRef::new("noop").expect("valid"))
+            .action(DEFAULT_ACTION_PATH, &ActionRef::new("noop").expect("valid"))
             .expect("encodes");
         assert_eq!(request.header(CSRF_HEADER), None);
         assert_eq!(request.header("Cookie"), None);
@@ -651,6 +742,7 @@ mod tests {
             status,
             content_type: content_type.into(),
             set_cookies: Vec::new(),
+            action_paths: Vec::new(),
             body: body.into(),
         };
         assert_eq!(reply(200, "application/json", "{}").json(), Ok("{}"));
@@ -678,5 +770,110 @@ mod tests {
             Err(NetError::Status { body, .. }) => assert_eq!(body.len(), 200),
             other => panic!("expected a status error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn an_action_posts_to_the_path_its_screen_named() {
+        let mut s = session();
+        s.absorb(["autumn-csrf=tok"]);
+        let action = ActionRef::new("task.toggle")
+            .and_then(|a| a.with("id", "2"))
+            .expect("valid action");
+        let request = s.action("/generated/action", &action).expect("encodes");
+        assert_eq!(request.url, "http://127.0.0.1:3000/generated/action");
+        assert_eq!(request.header(CSRF_HEADER), Some("tok"));
+        assert_eq!(
+            s.action("//evil.test/act", &action),
+            Err(NetError::NotLocal("//evil.test/act".into()))
+        );
+    }
+
+    #[test]
+    fn a_named_action_path_is_accepted_as_is() {
+        for path in [
+            "/_view/action",
+            "/generated/action",
+            "/a/b?x=1&y=%20",
+            "/",
+            "/a//b",
+            "/a?x=`y",
+        ] {
+            assert_eq!(check_action_path(path.as_bytes()), Ok(path), "{path}");
+        }
+        let longest = format!("/{}", "a".repeat(MAX_ACTION_PATH_LEN - 1));
+        assert_eq!(check_action_path(longest.as_bytes()), Ok(longest.as_str()));
+    }
+
+    #[test]
+    fn a_bad_action_path_is_refused() {
+        let too_long = format!("/{}", "a".repeat(MAX_ACTION_PATH_LEN));
+        let cases: [&[u8]; 18] = [
+            b"",
+            b"generated/action",
+            b"http://evil.test/act",
+            b"//evil.test/act",
+            b"/a\\b",
+            b"/a\x01b",
+            b"/a\tb",
+            b"/a b",
+            b"/a\x7fb",
+            "/caf\u{e9}".as_bytes(),
+            b"/a\xffb",
+            too_long.as_bytes(),
+            // Visible ASCII that the HTTP client refuses in a path...
+            b"/a<b",
+            b"/a>b",
+            b"/a`b",
+            // ...or cuts off: a fragment never reaches the server, so the
+            // action would post to a shorter path than the screen named.
+            b"/a#x",
+            b"/generated/action#x",
+            b"/a?q#f",
+        ];
+        for value in cases {
+            assert!(
+                matches!(check_action_path(value), Err(NetError::BadActionPath(_))),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_action_path_error_is_bounded_and_escaped() {
+        let long = format!("/\x01{}", "a".repeat(10_000));
+        let Err(err) = check_action_path(long.as_bytes()) else {
+            panic!("refused");
+        };
+        let text = err.to_string();
+        assert!(text.len() < 400, "{text}");
+        assert!(!text.bytes().any(|b| b.is_ascii_control()), "{text:?}");
+        assert!(text.contains("action path"), "{text}");
+    }
+
+    #[test]
+    fn a_reply_names_its_action_path_or_the_default() {
+        let reply = |paths: &[&str]| Reply {
+            status: 200,
+            content_type: "application/json".into(),
+            set_cookies: Vec::new(),
+            action_paths: paths.iter().map(|p| p.as_bytes().to_vec()).collect(),
+            body: "{}".into(),
+        };
+        assert_eq!(reply(&[]).action_path().as_deref(), Ok(DEFAULT_ACTION_PATH));
+        assert_eq!(
+            reply(&["/generated/action"]).action_path().as_deref(),
+            Ok("/generated/action")
+        );
+        assert!(matches!(
+            reply(&["//evil.test/"]).action_path(),
+            Err(NetError::BadActionPath(_))
+        ));
+        // Two values could each be meant; neither is guessed, and the error
+        // says the header came twice rather than that either value is bad.
+        let twice = reply(&["/a", "/b"]).action_path();
+        assert_eq!(twice, Err(NetError::RepeatedActionPath(2)));
+        let text = twice.map_err(|e| e.to_string()).expect_err("refused");
+        assert!(text.contains("2 times"), "{text}");
+        assert!(!text.contains("not a path"), "{text}");
     }
 }

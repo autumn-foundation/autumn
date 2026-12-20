@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use crate::apply::{Next, apply};
-use crate::net::{self, NetError, Origin, Session};
+use crate::net::{self, NetError, Origin, Request, Session};
 use crate::render::{Painter, error_panel};
 use crate::theme::{Theme, space};
 
@@ -67,8 +67,23 @@ enum Screen {
     Loading,
     /// The first screen, or a retry of it, failed.
     Failed(String),
-    /// A screen.
-    Ready(View),
+    /// A screen, and where its actions post.
+    Ready(Loaded),
+}
+
+impl Screen {
+    /// The request that runs `action` from the screen on show: a POST to the
+    /// path that screen named. It is built when the action starts, so a
+    /// screen that loads while the action is in flight cannot change where
+    /// it goes.
+    fn action_request(&self, session: &Session, action: &ActionRef) -> Result<Request, String> {
+        match self {
+            Self::Ready(shown) => session
+                .action(&shown.action_path, action)
+                .map_err(|e| e.to_string()),
+            Self::Loading | Self::Failed(_) => Err("no screen is on show".to_owned()),
+        }
+    }
 }
 
 /// A line above the screen.
@@ -164,7 +179,7 @@ impl Client {
 
     /// Run `action` on the server and apply its outcome. A click while a
     /// screen loads or another action runs is dropped.
-    pub fn run_action(&mut self, action: ActionRef, cx: &mut Context<Self>) {
+    pub fn run_action(&mut self, action: &ActionRef, cx: &mut Context<Self>) {
         let (session, agent) = match &self.source {
             Source::File(_) => {
                 eprintln!("action (offline, not sent): {action}");
@@ -181,12 +196,27 @@ impl Client {
             eprintln!("busy, dropped: {action}");
             return;
         }
+        let label = action.to_string();
+        // Built now, on the UI thread: the action goes to the route of the
+        // screen it was pressed on, whatever loads while it is in flight.
+        let request = self.screen.action_request(&lock(&session), action);
+        let request = match request {
+            Ok(request) => request,
+            Err(err) => {
+                eprintln!("action {label} not sent: {err}");
+                self.notice = Some(Notice {
+                    error: true,
+                    text: format!("{label} not sent: {err}"),
+                });
+                cx.notify();
+                return;
+            }
+        };
         self.acting = true;
         let started = self.generation;
-        let label = action.to_string();
         let task = cx
             .background_executor()
-            .spawn(async move { post_action(&session, &agent, &action) });
+            .spawn(async move { send_action(&session, &agent, &request) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let applied = this.update(cx, |client, cx| {
@@ -229,7 +259,7 @@ impl Client {
             cx.notify();
             return;
         }
-        let Screen::Ready(view) = &mut self.screen else {
+        let Screen::Ready(Loaded { view, .. }) = &mut self.screen else {
             // The screen failed while the action ran. Load it again.
             self.load(self.path.clone(), cx);
             return;
@@ -272,8 +302,12 @@ impl Client {
             }
             Source::File(file) => {
                 let file = file.clone();
-                cx.background_executor()
-                    .spawn(async move { read_screen(&file) })
+                cx.background_executor().spawn(async move {
+                    read_screen(&file).map(|view| Loaded {
+                        view,
+                        action_path: net::DEFAULT_ACTION_PATH.to_owned(),
+                    })
+                })
             }
         };
         cx.spawn(async move |this, cx| {
@@ -293,7 +327,7 @@ impl Client {
         &mut self,
         generation: u64,
         path: String,
-        result: Result<View, String>,
+        result: Result<Loaded, String>,
         cx: &mut Context<Self>,
     ) {
         if generation != self.generation {
@@ -301,15 +335,15 @@ impl Client {
         }
         self.loading = false;
         match (result, &self.screen) {
-            (Ok(view), _) => {
+            (Ok(loaded), _) => {
                 self.path = path;
                 if matches!(self.notice, Some(Notice { error: true, .. })) {
                     self.notice = None;
                 }
-                if !view.is_portable() {
+                if !loaded.view.is_portable() {
                     eprintln!("{}: the screen holds web-only content", self.path);
                 }
-                self.screen = Screen::Ready(view);
+                self.screen = Screen::Ready(loaded);
             }
             // A screen is on show: keep it, and say what failed above it.
             (Err(err), Screen::Ready(_)) => {
@@ -452,7 +486,7 @@ impl Client {
                     ),
                 )
                 .into_any_element(),
-            Screen::Ready(view) => Painter::new(t, cx).view(view, "0"),
+            Screen::Ready(shown) => Painter::new(t, cx).view(&shown.view, "0"),
         }
     }
 }
@@ -504,23 +538,36 @@ const fn fits(started: u64, generation: u64, loading: bool) -> bool {
     started == generation && !loading
 }
 
-/// GET the screen at `path` and decode it.
-fn fetch_screen(session: &Mutex<Session>, agent: &ureq::Agent, path: &str) -> Result<View, String> {
+/// A screen, and where its actions post.
+#[derive(Debug, PartialEq, Eq)]
+struct Loaded {
+    view: View,
+    action_path: String,
+}
+
+/// GET the screen at `path`, decode it, and read the action path it names.
+fn fetch_screen(
+    session: &Mutex<Session>,
+    agent: &ureq::Agent,
+    path: &str,
+) -> Result<Loaded, String> {
     let request = lock(session).screen(path).map_err(|e| e.to_string())?;
     let reply = net::send(agent, &request).map_err(|e| e.to_string())?;
     lock(session).absorb(reply.set_cookies.iter().map(String::as_str));
     let json = reply.json().map_err(|e| e.to_string())?;
-    wire::decode_view(json, &Limits::default()).map_err(|e| e.to_string())
+    let action_path = reply.action_path().map_err(|e| e.to_string())?;
+    let view = wire::decode_view(json, &Limits::default()).map_err(|e| e.to_string())?;
+    Ok(Loaded { view, action_path })
 }
 
-/// POST `action` and decode the outcome.
-fn post_action(
+/// Send an action's request, keep the cookies it sets, and decode the
+/// outcome.
+fn send_action(
     session: &Mutex<Session>,
     agent: &ureq::Agent,
-    action: &ActionRef,
+    request: &Request,
 ) -> Result<ActionOutcome, NetError> {
-    let request = lock(session).action(action)?;
-    let reply = net::send(agent, &request)?;
+    let reply = net::send(agent, request)?;
     lock(session).absorb(reply.set_cookies.iter().map(String::as_str));
     let json = reply.json()?;
     wire::decode_outcome(json, &Limits::default()).map_err(|e| NetError::Decode(e.to_string()))
@@ -571,6 +618,143 @@ mod tests {
         // the error would be a transport error, not the 302.
         assert!(!err.to_ascii_lowercase().contains("refused"), "{err}");
         assert_eq!(server.join().expect("server").len(), 1);
+    }
+
+    /// CI's smoke run draws this file too: the generated page as the server
+    /// sends it to a native client.
+    #[test]
+    fn the_generated_fixture_decodes_as_a_screen() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/generated.json");
+        let view = read_screen(&file).expect("the fixture decodes");
+        assert!(view.is_portable(), "the generated screen draws natively");
+        let key = autumn_view::Key::new("generated").expect("key");
+        assert!(view.region(&key).is_some(), "the generated region is there");
+    }
+
+    #[test]
+    fn an_action_goes_to_the_path_of_the_screen_on_show() {
+        let (origin, _) = Origin::split("http://127.0.0.1:3000/").expect("url");
+        let mut session = Session::new(origin);
+        session.absorb(["autumn-csrf=tok"]);
+        let action = ActionRef::new("task.toggle")
+            .and_then(|a| a.with("id", "2"))
+            .expect("valid");
+        let ready = |action_path: &str| {
+            Screen::Ready(Loaded {
+                view: autumn_view::text("hi"),
+                action_path: action_path.to_owned(),
+            })
+        };
+
+        let request = ready("/generated/action")
+            .action_request(&session, &action)
+            .expect("a request");
+        assert_eq!(request.url, "http://127.0.0.1:3000/generated/action");
+        assert_eq!(request.header(net::CSRF_HEADER), Some("tok"));
+        let request = ready(net::DEFAULT_ACTION_PATH)
+            .action_request(&session, &action)
+            .expect("a request");
+        assert_eq!(request.url, "http://127.0.0.1:3000/_view/action");
+        // Without a screen there is no button, and nowhere to post.
+        assert!(Screen::Loading.action_request(&session, &action).is_err());
+        assert!(
+            Screen::Failed("down".into())
+                .action_request(&session, &action)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_screen_that_names_its_action_path_gets_its_actions_posted_there() {
+        let screen = r#"{"kind":"region","key":"generated","child":{"kind":"text","text":"3 of 4 open","tone":"muted"}}"#;
+        let root = r#"{"kind":"text","text":"Tasks","tone":"default"}"#;
+        let outcome = r#"{"replaced":[{"key":"generated","view":{"kind":"text","text":"2 of 4 open","tone":"muted"}}],"effects":[]}"#;
+        let (origin, server) = serve(vec![
+            reply(
+                "200 OK",
+                "application/json",
+                "Set-Cookie: autumn-csrf=tok-1; Path=/\r\nAutumn-View-Action: /generated/action\r\n",
+                screen,
+            ),
+            reply("200 OK", "application/json", "", root),
+            reply("200 OK", "application/json", "", outcome),
+        ]);
+        let session = Mutex::new(Session::new(origin));
+        let agent = net::agent();
+        let action = ActionRef::new("task.toggle")
+            .and_then(|a| a.with("id", "2"))
+            .expect("valid");
+
+        let mut shown =
+            Screen::Ready(fetch_screen(&session, &agent, "/generated").expect("screen"));
+        // Pressed on /generated: the request is built now, as run_action does.
+        let pressed = shown
+            .action_request(&lock(&session), &action)
+            .expect("a request");
+        // Another screen, which names no path, loads while the action runs.
+        shown = Screen::Ready(fetch_screen(&session, &agent, "/").expect("screen"));
+        let next = shown
+            .action_request(&lock(&session), &action)
+            .expect("a request");
+        assert!(next.url.ends_with("/_view/action"), "{}", next.url);
+        send_action(&session, &agent, &pressed).expect("outcome");
+
+        let requests = server.join().expect("server");
+        let get = requests[0].to_ascii_lowercase();
+        assert!(get.starts_with("get /generated http/1.1"), "{get}");
+        assert!(
+            requests[1]
+                .to_ascii_lowercase()
+                .starts_with("get / http/1.1")
+        );
+        let post = requests[2].to_ascii_lowercase();
+        assert!(
+            post.starts_with("post /generated/action http/1.1"),
+            "{post}"
+        );
+        assert!(post.contains("x-csrf-token: tok-1"), "{post}");
+    }
+
+    #[test]
+    fn a_screen_that_names_a_bad_action_path_does_not_load() {
+        let screen = r#"{"kind":"text","text":"hi","tone":"default"}"#;
+        let too_long = format!("/{}", "a".repeat(net::MAX_ACTION_PATH_LEN));
+        let bad = [
+            "http://evil.test/act".to_owned(),
+            "//evil.test/act".to_owned(),
+            "/a\\b".to_owned(),
+            String::new(),
+            too_long,
+            "/a<b".to_owned(),
+            "/generated/action#x".to_owned(),
+        ];
+        let mut replies: Vec<String> = bad
+            .iter()
+            .map(|value| {
+                reply(
+                    "200 OK",
+                    "application/json",
+                    &format!("autumn-view-action: {value}\r\n"),
+                    screen,
+                )
+            })
+            .collect();
+        // Two values: the client guesses neither.
+        replies.push(reply(
+            "200 OK",
+            "application/json",
+            "autumn-view-action: /a\r\nautumn-view-action: /b\r\n",
+            screen,
+        ));
+        let count = replies.len();
+        let (origin, server) = serve(replies);
+        let session = Mutex::new(Session::new(origin));
+        let agent = net::agent();
+        for value in bad.iter().map(String::as_str).chain(["/a, /b"]) {
+            let err = fetch_screen(&session, &agent, "/").expect_err(value);
+            assert!(err.contains("action path"), "{value:?}: {err}");
+        }
+        assert_eq!(server.join().expect("server").len(), count);
     }
 
     /// CI's smoke run draws this file, so the client's own decoder must
@@ -673,13 +857,22 @@ mod tests {
         let session = Mutex::new(Session::new(origin));
         let agent = net::agent();
 
-        let mut view = fetch_screen(&session, &agent, "/").expect("screen");
+        let loaded = fetch_screen(&session, &agent, "/").expect("screen");
         assert_eq!(lock(&session).csrf_token(), Some("tok-1"));
+        // The screen names no action path, so its actions go to the default.
+        assert_eq!(loaded.action_path, autumn_view::DEFAULT_ACTION_PATH);
+        let shown = Screen::Ready(loaded);
 
         let action = ActionRef::new("task.toggle")
             .and_then(|a| a.with("id", "2"))
             .expect("valid");
-        let outcome = post_action(&session, &agent, &action).expect("outcome");
+        let request = shown
+            .action_request(&lock(&session), &action)
+            .expect("a request");
+        let outcome = send_action(&session, &agent, &request).expect("outcome");
+        let Screen::Ready(Loaded { mut view, .. }) = shown else {
+            panic!("a screen is on show");
+        };
         assert_eq!(apply(&outcome, &mut view), Next::Stay);
         assert_eq!(
             view,
@@ -716,16 +909,19 @@ mod tests {
         let session = Mutex::new(Session::new(origin));
         let agent = net::agent();
         let action = ActionRef::new("task.add").expect("valid");
+        let request = lock(&session)
+            .action(autumn_view::DEFAULT_ACTION_PATH, &action)
+            .expect("a request");
 
         assert_eq!(
-            post_action(&session, &agent, &action),
+            send_action(&session, &agent, &request),
             Err(NetError::Status {
                 code: 403,
                 body: "CSRF token missing".into()
             })
         );
         assert_eq!(
-            fetch_screen(&session, &agent, "/"),
+            fetch_screen(&session, &agent, "/").map(|l| l.view),
             Err(NetError::NotJson("text/html".into()).to_string())
         );
         let bad = fetch_screen(&session, &agent, "/").expect_err("refused");
