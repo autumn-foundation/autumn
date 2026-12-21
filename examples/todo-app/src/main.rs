@@ -7,7 +7,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
-use autumn_web::auth::{API_TOKEN_MIGRATIONS, ApiTokenStore, DbApiTokenStore, RequireApiToken};
+use autumn_web::auth::{
+    API_TOKEN_MIGRATIONS, ApiTokenStore, DbApiTokenStore, PrincipalId, RequireApiToken,
+};
 use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
 use autumn_web::{AutumnResult, jobs, routes};
 
@@ -43,7 +45,7 @@ impl DeferredStore {
 impl ApiTokenStore for DeferredStore {
     fn issue<'a>(
         &'a self,
-        principal_id: &'a str,
+        principal_id: &'a PrincipalId,
     ) -> Pin<Box<dyn Future<Output = AutumnResult<String>> + Send + 'a>> {
         let store = self.inner();
         Box::pin(async move { store.issue(principal_id).await })
@@ -52,7 +54,7 @@ impl ApiTokenStore for DeferredStore {
     fn verify<'a>(
         &'a self,
         raw_token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = AutumnResult<Option<String>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = AutumnResult<Option<PrincipalId>>> + Send + 'a>> {
         let store = self.inner();
         Box::pin(async move { store.verify(raw_token).await })
     }
@@ -183,17 +185,17 @@ mod tests {
 
     #[tokio::test]
     async fn deferred_store_delegates_to_inner_store() {
-        use autumn_web::auth::{ApiTokenStore, InMemoryApiTokenStore};
+        use autumn_web::auth::{ApiTokenStore, InMemoryApiTokenStore, PrincipalId};
         use std::sync::Arc;
 
         let deferred = super::DeferredStore::new();
         deferred.init(Arc::new(InMemoryApiTokenStore::default()) as Arc<dyn ApiTokenStore>);
 
-        let token = deferred.issue("user:1").await.unwrap();
+        let token = deferred.issue(&PrincipalId::new("user:1")).await.unwrap();
         assert!(!token.is_empty());
         assert_eq!(
             deferred.verify(&token).await.unwrap(),
-            Some("user:1".to_owned())
+            Some(PrincipalId::new("user:1"))
         );
         deferred.revoke(&token).await.unwrap();
         assert_eq!(deferred.verify(&token).await.unwrap(), None);

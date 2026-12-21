@@ -47,7 +47,7 @@ const INBOX_CONSUMER: &str = "autumn.inbox";
 /// The body of an inbox request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Envelope {
-    id: String,
+    id: super::OutboxMessageId,
     topic: String,
     aggregate: String,
     #[serde(with = "crate::time::compat::serde_autosi")]
@@ -310,7 +310,7 @@ async fn accept(
             error.classify()
         ))
     })?;
-    if envelope.id.is_empty() || !is_valid_topic(&envelope.topic) {
+    if envelope.id.as_str().is_empty() || !is_valid_topic(&envelope.topic) {
         return Err(AutumnError::bad_request_msg(
             "inbox message needs an id and a topic of A-Z a-z 0-9 . _ : -",
         ));

@@ -18,7 +18,7 @@
 
 use std::sync::Arc;
 
-use autumn_web::auth::{InMemoryApiTokenStore, RequireApiToken, issue_api_token};
+use autumn_web::auth::{InMemoryApiTokenStore, PrincipalId, RequireApiToken, issue_api_token};
 use autumn_web::config::AutumnConfig;
 use autumn_web::openapi::OpenApiConfig;
 use autumn_web::prelude::*;
@@ -699,7 +699,9 @@ async fn secure_list() -> AutumnResult<Json<Vec<Todo>>> {
 #[tokio::test]
 async fn tools_call_enforces_bearer_token_via_real_pipeline() {
     let store = Arc::new(InMemoryApiTokenStore::default());
-    let token = issue_api_token(store.as_ref(), "agent:bot").await.unwrap();
+    let token = issue_api_token(store.as_ref(), &PrincipalId::new("agent:bot"))
+        .await
+        .unwrap();
 
     // A scoped group carries the real `RequireApiToken` layer *and* keeps
     // the route in the registry, so MCP derives the tool from its ApiDoc.
@@ -1424,7 +1426,9 @@ async fn secure_mcp_still_answers_unauthenticated_cors_preflight() {
 #[tokio::test]
 async fn secure_mcp_gates_the_whole_endpoint() {
     let store = Arc::new(InMemoryApiTokenStore::default());
-    let token = issue_api_token(store.as_ref(), "agent:bot").await.unwrap();
+    let token = issue_api_token(store.as_ref(), &PrincipalId::new("agent:bot"))
+        .await
+        .unwrap();
 
     let client = TestApp::new()
         .routes(routes![list_todos])

@@ -13,6 +13,10 @@
 //! | HTML and htmx, through autumn-ui's widgets | `html` | `html` |
 //! | JSON for a native client | `wire` | `wire` |
 //!
+//! With the `constela` feature, `constela` lowers a Constela document a
+//! language model wrote to a [`View`], so generated UI reaches every renderer
+//! above.
+//!
 //! An action returns an [`ActionOutcome`]: the regions it changed and the
 //! [`Effect`]s it asks the client for. The web gets the regions as htmx
 //! out-of-band swaps; a native client replaces the subtrees under their keys.
@@ -54,6 +58,8 @@ pub mod outcome;
 pub mod token;
 pub mod view;
 
+#[cfg(feature = "constela")]
+pub mod constela;
 #[cfg(feature = "html")]
 pub mod html;
 #[cfg(feature = "wire")]

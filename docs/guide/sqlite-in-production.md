@@ -48,13 +48,26 @@ Enable the runtime by building the application with the `sqlite` cargo feature (
   compile none of them, turn default features off and do not enable
   `postgres`:
 
+  <!-- default-features: autumn-web -postgres +sqlite -->
   ```toml
   autumn-web = { version = "0.12", default-features = false, features = [
-      "sqlite", "maud", "htmx", "tailwind", "cache-moka", "http-client", "reporting", "flash",
-      # The widget families. Keep the ones the app renders.
+      # SQLite in place of `postgres`.
+      "sqlite", "db",
+      # Every other default feature.
+      "maud", "htmx", "tailwind", "cache-moka", "http-client", "reporting", "flash",
       "widgets-search", "widgets-social", "widgets-workflow", "widgets-charts",
+      "ledger", "experiments", "feature-flags", "idempotency", "custom-domains",
+      "job-tracking", "upgrade", "nested-form", "alerts", "data-retention",
+      "version-history", "wizard", "money", "gdpr", "slo", "graph", "jwt", "push",
+      "cluster", "error-reporting", "plugin-conformance", "runtime-config", "axum-ws",
+      "repository-api", "repository-retention", "repository-position",
   ] }
   ```
+
+  Turning default features off drops every one of them, so the list names
+  them all again. Leave one out only if the app does not use it:
+  `autumn generate scaffold` writes `#[repository(.., api = "/api/…")]`,
+  which needs `repository-api`.
 
   If you keep default features on, the runtime is still SQLite, but the build
   also compiles the Postgres client. A build without `postgres` does not have

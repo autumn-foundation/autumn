@@ -441,10 +441,11 @@ green:
 - **reverse manifest**: every marker-carrying `*.rs` under the scan roots is listed
   in `REQUEST_PATH_MODULES` (a module gated in-file but missing from the manifest
   is unchecked — this is how `nested_form.rs` drifted out). The scan roots are
-  `crates/autumn-web/src`, `crates/autumn-search/src`, and the four sibling framework crates
-  (`autumn-admin-plugin`, `autumn-media-plugin`, `autumn-storage-s3`,
-  `autumn-cache-redis`); `autumn-cli` and `autumn-macros` are exempt and not
-  scanned;
+  the `src` of `autumn-web`, `autumn-search`, and the sibling framework crates
+  `autumn-sketch`, `autumn-ui`, `autumn-devtools-core`, `autumn-admin-plugin`,
+  `autumn-media-plugin`, `autumn-storage-s3`, `autumn-cache-redis`,
+  `autumn-billing` and `autumn-view` (`SCAN_DIRS` in the script); `autumn-cli`
+  and `autumn-macros` are exempt and not scanned;
 - the manifest never shrinks below `MODULE_COUNT_FLOOR`;
 - **feature reachability**: a module gated behind a non-default Cargo feature must
   have that feature enabled by an **enforcing** `ci.yml` clippy lane — one that is

@@ -101,7 +101,9 @@ pub use remember::{
 };
 pub use secret::{PasswordDigest, TokenDigest};
 
+pub mod principal_id;
 pub mod user_id;
+pub use principal_id::PrincipalId;
 pub use user_id::UserId;
 
 // ── Password hashing ────────────────────────────────────────────
@@ -1774,10 +1776,10 @@ impl Default for AuthConfig {
 /// the policy layer so handlers can authorize on them via
 /// [`crate::authorization::PolicyContext::has_scope`] and
 /// `#[secured(scopes = [...])]`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedToken {
     /// The principal the token authenticates (e.g. `user:42`, `service:ci`).
-    pub principal_id: String,
+    pub principal_id: PrincipalId,
     /// Flat permission strings granted to this token.
     pub scopes: Vec<String>,
     /// Human-readable name supplied at mint time; used by [`ApiTokenStore::rotate`]
@@ -1786,6 +1788,18 @@ pub struct VerifiedToken {
     /// Expiry carried through so [`ApiTokenStore::rotate`] can preserve it on
     /// the replacement token instead of issuing a non-expiring one.
     pub expires_at: Option<crate::time::Timestamp>,
+}
+
+// `PrincipalId` has no `Default`, so the empty token spells its id out.
+impl Default for VerifiedToken {
+    fn default() -> Self {
+        Self {
+            principal_id: PrincipalId::new(""),
+            scopes: Vec::new(),
+            name: String::new(),
+            expires_at: None,
+        }
+    }
 }
 
 /// Non-secret metadata for an issued token, returned by
@@ -1800,7 +1814,7 @@ pub struct TokenMetadata {
     /// Human-readable name supplied at mint time.
     pub name: String,
     /// The principal the token authenticates.
-    pub principal_id: String,
+    pub principal_id: PrincipalId,
     /// Flat permission strings granted to this token.
     pub scopes: Vec<String>,
     /// When the token was issued.
@@ -1815,16 +1829,28 @@ pub struct TokenMetadata {
 
 /// Parameters for minting a scoped token via
 /// [`ApiTokenStore::issue_scoped`] / [`issue_scoped_api_token`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct IssueTokenSpec<'a> {
     /// The principal the token authenticates.
-    pub principal_id: &'a str,
+    pub principal_id: &'a PrincipalId,
     /// Human-readable name (e.g. `ci`, `partner-integration`).
     pub name: &'a str,
     /// Flat permission strings to grant.
     pub scopes: &'a [String],
     /// Optional expiry; `None` mints a non-expiring token.
     pub expires_at: Option<crate::time::Timestamp>,
+}
+
+// `PrincipalId` has no `Default`; the empty spec borrows a static empty id.
+impl Default for IssueTokenSpec<'_> {
+    fn default() -> Self {
+        Self {
+            principal_id: principal_id::empty(),
+            name: "",
+            scopes: &[],
+            expires_at: None,
+        }
+    }
 }
 
 /// Backend trait for storing and verifying API bearer tokens.
@@ -1852,7 +1878,7 @@ pub trait ApiTokenStore: Send + Sync + 'static {
     /// caller immediately — it cannot be recovered later.
     fn issue<'a>(
         &'a self,
-        principal_id: &'a str,
+        principal_id: &'a PrincipalId,
     ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<String>> + Send + 'a>>;
 
     /// Verify `raw_token` and return its principal ID, or `None` for unknown,
@@ -1860,7 +1886,7 @@ pub trait ApiTokenStore: Send + Sync + 'static {
     fn verify<'a>(
         &'a self,
         raw_token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Option<String>>> + Send + 'a>>;
+    ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Option<PrincipalId>>> + Send + 'a>>;
 
     /// Revoke a token so that subsequent requests are rejected.
     fn revoke<'a>(
@@ -1907,7 +1933,7 @@ pub trait ApiTokenStore: Send + Sync + 'static {
     /// **never** exposes the raw token or its hash.
     fn list<'a>(
         &'a self,
-        principal_id: &'a str,
+        principal_id: &'a PrincipalId,
     ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Vec<TokenMetadata>>> + Send + 'a>> {
         let _ = principal_id;
         Box::pin(async move { Ok(Vec::new()) })
@@ -1981,6 +2007,19 @@ pub fn generate_raw_token() -> String {
     format!("{}{}", u1.simple(), u2.simple())
 }
 
+/// A token row held by [`InMemoryApiTokenStore`], keyed by token hash.
+#[derive(Debug, Clone)]
+struct StoredToken {
+    id: u64,
+    principal_id: PrincipalId,
+    name: String,
+    scopes: Vec<String>,
+    created_at: crate::time::Timestamp,
+    expires_at: Option<crate::time::Timestamp>,
+    last_used_at: Option<crate::time::Timestamp>,
+    revoked_at: Option<crate::time::Timestamp>,
+}
+
 /// In-memory API token store for development and testing.
 ///
 /// Tokens are stored as SHA-256 hashes mapped to principal IDs inside a
@@ -1991,29 +2030,17 @@ pub fn generate_raw_token() -> String {
 ///
 /// ```rust
 /// use std::sync::Arc;
-/// use autumn_web::auth::{ApiTokenStore, InMemoryApiTokenStore};
+/// use autumn_web::auth::{ApiTokenStore, InMemoryApiTokenStore, PrincipalId};
 ///
 /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
 /// let store = Arc::new(InMemoryApiTokenStore::default());
-/// let token = store.issue("user:1").await.unwrap();
-/// assert_eq!(store.verify(&token).await.unwrap(), Some("user:1".to_owned()));
+/// let user = PrincipalId::new("user:1");
+/// let token = store.issue(&user).await.unwrap();
+/// assert_eq!(store.verify(&token).await.unwrap(), Some(user));
 /// store.revoke(&token).await.unwrap();
 /// assert_eq!(store.verify(&token).await.unwrap(), None);
 /// # });
 /// ```
-/// A token row held by [`InMemoryApiTokenStore`], keyed by token hash.
-#[derive(Debug, Clone)]
-struct StoredToken {
-    id: u64,
-    principal_id: String,
-    name: String,
-    scopes: Vec<String>,
-    created_at: crate::time::Timestamp,
-    expires_at: Option<crate::time::Timestamp>,
-    last_used_at: Option<crate::time::Timestamp>,
-    revoked_at: Option<crate::time::Timestamp>,
-}
-
 #[derive(Clone)]
 pub struct InMemoryApiTokenStore {
     // Keyed by token hash.
@@ -2059,18 +2086,18 @@ impl InMemoryApiTokenStore {
     /// # Examples
     ///
     /// ```rust
-    /// use autumn_web::auth::{ApiTokenStore, InMemoryApiTokenStore};
+    /// use autumn_web::auth::{ApiTokenStore, InMemoryApiTokenStore, PrincipalId};
     ///
     /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
     /// let store = InMemoryApiTokenStore::default().with_token("dev-token", "user:dev");
     /// assert_eq!(
     ///     store.verify("dev-token").await.unwrap(),
-    ///     Some("user:dev".to_owned())
+    ///     Some(PrincipalId::new("user:dev"))
     /// );
     /// # });
     /// ```
     #[must_use]
-    pub fn with_token(self, raw_token: &str, principal_id: &str) -> Self {
+    pub fn with_token(self, raw_token: &str, principal_id: impl Into<PrincipalId>) -> Self {
         self.with_scoped_token(raw_token, principal_id, &[])
     }
 
@@ -2081,11 +2108,16 @@ impl InMemoryApiTokenStore {
     /// `#[secured(scopes = [...])]` gate. Hashes via [`hash_api_token`] and
     /// stores through the same path as a minted token.
     #[must_use]
-    pub fn with_scoped_token(self, raw_token: &str, principal_id: &str, scopes: &[String]) -> Self {
+    pub fn with_scoped_token(
+        self,
+        raw_token: &str,
+        principal_id: impl Into<PrincipalId>,
+        scopes: &[String],
+    ) -> Self {
         self.store_raw_token(
             raw_token,
             &IssueTokenSpec {
-                principal_id,
+                principal_id: &principal_id.into(),
                 scopes,
                 ..Default::default()
             },
@@ -2106,7 +2138,7 @@ impl InMemoryApiTokenStore {
     /// Returns an error when `var` is unset or holds an empty / whitespace-only
     /// value — a seeding store with no usable token would silently reject every
     /// request, so this fails loudly at startup instead.
-    pub fn from_env(var: &str, principal_id: &str) -> crate::AutumnResult<Self> {
+    pub fn from_env(var: &str, principal_id: impl Into<PrincipalId>) -> crate::AutumnResult<Self> {
         let raw = std::env::var(var).unwrap_or_default();
         if raw.trim().is_empty() {
             return Err(crate::AutumnError::internal_server_error_msg(format!(
@@ -2152,7 +2184,7 @@ impl InMemoryApiTokenStore {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let stored = StoredToken {
             id,
-            principal_id: spec.principal_id.to_owned(),
+            principal_id: spec.principal_id.clone(),
             name: spec.name.to_owned(),
             scopes: spec.scopes.to_vec(),
             created_at: self.clock.now(),
@@ -2195,7 +2227,7 @@ impl InMemoryApiTokenStore {
 impl ApiTokenStore for InMemoryApiTokenStore {
     fn issue<'a>(
         &'a self,
-        principal_id: &'a str,
+        principal_id: &'a PrincipalId,
     ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<String>> + Send + 'a>> {
         Box::pin(async move {
             Ok(self.insert_token(&IssueTokenSpec {
@@ -2208,7 +2240,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
     fn verify<'a>(
         &'a self,
         raw_token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Option<String>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Option<PrincipalId>>> + Send + 'a>> {
         Box::pin(async move { Ok(self.resolve_used(raw_token).map(|vt| vt.principal_id)) })
     }
 
@@ -2247,7 +2279,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
 
     fn list<'a>(
         &'a self,
-        principal_id: &'a str,
+        principal_id: &'a PrincipalId,
     ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Vec<TokenMetadata>>> + Send + 'a>> {
         Box::pin(async move {
             let mut out: Vec<TokenMetadata> = {
@@ -2257,7 +2289,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 guard
                     .values()
-                    .filter(|s| s.principal_id == principal_id)
+                    .filter(|s| s.principal_id == *principal_id)
                     .map(|s| TokenMetadata {
                         id: s.id.to_string(),
                         name: s.name.clone(),
@@ -2289,7 +2321,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
 /// Propagates any error from the underlying store.
 pub async fn issue_api_token(
     store: &dyn ApiTokenStore,
-    principal_id: &str,
+    principal_id: &PrincipalId,
 ) -> crate::AutumnResult<String> {
     store.issue(principal_id).await
 }
@@ -2335,7 +2367,7 @@ pub async fn issue_scoped_api_token(
 /// Propagates any error from the underlying store.
 pub async fn list_api_tokens(
     store: &dyn ApiTokenStore,
-    principal_id: &str,
+    principal_id: &PrincipalId,
 ) -> crate::AutumnResult<Vec<TokenMetadata>> {
     store.list(principal_id).await
 }
@@ -2362,7 +2394,7 @@ pub async fn rotate_api_token(
 /// principal (see `idempotency::bearer_scope_for_parts`). Only
 /// [`RequireApiToken`] constructs it, so a client cannot forge one.
 #[derive(Clone)]
-pub(crate) struct ApiTokenPrincipal(pub(crate) String);
+pub(crate) struct ApiTokenPrincipal(pub(crate) PrincipalId);
 
 /// Scopes granted to the authenticating service token, inserted into request
 /// extensions by [`RequireApiToken`] after a bearer token is verified.
@@ -2410,7 +2442,7 @@ pub struct ApiTokenScopes(pub Vec<String>);
 /// `Debug` prints `ApiToken(<redacted>)`, so `?token` in a log line does not
 /// show the value.
 #[derive(Clone)]
-pub struct ApiToken(pub String);
+pub struct ApiToken(pub PrincipalId);
 
 impl std::fmt::Debug for ApiToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2539,7 +2571,9 @@ where
                     } = verified;
                     // Lets `key_strategy = "authenticated_principal"` work with no extra layer.
                     req.extensions_mut()
-                        .insert(crate::security::RateLimitPrincipal(principal_id.clone()));
+                        .insert(crate::security::RateLimitPrincipal(
+                            principal_id.as_str().to_owned(),
+                        ));
                     // Extensions, not the session: the session would persist the scopes onto later
                     // cookie-only requests.
                     req.extensions_mut().insert(ApiTokenScopes(scopes));
@@ -2687,8 +2721,8 @@ mod db_store {
     use diesel_async::pooled_connection::deadpool::Pool;
 
     use super::{
-        ApiTokenStore, IssueTokenSpec, TokenMetadata, VerifiedToken, generate_raw_token,
-        hash_api_token, scopes_from_json,
+        ApiTokenStore, IssueTokenSpec, PrincipalId, TokenMetadata, VerifiedToken,
+        generate_raw_token, hash_api_token, scopes_from_json,
     };
     use crate::db::SqlDateTime;
     use crate::error::AutumnError;
@@ -2712,7 +2746,7 @@ mod db_store {
     #[diesel(table_name = api_tokens)]
     struct NewApiToken<'a> {
         token_hash: &'a str,
-        principal_id: &'a str,
+        principal_id: &'a PrincipalId,
         name: &'a str,
         scopes: serde_json::Value,
         expires_at: Option<SqlDateTime>,
@@ -2723,7 +2757,7 @@ mod db_store {
     struct TokenRow {
         id: i64,
         name: String,
-        principal_id: String,
+        principal_id: PrincipalId,
         scopes: serde_json::Value,
         created_at: SqlDateTime,
         expires_at: Option<SqlDateTime>,
@@ -2826,7 +2860,7 @@ mod db_store {
     impl ApiTokenStore for DbApiTokenStore {
         fn issue<'a>(
             &'a self,
-            principal_id: &'a str,
+            principal_id: &'a PrincipalId,
         ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<String>> + Send + 'a>> {
             self.issue_scoped(IssueTokenSpec {
                 principal_id,
@@ -2837,7 +2871,7 @@ mod db_store {
         fn verify<'a>(
             &'a self,
             raw_token: &'a str,
-        ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Option<String>>> + Send + 'a>>
+        ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Option<PrincipalId>>> + Send + 'a>>
         {
             Box::pin(async move {
                 Ok(self
@@ -2951,7 +2985,7 @@ mod db_store {
                 #[allow(clippy::type_complexity)]
                 let row: Option<(
                     i64,
-                    String,
+                    PrincipalId,
                     String,
                     Option<SqlDateTime>,
                     serde_json::Value,
@@ -3013,7 +3047,7 @@ mod db_store {
 
         fn list<'a>(
             &'a self,
-            principal_id: &'a str,
+            principal_id: &'a PrincipalId,
         ) -> Pin<Box<dyn Future<Output = crate::AutumnResult<Vec<TokenMetadata>>> + Send + 'a>>
         {
             Box::pin(async move {
@@ -4386,8 +4420,8 @@ mod api_token_tests {
     use http::StatusCode;
 
     use super::{
-        ApiToken, ApiTokenStore, InMemoryApiTokenStore, RequireApiToken, hash_api_token,
-        issue_api_token, revoke_api_token,
+        ApiToken, ApiTokenStore, InMemoryApiTokenStore, PrincipalId, RequireApiToken,
+        hash_api_token, issue_api_token, revoke_api_token,
     };
 
     struct FailingApiTokenStore;
@@ -4395,7 +4429,7 @@ mod api_token_tests {
     impl ApiTokenStore for FailingApiTokenStore {
         fn issue<'a>(
             &'a self,
-            _principal_id: &'a str,
+            _principal_id: &'a PrincipalId,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = crate::AutumnResult<String>> + Send + 'a>,
         > {
@@ -4410,7 +4444,11 @@ mod api_token_tests {
             &'a self,
             _raw_token: &'a str,
         ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = crate::AutumnResult<Option<String>>> + Send + 'a>,
+            Box<
+                dyn std::future::Future<Output = crate::AutumnResult<Option<PrincipalId>>>
+                    + Send
+                    + 'a,
+            >,
         > {
             Box::pin(async {
                 Err(crate::AutumnError::service_unavailable_msg(
@@ -4467,8 +4505,8 @@ mod api_token_tests {
     #[tokio::test]
     async fn in_memory_store_issue_returns_unique_tokens() {
         let store = InMemoryApiTokenStore::default();
-        let t1 = store.issue("user:1").await.unwrap();
-        let t2 = store.issue("user:1").await.unwrap();
+        let t1 = store.issue(&PrincipalId::new("user:1")).await.unwrap();
+        let t2 = store.issue(&PrincipalId::new("user:1")).await.unwrap();
         assert_ne!(t1, t2, "each issued token must be unique");
         assert!(t1.len() >= 32, "token must have sufficient entropy");
     }
@@ -4476,9 +4514,9 @@ mod api_token_tests {
     #[tokio::test]
     async fn in_memory_store_verify_returns_principal_for_valid_token() {
         let store = InMemoryApiTokenStore::default();
-        let raw = store.issue("user:42").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:42")).await.unwrap();
         let principal = store.verify(&raw).await.unwrap();
-        assert_eq!(principal, Some("user:42".to_owned()));
+        assert_eq!(principal, Some(PrincipalId::new("user:42")));
     }
 
     #[tokio::test]
@@ -4491,10 +4529,10 @@ mod api_token_tests {
     #[tokio::test]
     async fn in_memory_store_revoke_invalidates_token() {
         let store = InMemoryApiTokenStore::default();
-        let raw = store.issue("user:7").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:7")).await.unwrap();
         assert_eq!(
             store.verify(&raw).await.unwrap(),
-            Some("user:7".to_owned()),
+            Some(PrincipalId::new("user:7")),
             "token must be valid before revoking"
         );
         store.revoke(&raw).await.unwrap();
@@ -4504,7 +4542,7 @@ mod api_token_tests {
     #[tokio::test]
     async fn in_memory_store_raw_token_not_stored_verbatim() {
         let store = InMemoryApiTokenStore::default();
-        let raw = store.issue("user:1").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:1")).await.unwrap();
         let tampered = format!("{raw}x");
         assert_eq!(store.verify(&tampered).await.unwrap(), None);
     }
@@ -4512,14 +4550,19 @@ mod api_token_tests {
     #[tokio::test]
     async fn issue_api_token_helper_issues_verifiable_token() {
         let store = InMemoryApiTokenStore::default();
-        let raw = issue_api_token(&store, "user:5").await.unwrap();
-        assert_eq!(store.verify(&raw).await.unwrap(), Some("user:5".to_owned()));
+        let raw = issue_api_token(&store, &PrincipalId::new("user:5"))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.verify(&raw).await.unwrap(),
+            Some(PrincipalId::new("user:5"))
+        );
     }
 
     #[tokio::test]
     async fn revoke_api_token_helper_revokes_token() {
         let store = InMemoryApiTokenStore::default();
-        let raw = store.issue("user:6").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:6")).await.unwrap();
         revoke_api_token(&store, &raw).await.unwrap();
         assert_eq!(store.verify(&raw).await.unwrap(), None);
     }
@@ -4532,7 +4575,7 @@ mod api_token_tests {
         let store = InMemoryApiTokenStore::default().with_token("known-dev-token", "user:dev");
         assert_eq!(
             store.verify("known-dev-token").await.unwrap(),
-            Some("user:dev".to_owned()),
+            Some(PrincipalId::new("user:dev")),
         );
         assert_eq!(store.verify("known-dev-tokenx").await.unwrap(), None);
         let verified = store
@@ -4587,7 +4630,7 @@ mod api_token_tests {
         let store = InMemoryApiTokenStore::default().with_token("real-token", "user:ok");
         assert_eq!(
             store.verify("real-token").await.unwrap(),
-            Some("user:ok".to_owned()),
+            Some(PrincipalId::new("user:ok")),
         );
     }
 
@@ -4621,7 +4664,7 @@ mod api_token_tests {
     impl ApiTokenStore for LegacyOnlyStore {
         fn issue<'a>(
             &'a self,
-            principal_id: &'a str,
+            principal_id: &'a PrincipalId,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = crate::AutumnResult<String>> + Send + 'a>,
         > {
@@ -4631,7 +4674,11 @@ mod api_token_tests {
             &'a self,
             raw_token: &'a str,
         ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = crate::AutumnResult<Option<String>>> + Send + 'a>,
+            Box<
+                dyn std::future::Future<Output = crate::AutumnResult<Option<PrincipalId>>>
+                    + Send
+                    + 'a,
+            >,
         > {
             self.0.verify(raw_token)
         }
@@ -4647,7 +4694,7 @@ mod api_token_tests {
     #[tokio::test]
     async fn legacy_store_default_verify_scoped_yields_empty_scopes() {
         let store = LegacyOnlyStore::default();
-        let raw = store.issue("user:1").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:1")).await.unwrap();
         let verified = store.verify_scoped(&raw).await.unwrap().unwrap();
         assert_eq!(verified.principal_id, "user:1");
         assert!(verified.scopes.is_empty());
@@ -4660,7 +4707,7 @@ mod api_token_tests {
         let raw = issue_scoped_api_token(
             &store,
             IssueTokenSpec {
-                principal_id: "service:ci",
+                principal_id: &PrincipalId::new("service:ci"),
                 name: "ci",
                 scopes: &granted,
                 expires_at: None,
@@ -4673,7 +4720,9 @@ mod api_token_tests {
         assert_eq!(verified.principal_id, "service:ci");
         assert_eq!(verified.scopes, granted);
 
-        let listed = list_api_tokens(&store, "service:ci").await.unwrap();
+        let listed = list_api_tokens(&store, &PrincipalId::new("service:ci"))
+            .await
+            .unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "ci");
         assert_eq!(listed[0].scopes, granted);
@@ -4686,7 +4735,7 @@ mod api_token_tests {
         let granted = scopes(&["posts:read"]);
         let raw = store
             .issue_scoped(IssueTokenSpec {
-                principal_id: "service:ci",
+                principal_id: &PrincipalId::new("service:ci"),
                 name: "ci",
                 scopes: &granted,
                 expires_at: Some(now - SignedDuration::from_secs(1)),
@@ -4706,7 +4755,7 @@ mod api_token_tests {
         let granted = scopes(&["posts:read"]);
         let raw = store
             .issue_scoped(IssueTokenSpec {
-                principal_id: "service:ci",
+                principal_id: &PrincipalId::new("service:ci"),
                 name: "ci",
                 scopes: &granted,
                 expires_at: Some(start + SignedDuration::from_hours(30 * 24)),
@@ -4715,7 +4764,9 @@ mod api_token_tests {
             .unwrap();
 
         assert!(
-            list_api_tokens(&store, "service:ci").await.unwrap()[0]
+            list_api_tokens(&store, &PrincipalId::new("service:ci"))
+                .await
+                .unwrap()[0]
                 .last_used_at
                 .is_none()
         );
@@ -4723,7 +4774,9 @@ mod api_token_tests {
         assert!(store.verify_scoped(&raw).await.unwrap().is_some());
 
         assert!(
-            list_api_tokens(&store, "service:ci").await.unwrap()[0]
+            list_api_tokens(&store, &PrincipalId::new("service:ci"))
+                .await
+                .unwrap()[0]
                 .last_used_at
                 .is_some()
         );
@@ -4735,7 +4788,7 @@ mod api_token_tests {
         let granted = scopes(&["posts:read"]);
         let raw = store
             .issue_scoped(IssueTokenSpec {
-                principal_id: "service:ci",
+                principal_id: &PrincipalId::new("service:ci"),
                 name: "ci",
                 scopes: &granted,
                 expires_at: None,
@@ -4743,7 +4796,9 @@ mod api_token_tests {
             .await
             .unwrap();
 
-        let listed = list_api_tokens(&store, "service:ci").await.unwrap();
+        let listed = list_api_tokens(&store, &PrincipalId::new("service:ci"))
+            .await
+            .unwrap();
         assert_eq!(listed.len(), 1);
         // `TokenMetadata` has no field for the raw token or its hash, so nothing listed is
         // replayable.
@@ -4751,7 +4806,9 @@ mod api_token_tests {
 
         store.revoke(&raw).await.unwrap();
         assert_eq!(store.verify(&raw).await.unwrap(), None);
-        let listed = list_api_tokens(&store, "service:ci").await.unwrap();
+        let listed = list_api_tokens(&store, &PrincipalId::new("service:ci"))
+            .await
+            .unwrap();
         assert!(listed[0].revoked_at.is_some());
     }
 
@@ -4761,7 +4818,7 @@ mod api_token_tests {
         let granted = scopes(&["posts:read", "posts:write"]);
         let old = store
             .issue_scoped(IssueTokenSpec {
-                principal_id: "service:ci",
+                principal_id: &PrincipalId::new("service:ci"),
                 name: "ci",
                 scopes: &granted,
                 expires_at: None,
@@ -4918,7 +4975,7 @@ mod api_token_tests {
         use tower::ServiceExt;
 
         let store = Arc::new(InMemoryApiTokenStore::default());
-        let raw = store.issue("user:1").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:1")).await.unwrap();
         let app = axum::Router::new()
             .route("/", axum::routing::get(|| async { "ok" }))
             .layer(RequireApiToken::new(Arc::clone(&store)));
@@ -4943,7 +5000,7 @@ mod api_token_tests {
         use tower::ServiceExt;
 
         let store = Arc::new(InMemoryApiTokenStore::default());
-        let raw = store.issue("user:1").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:1")).await.unwrap();
 
         for scheme in ["bearer", "bEaReR"] {
             let app = axum::Router::new()
@@ -4971,7 +5028,7 @@ mod api_token_tests {
         use tower::ServiceExt;
 
         let store = Arc::new(InMemoryApiTokenStore::default());
-        let raw = store.issue("user:1").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:1")).await.unwrap();
         store.revoke(&raw).await.unwrap();
         let app = axum::Router::new()
             .route("/", axum::routing::get(|| async { "ok" }))
@@ -5172,11 +5229,11 @@ mod api_token_tests {
         use tower::ServiceExt;
 
         async fn handler(ApiToken(principal): ApiToken) -> String {
-            principal
+            principal.into_string()
         }
 
         let store = Arc::new(InMemoryApiTokenStore::default());
-        let raw = store.issue("user:99").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("user:99")).await.unwrap();
         let app = axum::Router::new()
             .route("/", axum::routing::get(handler))
             .layer(RequireApiToken::new(Arc::clone(&store)));
@@ -5205,7 +5262,7 @@ mod api_token_tests {
         use tower::ServiceExt;
 
         async fn handler(ApiToken(principal): ApiToken) -> String {
-            principal
+            principal.into_string()
         }
 
         let app = axum::Router::new().route("/", axum::routing::get(handler));
@@ -5233,11 +5290,11 @@ mod api_token_tests {
         use crate::session::{MemoryStore, SessionConfig, SessionLayer, SessionStore};
 
         async fn api_handler(ApiToken(principal): ApiToken) -> String {
-            principal
+            principal.into_string()
         }
 
         let store = Arc::new(InMemoryApiTokenStore::default());
-        let raw = store.issue("api_user").await.unwrap();
+        let raw = store.issue(&PrincipalId::new("api_user")).await.unwrap();
 
         let session_store = MemoryStore::new();
         session_store
@@ -5335,9 +5392,15 @@ mod api_token_tests {
         };
 
         let store = Arc::new(InMemoryApiTokenStore::default());
-        let token_a1 = issue_api_token(&*store, "principal-1").await.unwrap();
-        let token_a2 = issue_api_token(&*store, "principal-1").await.unwrap(); // second token, same principal
-        let token_b = issue_api_token(&*store, "principal-2").await.unwrap();
+        let token_a1 = issue_api_token(&*store, &PrincipalId::new("principal-1"))
+            .await
+            .unwrap();
+        let token_a2 = issue_api_token(&*store, &PrincipalId::new("principal-1"))
+            .await
+            .unwrap(); // second token, same principal
+        let token_b = issue_api_token(&*store, &PrincipalId::new("principal-2"))
+            .await
+            .unwrap();
 
         let app = axum::Router::new()
             .route("/", axum::routing::get(|| async { "ok" }))
@@ -5405,7 +5468,9 @@ mod api_token_tests {
         }
 
         let store = Arc::new(InMemoryApiTokenStore::default());
-        let raw = issue_api_token(&*store, "agent:bot").await.unwrap();
+        let raw = issue_api_token(&*store, &PrincipalId::new("agent:bot"))
+            .await
+            .unwrap();
 
         let app = axum::Router::new()
             .route("/", axum::routing::get(handler))

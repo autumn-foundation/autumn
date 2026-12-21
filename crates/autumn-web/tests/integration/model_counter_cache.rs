@@ -259,6 +259,7 @@ pub struct CcTenantPost {
     #[id]
     pub id: i64,
     pub title: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[default]
     pub cc_tenant_comment_count: i64,
@@ -295,6 +296,7 @@ pub struct CcTenantComment {
     pub id: i64,
     pub body: String,
     pub post_id: i64,
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

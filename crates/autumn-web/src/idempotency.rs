@@ -176,7 +176,7 @@ enum BearerScope {
 /// The bearer scope for a request, read before the handler runs.
 fn bearer_scope_for_parts(parts: &axum::http::request::Parts) -> Option<BearerScope> {
     if let Some(principal) = parts.extensions.get::<crate::auth::ApiTokenPrincipal>() {
-        return Some(BearerScope::Verified(principal.0.clone()));
+        return Some(BearerScope::Verified(principal.0.as_str().to_owned()));
     }
     let header = parts.headers.get(axum::http::header::AUTHORIZATION)?;
     Some(BearerScope::Header(hex::encode(sha2::Sha256::digest(
@@ -2924,7 +2924,7 @@ mod tests {
         );
         parts
             .extensions
-            .insert(crate::auth::ApiTokenPrincipal("customer-a".to_owned()));
+            .insert(crate::auth::ApiTokenPrincipal("customer-a".into()));
         assert_eq!(
             bearer_scope_for_parts(&parts),
             Some(BearerScope::Verified("customer-a".to_owned()))
