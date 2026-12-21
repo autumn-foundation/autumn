@@ -87,53 +87,6 @@ const SUPPORTED_ARGS: &[&str] = &[
     "configure",
 ];
 
-/// Parse a duration string like `"30s"`, `"2m"`, `"1h"` into whole seconds.
-///
-/// Deliberately the same shape accepted by `#[throttle(per = "1m")]` so an
-/// app only has to learn one duration spelling. Sub-second keep-alives are
-/// not expressible, which is fine: tokio's default is 10 seconds and the knob
-/// exists to lengthen it.
-fn parse_keep_alive(s: &str) -> Result<u64, String> {
-    let mut total_secs: u64 = 0;
-    let mut current = String::new();
-    let mut saw_unit = false;
-    for ch in s.chars() {
-        if ch.is_ascii_digit() {
-            current.push(ch);
-        } else if ch.is_ascii_alphabetic() {
-            let num: u64 = current
-                .parse()
-                .map_err(|_| format!("invalid duration: '{s}' (expected e.g. \"30s\")"))?;
-            current.clear();
-            saw_unit = true;
-            let scale = match ch {
-                's' => 1,
-                'm' => 60,
-                'h' => 3600,
-                'd' => 86400,
-                _ => return Err(format!("invalid duration: '{s}' (unit must be s/m/h/d)")),
-            };
-            total_secs = num
-                .checked_mul(scale)
-                .and_then(|scaled| total_secs.checked_add(scaled))
-                .ok_or_else(|| format!("invalid duration: '{s}' (overflow)"))?;
-        } else if ch != ' ' {
-            return Err(format!("invalid duration: '{s}'"));
-        }
-    }
-    if !current.is_empty() {
-        return Err(format!(
-            "invalid duration: '{s}' (trailing number without unit)"
-        ));
-    }
-    if !saw_unit || total_secs == 0 {
-        return Err(format!(
-            "invalid duration: '{s}' (must be greater than zero)"
-        ));
-    }
-    Ok(total_secs)
-}
-
 /// Reject a literal `0` for a knob tokio would panic on at startup.
 ///
 /// Only literals are checked — a computed expression is the user's to get
@@ -224,8 +177,8 @@ fn parse_main_args(attr: TokenStream) -> syn::Result<MainArgs> {
             let lit: LitStr = meta.value()?.parse().map_err(|_| {
                 meta.error("`thread_keep_alive` expects a duration string literal, e.g. \"30s\"")
             })?;
-            let secs =
-                parse_keep_alive(&lit.value()).map_err(|msg| syn::Error::new_spanned(&lit, msg))?;
+            let secs = autumn_macros_support::duration::parse_duration_secs(&lit.value())
+                .map_err(|msg| syn::Error::new_spanned(&lit, msg))?;
             args.thread_keep_alive = Some((secs, lit));
             Ok(())
         } else if meta.path.is_ident("configure") {

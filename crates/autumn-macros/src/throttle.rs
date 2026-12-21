@@ -48,52 +48,6 @@ fn parse_key_str(s: &str) -> Result<&'static str, String> {
     }
 }
 
-/// Parse a duration string like `"1m"`, `"30s"`, `"1h"` at macro-expand time.
-fn parse_per_str(s: &str) -> Result<u64, String> {
-    let mut total_secs: u64 = 0;
-    let mut current = String::new();
-    for ch in s.chars() {
-        if ch.is_ascii_digit() {
-            current.push(ch);
-        } else if ch.is_ascii_alphabetic() {
-            let num: u64 = current
-                .parse()
-                .map_err(|_| format!("invalid per: '{s}' (expected e.g. \"1m\")"))?;
-            current.clear();
-            match ch {
-                's' => total_secs = total_secs.checked_add(num).ok_or("overflow")?,
-                'm' => {
-                    total_secs = total_secs
-                        .checked_add(num.checked_mul(60).ok_or("overflow")?)
-                        .ok_or("overflow")?;
-                }
-                'h' => {
-                    total_secs = total_secs
-                        .checked_add(num.checked_mul(3600).ok_or("overflow")?)
-                        .ok_or("overflow")?;
-                }
-                'd' => {
-                    total_secs = total_secs
-                        .checked_add(num.checked_mul(86400).ok_or("overflow")?)
-                        .ok_or("overflow")?;
-                }
-                _ => return Err(format!("invalid per: '{s}' (unit must be s/m/h/d)")),
-            }
-        } else if ch == ' ' {
-            // skip
-        } else {
-            return Err(format!("invalid per: '{s}'"));
-        }
-    }
-    if !current.is_empty() {
-        return Err(format!("invalid per: '{s}' (trailing number without unit)"));
-    }
-    if total_secs == 0 {
-        return Err(format!("invalid per: '{s}' (must be > 0)"));
-    }
-    Ok(total_secs)
-}
-
 fn parse_throttle_args(attr: TokenStream) -> syn::Result<ThrottleAttrs> {
     use proc_macro2::TokenTree;
 
@@ -142,7 +96,8 @@ fn parse_throttle_args(attr: TokenStream) -> syn::Result<ThrottleAttrs> {
             Ok(())
         } else if meta.path.is_ident("per") {
             let s: LitStr = meta.value()?.parse()?;
-            let secs = parse_per_str(&s.value()).map_err(|msg| syn::Error::new_spanned(&s, msg))?;
+            let secs = autumn_macros_support::duration::parse_duration_secs(&s.value())
+                .map_err(|msg| syn::Error::new_spanned(&s, msg))?;
             per = Some(secs);
             Ok(())
         } else if meta.path.is_ident("key") {
