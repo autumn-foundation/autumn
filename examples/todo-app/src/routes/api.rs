@@ -15,7 +15,7 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
-use autumn_web::auth::{DbApiTokenStore, issue_api_token};
+use autumn_web::auth::{DbApiTokenStore, PrincipalId, issue_api_token};
 use autumn_web::prelude::*;
 use autumn_web::sse::{Event, Sse};
 use diesel::prelude::*;
@@ -31,7 +31,7 @@ use crate::schema::todos;
 #[derive(Deserialize)]
 pub struct IssueTokenRequest {
     /// Arbitrary principal identifier, e.g. `"user:42"` or `"mobile-client"`.
-    pub principal_id: String,
+    pub principal_id: PrincipalId,
 }
 
 /// Issue a new Bearer token for the given principal.

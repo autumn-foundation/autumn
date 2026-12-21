@@ -9,7 +9,8 @@
 use std::sync::Arc;
 
 use autumn_web::auth::{
-    ApiTokenScopes, ApiTokenStore, InMemoryApiTokenStore, IssueTokenSpec, RequireApiToken,
+    ApiTokenScopes, ApiTokenStore, InMemoryApiTokenStore, IssueTokenSpec, PrincipalId,
+    RequireApiToken,
 };
 use autumn_web::authorization::{BoxFuture, Policy, PolicyContext, authorize_with_scopes};
 use autumn_web::prelude::*;
@@ -111,7 +112,7 @@ async fn token_with_required_scope_is_allowed_and_missing_scope_is_forbidden() {
     // Grant read+write.
     let full = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:read", "posts:write"]),
             expires_at: None,
@@ -121,7 +122,7 @@ async fn token_with_required_scope_is_allowed_and_missing_scope_is_forbidden() {
     // Grant read only.
     let read_only = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:reader",
+            principal_id: &PrincipalId::new("service:reader"),
             name: "reader",
             scopes: &scopes(&["posts:read"]),
             expires_at: None,
@@ -159,7 +160,7 @@ async fn expired_token_is_rejected_401() {
         Arc::new(InMemoryApiTokenStore::default().with_clock(Arc::new(FixedClock::at(now))));
     let raw = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:read"]),
             expires_at: Some(now - SignedDuration::from_secs(1)),
@@ -180,7 +181,7 @@ async fn revoked_token_is_rejected_401() {
     let store = Arc::new(InMemoryApiTokenStore::default());
     let raw = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:read"]),
             expires_at: None,
@@ -212,7 +213,7 @@ async fn scope_only_gate_authorizes_pure_service_token_with_no_session() {
     let store = Arc::new(InMemoryApiTokenStore::default());
     let raw = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:write"]),
             expires_at: None,
@@ -242,7 +243,7 @@ async fn roles_and_scopes_require_both_session_role_and_token_scope() {
     let token_store = Arc::new(InMemoryApiTokenStore::default());
     let scoped = token_store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:write"]),
             expires_at: None,
@@ -251,7 +252,7 @@ async fn roles_and_scopes_require_both_session_role_and_token_scope() {
         .unwrap();
     let unscoped = token_store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:read"]),
             expires_at: None,
@@ -295,7 +296,7 @@ async fn token_scopes_flow_into_policy_context() {
     let store = Arc::new(InMemoryApiTokenStore::default());
     let writer = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:write"]),
             expires_at: None,
@@ -304,7 +305,7 @@ async fn token_scopes_flow_into_policy_context() {
         .unwrap();
     let reader = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:reader",
+            principal_id: &PrincipalId::new("service:reader"),
             name: "reader",
             scopes: &scopes(&["posts:read"]),
             expires_at: None,

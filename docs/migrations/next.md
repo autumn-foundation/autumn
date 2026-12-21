@@ -159,6 +159,48 @@ let actor: UserId = audit_actor_id(&session, &user_id?).await;
 `Deref`, so `as_deref()` becomes `as_ref().map(UserId::as_str)`.
 `ctx.user_id_i64()` is unchanged.
 
+### Auth: an API token names a `PrincipalId`
+
+**Why:** stage 2a of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+`issue(principal)` and `revoke(raw_token)` both took a `&str`, so a raw token
+passed where a principal belongs compiled. A `UserId` converts into a
+`PrincipalId`; a service principal (`service:ci`) does not become a user.
+
+**You are affected if you implement `ApiTokenStore`**, or call `issue`,
+`verify`, `list`, `issue_api_token` or `list_api_tokens`, or build or read
+`IssueTokenSpec`, `VerifiedToken`, `TokenMetadata` or `ApiToken`. The
+`api_tokens` table and the JSON shape do not change.
+`InMemoryApiTokenStore::with_token`, `with_scoped_token` and `from_env` still
+take a `&str`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `ApiTokenStore::issue`, `list`; `issue_api_token`, `list_api_tokens` | `principal_id: &str` | `principal_id: &PrincipalId` |
+| `ApiTokenStore::verify` | `Option<String>` | `Option<PrincipalId>` |
+| `IssueTokenSpec::principal_id` | `&'a str` | `&'a PrincipalId` |
+| `VerifiedToken::principal_id`, `TokenMetadata::principal_id` | `String` | `PrincipalId` |
+| `ApiToken` | `ApiToken(pub String)` | `ApiToken(pub PrincipalId)` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let raw = issue_api_token(&store, "service:ci").await?;
+async fn whoami(ApiToken(principal): ApiToken) -> String { principal }
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::auth::PrincipalId;
+
+let raw = issue_api_token(&store, &PrincipalId::new("service:ci")).await?;
+async fn whoami(ApiToken(principal): ApiToken) -> String { principal.into_string() }
+```
+
+**Automation:** `manual`. The compiler names each site. A custom
+`ApiTokenStore` changes `&'a str` to `&'a PrincipalId` in `issue` and `list`,
+and returns `Option<PrincipalId>` from `verify`.
+
 ### Billing: local customer, subscription and invoice ids are typed
 
 **Why:** stage 5 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md). A

@@ -13,8 +13,8 @@
 use std::sync::Arc;
 
 use autumn_web::auth::{
-    ApiTokenStore, DbApiTokenStore, IssueTokenSpec, hash_api_token, issue_scoped_api_token,
-    list_api_tokens, rotate_api_token,
+    ApiTokenStore, DbApiTokenStore, IssueTokenSpec, PrincipalId, hash_api_token,
+    issue_scoped_api_token, list_api_tokens, rotate_api_token,
 };
 use autumn_web::time::{FixedClock, SignedDuration, Timestamp};
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
@@ -81,7 +81,7 @@ async fn db_store_issue_list_revoke_rotate_round_trip() {
     let raw = issue_scoped_api_token(
         &store,
         IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &granted,
             expires_at: None,
@@ -96,7 +96,9 @@ async fn db_store_issue_list_revoke_rotate_round_trip() {
     assert_eq!(verified.scopes, granted);
 
     // list exposes metadata (name/scopes) and no secret.
-    let listed = list_api_tokens(&store, "service:ci").await.unwrap();
+    let listed = list_api_tokens(&store, &PrincipalId::new("service:ci"))
+        .await
+        .unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "ci");
     assert_eq!(listed[0].scopes, granted);
@@ -123,7 +125,7 @@ async fn db_store_filters_expired_tokens_in_sql() {
 
     let raw = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:read"]),
             expires_at: Some(now - SignedDuration::from_secs(1)),
@@ -144,7 +146,7 @@ async fn db_store_records_last_used_at() {
 
     let raw = store
         .issue_scoped(IssueTokenSpec {
-            principal_id: "service:ci",
+            principal_id: &PrincipalId::new("service:ci"),
             name: "ci",
             scopes: &scopes(&["posts:read"]),
             expires_at: None,
@@ -153,14 +155,18 @@ async fn db_store_records_last_used_at() {
         .unwrap();
 
     assert!(
-        list_api_tokens(&store, "service:ci").await.unwrap()[0]
+        list_api_tokens(&store, &PrincipalId::new("service:ci"))
+            .await
+            .unwrap()[0]
             .last_used_at
             .is_none()
     );
 
     assert!(store.verify_scoped(&raw).await.unwrap().is_some());
 
-    let listed = list_api_tokens(&store, "service:ci").await.unwrap();
+    let listed = list_api_tokens(&store, &PrincipalId::new("service:ci"))
+        .await
+        .unwrap();
     assert_eq!(listed[0].last_used_at, Some(now));
 }
 

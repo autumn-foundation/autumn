@@ -83,10 +83,16 @@ One PR per stage.
    (`ImpersonationTarget`, `ImpersonationState`, `impersonator_id`,
    `audit_actor_id`), the log context (`set_user_id`,
    `LogFields::user_id`) and `ExportManifest::user_id`.
-2. **`PrincipalId`.** API tokens, `Current::actor` and `with_actor`,
-   `AuditEvent::actor_id`, `RateLimitPrincipal`, push subscriptions, the
-   job admin's principal, and the experiment and feature-flag actor.
-   `audit_actor_id` returns a `PrincipalId`.
+2. **`PrincipalId`.** Two PRs.
+   - 2a: API tokens. `ApiTokenStore` takes and returns `PrincipalId`
+     (`issue`, `verify`, `list`), and so do `VerifiedToken`,
+     `TokenMetadata`, `IssueTokenSpec`, the `ApiToken` extractor,
+     `issue_api_token` and `list_api_tokens`. The seeding builders
+     (`with_token`, `from_env`) take `impl Into<PrincipalId>`.
+   - 2b: the actor. `Current::actor` and `with_actor`,
+     `AuditEvent::actor_id`, `RateLimitPrincipal`, push subscriptions, the
+     job admin's principal, and the experiment and feature-flag actor.
+     `audit_actor_id` returns a `PrincipalId`.
 3. **`SessionId`.** `SessionStore` takes `&SessionId`, `Session::id`
    returns one, and its `Debug` is redacted. The edge's private
    `SessionId` becomes this type or a refinement of it.

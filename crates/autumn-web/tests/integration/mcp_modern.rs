@@ -207,10 +207,12 @@ async fn malformed_modern_notification_is_invalid() {
 
 #[tokio::test]
 async fn secured_endpoint_marks_the_tool_list_private() {
-    use autumn_web::auth::{InMemoryApiTokenStore, RequireApiToken, issue_api_token};
+    use autumn_web::auth::{InMemoryApiTokenStore, PrincipalId, RequireApiToken, issue_api_token};
     use std::sync::Arc;
     let store = Arc::new(InMemoryApiTokenStore::default());
-    let token = issue_api_token(store.as_ref(), "agent:bot").await.unwrap();
+    let token = issue_api_token(store.as_ref(), &PrincipalId::new("agent:bot"))
+        .await
+        .unwrap();
     let client = TestApp::new()
         .routes(routes![quick_read])
         .mount_mcp("/mcp")
