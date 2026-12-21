@@ -572,6 +572,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_bench:: parse_calibrate",
         "cli dev loop bench",
     ),
+    // Same gap for `dev_loop_scaling::` (the macro-scaling report), `pg::`
+    // (conninfo and `.pgpass` parsing) and `credentials::`. Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_scaling:: pg:: credentials::",
+        "cli scaling pg credentials",
+    ),
     // Issues #2468 and #2497: same gap for `posture::` and
     // `routes_audit::`. Check the count.
     ran(

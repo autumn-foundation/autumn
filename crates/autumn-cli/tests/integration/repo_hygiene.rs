@@ -10626,6 +10626,7 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-admin-plugin",
     "autumn-billing",
     "autumn-cache-redis",
+    "autumn-cli",
     "autumn-devtools-core",
     "autumn-edge",
     "autumn-macros",
@@ -10665,16 +10666,22 @@ fn unwrap_free_crates_deny_unwrap_used_outside_tests() {
         .iter()
         .copied()
         .filter(|krate| {
-            let lib = root.join("crates").join(krate).join("src/lib.rs");
-            let source = std::fs::read_to_string(&lib)
-                .unwrap_or_else(|e| panic!("read {}: {e}", lib.display()));
+            let src = root.join("crates").join(krate).join("src");
+            let lib = src.join("lib.rs");
+            let root_file = if lib.is_file() {
+                lib
+            } else {
+                src.join("main.rs")
+            };
+            let source = std::fs::read_to_string(&root_file)
+                .unwrap_or_else(|e| panic!("read {}: {e}", root_file.display()));
             !denies_outside_tests(&source, "clippy::unwrap_used")
         })
         .collect();
     assert!(
         missing.is_empty(),
         "these crates must keep `#![cfg_attr(not(test), deny(clippy::unwrap_used))]` \
-         in src/lib.rs: {missing:?}"
+         in src/lib.rs (src/main.rs for a binary-only crate): {missing:?}"
     );
 }
 
