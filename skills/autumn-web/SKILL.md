@@ -284,7 +284,16 @@ autumn-web = { version = "0.12", features = [
 
 ## Feature flags
 
-Defaults: `maud`, `htmx`, `tailwind`, `db`, `cache-moka`.
+<!-- default-features: autumn-web -->
+Defaults, as autumn-web's `Cargo.toml` lists them: `maud`, `htmx`, `tailwind`,
+`db`, `postgres`, `cache-moka`, `http-client`, `reporting`,
+`flash`, `widgets-search`, `widgets-social`, `widgets-workflow`,
+`widgets-charts`, `ledger`, `experiments`, `feature-flags`, `idempotency`,
+`custom-domains`, `job-tracking`, `upgrade`, `nested-form`, `alerts`,
+`data-retention`, `version-history`, `wizard`, `money`, `gdpr`, `slo`,
+`graph`, `jwt`, `push`, `cluster`, `error-reporting`, `plugin-conformance`,
+`runtime-config`, `axum-ws`, `repository-api`, `repository-retention`,
+`repository-position`.
 
 | Feature | Purpose |
 |---|---|
