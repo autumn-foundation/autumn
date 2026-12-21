@@ -10628,12 +10628,16 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-cache-redis",
     "autumn-devtools-core",
     "autumn-edge",
+    "autumn-macros",
+    "autumn-macros-repository",
+    "autumn-macros-support",
     "autumn-media-plugin",
     "autumn-schema-core",
     "autumn-search",
     "autumn-sketch",
     "autumn-storage-s3",
     "autumn-ui",
+    "autumn-view",
     "autumn-view-constela",
 ];
 
