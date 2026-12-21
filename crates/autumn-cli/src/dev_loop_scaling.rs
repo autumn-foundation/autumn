@@ -176,7 +176,7 @@ pub fn generate_synthetic_app(n: usize) -> GeneratedApp {
 fn generate_schema(n: usize) -> String {
     let mut out = String::new();
     for k in 0..n {
-        writeln!(
+        let _ = writeln!(
             out,
             "autumn_web::reexports::diesel::table! {{\n\
              \tentity_{k} (id) {{\n\
@@ -184,8 +184,7 @@ fn generate_schema(n: usize) -> String {
              \t\tcontent -> Text,\n\
              \t}}\n\
              }}\n"
-        )
-        .unwrap();
+        );
     }
     out
 }
@@ -195,15 +194,14 @@ fn generate_models(n: usize) -> String {
         "// Bring all diesel table DSLs into scope for derive macros.\nuse crate::schema::*;\n\n",
     );
     for k in 0..n {
-        writeln!(
+        let _ = writeln!(
             out,
             "#[autumn_web::model(table = \"entity_{k}\")]\npub struct Entity{k} {{\n\
              \t#[id]\n\
              \tpub id: i64,\n\
              \tpub content: String,\n\
              }}\n"
-        )
-        .unwrap();
+        );
     }
     out
 }
@@ -211,13 +209,12 @@ fn generate_models(n: usize) -> String {
 fn generate_repositories(n: usize) -> String {
     let mut out = String::from("use crate::models::*;\nuse crate::schema::*;\n\n");
     for k in 0..n {
-        writeln!(
+        let _ = writeln!(
             out,
             "#[autumn_web::repository(Entity{k}, table = \"entity_{k}\")]\npub trait Entity{k}Repository {{\n\
              \tfn find_by_content(content: String) -> Vec<Entity{k}>;\n\
              }}\n"
-        )
-        .unwrap();
+        );
     }
     out
 }
@@ -229,20 +226,18 @@ fn generate_repositories(n: usize) -> String {
 /// exactly this one file. All other handlers are static strings.
 fn generate_handlers(n: usize, revision: u32) -> String {
     let mut out = String::from("use autumn_web::prelude::*;\n\n");
-    writeln!(
+    let _ = writeln!(
         out,
         "const BENCH_EDIT_SENTINEL: &str = \"bench_edit_rev_{revision}\";\n\n\
          #[get(\"/entity_0\")]\npub async fn handler_0() -> String {{ \
          BENCH_EDIT_SENTINEL.to_string() }}\n"
-    )
-    .unwrap();
+    );
     for k in 1..n {
-        writeln!(
+        let _ = writeln!(
             out,
             "#[get(\"/entity_{k}\")]\npub async fn handler_{k}() -> String {{ \
              \"handler_{k}\".to_string() }}\n"
-        )
-        .unwrap();
+        );
     }
     out
 }
@@ -419,53 +414,47 @@ pub fn format_scaling_json(report: &ScalingReport) -> String {
 pub fn format_scaling_human(report: &ScalingReport) -> String {
     let mut out = String::new();
 
-    writeln!(
+    let _ = writeln!(
         out,
         "Autumn macro-scaling benchmark — {}",
         report.timestamp_utc
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "Runner: {runner}  Rust: {rust}  autumn-web: {av}",
         runner = report.runner_os,
         rust = report.rust_version,
         av = report.autumn_version,
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "Budget: p95 ≤ {SCALING_ABS_P95_MS} ms absolute; slope ≤ {SCALING_SLOPE_MAX}×",
-    )
-    .unwrap();
+    );
     out.push('\n');
 
-    writeln!(
+    let _ = writeln!(
         out,
         "{:>6}  {:>8}  {:>8}  {:>8}  Abs",
         "N", "p50 ms", "p95 ms", "max ms",
-    )
-    .unwrap();
-    writeln!(out, "{}", "-".repeat(44)).unwrap();
+    );
+    let _ = writeln!(out, "{}", "-".repeat(44));
 
     for p in &report.points {
         let abs = if p.abs_passed { "PASS" } else { "FAIL" };
-        writeln!(
+        let _ = writeln!(
             out,
             "{:>6}  {:>8}  {:>8}  {:>8}  {abs}",
             p.n, p.stats.p50_ms, p.stats.p95_ms, p.stats.max_ms,
-        )
-        .unwrap();
+        );
     }
 
     out.push('\n');
     let slope_status = if report.slope_passed { "PASS" } else { "FAIL" };
-    writeln!(
+    let _ = writeln!(
         out,
         "Slope (p95@Nmax / p95@Nmin): {:.2}× ≤ {:.1}× → {slope_status}",
         report.slope, report.slope_max,
-    )
-    .unwrap();
+    );
 
     match report.baseline_slope {
         Some(accepted) => {
@@ -474,23 +463,22 @@ pub fn format_scaling_human(report: &ScalingReport) -> String {
             } else {
                 "FAIL"
             };
-            writeln!(
+            let _ = writeln!(
                 out,
                 "Baseline regression: slope {:.2}× vs accepted {:.2}× (≤ {:.0}%) → {reg_status}",
                 report.slope,
                 accepted,
                 SCALING_BASELINE_REGRESSION.mul_add(100.0, -100.0),
-            )
-            .unwrap();
+            );
         }
         None => {
-            writeln!(out, "Baseline regression: N/A (no established baseline)").unwrap();
+            let _ = writeln!(out, "Baseline regression: N/A (no established baseline)");
         }
     }
 
     out.push('\n');
     let overall = if report.all_passed { "PASS" } else { "FAIL" };
-    writeln!(out, "Overall: {overall}").unwrap();
+    let _ = writeln!(out, "Overall: {overall}");
 
     out
 }
@@ -498,33 +486,29 @@ pub fn format_scaling_human(report: &ScalingReport) -> String {
 /// Render the scaling budget table for `--dry-run` (no build needed).
 pub fn format_scaling_budget_table() -> String {
     let mut out = String::new();
-    writeln!(out, "Autumn macro-scaling budget (issue #983)\n").unwrap();
-    writeln!(out, "{:<12}  {:>12}  Notes", "Metric", "Budget").unwrap();
-    writeln!(out, "{}", "-".repeat(50)).unwrap();
-    writeln!(
+    let _ = writeln!(out, "Autumn macro-scaling budget (issue #983)\n");
+    let _ = writeln!(out, "{:<12}  {:>12}  Notes", "Metric", "Budget");
+    let _ = writeln!(out, "{}", "-".repeat(50));
+    let _ = writeln!(
         out,
         "{:<12}  {:>11} ms  p95 warm incremental rebuild at any N ∈ {{1,25,50,100}}",
         "Abs p95", SCALING_ABS_P95_MS,
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "{:<12}  {:>11.1}×  p95@N=100 / p95@N=1 (near-flat growth)",
         "Slope max", SCALING_SLOPE_MAX,
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "{:<12}  {:>10.0}%   vs accepted baseline slope (skipped until baseline established)",
         "Regression",
         SCALING_BASELINE_REGRESSION.mul_add(100.0, -100.0),
-    )
-    .unwrap();
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         "\nSee docs/guide/dev-loop-latency.md (§ Scaling) for methodology."
-    )
-    .unwrap();
+    );
     out
 }
 

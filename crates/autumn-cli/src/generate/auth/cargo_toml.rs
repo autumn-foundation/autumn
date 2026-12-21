@@ -609,8 +609,7 @@ pub(super) fn ensure_autumn_web_feature(toml: &str, feature_name: &str) -> Strin
                         feature,
                     );
                 }
-            } else {
-                let close = trimmed.rfind('}').unwrap();
+            } else if let Some(close) = trimmed.rfind('}') {
                 let before_close = trimmed[..close].trim_end();
                 let sep = if before_close.ends_with('{') {
                     ""

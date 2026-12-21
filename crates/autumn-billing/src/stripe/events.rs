@@ -20,7 +20,7 @@ use crate::error::BillingError;
 use crate::event::{
     BillingEvent, BillingEventKind, CheckoutSnapshot, InvoiceSnapshot, SubscriptionSnapshot,
 };
-use crate::model::{InvoiceStatus, ProviderId, SubscriptionStatus};
+use crate::model::{CustomerId, InvoiceStatus, ProviderId, SubscriptionStatus};
 use crate::money::{Currency, Money};
 
 /// The event envelope. `data.object` stays raw so an unknown event type never
@@ -224,7 +224,7 @@ fn checkout(
         .or(session.customer_email);
     Ok(CheckoutSnapshot {
         provider_customer_id,
-        local_customer_ref: session.client_reference_id,
+        local_customer_ref: session.client_reference_id.map(CustomerId::from),
         email,
         provider_subscription_id: session.subscription.map(ObjectRef::into_id),
     })

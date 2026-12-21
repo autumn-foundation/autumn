@@ -73,8 +73,8 @@ pub use event::{
 pub use gate::{Billing, Entitled, PlanRequirement, PlanRule, SubscriptionView};
 pub use hooks::{BillingHooks, NoHooks};
 pub use model::{
-    Customer, DunningAttempt, DunningState, Invoice, InvoiceStatus, ProviderId, Subscription,
-    SubscriptionStatus,
+    Customer, CustomerId, DunningAttempt, DunningState, Invoice, InvoiceId, InvoiceStatus,
+    ProviderId, Subscription, SubscriptionId, SubscriptionStatus,
 };
 pub use money::{Currency, Money, MoneyError};
 pub use plan::{BillingInterval, Plan, PlanCatalog, PlanId};

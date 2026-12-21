@@ -126,7 +126,7 @@ fn format_collisions(paths: &[PathBuf]) -> String {
         if i > 0 {
             out.push('\n');
         }
-        write!(out, "  {}", p.display().to_string().replace('\\', "/")).unwrap();
+        let _ = write!(out, "  {}", p.display().to_string().replace('\\', "/"));
     }
     out
 }

@@ -1097,8 +1097,9 @@ pub(super) fn emit_read_surface(
         quote! {}
     };
 
-    let internal_hooks_defn = if config.generated_internal_hooks {
-        let hooks_ident = config.hooks_type.as_ref().unwrap();
+    let internal_hooks_defn = if config.generated_internal_hooks
+        && let Some(hooks_ident) = config.hooks_type.as_ref()
+    {
         quote! {
             #[derive(Default, Clone)]
             pub struct #hooks_ident;

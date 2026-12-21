@@ -425,11 +425,10 @@ pub(super) fn render_update_changeset_expr(pascal_name: &str, fields: &[Field]) 
     let mut out = format!("Update{pascal_name} {{\n");
     for f in fields {
         let name = &f.name;
-        writeln!(
+        let _ = writeln!(
             out,
             "        {name}: autumn_web::hooks::Patch::Set(new.{name}.clone()),"
-        )
-        .unwrap();
+        );
     }
     out.push_str("    }");
     out
