@@ -543,12 +543,10 @@ mod docker {
             .with_outbox(OutboxConfig::default())
             .outbox_handler("t", {
                 let log = log.clone();
-                move |_, message: OutboxMessage| {
+                move |_, msg: OutboxMessage| {
                     let log = log.clone();
                     async move {
-                        log.lock()
-                            .unwrap()
-                            .push((message.aggregate, message.id.into_string()));
+                        log.lock().unwrap().push((msg.aggregate, msg.id.into()));
                         Ok::<_, AutumnError>(())
                     }
                 }
