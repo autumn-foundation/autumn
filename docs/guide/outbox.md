@@ -135,7 +135,7 @@ async fn post_to_ledger(state: AppState, message: OutboxMessage) -> AutumnResult
 `seen` returns `true` when the id is already recorded for that consumer. Each
 consumer name has its own set of ids. In code that the handler calls and that
 does not get the message, `autumn_web::outbox::current_message_id()` gives
-the id.
+the id. The id is an `OutboxMessageId`, and `seen` takes one by reference.
 
 ## Framework writers
 

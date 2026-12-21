@@ -14,7 +14,7 @@ mod docker {
     use std::time::Duration;
 
     use autumn_web::config::OutboxConfig;
-    use autumn_web::outbox::{self, Inbox, Outbox, OutboxMessage};
+    use autumn_web::outbox::{self, Inbox, Outbox, OutboxMessage, OutboxMessageId};
     use autumn_web::test::TestApp;
     use autumn_web::{AppState, AutumnError};
     use diesel_async::pooled_connection::deadpool::Pool;
@@ -40,7 +40,7 @@ mod docker {
                 async move {
                     log.lock()
                         .unwrap()
-                        .push((message.aggregate.clone(), message.id.clone()));
+                        .push((message.aggregate.clone(), message.id.to_string()));
                     // Let the other relay run between claim and mark.
                     tokio::task::yield_now().await;
                     Ok(())
@@ -57,6 +57,7 @@ mod docker {
             .write(&mut conn, aggregate, topic, &serde_json::json!({}))
             .await
             .unwrap()
+            .into_string()
     }
 
     #[tokio::test]
@@ -191,7 +192,7 @@ mod docker {
                     handled
                         .lock()
                         .unwrap()
-                        .push((message.aggregate, message.id));
+                        .push((message.aggregate, message.id.into_string()));
                     Ok(())
                 }
             })
@@ -236,7 +237,7 @@ mod docker {
         let pool = pool().await;
         let mut conn = pool.get().await.unwrap();
         let inbox = Inbox::new("pg-inbox-test");
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = OutboxMessageId::new(uuid::Uuid::new_v4().to_string());
         assert!(!inbox.seen(&mut conn, &id).await.unwrap());
         assert!(inbox.seen(&mut conn, &id).await.unwrap());
     }
@@ -273,7 +274,7 @@ mod docker {
             let mut conn = pool.get().await.unwrap();
             assert!(
                 !Inbox::new("pg-prepared")
-                    .seen(&mut conn, &id)
+                    .seen(&mut conn, &id.as_str().into())
                     .await
                     .unwrap()
             );
@@ -542,10 +543,10 @@ mod docker {
             .with_outbox(OutboxConfig::default())
             .outbox_handler("t", {
                 let log = log.clone();
-                move |_, message: OutboxMessage| {
+                move |_, msg: OutboxMessage| {
                     let log = log.clone();
                     async move {
-                        log.lock().unwrap().push((message.aggregate, message.id));
+                        log.lock().unwrap().push((msg.aggregate, msg.id.into()));
                         Ok::<_, AutumnError>(())
                     }
                 }
@@ -681,8 +682,8 @@ mod docker_webhook_store {
 
     fn prep_log(id: &str, status: Option<u16>) -> WebhookDeliveryLog {
         WebhookDeliveryLog {
-            id: id.to_owned(),
-            subscription_id: "pg-prep-sub".to_owned(),
+            id: id.into(),
+            subscription_id: "pg-prep-sub".into(),
             topic: "pg.prep".to_owned(),
             payload: "{}".to_owned(),
             request_headers: HashMap::new(),
@@ -706,17 +707,23 @@ mod docker_webhook_store {
         assert_eq!(store.get_subscriptions("pg.prep").await.unwrap().len(), 1);
         let ok = format!("pg-prep-ok-{n}");
         store.log_delivery(prep_log(&ok, None)).await.unwrap();
-        assert!(store.get_delivery_log(&ok).await.unwrap().is_some());
         assert!(
             store
-                .get_subscription("pg-prep-sub")
+                .get_delivery_log(&ok.as_str().into())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            store
+                .get_subscription(&"pg-prep-sub".into())
                 .await
                 .unwrap()
                 .is_some()
         );
         store.log_delivery(prep_log(&ok, Some(200))).await.unwrap();
         store
-            .reactivate_failed_subscription("pg-prep-sub")
+            .reactivate_failed_subscription(&"pg-prep-sub".into())
             .await
             .unwrap();
 
@@ -730,7 +737,7 @@ mod docker_webhook_store {
             .await
             .unwrap();
         store
-            .reset_subscription_failures("pg-prep-sub")
+            .reset_subscription_failures(&"pg-prep-sub".into())
             .await
             .unwrap();
     }
@@ -777,7 +784,7 @@ mod docker_webhook_store {
         let store = SqlOutboundWebhookStore::new(single.clone());
         store
             .create_subscription(WebhookSubscription {
-                id: "pg-prep-sub".to_owned(),
+                id: "pg-prep-sub".into(),
                 target_url: "https://receiver.example/hooks".to_owned(),
                 event_topics: vec!["pg.prep".to_owned()],
                 secret: "whsec_test_secret_with_32_bytes_ok!!".to_owned(),
@@ -833,7 +840,7 @@ mod docker_webhook_store {
         status: WebhookSubscriptionStatus,
     ) -> WebhookSubscription {
         WebhookSubscription {
-            id: id.to_owned(),
+            id: id.into(),
             target_url: "https://receiver.example/hooks".to_owned(),
             event_topics: topics.iter().map(|t| (*t).to_owned()).collect(),
             secret: "whsec_test_secret_with_32_bytes_ok!!".to_owned(),
@@ -919,7 +926,7 @@ mod docker_webhook_store {
         let store = SqlOutboundWebhookStore::new(pool);
         store.ensure_schema().await.unwrap();
         let sub = WebhookSubscription {
-            id: "pg-sub-1".to_owned(),
+            id: "pg-sub-1".into(),
             target_url: "https://receiver.example/hooks".to_owned(),
             event_topics: vec!["pg.paid".to_owned()],
             secret: "whsec_test_secret_with_32_bytes_ok!!".to_owned(),
@@ -931,8 +938,8 @@ mod docker_webhook_store {
 
         for n in 0..50 {
             let log = WebhookDeliveryLog {
-                id: format!("pg-log-{n}"),
-                subscription_id: "pg-sub-1".to_owned(),
+                id: format!("pg-log-{n}").into(),
+                subscription_id: "pg-sub-1".into(),
                 topic: "pg.paid".to_owned(),
                 payload: "{}".to_owned(),
                 request_headers: HashMap::new(),
@@ -947,7 +954,11 @@ mod docker_webhook_store {
             };
             store.log_delivery(log).await.unwrap();
         }
-        let failed = store.get_subscription("pg-sub-1").await.unwrap().unwrap();
+        let failed = store
+            .get_subscription(&"pg-sub-1".into())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(failed.status, WebhookSubscriptionStatus::Failed);
         assert!(
             store

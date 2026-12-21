@@ -77,7 +77,9 @@ pub const TOPIC_WEBHOOK: &str = "autumn.webhook";
 /// See [`INBOX_PATH`].
 pub const TOPIC_INBOX: &str = "autumn.inbox";
 
+mod id;
 pub(crate) mod remote;
+pub use id::OutboxMessageId;
 pub(crate) use remote::inbox_router;
 pub use remote::{INBOX_PATH, MESSAGE_ID_HEADER, SIGNATURE_HEADER, TOPIC_HEADER, inbox_signature};
 
@@ -409,7 +411,7 @@ fn duration_millis(duration: Duration) -> i64 {
 #[non_exhaustive]
 pub struct OutboxMessage {
     /// Stable id. It is the same on each send; use it with [`Inbox::seen`].
-    pub id: String,
+    pub id: OutboxMessageId,
     /// Ordering key. The relay sends the messages of one aggregate in order.
     pub aggregate: String,
     /// Routing key. It selects the handler.
@@ -428,7 +430,7 @@ impl OutboxMessage {
     /// A message at attempt 1. Use it to test a handler without a relay.
     #[must_use]
     pub fn new(
-        id: impl Into<String>,
+        id: impl Into<OutboxMessageId>,
         aggregate: impl Into<String>,
         topic: impl Into<String>,
         payload: Value,
@@ -524,7 +526,7 @@ fn parse_payload(id: &str, raw: &str) -> Value {
 impl ClaimedRow {
     fn message(&self) -> OutboxMessage {
         OutboxMessage {
-            id: self.id.clone(),
+            id: OutboxMessageId::new(self.id.clone()),
             aggregate: self.aggregate.clone(),
             topic: self.topic.clone(),
             payload: parse_payload(&self.id, &self.payload),
@@ -587,7 +589,7 @@ impl Outbox {
         aggregate: Option<&str>,
         topic: &str,
         body: &Value,
-    ) -> AutumnResult<String> {
+    ) -> AutumnResult<OutboxMessageId> {
         self.relay()?;
         insert_message(
             conn,
@@ -616,7 +618,7 @@ impl Outbox {
         aggregate: &str,
         topic: &str,
         payload: &T,
-    ) -> AutumnResult<String> {
+    ) -> AutumnResult<OutboxMessageId> {
         if topic.starts_with(RESERVED_TOPIC_PREFIX) || !self.relay()?.handlers.contains_key(topic) {
             return Err(AutumnError::bad_request_msg(format!(
                 "outbox topic {topic:?} has no handler; register it with outbox_handler"
@@ -681,7 +683,7 @@ impl Outbox {
         conn: &mut RuntimeConnection,
         name: &str,
         args: &A,
-    ) -> AutumnResult<String> {
+    ) -> AutumnResult<OutboxMessageId> {
         let args = to_json(args, &format!("job {name} args"))?;
         let body = self.job_body(name, args);
         self.insert(conn, None, TOPIC_JOB, &body).await
@@ -722,7 +724,7 @@ impl Outbox {
         &self,
         conn: &mut RuntimeConnection,
         mail: crate::mail::Mail,
-    ) -> AutumnResult<String> {
+    ) -> AutumnResult<OutboxMessageId> {
         let mail = match self.state.extension::<crate::mail::Mailer>() {
             Some(mailer) => mailer.prepare_deferred(mail),
             None => mail,
@@ -748,7 +750,7 @@ impl Outbox {
         conn: &mut RuntimeConnection,
         topic: &str,
         payload: &T,
-    ) -> AutumnResult<String> {
+    ) -> AutumnResult<OutboxMessageId> {
         let payload = to_json(payload, &format!("webhook payload for {topic}"))?;
         let body = serde_json::json!({ "topic": topic, "payload": payload });
         self.insert(conn, None, TOPIC_WEBHOOK, &body).await
@@ -832,7 +834,7 @@ async fn insert_message(
     aggregate: Option<&str>,
     topic: &str,
     payload: &Value,
-) -> AutumnResult<String> {
+) -> AutumnResult<OutboxMessageId> {
     let millis = u64::try_from(to_millis(clock.now())).unwrap_or(0);
     let id = entropy.uuid_v7(millis).to_string();
     insert_message_with_id(conn, id, clock, aggregate, topic, payload).await
@@ -846,7 +848,7 @@ async fn insert_message_with_id(
     aggregate: Option<&str>,
     topic: &str,
     payload: &Value,
-) -> AutumnResult<String> {
+) -> AutumnResult<OutboxMessageId> {
     let now = to_millis(clock.now());
     cached(
         diesel::sql_query(sql(INSERT_SQL))
@@ -862,7 +864,7 @@ async fn insert_message_with_id(
     .map_err(|error| sql_error("outbox write", &error))?;
     #[cfg(feature = "sqlite")]
     mark_fleet_outbox(conn).await?;
-    Ok(id)
+    Ok(OutboxMessageId::new(id))
 }
 
 /// Mark this connection's fleet database as holding outbox rows, in
@@ -899,7 +901,11 @@ impl Inbox {
     /// # Errors
     ///
     /// Returns an error when the insert fails.
-    pub async fn seen(&self, conn: &mut RuntimeConnection, message_id: &str) -> AutumnResult<bool> {
+    pub async fn seen(
+        &self,
+        conn: &mut RuntimeConnection,
+        message_id: &OutboxMessageId,
+    ) -> AutumnResult<bool> {
         let inserted = cached(
             diesel::sql_query(sql(INBOX_INSERT_SQL))
                 .bind::<Text, _>(&self.consumer)
@@ -1128,7 +1134,7 @@ pub(crate) fn installs_mail_queue(state: &AppState, config: &OutboxConfig) -> bo
 }
 
 tokio::task_local! {
-    static CURRENT_MESSAGE_ID: String;
+    static CURRENT_MESSAGE_ID: OutboxMessageId;
 }
 
 /// The id of the message the relay is handling on this task, if any.
@@ -1136,7 +1142,7 @@ tokio::task_local! {
 /// Use it in code that the handler calls and that does not get the
 /// [`OutboxMessage`], for example with [`Inbox::seen`].
 #[must_use]
-pub fn current_message_id() -> Option<String> {
+pub fn current_message_id() -> Option<OutboxMessageId> {
     CURRENT_MESSAGE_ID.try_with(Clone::clone).ok()
 }
 
