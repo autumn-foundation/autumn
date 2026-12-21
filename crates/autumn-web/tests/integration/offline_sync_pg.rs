@@ -284,3 +284,354 @@ async fn pg_tombstone_index_build_failure_keeps_sync_working() {
     .await
     .expect("index build failure test");
 }
+
+/// The push advisory lock key, `"ATMNSYNC"` as a big-endian `i64`.
+const PUSH_LOCK_KEY: i64 = 0x4154_4D4E_5359_4E43;
+
+/// A Postgres container and its URL, with the sync schema created.
+async fn sync_container() -> (testcontainers::ContainerAsync<Postgres>, String) {
+    let container = Postgres::default()
+        .start()
+        .await
+        .expect("failed to start postgres container");
+    let host = container.get_host().await.expect("host");
+    let port = container.get_host_port_ipv4(5432).await.expect("port");
+    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+    let schema_url = url.clone();
+    tokio::task::spawn_blocking(move || {
+        PgSyncBackend::new(schema_url)
+            .ensure_schema()
+            .expect("ensure schema");
+    })
+    .await
+    .expect("schema task");
+    (container, url)
+}
+
+/// The pids of every other client session on the database, sorted.
+fn other_sessions(observer: &mut diesel::PgConnection) -> Vec<i32> {
+    use diesel::prelude::*;
+
+    #[derive(QueryableByName)]
+    struct Pid {
+        #[diesel(sql_type = diesel::sql_types::Integer)]
+        pid: i32,
+    }
+    diesel::sql_query(
+        "SELECT pid FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid() \
+           AND backend_type = 'client backend' \
+         ORDER BY pid",
+    )
+    .load::<Pid>(observer)
+    .expect("list sessions")
+    .into_iter()
+    .map(|row| row.pid)
+    .collect()
+}
+
+/// Poll [`other_sessions`] until it has `count` entries: a closed session
+/// leaves `pg_stat_activity` a moment after the client hangs up.
+fn wait_for_sessions(observer: &mut diesel::PgConnection, count: usize) -> Vec<i32> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let sessions = other_sessions(observer);
+        if sessions.len() == count || std::time::Instant::now() > deadline {
+            return sessions;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn upsert(change_id: &str, pk: &str) -> autumn_web::sync::Change {
+    autumn_web::sync::Change {
+        change_id: change_id.to_owned(),
+        collection: "notes".to_owned(),
+        pk: pk.to_owned(),
+        op: autumn_web::sync::Op::Upsert,
+        payload: Some(serde_json::json!({ "title": pk })),
+        base_version: 0,
+        updated_at: autumn_web::time::ambient_now(),
+    }
+}
+
+fn push_request(change_id: &str, pk: &str) -> autumn_web::sync::PushRequest {
+    autumn_web::sync::PushRequest {
+        device_id: "device-a".to_owned(),
+        changes: vec![upsert(change_id, pk)],
+    }
+}
+
+/// Consecutive pushes and pulls run on one kept session instead of opening
+/// a new one (TCP connect plus password authentication) per call.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_backend_reuses_one_session_across_calls() {
+    use autumn_web::sync::{LwwResolver, SyncBackend as _, SyncScope};
+    use diesel::Connection as _;
+
+    let (_container, url) = sync_container().await;
+    tokio::task::spawn_blocking(move || {
+        let mut observer = diesel::PgConnection::establish(&url).expect("observer");
+        let backend = PgSyncBackend::new(url);
+        assert_eq!(wait_for_sessions(&mut observer, 0), Vec::<i32>::new());
+
+        backend
+            .apply_push(SyncScope::GLOBAL, &push_request("c1", "n1"), &LwwResolver)
+            .expect("first push");
+        let kept = other_sessions(&mut observer);
+        assert_eq!(
+            kept.len(),
+            1,
+            "the push leaves its session open for the next call"
+        );
+
+        // Clones share the kept sessions, also on another thread.
+        let clone = backend.clone();
+        std::thread::spawn(move || {
+            clone
+                .pull_since(SyncScope::GLOBAL, 0, 100, 0)
+                .expect("pull through a clone")
+        })
+        .join()
+        .expect("clone thread");
+
+        backend
+            .apply_push(SyncScope::GLOBAL, &push_request("c2", "n2"), &LwwResolver)
+            .expect("second push");
+        backend
+            .pull_since(SyncScope::GLOBAL, 0, 100, 0)
+            .expect("pull");
+        assert_eq!(
+            backend
+                .tombstone_horizon(SyncScope::GLOBAL)
+                .expect("horizon"),
+            0
+        );
+        assert_eq!(backend.latest_version().expect("latest"), 2);
+        assert_eq!(backend.gc_tombstones(0).expect("gc tombstones"), 0);
+        assert_eq!(
+            backend
+                .gc_applied(
+                    autumn_web::time::ambient_now()
+                        - autumn_web::time::SignedDuration::from_hours(1)
+                )
+                .expect("gc applied"),
+            0
+        );
+        assert_eq!(
+            other_sessions(&mut observer),
+            kept,
+            "every later call ran on the same session"
+        );
+    })
+    .await
+    .expect("session reuse test");
+}
+
+/// A kept session the server closed while it was idle (a restart,
+/// `idle_session_timeout`) is replaced: the next call succeeds on a new one.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_backend_replaces_a_kept_session_the_server_closed() {
+    use autumn_web::sync::{LwwResolver, PullResponse, SyncBackend as _, SyncScope};
+    use diesel::Connection as _;
+    use diesel::connection::SimpleConnection as _;
+
+    let (_container, url) = sync_container().await;
+    tokio::task::spawn_blocking(move || {
+        let mut observer = diesel::PgConnection::establish(&url).expect("observer");
+        let backend = PgSyncBackend::new(url);
+        backend
+            .apply_push(SyncScope::GLOBAL, &push_request("c1", "n1"), &LwwResolver)
+            .expect("first push");
+        let kept = other_sessions(&mut observer);
+        assert_eq!(kept.len(), 1);
+        observer
+            .batch_execute(&format!("SELECT pg_terminate_backend({})", kept[0]))
+            .expect("terminate the kept session");
+        assert_eq!(wait_for_sessions(&mut observer, 0), Vec::<i32>::new());
+
+        let pushed = backend
+            .apply_push(SyncScope::GLOBAL, &push_request("c2", "n2"), &LwwResolver)
+            .expect("a push after the kept session died");
+        assert_eq!(pushed.outcomes.len(), 1);
+        let replaced = other_sessions(&mut observer);
+        assert_eq!(replaced.len(), 1, "the new session is kept in its place");
+        assert_ne!(replaced, kept);
+
+        observer
+            .batch_execute(&format!("SELECT pg_terminate_backend({})", replaced[0]))
+            .expect("terminate the second kept session");
+        wait_for_sessions(&mut observer, 0);
+        let PullResponse::Ok { rows, .. } = backend
+            .pull_since(SyncScope::GLOBAL, 0, 100, 0)
+            .expect("a pull after the kept session died")
+        else {
+            panic!("no GC ran, so the pull needs no resync");
+        };
+        assert_eq!(rows.len(), 2, "both pushes landed once");
+    })
+    .await
+    .expect("dead session test");
+}
+
+/// A call that fails closes its session rather than keeping it, and the
+/// next call opens a new one.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_backend_closes_the_session_of_a_failed_call() {
+    use autumn_web::sync::{SyncBackend as _, SyncScope};
+    use diesel::Connection as _;
+    use diesel::connection::SimpleConnection as _;
+
+    let (_container, url) = sync_container().await;
+    tokio::task::spawn_blocking(move || {
+        let mut observer = diesel::PgConnection::establish(&url).expect("observer");
+        let backend = PgSyncBackend::new(url);
+        backend.latest_version().expect("latest version");
+        assert_eq!(other_sessions(&mut observer).len(), 1);
+
+        observer
+            .batch_execute("ALTER TABLE autumn_sync_horizons RENAME TO autumn_sync_horizons_moved")
+            .expect("hide the horizons table");
+        // On the kept session, then on a new one.
+        for attempt in ["kept", "new"] {
+            backend
+                .tombstone_horizon(SyncScope::GLOBAL)
+                .expect_err(&format!("the horizon read fails on the {attempt} session"));
+            assert_eq!(
+                wait_for_sessions(&mut observer, 0),
+                Vec::<i32>::new(),
+                "the failed call on the {attempt} session closed it"
+            );
+        }
+
+        observer
+            .batch_execute("ALTER TABLE autumn_sync_horizons_moved RENAME TO autumn_sync_horizons")
+            .expect("restore the horizons table");
+        assert_eq!(
+            backend
+                .tombstone_horizon(SyncScope::GLOBAL)
+                .expect("horizon"),
+            0
+        );
+        assert_eq!(other_sessions(&mut observer).len(), 1);
+    })
+    .await
+    .expect("failed call test");
+}
+
+/// A burst of concurrent pushes opens a session each, then keeps four of
+/// them and closes the rest.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_backend_keeps_at_most_four_idle_sessions() {
+    use autumn_web::sync::{LwwResolver, SyncBackend as _, SyncScope};
+    use diesel::Connection as _;
+    use diesel::connection::SimpleConnection as _;
+    use diesel::prelude::*;
+
+    #[derive(QueryableByName)]
+    struct Waiting {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        waiting: i64,
+    }
+
+    let (_container, url) = sync_container().await;
+    tokio::task::spawn_blocking(move || {
+        let mut observer = diesel::PgConnection::establish(&url).expect("observer");
+        let mut holder = diesel::PgConnection::establish(&url).expect("lock holder");
+        let backend = PgSyncBackend::new(url);
+
+        // Hold the push lock so every push waits on its own session.
+        holder
+            .batch_execute(&format!(
+                "BEGIN; SELECT pg_advisory_xact_lock({PUSH_LOCK_KEY})"
+            ))
+            .expect("hold the push lock");
+        let pushes: Vec<_> = (0..6)
+            .map(|i| {
+                let backend = backend.clone();
+                std::thread::spawn(move || {
+                    backend
+                        .apply_push(
+                            SyncScope::GLOBAL,
+                            &push_request(&format!("c{i}"), &format!("n{i}")),
+                            &LwwResolver,
+                        )
+                        .expect("push")
+                })
+            })
+            .collect();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let waiting = diesel::sql_query(
+                "SELECT count(*) AS waiting FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .get_result::<Waiting>(&mut observer)
+            .expect("count waiting pushes")
+            .waiting;
+            if waiting == 6 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "6 pushes should wait on the lock, saw {waiting}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        holder
+            .batch_execute("COMMIT")
+            .expect("release the push lock");
+        for push in pushes {
+            push.join().expect("push thread");
+        }
+        drop(holder);
+
+        assert_eq!(
+            wait_for_sessions(&mut observer, 4).len(),
+            4,
+            "four sessions stay open for the next calls"
+        );
+        assert_eq!(backend.latest_version().expect("latest"), 6);
+    })
+    .await
+    .expect("idle cap test");
+}
+
+/// Dropping the last handle to a backend inside a runtime closes its kept
+/// sessions without panicking.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn pg_backend_dropped_in_a_runtime_closes_its_sessions() {
+    use autumn_web::sync::SyncBackend as _;
+    use diesel::Connection as _;
+
+    let (_container, url) = sync_container().await;
+    let backend = PgSyncBackend::new(url.clone());
+    let caller = backend.clone();
+    tokio::task::spawn_blocking(move || caller.latest_version().expect("latest version"))
+        .await
+        .expect("latest version task");
+    let mut observer = tokio::task::spawn_blocking(move || {
+        let mut observer = diesel::PgConnection::establish(&url).expect("observer");
+        assert_eq!(other_sessions(&mut observer).len(), 1);
+        observer
+    })
+    .await
+    .expect("observer task");
+
+    drop(backend);
+
+    tokio::task::spawn_blocking(move || {
+        assert_eq!(
+            wait_for_sessions(&mut observer, 0),
+            Vec::<i32>::new(),
+            "the kept session closed"
+        );
+    })
+    .await
+    .expect("session close check");
+}
