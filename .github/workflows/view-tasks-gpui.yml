@@ -20,7 +20,9 @@ name: GPUI client
 #     workflow's paths need not list the server.
 #
 # The path filter keeps the GPUI build (several minutes, 400+ crates) off PRs
-# that cannot change the client. A weekly run catches a runner image change.
+# that cannot change the client. That includes autumn-view's Constela lowering
+# and its tests: the client builds autumn-view with `wire` only, never
+# `constela`. A weekly run catches a runner image change.
 #
 # `repo_hygiene.rs` (`gpui_client_workflow_builds_tests_and_draws_the_client`)
 # checks the paths and the steps below. Update both together.
@@ -31,6 +33,9 @@ on:
     paths:
       - "examples/view-tasks/gpui/**"
       - "crates/autumn-view/**"
+      - "!crates/autumn-view/src/constela/**"
+      - "!crates/autumn-view/tests/constela/**"
+      - "!crates/autumn-view/tests/proptest-regressions/**"
       - "crates/autumn-ui/**"
       - ".github/workflows/view-tasks-gpui.yml"
   push:
@@ -38,6 +43,9 @@ on:
     paths:
       - "examples/view-tasks/gpui/**"
       - "crates/autumn-view/**"
+      - "!crates/autumn-view/src/constela/**"
+      - "!crates/autumn-view/tests/constela/**"
+      - "!crates/autumn-view/tests/proptest-regressions/**"
       - "crates/autumn-ui/**"
       - ".github/workflows/view-tasks-gpui.yml"
   schedule:

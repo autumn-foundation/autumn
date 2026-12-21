@@ -125,6 +125,7 @@ pub struct TenantBlindHost {
     #[validate(custom(function = "no_uppercase"))]
     pub slug: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

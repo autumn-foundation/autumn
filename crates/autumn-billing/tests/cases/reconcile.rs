@@ -579,7 +579,12 @@ async fn checkout_with_foreign_local_ref_does_not_link() {
         .expect("customer created");
     assert_eq!(foreign.user_id, None);
     assert_eq!(foreign.email.as_deref(), Some("b@example.test"));
-    let own = h.store.customer_by_id("local-1").await.unwrap().unwrap();
+    let own = h
+        .store
+        .customer_by_id(&"local-1".into())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(own.user_id.as_deref(), Some(USER));
     assert_eq!(own.provider_customer_id, ProviderId::new("cus_1"));
 }
@@ -596,7 +601,12 @@ async fn checkout_with_own_local_ref_keeps_link_and_refreshes_email() {
     apply_event(&h.client, event("evt_co", at(100), kind))
         .await
         .unwrap();
-    let own = h.store.customer_by_id("local-1").await.unwrap().unwrap();
+    let own = h
+        .store
+        .customer_by_id(&"local-1".into())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(own.user_id.as_deref(), Some(USER));
     assert_eq!(own.email.as_deref(), Some("new@example.test"));
     // No email match ever links: a checkout for an unknown customer stays unlinked.
@@ -620,13 +630,13 @@ async fn payment_failed_opens_dunning_enqueues_retry_and_notifies() {
     assert_eq!(invoice.status, InvoiceStatus::Open);
     assert_eq!(invoice.attempt_count, 1);
     let sub = subscription(&h).await;
-    assert_eq!(invoice.subscription_id.as_deref(), Some(sub.id.as_str()));
+    assert_eq!(invoice.subscription_id, Some(sub.id.clone()));
 
     let row = dunning(&h).await.expect("dunning row opened");
     assert_eq!(row.attempt, 1);
     assert_eq!(row.state, DunningState::Pending);
     assert_eq!(row.customer_id, "local-1");
-    assert_eq!(row.subscription_id.as_deref(), Some(sub.id.as_str()));
+    assert_eq!(row.subscription_id, Some(sub.id.clone()));
     // `config()` sets the first retry delay to one hour; the clock is at base_time.
     assert_eq!(row.next_attempt_at, at(3600));
 
@@ -843,12 +853,9 @@ async fn payment_failed_before_subscription_backfills_the_dunning_link() {
         .await
         .unwrap();
     let sub = subscription(&h).await;
-    assert_eq!(
-        invoice(&h).await.subscription_id.as_deref(),
-        Some(sub.id.as_str())
-    );
+    assert_eq!(invoice(&h).await.subscription_id, Some(sub.id.clone()));
     let row = dunning(&h).await.expect("dunning row");
-    assert_eq!(row.subscription_id.as_deref(), Some(sub.id.as_str()));
+    assert_eq!(row.subscription_id, Some(sub.id.clone()));
     assert_eq!(row.attempt, 1);
     assert_eq!(row.state, DunningState::Pending);
 }

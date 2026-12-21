@@ -10626,6 +10626,7 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-admin-plugin",
     "autumn-billing",
     "autumn-cache-redis",
+    "autumn-cli",
     "autumn-devtools-core",
     "autumn-edge",
     "autumn-macros",
@@ -10639,7 +10640,6 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-storage-s3",
     "autumn-ui",
     "autumn-view",
-    "autumn-view-constela",
 ];
 
 /// `true` when `source` has a `#![cfg_attr(not(test), deny(...))]` inner
@@ -10666,16 +10666,22 @@ fn unwrap_free_crates_deny_unwrap_used_outside_tests() {
         .iter()
         .copied()
         .filter(|krate| {
-            let lib = root.join("crates").join(krate).join("src/lib.rs");
-            let source = std::fs::read_to_string(&lib)
-                .unwrap_or_else(|e| panic!("read {}: {e}", lib.display()));
+            let src = root.join("crates").join(krate).join("src");
+            let lib = src.join("lib.rs");
+            let root_file = if lib.is_file() {
+                lib
+            } else {
+                src.join("main.rs")
+            };
+            let source = std::fs::read_to_string(&root_file)
+                .unwrap_or_else(|e| panic!("read {}: {e}", root_file.display()));
             !denies_outside_tests(&source, "clippy::unwrap_used")
         })
         .collect();
     assert!(
         missing.is_empty(),
         "these crates must keep `#![cfg_attr(not(test), deny(clippy::unwrap_used))]` \
-         in src/lib.rs: {missing:?}"
+         in src/lib.rs (src/main.rs for a binary-only crate): {missing:?}"
     );
 }
 
@@ -10723,6 +10729,29 @@ fn gpui_client_workflow_builds_tests_and_draws_the_client() {
             "view-tasks-gpui.yml does not run on changes to {watched} for both triggers"
         );
     }
+    // The client builds autumn-view with `wire` only, so the Constela
+    // lowering and its tests may leave the filter. Nothing else may: an
+    // exclusion of autumn-view's manifest or core would let a change that
+    // breaks the client skip its build.
+    let mut excluded: Vec<&str> = body
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- \"!"))
+        .filter_map(|rest| rest.strip_suffix('"'))
+        .collect();
+    excluded.sort_unstable();
+    assert_eq!(
+        excluded,
+        [
+            "crates/autumn-view/src/constela/**",
+            "crates/autumn-view/src/constela/**",
+            "crates/autumn-view/tests/constela/**",
+            "crates/autumn-view/tests/constela/**",
+            "crates/autumn-view/tests/proptest-regressions/**",
+            "crates/autumn-view/tests/proptest-regressions/**",
+        ],
+        "view-tasks-gpui.yml may exclude only the Constela lowering and its tests, \
+         in both triggers"
+    );
     assert!(
         body.contains("working-directory: examples/view-tasks/gpui"),
         "view-tasks-gpui.yml must run its commands in the client's workspace"

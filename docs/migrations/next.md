@@ -159,6 +159,56 @@ let actor: UserId = audit_actor_id(&session, &user_id?).await;
 `Deref`, so `as_deref()` becomes `as_ref().map(UserId::as_str)`.
 `ctx.user_id_i64()` is unchanged.
 
+### Billing: local customer, subscription and invoice ids are typed
+
+**Why:** stage 5 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md). A
+local id no longer passes for a provider id or for another kind of local id,
+so a call that swaps them does not compile.
+
+**You are affected if you implement `BillingStore`, or read or build** a
+billing record's local ids. Their JSON shape and their columns do not change.
+Every constructor and `with_subscription` still take a `&str` or a `String`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `Customer::id`, `CustomerUpsert::new_id` | `String` | `CustomerId` |
+| `Subscription::id`, `SubscriptionUpsert::new_id` | `String` | `SubscriptionId` |
+| `Invoice::id`, `InvoiceUpsert::new_id`, `DunningAttempt::invoice_id` | `String` | `InvoiceId` |
+| every `customer_id` field | `String` | `CustomerId` |
+| every local `subscription_id` field | `Option<String>` | `Option<SubscriptionId>` |
+| `CustomerRequest::local_customer_id`, `CheckoutRequest::local_customer_id` | `String` | `CustomerId` |
+| `CustomerRequest::user_id` | `String` | `autumn_web::auth::UserId` |
+| `CheckoutSnapshot::local_customer_ref` | `Option<String>` | `Option<CustomerId>` |
+| `DunningRetryArgs::invoice_id` | `String` | `InvoiceId` |
+| `BillingStore` lookups by a local id | `&str` | `&CustomerId`, `&SubscriptionId` or `&InvoiceId` |
+
+`Customer::user_id` stays a `String`: under tenancy it holds the
+tenant-scoped identity from `gate::scope_identity`, not a bare `UserId`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+fn customer_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Customer>> {
+    /* ... */
+}
+let row = store.invoice_by_id(&dunning.invoice_id).await?;
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_billing::CustomerId;
+
+fn customer_by_id<'a>(&'a self, id: &'a CustomerId) -> StoreFuture<'a, Option<Customer>> {
+    /* ... */
+}
+let row = store.invoice_by_id(&dunning.invoice_id).await?;
+```
+
+**Automation:** `manual`. The compiler names each site. A store keyed by
+`String` reads with `id.as_str()`. A literal in a test becomes
+`&"inv_1".into()`.
+
 ### Auth: password digests are `PasswordDigest`
 
 **Why:** an attacker can crack a digest offline if it is in a JSON body or a
@@ -374,6 +424,7 @@ single most valuable section of the guide — keep it factual and short.
 | ``error[E0308]: mismatched types`` (expected `&PasswordDigest`, found `&str`) | `verify_password` call | wrap with `PasswordDigest::new(..)` |
 | ``field `password_digest` holds a secret `PasswordDigest` `` | `#[model]` field | add `#[private]` to the field |
 | ``no method named `as_deref` found for enum `Option<UserId>` `` | `ctx.user_id.as_deref()` | `ctx.user_id.as_ref().map(UserId::as_str)` |
+| ``method `customer_by_id` has an incompatible type for trait`` | a custom `BillingStore` | take `&CustomerId` (and the other typed ids), see [Breaking changes › Billing] |
 
 ## Configuration changes
 

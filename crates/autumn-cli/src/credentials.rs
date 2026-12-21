@@ -74,7 +74,9 @@ fn edit_credentials(env: &str, base_dir: &Path) -> Result<(), CredentialsError> 
         let ciphertext = std::fs::read(&enc_path)?;
         decrypt(&key, &ciphertext)?
     } else {
-        std::fs::create_dir_all(enc_path.parent().unwrap())?;
+        if let Some(dir) = enc_path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
         default_credentials_template(env).into_bytes()
     };
 
@@ -106,7 +108,9 @@ fn edit_credentials(env: &str, base_dir: &Path) -> Result<(), CredentialsError> 
         Err(CredentialsError::NoKeyFound) => {
             let k = MasterKey::generate();
             let key_path = base_dir.join("config/master.key");
-            std::fs::create_dir_all(key_path.parent().unwrap())?;
+            if let Some(dir) = key_path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
 
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create(true).truncate(true);

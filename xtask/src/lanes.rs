@@ -39,10 +39,10 @@ pub const CLIPPY_WORKSPACE: &str = "cargo clippy -j 2 --workspace --all-targets 
 /// The workspace run compiles these modules out, so their
 /// `#![cfg_attr(not(test), deny(clippy::…))]` panic-gate and determinism-gate
 /// blocks never fire there. `constela` is the exception today: the workspace
-/// unifies it on through `autumn-view-constela` and `examples/view-tasks/web`,
-/// and it stays here so its gate holds if that ever changes. Every gated
-/// module's feature must be in this list or another enforcing lane; the two
-/// gate scripts check that.
+/// unifies it on through autumn-view's `constela` feature, which
+/// `examples/view-tasks/web` turns on, and it stays here so its gate holds if
+/// that ever changes. Every gated module's feature must be in this list or
+/// another enforcing lane; the two gate scripts check that.
 ///
 /// - `ws`, `mail`, `offline-sync`, `redis`, `storage`: the original gated
 ///   request-path modules (channels, mail, sync, `session_redis`, uploads).

@@ -223,7 +223,8 @@ flowchart TD
 5. Document the divergence from upstream in `docs/guide/constela.md`.
 
 Steps 2 to 5 are built as amendment 1 below describes. It changes where step
-2's registry lives.
+2's registry lives. Amendment 2 folds the lowering into autumn-view's
+`constela` feature.
 
 ## How to prove it
 
@@ -444,3 +445,50 @@ action its page does not offer, such as `task.delete`.
 - Not done here: regions supplied by a document, offers that pin field values,
   running a document's steps on the lowered path, and portals as web-only
   markup for the app to place.
+
+## Amendment 2 (2026-12-21): the lowering folds into autumn-view
+
+Status stays Proposed. Amendment 1 said the lowering would become an
+autumn-view feature once the ADR is accepted. The maintainers folded it in
+now, before acceptance. The crate was never published, so no user changes a
+dependency; amendment 1 above still describes the code as it was when it was
+written.
+
+- `crates/autumn-view-constela` is gone. Its code is
+  `crates/autumn-view/src/constela/`, behind
+  `constela = ["wire", "dep:autumn-web", "dep:thiserror"]`. Amendment 1 wrote
+  `["dep:autumn-web"]`; the lowering also counts the view's wire encoding and
+  builds its errors with thiserror, so the feature turns on `wire` and
+  thiserror too. It never needs `html`. autumn-web stays
+  `default-features = false, features = ["constela"]`.
+- Paths change from `autumn_view_constela::` to `autumn_view::constela::`.
+  The items and their behaviour are the same.
+- The request-path panic gate moves from the crate root to
+  `src/constela/mod.rs` and covers every submodule. autumn-view as a whole
+  denies `clippy::unwrap_used` outside tests.
+- autumn-web still never names autumn-view, so the feature is not a package
+  cycle. Phase 1 step 8 stays out of autumn-web for the same reason as
+  before.
+- autumn-view gains its first dev-dependencies, for the moved tests: proptest,
+  and autumn-web with `constela` and `markdown`. They build only for
+  autumn-view's own tests, never for a crate that depends on it and never
+  into the GPUI client's lockfile, which is unchanged. They do make every
+  `cargo test -p autumn-view` build autumn-web: from an empty target
+  directory it took 70 s and 263 units, against 4 s for the std-only core
+  before; with autumn-web built, a rerun after an edit to autumn-view takes
+  about 1 s, as before. The workspace's `cargo test --workspace` builds
+  autumn-web anyway, so CI pays nothing more. autumn-web built with only
+  `constela` and `markdown` is not warning-clean, so `cargo test -p
+  autumn-view` prints autumn-web's warnings, and `cargo clippy -p autumn-view
+  --all-targets -- -D warnings` fails inside autumn-web, with or without
+  features, though it passed for the core before. The workspace clippy turns
+  on autumn-web's default features and is clean. To lint the crate alone, add
+  `--features autumn-web/default` (with `constela` or `--all-features`), or
+  lint the core with `--lib`. A `-p autumn-view` lane in CI would need the
+  same, so there is none.
+- `tests/boundary.rs` holds both boundary suites. It pins the dependency and
+  dev-dependency lists, the feature, autumn-web never naming autumn-view,
+  `View::Raw` being built in one place, the panic gate, no manifest naming
+  the old package, and a workspace member turning the feature on. The last
+  rule matters because the workspace clippy compiles the module's panic gate
+  only while some member enables the feature (`examples/view-tasks/web` does).

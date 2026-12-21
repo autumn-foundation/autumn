@@ -182,6 +182,7 @@ pub struct TenantBulkRecord {
     pub id: i64,
     pub name: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 
@@ -205,6 +206,7 @@ pub struct TenantLockRecord {
     pub id: i64,
     pub name: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[lock_version]
     pub lock_version: i64,

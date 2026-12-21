@@ -32,7 +32,7 @@ pub(super) fn ensure_mods(existing: &str, mods: &[&str]) -> String {
         if i > 0 {
             block.push('\n');
         }
-        write!(block, "mod {m};").unwrap();
+        let _ = write!(block, "mod {m};");
     }
 
     // `mod` items must follow any crate-level inner attributes and `//!` docs, or Rust

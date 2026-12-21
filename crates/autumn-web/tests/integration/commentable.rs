@@ -227,6 +227,7 @@ pub struct CmtTenanted {
     #[id]
     pub id: i64,
     pub title: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[default]
     pub comment_count: i64,
@@ -278,6 +279,7 @@ pub struct CmtDenormTenant {
     #[id]
     pub id: i64,
     pub title: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[default]
     pub comment_count: i64,

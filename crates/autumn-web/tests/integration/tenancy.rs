@@ -22,6 +22,7 @@ pub struct TenantPost {
     pub id: i64,
     pub title: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 
@@ -47,6 +48,7 @@ pub struct ManualTenantPost {
     #[id]
     pub id: i64,
     pub title: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

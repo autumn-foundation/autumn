@@ -155,8 +155,10 @@ const SANDBOX_SQLITE: &[Run] = &[
     // `plugin_conformance::fleet` and `replication::fence` measure the
     // generation ship checks of the fleet kit, which need `sqlite`.
     // `fleet::replication::` measures the boot-time fleet installer.
+    // `typed_id::` drives the written-out Diesel impls of the string id
+    // macro through a real SQLite query.
     exit(
-        r#"cargo llvm-cov --no-report -p autumn-web --features "sqlite,mail" --lib -- db::tests::sqlite_ db::tests::percent_decode db::fleet fleet_layout:: app::fleet_boot_tests db::sqlite_types:: plugin_conformance::fleet replication::fence fleet::replication:: migrate::tests::sqlite_sets_ migrate::tests::every_sqlite_ migrate::tests::a_sqlite_app_migration_ migrate::tests::an_app_migration_ mail::db_suppression:: db::tests::sim_sqlite_ time::tests::sim_spawn_blocking_ungated"#,
+        r#"cargo llvm-cov --no-report -p autumn-web --features "sqlite,mail" --lib -- db::tests::sqlite_ db::tests::percent_decode db::fleet fleet_layout:: app::fleet_boot_tests db::sqlite_types:: plugin_conformance::fleet replication::fence fleet::replication:: migrate::tests::sqlite_sets_ migrate::tests::every_sqlite_ migrate::tests::a_sqlite_app_migration_ migrate::tests::an_app_migration_ mail::db_suppression:: db::tests::sim_sqlite_ time::tests::sim_spawn_blocking_ungated typed_id::"#,
     ),
     // The #1907 durable job queue and lease scheduler are a large slice of
     // sqlite-only code; without this lane Codecov reports all of it
@@ -569,6 +571,12 @@ const DB_IGNORED: &[Run] = &[
     ran(
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_bench:: parse_calibrate",
         "cli dev loop bench",
+    ),
+    // Same gap for `dev_loop_scaling::` (the macro-scaling report), `pg::`
+    // (conninfo and `.pgpass` parsing) and `credentials::`. Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_scaling:: pg:: credentials::",
+        "cli scaling pg credentials",
     ),
     // Issues #2468 and #2497: same gap for `posture::` and
     // `routes_audit::`. Check the count.

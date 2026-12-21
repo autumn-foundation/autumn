@@ -957,17 +957,8 @@ name = "autumn-view"
 version = "0.12.0"
 dependencies = [
  "autumn-ui",
- "maud",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "autumn-view-constela"
-version = "0.12.0"
-dependencies = [
- "autumn-view",
  "autumn-web",
+ "maud",
  "proptest",
  "serde",
  "serde_json",
@@ -11052,7 +11043,6 @@ version = "0.1.0"
 dependencies = [
  "autumn-ui",
  "autumn-view",
- "autumn-view-constela",
  "autumn-web",
  "form_urlencoded",
  "maud",

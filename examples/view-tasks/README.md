@@ -69,8 +69,8 @@ JSON nor a form is `415`, and one over 16 KiB is `413`.
 `/generated` shows the same task list from a Constela document
 (`web/src/generated.json`), the kind of JSON a language model returns. The
 server evaluates it against state built from the store and lowers it with
-`autumn-view-constela` (ADR 0060 phase 2), so the browser, the headless tests
-and a native client all get an ordinary `View`:
+autumn-view's `constela` feature (ADR 0060 phase 2), so the browser, the
+headless tests and a native client all get an ordinary `View`:
 
 - `data-view` attributes in the document name the layout: a `card`, a `list`
   of `item`s, `row`s, and `task-summary`, a host the app registers to show its

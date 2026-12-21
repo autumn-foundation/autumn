@@ -30,7 +30,8 @@ use super::collaborative::{
 };
 use super::columns::{
     classified_compat_version, column_ident, emit_column_consts, emit_translatable_items,
-    physical_column, physical_pk_column, primary_key_field, unraw_ident,
+    physical_column, physical_pk_column, primary_key_field, string_tenant_id_deprecation,
+    unraw_ident,
 };
 use super::confidential::{
     EncryptedMode, blind_index_column, parse_field_confidential, parse_field_encrypted,
@@ -203,6 +204,8 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
                 && !a.path().is_ident("renamed_from")
         })
         .collect();
+
+    let string_tenant_deprecation = string_tenant_id_deprecation(outer_attrs, &fields.named);
 
     let new_name = format_ident!("New{name}");
     let update_name = format_ident!("Update{name}");
@@ -4192,5 +4195,7 @@ pub fn model_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
 
         // ── Polymorphic comments (#[commentable], #1367) ────────────────────
         #commentable_items
+
+        #string_tenant_deprecation
     }
 }
