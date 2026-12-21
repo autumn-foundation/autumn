@@ -903,4 +903,72 @@ mod tests {
             "should not emit an explicit local annotation for nested impl Trait: {generated}"
         );
     }
+
+    /// Duration strings every compile-time duration parser accepts, with the
+    /// whole seconds each one means. `#[throttle(per)]` and
+    /// `#[autumn_web::main(thread_keep_alive)]` are pinned against the same
+    /// table, so the two attributes cannot drift apart on one spelling.
+    const ACCEPTED_DURATIONS: &[(&str, u64)] = &[
+        ("1s", 1),
+        ("30s", 30),
+        ("1m", 60),
+        ("1h", 3_600),
+        ("1d", 86_400),
+        ("1h 30m", 5_400),
+        ("1h30m", 5_400),
+        ("2m 2m", 240),
+        (" 5s ", 5),
+        ("05s", 5),
+        ("0s 5s", 5),
+        ("18446744073709551615s", u64::MAX),
+    ];
+
+    /// Duration strings every compile-time duration parser rejects: empty,
+    /// zero, a bare number, an unknown or upper-case unit, a word, a fraction,
+    /// a sign, a tab, a non-ASCII digit, and three overflows.
+    const REJECTED_DURATIONS: &[&str] = &[
+        "",
+        " ",
+        "0s",
+        "5",
+        "5x",
+        "1S",
+        "1 hour",
+        "s",
+        "1.5h",
+        "-1s",
+        "1\ts",
+        "\u{661}s",
+        "18446744073709551616s",
+        "18446744073709551615s1s",
+        "307445734561825861m",
+    ];
+
+    #[test]
+    fn per_accepts_the_shared_duration_grammar() {
+        for (per, secs) in ACCEPTED_DURATIONS {
+            let generated = throttle_macro(
+                quote! { limit = 5, per = #per },
+                quote! { async fn handler() -> &'static str { "ok" } },
+            )
+            .to_string();
+            assert!(!generated.contains("compile_error"), "{per:?}: {generated}");
+            assert!(
+                generated.contains(&format!("per_secs : {secs}")),
+                "{per:?} must mean {secs}s: {generated}"
+            );
+        }
+    }
+
+    #[test]
+    fn per_rejects_what_the_shared_duration_grammar_rejects() {
+        for per in REJECTED_DURATIONS {
+            let generated = throttle_macro(
+                quote! { limit = 5, per = #per },
+                quote! { async fn handler() -> &'static str { "ok" } },
+            )
+            .to_string();
+            assert!(generated.contains("compile_error"), "{per:?}: {generated}");
+        }
+    }
 }
