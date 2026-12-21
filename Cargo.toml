@@ -143,10 +143,10 @@ moka = { version = "0.12", features = ["sync"] }
 # zone data is identical on every host (slim containers, WASI, sims).
 # `tz-system` still detects the host's own zone for `TimeZone::system()`.
 jiff = { version = "1.0.0", default-features = false, features = ["std", "serde", "tz-system", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
-# Held at 0.27: 0.28 exists, but testcontainers-modules 0.15 (the newest)
-# needs `^0.27`.
-testcontainers = "0.27"
-testcontainers-modules = { version = "0.15", features = ["postgres", "redis", "minio"] }
+# testcontainers-modules 0.16 needs `^0.29.2`. 0.29 replaced the unmaintained
+# astral-tokio-tar (RUSTSEC-2026-0440) with `tar`.
+testcontainers = "0.29.2"
+testcontainers-modules = { version = "0.16", features = ["postgres", "redis", "minio"] }
 # Keep time on the 0.3 release line for the testcontainers/bollard dependency
 # graph used by integration tests.
 time = { version = ">=0.3, <0.3.56" }
