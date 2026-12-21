@@ -1729,58 +1729,10 @@ See `docs/guide/system-tests.md`.
 
 ## Cargo features
 
-<!-- default-features: autumn-web -->
-```toml
-[features]
-default = ["maud", "htmx", "tailwind", "db", "cache-moka", "http-client", "reporting", "error-reporting", "plugin-conformance", "runtime-config", "axum-ws"]
-axum-ws = ["axum/ws"]            # axum's WebSocket extractor (in `default`)
-ws = ["axum-ws", "dep:tokio-stream"]
-plugin-conformance = []          # `plugin_conformance` harness (in `default`)
-runtime-config = []              # `runtime_config` store (in `default`)
-flash = []
-cache-moka = ["dep:moka"]
-maud = ["dep:maud"]
-htmx = []
-multipart = ["axum/multipart"]
-tailwind = []
-oauth2 = ["http-client"]
-http-client = ["dep:reqwest"]
-openapi = ["dep:serde-saphyr"]
-mcp = ["openapi"]
-markdown = ["dep:pulldown-cmark"]
-constela = ["maud"]
-db = [
-    "dep:deadpool",
-    "dep:diesel",
-    "dep:diesel-async",
-    "dep:diesel_migrations",
-    "dep:libsqlite3-sys",
-    "dep:pq-sys",
-    "dep:scoped-futures",
-    "dep:tokio-postgres",
-    "diesel/postgres",
-]
-test-support = ["dep:testcontainers", "dep:testcontainers-modules"]
-telemetry-otlp = [
-    "dep:opentelemetry",
-    "dep:opentelemetry_sdk",
-    "dep:opentelemetry-otlp",
-    "dep:tracing-opentelemetry",
-]
-redis = ["dep:redis", "dep:rustls"]
-i18n = []
-storage = ["diesel?/serde_json"]
-mail = ["dep:lettre", "maud"]
-seed = ["db"]
-system-info = []
-error-reporting = []            # panic catch + ErrorReporter (in `default`; 0.11.0)
-reporting = ["error-reporting"]  # adds failure capture and `autumn replay` (in `default`)
-webauthn = ["dep:webauthn-rs"]
-csv = ["dep:csv"]
-system-tests = ["dep:chromiumoxide"]
-```
-
-`storage-s3` is not an `autumn-web` feature. Use `autumn-storage-s3 = "0.12"`.
+The default set and what each optional feature adds are in `SKILL.md`,
+"Feature flags". Every feature, with the dependencies it turns on, is the
+`[features]` table of autumn-web's `Cargo.toml`
+(<https://docs.rs/crate/autumn-web/latest/features>).
 
 ## Generated UI (`autumn_web::constela`, feature `constela`)
 

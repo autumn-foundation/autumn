@@ -3,15 +3,15 @@
 //!
 //! A reader reaches for that list for two reasons: to learn whether a feature
 //! needs turning on, and to build with `default-features = false` while
-//! keeping everything else. The second is what the SQLite guide tells a
+//! keeping everything else. The second is what the `SQLite` guide tells a
 //! reader who wants no Postgres client: turn defaults off and list the rest.
 //! A list that has fallen behind silently drops whatever it misses. The
-//! SQLite recipe listed 12 of the 38 other defaults, so an app built from it
+//! `SQLite` recipe listed 12 of the 38 other defaults, so an app built from it
 //! lost `repository-api`, and the `#[repository(.., api = "/api/posts")]`
 //! that `autumn generate scaffold` writes stopped compiling. Nothing in that
 //! error names the feature list.
 //!
-//! Hand copies of the list had drifted in three places: the SQLite recipe,
+//! Hand copies of the list had drifted in three places: the `SQLite` recipe,
 //! the agent skill's "Defaults:" line (5 of 39), and a copy of the whole
 //! `[features]` table in the skill's API reference (11 of 39, and 8 other
 //! entries stale).
