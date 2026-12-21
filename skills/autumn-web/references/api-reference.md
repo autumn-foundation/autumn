@@ -1834,8 +1834,8 @@ futures = "0.3"
 indexmap = "2"
 moka = { version = "0.12", features = ["sync"] }
 jiff = { version = "1.0.0", default-features = false, features = ["std", "serde", "tz-system", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
-testcontainers = "0.27"
-testcontainers-modules = { version = "0.15", features = ["postgres", "redis", "minio"] }
+testcontainers = "0.29.2"
+testcontainers-modules = { version = "0.16", features = ["postgres", "redis", "minio"] }
 time = { version = ">=0.3, <0.4" }
 ```
 
