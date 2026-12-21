@@ -94,7 +94,11 @@ pub struct VerdictOptions<'a> {
 /// The latencies read from one log.
 #[derive(Debug)]
 pub struct Samples {
+    /// The latency of every request.
     pub sketch: DdSketch,
+    /// The latency of every request that was not a server error (`5xx`): a
+    /// line without a status counts as answered.
+    pub answered: DdSketch,
     /// Lines that held no latency (not blank, not a comment).
     pub unreadable: u64,
     /// Requests whose line also carried a `status`.
@@ -118,9 +122,33 @@ pub struct Verdict {
     pub errors: Option<errors::ErrorTest>,
     /// The log family tests, when asked for.
     pub families: Option<families::FamilyTest>,
+    /// Which requests the latency test compared.
+    pub latency: LatencyScope,
+}
+
+/// Which requests of each log the latency test compares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LatencyScope {
+    /// Every request.
+    Every,
+    /// Answered requests only: with `--errors`, a `5xx` is judged by the
+    /// error test, so how long it took to fail is not also read as a
+    /// slowdown. A debug build captures a backtrace for each error, which
+    /// makes a `500` far slower than a `200` (#4085).
+    Answered,
 }
 
 impl Verdict {
+    /// The two sketches the latency test compared, stable's then the
+    /// canary's.
+    #[must_use]
+    pub const fn latency_sketches(&self) -> (&DdSketch, &DdSketch) {
+        match self.latency {
+            LatencyScope::Every => (&self.baseline.sketch, &self.candidate.sketch),
+            LatencyScope::Answered => (&self.baseline.answered, &self.candidate.answered),
+        }
+    }
+
     /// Whether the canary is slower than chance allows.
     #[must_use]
     pub fn is_slower(&self) -> bool {
@@ -250,6 +278,7 @@ impl SampleReader {
         Self {
             samples: Samples {
                 sketch: DdSketch::new(accuracy),
+                answered: DdSketch::new(accuracy),
                 unreadable: 0,
                 with_status: 0,
                 server_errors: 0,
@@ -317,11 +346,15 @@ impl SampleReader {
                     samples.request_ids.insert(logs_triage::request_key(&id));
                 }
                 samples.sketch.observe(ms);
-                if let Some(status) = status_code(trimmed) {
+                let status = status_code(trimmed);
+                if let Some(status) = status {
                     samples.with_status = samples.with_status.saturating_add(1);
                     if errors::is_server_error(status) {
                         samples.server_errors = samples.server_errors.saturating_add(1);
                     }
+                }
+                if !status.is_some_and(errors::is_server_error) {
+                    samples.answered.observe(ms);
                 }
             }
             _ => samples.unreadable = samples.unreadable.saturating_add(1),
@@ -455,6 +488,7 @@ pub fn judge(
         significance,
         errors: None,
         families: None,
+        latency: LatencyScope::Every,
     })
 }
 
@@ -476,6 +510,11 @@ pub fn judge_with_errors(
 
 /// Adds the server error test to `verdict`, at the verdict's significance.
 ///
+/// The latency test then compares answered requests only
+/// ([`LatencyScope::Answered`]), so each failed request is judged once, by
+/// the error test. When either log has no answered request, the latency test
+/// keeps every request.
+///
 /// # Errors
 ///
 /// [`VerdictError::NoStatus`] when either side has no status.
@@ -490,6 +529,11 @@ pub fn with_errors(mut verdict: Verdict) -> Result<Verdict, VerdictError> {
     }
     verdict.errors =
         errors::ErrorTest::compare(&verdict.baseline, &verdict.candidate, verdict.significance);
+    if let Ok(Some(drift)) = drift::compare(&verdict.baseline.answered, &verdict.candidate.answered)
+    {
+        verdict.drift = drift;
+        verdict.latency = LatencyScope::Answered;
+    }
     Ok(verdict)
 }
 
@@ -551,11 +595,8 @@ pub fn render(verdict: &Verdict) -> String {
         "   {:<10} {:>10} {:>10} {:>10} {:>10}",
         "", "requests", "p50", "p90", "p99"
     );
-    for (name, samples) in [
-        ("stable", &verdict.baseline),
-        ("canary", &verdict.candidate),
-    ] {
-        let s = &samples.sketch;
+    let (stable, canary) = verdict.latency_sketches();
+    for (name, s) in [("stable", stable), ("canary", canary)] {
         let _ = writeln!(
             out,
             "   {:<10} {:>10} {:>10} {:>10} {:>10}",
@@ -587,6 +628,7 @@ pub fn render(verdict: &Verdict) -> String {
         errors::fmt_significance(verdict.significance)
     );
     let _ = writeln!(out, "   Speedup  {:.3}", verdict.drift.speedup());
+    render_latency_scope(verdict, &mut out);
     if let Some(test) = &verdict.errors {
         out.push_str(&test.render());
     }
@@ -608,6 +650,46 @@ pub fn render(verdict: &Verdict) -> String {
     out
 }
 
+/// Which requests the latency test compared, when that is not plain.
+fn render_latency_scope(verdict: &Verdict, out: &mut String) {
+    let left_out = |s: &Samples| s.sketch.count().saturating_sub(s.answered.count());
+    match (verdict.latency, verdict.errors.is_some()) {
+        (LatencyScope::Answered, _) => {
+            let _ = writeln!(
+                out,
+                "   (latencies of answered requests only: {} 5xx left out of stable's, \
+                 {} of the canary's; the 5xx test judges them)",
+                left_out(&verdict.baseline),
+                left_out(&verdict.candidate)
+            );
+        }
+        (LatencyScope::Every, true) => {
+            let which = if verdict.candidate.answered.count() == 0 {
+                "canary"
+            } else {
+                "stable"
+            };
+            let _ = writeln!(
+                out,
+                "   (the {which} log has no answered request, so the latency test \
+                 compares every request)"
+            );
+        }
+        (LatencyScope::Every, false) => {}
+    }
+}
+
+/// Whether `candidate` answered `5xx` at a higher rate than `baseline`, as
+/// `(stable, canary)` rates, when both logs carry statuses.
+fn more_5xx(baseline: &Samples, candidate: &Samples) -> Option<(f64, f64)> {
+    if baseline.with_status == 0 || candidate.with_status == 0 {
+        return None;
+    }
+    let stable = errors::rate(baseline.server_errors, baseline.with_status);
+    let canary = errors::rate(candidate.server_errors, candidate.with_status);
+    (canary > stable).then_some((stable, canary))
+}
+
 /// The pass or fail line of each test.
 fn render_outcomes(verdict: &Verdict, out: &mut String) {
     if let Some(test) = verdict.errors.filter(errors::ErrorTest::has_more_errors) {
@@ -627,6 +709,19 @@ fn render_outcomes(verdict: &Verdict, out: &mut String) {
              requests had finished than stable's. Roll back.",
             verdict.drift.slowdown() * 100.0
         );
+        if verdict.errors.is_none()
+            && let Some((stable, canary)) = more_5xx(&verdict.baseline, &verdict.candidate)
+        {
+            let _ = writeln!(
+                out,
+                "      Note: the canary also answered 5xx more often ({:.2}% against \
+                 {:.2}%). A failing request can be slower than an answered one (a \
+                 debug build captures a backtrace for each error); pass --errors to \
+                 judge failures on their own.",
+                canary * 100.0,
+                stable * 100.0
+            );
+        }
     } else {
         let _ = writeln!(
             out,
@@ -1068,6 +1163,70 @@ method: GET, route: \"/items/{id}\", status: 200, duration_ms: 12.5, request_id:
         assert!(
             rollback_reason(&verdict)
                 .starts_with("autumn canary verdict: 5xx rate 10.00% vs stable 0.10%")
+        );
+    }
+
+    /// A tenth of the canary's requests are 500s that take 17 ms, as a debug
+    /// build's do while it captures a backtrace; every other request takes
+    /// 0.2 ms on both sides (#4085).
+    fn slow_failures() -> (String, String) {
+        (
+            access_log(2_000, None, |_| 0.2),
+            access_log(500, Some(10), |i| if i % 10 == 0 { 17.0 } else { 0.2 }),
+        )
+    }
+
+    #[test]
+    fn with_errors_slow_failures_are_judged_as_failures_not_as_a_slowdown() {
+        let (stable, canary) = slow_failures();
+        let verdict = judge_with_errors(samples(&stable), samples(&canary), 0.01).unwrap();
+        assert_eq!(verdict.latency, LatencyScope::Answered);
+        assert!(!verdict.is_slower(), "{}", render(&verdict));
+        assert!(verdict.has_more_errors());
+        assert_eq!(verdict.latency_sketches().1.count(), 450);
+        let text = render(&verdict);
+        assert!(text.contains("NOT SLOWER"), "{text}");
+        assert!(
+            text.contains("latencies of answered requests only: 0 5xx left out of stable's, 50 of the canary's"),
+            "{text}"
+        );
+        let reason = rollback_reason(&verdict);
+        assert!(!reason.contains("slowdown"), "{reason}");
+    }
+
+    #[test]
+    fn without_errors_slow_failures_fail_latency_and_the_report_says_why() {
+        let (stable, canary) = slow_failures();
+        let verdict = judge(samples(&stable), samples(&canary), 0.01).unwrap();
+        assert_eq!(verdict.latency, LatencyScope::Every);
+        assert!(verdict.is_slower());
+        let text = render(&verdict);
+        assert!(
+            text.contains("the canary also answered 5xx more often (10.00% against 0.00%)"),
+            "{text}"
+        );
+        assert!(text.contains("--errors"), "{text}");
+
+        // No hint when the canary fails no more often than stable.
+        let (stable, _) = slow_failures();
+        let slower = access_log(2_000, None, |_| 5.0);
+        let text = render(&judge(samples(&stable), samples(&slower), 0.01).unwrap());
+        assert!(!text.contains("answered 5xx more often"), "{text}");
+    }
+
+    #[test]
+    fn with_errors_a_canary_that_answers_nothing_is_still_judged() {
+        let stable = access_log(2_000, None, |_| 0.2);
+        let canary = access_log(100, Some(1), |_| 17.0);
+        let verdict = judge_with_errors(samples(&stable), samples(&canary), 0.01).unwrap();
+        // No answered request to compare: the latency test takes every request.
+        assert_eq!(verdict.latency, LatencyScope::Every);
+        assert!(verdict.has_more_errors());
+        assert!(verdict.fails());
+        let text = render(&verdict);
+        assert!(
+            text.contains("the canary log has no answered request"),
+            "{text}"
         );
     }
 
