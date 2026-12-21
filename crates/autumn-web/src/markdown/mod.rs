@@ -102,7 +102,6 @@
 mod registry;
 mod renderer;
 mod types;
-mod user_content;
 
 pub use registry::MarkdownRegistry;
 pub use renderer::{heading_id, render};
@@ -110,9 +109,38 @@ pub use types::{
     MarkdownError, MarkdownFrontmatter, MarkdownPage, MarkdownSource, RenderOptions,
     RenderedMarkdown, TocItem,
 };
-#[cfg(feature = "maud")]
-pub use user_content::render_user_content;
-pub use user_content::{
+// The user-content path lives in the `autumn-rich-text` crate, so the one
+// sanitizer serves this module and Constela's `markdown` node alike.
+#[doc(inline)]
+pub use autumn_rich_text::{
     HtmlTooLarge, RICH_TEXT_ALLOWED_TAGS, RICH_TEXT_ALLOWED_URL_SCHEMES, render_user_content_html,
     render_user_content_html_bounded, sanitize_user_html,
 };
+
+/// Render user-submitted Markdown to sanitized [`maud::Markup`].
+///
+/// This is the helper a handler or template calls; the returned `Markup` is
+/// already escaped-safe, so it can be interpolated directly:
+///
+/// ```rust,ignore
+/// html! {
+///     article class="post-body" { (render_user_content(&post.body)) }
+/// }
+/// ```
+///
+/// It wraps [`render_user_content_html`]: the same parse, scheme check and
+/// allowlist sanitizer.
+///
+/// # Example
+///
+/// ```
+/// use autumn_web::markdown::render_user_content;
+///
+/// let markup = render_user_content("[x](javascript:alert(1))");
+/// assert!(!markup.into_string().contains("javascript:"));
+/// ```
+#[cfg(feature = "maud")]
+#[must_use]
+pub fn render_user_content(source: &str) -> maud::Markup {
+    maud::PreEscaped(render_user_content_html(source))
+}

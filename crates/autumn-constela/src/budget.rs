@@ -3,7 +3,7 @@
 //! Each copy of a value, and each value that the pipeline keeps, charges a
 //! [`Budget`] **before** it allocates. A new path that copies or keeps bytes
 //! must call this module. The memory property test
-//! (`crates/autumn-web/tests/constela_memory.rs`) and the `constela` fuzz target can find
+//! (`crates/autumn-constela/tests/constela_memory.rs`) and the `constela` fuzz target can find
 //! a path that does not. They do not prove that each path charges. See
 //! `docs/adr/0025-constela-retention-accounting.md`.
 //!
@@ -635,8 +635,8 @@ mod tests {
     /// The sizes and ratios the proof on [`TreeBytes`] counts.
     mod tree_proof {
         use super::super::*;
-        use crate::constela::policy;
-        use crate::constela::tree::{
+        use crate::policy;
+        use crate::tree::{
             ISLAND_OPEN, ISLAND_OPEN_END, ISLAND_STRATEGY, PackedAttributes, len_bytes,
         };
 
@@ -774,7 +774,7 @@ mod tests {
             // Text keeps at most the bytes it writes escaped, and sanitized
             // markup exactly the bytes it writes.
             for text in ["", "a", "<&>\"'", "é€"] {
-                assert!(text.len() <= R * crate::constela::tree::escaped_len(text));
+                assert!(text.len() <= R * crate::tree::escaped_len(text));
             }
         }
     }

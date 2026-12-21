@@ -1245,7 +1245,7 @@ fn element_bytes(element: &Element) -> usize {
 /// large string before the output meter sees it.
 #[cfg(feature = "markdown")]
 fn render_markdown(source: &str, max_html: usize, path: Path<'_>) -> Result<String, ConstelaError> {
-    crate::markdown::render_user_content_html_bounded(source, max_html).map_err(|err| {
+    autumn_rich_text::render_user_content_html_bounded(source, max_html).map_err(|err| {
         ConstelaError::Render(Diagnostic::new(
             path.to_string(),
             codes::RENDER_LIMIT,
@@ -1357,8 +1357,7 @@ mod tests {
 
     fn render_fuel(source: &str, rows: usize, fuel: u64) -> Result<RenderedUi, ConstelaError> {
         let document =
-            crate::constela::Document::parse(source, &crate::constela::Limits::default())
-                .expect("valid document");
+            crate::Document::parse(source, &crate::Limits::default()).expect("valid document");
         let mut state = document.initial_state();
         for name in ["outer", "inner", "rows"] {
             if state.contains_key(name) {
@@ -1494,12 +1493,11 @@ mod tests {
     // The evaluated tree
     // ---------------------------------------------------------------------
 
-    fn document(source: &str) -> crate::constela::Document {
-        crate::constela::Document::parse(source, &crate::constela::Limits::default())
-            .expect("valid document")
+    fn document(source: &str) -> crate::Document {
+        crate::Document::parse(source, &crate::Limits::default()).expect("valid document")
     }
 
-    fn ctx_for(document: &crate::constela::Document) -> RenderContext {
+    fn ctx_for(document: &crate::Document) -> RenderContext {
         RenderContext {
             state: document.initial_state(),
             ..RenderContext::default()
@@ -1626,10 +1624,7 @@ mod tests {
             panic!("expected an island, got {:?}", ui.body());
         };
         assert_eq!(island.id(), "cart");
-        assert_eq!(
-            island.strategy(),
-            crate::constela::ast::IslandStrategy::Visible
-        );
+        assert_eq!(island.strategy(), crate::ast::IslandStrategy::Visible);
         assert_eq!(
             only_element(island.children()).attribute("id"),
             Some("c-cart")
@@ -1756,7 +1751,7 @@ mod tests {
     /// An `each` of elements carrying `attrs` bare `data-*` attributes each.
     /// Every attribute is a few bytes of markup, and its name and two bytes
     /// of length in the tree.
-    fn attribute_flood(rows: usize, attrs: usize) -> (crate::constela::Document, RenderContext) {
+    fn attribute_flood(rows: usize, attrs: usize) -> (crate::Document, RenderContext) {
         let props: Vec<String> = (0..attrs)
             .map(|i| format!(r#""data-a{i}":{{"expr":"lit","value":true}}"#))
             .collect();
@@ -1835,10 +1830,7 @@ mod tests {
     ///
     /// The outcome: the markup the body and portals take, or `None` on an
     /// error.
-    fn assert_never_the_tree(
-        document: &crate::constela::Document,
-        ctx: &RenderContext,
-    ) -> Option<usize> {
+    fn assert_never_the_tree(document: &crate::Document, ctx: &RenderContext) -> Option<usize> {
         let rendered = render(document, ctx);
         let tree = TreeBytes::new(ctx.limits.max_nodes, ctx.limits.max_output_bytes);
         match evaluate_metered(document, ctx, fuel_for(&ctx.limits), &tree) {
@@ -1878,7 +1870,7 @@ mod tests {
     /// The least value of the limit `set` changes at which the render
     /// succeeds, searching `0..=high`, where it succeeds.
     fn least_limit(
-        document: &crate::constela::Document,
+        document: &crate::Document,
         ctx: &RenderContext,
         high: usize,
         set: impl Fn(&mut RenderLimits, usize),
@@ -1910,10 +1902,7 @@ mod tests {
     /// make it, so a wrong ratio or structure allowance trips it, and under
     /// them an element whose tree charge came before its markup was checked
     /// trips it.
-    fn assert_never_the_tree_at_exact_limits(
-        document: &crate::constela::Document,
-        ctx: &RenderContext,
-    ) {
+    fn assert_never_the_tree_at_exact_limits(document: &crate::Document, ctx: &RenderContext) {
         let nodes = least_limit(document, ctx, ctx.limits.max_nodes, |l, n| l.max_nodes = n);
         let mut exact = ctx.clone();
         exact.limits.max_nodes = nodes;
@@ -1948,7 +1937,7 @@ mod tests {
 
     /// A document whose view is `view`, with an action `a`, at the default
     /// limits.
-    fn single(view: &str) -> (crate::constela::Document, RenderContext) {
+    fn single(view: &str) -> (crate::Document, RenderContext) {
         let document = document(&format!(
             r#"{{"version":"1.0","actions":[{{"name":"a","steps":[]}}],"view":{view}}}"#
         ));
@@ -2077,7 +2066,7 @@ mod tests {
 
     /// An `each` of `rows` elements written by `body`, in a `div`, with an
     /// action `a`.
-    fn repeated(body: &str, rows: usize) -> (crate::constela::Document, RenderContext) {
+    fn repeated(body: &str, rows: usize) -> (crate::Document, RenderContext) {
         let document = document(&format!(
             r#"{{"version":"1.0",
                 "state":{{"rows":{{"type":"list","initial":[]}}}},
@@ -2400,7 +2389,7 @@ mod tests {
                     "view":{view}}}"#
             );
             let Ok(document) =
-                crate::constela::Document::parse(&source, &crate::constela::Limits::default())
+                crate::Document::parse(&source, &crate::Limits::default())
             else {
                 return Err(proptest::test_runner::TestCaseError::reject("invalid document"));
             };

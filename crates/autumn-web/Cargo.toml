@@ -107,23 +107,27 @@ mcp = ["openapi"]
 # Implies `mcp` (one tool derivation) and `htmx` (the framework script bundle).
 webmcp = ["mcp", "htmx"]
 # Optional Markdown rendering with frontmatter parsing and SSG integration,
-# plus the safe *user-submitted* rich-text path (issue #1255): `ammonia` is the
-# allowlist HTML sanitizer `markdown::render_user_content` runs its output
-# through, so a content app can accept user Markdown without stored XSS.
-markdown = ["dep:pulldown-cmark", "dep:ammonia"]
+# plus the safe *user-submitted* rich-text path (issue #1255): the
+# autumn-rich-text crate holds the allowlist renderer and HTML sanitizer that
+# `markdown::render_user_content` runs, so a content app can accept user
+# Markdown without stored XSS. It also turns on the Constela `markdown` node
+# kind when `constela` is on.
+markdown = ["dep:pulldown-cmark", "dep:autumn-rich-text", "autumn-constela?/markdown"]
 # Parse, validate and server-render Constela documents — the constrained JSON
 # UI language (https://github.com/yuuichieguchi/constela) — so an app can serve
 # an interface a language model generated without ever handing it a code path.
 # See `constela::policy` for the safety guarantee and `docs/guide/constela.md`
 # for the htmx wiring.
 #
-# Implies `maud`: the module's whole output is a `maud::Markup`, so there is no
-# build where parsing a document is useful and rendering it is not. Adds NO new
-# dependencies — `serde`, `serde_json` and `maud` are already in the graph. The
-# `markdown` node kind additionally requires the `markdown` feature; without it
-# a document containing one fails validation with `constela.feature_required`
+# The engine is the autumn-constela crate, re-exported as `autumn_web::constela`.
+# Its dependencies (`http`, `serde`, `serde_json`, `maud`) are already in
+# autumn-web's graph. Implies `maud`: the module's whole output is a
+# `maud::Markup`, so there is no build where parsing a document is useful and
+# rendering it is not. The `markdown` node kind additionally requires the
+# `markdown` feature, which forwards `autumn-constela?/markdown`; without it a
+# document containing one fails validation with `constela.feature_required`
 # rather than rendering nothing.
-constela = ["maud"]
+constela = ["maud", "dep:autumn-constela"]
 # `reqwest?/blocking` powers the replication S3 destination (#1628), which needs
 # BOTH `db` and `http-client`. The `?` means it is enabled only when something
 # else already pulled reqwest in, so an app on `http-client` alone (no database,
@@ -400,6 +404,12 @@ plugin-sandbox = ["dep:wasmi"]
 # and its preview share them. `axum` adds the `Theme` request extractor.
 autumn-ui = { version = "0.12.0", path = "../autumn-ui", default-features = false, features = ["axum"] }
 autumn-edge = { version = "0.12.0", path = "../autumn-edge", optional = true }
+# The Constela engine, re-exported as `autumn_web::constela` (the `constela`
+# feature). It names neither autumn-web nor autumn-view.
+autumn-constela = { version = "0.12.0", path = "../autumn-constela", optional = true }
+# The user-content Markdown renderer and HTML sanitizer, re-exported at
+# `autumn_web::markdown` (the `markdown` feature).
+autumn-rich-text = { version = "0.12.0", path = "../autumn-rich-text", optional = true }
 # Pure-Rust WebAssembly interpreter behind the `plugin-sandbox` feature. Already
 # resolved in `Cargo.lock` via `autumn-edge`'s reference host, so this adds no
 # new crate to the workspace graph. Licensed MIT OR Apache-2.0.
@@ -572,7 +582,6 @@ serde_path_to_error = "0.1"
 serde-saphyr = { version = "2", optional = true }
 fd-lock = { version = "4", optional = true }
 pulldown-cmark = { workspace = true, optional = true }
-ammonia = { workspace = true, optional = true }
 rhai = { workspace = true, optional = true }
 rustyline = { workspace = true, optional = true }
 subtle = "2.6.1"
@@ -730,10 +739,10 @@ features = [
   "reporting", "csv", "embed-assets", "offline-sync", "pdf", "edge",
   "plugin-sandbox",
   # Generated UI. Pure Rust over dependencies already in the graph, so it
-  # builds in the docs.rs sandbox — and without it the whole `constela` module
-  # (Document, the policy allowlists, dispatch) is missing from the published
-  # docs. Listed alongside `markdown`, which is what makes its `markdown` node
-  # kind reachable.
+  # builds in the docs.rs sandbox — and without it the `constela` re-export of
+  # the autumn-constela crate (Document, the policy allowlists, dispatch) is
+  # missing from the published docs. Listed alongside `markdown`, which is what
+  # makes its `markdown` node kind reachable.
   "constela",
   # Direct HTTPS termination (#1603). Pure Rust (rustls/ring), no system
   # libraries, so it builds in the docs.rs sandbox — and without it the whole
@@ -1058,13 +1067,6 @@ path = "tests/cost_reconcile.rs"
 [[test]]
 name = "password_policy_alloc_gate"
 path = "tests/password_policy_alloc_gate.rs"
-
-# Constela: a hostile document uses bounded peak memory (issue #2626). Own
-# binary for the `allocation-counter` global-allocator reason above.
-[[test]]
-name = "constela_memory"
-path = "tests/constela_memory.rs"
-required-features = ["constela"]
 
 # Adaptive admission adds no allocations to an admitted request (issue #3068).
 # Own binary for the same `allocation-counter` global-allocator reason as

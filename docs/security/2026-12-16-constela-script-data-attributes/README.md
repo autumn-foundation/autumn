@@ -49,6 +49,15 @@ cargo test -p autumn-web --features constela --test integration_tests \
   constela::a_document_cannot_write_attributes_the_host_pages_scripts_act_on
 ```
 
+Since ADR 0060, amendment 3, the corpus is the autumn-constela crate's
+`crates/autumn-constela/tests/corpus.rs`, and the command above matches no
+test. Run it there:
+
+```
+cargo test -p autumn-constela --test corpus \
+  a_document_cannot_write_attributes_the_host_pages_scripts_act_on
+```
+
 `trunk-failure.txt` is the red run on trunk-dev a15ce56: `data-hx-post` is
 accepted with no diagnostic. `browser-requests.txt` is the same document
 rendered by trunk-dev, swapped into a page holding htmx 2.0.4 and

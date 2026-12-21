@@ -1,7 +1,7 @@
 //! The payload of a binding, read as the fields of an action.
 //!
 //! Constela serializes a handler's payload to JSON text
-//! ([`EventBinding::payload_json`](autumn_web::constela::EventBinding::payload_json)).
+//! ([`EventBinding::payload_json`](autumn_constela::EventBinding::payload_json)).
 //! An autumn-view action carries string fields, so the payload must be a flat
 //! object whose values are strings, numbers or booleans. Anything else is
 //! refused, never flattened or guessed at.

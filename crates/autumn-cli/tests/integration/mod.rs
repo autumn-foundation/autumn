@@ -16,6 +16,7 @@ mod db_pull;
 mod db_scrub;
 mod db_scrub_sqlite;
 mod dependency_audit;
+mod dependency_dag;
 mod dependency_dev_loop;
 mod deploy;
 mod destroy_module_import_features;

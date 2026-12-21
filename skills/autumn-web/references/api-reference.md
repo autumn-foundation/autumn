@@ -1745,9 +1745,14 @@ The default set and what each optional feature adds are in `SKILL.md`,
 
 Parse, validate and server-render [Constela](https://github.com/yuuichieguchi/constela)
 documents — the constrained JSON UI language — so an app can serve an interface
-a language model generated. Implies `maud`; adds no new dependencies. The
-`markdown` node kind additionally needs the `markdown` feature (without it a
-document containing one fails validation with `constela.feature_required`).
+a language model generated. Implies `maud`. The engine is the published
+`autumn-constela` crate, re-exported here, so every `autumn_web::constela::…`
+path below is unchanged; a crate that needs Constela without the web stack
+depends on `autumn-constela` directly. The `markdown` node kind additionally
+needs the `markdown` feature (without it a document containing one fails
+validation with `constela.feature_required`); it renders through the
+user-content sanitizer, which is the `autumn-rich-text` crate re-exported at
+`autumn_web::markdown`.
 
 | Item | Signature / shape |
 |---|---|

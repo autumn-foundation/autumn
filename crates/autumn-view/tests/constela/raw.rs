@@ -1,9 +1,9 @@
 //! Generic markup: Constela's own serialization, and nothing in it that
 //! would mean more than markup.
 
+use autumn_constela::RenderContext;
 use autumn_view::View;
 use autumn_view::constela::{Lowering, codes};
-use autumn_web::constela::RenderContext;
 use serde_json::{Value, json};
 
 use crate::support::{allow, button, document, el, evaluate, lit, lowered, refused, text};

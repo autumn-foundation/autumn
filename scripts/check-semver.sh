@@ -99,6 +99,8 @@ CRATES=(
   autumn-macros-support
   autumn-macros-model
   autumn-macros-repository
+  autumn-rich-text
+  autumn-constela
   autumn-web
   autumn-cli
   autumn-admin-plugin

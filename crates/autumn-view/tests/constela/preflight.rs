@@ -1,7 +1,7 @@
 //! The static check: every fault, at JSON paths, before evaluation.
 
+use autumn_constela::MAX_DIAGNOSTICS;
 use autumn_view::constela::{Lowering, check, codes};
-use autumn_web::constela::MAX_DIAGNOSTICS;
 use serde_json::{Value, json};
 
 use crate::support::{allow, button, click, document, el, text};
@@ -120,11 +120,9 @@ fn check_reads_components_and_each_bodies() {
         "view": { "kind": "each", "items": { "expr": "state", "name": "xs" }, "as": "x",
                   "body": { "kind": "component", "name": "Row" } },
     });
-    let doc = autumn_web::constela::Document::parse(
-        &source.to_string(),
-        &autumn_web::constela::Limits::default(),
-    )
-    .expect("valid");
+    let doc =
+        autumn_constela::Document::parse(&source.to_string(), &autumn_constela::Limits::default())
+            .expect("valid");
     let actions = allow();
     let err = check(&doc, &Lowering::new(&actions)).expect_err("unoffered");
     assert_eq!(
@@ -181,11 +179,9 @@ fn check_reads_each_bodies_else_branches_and_boundary_content() {
                     "content": button("E", "remove", None) }),
         ]),
     });
-    let doc = autumn_web::constela::Document::parse(
-        &source.to_string(),
-        &autumn_web::constela::Limits::default(),
-    )
-    .expect("valid");
+    let doc =
+        autumn_constela::Document::parse(&source.to_string(), &autumn_constela::Limits::default())
+            .expect("valid");
     let actions = allow();
     let err = check(&doc, &Lowering::new(&actions)).expect_err("unoffered");
     let paths: Vec<&str> = err.diagnostics().iter().map(|d| d.path.as_str()).collect();
