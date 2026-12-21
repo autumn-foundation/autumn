@@ -144,6 +144,7 @@ pub struct TenantSearchNote {
     #[searchable(weight = "B")]
     pub body: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 
@@ -188,6 +189,7 @@ pub struct TenantCollisionNote {
     pub body: String,
     #[default]
     #[searchable(weight = "C")]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

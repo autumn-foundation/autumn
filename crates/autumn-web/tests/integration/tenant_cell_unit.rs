@@ -305,7 +305,7 @@ fn eviction_sweeps_expired_lifecycle_tombstones_under_churn() {
     let registry = TenantCellRegistry::with_limits(1, None);
 
     for i in 0..1_000 {
-        let cell = registry.get_or_create(&format!("one-off-{i}"), 1_000);
+        let cell = registry.get_or_create(format!("one-off-{i}"), 1_000);
         drop(cell);
         assert_eq!(registry.len(), 1);
         assert_eq!(
@@ -334,7 +334,7 @@ fn lifecycle_tombstones_are_swept_incrementally() {
     let registry = TenantCellRegistry::with_limits(1, None);
     let mut in_flight = Vec::new();
     for i in 0..100 {
-        in_flight.push(registry.get_or_create(&format!("stream-{i}"), 1_000));
+        in_flight.push(registry.get_or_create(format!("stream-{i}"), 1_000));
     }
     assert_eq!(registry.accounting_domain_count(), 100);
 
@@ -373,7 +373,7 @@ fn density_smoke_thousand_cells() {
 
     let registry = TenantCellRegistry::with_limits(CELLS, None);
     for i in 0..CELLS {
-        drop(registry.get_or_create(&format!("tenant-{i:04}"), 0));
+        drop(registry.get_or_create(format!("tenant-{i:04}"), 0));
     }
 
     assert_eq!(registry.max_cells(), CELLS);
@@ -403,7 +403,7 @@ fn density_smoke_thousand_cells() {
 
     for i in 0..CELLS {
         let evicted = registry
-            .evict(&format!("tenant-{i:04}"))
+            .evict(format!("tenant-{i:04}"))
             .expect("each cell was resident");
         drop(evicted);
     }
@@ -423,7 +423,7 @@ fn structural_overhead_preserves_bucket_high_water_after_eviction() {
 
     let registry = TenantCellRegistry::new();
     for i in 0..INITIAL_CELLS {
-        drop(registry.get_or_create(&format!("churn-{i:04}"), 0));
+        drop(registry.get_or_create(format!("churn-{i:04}"), 0));
     }
     let before = registry.structural_overhead();
     assert_eq!(before.registry_bucket_count, 2048);
@@ -431,7 +431,7 @@ fn structural_overhead_preserves_bucket_high_water_after_eviction() {
     for i in 0..EVICTIONS {
         drop(
             registry
-                .evict(&format!("churn-{i:04}"))
+                .evict(format!("churn-{i:04}"))
                 .expect("resident churn cell must be evicted"),
         );
     }
@@ -444,7 +444,7 @@ fn structural_overhead_preserves_bucket_high_water_after_eviction() {
     for i in EVICTIONS..INITIAL_CELLS {
         drop(
             registry
-                .evict(&format!("churn-{i:04}"))
+                .evict(format!("churn-{i:04}"))
                 .expect("remaining churn cell must be evicted"),
         );
     }
@@ -636,8 +636,7 @@ fn many_tiny_scratch_entries_are_bounded_by_quota() {
 #[test]
 fn handle_caches_cell_across_mid_request_eviction() {
     let reg = autumn_web::tenant_cell::TenantCellRegistry::new();
-    let handle =
-        autumn_web::tenant_cell::TenantCellHandle::new(reg.clone(), "t".to_string(), 1_000_000);
+    let handle = autumn_web::tenant_cell::TenantCellHandle::new(reg.clone(), "t", 1_000_000);
 
     let cell1 = handle.cell();
     cell1.scratch_insert("k", vec![0u8; 100]).unwrap();
@@ -836,7 +835,7 @@ fn registry_lru_tiebreak_keeps_newest_on_burst() {
     // Rapid same-tick burst: no sleeps, so the cells' millisecond access stamps
     // may all tie — only the access sequence disambiguates their LRU order.
     for i in 0..5 {
-        let _ = registry.get_or_create(&format!("t{i}"), 0);
+        let _ = registry.get_or_create(format!("t{i}"), 0);
     }
 
     // The cap is honored exactly.

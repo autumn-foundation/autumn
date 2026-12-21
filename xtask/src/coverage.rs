@@ -635,9 +635,10 @@ const DB_IGNORED: &[Run] = &[
         "cli fleet",
     ),
     // Issue #3536: same gap for `autumn migrate` (the scope directories,
-    // the topology read and the Postgres refusal). Check the count.
+    // the topology read and the Postgres refusal) and its typed errors.
+    // Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- migrate::tests::",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- migrate::tests:: migrate::error::",
         "cli migrate",
     ),
     // Issue #2555: same gap for the generators. The SQLite uuid key and the

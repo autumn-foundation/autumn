@@ -58,6 +58,7 @@ mod sharding_commit_hook_tests {
         // tenant_scoped: framework-managed, omitted from `NewNote` and stamped
         // from the current tenant on insert.
         #[default]
+        #[allow(deprecated)]
         pub tenant_id: String,
     }
 

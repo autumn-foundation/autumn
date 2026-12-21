@@ -54,14 +54,6 @@ unmaintained = "all"
 unsound = "all"
 yanked = "warn"
 ignore = [
-    # RUSTSEC-2026-0440 — astral-tokio-tar is unmaintained. Dev and
-    # test only: testcontainers 0.27 depends on it, for the Docker tests and
-    # the `test-support` feature. testcontainers 0.29.0 (2026-12-12) moves to
-    # `tar`, but it is a breaking release, two days old at the last review,
-    # and moving to it means rehearsing every Docker suite. Remove this when
-    # the workspace takes testcontainers 0.29 / testcontainers-modules 0.16.
-    # Review-by: 2027-01-04.
-    { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar unmaintained; only via testcontainers 0.27 (Docker tests, `test-support`); 0.29 drops it, migration pending a Docker-suite rehearsal; review-by 2027-01-04" },
 ]
 
 [licenses]

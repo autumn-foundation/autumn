@@ -39,10 +39,10 @@ pub const CLIPPY_WORKSPACE: &str = "cargo clippy -j 2 --workspace --all-targets 
 /// The workspace run compiles these modules out, so their
 /// `#![cfg_attr(not(test), deny(clippy::…))]` panic-gate and determinism-gate
 /// blocks never fire there. `constela` is the exception today: the workspace
-/// unifies it on through `autumn-view-constela` and `examples/view-tasks/web`,
-/// and it stays here so its gate holds if that ever changes. Every gated
-/// module's feature must be in this list or another enforcing lane; the two
-/// gate scripts check that.
+/// unifies it on through autumn-view's `constela` feature, which
+/// `examples/view-tasks/web` turns on, and it stays here so its gate holds if
+/// that ever changes. Every gated module's feature must be in this list or
+/// another enforcing lane; the two gate scripts check that.
 ///
 /// - `ws`, `mail`, `offline-sync`, `redis`, `storage`: the original gated
 ///   request-path modules (channels, mail, sync, `session_redis`, uploads).
@@ -135,6 +135,18 @@ fn docs_dep_pins() -> Step {
 
 /// `cargo xtask check docs-dep-pins`.
 const DOCS_DEP_PINS: &str = "cargo xtask check docs-dep-pins";
+
+/// The default-feature docs gate, shared by the lint and pre-push lanes.
+fn docs_default_features() -> Step {
+    Step::cmd(
+        "docs-default-features",
+        "autumn-web's default feature set, where the docs state it, matches Cargo.toml",
+        DOCS_DEFAULT_FEATURES,
+    )
+}
+
+/// `cargo xtask check docs-default-features`.
+const DOCS_DEFAULT_FEATURES: &str = "cargo xtask check docs-default-features";
 
 impl Step {
     /// A step from a command line written as one string.
@@ -307,6 +319,10 @@ pub fn lint() -> Lane {
             // app a second copy of the crate, whose traits autumn_web does not
             // implement. No build. See xtask/src/docs/dep_pins.rs.
             docs_dep_pins().in_shard(GATES),
+            // A stated default feature set that has fallen behind drops every
+            // feature it misses from a `default-features = false` build. No
+            // build. See xtask/src/docs/default_features.rs.
+            docs_default_features().in_shard(GATES),
             Step::cmd("clippy-workspace", "Clippy", CLIPPY_WORKSPACE).in_shard("clippy-workspace"),
             Step::cmd(
                 "clippy-gated",
@@ -423,6 +439,7 @@ pub fn pre_push() -> Lane {
             bin_names(),
             docs_crate_imports(),
             docs_dep_pins(),
+            docs_default_features(),
             // A note written into CHANGELOG.md instead of `changelog.d/` is
             // cheapest to fix before the push.
             Step::script(

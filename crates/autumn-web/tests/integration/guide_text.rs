@@ -43,3 +43,20 @@ pub fn assert_says(name: &str, text: &str, terms: &[&str]) {
         );
     }
 }
+
+/// The body of the first ```` ```rust ```` fence in `text` that contains
+/// `needle`.
+pub fn rust_fence_containing(text: &str, needle: &str) -> Option<String> {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() != "```rust" {
+            continue;
+        }
+        let body: Vec<&str> = lines.by_ref().take_while(|l| l.trim() != "```").collect();
+        let body = body.join("\n");
+        if body.contains(needle) {
+            return Some(body);
+        }
+    }
+    None
+}

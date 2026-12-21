@@ -21,6 +21,7 @@ use schema::ledgered_nullable_tenant_notes;
 pub struct LedgeredNullableTenantNote {
     #[id]
     pub id: i64,
+    #[allow(deprecated)]
     pub tenant_id: Option<String>,
     pub content: String,
     #[default]
