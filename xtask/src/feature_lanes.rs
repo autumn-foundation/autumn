@@ -141,6 +141,9 @@ pub const LANES: &[(&str, &[Run])] = &[
             exit(
                 r#"cargo test -p autumn-web --features "i18n,test-support" --test integration_tests nul_message_i18n"#,
             ),
+            exit(
+                r#"cargo test -p autumn-web --features "i18n,test-support" --test integration_tests guide_fences::i18n_"#,
+            ),
         ],
     ),
     (
