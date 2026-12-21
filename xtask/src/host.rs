@@ -53,6 +53,33 @@ pub enum RunnerStep {
     /// Print the free disk of `RUNNER_TEMP` and the size of
     /// `CARGO_TARGET_DIR`. It never fails.
     DiskUsage,
+    /// Add a swap file before a build that can pass the runner's memory.
+    ///
+    /// A GitHub-hosted Linux runner has 16 GiB of memory. The instrumented
+    /// link of the largest test binaries can pass it. The kernel then stops
+    /// the runner agent, and the job ends with "The runner has received a
+    /// shutdown signal" and no error from cargo. Swap lets the link finish.
+    /// A self-hosted runner, and a host that is not Linux, keeps its own
+    /// memory setup.
+    Swap {
+        /// The size of the swap file, in GiB.
+        #[arg(long, default_value_t = 16)]
+        gib: u32,
+    },
+    /// Install `ssh` and `scp`, and with `--postgres` also `pg_dump` and
+    /// `pg_restore`, when one is missing. apt runs only then. It prints the
+    /// version of each tool.
+    ClientTools {
+        /// Also the `PostgreSQL` client tools.
+        #[arg(long)]
+        postgres: bool,
+    },
+    /// Start the Ledger plan server: `postgres:16-alpine` in Docker on port
+    /// 55432, with trust auth, and wait until it is ready.
+    ///
+    /// Most testcontainers run Postgres 11, which cannot
+    /// `EXPLAIN (GENERIC_PLAN)`. The capture asks this server for a plan.
+    LedgerPlanServer,
 }
 
 /// Each step of `cargo xtask nextest`.
@@ -157,6 +184,9 @@ pub fn runner(step: RunnerStep) -> Result<ExitCode> {
         }
         RunnerStep::PgClient16 => pg_client_16()?,
         RunnerStep::DiskUsage => disk_usage(),
+        RunnerStep::Swap { gib } => add_swap(gib)?,
+        RunnerStep::ClientTools { postgres } => client_tools(postgres)?,
+        RunnerStep::LedgerPlanServer => ledger_plan_server()?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -294,6 +324,91 @@ fn install_client_16() -> bool {
     ok(sudo().args(["apt-get", "install", "-y", "postgresql-client-16"]))
 }
 
+/// The apt packages that give each set of client tools.
+pub const CLIENT_PACKAGES: &[(&[&str], &str, bool)] = &[
+    (&["pg_dump", "pg_restore"], "postgresql-client", true),
+    (&["ssh", "scp"], "openssh-client", false),
+];
+
+/// The packages to install: each one with a missing tool. A Postgres
+/// package counts only with `postgres`.
+pub fn missing_packages(postgres: bool, has: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    CLIENT_PACKAGES
+        .iter()
+        .filter(|(_, _, pg)| postgres || !pg)
+        .filter(|(tools, _, _)| !tools.iter().all(|tool| has(tool)))
+        .map(|(_, package, _)| *package)
+        .collect()
+}
+
+/// Whether `tool` is a file in a directory of `path`, as `command -v`
+/// finds it.
+pub fn on_path(path: Option<&std::ffi::OsStr>, tool: &str) -> bool {
+    path.is_some_and(|path| std::env::split_paths(path).any(|dir| dir.join(tool).is_file()))
+}
+
+fn has_tool(tool: &str) -> bool {
+    on_path(std::env::var_os("PATH").as_deref(), tool)
+}
+
+fn client_tools(postgres: bool) -> Result<()> {
+    client_tools_with(postgres, has_tool, Path::new(""))
+}
+
+/// `client_tools` with the tools in `bin`. An empty `bin` finds them on
+/// `PATH`.
+fn client_tools_with(postgres: bool, has: impl Fn(&str) -> bool, bin: &Path) -> Result<()> {
+    let missing = missing_packages(postgres, has);
+    if !missing.is_empty() {
+        let sudo = || sh::cmd(bin.join("sudo")).echo();
+        sudo().args(["apt-get", "update"]).run()?;
+        sudo()
+            .args(["apt-get", "install", "-y"])
+            .args(&missing)
+            .run()?;
+    }
+    if postgres {
+        sh::cmd(bin.join("pg_dump")).arg("--version").echo().run()?;
+        sh::cmd(bin.join("pg_restore"))
+            .arg("--version")
+            .echo()
+            .run()?;
+    }
+    sh::cmd(bin.join("ssh")).arg("-V").echo().run()
+}
+
+/// The container of the Ledger plan server.
+pub const LEDGER_PLAN: &str = "ledger-plan";
+
+fn ledger_plan_server() -> Result<()> {
+    ledger_plan_server_with("docker", 60, std::time::Duration::from_secs(1))
+}
+
+/// Start the plan server with `docker`, and poll it `tries` times.
+fn ledger_plan_server_with(docker: &str, tries: u32, pause: std::time::Duration) -> Result<()> {
+    sh::cmd(docker)
+        .args(["run", "-d", "--name", LEDGER_PLAN, "-p", "55432:5432"])
+        .args([
+            "-e",
+            "POSTGRES_HOST_AUTH_METHOD=trust",
+            "postgres:16-alpine",
+        ])
+        .echo()
+        .run()?;
+    for _ in 0..tries {
+        let ready = sh::cmd(docker)
+            .args(["exec", LEDGER_PLAN, "pg_isready", "-U", "postgres", "-q"])
+            .quiet()
+            .success();
+        if matches!(ready, Ok(true)) {
+            return Ok(());
+        }
+        std::thread::sleep(pause);
+    }
+    println!("::error::the Ledger plan server did not start");
+    bail!("the Ledger plan server did not start")
+}
+
 fn disk_usage() {
     let temp = std::env::var("RUNNER_TEMP").ok();
     df(temp.as_deref());
@@ -314,6 +429,76 @@ fn free_disk_linux(light: bool) -> Result<()> {
         }
     }
     df(None);
+    Ok(())
+}
+
+/// The swap file that [`RunnerStep::Swap`] adds.
+pub const SWAP_FILE: &str = "/swapfile-xtask";
+
+/// The commands that add a swap file of `gib` GiB at `path`.
+pub fn swap_commands(path: &str, gib: u32) -> Vec<Vec<String>> {
+    let size = format!("{gib}G");
+    [
+        vec!["fallocate", "-l", size.as_str(), path],
+        vec!["chmod", "600", path],
+        vec!["mkswap", path],
+        vec!["swapon", path],
+    ]
+    .into_iter()
+    .map(|cmd| cmd.into_iter().map(str::to_owned).collect())
+    .collect()
+}
+
+/// Whether [`RunnerStep::Swap`] changes this host.
+pub const fn swap_applies(linux: bool, hosted: bool, gib: u32) -> bool {
+    linux && hosted && gib > 0
+}
+
+/// What [`RunnerStep::Swap`] sees of the host.
+#[derive(Debug, Clone, Copy)]
+pub struct SwapHost {
+    /// Whether the host is Linux.
+    pub linux: bool,
+    /// Whether the runner is GitHub-hosted.
+    pub hosted: bool,
+    /// Whether [`SWAP_FILE`] exists already.
+    pub exists: bool,
+}
+
+/// Adds the swap file on `host` through `run`, and returns the line to
+/// print.
+///
+/// # Errors
+///
+/// Returns the first error from `run`.
+pub fn add_swap_with(
+    host: SwapHost,
+    gib: u32,
+    mut run: impl FnMut(Vec<String>) -> Result<()>,
+) -> Result<String> {
+    if !swap_applies(host.linux, host.hosted, gib) {
+        return Ok("swap: not a GitHub-hosted Linux runner, nothing to do".to_owned());
+    }
+    if host.exists {
+        return Ok(format!("swap: {SWAP_FILE} exists already"));
+    }
+    for cmd in swap_commands(SWAP_FILE, gib) {
+        run(cmd)?;
+    }
+    Ok(format!("swap: added {gib} GiB at {SWAP_FILE}"))
+}
+
+fn add_swap(gib: u32) -> Result<()> {
+    let host = SwapHost {
+        linux: cfg!(target_os = "linux"),
+        hosted: std::env::var("RUNNER_ENVIRONMENT").is_ok_and(|v| v == "github-hosted"),
+        exists: Path::new(SWAP_FILE).exists(),
+    };
+    println!(
+        "{}",
+        add_swap_with(host, gib, |cmd| sudo().args(cmd).run())?
+    );
+    let _ = sh::cmd("free").arg("-h").echo().run();
     Ok(())
 }
 
@@ -470,12 +655,100 @@ mod tests {
             #[command(subcommand)]
             step: RunnerStep,
         }
-        for name in ["free-disk", "pg-client-16", "disk-usage"] {
+        for name in ["free-disk", "pg-client-16", "disk-usage", "swap"] {
             assert!(
                 Cli::try_parse_from(["runner", name]).is_ok(),
                 "`cargo xtask runner {name}` must parse: a workflow calls it"
             );
         }
+    }
+
+    #[test]
+    fn swap_makes_a_private_file_and_turns_it_on() {
+        let cmds = swap_commands("/swapfile-test", 16);
+        let joined: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
+        assert_eq!(
+            joined,
+            [
+                "fallocate -l 16G /swapfile-test",
+                "chmod 600 /swapfile-test",
+                "mkswap /swapfile-test",
+                "swapon /swapfile-test",
+            ]
+        );
+    }
+
+    #[test]
+    fn swap_changes_only_a_github_hosted_linux_runner() {
+        assert!(swap_applies(true, true, 16));
+        assert!(
+            !swap_applies(true, false, 16),
+            "self-hosted keeps its setup"
+        );
+        assert!(!swap_applies(false, true, 16), "not Linux");
+        assert!(!swap_applies(true, true, 0), "a zero size adds nothing");
+    }
+
+    fn swap_host(linux: bool, hosted: bool, exists: bool) -> SwapHost {
+        SwapHost {
+            linux,
+            hosted,
+            exists,
+        }
+    }
+
+    #[test]
+    fn swap_runs_its_commands_on_a_hosted_linux_runner() {
+        let mut ran = Vec::new();
+        let line = add_swap_with(swap_host(true, true, false), 8, |cmd| {
+            ran.push(cmd.join(" "));
+            Ok(())
+        })
+        .expect("adds swap");
+        assert_eq!(line, format!("swap: added 8 GiB at {SWAP_FILE}"));
+        assert_eq!(
+            ran,
+            swap_commands(SWAP_FILE, 8)
+                .iter()
+                .map(|c| c.join(" "))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn swap_runs_nothing_where_it_does_not_apply_or_exists() {
+        let refuse = |_: Vec<String>| -> Result<()> { panic!("no command may run") };
+        let line = add_swap_with(swap_host(true, false, false), 16, refuse).expect("skips");
+        assert!(line.contains("nothing to do"), "{line}");
+        let line = add_swap_with(swap_host(true, true, true), 16, refuse).expect("skips");
+        assert!(line.contains("exists already"), "{line}");
+    }
+
+    #[test]
+    fn swap_stops_at_the_first_failed_command() {
+        let mut ran = 0;
+        let err = add_swap_with(swap_host(true, true, false), 16, |_| {
+            ran += 1;
+            bail!("fallocate failed")
+        })
+        .expect_err("a failed command fails the step");
+        assert_eq!(ran, 1);
+        assert!(err.to_string().contains("fallocate failed"));
+    }
+
+    #[test]
+    fn swap_defaults_to_16_gib() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            step: RunnerStep,
+        }
+        let cli = Cli::try_parse_from(["runner", "swap"]).expect("parses");
+        assert!(matches!(cli.step, RunnerStep::Swap { gib: 16 }));
+        let cli = Cli::try_parse_from(["runner", "swap", "--gib", "8"]).expect("parses");
+        assert!(matches!(cli.step, RunnerStep::Swap { gib: 8 }));
     }
 
     fn pg_host(dir: &Path, with_restore: bool, hosted: bool) -> PgHost {
@@ -516,6 +789,96 @@ mod tests {
         let host = pg_host(dir.path(), false, true);
         ensure_client_16(&host, || Some(16), || panic!("16 restores everywhere")).expect("ok");
         assert!(!dir.path().join("github_path").exists());
+    }
+
+    #[test]
+    fn on_path_finds_a_file_in_a_path_directory() {
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        std::fs::write(dir.path().join("ssh"), "").expect("write");
+        let path = std::env::join_paths([Path::new("/no/such/dir"), dir.path()]).expect("join");
+        assert!(on_path(Some(&path), "ssh"));
+        assert!(!on_path(Some(&path), "scp"));
+        assert!(!on_path(None, "ssh"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn client_tools_print_each_version_and_fail_on_a_broken_tool() {
+        use crate::journey::fixture::script;
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        for tool in ["pg_dump", "pg_restore", "ssh"] {
+            script(&dir.path().join(tool), "echo \"$0 $1\"");
+        }
+        client_tools_with(true, |_| true, dir.path()).expect("every tool runs");
+        client_tools_with(false, |_| true, dir.path()).expect("ssh runs");
+        script(&dir.path().join("pg_restore"), "exit 1");
+        assert!(client_tools_with(true, |_| true, dir.path()).is_err());
+        client_tools_with(false, |_| true, dir.path()).expect("no postgres tools");
+        let calls = dir.path().join("calls");
+        script(
+            &dir.path().join("sudo"),
+            &format!("echo \"$@\" >> '{}'", calls.display()),
+        );
+        client_tools_with(false, |tool| tool != "scp", dir.path()).expect("installs");
+        assert_eq!(
+            std::fs::read_to_string(&calls).expect("calls"),
+            "apt-get update\napt-get install -y openssh-client\n"
+        );
+        script(&dir.path().join("sudo"), "exit 100");
+        assert!(client_tools_with(false, |_| false, dir.path()).is_err());
+        assert!(has_tool("sh"));
+        assert!(!has_tool("no-such-tool-for-xtask"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_plan_server_waits_for_pg_isready() {
+        use crate::journey::fixture::script;
+        let dir = smop::fs::temp_dir().expect("temp dir");
+        let docker = dir.path().join("docker");
+        let calls = dir.path().join("calls");
+        script(
+            &docker,
+            &format!(
+                "echo \"$@\" >> '{}'; [ \"$1\" = run ] && exit 0; [ -f '{}' ] && exit 0; touch '{}'; exit 1",
+                calls.display(),
+                dir.path().join("ready").display(),
+                dir.path().join("ready").display()
+            ),
+        );
+        let docker = docker.display().to_string();
+        ledger_plan_server_with(&docker, 3, std::time::Duration::ZERO)
+            .expect("ready on the second poll");
+        let log = std::fs::read_to_string(&calls).expect("calls");
+        assert!(
+            log.starts_with("run -d --name ledger-plan -p 55432:5432"),
+            "{log}"
+        );
+        assert_eq!(
+            log.matches("exec ledger-plan pg_isready").count(),
+            2,
+            "{log}"
+        );
+        std::fs::remove_file(dir.path().join("ready")).expect("rm");
+        let error = ledger_plan_server_with(&docker, 1, std::time::Duration::ZERO)
+            .expect_err("never ready");
+        assert!(error.to_string().contains("did not start"), "{error}");
+        assert!(ledger_plan_server_with("/no/such/docker", 1, std::time::Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn missing_packages_name_each_package_with_a_missing_tool() {
+        let all = |_: &str| true;
+        assert!(missing_packages(true, all).is_empty());
+        let none = |_: &str| false;
+        assert_eq!(
+            missing_packages(true, none),
+            ["postgresql-client", "openssh-client"]
+        );
+        assert_eq!(missing_packages(false, none), ["openssh-client"]);
+        let no_restore = |tool: &str| tool != "pg_restore";
+        assert_eq!(missing_packages(true, no_restore), ["postgresql-client"]);
+        assert!(missing_packages(false, no_restore).is_empty());
     }
 
     #[test]

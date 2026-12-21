@@ -289,7 +289,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for LogCaptureLayer {
                 let val = if filter.matches_key("user_id") {
                     serde_json::Value::String(FILTERED_PLACEHOLDER.to_owned())
                 } else {
-                    serde_json::Value::String(uid)
+                    serde_json::Value::String(uid.into_string())
                 };
                 fields.entry("user_id".to_owned()).or_insert(val);
             }

@@ -98,6 +98,7 @@
 
 use std::sync::Arc;
 
+use super::UserId;
 use crate::AppState;
 use crate::audit::{AuditEvent, AuditStatus};
 use crate::authorization::{BoxFuture, PolicyContext};
@@ -210,14 +211,14 @@ pub const END_AUDIT_ACTION: &str = "auth.impersonation.end";
 /// own user store (which is what `autumn-admin-plugin`'s route does).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImpersonationTarget {
-    user_id: String,
+    user_id: UserId,
     role: Option<String>,
 }
 
 impl ImpersonationTarget {
     /// A target identified by user id, with no role decided yet.
     #[must_use]
-    pub fn new(user_id: impl Into<String>) -> Self {
+    pub fn new(user_id: impl Into<UserId>) -> Self {
         Self {
             user_id: user_id.into(),
             role: None,
@@ -235,7 +236,7 @@ impl ImpersonationTarget {
 
     /// The target user's id.
     #[must_use]
-    pub fn user_id(&self) -> &str {
+    pub const fn user_id(&self) -> &UserId {
         &self.user_id
     }
 
@@ -253,7 +254,7 @@ impl ImpersonationTarget {
     /// session are always one and the same string.
     #[must_use]
     pub fn normalized(mut self) -> Self {
-        self.user_id = self.user_id.trim().to_owned();
+        self.user_id = UserId::new(self.user_id.as_str().trim());
         self
     }
 }
@@ -272,6 +273,12 @@ impl From<&str> for ImpersonationTarget {
 
 impl From<&String> for ImpersonationTarget {
     fn from(user_id: &String) -> Self {
+        Self::new(user_id)
+    }
+}
+
+impl From<UserId> for ImpersonationTarget {
+    fn from(user_id: UserId) -> Self {
         Self::new(user_id)
     }
 }
@@ -431,9 +438,9 @@ impl std::fmt::Debug for ImpersonationGate {
 pub struct ImpersonationState {
     /// The **real** operator — the id audit and version writes are attributed
     /// to while the impersonation is active.
-    pub impersonator_id: String,
+    pub impersonator_id: UserId,
     /// The user the session currently resolves as.
-    pub effective_user_id: String,
+    pub effective_user_id: UserId,
 }
 
 /// The impersonation record on the session, if it is still live.
@@ -448,9 +455,9 @@ pub struct ImpersonationState {
 /// must rotate the session id) leaves the record bound to a generation that no
 /// longer exists, so it stops being honored even if the person logging in is
 /// the very user who was being impersonated.
-async fn live_record(session: &Session) -> Option<(String, String)> {
-    let impersonator = session.get(IMPERSONATOR_SESSION_KEY).await?;
-    let impersonated = session.get(IMPERSONATED_SESSION_KEY).await?;
+async fn live_record(session: &Session) -> Option<(UserId, UserId)> {
+    let impersonator = UserId::from_session(session, IMPERSONATOR_SESSION_KEY).await?;
+    let impersonated = UserId::from_session(session, IMPERSONATED_SESSION_KEY).await?;
     let bound_session_id = session.get(IMPERSONATION_SESSION_ID_KEY).await?;
     (bound_session_id == session.id().await).then_some((impersonator, impersonated))
 }
@@ -467,7 +474,7 @@ async fn live_record(session: &Session) -> Option<(String, String)> {
 /// operator walked away without reverting — and is reported as "not
 /// impersonating" rather than silently attributing that person's work to the
 /// operator. Clear such a record with [`clear`].
-pub async fn impersonator_id(state: &AppState, session: &Session) -> Option<String> {
+pub async fn impersonator_id(state: &AppState, session: &Session) -> Option<UserId> {
     impersonation_state(state, session)
         .await
         .map(|active| active.impersonator_id)
@@ -489,7 +496,7 @@ pub async fn impersonation_state(
     state: &AppState,
     session: &Session,
 ) -> Option<ImpersonationState> {
-    let effective_user_id = session.get(state.auth_session_key()).await?;
+    let effective_user_id = UserId::from_session(session, state.auth_session_key()).await?;
     let (impersonator_id, impersonated_id) = live_record(session).await?;
     (impersonated_id == effective_user_id).then_some(ImpersonationState {
         impersonator_id,
@@ -591,10 +598,10 @@ pub async fn rebind(state: &AppState, session: &Session) -> bool {
 /// resolves as — is ignored and the effective user is returned. That keeps a
 /// forgotten impersonation from misattributing the next person's writes to the
 /// operator.
-pub async fn audit_actor_id(session: &Session, effective_user_id: &str) -> String {
+pub async fn audit_actor_id(session: &Session, effective_user_id: &UserId) -> UserId {
     match live_record(session).await {
-        Some((impersonator, impersonated)) if impersonated == effective_user_id => impersonator,
-        _ => effective_user_id.to_owned(),
+        Some((impersonator, impersonated)) if impersonated == *effective_user_id => impersonator,
+        _ => effective_user_id.clone(),
     }
 }
 
@@ -604,8 +611,8 @@ pub async fn audit_actor_id(session: &Session, effective_user_id: &str) -> Strin
 /// operator then spends their own budget and cannot throttle the customer out
 /// of their account. `None` when the session holds no user.
 pub(crate) async fn throttle_principal_id(session: &Session, auth_key: &str) -> Option<String> {
-    let effective = session.get(auth_key).await?;
-    Some(audit_actor_id(session, &effective).await)
+    let effective = UserId::from_session(session, auth_key).await?;
+    Some(audit_actor_id(session, &effective).await.into_string())
 }
 
 // ── Extractor ────────────────────────────────────────────────────
@@ -678,14 +685,18 @@ impl axum::extract::FromRequestParts<AppState> for Impersonation {
 async fn swap_identity(
     session: &Session,
     auth_key: &str,
-    real_id: &str,
-    target_id: &str,
+    real_id: &UserId,
+    target_id: &UserId,
     target_role: Option<&str>,
     extra: &[(String, Option<String>)],
 ) {
-    session.insert(IMPERSONATOR_SESSION_KEY, real_id).await;
+    session
+        .insert(IMPERSONATOR_SESSION_KEY, real_id.as_str())
+        .await;
     stash_identity_keys(session, extra).await;
-    session.insert(IMPERSONATED_SESSION_KEY, target_id).await;
+    session
+        .insert(IMPERSONATED_SESSION_KEY, target_id.as_str())
+        .await;
     stash(session, ROLE_SESSION_KEY, IMPERSONATOR_ROLE_SESSION_KEY).await;
     // `last_strong_auth_at` has no identity bound to it. Carried across the swap, the operator's
     // re-authentication would satisfy `#[step_up]` routes on the target's account. Every identity
@@ -697,7 +708,7 @@ async fn swap_identity(
     )
     .await;
 
-    session.insert(auth_key, target_id).await;
+    session.insert(auth_key, target_id.as_str()).await;
     set_or_remove(session, ROLE_SESSION_KEY, target_role).await;
     // New session id on a privilege change (no fixation). The record is bound to this generation,
     // so the next rotation (a login, an account switch) retires it.
@@ -788,8 +799,8 @@ async fn set_or_remove(session: &Session, key: &str, value: Option<&str>) {
 async fn check_begin_preconditions(
     state: &AppState,
     session: &Session,
-    target_id: &str,
-) -> crate::AutumnResult<(String, String)> {
+    target_id: &UserId,
+) -> crate::AutumnResult<(String, UserId)> {
     let auth_key = state.auth_session_key().to_owned();
     // An auth key equal to one of this module's keys would overwrite the impersonation record
     // with the target id, so the revert could not restore the operator. Refuse it before reading
@@ -798,13 +809,13 @@ async fn check_begin_preconditions(
         return Err(reserved_auth_key_error(&auth_key));
     }
 
-    let Some(real_id) = session.get(&auth_key).await else {
+    let Some(real_id) = UserId::from_session(session, &auth_key).await else {
         return Err(crate::AutumnError::unauthorized_msg(
             "authentication required",
         ));
     };
 
-    if target_id.is_empty() {
+    if target_id.as_str().is_empty() {
         return Err(crate::AutumnError::bad_request_msg(
             "impersonation target is required",
         ));
@@ -818,7 +829,7 @@ async fn check_begin_preconditions(
         ));
     }
 
-    if target_id == real_id.trim() {
+    if target_id.as_str() == real_id.as_str().trim() {
         return Err(crate::AutumnError::bad_request_msg(
             "cannot impersonate yourself",
         ));
@@ -983,7 +994,7 @@ pub async fn begin_impersonation(
 
     Ok(ImpersonationState {
         impersonator_id: real_id,
-        effective_user_id: target_id.to_owned(),
+        effective_user_id: target_id.clone(),
     })
 }
 
@@ -1096,10 +1107,13 @@ mod tests {
     #[tokio::test]
     async fn audit_actor_prefers_the_impersonator_and_falls_back_to_the_user() {
         let impersonating = impersonating_session("admin", "target");
-        assert_eq!(audit_actor_id(&impersonating, "target").await, "admin");
+        assert_eq!(
+            audit_actor_id(&impersonating, &UserId::new("target")).await,
+            "admin"
+        );
 
         let plain = session_with(&[("user_id", "u1")]);
-        assert_eq!(audit_actor_id(&plain, "u1").await, "u1");
+        assert_eq!(audit_actor_id(&plain, &UserId::new("u1")).await, "u1");
     }
 
     #[tokio::test]
@@ -1113,7 +1127,7 @@ mod tests {
             (IMPERSONATED_SESSION_KEY, "target"),
             (IMPERSONATION_SESSION_ID_KEY, TEST_SID),
         ]);
-        assert_eq!(audit_actor_id(&stale, "carol").await, "carol");
+        assert_eq!(audit_actor_id(&stale, &UserId::new("carol")).await, "carol");
     }
 
     #[tokio::test]
@@ -1126,7 +1140,10 @@ mod tests {
             (IMPERSONATED_SESSION_KEY, "target"),
             (IMPERSONATION_SESSION_ID_KEY, "a-previous-generation"),
         ]);
-        assert_eq!(audit_actor_id(&rotated, "target").await, "target");
+        assert_eq!(
+            audit_actor_id(&rotated, &UserId::new("target")).await,
+            "target"
+        );
     }
 
     #[tokio::test]
@@ -1134,7 +1151,10 @@ mod tests {
         // Only the framework writes both keys together, so a session carrying
         // just one (an app poking at the reserved key by hand) is not a record.
         let half = session_with(&[("user_id", "target"), (IMPERSONATOR_SESSION_KEY, "admin")]);
-        assert_eq!(audit_actor_id(&half, "target").await, "target");
+        assert_eq!(
+            audit_actor_id(&half, &UserId::new("target")).await,
+            "target"
+        );
     }
 
     #[tokio::test]

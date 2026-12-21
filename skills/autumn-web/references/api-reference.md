@@ -1424,6 +1424,11 @@ to a downloadable PDF `IntoResponse` built on `Download`.
 
 ## Auth additions
 
+- **(next, ADR 0061)**: `autumn_web::auth::UserId`, the typed session user
+  (non-validating newtype, no `Deref`, `serde(transparent)`, `Text` column).
+  `PolicyContext::user_id`, `ImpersonationState`, `ImpersonationTarget::user_id`,
+  `impersonator_id`, `audit_actor_id`, `LogFields::user_id` and
+  `ExportManifest::user_id` hold it. `UserId::from_session(&session, key)`.
 - Published 0.5.0: `autumn generate auth` session management (`{user}_sessions`
   table, `sessions()` / `revoke_session` / `revoke_other_sessions` /
   `revoke_all_sessions`, `/account/sessions` page, `[auth.sessions]` config).
@@ -1786,6 +1791,11 @@ document containing one fails validation with `constela.feature_required`).
 | `Document::initial_state` | `fn(&self) -> serde_json::Map<String, Value>` — the declared initials |
 | `Document::action_names` | `fn(&self) -> Vec<&str>` |
 | `Document::render` | `fn(&self, &RenderContext) -> Result<RenderedUi, ConstelaError>` |
+| `Document::evaluate` | `fn(&self, &RenderContext) -> Result<EvaluatedUi, ConstelaError>` — the tree `render` writes, after every check `render` makes, with the same diagnostics |
+| `EvaluatedUi` | `body()`, `portals()`, `title()`, `meta()`; `to_rendered()` / `into_rendered()` write exactly what `render` returns |
+| `constela::tree::Node` | `#[non_exhaustive]` — `Element`, `Text` (unescaped), `Island`, `Markup` (sanitized `markdown` HTML); `to_markup()`. `if`/`each`/components/slots leave no node |
+| `Element` | `tag()`, `attributes()` (final values, unescaped, written order), `attribute(name)`, `element_ref()`, `events()`, `children()`, `is_void()` |
+| `EventBinding` | `event()`, `action()`, `payload_json()` (parse it under your own size bound), `debounce_ms()`, `throttle_ms()` |
 | `Document::dispatch` | `fn(&self, &str, &mut Map<String, Value>, &Map<String, Value>) -> Result<Dispatched, ConstelaError>` |
 | `Document::dispatch_with` | as `dispatch`, plus a `&RouteValues` |
 | `parse` | free-function alias for `Document::parse` |
@@ -1808,6 +1818,9 @@ max_nodes: 20_000 }` bounds the **document** and is applied before and around
 deserialization. `RenderLimits { max_depth: 128, max_nodes: 50_000, max_each_items: 5_000,
 max_output_bytes: 4 MiB }` bounds the **expansion** against runtime state.
 Work is bounded too: 320 fuel units per allowed node, spent on nodes, expressions and bytes scanned.
+The evaluated tree keeps at most `max_nodes` × 296 bytes (64-bit) plus four
+bytes per byte of `max_output_bytes`; a document within the node and markup
+limits never reaches that bound.
 `max_output_bytes` spans the body and every portal together and also caps what
 one expression may *build* (`concat`/`array`/`obj`/`+` assemble a value inside
 the evaluator before any of it is emitted); `max_depth` caps the shape of state

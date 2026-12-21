@@ -228,6 +228,70 @@ proptest! {
         }
     }
 
+    /// heavy_hitters: per-replica tables "merge", also once rebuilt with
+    /// `from_hitters` on another process, and the merged table keeps
+    /// every promise a single table makes for the streams together: `count`
+    /// is never below the true total, `count - error` never above it, a key
+    /// over `total / capacity` is never missing, and observing more after the
+    /// merge keeps all three.
+    #[test]
+    fn merged_space_saving_tables_keep_their_bounds(
+        replicas in prop::collection::vec(
+            prop::collection::vec((0_u8..30, 1_u64..50), 0..200),
+            1..4,
+        ),
+        after in prop::collection::vec((0_u8..30, 1_u64..50), 0..100),
+        capacity in 1_usize..12,
+        ship in any::<bool>(),
+    ) {
+        let mut truth: HashMap<u8, u64> = HashMap::new();
+        let mut tables = replicas.iter().map(|stream| {
+            let mut table = SpaceSaving::new(capacity);
+            for (key, weight) in stream {
+                table.observe_n(*key, *weight);
+                *truth.entry(*key).or_default() += weight;
+            }
+            table
+        });
+        let mut fleet = tables.next().unwrap();
+        for table in tables {
+            // A replica's table reaches the collector as its hitters and total.
+            let table = if ship {
+                SpaceSaving::from_hitters(capacity, table.total(), table.top(capacity)).unwrap()
+            } else {
+                table
+            };
+            fleet.merge(&table).unwrap();
+        }
+        for (key, weight) in &after {
+            fleet.observe_n(*key, *weight);
+            *truth.entry(*key).or_default() += weight;
+        }
+        let total: u64 = truth.values().sum();
+        prop_assert_eq!(fleet.total(), total);
+        prop_assert!(fleet.top(usize::MAX).len() <= capacity);
+        let full = fleet.top(usize::MAX).len() == capacity;
+        let floor = fleet.top(usize::MAX).last().map_or(0, |hitter| hitter.count);
+        for (key, count) in &truth {
+            if let Some(hitter) = fleet.estimate(key) {
+                prop_assert!(hitter.count >= *count, "key {} undercounted", key);
+                prop_assert!(hitter.guaranteed() <= *count, "key {} overpromised", key);
+            } else {
+                prop_assert!(*count <= total / capacity as u64, "key {} missing", key);
+                prop_assert!(full && *count <= floor, "key {} above the floor", key);
+            }
+        }
+        for share_ppm in [0_u32, 1, 10_000, 100_000, 500_000, 1_000_000] {
+            for hitter in fleet.frequent(share_ppm) {
+                let count = u128::from(truth[&hitter.key]);
+                prop_assert!(
+                    count * 1_000_000 >= u128::from(share_ppm) * u128::from(total),
+                    "key {} reported over {} ppm", hitter.key, share_ppm
+                );
+            }
+        }
+    }
+
     /// bloom: "No false negatives", "merge into the filter of the union",
     /// and a filter read back from its bytes still holds every key.
     #[test]
@@ -318,6 +382,48 @@ proptest! {
         for item in left.as_slice() {
             prop_assert!(offered.contains(item));
         }
+    }
+
+    /// reservoir: a share's interval holds its estimate (to the item), stays inside what
+    /// the sample proves, is exact for a reservoir with room, and a sample
+    /// rebuilt with `from_sample` reports the same share.
+    #[test]
+    fn reservoir_share_interval_stays_inside_what_the_sample_proves(
+        items in prop::collection::vec(any::<u8>(), 0..300),
+        capacity in 0_usize..40,
+        threshold in any::<u8>(),
+        confidence in prop_oneof![Just(0.95_f64), 0.0_f64..1.0],
+        seed in any::<u64>(),
+    ) {
+        let mut reservoir = Reservoir::with_seed(capacity, seed);
+        for &item in &items {
+            reservoir.offer(item);
+        }
+        let share = reservoir.share(|&item| item < threshold);
+        let (low, high) = share.interval(confidence);
+        let fraction = share.fraction();
+        // The bounds are whole stream counts, so the estimate may sit up to
+        // one item outside them.
+        let step = 1.0 / share.seen().max(1) as f64 + 1e-12;
+        prop_assert!(low <= high, "({low}, {high})");
+        prop_assert!(low <= fraction + step && fraction <= high + step, "{fraction} outside ({low}, {high})");
+        if share.seen() > 0 {
+            let seen = share.seen() as f64;
+            prop_assert!(low >= share.matched() as f64 / seen - 1e-12);
+            prop_assert!(high <= 1.0 - (share.sampled() - share.matched()) as f64 / seen + 1e-12);
+        }
+        if share.is_exact() && share.seen() > 0 {
+            let truth = items.iter().filter(|&&item| item < threshold).count() as f64
+                / items.len() as f64;
+            prop_assert!((low - truth).abs() < 1e-12 && (high - truth).abs() < 1e-12);
+        }
+        let rebuilt = Reservoir::from_sample(
+            reservoir.capacity(),
+            reservoir.seen(),
+            reservoir.as_slice().to_vec(),
+        )
+        .unwrap();
+        prop_assert_eq!(rebuilt.share(|&item| item < threshold), share);
     }
 
     /// drift: "The measured distance is therefore never larger than the

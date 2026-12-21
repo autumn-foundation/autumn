@@ -1,0 +1,162 @@
+name: GPUI client
+
+# The native GPUI client of the view-tasks example (ADR 0060),
+# `examples/view-tasks/gpui`. It is its own workspace, excluded from the root
+# one, so no job in ci.yml builds it. This one does:
+#
+#   * fmt, clippy (`-D warnings`) and its unit tests, on the toolchain its own
+#     `rust-toolchain.toml` pins. gpui 0.3 needs a newer Rust than the
+#     workspace pin in .github/RUST_TOOLCHAIN, so the job installs that file's
+#     toolchain with rustup instead of `dtolnay/rust-toolchain`.
+#   * a smoke run: the client opens a window under Xvfb with Mesa's software
+#     Vulkan driver and draws each fixture: `fixtures/screen.json` (`GET /`)
+#     and `fixtures/generated.json` (`GET /generated`). The job fails when the
+#     client exits early or a screen stays blank, and keeps the screenshots as
+#     an artifact. `view-tasks-web`'s tests
+#     `the_gpui_smoke_fixture_is_the_seed_screen` and
+#     `the_gpui_generated_fixture_is_the_seed_generated_screen` keep those
+#     files equal to the screens the server really sends. They run in ci.yml,
+#     so a server change that makes a fixture stale fails there; this
+#     workflow's paths need not list the server.
+#
+# The path filter keeps the GPUI build (several minutes, 400+ crates) off PRs
+# that cannot change the client. A weekly run catches a runner image change.
+#
+# `repo_hygiene.rs` (`gpui_client_workflow_builds_tests_and_draws_the_client`)
+# checks the paths and the steps below. Update both together.
+
+on:
+  pull_request:
+    branches: [trunk, trunk-dev]
+    paths:
+      - "examples/view-tasks/gpui/**"
+      - "crates/autumn-view/**"
+      - "crates/autumn-ui/**"
+      - ".github/workflows/view-tasks-gpui.yml"
+  push:
+    branches: [trunk, trunk-dev]
+    paths:
+      - "examples/view-tasks/gpui/**"
+      - "crates/autumn-view/**"
+      - "crates/autumn-ui/**"
+      - ".github/workflows/view-tasks-gpui.yml"
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # kache S3 remote (.github/actions/kache). Unset variables keep the GitHub
+  # Actions cache. The write token is mapped only on a protected ref.
+  AUTUMN_KACHE_S3_BUCKET: ${{ vars.AUTUMN_KACHE_S3_BUCKET || secrets.AUTUMN_KACHE_S3_BUCKET }}
+  AUTUMN_KACHE_S3_ENDPOINT: ${{ vars.AUTUMN_KACHE_S3_ENDPOINT || secrets.AUTUMN_KACHE_S3_ENDPOINT }}
+  AUTUMN_KACHE_S3_REGION: ${{ vars.AUTUMN_KACHE_S3_REGION || secrets.AUTUMN_KACHE_S3_REGION }}
+  AUTUMN_KACHE_S3_READ_ACCESS_KEY_ID: ${{ secrets.AUTUMN_KACHE_S3_READ_ACCESS_KEY_ID }}
+  AUTUMN_KACHE_S3_READ_SECRET_ACCESS_KEY: ${{ secrets.AUTUMN_KACHE_S3_READ_SECRET_ACCESS_KEY }}
+  AUTUMN_KACHE_S3_WRITE_ACCESS_KEY_ID: ${{ github.ref_protected && secrets.AUTUMN_KACHE_S3_WRITE_ACCESS_KEY_ID || '' }}
+  AUTUMN_KACHE_S3_WRITE_SECRET_ACCESS_KEY: ${{ github.ref_protected && secrets.AUTUMN_KACHE_S3_WRITE_SECRET_ACCESS_KEY || '' }}
+
+jobs:
+  gpui:
+    name: GPUI client (build, test, draw)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: examples/view-tasks/gpui
+    steps:
+      - uses: actions/checkout@v7
+
+      # GPUI's X11 and Wayland backends, fonts and Vulkan to build; Xvfb,
+      # Mesa's lavapipe and ImageMagick for the smoke run.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libx11-xcb-dev libvulkan-dev libfontconfig-dev \
+            libfreetype-dev libzstd-dev xvfb mesa-vulkan-drivers imagemagick
+
+      # Reads this directory's rust-toolchain.toml.
+      - name: Install the client's toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - uses: ./.github/actions/kache
+        continue-on-error: true
+        with:
+          key: view-tasks-gpui
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # A filter that matches nothing exits 0, so check the pass count.
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          cargo test --locked | tee "${RUNNER_TEMP}/gpui-tests.log"
+          grep -qE 'test result: ok\. [1-9][0-9]* passed' "${RUNNER_TEMP}/gpui-tests.log" \
+            || { echo "::error::no GPUI client tests ran"; exit 1; }
+
+      - name: Build the client
+        run: cargo build --locked
+
+      # Each fixture in turn. The client runs until it is stopped. It must
+      # still be running after the wait, and the screenshot must hold a drawn
+      # screen: a window that never painted is one flat color.
+      - name: Draw the fixture screens under Xvfb
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+        run: |
+          set -euo pipefail
+          unset WAYLAND_DISPLAY
+          for fixture in screen generated; do
+            shot="${RUNNER_TEMP}/gpui-${fixture}.png"
+            log="${RUNNER_TEMP}/gpui-${fixture}.log"
+            xvfb-run -a -s "-screen 0 1280x900x24" bash -euo pipefail -c '
+              ./target/debug/view-tasks-gpui --json-file "fixtures/$1.json" \
+                > "$2" 2>&1 &
+              pid=$!
+              sleep 20
+              if ! kill -0 "$pid" 2>/dev/null; then
+                wait "$pid" || true
+                cat "$2"
+                echo "::error::the GPUI client exited before the screenshot of $1"
+                exit 1
+              fi
+              import -window root "$3"
+              kill "$pid"
+              wait "$pid" || true
+            ' _ "$fixture" "$log" "$shot"
+            cat "$log"
+            colors="$(convert "$shot" -format %k info:)"
+            echo "the screenshot of ${fixture} holds ${colors} colors"
+            if [ "$colors" -lt 50 ]; then
+              echo "::error::the GPUI window looks blank on ${fixture} (${colors} colors)"
+              exit 1
+            fi
+          done
+
+      - name: Upload the smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gpui-smoke
+          path: |
+            ${{ runner.temp }}/gpui-screen.png
+            ${{ runner.temp }}/gpui-screen.log
+            ${{ runner.temp }}/gpui-generated.png
+            ${{ runner.temp }}/gpui-generated.log
+          if-no-files-found: ignore

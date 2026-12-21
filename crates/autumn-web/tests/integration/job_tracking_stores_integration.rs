@@ -418,13 +418,20 @@ mod pg_clock_skew {
         include_str!("../../migrations/20261022120000_add_version_to_job_tracking/up.sql");
 
     async fn start_pool() -> (ContainerAsync<Postgres>, PgPool) {
+        let (container, _url, pool) = start_pool_with_url().await;
+        (container, pool)
+    }
+
+    async fn start_pool_with_url() -> (ContainerAsync<Postgres>, String, PgPool) {
         let container = Postgres::default().start().await.expect("start Postgres");
         let port = container.get_host_port_ipv4(5432).await.expect("port");
         let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
-        let pool = Pool::builder(AsyncDieselConnectionManager::<AsyncPgConnection>::new(url))
-            .max_size(4)
-            .build()
-            .expect("build pool");
+        let pool = Pool::builder(AsyncDieselConnectionManager::<AsyncPgConnection>::new(
+            url.clone(),
+        ))
+        .max_size(4)
+        .build()
+        .expect("build pool");
         pool.get()
             .await
             .expect("connection")
@@ -437,7 +444,7 @@ mod pg_clock_skew {
             .batch_execute(ADD_TRACKING_VERSION)
             .await
             .expect("apply add_version_to_job_tracking migration");
-        (container, pool)
+        (container, url, pool)
     }
 
     fn skewed(pool: &PgPool, ttl_secs: u64, skew: SignedDuration) -> PgJobTrackingStore {
@@ -673,5 +680,88 @@ mod pg_clock_skew {
             .await
             .expect("an extreme TTL must clamp");
         assert!(store.get("forever").await.expect("get").is_some());
+    }
+
+    /// A statement's name and a test that picks out its prepared text.
+    type StatementCheck = (&'static str, fn(&str) -> bool);
+
+    #[derive(diesel::QueryableByName)]
+    struct PreparedText {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        statement: String,
+    }
+
+    /// Every statement a tracked job runs against the store (create, the
+    /// record read, the progress and settling writes, the retry reset) is
+    /// prepared once on a connection and kept, not prepared and closed on
+    /// every call.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn tracking_statements_stay_prepared() {
+        use diesel_async::RunQueryDsl as _;
+
+        let (_container, url, _pool) = start_pool_with_url().await;
+        // One connection: every call below runs on the one we inspect.
+        let single = Pool::builder(AsyncDieselConnectionManager::<AsyncPgConnection>::new(url))
+            .max_size(1)
+            .build()
+            .expect("build pool");
+        let store = PgJobTrackingStore::new(single.clone(), 3_600);
+        for n in 0..3 {
+            let key = format!("prep-{n}");
+            store
+                .create(&key, TrackedJobOwner::Anonymous)
+                .await
+                .expect("create");
+            let (_, token) = store
+                .get_with_token(&key)
+                .await
+                .expect("get")
+                .expect("live");
+            store
+                .reset_for_retry(&key, TrackedJobOwner::Anonymous, token)
+                .await
+                .expect("reset");
+            store.mark_running(&key).await.expect("mark_running");
+            store
+                .set_progress(&key, 50, Some("half".to_owned()))
+                .await
+                .expect("progress");
+            store
+                .complete(&key, serde_json::json!({"ok": true}))
+                .await
+                .expect("complete");
+        }
+
+        let prepared: Vec<String> =
+            diesel::sql_query("SELECT statement FROM pg_prepared_statements")
+                .load::<PreparedText>(&mut *single.get().await.expect("connection"))
+                .await
+                .expect("prepared statements")
+                .into_iter()
+                .map(|row| row.statement)
+                .collect();
+        let checks: [StatementCheck; 5] = [
+            ("create", |s| {
+                s.starts_with("INSERT INTO autumn_job_tracking")
+            }),
+            ("record read", |s| {
+                s.starts_with("SELECT record::TEXT AS record, version FROM autumn_job_tracking")
+            }),
+            ("retry reset", |s| {
+                s.ends_with("WHERE key = $1 AND version = $5")
+            }),
+            ("progress write", |s| {
+                s.starts_with("UPDATE autumn_job_tracking") && s.contains("THEN $3 ELSE updated_at")
+            }),
+            ("settling write", |s| {
+                s.starts_with("UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = $3,")
+                    && s.ends_with("WHERE key = $1 AND expires_at > NOW()")
+            }),
+        ];
+        for (name, matches) in checks {
+            let count = prepared.iter().filter(|s| matches(s)).count();
+            assert_eq!(count, 1, "{name} is prepared once and kept: {prepared:#?}");
+        }
     }
 }

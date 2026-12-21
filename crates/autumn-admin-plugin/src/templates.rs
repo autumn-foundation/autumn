@@ -482,8 +482,8 @@ impl ImpersonationBanner {
         csrf_form_field: &str,
     ) -> Self {
         Self {
-            effective_user_id: state.effective_user_id.clone(),
-            impersonator_id: state.impersonator_id.clone(),
+            effective_user_id: state.effective_user_id.as_str().to_owned(),
+            impersonator_id: state.impersonator_id.as_str().to_owned(),
             admin_prefix: admin_prefix.to_owned(),
             csrf_token: csrf_token.to_owned(),
             csrf_form_field: csrf_form_field.to_owned(),

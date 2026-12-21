@@ -151,6 +151,10 @@ pub async fn check_step_up(session: &Session, max_age_secs: u64) -> crate::Autum
 /// Rejects:
 /// - Protocol-relative URLs (`//evil.com/…`).
 /// - Absolute URLs with a scheme (`http://`, `https://`, `javascript:`, etc.).
+/// - Any backslash. A browser reads `\` as `/` in an http(s) URL, so
+///   `/\evil.com` is `//evil.com`.
+/// - Any ASCII control byte. A browser removes tab and newline from a URL
+///   before it parses it, so `/<TAB>/evil.com` is `//evil.com`.
 ///
 /// # Errors
 ///
@@ -163,9 +167,11 @@ pub fn validate_return_to(url: &str) -> Result<(), &'static str> {
     if !url.starts_with('/') {
         return Err("return_to must be an absolute path starting with /");
     }
-    // Some browsers normalise `/\` to `//`, so both are protocol-relative.
-    if url.starts_with("//") || url.starts_with("/\\") {
+    if url.starts_with("//") || url.contains('\\') {
         return Err("return_to must not be a protocol-relative URL");
+    }
+    if url.bytes().any(|byte| byte.is_ascii_control()) {
+        return Err("return_to must not contain control characters");
     }
     Ok(())
 }
@@ -326,8 +332,11 @@ pub async fn __check_step_up_with_config(
 
     // While impersonating (#1394), the operator performed the action, not the user the request
     // resolves as; same rule as the `Current::set_actor` seams.
-    let actor_id = match session.get(state.auth_session_key()).await {
-        Some(effective) => crate::auth::impersonation::audit_actor_id(session, &effective).await,
+    let actor_id = match crate::auth::UserId::from_session(session, state.auth_session_key()).await
+    {
+        Some(effective) => crate::auth::impersonation::audit_actor_id(session, &effective)
+            .await
+            .into_string(),
         None => "anonymous".to_owned(),
     };
 
@@ -565,6 +574,34 @@ mod tests {
             validate_return_to("ftp://files.example.com").is_err(),
             "ftp: URL should be rejected"
         );
+    }
+
+    #[test]
+    fn validate_return_to_rejects_control_bytes_a_browser_strips() {
+        for url in [
+            "/\t/evil.com",
+            "/\n/evil.com",
+            "/\r/evil.com",
+            "/x\0y",
+            "/x\x7fy",
+        ] {
+            assert_eq!(
+                validate_return_to(url),
+                Err("return_to must not contain control characters"),
+                "{url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_return_to_rejects_a_backslash_anywhere() {
+        for url in ["/\\evil.com", "/a\\..\\..\\evil", "/ok/path\\evil.com"] {
+            assert_eq!(
+                validate_return_to(url),
+                Err("return_to must not be a protocol-relative URL"),
+                "{url:?}"
+            );
+        }
     }
 
     // ── parse_max_age_str ─────────────────────────────────────────────────────

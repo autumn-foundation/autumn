@@ -22,6 +22,15 @@
 //!   how many items it *saw*, not how many it holds, so a quiet replica's
 //!   items are not over-represented next to a busy one's. Offering more
 //!   items after a merge keeps the sample uniform over everything.
+//! - [`share`](Reservoir::share) answers "what share of the stream matched
+//!   this?" from the sample, with a [`Share::standard_error`] and a
+//!   [`Share::interval`] that account for sampling without replacement. The
+//!   interval is exact (hypergeometric), so it keeps its coverage for rare
+//!   matches, is a point while the reservoir has room, and never claims
+//!   fewer matches than the sample itself shows.
+//! - [`Reservoir::from_sample`] rebuilds a reservoir from a stored sample and
+//!   its [`seen`](Reservoir::seen) count (after a restart, or from another
+//!   process), so a later merge still weighs it by its whole stream.
 //! - [`Reservoir::with_seed`] replays a stream to the same sample, for tests
 //!   and simulations. [`Reservoir::new`] seeds itself from the standard
 //!   library's per-process randomness, so a client cannot predict which of
@@ -39,6 +48,16 @@
 //! }
 //! assert_eq!(slow_requests.len(), 3);
 //! assert_eq!(slow_requests.seen(), 6);
+//!
+//! // 10,000 requests, 2,000 of them from bots: what share are bots?
+//! let mut requests = Reservoir::with_seed(500, 7);
+//! for id in 0..10_000_u32 {
+//!     requests.offer(id % 5 == 0);
+//! }
+//! let bots = requests.share(|&is_bot| is_bot);
+//! let (low, high) = bots.interval(0.95);
+//! assert!(low < 0.2 && 0.2 < high);
+//! assert!(high - low < 0.08);
 //! ```
 
 // autumn-panic-gate: request-path module — production code path must be panic-free.
@@ -84,6 +103,290 @@ impl fmt::Display for CapacityMismatch {
 
 impl std::error::Error for CapacityMismatch {}
 
+/// A stored sample and count that no reservoir could hold. See
+/// [`Reservoir::from_sample`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidSample {
+    /// More items than the capacity.
+    TooMany {
+        /// The capacity asked for.
+        capacity: usize,
+        /// The number of items given.
+        found: usize,
+    },
+    /// A `seen` count below the number of items.
+    SeenBelowHeld {
+        /// The `seen` count given.
+        seen: u64,
+        /// The number of items given.
+        held: usize,
+    },
+    /// A reservoir with room that dropped items: until it fills, a
+    /// reservoir keeps every item it is offered, so `seen` equals the
+    /// number held.
+    DroppedWithRoom {
+        /// The `seen` count given.
+        seen: u64,
+        /// The number of items given.
+        held: usize,
+    },
+}
+
+impl fmt::Display for InvalidSample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooMany { capacity, found } => {
+                write!(
+                    f,
+                    "{found} items do not fit a capacity-{capacity} reservoir"
+                )
+            }
+            Self::SeenBelowHeld { seen, held } => {
+                write!(
+                    f,
+                    "a reservoir holding {held} items saw at least {held}, not {seen}"
+                )
+            }
+            Self::DroppedWithRoom { seen, held } => write!(
+                f,
+                "a reservoir with room keeps every item, so {held} items mean {held} seen, not {seen}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for InvalidSample {}
+
+/// How much of a stream matched a test, estimated from a [`Reservoir`]'s
+/// sample. See [`Reservoir::share`].
+///
+/// The sample is a uniform draw of [`sampled`](Self::sampled) items, without
+/// replacement, from the [`seen`](Self::seen) items of the stream. The
+/// estimate is unbiased, and its error shrinks both as the sample grows and
+/// as the sample covers more of the stream: a reservoir that never filled
+/// holds the whole stream, and its share is exact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Share {
+    matched: usize,
+    sampled: usize,
+    seen: u64,
+}
+
+impl Share {
+    /// How many sampled items matched.
+    #[must_use]
+    pub const fn matched(&self) -> usize {
+        self.matched
+    }
+
+    /// How many items the sample held.
+    #[must_use]
+    pub const fn sampled(&self) -> usize {
+        self.sampled
+    }
+
+    /// How many items the stream offered.
+    #[must_use]
+    pub const fn seen(&self) -> u64 {
+        self.seen
+    }
+
+    /// Whether the sample is the whole stream, so the share is exact.
+    #[must_use]
+    pub fn is_exact(&self) -> bool {
+        u64::try_from(self.sampled).is_ok_and(|sampled| sampled == self.seen)
+    }
+
+    /// The estimated share of the stream that matched, `matched / sampled`:
+    /// 0.0 when nothing was sampled.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn fraction(&self) -> f64 {
+        if self.sampled == 0 {
+            return 0.0;
+        }
+        self.matched as f64 / self.sampled as f64
+    }
+
+    /// The estimated number of matching items in the stream:
+    /// [`fraction`](Self::fraction) times [`seen`](Self::seen).
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn estimated_count(&self) -> f64 {
+        self.fraction() * self.seen as f64
+    }
+
+    /// The standard error of [`fraction`](Self::fraction):
+    /// `sqrt(p (1 - p) / n · (N - n) / (N - 1))` for a sample of `n` of `N`
+    /// items, which is 0 when the sample is the whole stream. With nothing
+    /// sampled it is 0.5, the largest a share's spread can be.
+    #[must_use]
+    pub fn standard_error(&self) -> f64 {
+        if self.sampled == 0 {
+            return 0.5;
+        }
+        let p = self.fraction();
+        (p * (1.0 - p) * self.correction()).sqrt()
+    }
+
+    /// A confidence interval for the share of the stream that matched, at
+    /// `confidence` (0.95 for 95 %).
+    ///
+    /// It is exact, not an approximation: the sample is a draw without
+    /// replacement, so the number of matches in it follows a hypergeometric
+    /// distribution, and the interval holds every stream count of matches
+    /// that is not ruled out at `(1 - confidence) / 2` in either tail (the
+    /// finite-population form of the Clopper-Pearson interval). It covers the
+    /// true share at least `confidence` of the time, for rare matches too,
+    /// and it never leaves what the sample proves: at least `matched` of the
+    /// stream matched and at least `sampled - matched` did not. A sample of
+    /// the whole stream gives the exact share at both ends. A `confidence`
+    /// outside `0..1`, or NaN, gives that proven range alone.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn interval(&self, confidence: f64) -> (f64, f64) {
+        if self.seen == 0 {
+            return (0.0, 1.0);
+        }
+        let population = self.seen;
+        let sampled = u64::try_from(self.sampled).unwrap_or(u64::MAX);
+        let matched = u64::try_from(self.matched).unwrap_or(u64::MAX);
+        let floor = matched;
+        let ceiling = population.saturating_sub(sampled.saturating_sub(matched));
+        let (mut low, mut high) = (floor, ceiling.max(floor));
+        // NaN fails both comparisons.
+        if sampled > 0 && confidence > 0.0 && confidence < 1.0 {
+            let tail = (1.0 - confidence) / 2.0;
+            // Fewer matches in the sample get likelier as the stream holds
+            // fewer, so each bound is a binary search over the stream count.
+            high = last_where(low, high, |count| {
+                at_most(population, count, sampled, matched) > tail
+            });
+            low = first_where(low, high, |count| {
+                at_most(
+                    population,
+                    population.saturating_sub(count),
+                    sampled,
+                    sampled.saturating_sub(matched),
+                ) > tail
+            });
+        }
+        let population = population as f64;
+        (low as f64 / population, high as f64 / population)
+    }
+
+    /// `(N - n) / (n (N - 1))`: the variance of a sample share per unit of
+    /// `p (1 - p)`, for `n` items drawn without replacement from `N`.
+    #[allow(clippy::cast_precision_loss)]
+    fn correction(&self) -> f64 {
+        let n = self.sampled as f64;
+        let population = self.seen as f64;
+        if population <= n || n == 0.0 {
+            return 0.0;
+        }
+        (population - n) / (n * (population - 1.0))
+    }
+}
+
+/// The largest value in `low..=high` where `keep` holds, for a `keep` that
+/// holds at `low` and, once false, stays false.
+fn last_where(mut low: u64, mut high: u64, keep: impl Fn(u64) -> bool) -> u64 {
+    while low < high {
+        let mid = low.saturating_add(high.saturating_sub(low).saturating_add(1).wrapping_shr(1));
+        if keep(mid) {
+            low = mid;
+        } else {
+            high = mid.saturating_sub(1);
+        }
+    }
+    low
+}
+
+/// The smallest value in `low..=high` where `keep` holds, for a `keep` that
+/// holds at `high` and, once true, stays true.
+fn first_where(mut low: u64, mut high: u64, keep: impl Fn(u64) -> bool) -> u64 {
+    while low < high {
+        let mid = low.saturating_add(high.saturating_sub(low).wrapping_shr(1));
+        if keep(mid) {
+            high = mid;
+        } else {
+            low = mid.saturating_add(1);
+        }
+    }
+    low
+}
+
+/// `P(X <= k)` for `X` the matches in `n` items drawn without replacement
+/// from `population` items of which `marked` match (hypergeometric).
+#[allow(clippy::cast_precision_loss)]
+fn at_most(population: u64, marked: u64, n: u64, k: u64) -> f64 {
+    let n = n.min(population);
+    let marked = marked.min(population);
+    let lowest = n.saturating_sub(population.saturating_sub(marked));
+    let highest = n.min(marked);
+    if k < lowest {
+        return 0.0;
+    }
+    if k >= highest {
+        return 1.0;
+    }
+    // Sum the shorter side, term by term from its first: each term is the
+    // last times `P(x + 1) / P(x)`, kept in logs so none underflows.
+    let below = k.saturating_sub(lowest) <= highest.saturating_sub(k);
+    let (first, last) = if below {
+        (lowest, k)
+    } else {
+        (k.saturating_add(1), highest)
+    };
+    let mut log_term = ln_pmf(population, marked, n, first);
+    // `N - M` is taken in integers: as floats, two huge counts would cancel.
+    let (rest, m, n) = (
+        population.saturating_sub(marked) as f64,
+        marked as f64,
+        n as f64,
+    );
+    let mut sum = 0.0_f64;
+    let mut x = first;
+    loop {
+        sum += log_term.exp();
+        if x >= last {
+            break;
+        }
+        let xf = x as f64;
+        log_term += ((m - xf) * (n - xf) / ((xf + 1.0) * (rest - n + xf + 1.0))).ln();
+        x = x.saturating_add(1);
+    }
+    let sum = sum.clamp(0.0, 1.0);
+    if below { sum } else { 1.0 - sum }
+}
+
+/// `ln P(X = x)` for the hypergeometric `X` of [`at_most`], with `x` in its
+/// support.
+///
+/// `C(M, x) C(N - M, n - x) / C(N, n)` is written as `C(n, x)` times `n`
+/// ratios of falling factors, each in `0..=1`, so no two huge logarithms are
+/// subtracted: it stays precise for any stream count, in `O(n)`.
+#[allow(clippy::cast_precision_loss)]
+fn ln_pmf(population: u64, marked: u64, n: u64, x: u64) -> f64 {
+    let rest = population.saturating_sub(marked);
+    let mut sum = 0.0_f64;
+    // `C(n, x)`, over the shorter side.
+    let short = x.min(n.saturating_sub(x));
+    for i in 0..short {
+        sum += (n.saturating_sub(i) as f64 / i.saturating_add(1) as f64).ln();
+    }
+    // `M (M - 1) … (M - x + 1) / (N (N - 1) … (N - x + 1))`.
+    for i in 0..x {
+        sum += (marked.saturating_sub(i) as f64 / population.saturating_sub(i) as f64).ln();
+    }
+    // `(N - M) … (N - M - (n - x) + 1) / ((N - x) … (N - n + 1))`.
+    let below = population.saturating_sub(x);
+    for j in 0..n.saturating_sub(x) {
+        sum += (rest.saturating_sub(j) as f64 / below.saturating_sub(j) as f64).ln();
+    }
+    sum
+}
+
 /// A fixed-size uniform sample of a stream. See the [module docs](self).
 #[derive(Debug, Clone)]
 pub struct Reservoir<T> {
@@ -114,6 +417,59 @@ impl<T> Reservoir<T> {
             items: Vec::with_capacity(capacity.min(1024)),
             rng: SplitMix64(seed),
         }
+    }
+
+    /// A reservoir rebuilt from a sample it held and how many items it had
+    /// seen, for example after a restart or from another process's
+    /// [`as_slice`](Self::as_slice) and [`seen`](Self::seen). It merges and
+    /// takes offers as the original would have, weighed by all it saw.
+    /// Seeded like [`new`](Self::new).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidSample`] when no reservoir could have held this: more items
+    /// than `capacity` (`0` is taken as `1`), a `seen` below the number of
+    /// items, or fewer items than `capacity` with more seen (a reservoir
+    /// with room keeps every item).
+    pub fn from_sample(capacity: usize, seen: u64, items: Vec<T>) -> Result<Self, InvalidSample> {
+        Self::from_sample_with_seed(capacity, seen, items, RandomState::new().hash_one(0_u8))
+    }
+
+    /// [`from_sample`](Self::from_sample) with the choices that follow from
+    /// `seed`, like [`with_seed`](Self::with_seed).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidSample`], as for [`from_sample`](Self::from_sample).
+    // `seen` and `seed` are the names the rest of the type uses.
+    #[allow(clippy::similar_names)]
+    pub fn from_sample_with_seed(
+        capacity: usize,
+        seen: u64,
+        items: Vec<T>,
+        seed: u64,
+    ) -> Result<Self, InvalidSample> {
+        let capacity = capacity.max(1);
+        let held = items.len();
+        if held > capacity {
+            return Err(InvalidSample::TooMany {
+                capacity,
+                found: held,
+            });
+        }
+        let held_count = u64::try_from(held).unwrap_or(u64::MAX);
+        if seen < held_count {
+            return Err(InvalidSample::SeenBelowHeld { seen, held });
+        }
+        if held < capacity && seen > held_count {
+            return Err(InvalidSample::DroppedWithRoom { seen, held });
+        }
+        Ok(Self {
+            capacity,
+            seen,
+            items,
+            rng: SplitMix64(seed),
+        })
     }
 
     /// The most items the reservoir holds.
@@ -171,6 +527,11 @@ impl<T> Reservoir<T> {
     /// Folds `other` in, so this reservoir is a uniform sample of both
     /// streams together, as if every item had been offered to it.
     ///
+    /// Which items survive is a random draw from this reservoir's own
+    /// generator. Two reservoirs built [`with_seed`](Self::with_seed) and the
+    /// same seed merge the same inputs to the same sample; with other seeds
+    /// the sample differs, and each is uniform.
+    ///
     /// # Errors
     ///
     /// [`CapacityMismatch`] when the capacities differ; nothing changes.
@@ -210,6 +571,16 @@ impl<T> Reservoir<T> {
         self.items.append(&mut theirs);
         self.seen = self.seen.saturating_add(other.seen);
         Ok(())
+    }
+
+    /// How much of the stream matched `test`, estimated from the sample,
+    /// with its standard error and a confidence interval. See [`Share`].
+    pub fn share(&self, mut test: impl FnMut(&T) -> bool) -> Share {
+        Share {
+            matched: self.items.iter().filter(|item| test(item)).count(),
+            sampled: self.items.len(),
+            seen: self.seen,
+        }
     }
 
     /// Empties the reservoir and resets [`seen`](Self::seen).
@@ -289,7 +660,10 @@ impl<T> Sampler<T> {
         Self::from_reservoir(Reservoir::with_seed(capacity, seed))
     }
 
-    const fn from_reservoir(reservoir: Reservoir<T>) -> Self {
+    /// A shared reservoir that starts from `reservoir`, for example one
+    /// rebuilt with [`Reservoir::from_sample`] after a restart.
+    #[must_use]
+    pub const fn from_reservoir(reservoir: Reservoir<T>) -> Self {
         Self {
             reservoir: Mutex::new(reservoir),
         }
@@ -316,6 +690,11 @@ impl<T> Sampler<T> {
         T: Clone,
     {
         self.with(|reservoir| reservoir.merge(other))
+    }
+
+    /// See [`Reservoir::share`].
+    pub fn share(&self, test: impl FnMut(&T) -> bool) -> Share {
+        self.with(|reservoir| reservoir.share(test))
     }
 
     /// A copy of the current sample.
@@ -590,6 +969,281 @@ mod tests {
         fleet.merge(&window).unwrap();
         sampler.merge(&fleet).unwrap();
         assert_eq!(sampler.seen(), 11);
+    }
+
+    #[test]
+    fn a_rebuilt_reservoir_merges_by_what_it_saw() {
+        // Replica A saw 90 items and restarted; it is rebuilt from its stored
+        // sample and count. Rebuilt from its items alone, it would count 10
+        // seen, and B's 10 items would fill half the merged sample.
+        let counts = inclusion_counts(100, 20_000, |seed| {
+            let mut a = Reservoir::with_seed(10, seed);
+            fill(&mut a, 0..90);
+            let (seen, items) = (a.seen(), a.into_vec());
+            let mut rebuilt =
+                Reservoir::from_sample_with_seed(10, seen, items, seed ^ 0xA5).unwrap();
+            let mut b = Reservoir::with_seed(10, seed.wrapping_add(1 << 32));
+            fill(&mut b, 90..100);
+            rebuilt.merge(&b).unwrap();
+            assert_eq!(rebuilt.seen(), 100);
+            rebuilt
+        });
+        assert_uniform(&counts, 2_000.0);
+    }
+
+    #[test]
+    fn a_rebuilt_reservoir_keeps_offering_uniformly() {
+        let counts = inclusion_counts(50, 20_000, |seed| {
+            let mut a = Reservoir::with_seed(5, seed);
+            fill(&mut a, 0..20);
+            let mut rebuilt =
+                Reservoir::from_sample_with_seed(5, a.seen(), a.into_vec(), !seed).unwrap();
+            fill(&mut rebuilt, 20..50);
+            rebuilt
+        });
+        assert_uniform(&counts, 2_000.0);
+    }
+
+    #[test]
+    fn from_sample_refuses_what_no_reservoir_holds() {
+        assert_eq!(
+            Reservoir::from_sample(2, 10, vec![1, 2, 3]).unwrap_err(),
+            InvalidSample::TooMany {
+                capacity: 2,
+                found: 3
+            }
+        );
+        assert_eq!(
+            Reservoir::from_sample(0, 5, vec![1, 2]).unwrap_err(),
+            InvalidSample::TooMany {
+                capacity: 1,
+                found: 2
+            }
+        );
+        assert_eq!(
+            Reservoir::from_sample(3, 2, vec![1, 2, 3]).unwrap_err(),
+            InvalidSample::SeenBelowHeld { seen: 2, held: 3 }
+        );
+        assert_eq!(
+            Reservoir::from_sample(5, 9, vec![1, 2, 3]).unwrap_err(),
+            InvalidSample::DroppedWithRoom { seen: 9, held: 3 }
+        );
+        assert_eq!(
+            InvalidSample::TooMany {
+                capacity: 2,
+                found: 3
+            }
+            .to_string(),
+            "3 items do not fit a capacity-2 reservoir"
+        );
+        assert_eq!(
+            InvalidSample::SeenBelowHeld { seen: 2, held: 3 }.to_string(),
+            "a reservoir holding 3 items saw at least 3, not 2"
+        );
+        assert_eq!(
+            InvalidSample::DroppedWithRoom { seen: 9, held: 3 }.to_string(),
+            "a reservoir with room keeps every item, so 3 items mean 3 seen, not 9"
+        );
+    }
+
+    #[test]
+    fn from_sample_accepts_what_a_reservoir_holds() {
+        let full = Reservoir::from_sample(3, 1_000, vec![7, 8, 9]).unwrap();
+        assert_eq!((full.capacity(), full.seen(), full.len()), (3, 1_000, 3));
+        let mut partial = Reservoir::from_sample(5, 2, vec![1, 2]).unwrap();
+        assert!(partial.offer(3));
+        assert_eq!(partial.as_slice(), &[1, 2, 3]);
+        let empty = Reservoir::<u8>::from_sample(0, 0, Vec::new()).unwrap();
+        assert_eq!((empty.capacity(), empty.seen()), (1, 0));
+    }
+
+    #[test]
+    fn a_reservoir_with_room_reports_the_exact_share() {
+        let mut reservoir = Reservoir::with_seed(100, 1);
+        fill(&mut reservoir, 0..40);
+        let share = reservoir.share(|&item| item < 10);
+        assert!(share.is_exact());
+        assert_eq!(
+            (share.matched(), share.sampled(), share.seen()),
+            (10, 40, 40)
+        );
+        assert!((share.fraction() - 0.25).abs() < 1e-12);
+        assert!((share.estimated_count() - 10.0).abs() < 1e-9);
+        assert!(share.standard_error().abs() < 1e-12);
+        assert_eq!(share.interval(0.95), (0.25, 0.25));
+    }
+
+    #[test]
+    fn an_empty_share_knows_nothing() {
+        let share = Reservoir::<u32>::with_seed(4, 1).share(|_| true);
+        assert!(share.fraction().abs() < f64::EPSILON);
+        assert!((share.standard_error() - 0.5).abs() < f64::EPSILON);
+        assert_eq!(share.interval(0.95), (0.0, 1.0));
+    }
+
+    #[test]
+    fn the_interval_stays_inside_what_the_sample_proves() {
+        // Every one of 10 sampled items matched, out of 11 seen: at least 10
+        // of the 11 matched.
+        let mut reservoir = Reservoir::with_seed(10, 3);
+        fill(&mut reservoir, 0..11);
+        let share = reservoir.share(|_| true);
+        let (low, high) = share.interval(0.95);
+        assert!(low >= 10.0 / 11.0 - 1e-12, "low {low}");
+        assert!((high - 1.0).abs() < 1e-12);
+        // A confidence that is not one gives the proven range alone.
+        let none = reservoir.share(|&item| item == 0 || item == 1);
+        for confidence in [f64::NAN, -1.0, 0.0, 1.0, f64::INFINITY] {
+            let (low, high) = none.interval(confidence);
+            assert!(low <= none.fraction() && none.fraction() <= high);
+            assert!(low >= 0.0 && high <= 1.0 - 8.0 / 11.0 + 1e-12);
+        }
+    }
+
+    /// The share of `trials` seeded reservoirs of `capacity` over `population`
+    /// items (the first `matching` of them match) whose 95 % interval covers
+    /// the true share, and the spread of their estimates over their mean
+    /// reported standard error.
+    fn coverage(population: u32, matching: u32, capacity: usize, trials: u64) -> (f64, f64) {
+        let truth = f64::from(matching) / f64::from(population);
+        let (mut covered, mut squares, mut errors) = (0_u32, 0.0, 0.0);
+        for seed in 0..trials {
+            let mut reservoir = Reservoir::with_seed(capacity, seed);
+            fill(&mut reservoir, 0..population);
+            let share = reservoir.share(|&item| item < matching);
+            let (low, high) = share.interval(0.95);
+            if low <= truth && truth <= high {
+                covered += 1;
+            }
+            squares += (share.fraction() - truth).powi(2);
+            errors += share.standard_error();
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let trials = trials as f64;
+        (
+            f64::from(covered) / trials,
+            (squares / trials).sqrt() / (errors / trials),
+        )
+    }
+
+    #[test]
+    fn a_95_percent_interval_covers_the_share_at_least_95_percent_of_the_time() {
+        let (covered, spread) = coverage(5_000, 1_500, 200, 2_000);
+        assert!((0.95..0.99).contains(&covered), "covered {covered}");
+        assert!((0.9..1.1).contains(&spread), "spread {spread}");
+    }
+
+    #[test]
+    fn a_sample_of_most_of_the_stream_is_narrower_than_a_binomial_one() {
+        // 400 of 500: the finite-population correction shrinks the error by
+        // sqrt(100 / 499) ~ 0.45. Without it, a 95 % interval covers almost
+        // every time.
+        let (covered, spread) = coverage(500, 150, 400, 2_000);
+        assert!((0.95..0.99).contains(&covered), "covered {covered}");
+        assert!((0.9..1.1).contains(&spread), "spread {spread}");
+    }
+
+    #[test]
+    fn a_rare_match_the_sample_missed_stays_inside_the_interval() {
+        // One match in 500, a sample of 400: the sample misses it 20 % of the
+        // time, and a 95 % interval must still reach 1 / 500 then.
+        let (covered, _) = coverage(500, 1, 400, 2_000);
+        assert!(covered >= 0.95, "covered {covered}");
+        let missed = Share {
+            matched: 0,
+            sampled: 400,
+            seen: 500,
+        };
+        let (low, high) = missed.interval(0.95);
+        assert!(low.abs() < f64::EPSILON);
+        assert!(high >= 1.0 / 500.0, "high {high}");
+    }
+
+    #[test]
+    fn rare_matches_in_a_long_stream_are_covered() {
+        let (covered, _) = coverage(20_000, 20, 300, 2_000);
+        assert!(covered >= 0.95, "covered {covered}");
+    }
+
+    /// `P(X <= k)` by summing every term from exact binomials.
+    #[allow(clippy::cast_precision_loss)]
+    fn exact_at_most(population: u64, marked: u64, n: u64, k: u64) -> f64 {
+        fn choose(a: u64, b: u64) -> f64 {
+            if b > a {
+                return 0.0;
+            }
+            (0..b).fold(1.0, |acc, i| acc * (a - i) as f64 / (i + 1) as f64)
+        }
+        let total = choose(population, n);
+        (0..=k.min(n))
+            .map(|x| choose(marked, x) * choose(population - marked, n - x) / total)
+            .sum()
+    }
+
+    #[test]
+    fn at_most_matches_the_exact_hypergeometric() {
+        for (population, n) in [(20_u64, 7_u64), (60, 30), (100, 99), (5, 5)] {
+            for marked in 0..=population {
+                for k in 0..=n {
+                    let fast = at_most(population, marked, n, k);
+                    let exact = exact_at_most(population, marked, n, k).min(1.0);
+                    assert!(
+                        (fast - exact).abs() < 1e-9,
+                        "N {population} M {marked} n {n} k {k}: {fast} vs {exact}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_huge_stream_with_a_large_sample_keeps_its_interval() {
+        // 2,500 of 5,000 sampled items match, from a stream of 10^16: the
+        // share is 0.5 within about ±0.014, however long the stream.
+        let items: Vec<bool> = (0..5_000).map(|i| i % 2 == 0).collect();
+        let reservoir =
+            Reservoir::from_sample_with_seed(5_000, 10_000_000_000_000_000, items, 1).unwrap();
+        let (low, high) = reservoir.share(|&hit| hit).interval(0.95);
+        assert!((0.484..0.488).contains(&low), "low {low}");
+        assert!((0.512..0.516).contains(&high), "high {high}");
+    }
+
+    #[test]
+    fn ln_pmf_is_precise_for_huge_streams() {
+        // With N far above n the hypergeometric is the binomial:
+        // P(X = 1) for n = 2 and M / N = 1 / 2 is 1 / 2.
+        let n = 10_000_000_000_000_000_u64;
+        let p = ln_pmf(n, n / 2, 2, 1).exp();
+        assert!((p - 0.5).abs() < 1e-12, "{p}");
+        // And a sum of the whole support is 1.
+        let total: f64 = (0..=50).map(|x| ln_pmf(n, n / 5, 50, x).exp()).sum();
+        assert!((total - 1.0).abs() < 1e-9, "{total}");
+    }
+
+    #[test]
+    fn a_share_of_a_merged_fleet_counts_both_replicas() {
+        let mut a = Reservoir::with_seed(300, 1);
+        fill(&mut a, 0..9_000);
+        let mut b = Reservoir::with_seed(300, 2);
+        fill(&mut b, 9_000..10_000);
+        a.merge(&b).unwrap();
+        // B's 1,000 items are 10 % of the fleet, not half of it.
+        let share = a.share(|&item| item >= 9_000);
+        assert_eq!(share.seen(), 10_000);
+        let (low, high) = share.interval(0.99);
+        assert!(low < 0.1 && 0.1 < high, "({low}, {high})");
+    }
+
+    #[test]
+    fn sampler_shares_and_rebuilds() {
+        let rebuilt = Reservoir::from_sample_with_seed(4, 400, vec![1, 2, 3, 40], 9).unwrap();
+        let sampler = Sampler::from_reservoir(rebuilt);
+        assert_eq!(sampler.seen(), 400);
+        let share = sampler.share(|&item| item < 10);
+        assert_eq!(
+            (share.matched(), share.sampled(), share.seen()),
+            (3, 4, 400)
+        );
     }
 
     #[test]

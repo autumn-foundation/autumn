@@ -1,0 +1,7 @@
+Chromium (Playwright's bundled build), navigating to a page served with each Content-Type and X-Content-Type-Options: nosniff.
+Body: x<html><body><b id=p>parsed-as-html</b></body></html>. 'html?' = the <b id=p> element exists; last column = document.contentType.
+
+a "image/png; x=\"\\\"; y=\"a,text/html;z=\"" html? true text/html
+b "text/plain; x=\"\\\"; y=\"a,text/html;z=\"" html? true text/html
+c "text/plain" html? false text/plain
+d "image/png; x=\"a,text/html\"" html? false image/png

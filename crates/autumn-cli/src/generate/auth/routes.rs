@@ -737,9 +737,10 @@ pub async fn require_tracked_session(
     // still belongs to the operator who signed in. Match the row by its owner.
     let row_owner_id: i64 = ::autumn_web::auth::impersonation::audit_actor_id(
         session,
-        &{snake_name}_id.to_string(),
+        &::autumn_web::auth::UserId::new({snake_name}_id.to_string()),
     )
     .await
+    .as_str()
     .parse()
     .unwrap_or({snake_name}_id);
 

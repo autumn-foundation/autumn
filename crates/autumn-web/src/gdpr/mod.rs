@@ -174,10 +174,10 @@ impl GdprRegistry {
 }
 
 /// Metadata attached to every data export archive.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportManifest {
     /// The user identifier this export belongs to.
-    pub user_id: String,
+    pub user_id: crate::auth::UserId,
     /// RFC-3339 timestamp when the export was generated.
     pub generated_at: String,
     /// Autumn framework version that generated this export.
@@ -186,6 +186,19 @@ pub struct ExportManifest {
     pub tables_included: Vec<String>,
     /// Tables retained under legal hold, with reasons.
     pub tables_retained: Vec<RetainedTable>,
+}
+
+// `UserId` has no `Default`, so the empty manifest spells its id out.
+impl Default for ExportManifest {
+    fn default() -> Self {
+        Self {
+            user_id: crate::auth::UserId::new(""),
+            generated_at: String::new(),
+            framework_version: String::new(),
+            tables_included: Vec::new(),
+            tables_retained: Vec::new(),
+        }
+    }
 }
 
 /// A table retained under legal hold rather than erased.
@@ -216,7 +229,7 @@ pub struct ExportArchive {
 impl ExportArchive {
     /// Create an empty archive for the given user.
     #[must_use]
-    pub fn new(user_id: impl Into<String>) -> Self {
+    pub fn new(user_id: impl Into<crate::auth::UserId>) -> Self {
         Self {
             manifest: ExportManifest {
                 user_id: user_id.into(),

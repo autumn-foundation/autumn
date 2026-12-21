@@ -1475,7 +1475,10 @@ under a reserved `impersonator_id` key, so `#[secured]` / `RequireAuth` /
 events) stays the **real impersonator**. `end_impersonation(&state, &session)`
 reverts. `impersonator_id(&state, &session)` is the separate accessor;
 `impersonation_state(&state, &session)` returns both ids, and the
-`Impersonation` extractor is the handler-side form. Register the gate with
+`Impersonation` extractor is the handler-side form. Every user id here is an
+`autumn_web::auth::UserId` (also `PolicyContext::user_id`), read with
+`as_str()` or `UserId::from_session(&session, key)`; it has no `Deref`, so
+`ctx.user_id.as_deref()` is `ctx.user_id.as_ref().map(UserId::as_str)`. Register the gate with
 `AppBuilder::impersonation_gate(...)`.
 
 Default-deny: it needs an `ImpersonationGate` in `AppState` —
@@ -2971,12 +2974,16 @@ use `autumn_sketch::heavy_hitters::HeavyHitters` (the `autumn-sketch` crate). It
 holds `capacity` counters (Space-Saving): every key over `total / capacity`
 stays in the table, and each `Hitter` carries `count` (never below the truth)
 and `guaranteed()` (never above it). `frequent(share_ppm)` has no false
-positives; `take()` hands back the window and starts a fresh one:
+positives; `take()` hands back the window and starts a fresh one. Tables of
+the same capacity `merge` into the fleet's table with the same bounds; a
+replica ships `top(capacity)` + `total()` and the collector rebuilds it with
+`SpaceSaving::from_hitters`:
 
 ```rust
 let hot = Arc::new(HeavyHitters::new(100));
 hot.observe(tenant_id.clone());          // or observe_n(route, bytes)
 for hit in hot.frequent(50_000) { /* each is surely >= 5 % of traffic */ }
+fleet.merge(&SpaceSaving::from_hitters(100, peer_total, peer_hitters)?)?;
 ```
 
 ### Distinct counts of a stream — `distinct` (unreleased)
@@ -3060,7 +3067,16 @@ let slow = Arc::new(Sampler::new(20));
 if slow.offer(request_id) { capture_trace(request_id); } // kept: worth the cost
 let window = slow.take();                 // fresh window, old Reservoir back
 fleet.merge(&window)?;                    // CapacityMismatch if capacities differ
+let hit = fleet.share(|id| cached.contains(id)); // share of the stream
+let (low, high) = hit.interval(0.95);     // 95 %, a point while it has room
+let back = Reservoir::from_sample(20, seen, items)?; // after a restart
 ```
+
+`share` estimates the matching share of the whole stream, with
+`standard_error` and an exact (hypergeometric) `interval(confidence)`, which
+keeps its coverage for rare matches. Store `as_slice()` and `seen()` and rebuild with `from_sample`
+(`InvalidSample` if no reservoir could hold it), so a later merge still weighs
+the reservoir by everything it saw.
 
 ### Have we seen this before? — `bloom` (unreleased)
 
@@ -3084,7 +3100,8 @@ fleet.merge(&BloomFilter::from_bytes(&peer_bytes).unwrap())?; // ShapeMismatch i
 To catch reworded spam, near-duplicate posts or overlapping traffic without
 keeping either set, use `autumn_sketch::minhash::MinHash` (the `autumn-sketch` crate).
 It estimates the Jaccard similarity `|A ∩ B| / |A ∪ B|` from a fixed number of
-slots (128 slots is 1 KiB, about ±0.09; `standard_error` is `1/sqrt(slots)`).
+slots (128 slots is 1 KiB, about ±0.09; `standard_error` is at most
+`0.5/sqrt(slots)`, `standard_error_at(j)` is `sqrt(j (1 - j) / slots)`).
 `of_text(text, width, slots)` sketches word shingles, ignoring case and
 punctuation. Sketches with the same slot count `merge` into the exact sketch of
 the union, and `to_bytes`/`from_bytes` store one per row:
