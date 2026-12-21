@@ -3,13 +3,14 @@
 //! The generator writes the kind of document a model writes, and the kind an
 //! attacker writes: host markers with good and bad props, bindings to offered
 //! and unoffered actions with any payload, ids, external links, islands and
-//! nesting. Whatever comes back, an `Ok` keeps every guarantee in the crate
-//! docs.
+//! nesting. Whatever comes back, an `Ok` keeps every guarantee in the
+//! `autumn_view::constela` module docs.
 
+use autumn_view::constela::{LowerError, Lowering};
+#[cfg(feature = "html")]
 use autumn_view::html::{HtmlOptions, render};
 use autumn_view::wire::{Limits as WireLimits, decode_view, encode};
 use autumn_view::{Action, View};
-use autumn_view_constela::{LowerError, Lowering};
 use autumn_web::constela::{EvaluatedUi, RenderContext};
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -339,6 +340,7 @@ proptest! {
         }
     }
 
+    #[cfg(feature = "html")]
     #[test]
     fn prop_lowered_html_has_no_constela_on_attributes(view in node()) {
         if let Some(Ok(lowered)) = evaluated(view).map(|ui| lower(&ui)) {
@@ -353,7 +355,7 @@ proptest! {
 /// depth bound is set by the deepest JSON a view level and a button make.
 #[test]
 fn the_deepest_lowered_tree_fits_the_wire_depth_bound() {
-    let depth = autumn_view_constela::MAX_VIEW_DEPTH;
+    let depth = autumn_view::constela::MAX_VIEW_DEPTH;
     // depth - 1 lists, each with one item, around a button.
     let button = json!({
         "kind": "element", "tag": "button",
@@ -425,13 +427,13 @@ fn the_generator_reaches_buttons_raw_and_refusals() {
         "{oks} ok, {buttons} buttons, {raws} raw"
     );
     for code in [
-        autumn_view_constela::codes::ACTION_NOT_ALLOWED,
-        autumn_view_constela::codes::PAYLOAD,
-        autumn_view_constela::codes::ACTION_DECODE,
-        autumn_view_constela::codes::BINDING_UNLOWERED,
-        autumn_view_constela::codes::HOST_UNKNOWN,
-        autumn_view_constela::codes::HOST_PROP,
-        autumn_view_constela::codes::ID_NAMESPACE,
+        autumn_view::constela::codes::ACTION_NOT_ALLOWED,
+        autumn_view::constela::codes::PAYLOAD,
+        autumn_view::constela::codes::ACTION_DECODE,
+        autumn_view::constela::codes::BINDING_UNLOWERED,
+        autumn_view::constela::codes::HOST_UNKNOWN,
+        autumn_view::constela::codes::HOST_PROP,
+        autumn_view::constela::codes::ID_NAMESPACE,
     ] {
         assert!(codes.contains(code), "never reached {code}: {codes:?}");
     }

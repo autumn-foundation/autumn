@@ -3,9 +3,9 @@
 //! outcome (`decode_outcome`). The bounds leave the page room around the
 //! view, so whatever the lowering accepts, a native client decodes.
 
+use autumn_view::constela::{Lowering, MAX_VIEW_BYTES, MAX_VIEW_DEPTH, MAX_VIEW_NODES, codes};
 use autumn_view::wire::{Limits as WireLimits, decode_outcome, decode_view, encode};
 use autumn_view::{ActionOutcome, Key, Level, Space, View, heading, region, stack};
-use autumn_view_constela::{Lowering, MAX_VIEW_BYTES, MAX_VIEW_DEPTH, MAX_VIEW_NODES, codes};
 use autumn_web::constela::{Document, Limits, RenderContext};
 use serde_json::{Value, json};
 

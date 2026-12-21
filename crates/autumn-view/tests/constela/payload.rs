@@ -3,7 +3,7 @@
 
 use autumn_view::Action;
 use autumn_view::View;
-use autumn_view_constela::{MAX_PAYLOAD_BYTES, codes};
+use autumn_view::constela::{MAX_PAYLOAD_BYTES, codes};
 use serde_json::{Value, json};
 
 use crate::support::{Act, button, lit, lowered, refused};

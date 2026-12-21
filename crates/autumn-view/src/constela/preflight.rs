@@ -1,7 +1,7 @@
 //! A static check of a parsed document against a lowering, for a
 //! generator's repair loop.
 //!
-//! [`crate::lower`] reports the first fault it meets in one evaluation. A
+//! [`super::lower`] reports the first fault it meets in one evaluation. A
 //! model that wrote the document repairs faster from every fault at once,
 //! at the JSON path it wrote them at. This check reads the document itself,
 //! not an evaluation, so it sees every branch of every `if` and the body of
@@ -25,16 +25,16 @@
 //! the attributes an expression yields) is left to `lower`, which a page
 //! calls on every render anyway.
 
-use autumn_view::Action;
+use crate::Action;
 use autumn_web::constela::ast::{Expr, Node, Prop};
 use autumn_web::constela::policy::{canonical_attr, canonical_event};
 use autumn_web::constela::{Diagnostic, Document, MAX_DIAGNOSTICS};
 use serde_json::Value;
 
-use crate::error::{LowerError, codes, excerpt};
-use crate::host::{BUILTIN, MARKER, RESERVED};
-use crate::lowering::Lowering;
-use crate::raw::submits;
+use super::error::{LowerError, codes, excerpt};
+use super::host::{BUILTIN, MARKER, RESERVED};
+use super::lowering::Lowering;
+use super::raw::submits;
 
 /// The deepest the check descends. Validation has walked the same tree
 /// already; this keeps the check bounded when an app parses with raised

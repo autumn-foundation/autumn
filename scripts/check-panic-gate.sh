@@ -177,8 +177,12 @@ REQUEST_PATH_MODULES=(
   crates/autumn-web/src/plugin_sandbox/dynamic.rs:plugin-sandbox
   crates/autumn-search/src/lib.rs:default
   # Lowers a model-written Constela document on every request that renders
-  # one. The crate-root header covers every module of the crate.
-  crates/autumn-view-constela/src/lib.rs:default
+  # one. The header in mod.rs covers every submodule of `constela`. It sits
+  # behind autumn-view's own `constela` feature, which no `-p autumn-web`
+  # lane can turn on, so it is `default`: the plain workspace clippy compiles
+  # it because `examples/view-tasks/web` turns the feature on, and
+  # crates/autumn-view/tests/boundary.rs fails if no workspace member does.
+  crates/autumn-view/src/constela/mod.rs:default
   crates/autumn-web/src/replication/wal.rs:db
   crates/autumn-web/src/replication/segment.rs:db
   crates/autumn-web/src/replication/destination.rs:db
@@ -240,7 +244,7 @@ GATE_FEATURE_EXEMPT=(${FEATURE_LINT_EXEMPT[@]+"${FEATURE_LINT_EXEMPT[@]}"})
 # path is a hole, so the sibling framework crates are swept too. `autumn-cli`
 # (an operator tool) and `autumn-macros` (compile-time proc-macro internals) are
 # deliberately EXEMPT and absent here.
-SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-ui/src,crates/autumn-devtools-core/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src,crates/autumn-view-constela/src"
+SCAN_DIRS="crates/autumn-web/src,crates/autumn-search/src,crates/autumn-sketch/src,crates/autumn-ui/src,crates/autumn-devtools-core/src,crates/autumn-admin-plugin/src,crates/autumn-media-plugin/src,crates/autumn-storage-s3/src,crates/autumn-cache-redis/src,crates/autumn-billing/src,crates/autumn-view/src"
 
 # Read-only inputs for the feature-reachability check.
 CI_WORKFLOW=".github/workflows/ci.yml"

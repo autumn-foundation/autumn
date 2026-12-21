@@ -1,7 +1,7 @@
 //! The lowering table: which elements become which views.
 
+use autumn_view::constela::{Lowering, MAX_VIEW_DEPTH, MAX_VIEW_NODES, codes};
 use autumn_view::{Level, Space, Tone, View, heading, link, muted, stack, text as view_text};
-use autumn_view_constela::{Lowering, MAX_VIEW_DEPTH, MAX_VIEW_NODES, codes};
 use serde_json::{Value, json};
 
 use crate::support::{allow, button, el, evaluate, lit, lowered, refused, text};

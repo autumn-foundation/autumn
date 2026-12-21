@@ -13,11 +13,11 @@
 
 use std::fmt;
 
-use autumn_view::action::MAX_FIELDS;
+use crate::action::MAX_FIELDS;
 use serde::Deserializer as _;
 use serde::de::{self, MapAccess, Visitor};
 
-/// The longest payload this crate parses, in bytes.
+/// The longest payload the lowering parses, in bytes.
 ///
 /// Sixteen fields of a few hundred bytes each fit. `ActionRef` caps a value
 /// at 4096 bytes, but a button's payload is an id or two.
@@ -82,7 +82,7 @@ impl<'de> Visitor<'de> for FieldsVisitor {
             if fields.iter().any(|(seen, _)| *seen == key) {
                 return Err(de::Error::custom(format!(
                     "field {:?} appears more than once",
-                    crate::error::excerpt(&key)
+                    super::error::excerpt(&key)
                 )));
             }
             let Scalar(value) = map.next_value()?;

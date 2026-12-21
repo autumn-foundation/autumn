@@ -8,7 +8,7 @@
 //! lower. One that is offered lowers to an `ActionRef` the app's own decoder
 //! produced and its own encoder wrote back:
 //!
-//! 1. the payload is read as flat fields ([`crate::payload`]);
+//! 1. the payload is read as flat fields ([`super::payload`]);
 //! 2. an `ActionRef` is built under the **app's** name, never the
 //!    document's;
 //! 3. `A::from_ref` decodes it, so the app's decoder is the only judge of
@@ -27,12 +27,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 
-use autumn_view::{Action, ActionError, ActionRef, Variant};
+use crate::{Action, ActionError, ActionRef, Variant};
 use autumn_web::constela::EventBinding;
 use autumn_web::reexports::http::StatusCode;
 
-use crate::error::{ConfigError, codes, excerpt};
-use crate::payload;
+use super::error::{ConfigError, codes, excerpt};
+use super::payload;
 
 /// The longest document action name, in bytes.
 const MAX_DOCUMENT_ACTION: usize = 64;
@@ -42,7 +42,7 @@ const MAX_DOCUMENT_ACTION: usize = 64;
 ///
 /// ```
 /// # use autumn_view::{Action, ActionError, ActionRef, Variant};
-/// # use autumn_view_constela::Offer;
+/// # use autumn_view::constela::Offer;
 /// # enum Todo { Clear }
 /// # impl Action for Todo {
 /// #     fn to_ref(&self) -> ActionRef { ActionRef::new("todo.clear").expect("valid") }
@@ -51,7 +51,7 @@ const MAX_DOCUMENT_ACTION: usize = 64;
 /// let offer = Offer::<Todo>::new("clearDone", "todo.clear")?
 ///     .variant(Variant::Destructive)
 ///     .label("Clear finished tasks");
-/// # Ok::<(), autumn_view_constela::ConfigError>(())
+/// # Ok::<(), autumn_view::constela::ConfigError>(())
 /// ```
 pub struct Offer<A> {
     document_action: String,
@@ -129,7 +129,7 @@ fn is_document_action(name: &str) -> bool {
 /// The app actions a generated page may offer, keyed by document action name.
 ///
 /// Empty, it offers nothing: every binding is refused. Build it once, at
-/// startup, and use it both to lower the page ([`crate::Lowering::new`]) and
+/// startup, and use it both to lower the page ([`super::Lowering::new`]) and
 /// on the page's action route ([`Self::decode`]), so the route accepts
 /// exactly what the page offers.
 pub struct Allowlist<A> {
@@ -166,7 +166,7 @@ impl<A: Action> Allowlist<A> {
     /// [`ConfigError::UnlabelledDestructive`] when it is destructive without
     /// a label.
     pub fn offer(mut self, offer: Offer<A>) -> Result<Self, ConfigError> {
-        if offer.label.as_deref().is_some_and(autumn_view::is_blank) {
+        if offer.label.as_deref().is_some_and(crate::is_blank) {
             return Err(ConfigError::BlankLabel(offer.document_action));
         }
         if offer.variant == Some(Variant::Destructive) && offer.label.is_none() {

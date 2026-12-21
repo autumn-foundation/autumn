@@ -1,7 +1,7 @@
 //! The allowlist: a document reaches an app action only through an offer.
 
+use autumn_view::constela::{Allowlist, ConfigError, Lowering, Offer, Refusal, codes};
 use autumn_view::{Action, ActionError, ActionRef, Variant, View};
-use autumn_view_constela::{Allowlist, ConfigError, Lowering, Offer, Refusal, codes};
 use autumn_web::reexports::http::StatusCode;
 use serde_json::json;
 

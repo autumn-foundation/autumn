@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use autumn_view::{Action, Key, KeyError, View};
+use crate::{Action, Key, KeyError, View};
 use autumn_web::constela::EvaluatedUi;
 
-use crate::allow::Allowlist;
-use crate::error::{ConfigError, LowerError};
-use crate::host::{Host, HostError, HostName};
+use super::allow::Allowlist;
+use super::error::{ConfigError, LowerError};
+use super::host::{Host, HostError, HostName};
 
 /// The key prefix a [`Lowering`] starts with.
 const DEFAULT_PREFIX: &str = "gen";
@@ -29,7 +29,7 @@ pub type Render<'a> = Box<dyn Fn(Host<'_>) -> Result<View, HostError> + 'a>;
 ///
 /// ```
 /// # use autumn_view::{Action, ActionError, ActionRef, View, muted};
-/// # use autumn_view_constela::{Allowlist, Lowering};
+/// # use autumn_view::constela::{Allowlist, Lowering};
 /// # enum Todo {}
 /// # impl Action for Todo {
 /// #     fn to_ref(&self) -> ActionRef { match *self {} }
@@ -40,7 +40,7 @@ pub type Render<'a> = Box<dyn Fn(Host<'_>) -> Result<View, HostError> + 'a>;
 /// let lowering = Lowering::new(&actions)
 ///     .host("open-count", |_| Ok(muted(format!("{open} open"))))?
 ///     .key_prefix("todo")?;
-/// # Ok::<(), autumn_view_constela::ConfigError>(())
+/// # Ok::<(), autumn_view::constela::ConfigError>(())
 /// ```
 pub struct Lowering<'a, A> {
     pub(crate) actions: &'a Allowlist<A>,
@@ -124,12 +124,12 @@ impl<'a, A: Action> Lowering<'a, A> {
         self
     }
 
-    /// Lower an evaluated document. See [`crate::lower`].
+    /// Lower an evaluated document. See [`super::lower`].
     ///
     /// # Errors
     ///
-    /// As [`crate::lower`].
+    /// As [`super::lower`].
     pub fn lower(&self, ui: &EvaluatedUi) -> Result<View, LowerError> {
-        crate::walk::lower(ui, self)
+        super::walk::lower(ui, self)
     }
 }

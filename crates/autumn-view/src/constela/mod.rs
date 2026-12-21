@@ -1,14 +1,13 @@
 //! Lower an evaluated Constela document to an autumn-view tree.
 //!
 //! **Experimental.** ADR 0060, phase 2 (`docs/adr/0060-autumn-view-semantic-ui.md`,
-//! amendment 1). The API will change, and the crate folds into autumn-view
-//! as a `constela` feature once the ADR is accepted.
+//! amendments 1 and 2). The API will change. Behind the `constela` feature.
 //!
 //! A model writes a Constela document. `autumn_web::constela` parses,
-//! validates and evaluates it into an [`EvaluatedUi`]. This crate turns that
-//! tree into an [`autumn_view::View`], so model-written UI reaches every
-//! autumn-view renderer: HTML, the headless test screen, and the JSON a
-//! native client draws.
+//! validates and evaluates it into an [`EvaluatedUi`]. This module turns that
+//! tree into a [`View`], so model-written UI reaches every autumn-view
+//! renderer: HTML, the headless test screen, and the JSON a native client
+//! draws.
 //!
 //! ```text
 //!  JSON ─parse─▶ Document ─evaluate─▶ EvaluatedUi ─lower─▶ View ─▶ HTML, Screen, JSON
@@ -37,7 +36,7 @@
 //!
 //! ```
 //! use autumn_view::{Action, ActionError, ActionRef, View};
-//! use autumn_view_constela::{Allowlist, Lowering, Offer};
+//! use autumn_view::constela::{Allowlist, Lowering, Offer};
 //! use autumn_web::constela::{Document, Limits, RenderContext};
 //!
 //! #[derive(Debug, PartialEq)]
@@ -65,7 +64,7 @@
 //!
 //! let actions = Allowlist::new().offer(Offer::<Counter>::new("bump", "counter.bump")?)?;
 //! let lowering = Lowering::new(&actions);
-//! autumn_view_constela::check(&document, &lowering)?;
+//! autumn_view::constela::check(&document, &lowering)?;
 //!
 //! let ui = document.evaluate(&RenderContext::default())?;
 //! let View::Button { label, action, .. } = lowering.lower(&ui)? else { unreachable!() };
@@ -111,7 +110,6 @@
         clippy::arithmetic_side_effects,
     )
 )]
-#![forbid(unsafe_code)]
 
 mod allow;
 mod error;
@@ -129,12 +127,12 @@ pub use lowering::Lowering;
 pub use payload::MAX_PAYLOAD_BYTES;
 pub use walk::{MAX_VIEW_BYTES, MAX_VIEW_DEPTH, MAX_VIEW_NODES};
 
-use autumn_view::{Action, View};
+use crate::{Action, View};
 use autumn_web::constela::{Document, EvaluatedUi};
 
 /// Lower an evaluated document to a [`View`].
 ///
-/// See the [crate docs](crate) for the table and the guarantees of an `Ok`.
+/// See the [module docs](self) for the table and the guarantees of an `Ok`.
 ///
 /// # Errors
 ///

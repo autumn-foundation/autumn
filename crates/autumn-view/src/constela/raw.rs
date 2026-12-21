@@ -22,31 +22,32 @@
 //!   route's (`_action`, `f.*`). A page's requests go through its offered
 //!   buttons; a form in `Raw` would post where the allowlist never looked,
 //!   stopped only by CSRF. A form that only navigates (a search box) stays;
-//! - a node kind this crate does not know, since it might carry bindings the
+//! - a node kind the lowering does not know, since it might carry bindings the
 //!   scan cannot see.
 //!
 //! The scan keeps an explicit stack, so a tree as deep as an app's raised
 //! `RenderLimits::max_depth` cannot overflow it.
 
-use autumn_view::{Action, View};
+use crate::{Action, View};
 use autumn_web::constela::policy::{is_id_ref_attr, is_url_attr};
 use autumn_web::constela::tree::Node;
 
-use crate::error::{LowerError, TreePath, codes, excerpt};
-use crate::host::MARKER;
-use crate::lowering::Lowering;
+use super::error::{LowerError, TreePath, codes, excerpt};
+use super::host::MARKER;
+use super::lowering::Lowering;
 
 /// The id namespace autumn-view's HTML renderer writes.
 const VIEW_ID_PREFIX: &str = "view-";
 
 /// The form field autumn-view's action route reads an action's name from:
-/// `autumn_view::html::ACTION_FIELD`, which sits behind autumn-view's `html`
-/// feature. A test holds the two equal.
+/// `crate::html::ACTION_FIELD`, which builds only with the `html` feature,
+/// and the lowering must not need it. A test with both features on holds the
+/// two equal.
 const ACTION_FIELD: &str = "_action";
 
 /// The prefix of the form fields autumn-view's action route reads an
-/// action's fields from: `autumn_view::html::FIELD_PREFIX`. A test holds the
-/// two equal.
+/// action's fields from: `crate::html::FIELD_PREFIX`. A test with both
+/// features on holds the two equal.
 const FIELD_PREFIX: &str = "f.";
 
 /// Lower `node`, at `path`, to web-only markup.
@@ -271,10 +272,11 @@ fn path(root: &TreePath, frames: &[(&[Node], usize)]) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "html")]
     #[test]
     fn the_action_route_field_names_are_autumn_views() {
-        assert_eq!(ACTION_FIELD, autumn_view::html::ACTION_FIELD);
-        assert_eq!(FIELD_PREFIX, autumn_view::html::FIELD_PREFIX);
+        assert_eq!(ACTION_FIELD, crate::html::ACTION_FIELD);
+        assert_eq!(FIELD_PREFIX, crate::html::FIELD_PREFIX);
     }
 
     #[test]
