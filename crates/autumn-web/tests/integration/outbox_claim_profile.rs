@@ -229,7 +229,7 @@ async fn outbox_claim_profile() {
         app = app.outbox_handler(topic, move |_, message: OutboxMessage| {
             let handled = handled.clone();
             async move {
-                handled.lock().unwrap().push(message.id);
+                handled.lock().unwrap().push(message.id.into_string());
                 Ok(())
             }
         });

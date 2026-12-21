@@ -71,6 +71,7 @@ pub struct ScopedItem {
     #[id]
     pub id: i64,
     pub name: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[default]
     pub deleted_at: Option<civil::DateTime>,
@@ -85,6 +86,7 @@ pub struct AuditItem {
     #[id]
     pub id: i64,
     pub name: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[default]
     pub deleted_at: Option<civil::DateTime>,

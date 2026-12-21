@@ -186,6 +186,7 @@ mod sqlite {
             .write(&mut conn, aggregate, topic, &payload)
             .await
             .unwrap()
+            .into_string()
     }
 
     /// Insert a row with no topic check, as a replica with other handlers can.
@@ -458,7 +459,7 @@ mod sqlite {
 
     #[tokio::test]
     async fn handler_sees_its_message_id_and_a_panic_is_a_failure() {
-        let seen = Arc::new(Mutex::new(None::<String>));
+        let seen = Arc::new(Mutex::new(None::<OutboxMessageId>));
         let mut handlers = OutboxHandlers::default();
         handlers.insert("id", {
             let seen = seen.clone();
@@ -477,7 +478,10 @@ mod sqlite {
         write(&fx, "b", "boom", serde_json::json!({})).await;
         assert_eq!(drain(&fx.state, 100).await.unwrap(), 2);
 
-        assert_eq!(seen.lock().unwrap().as_deref(), Some(id.as_str()));
+        assert_eq!(
+            seen.lock().unwrap().as_ref().map(OutboxMessageId::as_str),
+            Some(id.as_str())
+        );
         assert_eq!(current_message_id(), None);
         assert_eq!(
             count(&fx, "topic = 'boom' AND last_error LIKE '%panicked%'").await,
@@ -490,10 +494,15 @@ mod sqlite {
         let fx = fixture(OutboxConfig::default(), OutboxHandlers::default()).await;
         let mut conn = fx.state.pool().unwrap().get().await.unwrap();
         let ledger = Inbox::new("ledger");
-        assert!(!ledger.seen(&mut conn, "m1").await.unwrap());
-        assert!(ledger.seen(&mut conn, "m1").await.unwrap());
-        assert!(!Inbox::new("audit").seen(&mut conn, "m1").await.unwrap());
-        assert!(!ledger.seen(&mut conn, "m2").await.unwrap());
+        assert!(!ledger.seen(&mut conn, &"m1".into()).await.unwrap());
+        assert!(ledger.seen(&mut conn, &"m1".into()).await.unwrap());
+        assert!(
+            !Inbox::new("audit")
+                .seen(&mut conn, &"m1".into())
+                .await
+                .unwrap()
+        );
+        assert!(!ledger.seen(&mut conn, &"m2".into()).await.unwrap());
     }
 
     #[tokio::test]
@@ -706,7 +715,7 @@ mod sqlite {
         };
         let fx = fixture(config, handlers).await;
         let mut conn = fx.state.pool().unwrap().get().await.unwrap();
-        assert!(!Inbox::new("c").seen(&mut conn, "m").await.unwrap());
+        assert!(!Inbox::new("c").seen(&mut conn, &"m".into()).await.unwrap());
         drop(conn);
         tokio::time::sleep(Duration::from_millis(5)).await;
         assert_eq!(purge(&fx.state).await.unwrap().1, 1);

@@ -52,6 +52,7 @@ pub struct CtsWidget {
     #[id]
     pub id: i64,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
     pub label: String,
 }

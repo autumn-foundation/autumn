@@ -73,7 +73,7 @@ async fn test_webhook_outbound_lifecycle() {
 
     // 3. Create a webhook subscription for topic "order.created"
     let sub = WebhookSubscription {
-        id: "sub_123".to_owned(),
+        id: "sub_123".into(),
         target_url: "http://mock-receiver/webhooks/orders".to_owned(),
         event_topics: vec!["order.created".to_owned()],
         secret: "my_webhook_signing_secret_32_bytes!!".to_owned(),
@@ -170,7 +170,7 @@ async fn test_webhook_outbound_retries_and_dlq() {
     job::start_runtime(vec![job_info], state, &shutdown, &config, true).unwrap();
 
     let sub = WebhookSubscription {
-        id: "sub_retry".to_owned(),
+        id: "sub_retry".into(),
         target_url: "http://mock-receiver/webhooks/fail".to_owned(),
         event_topics: vec!["retry.topic".to_owned()],
         secret: "my_webhook_signing_secret_32_bytes!!".to_owned(),
@@ -261,7 +261,7 @@ async fn test_webhook_outbound_failure_caps_deactivation() {
     job::start_runtime(vec![job_info], state, &shutdown, &config, true).unwrap();
 
     let sub = WebhookSubscription {
-        id: "sub_cap".to_owned(),
+        id: "sub_cap".into(),
         target_url: "http://mock-receiver/webhooks/fail_cap".to_owned(),
         event_topics: vec!["cap.topic".to_owned()],
         secret: "my_webhook_signing_secret_32_bytes!!".to_owned(),
@@ -286,7 +286,7 @@ async fn test_webhook_outbound_failure_caps_deactivation() {
         let store = store.clone();
         async move {
             store
-                .get_subscription("sub_cap")
+                .get_subscription(&"sub_cap".into())
                 .await
                 .ok()
                 .flatten()
@@ -296,7 +296,11 @@ async fn test_webhook_outbound_failure_caps_deactivation() {
     .await;
 
     // Verify subscription status is now Failed due to exceeding the cap of 50 failures
-    let updated_sub = store.get_subscription("sub_cap").await.unwrap().unwrap();
+    let updated_sub = store
+        .get_subscription(&"sub_cap".into())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(updated_sub.status, WebhookSubscriptionStatus::Failed);
 
     shutdown.cancel();
@@ -351,7 +355,7 @@ async fn test_webhook_outbound_actuator_endpoints() {
 
     // 2. Dispatch a webhook that will fail permanently (max_attempts = 5) and go to DLQ
     let sub = WebhookSubscription {
-        id: "sub_actuator".to_owned(),
+        id: "sub_actuator".into(),
         target_url: "http://mock-receiver/webhooks/actuator".to_owned(),
         event_topics: vec!["actuator.topic".to_owned()],
         secret: "my_webhook_signing_secret_32_bytes!!".to_owned(),

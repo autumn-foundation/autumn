@@ -79,6 +79,7 @@ pub struct BatchTenantRecord {
     pub id: i64,
     pub name: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

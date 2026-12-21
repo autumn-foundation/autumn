@@ -292,6 +292,47 @@ let row = store.invoice_by_id(&dunning.invoice_id).await?;
 `String` reads with `id.as_str()`. A literal in a test becomes
 `&"inv_1".into()`.
 
+### Outbox and outbound webhooks: message, subscription and delivery ids are typed
+
+**Why:** stage 5b of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md). An
+outbox message id, a webhook subscription id and a delivery log id no longer
+pass for one another.
+
+**You are affected if you implement `OutboundWebhookHandler`, call
+`Inbox::seen` or `current_message_id`, or read or build** an
+`OutboxMessage`, a `WebhookSubscription` or a `WebhookDeliveryLog`. Their
+JSON shape and their columns do not change.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `OutboxMessage::id` | `String` | `outbox::OutboxMessageId` |
+| `outbox::current_message_id()` | `Option<String>` | `Option<OutboxMessageId>` |
+| `Inbox::seen(conn, message_id)` | `&str` | `&OutboxMessageId` |
+| `Outbox::{write, enqueue_job, deliver_mail, dispatch_webhook}`, `WebhookOutboundManager::dispatch_in_tx` return | `String` | `OutboxMessageId` |
+| `WebhookSubscription::id`, `WebhookDeliveryLog::subscription_id` | `String` | `webhook_outbound::WebhookSubscriptionId` |
+| `WebhookDeliveryLog::id` | `String` | `webhook_outbound::WebhookDeliveryId` |
+| `OutboundWebhookHandler::{get_subscription, reset_subscription_failures, reactivate_failed_subscription}` | `&str` | `&WebhookSubscriptionId` |
+| `OutboundWebhookHandler::get_delivery_log` | `&str` | `&WebhookDeliveryId` |
+
+`OutboxMessage::new` still takes a `&str` or a `String`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let sub = WebhookSubscription { id: "sub_1".to_owned(), /* ... */ };
+if Inbox::new("ledger").seen(conn, "m1").await? { /* ... */ }
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let sub = WebhookSubscription { id: "sub_1".into(), /* ... */ };
+if Inbox::new("ledger").seen(conn, &"m1".into()).await? { /* ... */ }
+```
+
+**Automation:** `manual`. The compiler names each site. `seen(conn,
+&message.id)` compiles unchanged.
+
 ### Auth: password digests are `PasswordDigest`
 
 **Why:** an attacker can crack a digest offline if it is in a JSON body or a

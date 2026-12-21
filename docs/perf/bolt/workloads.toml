@@ -187,6 +187,19 @@ dhat_n = 200
 
 [[workload]]
 package = "autumn-web"
+bench = "sync_pg_session"
+features = ["offline-sync"]
+mode = "marginal"
+args = ["--syncs", "{n}"]
+callgrind_n = 100
+dhat_n = 50
+# Needs a TLS-free Postgres with a password over TCP, as a deployed app
+# connects. The bench drops and recreates the autumn_sync_* tables there.
+env = ["DATABASE_URL={BOLT_PG_URL}"]
+ledger = "postgres"
+
+[[workload]]
+package = "autumn-web"
 bench = "experiment_assign"
 mode = "marginal"
 args = ["--assigns", "{n}"]

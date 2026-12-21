@@ -821,6 +821,14 @@ name = "sync_offline_session"
 harness = false
 required-features = ["offline-sync"]
 
+# Offline-sync steady state against the Postgres sync backend: one device
+# pushes two edits and pulls, a second device pulls them. Needs a TLS-free
+# Postgres in DATABASE_URL. See the file header.
+[[bench]]
+name = "sync_pg_session"
+harness = false
+required-features = ["offline-sync", "postgres"]
+
 [[bench]]
 name = "experiment_assign"
 harness = false
