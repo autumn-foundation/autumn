@@ -60,6 +60,16 @@ const WORKSPACE: &[Run] = &[
 /// autumn-web with the Postgres feature set.
 const AUTUMN_WEB: &[Run] = &[
     exit("cargo llvm-cov clean --workspace"),
+    // Build `integration_tests` first and alone, as `test-build` does. Its
+    // rustc peaks at about 13.2 GB, and the hosted runner has 16 GB. Built
+    // beside the lib tests and the other test binaries, the host reclaims
+    // the runner mid-build: exit 143, "The runner has received a shutdown
+    // signal", about 20 minutes in, with no error from cargo. The filter
+    // names no test, so this leg only builds; the leg below reuses the
+    // binary (same package, features and target dir).
+    exit(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --exact build_integration_tests_alone"#,
+    ),
     // `--skip compile_fail::`, the same skip the `test` job uses, for a
     // reason specific to coverage: a trybuild case compiles its fixture
     // as a separate crate in a NESTED cargo process, which this run does
@@ -323,6 +333,14 @@ const DB_IGNORED: &[Run] = &[
     ran(
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored --test-threads=1 outbox_pg::docker::"#,
         "outbox pg",
+    ),
+    // The Postgres topic match of `SqlOutboundWebhookStore::get_subscriptions`
+    // runs only in this Docker test. The rest of `docker_webhook_store` stays
+    // out (see the leg above), so the test is named and counted.
+    ran_exactly(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored --exact integration::outbox_pg::docker_webhook_store::pg_sql_webhook_store_reads_only_the_topics_subscriptions"#,
+        "webhook dispatch topic pg",
+        1,
     ),
     // Issue #3061: the Postgres side of the database idempotency store
     // runs only in these Docker tests, the `--lib` pg_tests and the

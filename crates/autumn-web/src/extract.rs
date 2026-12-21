@@ -808,11 +808,16 @@ impl<'a> MultipartField<'a> {
         'a: 'b,
     {
         let key = key.into();
-        // Prefer the sniffed type; the client header is used only when nothing was sniffed.
+        // Prefer the sniffed type; the client header is used only when nothing was sniffed,
+        // and only in a form every reader parses to the same type.
         let content_type = self
             .sniffed_content_type
             .map(str::to_owned)
-            .or_else(|| self.inner.content_type().map(str::to_owned))
+            .or_else(|| {
+                self.inner
+                    .content_type()
+                    .map(|raw| crate::storage::served_content_type(raw).into_owned())
+            })
             .unwrap_or_else(|| "application/octet-stream".to_owned());
 
         let prefix = if self.prefix.is_empty() {

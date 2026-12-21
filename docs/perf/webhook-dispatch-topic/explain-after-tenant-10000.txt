@@ -1,0 +1,18 @@
+### topic: t17.order.created
+                                                                                                                           QUERY PLAN                                                                                                                            
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=906.30..918.22 rows=4768 width=233) (actual time=7.512..7.513 rows=1 loops=1)
+   Output: id, target_url, event_topics, secret, status, consecutive_failures
+   Sort Key: autumn_webhook_subscriptions.id
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=340
+   ->  Seq Scan on public.autumn_webhook_subscriptions  (cost=0.00..615.00 rows=4768 width=233) (actual time=5.540..7.502 rows=1 loops=1)
+         Output: id, target_url, event_topics, secret, status, consecutive_failures
+         Filter: ((autumn_webhook_subscriptions.status = 'active'::text) AND CASE WHEN (strpos(autumn_webhook_subscriptions.event_topics, '\u0000'::text) > 0) THEN true ELSE ((autumn_webhook_subscriptions.event_topics)::jsonb @> jsonb_build_array($1)) END)
+         Rows Removed by Filter: 9999
+         Buffers: shared hit=340
+ Query Identifier: -3316896709657551428
+ Planning Time: 0.006 ms
+ Execution Time: 7.550 ms
+(13 rows)
+
