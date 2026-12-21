@@ -1,13 +1,13 @@
 error[E0277]: a ledgered `tenant_scoped` repository needs `tenant_id: String` or `TenantId`, not `std::option::Option<std::string::String>`
-  --> tests/compile-fail/repository_ledgered_nullable_tenant.rs:30:1
+  --> tests/compile-fail/repository_ledgered_nullable_tenant.rs:31:1
    |
-30 | / #[autumn_web::repository(
-31 | |     LedgeredNullableTenantNote,
-32 | |     table = "ledgered_nullable_tenant_notes",
-33 | |     tenant_scoped,
-34 | |     soft_delete,
-35 | |     ledgered = true
-36 | | )]
+31 | / #[autumn_web::repository(
+32 | |     LedgeredNullableTenantNote,
+33 | |     table = "ledgered_nullable_tenant_notes",
+34 | |     tenant_scoped,
+35 | |     soft_delete,
+36 | |     ledgered = true
+37 | | )]
    | |__^ the tenant column of a ledgered model must not be nullable
    |
    = help: the trait `LedgerTenantColumn` is not implemented for `std::option::Option<std::string::String>`

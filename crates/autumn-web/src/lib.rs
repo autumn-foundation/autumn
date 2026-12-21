@@ -165,6 +165,7 @@ mod hashing;
 mod media_type; // Case-insensitive media-type match shared by the form gates (#3267).
 #[cfg(test)]
 pub(crate) mod test_urls;
+mod typed_id; // The shared string-id newtype macro (ADR 0061).
 /// The edge capsule's read lane (issue #1790), re-exported from `autumn-edge`.
 ///
 /// [`EdgeRoute`](autumn_edge::EdgeRoute), [`EdgeCache`](autumn_edge::EdgeCache),
@@ -986,12 +987,29 @@ macro_rules! __if_postgres {
 /// This module is semver-exempt. Do not use it directly.
 #[doc(hidden)]
 pub mod __private {
+    // The dependencies `__string_id!` names, so a crate that declares an id
+    // needs none of them itself.
+    #[cfg(feature = "db")]
+    pub use ::diesel;
+    pub use ::inventory;
+    pub use ::serde;
+    pub use ::serde_json;
+
     /// The current tenant as a `String`, for generated code that compares it
     /// with a `String` column.
     #[must_use]
     pub fn current_tenant_string() -> Option<String> {
         crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string)
     }
+
+    /// `#[model]` calls this for a `tenant_id: String` or
+    /// `tenant_id: Option<String>` field, so the build warns at the field.
+    #[deprecated(
+        since = "0.13.0",
+        note = "declare `tenant_id: autumn_web::tenancy::TenantId` (or \
+                `Option<TenantId>`); a `String` tenant_id goes away in a later release"
+    )]
+    pub const fn string_tenant_id_field() {}
     #[cfg(feature = "db")]
     pub use crate::db::is_retryable_txn_error;
     #[cfg(feature = "db")]

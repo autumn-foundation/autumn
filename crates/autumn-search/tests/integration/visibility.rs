@@ -20,6 +20,7 @@ use autumn_search::{
     HashingEmbedder, MemorySearchBackend, SearchClient, SearchError, SearchFilter,
     SearchVisibility, TenantVisibility,
 };
+use autumn_web::auth::UserId;
 use autumn_web::authorization::PolicyContext;
 use autumn_web::pagination::PageRequest;
 
@@ -84,7 +85,7 @@ impl SearchVisibility for OwnerVisibility {
         _index: &'a str,
     ) -> autumn_search::BoxFuture<'a, Result<SearchFilter, SearchError>> {
         Box::pin(async move {
-            Ok(match ctx.user_id.as_deref() {
+            Ok(match ctx.user_id.as_ref().map(UserId::as_str) {
                 Some("alice") => SearchFilter::default().allow_ids([1_i64]),
                 Some("bob") => SearchFilter::default().allow_ids([2_i64]),
                 // Anonymous sees nothing — fail closed, exactly like `Scope`'s

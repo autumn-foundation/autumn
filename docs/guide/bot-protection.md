@@ -342,9 +342,11 @@ supply `secret_key` in production or set `dev_bypass = true` in development.
 
 Implement [`CaptchaProvider`] to integrate any third-party CAPTCHA service:
 
-```rust,no_run
+```rust
 use std::{future::Future, pin::Pin, sync::Arc};
+
 use autumn_web::security::captcha::{BotProtectionLayer, CaptchaProvider};
+use autumn_web::{Markup, html};
 
 struct MyProvider;
 
@@ -356,21 +358,27 @@ impl CaptchaProvider for MyProvider {
         })
     }
 
-    fn form_field_name(&self) -> &str {
+    fn form_field_name(&self) -> &'static str {
         "my-captcha-token"
     }
 
-    #[cfg(feature = "maud")]
-    fn widget_markup(&self, site_key: &str) -> maud::Markup {
-        maud::html! {
+    fn widget_markup(&self, site_key: &str) -> Markup {
+        html! {
             div data-my-captcha=(site_key) {}
             script src="https://example.com/captcha.js" {}
         }
     }
 }
 
-let layer = BotProtectionLayer::new(Arc::new(MyProvider));
+fn bot_protection() -> BotProtectionLayer {
+    BotProtectionLayer::new(Arc::new(MyProvider))
+}
 ```
+
+`widget_markup` is required while autumn-web's `maud` feature is on, and it
+is on by default. Do not put `#[cfg(feature = "maud")]` on your copy: that
+attribute reads your crate's features, not autumn-web's, so it removes the
+method and the impl fails with `E0046`.
 
 Pass the layer to `AppBuilder::layer` (or `TestApp::layer` in tests) and it
 plugs straight into the middleware stack.

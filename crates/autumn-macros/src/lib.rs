@@ -33,6 +33,9 @@
 //! argument naming the extern-prelude identifier to use instead, e.g.
 //! `#[get("/x", crate = "autumn_web_05")]`.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 mod api_doc;
 mod authorize;
 mod cached;

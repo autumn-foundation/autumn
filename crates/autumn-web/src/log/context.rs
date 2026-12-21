@@ -71,7 +71,7 @@ pub struct LogFields {
     pub request_id: Option<String>,
     /// Authenticated user id, when the request is authenticated.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub user_id: Option<String>,
+    pub user_id: Option<crate::auth::UserId>,
     /// Resolved tenant id, when multi-tenancy is active.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<crate::tenancy::TenantId>,
@@ -132,7 +132,7 @@ impl ContextRequestId {
 #[derive(Default)]
 struct Inner {
     request_id: Option<ContextRequestId>,
-    user_id: Option<String>,
+    user_id: Option<crate::auth::UserId>,
     tenant_id: Option<crate::tenancy::TenantId>,
     fields: BTreeMap<String, String>,
 }
@@ -189,7 +189,7 @@ impl LogContext {
     ///
     /// Also records `user_id` on the attached request span (if any) so it
     /// surfaces in standard log output for every event in the request.
-    pub fn set_user_id(&self, user_id: impl Into<String>) {
+    pub fn set_user_id(&self, user_id: impl Into<crate::auth::UserId>) {
         let user_id = user_id.into();
         self.span
             .record("user_id", tracing::field::display(&user_id));
@@ -357,7 +357,7 @@ pub fn with_log_field(key: impl Into<String>, value: impl Into<String>) {
 ///
 /// Also records `user_id` on the request span so it surfaces in standard log
 /// output. No-op when called outside of a request.
-pub fn set_user_id(user_id: impl Into<String>) {
+pub fn set_user_id(user_id: impl Into<crate::auth::UserId>) {
     if let Some(ctx) = current() {
         ctx.set_user_id(user_id);
     }
@@ -485,7 +485,10 @@ mod tests {
             set_user_id("42");
             set_tenant_id("acme");
             let snap = snapshot().unwrap();
-            assert_eq!(snap.user_id.as_deref(), Some("42"));
+            assert_eq!(
+                snap.user_id.as_ref().map(crate::auth::UserId::as_str),
+                Some("42")
+            );
             assert_eq!(snap.tenant_id, Some(crate::tenancy::TenantId::new("acme")));
         })
         .await;
@@ -533,7 +536,10 @@ mod tests {
 
             let snap = snapshot().unwrap();
             assert_eq!(snap.request_id.as_deref(), Some("real-req"));
-            assert_eq!(snap.user_id.as_deref(), Some("real-user"));
+            assert_eq!(
+                snap.user_id.as_ref().map(crate::auth::UserId::as_str),
+                Some("real-user")
+            );
             assert!(!snap.fields.contains_key("request_id"));
             assert!(!snap.fields.contains_key("user_id"));
             assert!(!snap.fields.contains_key("tenant_id"));
@@ -600,7 +606,7 @@ mod tests {
         fields.insert("order_id".to_owned(), "A-1".to_owned());
         let f = LogFields {
             request_id: Some("r".to_owned()),
-            user_id: Some("42".to_owned()),
+            user_id: Some("42".into()),
             tenant_id: None,
             fields,
         };

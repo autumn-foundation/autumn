@@ -209,7 +209,7 @@ fn digest_columns_round_trip_through_sqlite() {
 
 #[test]
 fn api_token_debug_hides_the_value() {
-    let token = ApiToken("user:42-secret-principal".to_owned());
+    let token = ApiToken("user:42-secret-principal".into());
     let debug = format!("{token:?}");
     assert!(!debug.contains("user:42-secret-principal"), "{debug}");
     assert_eq!(debug, "ApiToken(<redacted>)");

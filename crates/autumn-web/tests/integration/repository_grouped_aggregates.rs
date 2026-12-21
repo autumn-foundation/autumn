@@ -76,6 +76,7 @@ pub struct AggTenantEvent {
     pub kind: String,
     pub amount: i64,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

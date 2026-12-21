@@ -454,8 +454,10 @@ pub(super) fn parse_repo_args(attr: TokenStream) -> syn::Result<RepoConfig> {
                 scope,
             });
             Ok(())
-        } else if meta.path.get_ident().is_some() && model_name.is_none() {
-            model_name = Some(meta.path.get_ident().unwrap().clone());
+        } else if model_name.is_none()
+            && let Some(ident) = meta.path.get_ident()
+        {
+            model_name = Some(ident.clone());
             Ok(())
         } else {
             Err(meta.error(

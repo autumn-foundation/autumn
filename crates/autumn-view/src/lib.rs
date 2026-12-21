@@ -13,6 +13,10 @@
 //! | HTML and htmx, through autumn-ui's widgets | `html` | `html` |
 //! | JSON for a native client | `wire` | `wire` |
 //!
+//! With the `constela` feature, `constela` lowers a Constela document a
+//! language model wrote to a [`View`], so generated UI reaches every renderer
+//! above.
+//!
 //! An action returns an [`ActionOutcome`]: the regions it changed and the
 //! [`Effect`]s it asks the client for. The web gets the regions as htmx
 //! out-of-band swaps; a native client replaces the subtrees under their keys.
@@ -44,6 +48,8 @@
 //! ```
 
 #![forbid(unsafe_code)]
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub mod action;
 pub mod headless;
@@ -52,12 +58,14 @@ pub mod outcome;
 pub mod token;
 pub mod view;
 
+#[cfg(feature = "constela")]
+pub mod constela;
 #[cfg(feature = "html")]
 pub mod html;
 #[cfg(feature = "wire")]
 pub mod wire;
 
-pub use action::{Action, ActionError, ActionRef};
+pub use action::{Action, ActionError, ActionRef, DEFAULT_ACTION_PATH};
 pub use key::{Key, KeyError};
 pub use outcome::{ActionOutcome, Effect, Replaced};
 pub use token::{Level, Space, Tone, Variant};

@@ -3,12 +3,13 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use autumn_web::auth::UserId;
 use autumn_web::webhook::WebhookEndpointConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::error::BillingError;
 use crate::event::{BillingEvent, SubscriptionSnapshot};
-use crate::model::ProviderId;
+use crate::model::{CustomerId, ProviderId};
 
 /// Boxed future returned by provider calls.
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, BillingError>> + Send + 'a>>;
@@ -39,12 +40,12 @@ impl HostedSession {
 #[non_exhaustive]
 pub struct CustomerRequest {
     /// Local customer id. Sent as provider metadata.
-    pub local_customer_id: String,
+    pub local_customer_id: CustomerId,
     /// Application user id. Sent as provider metadata. Always the raw
     /// session id, even under Autumn's tenancy feature — `customer_for`
     /// strips any tenant scoping before building this request, since a
     /// provider is outside Autumn's own tenant boundary.
-    pub user_id: String,
+    pub user_id: UserId,
     /// Email, when known.
     pub email: Option<String>,
 }
@@ -52,7 +53,7 @@ pub struct CustomerRequest {
 impl CustomerRequest {
     /// Build a request.
     #[must_use]
-    pub fn new(local_customer_id: impl Into<String>, user_id: impl Into<String>) -> Self {
+    pub fn new(local_customer_id: impl Into<CustomerId>, user_id: impl Into<UserId>) -> Self {
         Self {
             local_customer_id: local_customer_id.into(),
             user_id: user_id.into(),
@@ -75,7 +76,7 @@ pub struct CheckoutRequest {
     /// Provider customer id.
     pub provider_customer_id: ProviderId,
     /// Local customer id. Sent to the provider as the checkout reference.
-    pub local_customer_id: String,
+    pub local_customer_id: CustomerId,
     /// Provider price id to subscribe to.
     pub provider_price_id: ProviderId,
     /// Seat quantity.
@@ -91,7 +92,7 @@ impl CheckoutRequest {
     #[must_use]
     pub fn new(
         provider_customer_id: impl Into<ProviderId>,
-        local_customer_id: impl Into<String>,
+        local_customer_id: impl Into<CustomerId>,
         provider_price_id: impl Into<ProviderId>,
         success_url: impl Into<String>,
         cancel_url: impl Into<String>,

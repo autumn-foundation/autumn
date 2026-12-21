@@ -61,6 +61,7 @@ pub struct LedgerTenantNote {
     #[id]
     pub id: i64,
     pub body: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[default]
     pub deleted_at: Option<civil::DateTime>,

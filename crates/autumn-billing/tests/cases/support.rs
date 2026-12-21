@@ -12,7 +12,9 @@ use autumn_billing::provider::{
     CheckoutRequest, CustomerRequest, HostedSession, PaymentAttemptOutcome, PortalRequest,
     ProviderFuture,
 };
-use autumn_billing::{BillingEvent, ProviderId, StripeProvider};
+use autumn_billing::{
+    BillingEvent, CustomerId, InvoiceId, ProviderId, StripeProvider, SubscriptionId,
+};
 use autumn_web::config::AutumnConfig;
 use autumn_web::test::{TestApp, TestClient};
 use autumn_web::time::{SignedDuration, Timestamp};
@@ -658,9 +660,9 @@ impl BillingStore for FailingStore {
 
     fn customer_by_id<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a CustomerId,
     ) -> autumn_billing::store::StoreFuture<'a, Option<autumn_billing::Customer>> {
-        delegate!(self, customer_by_id, id)
+        delegate!(self, customer_by_id, &id.into())
     }
 
     fn customer_by_user<'a>(
@@ -679,11 +681,11 @@ impl BillingStore for FailingStore {
 
     fn relink_customer<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a CustomerId,
         user_id: String,
         now: Timestamp,
     ) -> autumn_billing::store::StoreFuture<'a, Option<autumn_billing::Customer>> {
-        delegate!(self, relink_customer, id, user_id, now)
+        delegate!(self, relink_customer, &id.into(), user_id, now)
     }
 
     fn upsert_subscription(
@@ -695,9 +697,9 @@ impl BillingStore for FailingStore {
 
     fn subscription_by_id<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a SubscriptionId,
     ) -> autumn_billing::store::StoreFuture<'a, Option<Subscription>> {
-        delegate!(self, subscription_by_id, id)
+        delegate!(self, subscription_by_id, &id.into())
     }
 
     fn subscription_by_provider_id<'a>(
@@ -709,18 +711,18 @@ impl BillingStore for FailingStore {
 
     fn subscriptions_for_customer<'a>(
         &'a self,
-        customer_id: &'a str,
+        customer_id: &'a CustomerId,
     ) -> autumn_billing::store::StoreFuture<'a, Vec<Subscription>> {
-        delegate!(self, subscriptions_for_customer, customer_id)
+        delegate!(self, subscriptions_for_customer, &customer_id.into())
     }
 
     fn set_subscription_status<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a SubscriptionId,
         status: SubscriptionStatus,
         now: Timestamp,
     ) -> autumn_billing::store::StoreFuture<'a, Option<Subscription>> {
-        delegate!(self, set_subscription_status, id, status, now)
+        delegate!(self, set_subscription_status, &id.into(), status, now)
     }
 
     fn upsert_invoice(
@@ -733,9 +735,9 @@ impl BillingStore for FailingStore {
 
     fn invoice_by_id<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a InvoiceId,
     ) -> autumn_billing::store::StoreFuture<'a, Option<autumn_billing::Invoice>> {
-        delegate!(self, invoice_by_id, id)
+        delegate!(self, invoice_by_id, &id.into())
     }
 
     fn invoice_by_provider_id<'a>(
@@ -754,18 +756,24 @@ impl BillingStore for FailingStore {
 
     fn dunning_by_invoice<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
     ) -> autumn_billing::store::StoreFuture<'a, Option<autumn_billing::DunningAttempt>> {
-        delegate!(self, dunning_by_invoice, invoice_id)
+        delegate!(self, dunning_by_invoice, &invoice_id.into())
     }
 
     fn claim_dunning_attempt<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
         attempt: i64,
         now: Timestamp,
     ) -> autumn_billing::store::StoreFuture<'a, bool> {
-        delegate!(self, claim_dunning_attempt, invoice_id, attempt, now)
+        delegate!(
+            self,
+            claim_dunning_attempt,
+            &invoice_id.into(),
+            attempt,
+            now
+        )
     }
 
     fn open_dunning(
@@ -776,14 +784,14 @@ impl BillingStore for FailingStore {
 
     fn open_dunning_for_subscription<'a>(
         &'a self,
-        subscription_id: &'a str,
+        subscription_id: &'a SubscriptionId,
     ) -> autumn_billing::store::StoreFuture<'a, Vec<autumn_billing::DunningAttempt>> {
-        delegate!(self, open_dunning_for_subscription, subscription_id)
+        delegate!(self, open_dunning_for_subscription, &subscription_id.into())
     }
 
     fn settle_dunning<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
         expected_attempt: i64,
         from: &'a [autumn_billing::DunningState],
         row: autumn_billing::DunningAttempt,
@@ -791,7 +799,7 @@ impl BillingStore for FailingStore {
         delegate!(
             self,
             settle_dunning,
-            invoice_id,
+            &invoice_id.into(),
             expected_attempt,
             from,
             row

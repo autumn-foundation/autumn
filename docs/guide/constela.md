@@ -57,8 +57,8 @@ describe a renderable UI is malformed input, the same class of fault a
 ## The pipeline
 
 ```text
- JSON  ──parse──▶  Program  ──validate──▶  Document  ──render──▶  Markup
-        limits              references,               escaping,
+ JSON  ──parse──▶  Program  ──validate──▶  Document  ──evaluate──▶  EvaluatedUi  ──write──▶  Markup
+        limits              references,               policy,                   escaping
         depth               allowlists,               id prefixing,
         size                shapes                    render limits
 ```
@@ -68,6 +68,14 @@ and `from_program`, for a `Program` you already have — go through validation,
 and there is no third, so holding a `Document` is a proof that the checks ran. A
 function taking one never has to ask whether the names in it resolve or whether
 its tags are allowed.
+
+`Document::render` runs the last two. `Document::evaluate` stops after the
+first: it returns the evaluated tree (`constela::tree`), with every loop,
+branch and component expanded and every check made, and the same diagnostics a
+render gives. An element in it holds its final tag and attribute values and
+its event bindings, structured: event, action name and payload JSON.
+`EvaluatedUi::to_rendered` writes the tree, byte for byte as `render` does.
+Read the tree to render a document somewhere other than a browser.
 
 ## The safety guarantee
 
@@ -98,10 +106,11 @@ otherwise. Four **independent** controls are applied, all of them:
    Literal URLs are checked during validation, and **every computed URL is
    checked again at render time**, where its value is finally known.
 4. **Text is escaped, never interpolated.** Every byte of document-derived
-   output goes through one of the renderer's two escape functions — one for
-   text, one for attribute values, which are always written inside double
-   quotes. Tag and attribute *names* are only ever written after passing the
-   allowlists above, so they are fixed strings from a fixed set. There is no
+   output goes through the serializer's escape function, which escapes
+   `&`, `<`, `>`, `"` and `'` in text and attribute values alike; attribute
+   values are always written inside double quotes. Tag and attribute *names*
+   are only ever written after passing the allowlists above, so they are
+   fixed strings from a fixed set. There is no
    other path from a document to the page: the one node that yields markup
    rather than text, `markdown`, is rendered through
    `markdown::render_user_content` — the same allowlist sanitizer the
@@ -329,6 +338,187 @@ Continuing past the `fetch` would write `null` over whatever `data` held. So
 dispatch stops, hands back the effects it reached, and leaves the rest of the
 action to whoever performs them.
 
+## Rendering through autumn-view
+
+**Experimental** (ADR 0060, amendments 1 and 2). `Document::render` writes
+HTML. An app that draws the same screen in a native client, or tests it
+without a browser, renders through [autumn-view](../adr/0060-autumn-view-semantic-ui.md)
+instead: the `constela` feature of the unpublished autumn-view crate lowers
+an `EvaluatedUi` to an `autumn_view::View`, which renders as HTML through
+autumn-ui, as a headless test `Screen`, and as JSON for a native client.
+The feature turns on `wire` and autumn-web's `constela` module, not the
+`html` renderer. An app that renders the view as HTML turns `html` on too,
+as `examples/view-tasks/web` does (`features = ["html", "wire", "constela"]`).
+
+```text
+ JSON ─parse─▶ Document ─evaluate─▶ EvaluatedUi ─lower─▶ View ─▶ HTML, Screen, JSON
+                  │
+                  └─check─▶ every lowering fault, at JSON paths
+```
+
+```rust
+use autumn_view::{Key, Variant, region};
+use autumn_view::constela::{Allowlist, Lowering, Offer};
+use autumn_web::constela::{ConstelaError, RenderContext};
+
+// Once, at startup: what a generated page may ask the app to do.
+let actions = Allowlist::new()
+    .offer(Offer::new("toggle", TaskAction::TOGGLE)?)?
+    .offer(Offer::new("clearDone", TaskAction::CLEAR_DONE)?.variant(Variant::Secondary))?;
+
+// Per request.
+let ui = document.evaluate(&RenderContext { state, ..RenderContext::default() })?;
+let view = Lowering::new(&actions)
+    .host("task-summary", |_| Ok(summary(&tasks)))?
+    .lower(&ui)
+    .map_err(ConstelaError::from)?; // a 422 with the repair JSON
+let page = region(Key::new("generated")?, view);
+```
+
+`examples/view-tasks` serves this page at `/generated`, with its action route
+at `/generated/action`.
+
+### What lowers to what
+
+| Evaluated node | When | Becomes |
+|---|---|---|
+| text | blank, between blocks | dropped |
+| text | otherwise | `Text` |
+| element with `data-view` | a built-in or registered host | that host's view |
+| `h1`, `h2`, `h3` | text only, plain | `Heading` |
+| `p` | text only, plain | `Text`, toned by `data-view-tone` (`default`, `muted`) |
+| `a` | text only, `href` a path on this app, plain | `Link` |
+| `button` | one click binding, text only, plain | `Button`, through the allowlist |
+| `div` | plain | its children: one as itself, several in a `Stack` |
+| island | | its children, in place |
+| markdown, any other element | | `Raw`: Constela's own markup, web only |
+
+*Plain* means no event binding, no `ref`, and no attribute but `class` and
+`data-view-*` (a button may also carry `type` and `disabled`, a link `href`).
+Anything else, such as an `aria-label` or an `id`, keeps its meaning only as
+HTML, so the element lowers whole to `Raw`. A `section`, a table, a form
+control and `h4` to `h6` lower to `Raw` too. Call
+`Lowering::require_portable` to refuse `Raw` instead, so the page draws on
+every renderer.
+
+`Raw` is scanned before it is built, and refused when it holds something that
+would mean more than markup:
+
+- an event binding (`view.binding_unlowered`) or a `data-view` marker
+  (`view.inside_raw`);
+- an id, an id reference, or a URL fragment in the `view-` namespace
+  autumn-view writes its own ids in (`view.id_namespace`). The fragment is
+  checked in every URL attribute and every markdown link, after `/path`,
+  `?query` or on its own, as written and percent-decoded;
+- markup that would submit a request (`view.form_submit`): an `action` or
+  `formaction`, a form whose method is not `get` or `dialog`, or a field named
+  `_action` or `f.*` like the action route's. A search form that only
+  navigates stays.
+
+### Host components
+
+A document asks for layout with a `data-view` attribute. Props are
+`data-view-<prop>` attributes, so they are strings. Constela allows these
+attributes and no script on an Autumn page reads them, so the document stays
+valid upstream (where the markers are inert) and renders through
+`Document::render` as plain elements.
+
+| `data-view` | Props | Children | Becomes |
+|---|---|---|---|
+| `stack`, `row` | `gap`: `none` `xs` `sm` `md` `lg` `xl` (default `md`) | any | `Stack`, `Row` |
+| `card` | `title` (optional) | the body | `Card` |
+| `list` | `key` (required) | only `item` hosts | `List` keyed `<prefix>-<key>` |
+| `item` | `key` (required, unique in its list) | any | one list `Item` |
+| `empty` | `title`, `body` (required) | none | `Empty` |
+
+`region` and `footer` are reserved. Any other name must be registered by the
+app with `Lowering::host`: a closure that receives a `Host` (the name, its
+props, its children already lowered, and its own bindings already resolved
+through the allowlist) and returns a `View`. The closure is built per request,
+so it can borrow request data. Props are document text: a host that writes one
+into a `View::Raw` chooses to write untrusted text as markup.
+
+To draw a bound action as a button, take it with `Host::offer("click")` and
+call `HostAction::button(label)`: the button gets the offer's variant and label
+where the offer fixes them, and `label` and `Primary` where it does not. A host
+view that carries a bound action on a button without the variant or label its
+offer fixes refuses the document with `view.host_offer`, so a host cannot draw
+a destructive offer as a primary button labelled by the document.
+
+A list key gets the lowering's prefix (`gen` by default, `Lowering::key_prefix`
+to change it), so a generated list cannot take the key of a list the app
+renders on the same page. The lowered view holds no region: the app wraps it in
+its own, and an action answers by replacing that region whole.
+
+### Actions go through an allowlist
+
+A document's action names are its own. A button lowers only when the app
+offers its action:
+
+- `Offer::new("toggle", TaskAction::TOGGLE)` maps the document action `toggle`
+  to the app action `task.toggle`. The view's `ActionRef` carries the **app's**
+  name; the document's name never reaches it.
+- The payload must be a JSON object of at most 16 fields whose values are
+  strings, numbers or booleans, in at most 8 KiB. A number is written as JSON
+  writes it.
+- The fields are decoded by the app's own `Action::from_ref`, and the result is
+  written back with `to_ref`. A field the action does not take, or a value it
+  reads differently (`"03"` for `3`), refuses the document.
+- `Offer::variant` and `Offer::label` let the app, not the document, choose the
+  look and the text. A destructive offer must have the app's label, and a
+  document cannot ask for the destructive look itself. Without a variant, the
+  document picks primary, secondary or ghost with `data-view-variant`.
+
+The document still chooses field values, such as which task a button toggles.
+Any client can post those to the action route, so the handler's own
+authorization stays the trust boundary. On the route, decode with
+`Allowlist::decode`: an action the page does not offer is `403`; one that does
+not decode, or is not written the way the app writes it (`01` for `1`, a field
+the action does not take), is `422`. The route then accepts exactly the
+actions a lowered page can carry.
+
+That bounds what the page's bindings and its own action route can do. It
+says nothing of other routes: `Raw` may still hold a link to any page of the
+app, or off it. No markup in `Raw` can submit a form (see above), and a
+request to another route meets that route's own handler and Autumn's CSRF
+check. An app that wants no such markup calls `Lowering::require_portable`.
+
+A binding anywhere it cannot lower refuses the document with
+`view.binding_unlowered`: on an element other than a button or an app host, an
+event other than a click, a second binding on one button, or any binding inside
+`Raw`. It is never stripped. A document's own action steps do not run on this
+path: the offered app action runs instead, through the app's handler.
+
+### Diagnostics
+
+A `LowerError` holds Constela diagnostics, with codes in the `view.*`
+namespace (`autumn_view::constela::codes`). `lower` reports the first fault, at
+a tree path such as `ui.body[0].children[2]`. `check(&document, &lowering)`
+reads the parsed document, every branch of every `if` and the body of every
+`each`, and reports at JSON paths such as
+`view.children[1].props.onClick.action` the faults of five rules: an action
+not offered; a binding on an element that can never carry one (neither a
+button with a click nor an app host); a literal `data-view` naming no host; a
+literal attribute that would submit a request; a portal. Call it once per
+generated document and send the list back to the model, as with validation.
+It does not replace `lower`, which sees the values expressions compute and the
+shape of the tree around each element: a button inside a literal `section`
+passes `check` and is refused by `lower`, since the `section` lowers as
+`Raw`.
+
+`ConstelaError::from(err)` turns a `LowerError` into a `ConstelaError`, which
+Autumn answers with `422` and the repair JSON.
+
+### Bounds
+
+An `Ok` passes `View::check`, nests at most `MAX_VIEW_DEPTH` (20) levels,
+holds at most `MAX_VIEW_NODES` (9 000) nodes, and encodes to at most
+`MAX_VIEW_BYTES` (960 KiB) of JSON, counted as it is written. Each bound sits
+inside `autumn_view::wire::Limits::default()` with room for the page around
+the view: 1 000 nodes, 64 KiB, and a region inside a stack. So a native
+client decodes the app's page and its action outcomes whatever the document
+was. Portals are refused: a lowered view has no place to put them.
+
 ## Limits
 
 Two independent sets, because they bound different things.
@@ -377,6 +567,17 @@ does not copy it, and does not charge the budget. A copy costs about its JSON
 size, for example `set t = state(blob)`. A number or a list shown as text
 costs the text it makes. The module `constela::budget` holds this one
 budget. Each new path that keeps bytes must charge it (issue #2626).
+
+A render builds the evaluated tree before it writes any markup, and the tree
+has its own meter, sized from the two limits above: the most fixed structure
+one node can keep (296 bytes on a 64-bit target) for each node `max_nodes`
+allows, plus four bytes for each byte `max_output_bytes` allows. That is
+about 30 MiB at the defaults. Each node, attribute, event binding and string
+charges the bytes its allocation takes. No construct keeps more than four
+bytes of tree for each byte of markup it writes, beyond its fixed structure,
+so a document inside the node and markup limits is inside the tree's: no
+document that rendered before the tree existed fails because of it, under
+any `RenderLimits`. The proof is on `TreeBytes` in `constela::budget`.
 
 Two more bounds apply at validation. A portal `target` is at most 256 bytes. A
 failed validation reports at most 256 faults (`MAX_DIAGNOSTICS`), and then one
@@ -483,9 +684,42 @@ was dispatched with, and that payload is chosen by the caller. The exception is
 a name the action itself binds with a *later* step's `result` — that is
 unambiguously an ordering mistake, and it is caught.
 
+## Where Autumn diverges from upstream
+
+Upstream Constela is a client runtime. Autumn renders on the server, and on the
+lowered path renders through autumn-view. Every difference, in one place:
+
+| Area | Upstream | Autumn |
+|---|---|---|
+| Expressions and steps | the full language | the server-only subset; `call`, `lambda`, `ref`, `validity`, `import`, `data` and `local` are refused at parse time ([the supported subset](#the-supported-subset)) |
+| Browser-side steps | performed by the runtime | reported as effects, never performed; dispatch stops at the first one ([effects](#effects-are-reported-not-performed)) |
+| Event bindings | run by the runtime | written as `data-constela-on-*` attributes for the app to wire; Autumn ships no client runtime |
+| Script-read `data-*` names | allowed | `data-hx-*`, `data-sse-*`, `data-ws-*`, `data-autumn-*` and `data-webmcp-*` are refused (`policy::SCRIPT_DATA_PREFIXES`) |
+| Element ids | written as given | prefixed with `RenderContext::id_prefix` ([ids](#element-ids-are-prefixed-not-banned)) |
+| Division by zero | `NaN`, `±Infinity` | `null` ([evaluation semantics](#evaluation-semantics)) |
+| `==` on objects and arrays | by reference | structural ([evaluation semantics](#evaluation-semantics)) |
+| `slot` | several per component | at most one per component ([the supported subset](#the-supported-subset)) |
+| `each` keys | reconcile the list | validated, then unused |
+| `suspense`, `errorBoundary` | the fallback while pending or after a throw | the content; the fallback is carried for a client runtime |
+| Islands | hydrated by the runtime | rendered with the strategy as data attributes; hydration is the app's |
+| `data-view` attributes | inert data | host markers on the lowered path |
+| Bindings, lowered | any element, any event | a click on a `button`, or any event on an app host; anything else refuses the document |
+| Actions, lowered | the document's steps | the app action an `Offer` names; the document's steps do not run |
+| Payloads, lowered | any JSON | a flat object of at most 16 scalar fields |
+| `debounce`, `throttle`, lowered | honoured | dropped |
+| Portals, lowered | placed by the runtime | refused |
+| Generic elements and markdown, lowered | rendered | web-only `Raw`, refused when it holds a binding, a host marker, a form that submits, or an id or fragment in the `view-` namespace |
+| Islands, lowered | hydrated | transparent: their content lowers in place |
+| List keys, lowered | the document's | prefixed with the app's key prefix |
+| Regions, lowered | none | none from a document; the app wraps the lowered view in its own |
+
 ## See also
 
 - [Rich text](rich-text.md) — the other untrusted-content path, and the
   allowlist this one is modelled on.
 - `autumn_web::constela::policy` — the tag, attribute and URL allowlists.
 - `crates/autumn-web/tests/integration/constela.rs` — the adversarial corpus.
+- [ADR 0060](../adr/0060-autumn-view-semantic-ui.md) — autumn-view;
+  amendment 1, the lowering this guide's "Rendering through autumn-view"
+  section describes; and amendment 2, which folds it into autumn-view's
+  `constela` feature.

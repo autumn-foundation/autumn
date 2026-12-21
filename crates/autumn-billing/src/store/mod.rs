@@ -14,8 +14,8 @@ use autumn_web::time::Timestamp;
 
 use crate::error::BillingError;
 use crate::model::{
-    Customer, DunningAttempt, DunningState, Invoice, InvoiceStatus, ProviderId, Subscription,
-    SubscriptionStatus,
+    Customer, CustomerId, DunningAttempt, DunningState, Invoice, InvoiceId, InvoiceStatus,
+    ProviderId, Subscription, SubscriptionId, SubscriptionStatus,
 };
 use crate::money::Money;
 use crate::plan::PlanId;
@@ -196,7 +196,7 @@ pub(crate) fn guard_subscription(
 #[non_exhaustive]
 pub struct CustomerUpsert {
     /// Local id used when the row is inserted.
-    pub new_id: String,
+    pub new_id: CustomerId,
     /// Provider name.
     pub provider: String,
     /// Provider customer id (the key).
@@ -213,7 +213,7 @@ impl CustomerUpsert {
     /// Build an upsert.
     #[must_use]
     pub fn new(
-        new_id: impl Into<String>,
+        new_id: impl Into<CustomerId>,
         provider: impl Into<String>,
         provider_customer_id: impl Into<ProviderId>,
         now: Timestamp,
@@ -248,9 +248,9 @@ impl CustomerUpsert {
 #[non_exhaustive]
 pub struct SubscriptionUpsert {
     /// Local id used when the row is inserted.
-    pub new_id: String,
+    pub new_id: SubscriptionId,
     /// Local customer id.
-    pub customer_id: String,
+    pub customer_id: CustomerId,
     /// Provider subscription id (the key).
     pub provider_subscription_id: ProviderId,
     /// Provider price id.
@@ -282,8 +282,8 @@ impl SubscriptionUpsert {
     /// Build an upsert with quantity 1 and no plan, price or period end.
     #[must_use]
     pub fn new(
-        new_id: impl Into<String>,
-        customer_id: impl Into<String>,
+        new_id: impl Into<SubscriptionId>,
+        customer_id: impl Into<CustomerId>,
         provider_subscription_id: impl Into<ProviderId>,
         status: SubscriptionStatus,
         occurred_at: Timestamp,
@@ -366,11 +366,11 @@ impl SubscriptionUpsert {
 #[non_exhaustive]
 pub struct InvoiceUpsert {
     /// Local id used when the row is inserted.
-    pub new_id: String,
+    pub new_id: InvoiceId,
     /// Local customer id.
-    pub customer_id: String,
+    pub customer_id: CustomerId,
     /// Local subscription id.
-    pub subscription_id: Option<String>,
+    pub subscription_id: Option<SubscriptionId>,
     /// Provider subscription id. `None` keeps the stored value.
     pub provider_subscription_id: Option<ProviderId>,
     /// Provider invoice id (the key).
@@ -396,8 +396,8 @@ impl InvoiceUpsert {
     #[must_use]
     #[allow(clippy::too_many_arguments, reason = "every field is required")]
     pub fn new(
-        new_id: impl Into<String>,
-        customer_id: impl Into<String>,
+        new_id: impl Into<InvoiceId>,
+        customer_id: impl Into<CustomerId>,
         provider_invoice_id: impl Into<ProviderId>,
         status: InvoiceStatus,
         amount_due: Money,
@@ -423,7 +423,7 @@ impl InvoiceUpsert {
 
     /// Set the local subscription id.
     #[must_use]
-    pub fn with_subscription(mut self, subscription_id: impl Into<String>) -> Self {
+    pub fn with_subscription(mut self, subscription_id: impl Into<SubscriptionId>) -> Self {
         self.subscription_id = Some(subscription_id.into());
         self
     }
@@ -483,7 +483,7 @@ pub trait BillingStore: Send + Sync + 'static {
     fn upsert_customer(&self, upsert: CustomerUpsert) -> StoreFuture<'_, Customer>;
 
     /// Find by local id.
-    fn customer_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Customer>>;
+    fn customer_by_id<'a>(&'a self, id: &'a CustomerId) -> StoreFuture<'a, Option<Customer>>;
 
     /// Find the customer linked to `user_id`.
     fn customer_by_user<'a>(&'a self, user_id: &'a str) -> StoreFuture<'a, Option<Customer>>;
@@ -521,7 +521,7 @@ pub trait BillingStore: Send + Sync + 'static {
     /// store wanting operator-driven relinking should too.
     fn relink_customer<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a CustomerId,
         user_id: String,
         now: Timestamp,
     ) -> StoreFuture<'a, Option<Customer>> {
@@ -540,7 +540,10 @@ pub trait BillingStore: Send + Sync + 'static {
     ) -> StoreFuture<'_, Write<Subscription>>;
 
     /// Find by local id.
-    fn subscription_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Subscription>>;
+    fn subscription_by_id<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+    ) -> StoreFuture<'a, Option<Subscription>>;
 
     /// Find by provider subscription id.
     fn subscription_by_provider_id<'a>(
@@ -551,13 +554,13 @@ pub trait BillingStore: Send + Sync + 'static {
     /// All subscriptions of a customer, newest `last_event_at` first.
     fn subscriptions_for_customer<'a>(
         &'a self,
-        customer_id: &'a str,
+        customer_id: &'a CustomerId,
     ) -> StoreFuture<'a, Vec<Subscription>>;
 
     /// Set the status without an ordering guard (local decision, e.g. dunning exhausted).
     fn set_subscription_status<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a SubscriptionId,
         status: SubscriptionStatus,
         now: Timestamp,
     ) -> StoreFuture<'a, Option<Subscription>>;
@@ -568,7 +571,7 @@ pub trait BillingStore: Send + Sync + 'static {
     fn upsert_invoice(&self, upsert: InvoiceUpsert) -> StoreFuture<'_, Write<Invoice>>;
 
     /// Find by local id.
-    fn invoice_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Invoice>>;
+    fn invoice_by_id<'a>(&'a self, id: &'a InvoiceId) -> StoreFuture<'a, Option<Invoice>>;
 
     /// Find by provider invoice id.
     fn invoice_by_provider_id<'a>(
@@ -586,7 +589,7 @@ pub trait BillingStore: Send + Sync + 'static {
     fn link_subscription<'a>(
         &'a self,
         provider_subscription_id: &'a ProviderId,
-        subscription_id: &'a str,
+        subscription_id: &'a SubscriptionId,
         now: Timestamp,
     ) -> StoreFuture<'a, ()> {
         let _ = (provider_subscription_id, subscription_id, now);
@@ -601,14 +604,14 @@ pub trait BillingStore: Send + Sync + 'static {
     /// The schedule row for a local invoice id.
     fn dunning_by_invoice<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
     ) -> StoreFuture<'a, Option<DunningAttempt>>;
 
     /// Compare-and-set `Pending` → `Running` when the row's attempt equals
     /// `attempt`. Returns `true` when this caller won.
     fn claim_dunning_attempt<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
         attempt: i64,
         now: Timestamp,
     ) -> StoreFuture<'a, bool>;
@@ -622,7 +625,7 @@ pub trait BillingStore: Send + Sync + 'static {
     /// its own open rows, not read the whole table to find them.
     fn open_dunning_for_subscription<'a>(
         &'a self,
-        subscription_id: &'a str,
+        subscription_id: &'a SubscriptionId,
     ) -> StoreFuture<'a, Vec<DunningAttempt>>;
 
     /// Compare-and-set write of `row`: applied only when the stored row for
@@ -630,7 +633,7 @@ pub trait BillingStore: Send + Sync + 'static {
     /// `true` when the row was written.
     fn settle_dunning<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
         expected_attempt: i64,
         from: &'a [DunningState],
         row: DunningAttempt,

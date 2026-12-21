@@ -115,6 +115,183 @@ let tenant: Option<&str> = document.tenant_id.as_ref().map(TenantId::as_str);
 **Automation:** `manual` — the compiler names each site. `TenantId` has no
 `Deref`, so `as_deref()` becomes `as_ref().map(TenantId::as_str)`.
 
+### Auth: the session user is a `UserId`
+
+**Why:** stage 1 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md). A
+user id no longer passes for any other string, so a call that swaps it with
+another id does not compile.
+
+**You are affected if you read or build** `PolicyContext::user_id`,
+`ImpersonationTarget::user_id`, `ImpersonationState`, `impersonator_id`,
+`audit_actor_id`, `LogFields::user_id` or `ExportManifest::user_id`. Their
+JSON shape does not change. `set_user_id`, `ImpersonationTarget::new` and
+`ExportArchive::new` still take a `&str` or a `String`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `PolicyContext::user_id` | `Option<String>` | `Option<UserId>` |
+| `ImpersonationTarget::user_id()` | `&str` | `&UserId` |
+| `ImpersonationState::{impersonator_id, effective_user_id}` | `String` | `UserId` |
+| `impersonator_id(..)` | `Option<String>` | `Option<UserId>` |
+| `audit_actor_id(session, ..)` | takes `&str`, returns `String` | takes `&UserId`, returns `UserId` |
+| `LogFields::user_id` | `Option<String>` | `Option<UserId>` |
+| `ExportManifest::user_id` | `String` | `UserId` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let me: Option<&str> = ctx.user_id.as_deref();
+let user_id: Option<String> = session.get("user_id").await;
+let actor: String = audit_actor_id(&session, &user_id?).await;
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::auth::UserId;
+
+let me: Option<&str> = ctx.user_id.as_ref().map(UserId::as_str);
+let user_id: Option<UserId> = UserId::from_session(&session, "user_id").await;
+let actor: UserId = audit_actor_id(&session, &user_id?).await;
+```
+
+**Automation:** `manual`. The compiler names each site. `UserId` has no
+`Deref`, so `as_deref()` becomes `as_ref().map(UserId::as_str)`.
+`ctx.user_id_i64()` is unchanged.
+
+### Auth: an API token names a `PrincipalId`
+
+**Why:** stage 2a of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md).
+`issue(principal)` and `revoke(raw_token)` both took a `&str`, so a raw token
+passed where a principal belongs compiled. A `UserId` converts into a
+`PrincipalId`; a service principal (`service:ci`) does not become a user.
+
+**You are affected if you implement `ApiTokenStore`**, or call `issue`,
+`verify`, `list`, `issue_api_token` or `list_api_tokens`, or build or read
+`IssueTokenSpec`, `VerifiedToken`, `TokenMetadata` or `ApiToken`. The
+`api_tokens` table and the JSON shape do not change.
+`InMemoryApiTokenStore::with_token`, `with_scoped_token` and `from_env` still
+take a `&str`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `ApiTokenStore::issue`, `list`; `issue_api_token`, `list_api_tokens` | `principal_id: &str` | `principal_id: &PrincipalId` |
+| `ApiTokenStore::verify` | `Option<String>` | `Option<PrincipalId>` |
+| `IssueTokenSpec::principal_id` | `&'a str` | `&'a PrincipalId` |
+| `VerifiedToken::principal_id`, `TokenMetadata::principal_id` | `String` | `PrincipalId` |
+| `ApiToken` | `ApiToken(pub String)` | `ApiToken(pub PrincipalId)` |
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let raw = issue_api_token(&store, "service:ci").await?;
+async fn whoami(ApiToken(principal): ApiToken) -> String { principal }
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_web::auth::PrincipalId;
+
+let raw = issue_api_token(&store, &PrincipalId::new("service:ci")).await?;
+async fn whoami(ApiToken(principal): ApiToken) -> String { principal.into_string() }
+```
+
+**Automation:** `manual`. The compiler names each site. A custom
+`ApiTokenStore` changes `&'a str` to `&'a PrincipalId` in `issue` and `list`,
+and returns `Option<PrincipalId>` from `verify`.
+
+### Billing: local customer, subscription and invoice ids are typed
+
+**Why:** stage 5 of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md). A
+local id no longer passes for a provider id or for another kind of local id,
+so a call that swaps them does not compile.
+
+**You are affected if you implement `BillingStore`, or read or build** a
+billing record's local ids. Their JSON shape and their columns do not change.
+Every constructor and `with_subscription` still take a `&str` or a `String`.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `Customer::id`, `CustomerUpsert::new_id` | `String` | `CustomerId` |
+| `Subscription::id`, `SubscriptionUpsert::new_id` | `String` | `SubscriptionId` |
+| `Invoice::id`, `InvoiceUpsert::new_id`, `DunningAttempt::invoice_id` | `String` | `InvoiceId` |
+| every `customer_id` field | `String` | `CustomerId` |
+| every local `subscription_id` field | `Option<String>` | `Option<SubscriptionId>` |
+| `CustomerRequest::local_customer_id`, `CheckoutRequest::local_customer_id` | `String` | `CustomerId` |
+| `CustomerRequest::user_id` | `String` | `autumn_web::auth::UserId` |
+| `CheckoutSnapshot::local_customer_ref` | `Option<String>` | `Option<CustomerId>` |
+| `DunningRetryArgs::invoice_id` | `String` | `InvoiceId` |
+| `BillingStore` lookups by a local id | `&str` | `&CustomerId`, `&SubscriptionId` or `&InvoiceId` |
+
+`Customer::user_id` stays a `String`: under tenancy it holds the
+tenant-scoped identity from `gate::scope_identity`, not a bare `UserId`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+fn customer_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Customer>> {
+    /* ... */
+}
+let row = store.invoice_by_id(&dunning.invoice_id).await?;
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+use autumn_billing::CustomerId;
+
+fn customer_by_id<'a>(&'a self, id: &'a CustomerId) -> StoreFuture<'a, Option<Customer>> {
+    /* ... */
+}
+let row = store.invoice_by_id(&dunning.invoice_id).await?;
+```
+
+**Automation:** `manual`. The compiler names each site. A store keyed by
+`String` reads with `id.as_str()`. A literal in a test becomes
+`&"inv_1".into()`.
+
+### Outbox and outbound webhooks: message, subscription and delivery ids are typed
+
+**Why:** stage 5b of [ADR 0061](../adr/0061-typed-ids-beyond-tenant.md). An
+outbox message id, a webhook subscription id and a delivery log id no longer
+pass for one another.
+
+**You are affected if you implement `OutboundWebhookHandler`, call
+`Inbox::seen` or `current_message_id`, or read or build** an
+`OutboxMessage`, a `WebhookSubscription` or a `WebhookDeliveryLog`. Their
+JSON shape and their columns do not change.
+
+| Item | Before | After |
+| --- | --- | --- |
+| `OutboxMessage::id` | `String` | `outbox::OutboxMessageId` |
+| `outbox::current_message_id()` | `Option<String>` | `Option<OutboxMessageId>` |
+| `Inbox::seen(conn, message_id)` | `&str` | `&OutboxMessageId` |
+| `Outbox::{write, enqueue_job, deliver_mail, dispatch_webhook}`, `WebhookOutboundManager::dispatch_in_tx` return | `String` | `OutboxMessageId` |
+| `WebhookSubscription::id`, `WebhookDeliveryLog::subscription_id` | `String` | `webhook_outbound::WebhookSubscriptionId` |
+| `WebhookDeliveryLog::id` | `String` | `webhook_outbound::WebhookDeliveryId` |
+| `OutboundWebhookHandler::{get_subscription, reset_subscription_failures, reactivate_failed_subscription}` | `&str` | `&WebhookSubscriptionId` |
+| `OutboundWebhookHandler::get_delivery_log` | `&str` | `&WebhookDeliveryId` |
+
+`OutboxMessage::new` still takes a `&str` or a `String`.
+
+**Before (`{X.Y}`):**
+
+```rust,ignore
+let sub = WebhookSubscription { id: "sub_1".to_owned(), /* ... */ };
+if Inbox::new("ledger").seen(conn, "m1").await? { /* ... */ }
+```
+
+**After (`{(X+1).0}`):**
+
+```rust,ignore
+let sub = WebhookSubscription { id: "sub_1".into(), /* ... */ };
+if Inbox::new("ledger").seen(conn, &"m1".into()).await? { /* ... */ }
+```
+
+**Automation:** `manual`. The compiler names each site. `seen(conn,
+&message.id)` compiles unchanged.
+
 ### Auth: password digests are `PasswordDigest`
 
 **Why:** an attacker can crack a digest offline if it is in a JSON body or a
@@ -329,6 +506,8 @@ single most valuable section of the guide — keep it factual and short.
 | `error[E0061]: this function takes 2 arguments but 1 was supplied` | `App::run` added a parameter | see [Breaking changes › {Area}] |
 | ``error[E0308]: mismatched types`` (expected `&PasswordDigest`, found `&str`) | `verify_password` call | wrap with `PasswordDigest::new(..)` |
 | ``field `password_digest` holds a secret `PasswordDigest` `` | `#[model]` field | add `#[private]` to the field |
+| ``no method named `as_deref` found for enum `Option<UserId>` `` | `ctx.user_id.as_deref()` | `ctx.user_id.as_ref().map(UserId::as_str)` |
+| ``method `customer_by_id` has an incompatible type for trait`` | a custom `BillingStore` | take `&CustomerId` (and the other typed ids), see [Breaking changes › Billing] |
 
 ## Configuration changes
 

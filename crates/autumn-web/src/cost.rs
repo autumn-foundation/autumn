@@ -529,10 +529,12 @@ impl CostAccountant {
         }
     }
 
-    /// The request total for one tenant key, if it has a request.
+    /// The request total for one tenant key, if it has a request. The key is a
+    /// [`TenantId`](crate::tenancy::TenantId), or a string for the reserved
+    /// keys [`UNATTRIBUTED_TENANT`] and [`OVERFLOW_TENANT`].
     #[must_use]
-    pub fn tenant(&self, tenant: &str) -> Option<TenantCost> {
-        self.lock().requests.tenants.get(tenant).copied()
+    pub fn tenant(&self, tenant: impl AsRef<str>) -> Option<TenantCost> {
+        self.lock().requests.tenants.get(tenant.as_ref()).copied()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Tables> {
@@ -1556,6 +1558,15 @@ mod tests {
         assert_eq!(snapshot.total.requests, 3);
         assert_eq!(snapshot.total.cpu_micros, 450);
         assert_eq!(snapshot.tenants.len(), 2);
+    }
+
+    #[test]
+    fn a_typed_tenant_id_reads_its_own_total() {
+        let accountant = CostAccountant::new(10);
+        let acme = crate::tenancy::TenantId::new("acme");
+        accountant.record(&cost(100, 10, 1).with_tenant(acme.clone()));
+        assert_eq!(accountant.tenant(&acme).map(|t| t.requests), Some(1));
+        assert_eq!(accountant.tenant("acme").map(|t| t.requests), Some(1));
     }
 
     #[test]

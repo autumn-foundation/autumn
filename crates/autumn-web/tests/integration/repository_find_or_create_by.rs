@@ -98,6 +98,7 @@ pub struct FocTenantRecord {
     pub slug: String,
     pub name: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 
@@ -130,6 +131,7 @@ pub struct FocShardedTenantRecord {
     pub slug: String,
     pub name: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

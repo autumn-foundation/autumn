@@ -1,0 +1,7 @@
+test upload_content_type_replay::a_download_of_a_split_type_blob_is_not_served_as_html ... ok
+test upload_content_type_replay::a_blob_already_stored_with_a_split_type_is_not_served_as_html ... ok
+test upload_content_type_replay::browser_essence_matches_chromium ... ok
+test upload_content_type_replay::a_plain_declared_type_is_served_as_declared ... ok
+test upload_content_type_replay::a_linkable_upload_is_not_served_as_html ... ok
+test upload_content_type_replay::an_allow_listed_text_upload_is_not_served_as_html ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s

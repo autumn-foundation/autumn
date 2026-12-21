@@ -175,6 +175,7 @@ pub struct HookedLockTenant {
     pub id: i64,
     pub title: String,
     pub body: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

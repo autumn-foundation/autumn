@@ -9371,6 +9371,26 @@ fn a_field_with_a_reserved_name_gets_no_column_const() {
 }
 
 #[test]
+fn an_etag_field_on_a_lock_version_model_gets_no_column_const() {
+    let generated = column_const_expansion(
+        TokenStream::new(),
+        quote! {
+            pub struct Feed {
+                #[id]
+                pub id: i64,
+                pub etag: Option<String>,
+                #[lock_version]
+                pub lock_version: i32,
+            }
+        },
+    );
+    // `Feed::etag()` is generated for the lock version. A const of that name
+    // is a second definition (E0592).
+    assert!(generated.contains("pub fn etag"), "{generated}");
+    assert!(!generated.contains("pub const etag :"), "{generated}");
+}
+
+#[test]
 fn every_reserved_const_name_is_sorted_and_unique() {
     let names = super::columns::RESERVED_CONST_NAMES;
     let mut sorted = names.to_vec();
@@ -9418,4 +9438,67 @@ fn no_column_const_never_reaches_the_diesel_derives() {
         !generated.contains("no_column_const"),
         "the marker is stripped from every emitted struct: {generated}"
     );
+}
+
+fn tenant_model(ty: &TokenStream, attrs: &TokenStream, field_attrs: &TokenStream) -> String {
+    let input: TokenStream = quote! {
+        #attrs
+        pub struct Note {
+            #[id]
+            pub id: i64,
+            #field_attrs
+            pub tenant_id: #ty,
+        }
+    };
+    model_macro(quote! {}, input).to_string()
+}
+
+#[test]
+fn a_string_tenant_id_calls_the_deprecated_marker() {
+    for ty in [
+        quote! { String },
+        quote! { Option<String> },
+        quote! { std::string::String },
+    ] {
+        let expanded = tenant_model(&ty, &quote! {}, &quote! {});
+        assert!(
+            expanded.contains("string_tenant_id_field"),
+            "{ty}: {expanded}"
+        );
+        assert!(!expanded.contains("allow (deprecated)"), "{ty}: {expanded}");
+    }
+}
+
+#[test]
+fn a_typed_or_non_string_tenant_id_is_not_deprecated() {
+    for ty in [
+        quote! { TenantId },
+        quote! { Option<autumn_web::tenancy::TenantId> },
+        quote! { i64 },
+    ] {
+        let expanded = tenant_model(&ty, &quote! {}, &quote! {});
+        assert!(
+            !expanded.contains("string_tenant_id_field"),
+            "{ty}: {expanded}"
+        );
+    }
+}
+
+#[test]
+fn allow_deprecated_on_the_struct_or_the_field_silences_the_marker() {
+    let allow = quote! { #[allow(deprecated)] };
+    for (attrs, field_attrs) in [(allow.clone(), quote! {}), (quote! {}, allow)] {
+        let expanded = tenant_model(&quote! { String }, &attrs, &field_attrs);
+        let marker = expanded
+            .find("string_tenant_id_field")
+            .expect("the marker is still emitted");
+        let before = &expanded[..marker];
+        let const_at = before.rfind("const _").expect("a const item");
+        assert!(
+            before[..const_at]
+                .trim_end()
+                .ends_with("# [allow (deprecated)]"),
+            "{expanded}"
+        );
+    }
 }

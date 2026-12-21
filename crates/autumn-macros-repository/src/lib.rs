@@ -7,6 +7,9 @@
 //! Users should not depend on this crate directly — use `autumn-web`
 //! instead, which re-exports everything behind its `db` feature.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 #[cfg(feature = "api")]
 mod api;
 mod repository;

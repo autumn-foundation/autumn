@@ -88,8 +88,10 @@ impl TenantBulkhead {
     }
 
     /// Take a permit for `tenant`, or `None` when `tenant` is at its cap.
+    /// `tenant` is a [`TenantId`](crate::tenancy::TenantId) or a string.
     #[must_use]
-    pub fn try_acquire(self: &Arc<Self>, tenant: &str) -> Option<TenantPermit> {
+    pub fn try_acquire(self: &Arc<Self>, tenant: impl AsRef<str>) -> Option<TenantPermit> {
+        let tenant = tenant.as_ref();
         let mut map = self
             .in_flight
             .lock()
@@ -119,9 +121,11 @@ impl TenantBulkhead {
         })
     }
 
-    /// The permits that `tenant` holds now.
+    /// The permits that `tenant` (a [`TenantId`](crate::tenancy::TenantId) or
+    /// a string) holds now.
     #[must_use]
-    pub fn in_flight(&self, tenant: &str) -> usize {
+    pub fn in_flight(&self, tenant: impl AsRef<str>) -> usize {
+        let tenant = tenant.as_ref();
         self.in_flight
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -395,6 +399,16 @@ mod tests {
         assert_eq!(bulkhead.in_flight("a"), 100);
         drop(permits);
         assert_eq!(bulkhead.tracked_tenants(), 0);
+    }
+
+    #[test]
+    fn a_typed_tenant_id_and_its_string_share_one_count() {
+        let bulkhead = TenantBulkhead::new(2);
+        let acme = crate::tenancy::TenantId::new("acme");
+        let _typed = bulkhead.try_acquire(&acme).expect("first permit");
+        let _plain = bulkhead.try_acquire("acme").expect("second permit");
+        assert_eq!(bulkhead.in_flight(&acme), 2);
+        assert!(bulkhead.try_acquire(&acme).is_none(), "at the cap");
     }
 
     #[test]

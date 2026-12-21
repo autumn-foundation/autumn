@@ -45,6 +45,66 @@ pub(super) fn is_tenant_id_field(field: &syn::Field) -> bool {
     field.ident.as_ref().is_some_and(|i| i == "tenant_id")
 }
 
+/// A deprecation warning, at the field type, for a `tenant_id: String` or
+/// `tenant_id: Option<String>` field. `#[allow(deprecated)]` on the struct
+/// or on the field turns it off.
+pub(super) fn string_tenant_id_deprecation<'a>(
+    outer_attrs: &[syn::Attribute],
+    fields: impl IntoIterator<Item = &'a syn::Field>,
+) -> proc_macro2::TokenStream {
+    let Some(field) = fields
+        .into_iter()
+        .find(|f| is_tenant_id_field(f) && is_string_or_option_string(&f.ty))
+    else {
+        return proc_macro2::TokenStream::new();
+    };
+    let allow = outer_attrs
+        .iter()
+        .chain(&field.attrs)
+        .any(allows_deprecated)
+        .then(|| quote::quote! { #[allow(deprecated)] });
+    let call = quote::quote_spanned! { syn::spanned::Spanned::span(&field.ty) =>
+        ::autumn_web::__private::string_tenant_id_field()
+    };
+    quote::quote! {
+        #allow
+        const _: () = #call;
+    }
+}
+
+fn allows_deprecated(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("allow")
+        && attr
+            .parse_args_with(
+                syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|lints| lints.iter().any(|lint| lint.is_ident("deprecated")))
+}
+
+/// Whether `ty` is `String` or `Option<String>`, by the last path segment.
+fn is_string_or_option_string(ty: &syn::Type) -> bool {
+    let syn::Type::Path(tp) = ty else {
+        return false;
+    };
+    let Some(last) = tp.path.segments.last() else {
+        return false;
+    };
+    if last.ident == "String" {
+        return true;
+    }
+    if last.ident != "Option" {
+        return false;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return false;
+    };
+    matches!(
+        args.args.first(),
+        Some(syn::GenericArgument::Type(syn::Type::Path(inner)))
+            if inner.path.segments.last().is_some_and(|s| s.ident == "String")
+    )
+}
+
 /// Whether a field is the framework's soft-delete marker, `deleted_at`.
 pub(super) fn is_deleted_at_field(field: &syn::Field) -> bool {
     field.ident.as_ref().is_some_and(|i| i == "deleted_at")
@@ -276,6 +336,7 @@ pub(super) const RESERVED_CONST_NAMES: &[&str] = &[
     "commentable_spec",
     "counter_caches",
     "dependents",
+    "etag",
     "factory",
     "is_translated",
     "load_associations",

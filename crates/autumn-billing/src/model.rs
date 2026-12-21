@@ -48,6 +48,24 @@ impl From<String> for ProviderId {
     }
 }
 
+autumn_web::__string_id! {
+    /// A mirrored customer's local id ([`Customer::id`]).
+    ///
+    /// Not the provider's id: that is a [`ProviderId`]. Swapping the two no
+    /// longer compiles.
+    pub struct CustomerId;
+}
+
+autumn_web::__string_id! {
+    /// A mirrored subscription's local id ([`Subscription::id`]).
+    pub struct SubscriptionId;
+}
+
+autumn_web::__string_id! {
+    /// A mirrored invoice's local id ([`Invoice::id`]).
+    pub struct InvoiceId;
+}
+
 /// Lifecycle status of a subscription.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -197,7 +215,7 @@ impl InvoiceStatus {
 #[non_exhaustive]
 pub struct Customer {
     /// Local id (UUID string).
-    pub id: String,
+    pub id: CustomerId,
     /// Application user id from the session, when linked. Under Autumn's
     /// tenancy feature this is the tenant-scoped identity, not the bare
     /// session id — see [`crate::hooks::BillingHooks::recipient_for`].
@@ -220,7 +238,7 @@ impl Customer {
     /// Build a row with no user link and no email. `now` is the app clock.
     #[must_use]
     pub fn new(
-        id: impl Into<String>,
+        id: impl Into<CustomerId>,
         provider: impl Into<String>,
         provider_customer_id: impl Into<ProviderId>,
         now: Timestamp,
@@ -256,9 +274,9 @@ impl Customer {
 #[non_exhaustive]
 pub struct Subscription {
     /// Local id (UUID string).
-    pub id: String,
+    pub id: SubscriptionId,
     /// Local customer id.
-    pub customer_id: String,
+    pub customer_id: CustomerId,
     /// Provider subscription id.
     pub provider_subscription_id: ProviderId,
     /// Provider price id of the first item.
@@ -290,8 +308,8 @@ impl Subscription {
     /// `now` is the app clock.
     #[must_use]
     pub fn new(
-        id: impl Into<String>,
-        customer_id: impl Into<String>,
+        id: impl Into<SubscriptionId>,
+        customer_id: impl Into<CustomerId>,
         provider_subscription_id: impl Into<ProviderId>,
         status: SubscriptionStatus,
         last_event_at: Timestamp,
@@ -354,11 +372,11 @@ impl Subscription {
 #[non_exhaustive]
 pub struct Invoice {
     /// Local id (UUID string).
-    pub id: String,
+    pub id: InvoiceId,
     /// Local customer id.
-    pub customer_id: String,
+    pub customer_id: CustomerId,
     /// Local subscription id, when the invoice belongs to one.
-    pub subscription_id: Option<String>,
+    pub subscription_id: Option<SubscriptionId>,
     /// Provider subscription id. Kept when the subscription is not yet
     /// mirrored, so mirroring it can link this invoice later. Absent in
     /// JSON from older versions.
@@ -397,8 +415,8 @@ impl Invoice {
         reason = "every argument is a required column; the optional ones use `with_*`"
     )]
     pub fn new(
-        id: impl Into<String>,
-        customer_id: impl Into<String>,
+        id: impl Into<InvoiceId>,
+        customer_id: impl Into<CustomerId>,
         provider_invoice_id: impl Into<ProviderId>,
         status: InvoiceStatus,
         amount_due: Money,
@@ -425,7 +443,7 @@ impl Invoice {
 
     /// Link the local subscription.
     #[must_use]
-    pub fn with_subscription(mut self, subscription_id: impl Into<String>) -> Self {
+    pub fn with_subscription(mut self, subscription_id: impl Into<SubscriptionId>) -> Self {
         self.subscription_id = Some(subscription_id.into());
         self
     }
@@ -502,11 +520,11 @@ impl DunningState {
 #[non_exhaustive]
 pub struct DunningAttempt {
     /// Local invoice id (primary key).
-    pub invoice_id: String,
+    pub invoice_id: InvoiceId,
     /// Local customer id.
-    pub customer_id: String,
+    pub customer_id: CustomerId,
     /// Local subscription id.
-    pub subscription_id: Option<String>,
+    pub subscription_id: Option<SubscriptionId>,
     /// Number of the next retry to run (1-based).
     pub attempt: i64,
     /// When the next retry is due.
@@ -523,8 +541,8 @@ impl DunningAttempt {
     /// Build a schedule row with no subscription link.
     #[must_use]
     pub fn new(
-        invoice_id: impl Into<String>,
-        customer_id: impl Into<String>,
+        invoice_id: impl Into<InvoiceId>,
+        customer_id: impl Into<CustomerId>,
         attempt: i64,
         next_attempt_at: Timestamp,
         state: DunningState,
@@ -543,7 +561,7 @@ impl DunningAttempt {
 
     /// Set the local subscription id.
     #[must_use]
-    pub fn with_subscription(mut self, subscription_id: impl Into<String>) -> Self {
+    pub fn with_subscription(mut self, subscription_id: impl Into<SubscriptionId>) -> Self {
         self.subscription_id = Some(subscription_id.into());
         self
     }
