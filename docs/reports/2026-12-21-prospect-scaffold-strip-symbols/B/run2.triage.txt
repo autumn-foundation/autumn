@@ -1,0 +1,25 @@
+/tmp/assay/B/run2.log: 5 families in 9 WARN or ERROR events (60 lines read)
+
+  1. ERROR  autumn_web::reporting  x3  (33.3%)
+     handler panic captured: index out of bounds: the len is <*> but the index is <*> method=GET request_id=<*> route=/boom/index/{n} status=<*> Internal Server Error
+     e.g. handler panic captured: index out of bounds: the len is 0 but the index is 1 method=GET request_id=3656ecf3-a33e-4bd6-b001-f7fa56ef2330 route=/boom/index/{n} st…
+     first 2026-12-21T09:25:15.092655Z (line 20), last 2026-12-21T09:25:15.116884Z (line 48)
+
+  2. ERROR  autumn_web::reporting  x3  (33.3%)
+     handler panic captured: parse failed: ParseIntError { kind: InvalidDigit } method=GET request_id=<*> route=/boom/parse status=<*> Internal Server Error
+     e.g. handler panic captured: parse failed: ParseIntError { kind: InvalidDigit } method=GET request_id=eb712d8a-c866-4b36-8a1b-8f8959f698f8 route=/boom/parse status=5…
+     first 2026-12-21T09:25:15.099950Z (line 27), last 2026-12-21T09:25:15.121720Z (line 55)
+
+  3. WARN   autumn_web::aeo  x1  (11.1%)
+     aeo: set [seo] base_url in production; without it the agent documents use the request Host and are not cached
+     first 2026-12-21T09:25:14.825635Z (line 4), last 2026-12-21T09:25:14.825635Z (line 4)
+
+  4. WARN   autumn_web::router::ingress_layers  x1  (11.1%)
+     [security.submit_token].backend resolved to the in-memory store in production (inherited from [idempotency].backend, which is unset or memory). Single-replica deployments are fine, but multi-replica deployments need a shared backend: configure [idempotency] with backend = "redis" (or set [security.submit_token].backend = "redis") so consumed tokens are shared across replicas — otherwise a duplicate submit can slip through on a different replica.
+     first 2026-12-21T09:25:14.826033Z (line 6), last 2026-12-21T09:25:14.826033Z (line 6)
+
+  5. WARN   autumn_web::session  x1  (11.1%)
+     prod profile is using in-memory sessions; set session.backend=redis or session.allow_memory_in_production=true to acknowledge the risk
+     first 2026-12-21T09:25:14.826173Z (line 11), last 2026-12-21T09:25:14.826173Z (line 11)
+
+triage exit 0
