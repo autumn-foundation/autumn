@@ -357,6 +357,23 @@ macro_rules! __string_id_text_column {
 
 pub(crate) use crate::__string_id as string_id;
 
+#[cfg(test)]
+mod tests {
+    crate::__string_id! {
+        /// A test id.
+        pub struct ThingId;
+    }
+
+    #[test]
+    fn an_id_reads_as_its_string() {
+        let id = ThingId::new("t-1");
+        assert_eq!(AsRef::<str>::as_ref(&id), "t-1");
+        assert_eq!(id.as_str(), "t-1");
+        assert_eq!(String::from(&id), "t-1");
+        assert_eq!(id.into_string(), "t-1");
+    }
+}
+
 #[cfg(all(test, feature = "sqlite"))]
 mod sqlite_tests {
     //! The column impls are written out instead of derived, so drive each
