@@ -842,7 +842,7 @@ mod docker_webhook_store {
         status: WebhookSubscriptionStatus,
     ) -> WebhookSubscription {
         WebhookSubscription {
-            id: id.to_owned(),
+            id: id.into(),
             target_url: "https://receiver.example/hooks".to_owned(),
             event_topics: topics.iter().map(|t| (*t).to_owned()).collect(),
             secret: "whsec_test_secret_with_32_bytes_ok!!".to_owned(),
