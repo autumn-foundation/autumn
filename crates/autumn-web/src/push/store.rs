@@ -1204,7 +1204,7 @@ mod tests {
         let principal = PrincipalId::new("service:ci");
         assert_eq!(PushPrincipal::from(&principal), "service:ci");
         assert_eq!(
-            PushPrincipal::from(principal.clone()),
+            PushPrincipal::from(principal),
             PushPrincipal::from("service:ci")
         );
         assert_eq!(
