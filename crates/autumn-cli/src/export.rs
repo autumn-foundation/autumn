@@ -56,7 +56,7 @@ fn run_labeled(url: &str, label: &str, output: &str) -> Result<(), String> {
 
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_secs();
 
     let snapshot = json!({
@@ -70,7 +70,8 @@ fn run_labeled(url: &str, label: &str, output: &str) -> Result<(), String> {
 
     match File::create(output) {
         Ok(mut file) => {
-            let json_str = serde_json::to_string_pretty(&snapshot).unwrap();
+            let json_str = serde_json::to_string_pretty(&snapshot)
+                .map_err(|e| format!("Failed to serialize the snapshot: {e}"))?;
             if let Err(e) = file.write_all(json_str.as_bytes()) {
                 return Err(format!("Failed to write to file '{output}': {e}"));
             }

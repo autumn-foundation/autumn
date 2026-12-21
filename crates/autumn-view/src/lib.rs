@@ -44,6 +44,8 @@
 //! ```
 
 #![forbid(unsafe_code)]
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub mod action;
 pub mod headless;
@@ -57,7 +59,7 @@ pub mod html;
 #[cfg(feature = "wire")]
 pub mod wire;
 
-pub use action::{Action, ActionError, ActionRef};
+pub use action::{Action, ActionError, ActionRef, DEFAULT_ACTION_PATH};
 pub use key::{Key, KeyError};
 pub use outcome::{ActionOutcome, Effect, Replaced};
 pub use token::{Level, Space, Tone, Variant};

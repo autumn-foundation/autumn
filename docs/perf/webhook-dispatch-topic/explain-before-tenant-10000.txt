@@ -1,0 +1,18 @@
+### topic: t17.order.created
+                                                                 QUERY PLAN                                                                  
+---------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=1095.29..1119.13 rows=9536 width=233) (actual time=5.849..6.433 rows=9536 loops=1)
+   Output: id, target_url, event_topics, secret, status, consecutive_failures
+   Sort Key: autumn_webhook_subscriptions.id
+   Sort Method: quicksort  Memory: 2785kB
+   Buffers: shared hit=340
+   ->  Seq Scan on public.autumn_webhook_subscriptions  (cost=0.00..465.00 rows=9536 width=233) (actual time=0.017..1.549 rows=9536 loops=1)
+         Output: id, target_url, event_topics, secret, status, consecutive_failures
+         Filter: (autumn_webhook_subscriptions.status = 'active'::text)
+         Rows Removed by Filter: 464
+         Buffers: shared hit=340
+ Query Identifier: -5635592460394067427
+ Planning Time: 0.007 ms
+ Execution Time: 6.846 ms
+(13 rows)
+

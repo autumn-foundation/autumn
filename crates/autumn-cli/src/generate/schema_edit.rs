@@ -321,28 +321,25 @@ pub fn singularize(s: &str) -> String {
     if s == "women" {
         return "woman".to_string();
     }
-    if s.ends_with("men") && !is_false_men {
-        let stripped = s.strip_suffix("men").unwrap();
+    if !is_false_men && let Some(stripped) = s.strip_suffix("men") {
         return format!("{stripped}man");
     }
-    if s.ends_with("women") {
-        let stripped = s.strip_suffix("women").unwrap();
+    if let Some(stripped) = s.strip_suffix("women") {
         return format!("{stripped}woman");
     }
-    if s.ends_with("ves") {
-        if s.ends_with("lives") {
-            return format!("{}life", s.strip_suffix("lives").unwrap());
+    if let Some(stripped) = s.strip_suffix("ves") {
+        if let Some(stem) = s.strip_suffix("lives") {
+            return format!("{stem}life");
         }
-        if s.ends_with("knives") {
-            return format!("{}knife", s.strip_suffix("knives").unwrap());
+        if let Some(stem) = s.strip_suffix("knives") {
+            return format!("{stem}knife");
         }
-        if s.ends_with("wives") {
-            return format!("{}wife", s.strip_suffix("wives").unwrap());
+        if let Some(stem) = s.strip_suffix("wives") {
+            return format!("{stem}wife");
         }
         if s.ends_with("ives") {
-            return s.strip_suffix('s').unwrap().to_string();
+            return format!("{stripped}ve");
         }
-        let stripped = s.strip_suffix("ves").unwrap();
         return format!("{stripped}f");
     }
 
