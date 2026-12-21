@@ -2135,6 +2135,18 @@ mod tests {
         .layer(axum::Extension(session))
         .with_state(state);
 
+        let dashboard = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/jobs")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(dashboard.status(), StatusCode::OK);
+
         for action in ["retry", "discard", "cancel"] {
             let response = app
                 .clone()
