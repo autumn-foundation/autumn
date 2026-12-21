@@ -98,9 +98,15 @@ One PR per stage.
      `pg_ack_success`, the claim calls and their kin) take a crate-private
      `WorkerId`. A job id and a worker id then have different types, so the
      two can no longer be swapped. No public API changes.
-5. **Extension crates.** Billing (`Customer::user_id` as `UserId`, the
-   customer and subscription ids), webhook subscriptions, outbox messages,
-   the admin plugin and the generators.
+5. **Extension crates.** Split in two.
+   - **5a, billing.** `autumn_billing::{CustomerId, SubscriptionId,
+     InvoiceId}` for the local ids, and `BillingStore` lookups take them.
+     `CustomerRequest::user_id` is a `UserId`: it is always the bare session
+     id. `Customer::user_id` stays a `String`: under tenancy it holds the
+     tenant-scoped identity (`gate::scope_identity`), which is not a user id.
+     The ids come from the shared macro, exported for this (see below).
+   - **5b, webhooks and outbox.** Webhook subscription and delivery ids, and
+     outbox message ids, in autumn-web.
 
 Each stage changes the public API, so each one appends a section to the
 migration guide.
@@ -122,7 +128,12 @@ migration guide.
   and `TenantId` already exists as a plain type. Rejected.
 - **A public `string_id!`.** Apps would get the same shape for their own
   ids. Not now: an exported macro is a public API of its own. Revisit when
-  an app asks.
+  an app asks. Stage 5a exports it as the hidden, semver-exempt
+  `autumn_web::__string_id!`, for the workspace's extension crates only. It
+  names its dependencies through `autumn_web::__private` and writes the
+  Diesel impls out, so the calling crate needs no `serde`, `diesel` or
+  `inventory` of its own. Rejected for the crates: one hand-written copy per
+  crate, which drifts from the shape.
 - **Type the user id as `i64`.** The session stores text, and apps use
   UUIDs and external subjects too. `PolicyContext::user_id_i64` stays for
   the common `BIGSERIAL` case.

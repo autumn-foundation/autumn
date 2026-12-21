@@ -250,6 +250,11 @@ one customer per user when two checkouts race. Applied ledger rows older than
 30 days are pruned at startup. Without a pool the plugin uses the in-memory
 store; production refuses it unless `allow_memory_store_in_production` is set.
 
+Each record's local id has its own type: `CustomerId`, `SubscriptionId` and
+`InvoiceId`. A provider's id is a `ProviderId`. The four types do not mix, so
+a call that passes one for another does not compile. Each one is a `TEXT`
+column and a JSON string.
+
 ## Tests
 
 ```sh

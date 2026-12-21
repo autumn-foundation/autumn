@@ -7518,3 +7518,9 @@ fn walkdir_rs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+#[test]
+fn an_inline_table_without_its_closing_brace_is_left_unchanged() {
+    let toml = "[dependencies]\nautumn-web = { version = \"0.12\"\n";
+    assert_eq!(ensure_autumn_web_mail_feature(toml), toml);
+}
