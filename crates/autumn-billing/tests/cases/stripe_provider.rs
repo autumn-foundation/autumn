@@ -51,10 +51,7 @@ fn checkout_session_completed_maps_checkout_snapshot() {
         panic!("expected CheckoutCompleted, got {:?}", event.kind);
     };
     assert_eq!(snapshot.provider_customer_id, ProviderId::new("cus_test_1"));
-    assert_eq!(
-        snapshot.local_customer_ref.as_deref(),
-        Some("local-customer-1")
-    );
+    assert_eq!(snapshot.local_customer_ref, Some("local-customer-1".into()));
     assert_eq!(snapshot.email.as_deref(), Some("buyer@example.com"));
     assert_eq!(
         snapshot.provider_subscription_id,

@@ -644,7 +644,7 @@ mod best_satisfying_tests {
     }
 
     fn pick(views: Vec<SubscriptionView>, rule: &PlanRule) -> Option<String> {
-        best_satisfying(views, rule).map(|view| view.subscription.id)
+        best_satisfying(views, rule).map(|view| view.subscription.id.into_string())
     }
 
     /// The choice does not depend on the input order. A memory store and a

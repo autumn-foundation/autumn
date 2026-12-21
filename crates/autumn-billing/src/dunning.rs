@@ -20,7 +20,8 @@ use crate::BillingService;
 use crate::config::ExhaustionAction;
 use crate::error::BillingError;
 use crate::model::{
-    DunningAttempt, DunningState, Invoice, InvoiceStatus, Subscription, SubscriptionStatus,
+    DunningAttempt, DunningState, Invoice, InvoiceId, InvoiceStatus, Subscription, SubscriptionId,
+    SubscriptionStatus,
 };
 use crate::notify;
 use crate::provider::PaymentAttemptOutcome;
@@ -48,7 +49,7 @@ const REARM_POLL: Duration = Duration::from_millis(25);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DunningRetryArgs {
     /// Local invoice id.
-    pub invoice_id: String,
+    pub invoice_id: InvoiceId,
 }
 
 #[job(
@@ -127,12 +128,12 @@ pub(crate) fn job_client(state: &AppState) -> Result<Arc<JobClient>, BillingErro
 /// Returns [`BillingError::Store`] when the job cannot be queued.
 pub(crate) async fn schedule(
     state: &AppState,
-    invoice_id: &str,
+    invoice_id: &InvoiceId,
     when: Timestamp,
 ) -> Result<(), BillingError> {
     let client = job_client(state)?;
     let payload = serde_json::to_value(DunningRetryArgs {
-        invoice_id: invoice_id.to_owned(),
+        invoice_id: invoice_id.clone(),
     })
     .map_err(|error| BillingError::store(format!("dunning args: {error}")))?;
     match client
@@ -141,7 +142,7 @@ pub(crate) async fn schedule(
     {
         Ok(()) => Ok(()),
         Err(error) if error.to_string().contains("unique job is already") => {
-            tracing::debug!(invoice_id, "🍂 Autumn Billing: retry already queued");
+            tracing::debug!(invoice_id = %invoice_id, "🍂 Autumn Billing: retry already queued");
             Ok(())
         }
         Err(error) => Err(BillingError::store(format!(
@@ -158,13 +159,13 @@ pub(crate) async fn schedule(
 async fn run_retry(
     state: &AppState,
     service: &BillingService,
-    invoice_id: &str,
+    invoice_id: &InvoiceId,
 ) -> Result<(), BillingError> {
     let store = service.store();
     let now = state.clock().now();
     let Some(mut row) = store.dunning_by_invoice(invoice_id).await? else {
         tracing::debug!(
-            invoice_id,
+            invoice_id = %invoice_id,
             "🍂 Autumn Billing: no dunning row; retry skipped"
         );
         return Ok(());
@@ -173,7 +174,7 @@ async fn run_retry(
         if !is_stale_running(&row, now) {
             // In flight elsewhere. Check again once it could be abandoned.
             tracing::debug!(
-                invoice_id,
+                invoice_id = %invoice_id,
                 "🍂 Autumn Billing: retry in flight elsewhere; skipped"
             );
             if let Some(check_at) = reclaim_at(&row) {
@@ -195,13 +196,13 @@ async fn run_retry(
             .await?
         {
             tracing::debug!(
-                invoice_id,
+                invoice_id = %invoice_id,
                 "🍂 Autumn Billing: stale running row settled elsewhere; retry skipped"
             );
             return Ok(());
         }
         tracing::warn!(
-            invoice_id,
+            invoice_id = %invoice_id,
             attempt = row.attempt,
             "🍂 Autumn Billing: abandoned running retry reclaimed"
         );
@@ -209,7 +210,7 @@ async fn run_retry(
     }
     if row.state != DunningState::Pending {
         tracing::debug!(
-            invoice_id,
+            invoice_id = %invoice_id,
             state = row.state.as_str(),
             "🍂 Autumn Billing: dunning row not pending; retry skipped"
         );
@@ -217,7 +218,7 @@ async fn run_retry(
     }
     if row.next_attempt_at > now {
         tracing::debug!(
-            invoice_id,
+            invoice_id = %invoice_id,
             due = %row.next_attempt_at,
             "🍂 Autumn Billing: retry not due; re-queued"
         );
@@ -228,7 +229,7 @@ async fn run_retry(
         .await?
     {
         tracing::debug!(
-            invoice_id,
+            invoice_id = %invoice_id,
             attempt = row.attempt,
             "🍂 Autumn Billing: retry claimed elsewhere; skipped"
         );
@@ -240,14 +241,14 @@ async fn run_retry(
         Ok(()) => Ok(()),
         Err(error) => {
             tracing::warn!(
-                invoice_id,
+                invoice_id = %invoice_id,
                 attempt = row.attempt,
                 error = %error,
                 "🍂 Autumn Billing: retry failed after the claim; row restored to pending"
             );
             if let Err(restore) = restore_pending(service, &row, now).await {
                 tracing::error!(
-                    invoice_id,
+                    invoice_id = %invoice_id,
                     error = %restore,
                     "🍂 Autumn Billing: could not restore the dunning row to pending"
                 );
@@ -265,10 +266,10 @@ async fn attempt(
     now: Timestamp,
 ) -> Result<(), BillingError> {
     let store = service.store();
-    let invoice_id = row.invoice_id.as_str();
+    let invoice_id = &row.invoice_id;
     let Some(invoice) = store.invoice_by_id(invoice_id).await? else {
         tracing::error!(
-            invoice_id,
+            invoice_id = %invoice_id,
             "🍂 Autumn Billing: dunning row without an invoice"
         );
         return Err(BillingError::NotFound("invoice"));
@@ -291,7 +292,7 @@ async fn attempt(
             // dead-letters a retry the store still owns.
             let due = due_at(now, TRANSPORT_RETRY_DELAY)?;
             tracing::warn!(
-                invoice_id,
+                invoice_id = %invoice_id,
                 attempt = row.attempt,
                 due = %due,
                 error = %error,
@@ -519,7 +520,7 @@ async fn exhausted(
             {
                 // The mirror says unpaid; the operator reconciles the provider.
                 tracing::error!(
-                    subscription_id,
+                    subscription_id = %subscription_id,
                     provider_subscription_id = %subscription.provider_subscription_id,
                     error = %error,
                     "🍂 Autumn Billing: provider cancel failed after dunning exhausted"
@@ -527,7 +528,7 @@ async fn exhausted(
             }
         } else {
             tracing::warn!(
-                subscription_id,
+                subscription_id = %subscription_id,
                 "🍂 Autumn Billing: dunning exhausted for an unknown subscription"
             );
         }
@@ -566,7 +567,7 @@ async fn exhausted(
 /// then `Active`, and the next provider event corrects it.
 async fn undo_unpaid(
     service: &BillingService,
-    subscription_id: &str,
+    subscription_id: &SubscriptionId,
     previous: Option<Subscription>,
     now: Timestamp,
 ) -> Result<(), BillingError> {
@@ -581,7 +582,7 @@ async fn undo_unpaid(
             .set_subscription_status(subscription_id, restore, now)
             .await?;
         tracing::info!(
-            subscription_id,
+            subscription_id = %subscription_id,
             "🍂 Autumn Billing: dunning settled by an event; unpaid status restored"
         );
     }
