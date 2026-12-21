@@ -1748,12 +1748,17 @@ mod tests {
         let id_of = |sub: &str| delivery_id_for_message(&message, &sub.into());
         let mut done = sample_log(id_of("sub_done").as_str(), "sub_done");
         done.response_status = Some(200);
-        store.inner.replace_delivery_log(done).await.unwrap();
-        store
-            .inner
-            .replace_delivery_log(sample_log(id_of("sub_pending").as_str(), "sub_pending"))
-            .await
-            .unwrap();
+        store.replace_delivery_log(done).await.unwrap();
+        let mut pending = sample_log(id_of("sub_pending").as_str(), "sub_pending");
+        pending.payload = "{\"first\":\"send\"}".to_owned();
+        store.replace_delivery_log(pending).await.unwrap();
+        assert!(
+            store
+                .get_subscription(&"sub_off".into())
+                .await
+                .unwrap()
+                .is_some()
+        );
         let manager = state.extension::<WebhookOutboundManager>().unwrap();
         let payload = serde_json::json!({ "order_id": "ord_1" });
 
@@ -1779,25 +1784,6 @@ mod tests {
         let mut expected_sent = vec![id_of("sub_pending"), id_of("sub_new")];
         expected_sent.sort();
         assert_eq!(sent, expected_sent, "a delivery with a result is skipped");
-        let pending = store
-            .inner
-            .get_delivery_log(&id_of("sub_pending"))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            pending.topic, "orders.created",
-            "the pending log is not rewritten"
-        );
-        assert!(
-            store
-                .inner
-                .get_delivery_log(&id_of("sub_new"))
-                .await
-                .unwrap()
-                .is_some(),
-            "a new delivery writes its log"
-        );
 
         manager
             .dispatch(&state, "orders.created", &payload)
@@ -1805,6 +1791,24 @@ mod tests {
             .unwrap();
         assert_eq!(store.batch_reads.lock().unwrap().len(), 1);
         assert_eq!(store.single_reads.load(Ordering::SeqCst), 0);
+
+        let pending = store
+            .get_delivery_log(&id_of("sub_pending"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            pending.payload, "{\"first\":\"send\"}",
+            "the pending log is not rewritten"
+        );
+        assert!(
+            store
+                .get_delivery_log(&id_of("sub_new"))
+                .await
+                .unwrap()
+                .is_some(),
+            "a new delivery writes its log"
+        );
     }
 
     /// The trait's default batch read returns what one read per id returns:
