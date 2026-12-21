@@ -2569,9 +2569,7 @@ where
                     } = verified;
                     // Lets `key_strategy = "authenticated_principal"` work with no extra layer.
                     req.extensions_mut()
-                        .insert(crate::security::RateLimitPrincipal(
-                            principal_id.as_str().to_owned(),
-                        ));
+                        .insert(crate::security::RateLimitPrincipal(principal_id.clone()));
                     // Extensions, not the session: the session would persist the scopes onto later
                     // cookie-only requests.
                     req.extensions_mut().insert(ApiTokenScopes(scopes));
