@@ -424,11 +424,12 @@ autumn canary verdict --baseline stable.log --candidate canary.log --errors
 ```text
 🍂 Canary verdict
                 requests        p50        p90        p99
-   stable          20000     33.5ms     55.2ms     83.9ms
-   canary           1000     33.5ms     56.3ms     83.9ms
+   stable          19961     33.5ms     55.2ms     83.9ms
+   canary            982     33.5ms     56.3ms     83.9ms
 
    Slowdown 0.015  (chance allows 0.053 at significance 0.005)
    Speedup  0.028
+   (latencies of answered requests only: 39 5xx left out of stable's, 18 of the canary's; the 5xx test judges them)
    5xx      stable 39/20000 (0.19%)  canary 18/1000 (1.80%)
             p = 7.3e-11  (more errors when p < 0.005)
    (each test at significance 0.005, 0.01 overall)
@@ -437,7 +438,17 @@ autumn canary verdict --baseline stable.log --candidate canary.log --errors
    ✅ NOT SLOWER: the canary's latencies are within chance of stable's.
 ```
 
-The same logs without `--errors` exit `0`. The error test is a one-sided
+With `--errors`, the latency test compares *answered* requests only: a `5xx`
+is judged by the error test, so how long it took to fail is not read as a
+slowdown as well. This matters in a debug build, which captures a backtrace
+for every error: there a `500` can take 17 ms where a `200` takes 0.2 ms, and a
+latency test over every request calls a failing canary *slower*. If a log has
+no answered request at all, the latency test compares every request.
+
+Without `--errors`, the latency test compares every request. These logs exit
+`0` then, because the canary fails fast. When a canary is slower and also
+answers `5xx` more often, the report adds a note that its failures may be the
+slow requests, and that `--errors` judges them apart. The error test is a one-sided
 Fisher exact test: the chance, if both versions failed at one shared rate,
 that the canary would hold this many of the errors. It is exact at every
 size, so one `500` among a thousand canary requests is within chance and
@@ -462,19 +473,23 @@ autumn canary verdict --baseline stable.log --candidate canary.log --by-route --
 ```text
 🍂 Canary verdict by route
       route             stable   canary p50 stable→canary p99 stable→canary  slowdown   allowed   5xx stable→canary     5xx p
-   ❌ POST /checkout        40       40     30.3ms→30.3ms     40.0ms→40.0ms     0.000     0.400          0/40→15/40    6.1e-6
-   ✅ (all routes)        2045     2045     10.9ms→10.9ms     30.3ms→30.3ms     0.000     0.056     20/2045→35/2045     0.028
-   ✅ GET /items/{id}     2000     2000     10.1ms→10.1ms     19.9ms→19.9ms     0.000     0.057     20/2000→20/2000     0.563
+   ❌ POST /checkout        40       25     30.3ms→30.3ms     40.0ms→40.0ms   too few         -          0/40→15/40    6.1e-6
+   ✅ (all routes)        2025     2010     10.9ms→10.9ms     30.3ms→30.3ms     0.000     0.056     20/2045→35/2045     0.028
+   ✅ GET /items/{id}     1980     1980     10.1ms→10.1ms     19.9ms→19.9ms     0.000     0.057     20/2000→20/2000     0.563
    ·  POST /login            5        5     30.0ms→30.0ms     30.0ms→30.0ms   too few         -                   -   too few
 
-   6 test(s) (3 latency, 3 5xx) at significance 1.67e-3 each (0.01 overall, Bonferroni); keys with fewer than 30 requests (or statuses) on either side are not tested.
+   5 test(s) (2 latency, 3 5xx) at significance 2.00e-3 each (0.01 overall, Bonferroni); keys with fewer than 30 requests (or statuses) on either side are not tested.
+   (latencies of answered requests only; each 5xx test judges its key's failures)
 
    ❌ MORE ERRORS: POST /checkout. Roll back.
    ✅ NOT SLOWER: no route's latencies moved further than chance allows.
 ```
 
 A route gets an error test when it has `--min-requests` lines with a `status`
-in each log. The significance is split over every latency test and every error
+in each log. Its latency test compares answered requests only, as above, so a
+route whose failures are slow is called failing, not slower. Here the
+checkout answered 25 of its 40 canary requests, fewer than `--min-requests`,
+so only its error test runs. The significance is split over every latency test and every error
 test, so the chance of a false alarm from any of them stays at
 `--significance`. The exit codes and `--rollback` work as above, and the
 rollback reason names each route and what it failed on.

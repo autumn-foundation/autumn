@@ -3043,7 +3043,10 @@ is the one-sided test on `slowdown()`, which a faster candidate never fails
 `autumn canary verdict --baseline stable.log --candidate canary.log` exits 2
 when the canary is slower. Add `--errors` to also exit 2 when the canary
 answers `5xx` more often (a one-sided Fisher exact test on the access log's
-`status` fields): a canary that fails fast is never slower. Add
+`status` fields): a canary that fails fast is never slower. With `--errors`
+the latency test compares answered requests only, so slow failures (every
+`500` in a debug build, which captures a backtrace) count as failures, not as
+a slowdown. Add
 `--log-families` to also exit 2 when the canary logs a `WARN`/`ERROR` family
 (grouped as `autumn logs triage` groups them) more often per access-logged
 request than stable: a canary that is fast and answers `200` can still swallow
