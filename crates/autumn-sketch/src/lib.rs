@@ -7,7 +7,8 @@
 //! - [`frequency`]: how often has *this* key been seen?
 //! - [`distinct`]: how many distinct keys?
 //! - [`quantiles`]: what are p50, p99 and p99.9?
-//! - [`reservoir`]: a fair sample of `k` items.
+//! - [`reservoir`]: a fair sample of `k` items, and what share of the stream
+//!   matched?
 //! - [`bloom`]: have we seen this key before?
 //! - [`minhash`]: how alike are these two sets?
 //! - [`drift`]: did this latency distribution move?

@@ -320,14 +320,11 @@ async fn failure_before_subscription_exhausts(billing: BillingConfig, action_can
         .unwrap();
     let local = subscription(&h).await;
     assert_eq!(
-        row(&h).await.subscription_id.as_deref(),
-        Some(local.id.as_str()),
+        row(&h).await.subscription_id,
+        Some(local.id.clone()),
         "the subscription event links the open dunning row"
     );
-    assert_eq!(
-        invoice(&h).await.subscription_id.as_deref(),
-        Some(local.id.as_str())
-    );
+    assert_eq!(invoice(&h).await.subscription_id, Some(local.id.clone()));
     for delay in [3601, 7200, 10_800] {
         h.client.advance_clock(Duration::from_secs(delay));
         perform_ok(&h).await;
@@ -575,7 +572,9 @@ async fn store_error_after_claim_restores_pending() {
     // The framework's retry claims it again and completes.
     h.provider.script_retry(Ok(PaymentAttemptOutcome::Paid));
     let invoice = invoice_on(h.store.as_ref()).await;
-    run_retry_handler(&h.client, &invoice.id).await.unwrap();
+    run_retry_handler(&h.client, invoice.id.as_str())
+        .await
+        .unwrap();
     assert_eq!(h.provider.retry_calls(), 1);
     assert_eq!(
         row_on(h.store.as_ref()).await.state,
@@ -601,7 +600,9 @@ async fn stale_running_row_is_reclaimed() {
             .unwrap()
     );
     h.provider.script_retry(Ok(PaymentAttemptOutcome::Paid));
-    run_retry_handler(&h.client, &invoice_id).await.unwrap();
+    run_retry_handler(&h.client, invoice_id.as_str())
+        .await
+        .unwrap();
     assert_eq!(h.provider.retry_calls(), 1);
     assert_eq!(row(&h).await.state, DunningState::Recovered);
     assert_eq!(invoice(&h).await.status, InvoiceStatus::Paid);
@@ -617,7 +618,9 @@ async fn stale_running_row_is_reclaimed() {
             .await
             .unwrap()
     );
-    run_retry_handler(&h.client, &invoice_id).await.unwrap();
+    run_retry_handler(&h.client, invoice_id.as_str())
+        .await
+        .unwrap();
     assert_eq!(h.provider.retry_calls(), 0);
     let running = row(&h).await;
     assert_eq!(running.state, DunningState::Running);
@@ -650,7 +653,9 @@ async fn settle_after_reconcile_closed_the_row_is_a_no_op() {
         }),
     );
     h.provider.script_retry(Ok(PaymentAttemptOutcome::Paid));
-    run_retry_handler(&h.client, &invoice.id).await.unwrap();
+    run_retry_handler(&h.client, invoice.id.as_str())
+        .await
+        .unwrap();
     assert_eq!(h.provider.retry_calls(), 1);
     assert_eq!(store.calls("settle_dunning"), 1);
     // The reconcile decision wins the row. The provider took the payment,
@@ -687,7 +692,7 @@ async fn restart_re_arms_pending_rows() {
             .client
             .enqueued_jobs()
             .iter()
-            .any(|j| j.name == RETRY_JOB_NAME && j.payload["invoice_id"] == invoice_id)
+            .any(|j| j.name == RETRY_JOB_NAME && j.payload["invoice_id"] == invoice_id.as_str())
     })
     .await;
     // Not due yet: no provider call, row untouched.
@@ -779,7 +784,7 @@ async fn restart_does_not_reset_a_fresh_running_row() {
             .client
             .enqueued_jobs()
             .iter()
-            .any(|j| j.name == RETRY_JOB_NAME && j.payload["invoice_id"] == invoice_id)
+            .any(|j| j.name == RETRY_JOB_NAME && j.payload["invoice_id"] == invoice_id.as_str())
     })
     .await;
     // Queued for the reclaim threshold, not run: the row is left Running.
@@ -813,7 +818,7 @@ async fn second_process_does_not_double_retry() {
             .client
             .enqueued_jobs()
             .iter()
-            .any(|j| j.name == RETRY_JOB_NAME && j.payload["invoice_id"] == invoice_id)
+            .any(|j| j.name == RETRY_JOB_NAME && j.payload["invoice_id"] == invoice_id.as_str())
     })
     .await;
 
@@ -886,7 +891,9 @@ async fn exhaustion_status_failure_stays_retryable() {
     assert_eq!(h.provider.cancel_calls(), 0);
     // The next run finishes the mirror write and the provider cancel.
     let invoice = invoice_on(h.store.as_ref()).await;
-    run_retry_handler(&h.client, &invoice.id).await.unwrap();
+    run_retry_handler(&h.client, invoice.id.as_str())
+        .await
+        .unwrap();
     assert_eq!(
         row_on(h.store.as_ref()).await.state,
         DunningState::Exhausted
@@ -922,7 +929,9 @@ async fn recovery_during_exhaustion_does_not_leave_unpaid() {
         }),
     );
     let invoice = invoice_on(h.store.as_ref()).await;
-    run_retry_handler(&h.client, &invoice.id).await.unwrap();
+    run_retry_handler(&h.client, invoice.id.as_str())
+        .await
+        .unwrap();
     assert_eq!(
         row_on(h.store.as_ref()).await.state,
         DunningState::Recovered
@@ -942,7 +951,11 @@ async fn recovery_upsert_failure_stays_retryable() {
     h.client.advance_clock(Duration::from_secs(3601));
     h.provider.script_retry(Ok(PaymentAttemptOutcome::Paid));
     let invoice = invoice_on(h.store.as_ref()).await;
-    assert!(run_retry_handler(&h.client, &invoice.id).await.is_err());
+    assert!(
+        run_retry_handler(&h.client, invoice.id.as_str())
+            .await
+            .is_err()
+    );
     assert_eq!(row_on(h.store.as_ref()).await.state, DunningState::Pending);
     assert_eq!(
         invoice_on(h.store.as_ref()).await.status,
@@ -951,7 +964,9 @@ async fn recovery_upsert_failure_stays_retryable() {
     // The provider now reports the invoice as paid. The next run records it.
     h.provider
         .script_retry(Ok(PaymentAttemptOutcome::AlreadyPaid));
-    run_retry_handler(&h.client, &invoice.id).await.unwrap();
+    run_retry_handler(&h.client, invoice.id.as_str())
+        .await
+        .unwrap();
     assert_eq!(
         row_on(h.store.as_ref()).await.state,
         DunningState::Recovered
@@ -1010,7 +1025,7 @@ async fn open_row() -> (Arc<MemoryBillingStore>, Arc<FakeProvider>, String) {
     let app = dunning_harness(support::config(), store.clone(), provider.clone()).await;
     let invoice_id = invoice(&app).await.id;
     drop(app);
-    (store, provider, invoice_id)
+    (store, provider, invoice_id.into())
 }
 
 #[tokio::test]

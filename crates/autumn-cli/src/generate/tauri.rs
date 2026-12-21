@@ -435,11 +435,12 @@ fn resolve_bin_name(
                 }
             })
             .collect();
-        match stems.len() {
-            1 => return Ok(stems.into_iter().next().unwrap()),
-            0 => {}
-            _ => {
-                let mut sorted = stems;
+        let mut stems = stems.into_iter();
+        match (stems.next(), stems.next()) {
+            (Some(stem), None) => return Ok(stem),
+            (None, _) => {}
+            (Some(first), Some(second)) => {
+                let mut sorted: Vec<String> = [first, second].into_iter().chain(stems).collect();
                 sorted.sort();
                 return Err(GenerateError::Config(format!(
                     "ambiguous sidecar target: found multiple auto-discovered \

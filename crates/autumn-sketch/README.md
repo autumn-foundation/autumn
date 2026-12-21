@@ -11,7 +11,7 @@ latencies) in memory you pick up front, whatever the traffic does.
 | `frequency` | `CountMinSketch` (`FrequencyCounter`) | How often has *this* key been seen? |
 | `distinct` | `HyperLogLog` (`DistinctCounter`) | How many distinct keys? |
 | `quantiles` | `DdSketch` (`Quantiles`) | What are p50, p99 and p99.9? |
-| `reservoir` | `Reservoir` (`Sampler`) | A fair sample of `k` items |
+| `reservoir` | `Reservoir` (`Sampler`) | A fair sample of `k` items; what share of the stream matched? |
 | `bloom` | `BloomFilter` (`SeenFilter`) | Have we seen this key before? |
 | `minhash` | `MinHash` | How alike are these two sets? |
 | `drift` | `compare` → `Drift` | Did this latency distribution move, and which way? |

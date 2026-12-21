@@ -944,9 +944,9 @@ fn reject_unencrypted_fields(
     Ok(())
 }
 
-/// Whether the app already declares a submit level for `New{pascal}` in
-/// `src/`. A second impl would not compile. `replaced` is the adapter that
-/// this run writes, so its old declarations do not count.
+/// Whether the app already declares a submit level for `New{pascal}` or
+/// `Update{pascal}` in `src/`. A second impl would not compile. `replaced` is
+/// the adapter that this run writes, so its old declarations do not count.
 fn model_inputs_have_submit_level(project_root: &Path, pascal: &str, replaced: &Path) -> bool {
     fn sources(dir: &Path, replaced: &Path, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -966,13 +966,15 @@ fn model_inputs_have_submit_level(project_root: &Path, pascal: &str, replaced: &
     }
     let mut files = Vec::new();
     sources(&project_root.join("src"), replaced, &mut files);
-    let target = format!("New{pascal}");
+    let targets = [format!("New{pascal}"), format!("Update{pascal}")];
     files.iter().any(|text| {
         text.match_indices("SubmitAuthority for ")
             .any(|(at, needle)| {
                 let rest = &text[at + needle.len()..];
                 let path = &rest[..rest.find([' ', '{', '\n']).unwrap_or(rest.len())];
-                path.rsplit("::").next() == Some(target.as_str())
+                path.rsplit("::")
+                    .next()
+                    .is_some_and(|ty| targets.iter().any(|t| t == ty))
             })
     })
 }
@@ -1590,6 +1592,35 @@ mod tests {
         // A path-qualified impl counts.
         assert!(model_inputs_have_submit_level_in(
             "impl SubmitAuthority for crate::models::post::NewPost {}"
+        ));
+    }
+
+    /// An app that declares only `UpdatePost` (the type its edit route takes)
+    /// already has that impl. Declaring it again in the adapter was E0119.
+    #[test]
+    fn admin_skips_the_declaration_when_the_app_declares_only_the_update_type() {
+        let tmp = project_with_model("post");
+        fs::write(
+            tmp.path().join("src/models/levels.rs"),
+            "impl autumn_web::input::SubmitAuthority for UpdatePost {\n    \
+             const SUBMIT: autumn_web::input::SubmitLevel =\n        \
+             autumn_web::input::SubmitLevel::Secured { roles: &[] };\n}\n",
+        )
+        .unwrap();
+        plan_admin(tmp.path(), "Post", &["title:String".into()])
+            .unwrap()
+            .execute(Flags::default())
+            .unwrap();
+        let admin = fs::read_to_string(tmp.path().join("src/admin/post.rs")).unwrap();
+        assert!(
+            !admin.contains("SubmitAuthority for crate::models::post::UpdatePost"),
+            "a second UpdatePost impl does not compile:\n{admin}"
+        );
+        assert!(model_inputs_have_submit_level_in(
+            "impl SubmitAuthority for crate::models::post::UpdatePost {}"
+        ));
+        assert!(!model_inputs_have_submit_level_in(
+            "impl SubmitAuthority for UpdatePostTag {}"
         ));
     }
 

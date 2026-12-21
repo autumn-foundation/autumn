@@ -1317,8 +1317,11 @@ pub fn serve_router(store: &LocalBlobStore) -> axum::Router<crate::AppState> {
             }
             match store.get_with_meta(&blob_key).await {
                 Ok((bytes, meta)) => {
-                    let content_type = meta
-                        .map_or_else(|| "application/octet-stream".to_owned(), |m| m.content_type);
+                    // Blobs stored before the type was normalised on write are cut here too.
+                    let content_type = meta.map_or_else(
+                        || "application/octet-stream".to_owned(),
+                        |m| super::served_content_type(&m.content_type).into_owned(),
+                    );
                     ([(http::header::CONTENT_TYPE, content_type)], bytes).into_response()
                 }
                 Err(BlobStoreError::NotFound(_)) => {

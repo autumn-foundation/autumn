@@ -6,7 +6,7 @@
 use autumn_web::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{InvoiceStatus, ProviderId, SubscriptionStatus};
+use crate::model::{CustomerId, InvoiceStatus, ProviderId, SubscriptionStatus};
 use crate::money::Money;
 
 /// One normalized provider event.
@@ -78,7 +78,7 @@ pub struct CheckoutSnapshot {
     /// Provider customer id.
     pub provider_customer_id: ProviderId,
     /// The `client_reference_id` the plugin set at checkout: the local customer id.
-    pub local_customer_ref: Option<String>,
+    pub local_customer_ref: Option<CustomerId>,
     /// Customer email reported by the provider.
     pub email: Option<String>,
     /// Provider subscription id created by the checkout, when present.

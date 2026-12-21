@@ -3109,24 +3109,75 @@ async fn sqlite_deferrable_job_waits_for_the_cost_signal() {
 
 static PREPARED_RAN: AtomicUsize = AtomicUsize::new(0);
 
+/// What the instrumentation saw on one pooled connection.
+#[derive(Debug)]
+enum StatementEvent {
+    /// Diesel compiled `sql` into the connection's statement cache.
+    Compiled { conn: usize, sql: String },
+    /// Diesel ran `sql`.
+    Ran { conn: usize, sql: String },
+}
+
 /// The per-job statements (enqueue `INSERT`, ready probe, claim `UPDATE`, ack
-/// `UPDATE`) are compiled once per connection and then reused from its
-/// statement cache. Diesel never caches a raw `sql_query`, so without that
+/// `UPDATE`) are compiled at most once per connection and then reused from
+/// its statement cache. Diesel never caches a raw `sql_query`, so without that
 /// `SQLite` parses and plans each of them again on every job.
 ///
-/// One pooled connection serves the runtime. It is replaced by a fresh one,
-/// with an empty statement cache and an instrumentation that records each
-/// statement diesel compiles into the cache, before three jobs run on it.
+/// The pool's connections are instrumented from the moment they open, each
+/// with its own id, so the test holds whichever connection the runtime and
+/// the queue's schema eviction hand out.
 #[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one end-to-end scenario")]
 async fn sqlite_job_backend_compiles_each_per_job_statement_once() {
     use autumn_web::reexports::diesel::connection::InstrumentationEvent;
     use diesel_async::AsyncConnection as _;
+    use diesel_async::pooled_connection::{AsyncDieselConnectionManager, ManagerConfig};
 
     let _guard = job::global_job_runtime_test_lock().lock().await;
     PREPARED_RAN.store(0, Ordering::SeqCst);
 
+    let events = Arc::new(std::sync::Mutex::new(Vec::<StatementEvent>::new()));
+    let opened = Arc::new(AtomicUsize::new(0));
     let tmp = tempfile::TempDir::new().expect("temp dir");
-    let pool = build_single_slot_sqlite_pool(&tmp);
+    let url = format!("sqlite://{}", tmp.path().join("prepared.db").display());
+    let mut manager_config = ManagerConfig::<RuntimeConnection>::default();
+    {
+        let events = Arc::clone(&events);
+        let opened = Arc::clone(&opened);
+        manager_config.custom_setup = Box::new(move |url| {
+            let events = Arc::clone(&events);
+            let conn_id = opened.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                let mut conn = RuntimeConnection::establish(url).await?;
+                conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+                    let event = match event {
+                        InstrumentationEvent::CacheQuery { sql, .. } => StatementEvent::Compiled {
+                            conn: conn_id,
+                            sql: sql.to_owned(),
+                        },
+                        InstrumentationEvent::StartQuery { query, .. } => StatementEvent::Ran {
+                            conn: conn_id,
+                            sql: query.to_string(),
+                        },
+                        _ => return,
+                    };
+                    events
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(event);
+                });
+                Ok(conn)
+            })
+        });
+    }
+    let manager = AsyncDieselConnectionManager::<RuntimeConnection>::new_with_config(
+        url.trim_start_matches("sqlite://"),
+        manager_config,
+    );
+    let pool: SqlitePool = Pool::builder(manager)
+        .max_size(1)
+        .build()
+        .expect("the instrumented sqlite pool builds");
     let state = AppState::for_test()
         .with_profile("dev")
         .with_pool(pool.clone());
@@ -3147,39 +3198,7 @@ async fn sqlite_job_backend_compiles_each_per_job_statement_once() {
     )
     .expect("the durable sqlite job runtime starts");
 
-    // The first job creates the queue schema, which drops every pooled
-    // connection opened before it.
-    job::enqueue("sqlite_prepared_job", serde_json::json!({ "n": 0 }))
-        .await
-        .expect("enqueue routes to the sqlite backend");
-    eventually(400, "the first job to complete", async || {
-        PREPARED_RAN.load(Ordering::SeqCst) == 1
-    })
-    .await;
-
-    let compiled = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let enqueued = Arc::new(AtomicUsize::new(0));
-    {
-        let _ = pool.retain(|_, _| false);
-        let mut conn = pool.get().await.expect("a fresh sqlite connection");
-        let compiled = Arc::clone(&compiled);
-        let enqueued = Arc::clone(&enqueued);
-        let recorder = move |event: InstrumentationEvent<'_>| match event {
-            InstrumentationEvent::CacheQuery { sql, .. } => compiled
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(sql.to_owned()),
-            InstrumentationEvent::StartQuery { query, .. }
-                if query.to_string().contains("INSERT INTO autumn_jobs") =>
-            {
-                enqueued.fetch_add(1, Ordering::SeqCst);
-            }
-            _ => {}
-        };
-        conn.set_instrumentation(recorder);
-    }
-
-    for n in 1..=3 {
+    for n in 0..4 {
         job::enqueue("sqlite_prepared_job", serde_json::json!({ "n": n }))
             .await
             .expect("enqueue routes to the sqlite backend");
@@ -3196,26 +3215,46 @@ async fn sqlite_job_backend_compiles_each_per_job_statement_once() {
     shutdown.cancel();
     job::clear_global_job_client();
 
-    assert_eq!(
-        enqueued.load(Ordering::SeqCst),
-        3,
-        "the three enqueues ran on the instrumented connection"
+    let events = std::mem::take(
+        &mut *events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
     );
-    let compiled = compiled
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    let times = |needle: &str| compiled.iter().filter(|sql| sql.contains(needle)).count();
-    for (step, needle) in [
-        ("enqueue INSERT", "INSERT INTO autumn_jobs"),
-        ("ready probe", "SELECT COUNT(*) AS count FROM ("),
-        ("claim UPDATE", "SET status = 'running'"),
-        ("ack UPDATE", "SET status = 'completed'"),
+    for (step, needle, runs) in [
+        ("enqueue INSERT", "INSERT INTO autumn_jobs", 4),
+        ("ready probe", "SELECT COUNT(*) AS count FROM (", 4),
+        ("claim UPDATE", "SET status = 'running'", 4),
+        ("ack UPDATE", "SET status = 'completed'", 4),
     ] {
-        assert_eq!(
-            times(needle),
-            1,
-            "the {step} must be compiled once and then reused; compiled: {compiled:#?}"
+        let ran: Vec<usize> = events
+            .iter()
+            .filter_map(|event| match event {
+                StatementEvent::Ran { conn, sql } if sql.contains(needle) => Some(*conn),
+                _ => None,
+            })
+            .collect();
+        let compiled: Vec<usize> = events
+            .iter()
+            .filter_map(|event| match event {
+                StatementEvent::Compiled { conn, sql } if sql.contains(needle) => Some(*conn),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            ran.len() >= runs,
+            "the {step} ran {} times, expected at least {runs}; events: {events:#?}",
+            ran.len()
         );
+        let mut conns = ran.clone();
+        conns.sort_unstable();
+        conns.dedup();
+        for conn in &conns {
+            assert_eq!(
+                compiled.iter().filter(|c| *c == conn).count(),
+                1,
+                "the {step} must be compiled exactly once on connection {conn} and then \
+                 reused; events: {events:#?}"
+            );
+        }
     }
 }
