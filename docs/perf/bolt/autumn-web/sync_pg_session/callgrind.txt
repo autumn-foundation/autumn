@@ -1,0 +1,38 @@
+# Bolt profile: autumn-web/sync_pg_session
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=callgrind, self cost by function
+
+              Ir   share  function
+
+     229,883,265   93.5%  SHA256_Transform
+       2,511,111    1.0%  pg_sha256_update
+       1,525,386    0.6%  pg_sha256_final
+       1,353,255    0.6%  SHA256_Last
+       1,318,980    0.5%  unicode_normalize
+       1,053,324    0.4%  pg_hmac_init
+         836,910    0.3%  pg_cryptohash_update
+         769,462    0.3%  _int_free
+         762,600    0.3%  pg_hmac_final
+         625,186    0.3%  malloc
+         535,752    0.2%  free
+         503,961    0.2%  scram_SaltedPassword
+         467,457    0.2%  pg_cryptohash_final
+         418,251    0.2%  pg_cryptohash_init
+         344,442    0.1%  pg_sha256_init
+         300,569    0.1%  __memset_avx2_unaligned_erms
+         241,724    0.1%  __memcpy_chk_avx_unaligned_erms
+         233,700    0.1%  __memset_chk_avx2_unaligned_erms
+         150,345    0.1%  getenv
+         147,924    0.1%  pg_hmac_update
+         121,426    0.0%  __strcmp_avx2
+          90,377    0.0%  _int_malloc
+          65,897    0.0%  sqlite3VdbeExec
+          63,865    0.0%  walChecksumBytes
+          51,875    0.0%  __memcpy_avx_unaligned_erms
+          38,058    0.0%  fillPGconn
+          31,760    0.0%  __strncmp_avx2
+          29,603    0.0%  serde_json::ser::format_escaped_str
+          27,135    0.0%  pthread_mutex_lock@@GLIBC_2.2.5
+          27,121    0.0%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+
+     245,791,495  100.0%  TOTAL
