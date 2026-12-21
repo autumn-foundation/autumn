@@ -47,12 +47,23 @@ mod wizards;
 
 Then fill in the `// TODO` sections in `src/wizards/checkout.rs`.
 
+Every page the wizard returns is a whole document. The generated
+`wizard_page(title, path, content)` helper puts a `Checkout` heading above
+the content and renders it through the shared `crate::layout` that
+`autumn new` writes into `src/main.rs`, so the step pages get the app's
+`<title>`, `lang`, navigation, skip link and `<main>` landmark, and the
+widgets stylesheet that draws the progress indicator. Each step's title
+names the step (`Shipping - Checkout`), so the browser tab and a screen
+reader say where the user is. A project without that layout gets a small
+document of its own in `wizard_page` instead; replace it with your layout.
+
 ## The generated file layout
 
 ```
 WIZARD_NAME   = "checkout"
 STEPS         = ["shipping", "payment", "review"]
 wizard_context(session) -> WizardContext
+wizard_page(title, path, content) -> Markup   (heading + app layout)
 
 ShippingForm  { /* fill in */ }
 PaymentForm   { /* fill in */ }
@@ -350,12 +361,12 @@ match form.into_valid() {
     }
     Err(form) => (
         StatusCode::UNPROCESSABLE_ENTITY,
-        html! {
+        wizard_page("Shipping", "/checkout/shipping", html! {
             (wizard_progress(&wizard, "shipping").await)
             (form.form_tag("/checkout/shipping", "post", html! {
                 // same fields as the GET handler
             }))
-        },
+        }),
     ).into_response(),
 }
 ```
