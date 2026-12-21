@@ -23,6 +23,24 @@ use std::sync::{Arc, RwLock};
 use crate::http_client::Client;
 use crate::{AppState, AutumnError, AutumnResult};
 
+#[cfg(feature = "db")]
+use crate::outbox::OutboxMessageId;
+
+/// Without `db` there is no outbox, so no message carries an id. The empty
+/// type keeps one signature for both builds; every `message_id` is `None`.
+#[cfg(not(feature = "db"))]
+#[derive(Debug)]
+enum OutboxMessageId {}
+
+#[cfg(not(feature = "db"))]
+impl OutboxMessageId {
+    // The callers hold a reference, and no value of this type exists.
+    #[allow(clippy::uninhabited_references)]
+    const fn as_str(&self) -> &str {
+        match *self {}
+    }
+}
+
 const MAX_LOGGED_RESPONSE_BODY_BYTES: usize = 16 * 1024;
 const TRUNCATED_RESPONSE_BODY_SUFFIX: &str = "\n[truncated]";
 
@@ -525,7 +543,7 @@ impl WebhookOutboundManager {
         conn: &mut crate::db::RuntimeConnection,
         topic: &str,
         payload: &T,
-    ) -> AutumnResult<crate::outbox::OutboxMessageId> {
+    ) -> AutumnResult<OutboxMessageId> {
         crate::outbox::Outbox::new(state)
             .dispatch_webhook(conn, topic, payload)
             .await
@@ -540,7 +558,7 @@ impl WebhookOutboundManager {
     pub(crate) async fn dispatch_for_message(
         &self,
         state: &AppState,
-        message_id: &crate::outbox::OutboxMessageId,
+        message_id: &OutboxMessageId,
         topic: &str,
         payload: &serde_json::Value,
     ) -> AutumnResult<()> {
@@ -553,7 +571,7 @@ impl WebhookOutboundManager {
         state: &AppState,
         topic: &str,
         payload: &T,
-        message_id: Option<&crate::outbox::OutboxMessageId>,
+        message_id: Option<&OutboxMessageId>,
     ) -> AutumnResult<()> {
         let serialized = serde_json::to_string(payload).map_err(|e| {
             AutumnError::internal_server_error_msg(format!("failed to serialize payload: {e}"))
@@ -651,7 +669,7 @@ impl WebhookOutboundManager {
         &self,
         log: WebhookDeliveryLog,
         message: String,
-        message_id: Option<&crate::outbox::OutboxMessageId>,
+        message_id: Option<&OutboxMessageId>,
     ) -> AutumnError {
         if message_id.is_some() {
             return AutumnError::internal_server_error_msg(message);
@@ -683,7 +701,7 @@ impl WebhookOutboundManager {
 /// A delivery id made from an outbox message and a subscription. It has the
 /// same UUID format as a random delivery id.
 fn delivery_id_for_message(
-    message_id: &crate::outbox::OutboxMessageId,
+    message_id: &OutboxMessageId,
     subscription_id: &WebhookSubscriptionId,
 ) -> WebhookDeliveryId {
     use sha2::Digest as _;
