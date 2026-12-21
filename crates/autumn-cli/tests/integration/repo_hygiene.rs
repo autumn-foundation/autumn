@@ -949,7 +949,8 @@ fn deploy_e2e_runs_in_its_own_ci_job_on_a_fresh_disk() {
         "`test-docker-deploy` must reclaim disk and report it"
     );
     assert!(
-        job.contains("openssh-client") && job.contains("ci-docker-hub-mirror.sh"),
+        job.contains("run: cargo xtask runner client-tools")
+            && job.contains("ci-docker-hub-mirror.sh"),
         "`test-docker-deploy` must install the ssh client and use the Docker Hub mirror"
     );
     let gate = ci_job(&ci, "test-gate");
@@ -958,6 +959,27 @@ fn deploy_e2e_runs_in_its_own_ci_job_on_a_fresh_disk() {
             .any(|l| l.trim_start().starts_with("needs:") && l.contains("test-docker-deploy")),
         "`test-gate` must need `test-docker-deploy`"
     );
+}
+
+/// The instrumented links of the coverage lanes can pass a hosted runner's
+/// 16 GiB. Without swap the kernel stops the runner agent, and the lane ends
+/// with a runner shutdown and no cargo error. The swap goes on before the
+/// first cargo build.
+#[test]
+fn coverage_lanes_add_swap_before_they_build() {
+    let root = workspace_root();
+    // A Windows checkout can turn LF into CRLF.
+    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("read ci.yml")
+        .replace("\r\n", "\n");
+    let job = ci_job(&ci, "coverage");
+    let swap = job
+        .find("run: cargo xtask runner swap")
+        .expect("`coverage` must add swap with `cargo xtask runner swap`");
+    let build = job
+        .find("run: cargo xtask coverage ")
+        .expect("`coverage` runs `cargo xtask coverage <lane>`");
+    assert!(swap < build, "`coverage` must add swap before it builds");
 }
 
 /// The `trybuild` shards run from one `cargo nextest archive --workspace`
@@ -10604,14 +10626,19 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-admin-plugin",
     "autumn-billing",
     "autumn-cache-redis",
+    "autumn-cli",
     "autumn-devtools-core",
     "autumn-edge",
+    "autumn-macros",
+    "autumn-macros-repository",
+    "autumn-macros-support",
     "autumn-media-plugin",
     "autumn-schema-core",
     "autumn-search",
     "autumn-sketch",
     "autumn-storage-s3",
     "autumn-ui",
+    "autumn-view",
 ];
 
 /// `true` when `source` has a `#![cfg_attr(not(test), deny(...))]` inner
@@ -10638,16 +10665,22 @@ fn unwrap_free_crates_deny_unwrap_used_outside_tests() {
         .iter()
         .copied()
         .filter(|krate| {
-            let lib = root.join("crates").join(krate).join("src/lib.rs");
-            let source = std::fs::read_to_string(&lib)
-                .unwrap_or_else(|e| panic!("read {}: {e}", lib.display()));
+            let src = root.join("crates").join(krate).join("src");
+            let lib = src.join("lib.rs");
+            let root_file = if lib.is_file() {
+                lib
+            } else {
+                src.join("main.rs")
+            };
+            let source = std::fs::read_to_string(&root_file)
+                .unwrap_or_else(|e| panic!("read {}: {e}", root_file.display()));
             !denies_outside_tests(&source, "clippy::unwrap_used")
         })
         .collect();
     assert!(
         missing.is_empty(),
         "these crates must keep `#![cfg_attr(not(test), deny(clippy::unwrap_used))]` \
-         in src/lib.rs: {missing:?}"
+         in src/lib.rs (src/main.rs for a binary-only crate): {missing:?}"
     );
 }
 
@@ -10669,4 +10702,100 @@ fn deny_outside_tests_detector_reads_the_attribute_shapes() {
         "// #![cfg_attr(not(test), deny(clippy::unwrap_used))]",
         "clippy::unwrap_used"
     ));
+}
+
+/// The GPUI client (`examples/view-tasks/gpui`) is its own workspace, so no
+/// ci.yml job builds it; `view-tasks-gpui.yml` does. It has to run when the
+/// client or a crate it builds from changes, on the toolchain the client's
+/// own `rust-toolchain.toml` pins, and it has to draw the client, not only
+/// compile it.
+#[test]
+fn gpui_client_workflow_builds_tests_and_draws_the_client() {
+    let root = workspace_root();
+    let path = root.join(".github/workflows/view-tasks-gpui.yml");
+    let body = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+
+    for watched in [
+        "examples/view-tasks/gpui/**",
+        "crates/autumn-view/**",
+        "crates/autumn-ui/**",
+        ".github/workflows/view-tasks-gpui.yml",
+    ] {
+        // Once in the `pull_request` filter and once in the `push` filter.
+        assert!(
+            body.matches(&format!("\"{watched}\"")).count() >= 2,
+            "view-tasks-gpui.yml does not run on changes to {watched} for both triggers"
+        );
+    }
+    // The client builds autumn-view with `wire` only, so the Constela
+    // lowering and its tests may leave the filter. Nothing else may: an
+    // exclusion of autumn-view's manifest or core would let a change that
+    // breaks the client skip its build.
+    let mut excluded: Vec<&str> = body
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- \"!"))
+        .filter_map(|rest| rest.strip_suffix('"'))
+        .collect();
+    excluded.sort_unstable();
+    assert_eq!(
+        excluded,
+        [
+            "crates/autumn-view/src/constela/**",
+            "crates/autumn-view/src/constela/**",
+            "crates/autumn-view/tests/constela/**",
+            "crates/autumn-view/tests/constela/**",
+            "crates/autumn-view/tests/proptest-regressions/**",
+            "crates/autumn-view/tests/proptest-regressions/**",
+        ],
+        "view-tasks-gpui.yml may exclude only the Constela lowering and its tests, \
+         in both triggers"
+    );
+    assert!(
+        body.contains("working-directory: examples/view-tasks/gpui"),
+        "view-tasks-gpui.yml must run its commands in the client's workspace"
+    );
+
+    let commands = workflow_commands(&body);
+    for expected in [
+        "rustup toolchain install",
+        "cargo fmt --check",
+        "cargo clippy --all-targets --locked -- -D warnings",
+        "cargo test --locked",
+        "cargo build --locked",
+    ] {
+        assert!(
+            commands.iter().any(|command| command.contains(expected)),
+            "view-tasks-gpui.yml does not run `{expected}`: {commands:#?}"
+        );
+    }
+    // The smoke step starts Xvfb and, inside it, the client on each fixture.
+    for expected in [
+        "for fixture in screen generated; do",
+        "xvfb-run",
+        "view-tasks-gpui --json-file \"fixtures/$1.json\"",
+    ] {
+        assert!(
+            commands.iter().any(|command| command.contains(expected)),
+            "view-tasks-gpui.yml must draw fixtures/screen.json and fixtures/generated.json \
+             under Xvfb (`{expected}`)"
+        );
+    }
+    // A filter that matches nothing exits 0, so the test step checks a count.
+    assert!(
+        body.contains("passed' \"${RUNNER_TEMP}/gpui-tests.log\""),
+        "view-tasks-gpui.yml must check a non-zero pass count for the unit tests"
+    );
+
+    for file in [
+        "rust-toolchain.toml",
+        "Cargo.lock",
+        "fixtures/screen.json",
+        "fixtures/generated.json",
+    ] {
+        assert!(
+            root.join("examples/view-tasks/gpui").join(file).is_file(),
+            "examples/view-tasks/gpui/{file} is missing; the workflow needs it"
+        );
+    }
 }

@@ -64,14 +64,15 @@ pub const VIEW_CSS: &str = "\
 /// Where a rendered page sends its actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HtmlOptions<'a> {
-    /// The path each button posts to. The default is `/_view/action`.
+    /// The path each button posts to. The default is
+    /// [`DEFAULT_ACTION_PATH`](crate::DEFAULT_ACTION_PATH), `/_view/action`.
     pub action_path: &'a str,
 }
 
 impl Default for HtmlOptions<'_> {
     fn default() -> Self {
         Self {
-            action_path: "/_view/action",
+            action_path: crate::action::DEFAULT_ACTION_PATH,
         }
     }
 }
@@ -549,6 +550,14 @@ mod tests {
         );
         let pairs = parse_object(&vals);
         assert_eq!(action_from_form(pairs), Ok(action));
+    }
+
+    #[test]
+    fn the_default_options_post_to_the_default_action_path() {
+        assert_eq!(
+            HtmlOptions::default().action_path,
+            crate::DEFAULT_ACTION_PATH
+        );
     }
 
     #[test]

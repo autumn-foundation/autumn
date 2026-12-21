@@ -47,6 +47,7 @@ use schema::no_shard_set_posts;
 pub struct NoShardSetPost {
     #[id]
     pub id: i64,
+    #[allow(deprecated)]
     pub tenant_id: String,
     pub title: String,
 }
@@ -87,6 +88,7 @@ use soft_schema::soft_no_shard_set_posts;
 pub struct SoftNoShardSetPost {
     #[id]
     pub id: i64,
+    #[allow(deprecated)]
     pub tenant_id: String,
     pub title: String,
     pub deleted_at: Option<autumn_web::time::civil::DateTime>,

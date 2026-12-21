@@ -31,6 +31,7 @@ use serde::de::DeserializeOwned;
 
 use super::SyncError;
 use super::protocol::{Change, ChangeOutcome, Op, RemoteRow, Version};
+use crate::db::cached_sql::cached;
 use crate::time::Timestamp;
 
 const SCHEMA_DDL: &str = "
@@ -134,8 +135,7 @@ fn parse_timestamp(value: &str) -> Result<Timestamp, SyncError> {
 }
 
 fn get_state(conn: &mut SqliteConnection, key: &str) -> Result<Option<String>, SyncError> {
-    sql_query("SELECT value FROM autumn_sync_state WHERE key = ?")
-        .bind::<Text, _>(key)
+    cached(sql_query("SELECT value FROM autumn_sync_state WHERE key = ?").bind::<Text, _>(key))
         .get_result::<StateRecord>(conn)
         .optional()
         .map(|record| record.map(|r| r.value))
@@ -147,14 +147,15 @@ fn set_state(
     key: &str,
     value: &str,
 ) -> Result<(), diesel::result::Error> {
-    sql_query(
-        "INSERT INTO autumn_sync_state (key, value) VALUES (?, ?) \
+    cached(
+        sql_query(
+            "INSERT INTO autumn_sync_state (key, value) VALUES (?, ?) \
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind::<Text, _>(key)
+        .bind::<Text, _>(value),
     )
-    .bind::<Text, _>(key)
-    .bind::<Text, _>(value)
-    .execute(conn)
-    .map(|_| ())
+    .execute_sync(conn)
 }
 
 /// The version of `(collection, pk)` the next journaled change must be
@@ -166,23 +167,26 @@ fn base_version_for(
     collection: &str,
     pk: &str,
 ) -> Result<Version, diesel::result::Error> {
-    let pending = sql_query(
-        "SELECT base_version AS server_version FROM autumn_sync_pending \
+    let pending = cached(
+        sql_query(
+            "SELECT base_version AS server_version FROM autumn_sync_pending \
          WHERE collection = ? AND pk = ?",
+        )
+        .bind::<Text, _>(collection)
+        .bind::<Text, _>(pk),
     )
-    .bind::<Text, _>(collection)
-    .bind::<Text, _>(pk)
     .get_result::<VersionRecord>(conn)
     .optional()?;
     if let Some(record) = pending {
         return Ok(record.server_version);
     }
-    let row =
+    let row = cached(
         sql_query("SELECT server_version FROM autumn_sync_rows WHERE collection = ? AND pk = ?")
             .bind::<Text, _>(collection)
-            .bind::<Text, _>(pk)
-            .get_result::<VersionRecord>(conn)
-            .optional()?;
+            .bind::<Text, _>(pk),
+    )
+    .get_result::<VersionRecord>(conn)
+    .optional()?;
     Ok(row.map_or(0, |record| record.server_version))
 }
 
@@ -196,25 +200,28 @@ fn replace_pending(
     base_version: Version,
     updated_at: &str,
 ) -> Result<(), diesel::result::Error> {
-    sql_query("DELETE FROM autumn_sync_pending WHERE collection = ? AND pk = ?")
-        .bind::<Text, _>(collection)
-        .bind::<Text, _>(pk)
-        .execute(conn)?;
-    sql_query(
-        "INSERT INTO autumn_sync_pending \
+    cached(
+        sql_query("DELETE FROM autumn_sync_pending WHERE collection = ? AND pk = ?")
+            .bind::<Text, _>(collection)
+            .bind::<Text, _>(pk),
+    )
+    .execute_sync(conn)?;
+    cached(
+        sql_query(
+            "INSERT INTO autumn_sync_pending \
          (change_id, collection, pk, op, payload, base_version, updated_at, queued_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind::<Text, _>(uuid::Uuid::new_v4().to_string())
+        .bind::<Text, _>(collection)
+        .bind::<Text, _>(pk)
+        .bind::<Text, _>(op)
+        .bind::<Nullable<Text>, _>(payload)
+        .bind::<BigInt, _>(base_version)
+        .bind::<Text, _>(updated_at)
+        .bind::<Text, _>(crate::time::compat::rfc3339(crate::time::ambient_now())),
     )
-    .bind::<Text, _>(uuid::Uuid::new_v4().to_string())
-    .bind::<Text, _>(collection)
-    .bind::<Text, _>(pk)
-    .bind::<Text, _>(op)
-    .bind::<Nullable<Text>, _>(payload)
-    .bind::<BigInt, _>(base_version)
-    .bind::<Text, _>(updated_at)
-    .bind::<Text, _>(crate::time::compat::rfc3339(crate::time::ambient_now()))
-    .execute(conn)
-    .map(|_| ())
+    .execute_sync(conn)
 }
 
 /// Upsert a row's materialized local state.
@@ -227,22 +234,23 @@ fn upsert_row(
     deleted: bool,
     updated_at: &str,
 ) -> Result<(), diesel::result::Error> {
-    sql_query(
-        "INSERT INTO autumn_sync_rows \
+    cached(
+        sql_query(
+            "INSERT INTO autumn_sync_rows \
          (collection, pk, payload, server_version, deleted, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?) \
          ON CONFLICT (collection, pk) DO UPDATE SET \
          payload = excluded.payload, server_version = excluded.server_version, \
          deleted = excluded.deleted, updated_at = excluded.updated_at",
+        )
+        .bind::<Text, _>(collection)
+        .bind::<Text, _>(pk)
+        .bind::<Nullable<Text>, _>(payload)
+        .bind::<BigInt, _>(server_version)
+        .bind::<Bool, _>(deleted)
+        .bind::<Text, _>(updated_at),
     )
-    .bind::<Text, _>(collection)
-    .bind::<Text, _>(pk)
-    .bind::<Nullable<Text>, _>(payload)
-    .bind::<BigInt, _>(server_version)
-    .bind::<Bool, _>(deleted)
-    .bind::<Text, _>(updated_at)
-    .execute(conn)
-    .map(|_| ())
+    .execute_sync(conn)
 }
 
 /// Materialize a server-side row state (pull page or conflict resolution)
@@ -268,12 +276,13 @@ fn current_server_version(
     collection: &str,
     pk: &str,
 ) -> Result<Version, diesel::result::Error> {
-    let row =
+    let row = cached(
         sql_query("SELECT server_version FROM autumn_sync_rows WHERE collection = ? AND pk = ?")
             .bind::<Text, _>(collection)
-            .bind::<Text, _>(pk)
-            .get_result::<VersionRecord>(conn)
-            .optional()?;
+            .bind::<Text, _>(pk),
+    )
+    .get_result::<VersionRecord>(conn)
+    .optional()?;
     Ok(row.map_or(0, |record| record.server_version))
 }
 
@@ -287,16 +296,17 @@ fn record_acked_version(
     pk: &str,
     version: Version,
 ) -> Result<(), diesel::result::Error> {
-    sql_query(
-        "UPDATE autumn_sync_rows SET server_version = ? \
+    cached(
+        sql_query(
+            "UPDATE autumn_sync_rows SET server_version = ? \
          WHERE collection = ? AND pk = ? AND server_version < ?",
+        )
+        .bind::<BigInt, _>(version)
+        .bind::<Text, _>(collection)
+        .bind::<Text, _>(pk)
+        .bind::<BigInt, _>(version),
     )
-    .bind::<BigInt, _>(version)
-    .bind::<Text, _>(collection)
-    .bind::<Text, _>(pk)
-    .bind::<BigInt, _>(version)
-    .execute(conn)
-    .map(|_| ())
+    .execute_sync(conn)
 }
 
 /// After a clean ack (`Applied`/`AlreadyApplied`) for `change`, re-base the
@@ -318,17 +328,18 @@ fn rebase_surviving_pending(
     change: &Change,
     acked_version: Version,
 ) -> Result<(), diesel::result::Error> {
-    sql_query(
-        "UPDATE autumn_sync_pending SET base_version = ? \
+    cached(
+        sql_query(
+            "UPDATE autumn_sync_pending SET base_version = ? \
          WHERE collection = ? AND pk = ? AND base_version = ? AND base_version < ?",
+        )
+        .bind::<BigInt, _>(acked_version)
+        .bind::<Text, _>(&change.collection)
+        .bind::<Text, _>(&change.pk)
+        .bind::<BigInt, _>(change.base_version)
+        .bind::<BigInt, _>(acked_version),
     )
-    .bind::<BigInt, _>(acked_version)
-    .bind::<Text, _>(&change.collection)
-    .bind::<Text, _>(&change.pk)
-    .bind::<BigInt, _>(change.base_version)
-    .bind::<BigInt, _>(acked_version)
-    .execute(conn)
-    .map(|_| ())
+    .execute_sync(conn)
 }
 
 fn has_pending(
@@ -336,11 +347,13 @@ fn has_pending(
     collection: &str,
     pk: &str,
 ) -> Result<bool, diesel::result::Error> {
-    let count = sql_query(
-        "SELECT COUNT(*) AS count FROM autumn_sync_pending WHERE collection = ? AND pk = ?",
+    let count = cached(
+        sql_query(
+            "SELECT COUNT(*) AS count FROM autumn_sync_pending WHERE collection = ? AND pk = ?",
+        )
+        .bind::<Text, _>(collection)
+        .bind::<Text, _>(pk),
     )
-    .bind::<Text, _>(collection)
-    .bind::<Text, _>(pk)
     .get_result::<CountRecord>(conn)?;
     Ok(count.count > 0)
 }
@@ -606,11 +619,13 @@ impl SyncStore {
         pk: &str,
     ) -> Result<Option<T>, SyncError> {
         let mut conn = self.lock()?;
-        let record = sql_query(
-            "SELECT payload, deleted FROM autumn_sync_rows WHERE collection = ? AND pk = ?",
+        let record = cached(
+            sql_query(
+                "SELECT payload, deleted FROM autumn_sync_rows WHERE collection = ? AND pk = ?",
+            )
+            .bind::<Text, _>(collection)
+            .bind::<Text, _>(pk),
         )
-        .bind::<Text, _>(collection)
-        .bind::<Text, _>(pk)
         .get_result::<RowRecord>(&mut *conn)
         .optional()
         .map_err(store_err)?;
@@ -638,11 +653,13 @@ impl SyncStore {
         collection: &str,
     ) -> Result<Vec<(String, T)>, SyncError> {
         let mut conn = self.lock()?;
-        let records = sql_query(
-            "SELECT pk, payload FROM autumn_sync_rows \
+        let records = cached(
+            sql_query(
+                "SELECT pk, payload FROM autumn_sync_rows \
              WHERE collection = ? AND deleted = 0 ORDER BY pk",
+            )
+            .bind::<Text, _>(collection),
         )
-        .bind::<Text, _>(collection)
         .get_results::<ListRecord>(&mut *conn)
         .map_err(store_err)?;
         drop(conn);
@@ -660,9 +677,11 @@ impl SyncStore {
     /// Returns [`SyncError::Store`] on database failure.
     pub fn pending_count(&self) -> Result<u64, SyncError> {
         let mut conn = self.lock()?;
-        let record = sql_query("SELECT COUNT(*) AS count FROM autumn_sync_pending")
-            .get_result::<CountRecord>(&mut *conn)
-            .map_err(store_err)?;
+        let record = cached(sql_query(
+            "SELECT COUNT(*) AS count FROM autumn_sync_pending",
+        ))
+        .get_result::<CountRecord>(&mut *conn)
+        .map_err(store_err)?;
         drop(conn);
         Ok(u64::try_from(record.count).unwrap_or(0))
     }
@@ -675,11 +694,13 @@ impl SyncStore {
     /// [`SyncError::Serde`] if a journaled payload is corrupt.
     pub fn pending_changes(&self, limit: usize) -> Result<Vec<Change>, SyncError> {
         let mut conn = self.lock()?;
-        let records = sql_query(
-            "SELECT change_id, collection, pk, op, payload, base_version, updated_at \
+        let records = cached(
+            sql_query(
+                "SELECT change_id, collection, pk, op, payload, base_version, updated_at \
              FROM autumn_sync_pending ORDER BY rowid LIMIT ?",
+            )
+            .bind::<BigInt, _>(i64::try_from(limit).unwrap_or(i64::MAX)),
         )
-        .bind::<BigInt, _>(i64::try_from(limit).unwrap_or(i64::MAX))
         .get_results::<PendingRecord>(&mut *conn)
         .map_err(store_err)?;
         drop(conn);
@@ -749,9 +770,11 @@ impl SyncStore {
                 // Clear this batch's entry first: a newer coalesced write
                 // replaced it with a fresh change_id, so `has_pending`
                 // below is true exactly when such a newer write exists.
-                sql_query("DELETE FROM autumn_sync_pending WHERE change_id = ?")
-                    .bind::<Text, _>(&change.change_id)
-                    .execute(conn)?;
+                cached(
+                    sql_query("DELETE FROM autumn_sync_pending WHERE change_id = ?")
+                        .bind::<Text, _>(&change.change_id),
+                )
+                .execute_sync(conn)?;
                 match outcome {
                     // AlreadyApplied is the ack a lost response withheld:
                     // record it exactly like a fresh Applied ack.
@@ -828,13 +851,13 @@ impl SyncStore {
     /// which `SyncEngine::sync_once` heals with a full resync.
     pub(crate) fn has_synced_rows(&self) -> Result<bool, SyncError> {
         let mut conn = self.lock()?;
-        let count = sql_query(
+        let count = cached(sql_query(
             "SELECT COUNT(*) AS count FROM autumn_sync_rows \
              WHERE server_version > 0 AND NOT EXISTS (\
              SELECT 1 FROM autumn_sync_pending p \
              WHERE p.collection = autumn_sync_rows.collection \
              AND p.pk = autumn_sync_rows.pk)",
-        )
+        ))
         .get_result::<CountRecord>(&mut *conn)
         .map_err(store_err)?;
         drop(conn);
@@ -926,6 +949,81 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = SyncStore::open(dir.path().join("sync.db")).expect("open");
         (dir, store)
+    }
+
+    /// Records the SQL of every statement the connection compiles into its
+    /// statement cache, and of every query it starts.
+    #[derive(Default, Clone)]
+    struct StatementLog {
+        compiled: Arc<Mutex<Vec<String>>>,
+        started: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl diesel::connection::Instrumentation for StatementLog {
+        fn on_connection_event(&mut self, event: diesel::connection::InstrumentationEvent<'_>) {
+            match event {
+                diesel::connection::InstrumentationEvent::CacheQuery { sql, .. } => {
+                    self.compiled.lock().expect("log").push(sql.to_owned());
+                }
+                diesel::connection::InstrumentationEvent::StartQuery { query, .. } => {
+                    self.started.lock().expect("log").push(query.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn per_write_and_per_row_statements_compile_once_per_connection() {
+        let (_dir, store) = open_temp();
+        let log = StatementLog::default();
+        store.lock().expect("conn").set_instrumentation(log.clone());
+
+        for round in 0..3 {
+            let pk = format!("n{round}");
+            store
+                .put("notes", &pk, &json!({"title": "draft"}))
+                .expect("put");
+            store
+                .put("notes", &pk, &json!({"title": "edit"}))
+                .expect("edit");
+            store.delete("notes", &pk).expect("delete");
+            let _: Option<serde_json::Value> = store.get("notes", &pk).expect("get");
+            let _: Vec<(String, serde_json::Value)> = store.list("notes").expect("list");
+            let changes = store.pending_changes(100).expect("pending");
+            let outcomes: Vec<ChangeOutcome> = changes
+                .iter()
+                .map(|_| ChangeOutcome::Applied {
+                    version: 10 + round,
+                })
+                .collect();
+            store.confirm_pushed(&changes, &outcomes).expect("confirm");
+            let rows = [remote_row(
+                "notes",
+                &format!("remote{round}"),
+                20 + round,
+                false,
+            )];
+            store.apply_remote_page(&rows, 20 + round).expect("page");
+            store.pending_count().expect("count");
+            store.cursor().expect("cursor");
+            store.has_synced_rows().expect("synced");
+            store.prune_acked_tombstones(5).expect("prune");
+        }
+
+        let compiled = log.compiled.lock().expect("log").clone();
+        let mut distinct = compiled.clone();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(
+            compiled.len(),
+            distinct.len(),
+            "a statement was compiled more than once: {compiled:#?}"
+        );
+        assert!(
+            distinct.len() >= 15,
+            "the store's statements are cached: {distinct:#?}"
+        );
     }
 
     fn remote_row(collection: &str, pk: &str, version: Version, deleted: bool) -> RemoteRow {

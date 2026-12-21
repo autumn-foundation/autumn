@@ -134,6 +134,7 @@ pub struct ViTenantNote {
     #[validate(length(min = 1, max = 120))]
     pub title: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 
@@ -161,6 +162,7 @@ pub struct ViShardedNote {
     #[validate(length(min = 1, max = 120))]
     pub title: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

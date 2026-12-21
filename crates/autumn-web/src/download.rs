@@ -250,7 +250,9 @@ impl Download {
             },
             filename: None,
             content_type: None,
-            default_content_type: Some(meta.content_type),
+            default_content_type: Some(
+                crate::storage::served_content_type(&meta.content_type).into_owned(),
+            ),
             disposition: Disposition::Attachment,
             content_length: Some(meta.byte_size),
             etag: None,

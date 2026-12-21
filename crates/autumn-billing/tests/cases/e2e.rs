@@ -71,7 +71,12 @@ fn e2e_app_ticking(store: Arc<MemoryBillingStore>) -> Harness {
 /// A customer `cus_test_1` linked to user 7, as checkout would create it.
 async fn seed_linked_customer(store: &MemoryBillingStore) -> String {
     let upsert = CustomerUpsert::new("local-cust-1", "stripe", "cus_test_1", now()).with_user(USER);
-    store.upsert_customer(upsert).await.expect("customer").id
+    store
+        .upsert_customer(upsert)
+        .await
+        .expect("customer")
+        .id
+        .into_string()
 }
 
 async fn subscription_json(client: &TestClient) -> Value {

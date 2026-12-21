@@ -52,6 +52,7 @@ pub struct FleetNote {
     #[id]
     pub id: i64,
     pub body: String,
+    #[allow(deprecated)]
     pub tenant_id: Option<String>,
 }
 

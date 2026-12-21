@@ -316,8 +316,7 @@ pub fn parse_keyword_value_pairs(s: &str) -> Option<Vec<(String, String)>> {
                 return None;
             }
         } else {
-            while matches!(chars.peek(), Some((_, c)) if !c.is_whitespace()) {
-                let (_, c) = chars.next().unwrap();
+            while let Some((_, c)) = chars.next_if(|(_, c)| !c.is_whitespace()) {
                 if c == '\\' {
                     if let Some((_, c2)) = chars.next() {
                         value.push(c2);
@@ -696,8 +695,10 @@ fn parse_pgpass_line(line: &str) -> Option<[String; 5]> {
     let mut current = String::new();
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\' && matches!(chars.peek(), Some(':' | '\\')) {
-            current.push(chars.next().unwrap());
+        if c == '\\'
+            && let Some(escaped) = chars.next_if(|n| matches!(n, ':' | '\\'))
+        {
+            current.push(escaped);
         } else if c == ':' {
             fields.push(std::mem::take(&mut current));
         } else {
@@ -1373,6 +1374,32 @@ pub fn print_table(headers: &[&str], rows: &[Vec<Option<String>>]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pgpass_line_unescapes_colon_and_backslash_only() {
+        assert_eq!(
+            parse_pgpass_line(r"db\:host:5432:app:me:p\\w\x"),
+            Some([
+                "db:host".to_owned(),
+                "5432".to_owned(),
+                "app".to_owned(),
+                "me".to_owned(),
+                r"p\w\x".to_owned(),
+            ])
+        );
+        assert_eq!(parse_pgpass_line("a:b:c:d"), None);
+    }
+
+    #[test]
+    fn unquoted_keyword_value_stops_at_whitespace_and_unescapes() {
+        assert_eq!(
+            parse_keyword_value_pairs(r"host=a\ b dbname=app"),
+            Some(vec![
+                ("host".to_owned(), "a b".to_owned()),
+                ("dbname".to_owned(), "app".to_owned()),
+            ])
+        );
+    }
 
     /// Set `path`'s permissions to satisfy [`pgpass_permissions_ok`] on
     /// whichever platform the test is running on (a no-op on non-unix,

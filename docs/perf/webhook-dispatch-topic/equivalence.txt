@@ -1,0 +1,6 @@
+tenant_1000: topics=316 identical=316 different=0 delivered_rows=396 statement_rows_old=308100 statement_rows_new=1342
+tenant_10000: topics=316 identical=316 different=0 delivered_rows=385 statement_rows_old=3018748 statement_rows_new=1331
+tenant_50000: topics=316 identical=316 different=0 delivered_rows=364 statement_rows_old=15012528 statement_rows_new=1310
+platform_1000: topics=76 identical=76 different=0 delivered_rows=3163 statement_rows_old=72960 statement_rows_new=3388
+platform_10000: topics=76 identical=76 different=0 delivered_rows=31280 statement_rows_old=725572 statement_rows_new=31505
+platform_50000: topics=76 identical=76 different=0 delivered_rows=158354 statement_rows_old=3612052 statement_rows_new=158579

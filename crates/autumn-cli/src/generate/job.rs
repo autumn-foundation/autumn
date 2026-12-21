@@ -235,7 +235,7 @@ fn render_fields(fields: &[Field]) -> String {
     }
     let mut out = String::new();
     for f in fields {
-        write!(out, "\n    pub {}: {},", f.name, f.rust_type()).unwrap();
+        let _ = write!(out, "\n    pub {}: {},", f.name, f.rust_type());
     }
     out.push('\n');
     out

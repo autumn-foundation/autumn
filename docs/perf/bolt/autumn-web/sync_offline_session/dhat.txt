@@ -1,0 +1,30 @@
+# Bolt profile: autumn-web/sync_offline_session
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 36,987
+blocks allocated: 247
+peak live bytes (whole run): 1,247,106
+
+         bytes      blocks  site
+
+         9,791          42  <autumn_web::db::cached_sql::Cached>::execute_sync
+         3,822          23  <autumn_web::sync::protocol::PullResponse as serde_core::de::Deserialize>::deserialize
+         3,360          38  <autumn_web::db::cached_sql::Cached as diesel::query_dsl::RunQueryDsl>::get_result
+         2,638          21  <autumn_web::db::cached_sql::Cached as diesel::connection::statement_cache::QueryFragmentForCachedStatement>::construct_sql
+         2,318          17  <autumn_web::sync::server::MemorySyncBackend as autumn_web::sync::server::SyncBackend>::pull_since
+         2,294           0  <hyper::proto::h1::io::Buffered>::poll_read_from_io
+         1,147           0  <autumn_web::sync::server::build_router::{closure#1} as axum::handler::Handler>::call::{closure#0}
+         1,145           6  <autumn_web::sync::server::MemorySyncBackend as autumn_web::sync::server::SyncBackend>::apply_push
+         1,097           1  <autumn_web::sync::engine::SyncEngine>::push_pending::{closure#0}
+           817           8  <autumn_web::sync::store::SyncStore>::write_local
+           785           4  autumn_web::sync::store::upsert_remote_row
+           705           8  autumn_web::sync::server::row_from_change
+           652           5  <autumn_web::sync::store::SyncStore>::pending_changes
+           619           0  <http_body_util::util::BufList as bytes::buf::buf_impl::Buf>::copy_to_bytes
+           604           1  sqlite3MemMalloc
+           586           0  <autumn_web::db::cached_sql::Cached as diesel::query_dsl::RunQueryDsl>::load
+           569           1  <<serde_json::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor as serde_core::de::Visitor>::visit_map
+           504           6  autumn_web::sync::store::replace_pending
+           468           4  <autumn_web::sync::store::SyncStore>::list
+           378           0  <autumn_web::sync::server::build_router::{closure#0} as axum::handler::Handler>::call::{closure#0}

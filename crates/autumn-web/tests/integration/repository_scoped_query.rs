@@ -69,6 +69,7 @@ pub struct ScopedTenantPost {
     pub title: String,
     pub votes: i64,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

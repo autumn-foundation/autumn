@@ -117,11 +117,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             // database target is resolved.
             match &action {
                 Some(MigrateCommands::New { name }) => {
-                    migrate::versions::run_new(name);
+                    migrate::versions::run_new(name)?;
                     return Ok(());
                 }
                 Some(MigrateCommands::CheckCollisions) => {
-                    migrate::versions::run_check_collisions();
+                    migrate::versions::run_check_collisions()?;
                     return Ok(());
                 }
                 _ => {}
@@ -132,7 +132,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 (None, true) => migrate::MigrateTarget::ControlOnly,
                 (None, false) => migrate::MigrateTarget::All,
             };
-            migrate::run(&action, with_maintenance, &target, profile.as_deref(), wait);
+            migrate::run(&action, with_maintenance, &target, profile.as_deref(), wait)?;
         }
         Commands::Db(cmd) => match cmd {
             DbCommands::Pull {

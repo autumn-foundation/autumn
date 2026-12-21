@@ -1452,14 +1452,18 @@ jobs:
         run: cargo xtask feature-lane markdown
       - name: Run constela-gated tests (generated-UI allowlist)
         if: matrix.lane == 'constela'
-        # `constela` is not a default feature, so the `test` job's `cargo test
-        # --workspace` compiles neither the module's in-module suites nor
-        # `crates/autumn-web/tests/integration/constela.rs` (gated on `constela`). That
-        # integration module IS the safety claim for the generated-UI path: an
-        # adversarial corpus of script-bearing tags, `on*` handlers, obfuscated
-        # `javascript:` spellings, attribute-quote breakouts and runtime-
-        # assembled URLs, each asserted to be refused at validation or at
-        # render. A regression there is stored XSS in an app serving
+        # `constela` is not a default feature of autumn-web. The `test` job's
+        # `cargo test --workspace` compiles it today only because
+        # `examples/view-tasks/web` turns it on, directly and through
+        # autumn-view's `constela` feature, and the workspace unifies
+        # features. This lane keeps the module's in-module suites and
+        # `crates/autumn-web/tests/integration/constela.rs` (gated on
+        # `constela`) in a lane of their own if that unification ever goes
+        # away. That integration module IS the safety claim for the
+        # generated-UI path: an adversarial corpus of script-bearing tags,
+        # `on*` handlers, obfuscated `javascript:` spellings, attribute-quote
+        # breakouts and runtime-assembled URLs, each asserted to be refused at
+        # validation or at render. A regression there is stored XSS in an app serving
         # model-generated UI, so it has to run in a lane that blocks merge.
         #
         # The second invocation adds `markdown`, which is what makes the
@@ -1691,29 +1695,8 @@ jobs:
         continue-on-error: true
       - name: Install Postgres client tools (Linux)
         if: runner.os == 'Linux'
-        run: |
-          # The offsite-backup round-trip below drives `autumn db backup`, which
-          # shells out to the HOST `pg_dump`/`pg_restore`. ubuntu-latest does not
-          # guarantee these on PATH, so install the client package explicitly.
-          # (postgresql-client installs pg_dump/pg_restore into /usr/bin via the
-          # pg_wrapper symlinks, so no extra PATH tweak is needed.)
-          # openssh-client (ssh/scp) is also installed here: the AC-7 deploy
-          # end-to-end test (#1607) drives the real `autumn deploy` over ssh/scp
-          # against a privileged systemd container, and ubuntu-latest does not
-          # guarantee the ssh *client* on PATH.
-          # Use apt only for a missing tool: the runner's Ubuntu mirror can
-          # fail DNS, and the image usually has these tools.
-          has() { command -v "$1" >/dev/null 2>&1; }
-          missing=()
-          has pg_dump && has pg_restore || missing+=(postgresql-client)
-          has ssh && has scp || missing+=(openssh-client)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
-          fi
-          pg_dump --version
-          pg_restore --version
-          ssh -V
+        run: cargo xtask runner client-tools --postgres
+
       - name: Use the PostgreSQL 16 client tools (Linux)
         if: runner.os == 'Linux'
         # pg_restore 17+ cannot restore into the 11 and 16 test servers.
@@ -1748,14 +1731,8 @@ jobs:
         # so the capture copies such a database's schema into this server and
         # plans there (crates/autumn-web/src/ledger_capture.rs). `pg_dump` comes from the
         # postgresql-client package installed above.
-        run: |
-          docker run -d --name ledger-plan -p 55432:5432 \
-            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine
-          for _ in $(seq 1 60); do
-            docker exec ledger-plan pg_isready -U postgres -q && exit 0
-            sleep 1
-          done
-          echo "::error::the Ledger plan server did not start"; exit 1
+        run: cargo xtask runner ledger-plan-server
+
       - name: Run Docker-dependent tests
         if: runner.os == 'Linux'
         # 45 -> 75 (#1945): 46 more container-spinning `cli_tests` Docker
@@ -1796,10 +1773,8 @@ jobs:
         # fingerprint. A statement with no docs/perf/ledger/queries/<fp>.toml
         # fails here: run `scripts/ledger-profile.sh` and commit the new
         # files. The capture is uploaded below for `ledger_catalog.py report`.
-        run: |
-          test -n "$(ls "${RUNNER_TEMP}/ledger-capture"/capture-*.jsonl 2>/dev/null)" \
-            || { echo "::error::the sweep wrote no Ledger capture; is ledger-capture still in its feature list?"; exit 1; }
-          python3 scripts/check-perf-profiles.py ledger "${RUNNER_TEMP}/ledger-capture"
+        run: cargo xtask ledger-gate
+
       - name: Upload the Ledger capture
         if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v7
@@ -1828,12 +1803,8 @@ jobs:
         # The test drives the real `ssh`/`scp`. The runner may lack them.
         # Use apt only when ssh or scp is missing: the runner's Ubuntu
         # mirror can fail DNS.
-        run: |
-          if ! command -v ssh >/dev/null 2>&1 || ! command -v scp >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y openssh-client
-          fi
-          ssh -V
+        run: cargo xtask runner client-tools
+
       - name: Pull Docker Hub images through a mirror
         # The unauthenticated Docker Hub pull limit is often spent.
         run: ./scripts/ci-docker-hub-mirror.sh
@@ -1911,6 +1882,12 @@ jobs:
       # preinstalled toolchains so it doesn't exhaust the runner disk.
       - name: Free disk space
         run: cargo xtask runner free-disk
+      # The instrumented link of the autumn-web lib tests and of
+      # `integration_tests` can pass the runner's 16 GiB. The kernel then
+      # stops the runner agent, and the lane ends with "The runner has
+      # received a shutdown signal" about 20 minutes in. The disk has room.
+      - name: Add swap
+        run: cargo xtask runner swap
       - uses: ./.github/actions/kache
         with:
           # One entry per lane: each builds a different feature set, and the

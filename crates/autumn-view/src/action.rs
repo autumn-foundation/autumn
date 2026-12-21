@@ -36,6 +36,13 @@ pub struct ActionRef {
     fields: Vec<(String, String)>,
 }
 
+/// The path a screen's actions post to when the server names no other.
+///
+/// The HTML renderer's buttons post here by default
+/// (`html::HtmlOptions::default`), and a native client posts here for a
+/// screen whose response carries no `wire::ACTION_PATH_HEADER`.
+pub const DEFAULT_ACTION_PATH: &str = "/_view/action";
+
 /// The largest number of fields one action carries.
 pub const MAX_FIELDS: usize = 16;
 

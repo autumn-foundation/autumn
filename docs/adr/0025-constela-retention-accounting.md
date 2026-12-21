@@ -103,3 +103,44 @@ We compared these options:
   meter and lazy paths.
 - A `markdown` node is checked on its source length. The shared sanitizer is
   quadratic on deep nesting. Issue #3446 tracks it.
+
+## Amendment: the evaluated tree
+
+ADR 0060, phase 2, step 1 splits a render in two. `Document::evaluate`
+builds an evaluated tree (`constela::tree`), and the serializer writes it as
+HTML. This changes what a render holds at once.
+
+- **Output is spent during evaluation.** The output meter spends each byte
+  the tree will be written as, in the order it is written, before the markup
+  exists. A render fails at the same node, with the same diagnostic, as when
+  it wrote markup as it went.
+- **The tree has its own meter, `TreeBytes`.** Its limit is
+  `max_nodes × STRUCT_PER_NODE + 4 × max_output_bytes`, saturating, with no
+  floor. `STRUCT_PER_NODE` is the most fixed structure one counted node can
+  keep, computed from the sizes of the tree types: 296 bytes on a 64-bit
+  target, a portal record and its target, which validation caps at 256
+  bytes. Beyond its structure, no construct keeps more than four bytes for
+  each byte of markup it spends. The worst case is an event binding with a
+  one-byte event and no action: 65 bytes of tree for 19 of markup. An
+  element packs its attribute names and values into one buffer and their
+  lengths into another, a byte for each length under 128, so an attribute
+  keeps at most three bytes for each one it writes, whatever its name or
+  size. Each construct charges the tree after the node meter counted it and
+  the output meter spent its markup, so the tree's charge never fails while
+  those two hold. The proof is a table on `TreeBytes`. Unit tests pin every
+  size and ratio it uses, and the render tests check that each charge is
+  the bytes the finished tree holds. At the default limits the bound is
+  31 577 216 bytes.
+- **The peak is the tree and the output together.** `into_rendered` writes
+  the body and each portal while the tree is alive, and drops each part of
+  the tree once it is written. The peak of a render is the tree, plus its
+  markup, plus what the budget holds. The largest tree we could build at
+  the default limits (portals with long targets, empty `code` nodes, and
+  elements with many short event bindings) is about 22 MB, and its render
+  peaks at about 25 MiB, against about 10 MiB when the renderer wrote markup
+  as it went. That is under the 40 MiB fixed headroom of the memory test and
+  the fuzz target, and the memory test runs that shape.
+- **Text keeps a charged copy.** A text node that showed a state string
+  without a copy now keeps one in the tree until it is written, so a string
+  shown once is held twice at the peak: in the tree and in the markup. The
+  tree meter charges that copy, at its exact length.

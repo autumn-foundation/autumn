@@ -518,7 +518,10 @@ mod tests {
                     .expect("expected at least one event carrying request context")
             };
             assert_eq!(handled.request_id.as_deref(), Some(header_id.as_str()));
-            assert_eq!(handled.user_id.as_deref(), Some("42"));
+            assert_eq!(
+                handled.user_id.as_ref().map(crate::auth::UserId::as_str),
+                Some("42")
+            );
         });
     }
 

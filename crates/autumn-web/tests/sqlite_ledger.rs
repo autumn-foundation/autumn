@@ -183,6 +183,7 @@ pub struct LgTenantInvoice {
     pub id: i64,
     pub reference: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[default]
     pub deleted_at: Option<civil::DateTime>,
@@ -204,6 +205,7 @@ pub struct LgMovableInvoice {
     #[id]
     pub id: i64,
     pub reference: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[default]
     pub deleted_at: Option<civil::DateTime>,

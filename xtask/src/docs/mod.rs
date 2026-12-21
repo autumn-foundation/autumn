@@ -12,6 +12,8 @@
 //!   app does not depend on.
 //! - [`dep_pins`]: every third-party crate the docs pin is on the release line
 //!   the framework builds against.
+//! - [`default_features`]: where the docs state `autumn-web`'s default
+//!   feature set, it is the set `Cargo.toml` turns on.
 //!
 //! A ported gate replaces its script only once it gives the same result on
 //! the tree, with the script's self-test carried over as `#[test]`s. See
@@ -20,6 +22,7 @@
 pub mod aliases;
 pub mod corpus;
 pub mod crate_imports;
+pub mod default_features;
 pub mod dep_pins;
 pub mod guide_index;
 pub mod links;
@@ -131,6 +134,13 @@ pub const GATES: &[Gate] = &[
         run: |root, mut out| dep_pins::run(root, &mut out),
         corpus: Some(crate_imports::sorted_corpus),
         list: Some(dep_pins::surface),
+    },
+    Gate {
+        name: "docs-default-features",
+        about: "Default-feature gate: where the reader-facing docs state `autumn-web`'s default feature set, it is the set its Cargo.toml turns on.",
+        run: |root, mut out| default_features::run(root, &mut out),
+        corpus: Some(crate_imports::sorted_corpus),
+        list: Some(default_features::surface),
     },
 ];
 

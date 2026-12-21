@@ -79,6 +79,7 @@ pub struct HookNote {
     pub id: i64,
     pub body: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

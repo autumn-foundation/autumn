@@ -60,6 +60,16 @@ const WORKSPACE: &[Run] = &[
 /// autumn-web with the Postgres feature set.
 const AUTUMN_WEB: &[Run] = &[
     exit("cargo llvm-cov clean --workspace"),
+    // Build `integration_tests` first and alone, as `test-build` does. Its
+    // rustc peaks at about 13.2 GB, and the hosted runner has 16 GB. Built
+    // beside the lib tests and the other test binaries, the host reclaims
+    // the runner mid-build: exit 143, "The runner has received a shutdown
+    // signal", about 20 minutes in, with no error from cargo. The filter
+    // names no test, so this leg only builds; the leg below reuses the
+    // binary (same package, features and target dir).
+    exit(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --exact build_integration_tests_alone"#,
+    ),
     // `--skip compile_fail::`, the same skip the `test` job uses, for a
     // reason specific to coverage: a trybuild case compiles its fixture
     // as a separate crate in a NESTED cargo process, which this run does
@@ -145,8 +155,10 @@ const SANDBOX_SQLITE: &[Run] = &[
     // `plugin_conformance::fleet` and `replication::fence` measure the
     // generation ship checks of the fleet kit, which need `sqlite`.
     // `fleet::replication::` measures the boot-time fleet installer.
+    // `typed_id::` drives the written-out Diesel impls of the string id
+    // macro through a real SQLite query.
     exit(
-        r#"cargo llvm-cov --no-report -p autumn-web --features "sqlite,mail" --lib -- db::tests::sqlite_ db::tests::percent_decode db::fleet fleet_layout:: app::fleet_boot_tests db::sqlite_types:: plugin_conformance::fleet replication::fence fleet::replication:: migrate::tests::sqlite_sets_ migrate::tests::every_sqlite_ migrate::tests::a_sqlite_app_migration_ migrate::tests::an_app_migration_ mail::db_suppression:: db::tests::sim_sqlite_ time::tests::sim_spawn_blocking_ungated"#,
+        r#"cargo llvm-cov --no-report -p autumn-web --features "sqlite,mail" --lib -- db::tests::sqlite_ db::tests::percent_decode db::fleet fleet_layout:: app::fleet_boot_tests db::sqlite_types:: plugin_conformance::fleet replication::fence fleet::replication:: migrate::tests::sqlite_sets_ migrate::tests::every_sqlite_ migrate::tests::a_sqlite_app_migration_ migrate::tests::an_app_migration_ mail::db_suppression:: db::tests::sim_sqlite_ time::tests::sim_spawn_blocking_ungated typed_id::"#,
     ),
     // The #1907 durable job queue and lease scheduler are a large slice of
     // sqlite-only code; without this lane Codecov reports all of it
@@ -323,6 +335,14 @@ const DB_IGNORED: &[Run] = &[
     ran(
         r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored --test-threads=1 outbox_pg::docker::"#,
         "outbox pg",
+    ),
+    // The Postgres topic match of `SqlOutboundWebhookStore::get_subscriptions`
+    // runs only in this Docker test. The rest of `docker_webhook_store` stays
+    // out (see the leg above), so the test is named and counted.
+    ran_exactly(
+        r#"cargo llvm-cov --no-report -p autumn-web --features "$PG_FEATURES" --test integration_tests -- --ignored --exact integration::outbox_pg::docker_webhook_store::pg_sql_webhook_store_reads_only_the_topics_subscriptions"#,
+        "webhook dispatch topic pg",
+        1,
     ),
     // Issue #3061: the Postgres side of the database idempotency store
     // runs only in these Docker tests, the `--lib` pg_tests and the
@@ -552,6 +572,12 @@ const DB_IGNORED: &[Run] = &[
         "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_bench:: parse_calibrate",
         "cli dev loop bench",
     ),
+    // Same gap for `dev_loop_scaling::` (the macro-scaling report), `pg::`
+    // (conninfo and `.pgpass` parsing) and `credentials::`. Check the count.
+    ran(
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- dev_loop_scaling:: pg:: credentials::",
+        "cli scaling pg credentials",
+    ),
     // Issues #2468 and #2497: same gap for `posture::` and
     // `routes_audit::`. Check the count.
     ran(
@@ -609,9 +635,10 @@ const DB_IGNORED: &[Run] = &[
         "cli fleet",
     ),
     // Issue #3536: same gap for `autumn migrate` (the scope directories,
-    // the topology read and the Postgres refusal). Check the count.
+    // the topology read and the Postgres refusal) and its typed errors.
+    // Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- migrate::tests::",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- migrate::tests:: migrate::error::",
         "cli migrate",
     ),
     // Issue #2555: same gap for the generators. The SQLite uuid key and the
