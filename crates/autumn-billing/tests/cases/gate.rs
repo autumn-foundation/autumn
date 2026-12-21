@@ -90,7 +90,12 @@ async fn seed_customer(store: &MemoryBillingStore, user_id: &str) -> String {
         now(),
     )
     .with_user(user_id);
-    store.upsert_customer(upsert).await.expect("customer").id
+    store
+        .upsert_customer(upsert)
+        .await
+        .expect("customer")
+        .id
+        .into_string()
 }
 
 fn sub(
