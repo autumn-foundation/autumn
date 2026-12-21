@@ -255,6 +255,52 @@ quarantine, per the rule above.
 
 ## Closed entries
 
+### `autumn-edge` `tests/node.rs` closed-origin tests: `left: 201, right: 502`, or "the origin is asked once" (closed: test port race, fixed)
+
+- **Observed**: `Coverage (workspace)` on trunk-dev, run 47282467495 (job
+  144950939243, 2026-12-04): `an_unreachable_origin_is_a_502`,
+  `node.rs:327`, `left: 201, right: 502`. Run 50097967955 (job
+  154523913805, 589ebab, 2026-12-17): `a_base_path_prefixes_every_forwarded_path`,
+  `node.rs:396`, "the origin is asked once", with a second `GET /app/x`
+  (no query) after the test's own `GET /app/x?y=1`.
+- **Owner**: Semaphore (CI-health routine).
+- **Failure signatures**: a 502 test (`an_unreachable_origin_is_a_502`,
+  `a_browser_gets_an_autumn_ui_page_for_a_502`,
+  `a_client_that_does_not_name_html_gets_plain_text_for_a_502`) gets `201`,
+  the status of `Answer::created`; or another test's origin logs one request
+  more than it sent (`seen_once`, `a_base_path_prefixes_every_forwarded_path`).
+- **Mechanism (confirmed)**: shared state between tests, through the
+  kernel's port allocator. Four tests made an "unreachable" origin by binding
+  `127.0.0.1:0` and dropping the listener. That frees the port. Another test
+  in the same binary that binds `127.0.0.1:0` a moment later can be given
+  the same port for its origin or its edge node. The first test's edge then
+  forwards its `GET /x` to that server, which answers `201`, and the second
+  test's origin records a request it did not send. The stray request in run
+  50097967955 carries `accept: */*` and no query, which is
+  `a_client_that_does_not_name_html_gets_plain_text_for_a_502`'s first
+  request, forwarded through the other test's edge with its `/app` base.
+  Verdict: the test. The node forwards to whatever listens on the origin
+  address, which is correct.
+- **Fix**: `ClosedPort` binds a socket and never listens on it, and the
+  test holds it until it ends. A connect is refused, and the kernel cannot
+  give the port to anyone else. `a_closed_port_refuses_and_stays_taken`
+  asserts both.
+- **Measurement**: `node` binary, 4 threads. Default port range: 1/300
+  before. Ephemeral range narrowed to `40000 44000`, which makes the kernel
+  hand freed ports out sooner: before 8/100 runs failed (5 with the stray
+  request signature), after 0/100. Default range after: 0/50. Revert check:
+  dropping the socket in `ClosedPort::new` (the old bind-then-drop) turns
+  `a_closed_port_refuses_and_stays_taken` red 1/1 (`left: Ok(()), right:
+  Err(AddrInUse)`).
+- **Reproduce**: `sudo sh -c 'echo "40000 44000" >
+  /proc/sys/net/ipv4/ip_local_port_range'`, then
+  `RERUN_TARGET="--test node" RERUN_FEATURES=node scripts/rerun-protocol.sh
+  100 4 autumn-edge`. Restore the range afterwards (default `32768 60999`).
+- **Not covered**: the same bind-then-drop pattern in
+  `autumn-cli/src/monitor.rs` (`test_poll_handles_connection_error`) and
+  `autumn-cli/src/overload_driver.rs` (`reserve_free_port`). No CI failure
+  has been seen there, so they are not measured.
+
 ### `db::fleet::generations_tests::a_fenced_close_keeps_no_record`: `left: 1, right: 0` on `unshipped_generations` (closed: product bug, fixed)
 
 - **Observed**: `SQLite runtime (feature=sqlite)` on PR #4031 (head
