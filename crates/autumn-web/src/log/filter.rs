@@ -3,9 +3,17 @@ use std::collections::BTreeSet;
 
 pub const FILTERED_PLACEHOLDER: &str = "[FILTERED]";
 
+/// The keys every filter masks unless `[log] unfilter_parameters` opts one out.
+///
+/// Names match exactly after normalization, so a prefixed password field is a
+/// key of its own. The ones Autumn's generated account forms post
+/// (`autumn generate auth`: change password, change email) are listed here.
 pub const DEFAULT_FILTER_KEYS: &[&str] = &[
     "password",
     "password_confirmation",
+    "current_password",
+    "new_password",
+    "new_password_confirmation",
     "token",
     "secret",
     "authorization",
@@ -179,6 +187,24 @@ mod tests {
         assert!(!filter.matches_key("customer_password"));
         assert!(!filter.matches_key("assignment"));
         assert!(!filter.matches_key("broken"));
+    }
+
+    #[test]
+    fn the_generated_account_form_password_fields_are_defaults() {
+        let filter = ParameterFilter::default();
+        for key in [
+            "current_password",
+            "new_password",
+            "new_password_confirmation",
+            "currentPassword",
+            "user[new_password]",
+        ] {
+            let leaf = key.rsplit('[').next().unwrap_or(key).trim_end_matches(']');
+            assert!(filter.matches_key(leaf), "{key} must be masked by default");
+        }
+        let opted_out = ParameterFilter::new(&[], &["new_password".to_owned()]);
+        assert!(!opted_out.matches_key("new_password"));
+        assert!(opted_out.matches_key("current_password"));
     }
 
     #[test]
