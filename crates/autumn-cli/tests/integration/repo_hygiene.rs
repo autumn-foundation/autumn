@@ -10715,14 +10715,16 @@ fn gpui_client_workflow_builds_tests_and_draws_the_client() {
             "view-tasks-gpui.yml does not run `{expected}`: {commands:#?}"
         );
     }
-    // The smoke step starts Xvfb and, inside it, the client on the fixture.
+    // The smoke step starts Xvfb and, inside it, the client on each fixture.
     for expected in [
+        "for fixture in screen generated; do",
         "xvfb-run",
-        "view-tasks-gpui --json-file fixtures/screen.json",
+        "view-tasks-gpui --json-file \"fixtures/$1.json\"",
     ] {
         assert!(
             commands.iter().any(|command| command.contains(expected)),
-            "view-tasks-gpui.yml must draw fixtures/screen.json under Xvfb (`{expected}`)"
+            "view-tasks-gpui.yml must draw fixtures/screen.json and fixtures/generated.json \
+             under Xvfb (`{expected}`)"
         );
     }
     // A filter that matches nothing exits 0, so the test step checks a count.
@@ -10731,7 +10733,12 @@ fn gpui_client_workflow_builds_tests_and_draws_the_client() {
         "view-tasks-gpui.yml must check a non-zero pass count for the unit tests"
     );
 
-    for file in ["rust-toolchain.toml", "Cargo.lock", "fixtures/screen.json"] {
+    for file in [
+        "rust-toolchain.toml",
+        "Cargo.lock",
+        "fixtures/screen.json",
+        "fixtures/generated.json",
+    ] {
         assert!(
             root.join("examples/view-tasks/gpui").join(file).is_file(),
             "examples/view-tasks/gpui/{file} is missing; the workflow needs it"
