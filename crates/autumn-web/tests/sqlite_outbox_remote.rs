@@ -71,7 +71,9 @@ async fn record_deal(state: AppState, event: DealWon) -> AutumnResult<()> {
     {
         return Err(AutumnError::service_unavailable_msg("listener fails once"));
     }
-    let message_id = outbox::current_message_id().unwrap_or_default();
+    let message_id = outbox::current_message_id()
+        .map(outbox::OutboxMessageId::into_string)
+        .unwrap_or_default();
     let mut conn = state.pool().expect("database").get().await?;
     diesel::sql_query("INSERT INTO won_deals (deal_id, seq, message_id) VALUES (?, ?, ?)")
         .bind::<diesel::sql_types::BigInt, _>(event.deal_id)

@@ -65,6 +65,7 @@ pub struct DenormDoc {
     pub id: i64,
     #[searchable]
     pub body: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 
@@ -87,6 +88,7 @@ pub struct ScopedDoc {
     pub id: i64,
     #[searchable]
     pub body: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

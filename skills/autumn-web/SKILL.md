@@ -284,7 +284,16 @@ autumn-web = { version = "0.12", features = [
 
 ## Feature flags
 
-Defaults: `maud`, `htmx`, `tailwind`, `db`, `cache-moka`.
+<!-- default-features: autumn-web -->
+Defaults, as autumn-web's `Cargo.toml` lists them: `maud`, `htmx`, `tailwind`,
+`db`, `postgres`, `cache-moka`, `http-client`, `reporting`,
+`flash`, `widgets-search`, `widgets-social`, `widgets-workflow`,
+`widgets-charts`, `ledger`, `experiments`, `feature-flags`, `idempotency`,
+`custom-domains`, `job-tracking`, `upgrade`, `nested-form`, `alerts`,
+`data-retention`, `version-history`, `wizard`, `money`, `gdpr`, `slo`,
+`graph`, `jwt`, `push`, `cluster`, `error-reporting`, `plugin-conformance`,
+`runtime-config`, `axum-ws`, `repository-api`, `repository-retention`,
+`repository-position`.
 
 | Feature | Purpose |
 |---|---|
@@ -1117,7 +1126,7 @@ raw Diesel:
 | `with_lock` | `SELECT ... FOR UPDATE` row locking in a transaction |
 | `primary_reads` (attr) / `on_primary()` | Pin reads to primary; read-your-writes after a save |
 | `boundary = B` (attr) | Run as the Postgres role of boundary `B`; implies `primary_reads`; not with `sharded` |
-| `soft_delete`, `tenant_scoped` (attrs), `across_tenants()` | Soft deletion and tenant scoping. Declare the model's field as `#[default] pub tenant_id: TenantId` (`String` also compiles); the repository stamps it on insert. With `broadcasts`, it publishes on `tenancy::scoped_topic(&tenant, topic)` (`tenant:{id}:{topic}`, or the bare topic with no tenant); subscribe with the same helper |
+| `soft_delete`, `tenant_scoped` (attrs), `across_tenants()` | Soft deletion and tenant scoping. Declare the model's field as `#[default] pub tenant_id: TenantId` (`String` is deprecated and warns at the field); the repository stamps it on insert. With `broadcasts`, it publishes on `tenancy::scoped_topic(&tenant, topic)` (`tenant:{id}:{topic}`, or the bare topic with no tenant); subscribe with the same helper |
 | `hooks = MyHooks` (attr) | `before_/after_create/update/delete` + `after_*_commit` lifecycle hooks with `MutationContext` |
 | `from_shard(&ShardedDb)`, `with_pool_untracked(pool)` | **(0.6.0)** shard-scoped construction. `with_pool_untracked` is the 0.6.0 rename of `with_pool`; 0.5.x repositories had **no** pool constructor at all. An app carrying the older `with_pool` name is migrated by `autumn upgrade --apply` (codemod `0.6.0-repository-with-pool-untracked`, issue #1629) rather than by hand |
 | `find_in_batches(batch_size)`, `find_each(batch_size)` | **(0.6.0)** Bounded-memory whole-table iteration via a primary-key keyset cursor (`WHERE id > last ORDER BY id ASC LIMIT batch_size` — never `LIMIT`/`OFFSET`), generated on every repository. `find_in_batches` returns a `FindInBatches` handle — drive with `while let Some(chunk) = b.next_batch().await?`; `find_each` returns `FindEach` yielding one model per `next().await?`. Inherits soft-delete filtering, tenant scoping, and read routing like `find_all`; errors are retryable (cursor advances only on success; `Ok(None)` always means completion); `batch_size == 0` errors instead of spinning; `batch_size` is **not** clamped to `MAX_PAGE_SIZE`; sharded repos reject cross-shard `across_tenants()` iteration (iterate per shard via `from_shard`). Handle types: `autumn_web::batches::{FindInBatches, FindEach, BatchSource}` (not in the prelude). See "Batched iteration" in `docs/guide/pagination.md` |
@@ -3043,7 +3052,10 @@ is the one-sided test on `slowdown()`, which a faster candidate never fails
 `autumn canary verdict --baseline stable.log --candidate canary.log` exits 2
 when the canary is slower. Add `--errors` to also exit 2 when the canary
 answers `5xx` more often (a one-sided Fisher exact test on the access log's
-`status` fields): a canary that fails fast is never slower. Add
+`status` fields): a canary that fails fast is never slower. With `--errors`
+the latency test compares answered requests only, so slow failures (every
+`500` in a debug build, which captures a backtrace) count as failures, not as
+a slowdown. Add
 `--log-families` to also exit 2 when the canary logs a `WARN`/`ERROR` family
 (grouped as `autumn logs triage` groups them) more often per access-logged
 request than stable: a canary that is fast and answers `200` can still swallow

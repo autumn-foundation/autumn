@@ -83,10 +83,16 @@ One PR per stage.
    (`ImpersonationTarget`, `ImpersonationState`, `impersonator_id`,
    `audit_actor_id`), the log context (`set_user_id`,
    `LogFields::user_id`) and `ExportManifest::user_id`.
-2. **`PrincipalId`.** API tokens, `Current::actor` and `with_actor`,
-   `AuditEvent::actor_id`, `RateLimitPrincipal`, push subscriptions, the
-   job admin's principal, and the experiment and feature-flag actor.
-   `audit_actor_id` returns a `PrincipalId`.
+2. **`PrincipalId`.** Two PRs.
+   - 2a: API tokens. `ApiTokenStore` takes and returns `PrincipalId`
+     (`issue`, `verify`, `list`), and so do `VerifiedToken`,
+     `TokenMetadata`, `IssueTokenSpec`, the `ApiToken` extractor,
+     `issue_api_token` and `list_api_tokens`. The seeding builders
+     (`with_token`, `from_env`) take `impl Into<PrincipalId>`.
+   - 2b: the actor. `Current::actor` and `with_actor`,
+     `AuditEvent::actor_id`, `RateLimitPrincipal`, push subscriptions, the
+     job admin's principal, and the experiment and feature-flag actor.
+     `audit_actor_id` returns a `PrincipalId`.
 3. **`SessionId`.** `SessionStore` takes `&SessionId`, `Session::id`
    returns one, and its `Debug` is redacted. The edge's private
    `SessionId` becomes this type or a refinement of it.
@@ -104,8 +110,11 @@ One PR per stage.
      id. `Customer::user_id` stays a `String`: under tenancy it holds the
      tenant-scoped identity (`gate::scope_identity`), which is not a user id.
      The ids come from the shared macro, exported for this (see below).
-   - **5b, webhooks and outbox.** Webhook subscription and delivery ids, and
-     outbox message ids, in autumn-web.
+   - **5b, webhooks and outbox.** `outbox::OutboxMessageId` for
+     `OutboxMessage::id`, `current_message_id` and `Inbox::seen`, and
+     `webhook_outbound::{WebhookSubscriptionId, WebhookDeliveryId}` for the
+     subscription and delivery log ids and the handler lookups. The delivery
+     id made for an outbox message is a function of the two typed ids.
 
 Each stage changes the public API, so each one appends a section to the
 migration guide.

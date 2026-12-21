@@ -70,6 +70,14 @@ impl StatusCounts {
     const fn pair(self) -> (u64, u64) {
         (self.requests, self.errors)
     }
+
+    /// Whether these counts hold a higher `5xx` rate than `other`'s, both
+    /// sides having a status.
+    fn fails_more_than(self, other: Self) -> bool {
+        self.requests > 0
+            && other.requests > 0
+            && errors::rate(self.errors, self.requests) > errors::rate(other.errors, other.requests)
+    }
 }
 
 /// The latencies of one log, by route.
@@ -80,6 +88,11 @@ pub struct RouteSamples {
     pub routes: BTreeMap<String, DdSketch>,
     /// Every latency of the log.
     pub all: DdSketch,
+    /// Per key, the latencies of requests that were not server errors
+    /// (`5xx`); a line without a status counts as answered.
+    pub answered: BTreeMap<String, DdSketch>,
+    /// Every latency of the log that was not a server error.
+    pub all_answered: DdSketch,
     /// The status counts of each key that had a line with a `status`.
     pub statuses: BTreeMap<String, StatusCounts>,
     /// The status counts of every request in the log.
@@ -109,6 +122,8 @@ pub fn read_route_samples(
     let mut samples = RouteSamples {
         routes: BTreeMap::new(),
         all: DdSketch::new(accuracy),
+        answered: BTreeMap::new(),
+        all_answered: DdSketch::new(accuracy),
         statuses: BTreeMap::new(),
         all_statuses: StatusCounts::default(),
         unreadable: 0,
@@ -135,13 +150,22 @@ pub fn read_route_samples(
                 shared.routes.contains_key(&key) || (!shared_overflowed && named < max_routes)
             });
         let key = if kept { key } else { OTHER.to_owned() };
-        if let Some(status) = status_code(trimmed) {
+        let status = status_code(trimmed);
+        if let Some(status) = status {
             samples
                 .statuses
                 .entry(key.clone())
                 .or_default()
                 .count(status);
             samples.all_statuses.count(status);
+        }
+        if !status.is_some_and(errors::is_server_error) {
+            samples
+                .answered
+                .entry(key.clone())
+                .or_insert_with(|| DdSketch::new(accuracy))
+                .observe(ms);
+            samples.all_answered.observe(ms);
         }
         samples
             .routes
@@ -230,6 +254,9 @@ pub struct RouteVerdict {
     /// With `--errors`, the server error test, when both sides had enough
     /// statuses.
     pub errors: Option<ErrorTest>,
+    /// The canary answered `5xx` on this key at a higher rate than stable,
+    /// tested or not.
+    pub more_5xx: bool,
 }
 
 impl RouteVerdict {
@@ -321,6 +348,11 @@ pub fn judge_routes(
 /// `min_requests` statuses on both sides. `significance` is split evenly over
 /// every latency test and every error test.
 ///
+/// Each latency test then compares answered requests only, so a failed
+/// request is judged once, by its key's error test: a debug build captures
+/// a backtrace for each error, which makes a `500` far slower than a `200`
+/// (#4085). A key with no answered request on a side is not latency-tested.
+///
 /// # Errors
 ///
 /// [`VerdictError::Empty`] when either log has no latency,
@@ -365,23 +397,27 @@ fn judge(
         (get(&base_statuses), get(&cand_statuses))
     };
 
-    let mut pairs: Vec<(String, DdSketch, DdSketch)> = Vec::new();
     let keys: BTreeSet<String> = baseline
         .routes
         .keys()
         .chain(candidate.routes.keys())
         .cloned()
         .collect();
-    let (mut base_routes, mut cand_routes) = (baseline.routes, candidate.routes);
-    for key in keys {
-        let b = base_routes.remove(&key).unwrap_or_else(|| empty.clone());
-        let c = cand_routes.remove(&key).unwrap_or_else(|| empty.clone());
-        pairs.push((key, b, c));
-    }
-    // A log with a single key adds nothing over the whole-log row.
-    if pairs.len() > 1 {
-        pairs.insert(0, (ALL.to_owned(), baseline.all, candidate.all));
-    }
+    let pairs = if with_errors {
+        paired(
+            keys,
+            (baseline.answered, baseline.all_answered),
+            (candidate.answered, candidate.all_answered),
+            &empty,
+        )
+    } else {
+        paired(
+            keys,
+            (baseline.routes, baseline.all),
+            (candidate.routes, candidate.all),
+            &empty,
+        )
+    };
 
     let enough =
         |b: &DdSketch, c: &DdSketch| b.count() >= min_requests && c.count() >= min_requests;
@@ -404,29 +440,24 @@ fn judge(
         .into_iter()
         .map(|(route, b, c)| {
             let outcome = if enough(&b, &c) {
-                drift::compare(&b, &c)
-                    .ok()
-                    .flatten()
-                    .map_or(RouteOutcome::TooFew, |drift| RouteOutcome::Judged {
-                        slower: drift.is_significant_slowdown(per_route_significance),
-                        critical: drift.one_sided_critical_distance(per_route_significance),
-                        drift,
-                    })
+                latency_outcome(&b, &c, per_route_significance)
             } else {
                 RouteOutcome::TooFew
             };
+            let (sb, sc) = statuses_of(&route);
             let errors = if enough_statuses(&route) {
-                let (sb, sc) = statuses_of(&route);
                 ErrorTest::from_counts(sb.pair(), sc.pair(), per_route_significance)
             } else {
                 None
             };
+            let more_5xx = sc.fails_more_than(sb);
             RouteVerdict {
                 route,
                 baseline: b,
                 candidate: c,
                 outcome,
                 errors,
+                more_5xx,
             }
         })
         .collect();
@@ -444,6 +475,41 @@ fn judge(
         unreadable,
         errors: with_errors,
     })
+}
+
+/// The latency test of one key at `significance`.
+fn latency_outcome(b: &DdSketch, c: &DdSketch, significance: f64) -> RouteOutcome {
+    drift::compare(b, c)
+        .ok()
+        .flatten()
+        .map_or(RouteOutcome::TooFew, |drift| RouteOutcome::Judged {
+            slower: drift.is_significant_slowdown(significance),
+            critical: drift.one_sided_critical_distance(significance),
+            drift,
+        })
+}
+
+/// Stable's and the canary's sketch of every key, `(all routes)` first when
+/// there is more than one key. A key one side never saw gets `empty`.
+fn paired(
+    keys: BTreeSet<String>,
+    (mut base_routes, base_all): (BTreeMap<String, DdSketch>, DdSketch),
+    (mut cand_routes, cand_all): (BTreeMap<String, DdSketch>, DdSketch),
+    empty: &DdSketch,
+) -> Vec<(String, DdSketch, DdSketch)> {
+    let mut pairs: Vec<(String, DdSketch, DdSketch)> = keys
+        .into_iter()
+        .map(|key| {
+            let b = base_routes.remove(&key).unwrap_or_else(|| empty.clone());
+            let c = cand_routes.remove(&key).unwrap_or_else(|| empty.clone());
+            (key, b, c)
+        })
+        .collect();
+    // A log with a single key adds nothing over the whole-log row.
+    if pairs.len() > 1 {
+        pairs.insert(0, (ALL.to_owned(), base_all, cand_all));
+    }
+    pairs
 }
 
 /// An empty sketch with the accuracy of `like`.
@@ -497,6 +563,11 @@ pub fn render(report: &RouteReport) -> String {
             report.significance,
             report.min_requests
         );
+        let _ = writeln!(
+            out,
+            "   (latencies of answered requests only; each 5xx test judges its key's \
+             failures)"
+        );
     } else {
         let _ = writeln!(
             out,
@@ -520,6 +591,12 @@ pub fn render(report: &RouteReport) -> String {
         }
     }
     let _ = writeln!(out);
+    render_outcomes(report, &mut out);
+    out
+}
+
+/// The pass or fail line of each kind of test.
+fn render_outcomes(report: &RouteReport, out: &mut String) {
     let routes_where = |keep: fn(&RouteVerdict) -> bool| {
         report
             .rows
@@ -546,13 +623,22 @@ pub fn render(report: &RouteReport) -> String {
     if report.is_slower() {
         let slower = routes_where(RouteVerdict::is_slower);
         let _ = writeln!(out, "   \u{274C} SLOWER: {}. Roll back.", slower.join(", "));
+        let failing = routes_where(|row| row.is_slower() && row.more_5xx && row.route != ALL);
+        if !report.errors && !failing.is_empty() {
+            let _ = writeln!(
+                out,
+                "      Note: {} also answered 5xx more often than on stable. A failing \
+                 request can be slower than an answered one (a debug build captures a \
+                 backtrace for each error); pass --errors to judge failures on their own.",
+                failing.join(", ")
+            );
+        }
     } else {
         let _ = writeln!(
             out,
             "   \u{2705} NOT SLOWER: no route's latencies moved further than chance allows."
         );
     }
-    out
 }
 
 /// One row of the report: the key, its latency test, and with `with_errors`
@@ -983,6 +1069,81 @@ not a latency
         out
     }
 
+    /// 2,000 `GET /items/{id}` at 0.2 ms, and 200 `POST /checkout` at 0.2 ms
+    /// of which `failures` are `500`s that take 17 ms, as a debug build's do
+    /// while it captures a backtrace (#4085).
+    fn slow_failure_log(failures: u32) -> String {
+        let mut out = String::new();
+        for _ in 0..2_000u32 {
+            out.push_str(&json_status("GET", "/items/{id}", 200, 0.2));
+        }
+        for i in 0..200u32 {
+            let (status, ms) = if i < failures {
+                (500, 17.0)
+            } else {
+                (201, 0.2)
+            };
+            out.push_str(&json_status("POST", "/checkout", status, ms));
+        }
+        out
+    }
+
+    #[test]
+    fn with_errors_slow_failures_on_a_route_are_failures_not_a_slowdown() {
+        let (stable, canary) = (slow_failure_log(0), slow_failure_log(60));
+        let report =
+            judge_routes_with_errors(read(&stable, 64), read(&canary, 64), 0.01, 30).unwrap();
+        let text = render(&report);
+        assert!(!report.is_slower(), "{text}");
+        assert!(report.fails(), "{text}");
+        let checkout = report
+            .rows
+            .iter()
+            .find(|row| row.route == "POST /checkout")
+            .unwrap();
+        assert!(checkout.has_more_errors());
+        // Its latency test saw the 140 answered checkouts only.
+        assert_eq!(
+            (checkout.baseline.count(), checkout.candidate.count()),
+            (200, 140)
+        );
+        assert!(
+            text.contains("latencies of answered requests only"),
+            "{text}"
+        );
+        assert!(text.contains("POST /checkout. Roll back."), "{text}");
+        assert!(text.contains("NOT SLOWER"), "{text}");
+    }
+
+    #[test]
+    fn with_errors_a_route_that_answers_nothing_keeps_its_error_test() {
+        let (stable, canary) = (slow_failure_log(0), slow_failure_log(200));
+        let report =
+            judge_routes_with_errors(read(&stable, 64), read(&canary, 64), 0.01, 30).unwrap();
+        let checkout = report
+            .rows
+            .iter()
+            .find(|row| row.route == "POST /checkout")
+            .unwrap();
+        assert!(matches!(checkout.outcome, RouteOutcome::TooFew));
+        assert!(checkout.has_more_errors());
+        assert!(report.fails());
+    }
+
+    #[test]
+    fn without_errors_a_route_slowed_by_its_failures_says_so() {
+        let (stable, canary) = (slow_failure_log(0), slow_failure_log(60));
+        let report = judge_routes(read(&stable, 64), read(&canary, 64), 0.01, 30).unwrap();
+        let text = render(&report);
+        assert!(report.is_slower(), "{text}");
+        assert!(
+            text.contains("Note: POST /checkout also answered 5xx more often than on stable"),
+            "{text}"
+        );
+        assert!(text.contains("pass --errors"), "{text}");
+        assert!(!text.contains("answered requests only"), "{text}");
+    }
+
     #[test]
     fn counts_statuses_and_server_errors_per_route() {
         let text = format!(
@@ -1064,9 +1225,11 @@ not a latency
             .map(|r| r.route.as_str())
             .collect();
         assert_eq!(failing, ["POST /checkout"]);
-        // Three keys, two tests each.
-        assert_eq!(report.tests(), 6);
-        assert!((report.per_route_significance - 0.01 / 6.0).abs() < 1e-12);
+        // Three keys with an error test each. The checkout answered 25 of its
+        // 40 canary requests, fewer than 30, so its latency is not tested.
+        assert!(matches!(report.rows[0].outcome, RouteOutcome::TooFew));
+        assert_eq!((report.judged(), report.tests()), (2, 5));
+        assert!((report.per_route_significance - 0.01 / 5.0).abs() < 1e-12);
         let text = render(&report);
         assert!(
             text.contains("MORE ERRORS: POST /checkout. Roll back."),

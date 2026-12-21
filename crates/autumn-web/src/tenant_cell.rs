@@ -782,12 +782,15 @@ impl TenantCellRegistry {
         self.inner.seq.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Fetch the cell for `tenant_id`, if one is resident.
+    /// Fetch the cell for `tenant_id`, if one is resident. `tenant_id` is a
+    /// [`TenantId`](crate::tenancy::TenantId) or a string; the lookup borrows
+    /// it and copies nothing.
     #[must_use]
     // The read guard must stay held across `touch` so a writer cannot evict the cell between
     // lookup and touch.
     #[allow(clippy::significant_drop_tightening)]
-    pub fn get(&self, tenant_id: &str) -> Option<Arc<TenantCell>> {
+    pub fn get(&self, tenant_id: impl AsRef<str>) -> Option<Arc<TenantCell>> {
+        let tenant_id = tenant_id.as_ref();
         let guard = self
             .inner
             .state
@@ -802,7 +805,8 @@ impl TenantCellRegistry {
         None
     }
 
-    /// Fetch the cell for `tenant_id`, creating it with `quota_bytes` if absent.
+    /// Fetch the cell for `tenant_id` (a [`TenantId`](crate::tenancy::TenantId)
+    /// or a string), creating it with `quota_bytes` if absent.
     /// Atomic: concurrent first requests for the same tenant share one cell.
     ///
     /// A *resident* cell refreshes its soft quota from `quota_bytes` on every
@@ -816,7 +820,8 @@ impl TenantCellRegistry {
     /// Every call also stamps the cell's last-access time and, on a miss, may
     /// evict idle or least-recently-used cells to honor the registry's limits.
     #[must_use]
-    pub fn get_or_create(&self, tenant_id: &str, quota_bytes: usize) -> Arc<TenantCell> {
+    pub fn get_or_create(&self, tenant_id: impl AsRef<str>, quota_bytes: usize) -> Arc<TenantCell> {
+        let tenant_id = tenant_id.as_ref();
         // Fast path: refresh under the read guard so a writer cannot evict the cell between
         // lookup and refresh. Sample `now` under the guard too, never before a lock wait.
         {
@@ -958,13 +963,15 @@ impl TenantCellRegistry {
     }
 
     /// Evict `tenant_id`'s cell from the resident cache and return it.
+    /// `tenant_id` is a [`TenantId`](crate::tenancy::TenantId) or a string.
     ///
     /// Teardown is deferred while this returned handle or an outstanding
     /// request owns the cell. A weak tenant-keyed tombstone remains during that
     /// time, and [`get_or_create`](Self::get_or_create) resurrects the same cell
     /// rather than creating an independent quota or scratch domain.
     #[must_use = "the evicted cell is returned so it (and its memory) can be dropped"]
-    pub fn evict(&self, tenant_id: &str) -> Option<Arc<TenantCell>> {
+    pub fn evict(&self, tenant_id: impl AsRef<str>) -> Option<Arc<TenantCell>> {
+        let tenant_id = tenant_id.as_ref();
         let mut state = self
             .inner
             .state
@@ -1211,10 +1218,15 @@ impl fmt::Debug for TenantCellHandle {
 impl TenantCellHandle {
     /// Create a handle for `tenant_id` backed by `registry`, with the soft
     /// `quota_bytes` to apply if and when the cell is materialized. Building the
-    /// handle does not touch the registry.
+    /// handle does not touch the registry. `tenant_id` is a
+    /// [`TenantId`](crate::tenancy::TenantId) or a string.
     #[must_use]
-    pub fn new(registry: TenantCellRegistry, tenant_id: String, quota_bytes: usize) -> Self {
-        Self::from_shared(registry, Arc::from(tenant_id), quota_bytes)
+    pub fn new(
+        registry: TenantCellRegistry,
+        tenant_id: impl AsRef<str>,
+        quota_bytes: usize,
+    ) -> Self {
+        Self::from_shared(registry, Arc::from(tenant_id.as_ref()), quota_bytes)
     }
 
     /// [`Self::new`] from an id that is already shared.

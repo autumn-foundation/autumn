@@ -1454,11 +1454,12 @@ jobs:
         if: matrix.lane == 'constela'
         # `constela` is not a default feature of autumn-web. The `test` job's
         # `cargo test --workspace` compiles it today only because
-        # `autumn-view-constela` and `examples/view-tasks/web` turn it on and
-        # the workspace unifies features. This lane keeps the module's
-        # in-module suites and `crates/autumn-web/tests/integration/constela.rs`
-        # (gated on `constela`) in a lane of their own if that unification ever
-        # goes away. That integration module IS the safety claim for the
+        # `examples/view-tasks/web` turns it on, directly and through
+        # autumn-view's `constela` feature, and the workspace unifies
+        # features. This lane keeps the module's in-module suites and
+        # `crates/autumn-web/tests/integration/constela.rs` (gated on
+        # `constela`) in a lane of their own if that unification ever goes
+        # away. That integration module IS the safety claim for the
         # generated-UI path: an adversarial corpus of script-bearing tags,
         # `on*` handlers, obfuscated `javascript:` spellings, attribute-quote
         # breakouts and runtime-assembled URLs, each asserted to be refused at

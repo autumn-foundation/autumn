@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use autumn_web::auth::{
-    ApiToken, ApiTokenStore, InMemoryApiTokenStore, IssueTokenSpec, RequireApiToken,
+    ApiToken, ApiTokenStore, InMemoryApiTokenStore, IssueTokenSpec, PrincipalId, RequireApiToken,
 };
 use autumn_web::reexports::axum::http::HeaderMap;
 use autumn_web::test::{TestApp, TestClient};
@@ -75,7 +75,7 @@ async fn scoped_opted_out() -> String {
 async fn issue(store: &InMemoryApiTokenStore, principal: &str, name: &str) -> String {
     store
         .issue_scoped(IssueTokenSpec {
-            principal_id: principal,
+            principal_id: &PrincipalId::new(principal),
             name,
             scopes: &["orders:write".to_owned()],
             expires_at: None,

@@ -407,8 +407,8 @@ fn offline_sync_pg_backend_schema_negotiates_tls_for_sslmode_require() {
 }
 
 /// The query paths negotiate TLS too — `apply_push` (the router's write
-/// path) opens its own connection per call, so pin it separately from the
-/// one-time schema setup.
+/// path) opens its own connection when the backend has none kept, so pin it
+/// separately from the one-time schema setup.
 #[cfg(feature = "offline-sync")]
 #[test]
 fn offline_sync_pg_backend_push_negotiates_tls_for_sslmode_require() {

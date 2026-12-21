@@ -53,6 +53,7 @@ pub struct TenantArticle {
     pub title: String,
     #[searchable(weight = "B", embed)]
     pub body: String,
+    #[allow(deprecated)]
     pub tenant_id: Option<String>,
     #[default]
     pub deleted_at: Option<autumn_web::time::civil::DateTime>,
