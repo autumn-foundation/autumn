@@ -217,13 +217,13 @@ pub(super) fn emit_derived_queries(
                         // deserializes back into the declared value type
                         // (Postgres widens SUM/AVG).
                         if error.is_none() {
+                            // The presence check above leaves `num_col` set for
+                            // every aggregate but `count`.
+                            let num = num_col.as_deref().unwrap_or_default();
                             agg_sql_expr = match kind {
                                 AggKind::Count => "COUNT(*)".to_string(),
                                 AggKind::Avg => {
-                                    format!(
-                                        "CAST(AVG(\"{}\") AS double precision)",
-                                        num_col.as_ref().unwrap()
-                                    )
+                                    format!("CAST(AVG(\"{num}\") AS double precision)")
                                 }
                                 AggKind::Sum | AggKind::Min | AggKind::Max => {
                                     if let Some(pg) = pg_cast_type_for(&value_inner) {
@@ -232,10 +232,7 @@ pub(super) fn emit_derived_queries(
                                             AggKind::Min => "MIN",
                                             _ => "MAX",
                                         };
-                                        format!(
-                                            "CAST({f}(\"{}\") AS {pg})",
-                                            num_col.as_ref().unwrap()
-                                        )
+                                        format!("CAST({f}(\"{num}\") AS {pg})")
                                     } else {
                                         error = Some(format!(
                                             "`{method_name}`: unsupported {kw} value type — \

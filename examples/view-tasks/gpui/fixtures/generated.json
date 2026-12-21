@@ -1,0 +1,159 @@
+{
+  "kind": "region",
+  "key": "generated",
+  "child": {
+    "kind": "stack",
+    "gap": "lg",
+    "children": [
+      {
+        "kind": "heading",
+        "level": "h1",
+        "text": "Tasks (generated)"
+      },
+      {
+        "kind": "text",
+        "text": "3 of 4 open",
+        "tone": "muted"
+      },
+      {
+        "kind": "card",
+        "title": "Today",
+        "body": [
+          {
+            "kind": "list",
+            "key": "gen-tasks",
+            "items": [
+              {
+                "key": "task-1",
+                "view": {
+                  "kind": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Write the ADR",
+                      "tone": "muted"
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Mark “Write the ADR” not done",
+                      "variant": "ghost",
+                      "action": {
+                        "name": "task.toggle",
+                        "fields": [
+                          [
+                            "id",
+                            "1"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              {
+                "key": "task-2",
+                "view": {
+                  "kind": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Build the headless renderer",
+                      "tone": "default"
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Mark “Build the headless renderer” done",
+                      "variant": "ghost",
+                      "action": {
+                        "name": "task.toggle",
+                        "fields": [
+                          [
+                            "id",
+                            "2"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              {
+                "key": "task-3",
+                "view": {
+                  "kind": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Render through autumn-ui",
+                      "tone": "default"
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Mark “Render through autumn-ui” done",
+                      "variant": "ghost",
+                      "action": {
+                        "name": "task.toggle",
+                        "fields": [
+                          [
+                            "id",
+                            "3"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              {
+                "key": "task-4",
+                "view": {
+                  "kind": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Draw it natively",
+                      "tone": "default"
+                    },
+                    {
+                      "kind": "button",
+                      "label": "Mark “Draw it natively” done",
+                      "variant": "ghost",
+                      "action": {
+                        "name": "task.toggle",
+                        "fields": [
+                          [
+                            "id",
+                            "4"
+                          ]
+                        ]
+                      },
+                      "disabled": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "kind": "button",
+            "label": "Clear done",
+            "variant": "secondary",
+            "action": {
+              "name": "task.clear-done",
+              "fields": []
+            },
+            "disabled": false
+          }
+        ],
+        "footer": []
+      }
+    ]
+  }
+}

@@ -13,7 +13,8 @@ use super::{
 };
 use crate::error::BillingError;
 use crate::model::{
-    Customer, DunningAttempt, DunningState, Invoice, ProviderId, Subscription, SubscriptionStatus,
+    Customer, CustomerId, DunningAttempt, DunningState, Invoice, InvoiceId, ProviderId,
+    Subscription, SubscriptionId, SubscriptionStatus,
 };
 
 #[derive(Debug, Clone)]
@@ -27,10 +28,10 @@ struct LedgerRow {
 #[derive(Debug, Default)]
 struct Inner {
     events: BTreeMap<String, LedgerRow>,
-    customers: BTreeMap<String, Customer>,
-    subscriptions: BTreeMap<String, Subscription>,
-    invoices: BTreeMap<String, Invoice>,
-    dunning: BTreeMap<String, DunningAttempt>,
+    customers: BTreeMap<CustomerId, Customer>,
+    subscriptions: BTreeMap<SubscriptionId, Subscription>,
+    invoices: BTreeMap<InvoiceId, Invoice>,
+    dunning: BTreeMap<InvoiceId, DunningAttempt>,
 }
 
 /// In-memory mirror store.
@@ -182,7 +183,7 @@ impl BillingStore for MemoryBillingStore {
         }))
     }
 
-    fn customer_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Customer>> {
+    fn customer_by_id<'a>(&'a self, id: &'a CustomerId) -> StoreFuture<'a, Option<Customer>> {
         ready(self.lock().map(|inner| inner.customers.get(id).cloned()))
     }
 
@@ -211,7 +212,7 @@ impl BillingStore for MemoryBillingStore {
 
     fn relink_customer<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a CustomerId,
         user_id: String,
         now: Timestamp,
     ) -> StoreFuture<'a, Option<Customer>> {
@@ -225,7 +226,7 @@ impl BillingStore for MemoryBillingStore {
             if let Some(conflict) = inner
                 .customers
                 .values()
-                .find(|c| c.id != id && c.user_id.as_deref() == Some(user_id.as_str()))
+                .find(|c| c.id != *id && c.user_id.as_deref() == Some(user_id.as_str()))
             {
                 return Err(BillingError::Conflict(format!(
                     "user_id {user_id} already links customer {}",
@@ -295,7 +296,10 @@ impl BillingStore for MemoryBillingStore {
         }))
     }
 
-    fn subscription_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Subscription>> {
+    fn subscription_by_id<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+    ) -> StoreFuture<'a, Option<Subscription>> {
         ready(
             self.lock()
                 .map(|inner| inner.subscriptions.get(id).cloned()),
@@ -317,13 +321,13 @@ impl BillingStore for MemoryBillingStore {
 
     fn subscriptions_for_customer<'a>(
         &'a self,
-        customer_id: &'a str,
+        customer_id: &'a CustomerId,
     ) -> StoreFuture<'a, Vec<Subscription>> {
         ready(self.lock().map(|inner| {
             let mut rows: Vec<Subscription> = inner
                 .subscriptions
                 .values()
-                .filter(|s| s.customer_id == customer_id)
+                .filter(|s| s.customer_id == *customer_id)
                 .cloned()
                 .collect();
             rows.sort_by_key(|row| std::cmp::Reverse(row.last_event_at));
@@ -333,7 +337,7 @@ impl BillingStore for MemoryBillingStore {
 
     fn set_subscription_status<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a SubscriptionId,
         status: SubscriptionStatus,
         now: Timestamp,
     ) -> StoreFuture<'a, Option<Subscription>> {
@@ -407,7 +411,7 @@ impl BillingStore for MemoryBillingStore {
     fn link_subscription<'a>(
         &'a self,
         provider_subscription_id: &'a ProviderId,
-        subscription_id: &'a str,
+        subscription_id: &'a SubscriptionId,
         now: Timestamp,
     ) -> StoreFuture<'a, ()> {
         ready(self.lock().map(|mut inner| {
@@ -421,7 +425,7 @@ impl BillingStore for MemoryBillingStore {
                 if invoice.subscription_id.is_none() {
                     invoice.subscription_id = Some(subscription_id.to_owned());
                     invoice.updated_at = now;
-                } else if invoice.subscription_id.as_deref() != Some(subscription_id) {
+                } else if invoice.subscription_id.as_ref() != Some(subscription_id) {
                     continue;
                 }
                 linked.push(invoice.id.clone());
@@ -438,7 +442,7 @@ impl BillingStore for MemoryBillingStore {
         }))
     }
 
-    fn invoice_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Invoice>> {
+    fn invoice_by_id<'a>(&'a self, id: &'a InvoiceId) -> StoreFuture<'a, Option<Invoice>> {
         ready(self.lock().map(|inner| inner.invoices.get(id).cloned()))
     }
 
@@ -463,7 +467,7 @@ impl BillingStore for MemoryBillingStore {
 
     fn dunning_by_invoice<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
     ) -> StoreFuture<'a, Option<DunningAttempt>> {
         ready(
             self.lock()
@@ -473,7 +477,7 @@ impl BillingStore for MemoryBillingStore {
 
     fn claim_dunning_attempt<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
         attempt: i64,
         now: Timestamp,
     ) -> StoreFuture<'a, bool> {
@@ -505,14 +509,14 @@ impl BillingStore for MemoryBillingStore {
 
     fn open_dunning_for_subscription<'a>(
         &'a self,
-        subscription_id: &'a str,
+        subscription_id: &'a SubscriptionId,
     ) -> StoreFuture<'a, Vec<DunningAttempt>> {
         ready(self.lock().map(|inner| {
             let mut rows: Vec<DunningAttempt> = inner
                 .dunning
                 .values()
                 .filter(|d| {
-                    d.subscription_id.as_deref() == Some(subscription_id)
+                    d.subscription_id.as_ref() == Some(subscription_id)
                         && matches!(d.state, DunningState::Pending | DunningState::Running)
                 })
                 .cloned()
@@ -524,7 +528,7 @@ impl BillingStore for MemoryBillingStore {
 
     fn settle_dunning<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
         expected_attempt: i64,
         from: &'a [DunningState],
         row: DunningAttempt,
@@ -569,7 +573,7 @@ mod tests {
 
     fn upsert(status: SubscriptionStatus, occurred: i64) -> SubscriptionUpsert {
         SubscriptionUpsert {
-            new_id: format!("local-{occurred}"),
+            new_id: format!("local-{occurred}").into(),
             customer_id: "cust".into(),
             provider_subscription_id: ProviderId::new("sub_1"),
             provider_price_id: Some(ProviderId::new("price_pro")),
@@ -694,9 +698,24 @@ mod tests {
             })
             .await
             .unwrap();
-        assert!(!store.claim_dunning_attempt("inv", 2, at(1)).await.unwrap());
-        assert!(store.claim_dunning_attempt("inv", 1, at(1)).await.unwrap());
-        assert!(!store.claim_dunning_attempt("inv", 1, at(2)).await.unwrap());
+        assert!(
+            !store
+                .claim_dunning_attempt(&"inv".into(), 2, at(1))
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .claim_dunning_attempt(&"inv".into(), 1, at(1))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .claim_dunning_attempt(&"inv".into(), 1, at(2))
+                .await
+                .unwrap()
+        );
         assert_eq!(store.open_dunning().await.unwrap().len(), 1);
     }
 }

@@ -1,0 +1,56 @@
+### topic: order.created
+                                                                                                                              QUERY PLAN                                                                                                                               
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Gather Merge  (cost=4445.78..6063.26 rows=14065 width=227) (actual time=31.708..41.477 rows=20900 loops=1)
+   Output: id, target_url, event_topics, secret, status, consecutive_failures
+   Workers Planned: 1
+   Workers Launched: 1
+   Buffers: shared hit=1700
+   ->  Sort  (cost=3445.77..3480.94 rows=14065 width=227) (actual time=29.483..30.863 rows=10450 loops=2)
+         Output: id, target_url, event_topics, secret, status, consecutive_failures
+         Sort Key: autumn_webhook_subscriptions.id
+         Sort Method: quicksort  Memory: 3305kB
+         Buffers: shared hit=1700
+         Worker 0:  actual time=27.517..28.567 rows=9701 loops=1
+           Sort Method: quicksort  Memory: 2911kB
+           Buffers: shared hit=806
+         ->  Parallel Seq Scan on public.autumn_webhook_subscriptions  (cost=0.00..2476.71 rows=14065 width=227) (actual time=0.029..22.986 rows=10450 loops=2)
+               Output: id, target_url, event_topics, secret, status, consecutive_failures
+               Filter: ((autumn_webhook_subscriptions.status = 'active'::text) AND CASE WHEN (strpos(autumn_webhook_subscriptions.event_topics, '\u0000'::text) > 0) THEN true ELSE ((autumn_webhook_subscriptions.event_topics)::jsonb @> jsonb_build_array($1)) END)
+               Rows Removed by Filter: 14550
+               Buffers: shared hit=1663
+               Worker 0:  actual time=0.029..21.272 rows=9701 loops=1
+                 Buffers: shared hit=769
+ Query Identifier: -717038649137672418
+ Planning Time: 0.023 ms
+ Execution Time: 42.723 ms
+(23 rows)
+
+### topic: payout.failed
+                                                                                                                              QUERY PLAN                                                                                                                               
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Gather Merge  (cost=4445.78..6063.26 rows=14065 width=227) (actual time=24.176..26.942 rows=540 loops=1)
+   Output: id, target_url, event_topics, secret, status, consecutive_failures
+   Workers Planned: 1
+   Workers Launched: 1
+   Buffers: shared hit=1700
+   ->  Sort  (cost=3445.77..3480.94 rows=14065 width=227) (actual time=22.480..22.494 rows=270 loops=2)
+         Output: id, target_url, event_topics, secret, status, consecutive_failures
+         Sort Key: autumn_webhook_subscriptions.id
+         Sort Method: quicksort  Memory: 112kB
+         Buffers: shared hit=1700
+         Worker 0:  actual time=21.005..21.017 rows=231 loops=1
+           Sort Method: quicksort  Memory: 89kB
+           Buffers: shared hit=803
+         ->  Parallel Seq Scan on public.autumn_webhook_subscriptions  (cost=0.00..2476.71 rows=14065 width=227) (actual time=0.132..22.299 rows=270 loops=2)
+               Output: id, target_url, event_topics, secret, status, consecutive_failures
+               Filter: ((autumn_webhook_subscriptions.status = 'active'::text) AND CASE WHEN (strpos(autumn_webhook_subscriptions.event_topics, '\u0000'::text) > 0) THEN true ELSE ((autumn_webhook_subscriptions.event_topics)::jsonb @> jsonb_build_array($1)) END)
+               Rows Removed by Filter: 24730
+               Buffers: shared hit=1663
+               Worker 0:  actual time=0.179..20.796 rows=231 loops=1
+                 Buffers: shared hit=766
+ Query Identifier: -717038649137672418
+ Planning Time: 0.022 ms
+ Execution Time: 27.010 ms
+(23 rows)
+

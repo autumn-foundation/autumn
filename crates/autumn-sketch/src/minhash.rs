@@ -6,8 +6,8 @@
 //! came back tomorrow?" An exact answer keeps both sets and intersects them.
 //! [`MinHash`] keeps a fixed number of 64-bit slots per set instead, chosen up
 //! front, and estimates the Jaccard similarity `|A ∩ B| / |A ∪ B|` from those
-//! alone: 128 slots is 1 KiB per set and answers within about ±0.09, whatever
-//! the sets hold.
+//! alone: 128 slots is 1 KiB per set and answers within about ±0.09 (two
+//! standard errors at worst), whatever the sets hold.
 //!
 //! It is `MinHash` (Andrei Broder, 1997). Slot `i` holds the smallest value
 //! the `i`-th hash function gave any key in the set. For two sets, slot `i`
@@ -15,9 +15,13 @@
 //! in both, which happens with probability equal to their Jaccard
 //! similarity. The fraction of agreeing slots estimates it.
 //!
-//! - [`jaccard`](MinHash::jaccard) is unbiased with standard error at most
-//!   `1/sqrt(slots)` ([`standard_error`](MinHash::standard_error)). Quadruple
-//!   the slots to halve it.
+//! - [`jaccard`](MinHash::jaccard) is unbiased. Each slot agrees or not like
+//!   a coin that lands heads with probability `J`, so the standard error is
+//!   `sqrt(J (1 - J) / slots)`
+//!   ([`standard_error_at`](MinHash::standard_error_at)), at most
+//!   `0.5/sqrt(slots)` at `J = 0.5`
+//!   ([`standard_error`](MinHash::standard_error)). Quadruple the slots to
+//!   halve it.
 //! - Order and repeats do not change a sketch: the same set always gives the
 //!   same slots, in every process.
 //! - Two sketches with the same slot count [`merge`](MinHash::merge) into the
@@ -98,7 +102,7 @@ pub struct MinHash {
 
 impl MinHash {
     /// The most slots a sketch holds: 4096, or 32 KiB, for a standard error
-    /// of about 0.016.
+    /// of at most about 0.008.
     pub const MAX_SLOTS: usize = 4096;
 
     /// An empty sketch of `slots` slots, clamped to `1..=MAX_SLOTS`.
@@ -190,11 +194,27 @@ impl MinHash {
     }
 
     /// The worst-case standard error of [`jaccard`](Self::jaccard):
-    /// `1/sqrt(slots)`, reached at a similarity of 0.5.
+    /// `0.5/sqrt(slots)`, reached at a similarity of 0.5. See
+    /// [`standard_error_at`](Self::standard_error_at) for other similarities.
+    #[must_use]
+    pub fn standard_error(&self) -> f64 {
+        self.standard_error_at(0.5)
+    }
+
+    /// The standard error of [`jaccard`](Self::jaccard) when the true
+    /// similarity is `similarity`: `sqrt(J (1 - J) / slots)`, since each slot
+    /// agrees with probability `J`. 0 at a similarity of 0 or 1. A
+    /// `similarity` outside `0..=1` is clamped; NaN is taken as 0.5, the
+    /// worst case. Pass an estimate to size its error bar.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
-    pub fn standard_error(&self) -> f64 {
-        1.0 / (self.mins.len() as f64).sqrt()
+    pub fn standard_error_at(&self, similarity: f64) -> f64 {
+        let j = if similarity.is_nan() {
+            0.5
+        } else {
+            similarity.clamp(0.0, 1.0)
+        };
+        (j * (1.0 - j) / self.mins.len() as f64).sqrt()
     }
 
     /// Folds `other` in, so this sketch is the sketch of the union of both
@@ -331,8 +351,53 @@ mod tests {
 
     #[test]
     fn standard_error_shrinks_with_slots() {
-        assert!((MinHash::new(100).standard_error() - 0.1).abs() < 1e-12);
+        assert!((MinHash::new(100).standard_error() - 0.05).abs() < 1e-12);
         assert!(MinHash::new(400).standard_error() < MinHash::new(100).standard_error());
+    }
+
+    #[test]
+    fn standard_error_at_follows_the_binomial() {
+        let sketch = MinHash::new(100);
+        assert!((sketch.standard_error_at(0.5) - sketch.standard_error()).abs() < 1e-12);
+        assert!((sketch.standard_error_at(0.1) - 0.03).abs() < 1e-12);
+        assert!(sketch.standard_error_at(0.0).abs() < f64::EPSILON);
+        assert!(sketch.standard_error_at(1.0).abs() < f64::EPSILON);
+        assert!(sketch.standard_error_at(-3.0).abs() < f64::EPSILON);
+        assert!(sketch.standard_error_at(7.0).abs() < f64::EPSILON);
+        assert!((sketch.standard_error_at(f64::NAN) - 0.05).abs() < 1e-12);
+    }
+
+    /// The root-mean-square error of `trials` estimates of pairs of sets with
+    /// similarity `shared / (2 * width - shared)`, each pair on fresh keys.
+    fn measured_spread(width: u64, shared: u64, slots: usize, trials: u64) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let truth = shared as f64 / (2 * width - shared) as f64;
+        let mut squares = 0.0;
+        for trial in 0..trials {
+            let base = trial * 1_000_000;
+            let a = set(base..base + width, slots);
+            let b = set(base + width - shared..base + 2 * width - shared, slots);
+            squares += (a.jaccard(&b).unwrap() - truth).powi(2);
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let trials = trials as f64;
+        (squares / trials).sqrt()
+    }
+
+    #[test]
+    fn the_worst_case_standard_error_matches_the_measured_spread() {
+        // |A ∩ B| = 200, |A ∪ B| = 400: a similarity of 0.5.
+        let sketch = MinHash::new(64);
+        let ratio = measured_spread(300, 200, 64, 1_000) / sketch.standard_error();
+        assert!((0.9..1.1).contains(&ratio), "measured / reported {ratio}");
+    }
+
+    #[test]
+    fn standard_error_at_matches_the_measured_spread_off_one_half() {
+        // |A ∩ B| = 40, |A ∪ B| = 360: a similarity of 1/9.
+        let sketch = MinHash::new(64);
+        let ratio = measured_spread(200, 40, 64, 1_000) / sketch.standard_error_at(40.0 / 360.0);
+        assert!((0.9..1.1).contains(&ratio), "measured / reported {ratio}");
     }
 
     #[test]

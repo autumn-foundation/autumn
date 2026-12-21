@@ -1438,6 +1438,11 @@ to a downloadable PDF `IntoResponse` built on `Download`.
 - **(next, ADR 0061)**: `PushSubscriptionStore::{list_for, remove}` take
   `&PushPrincipal`; `StoredSubscription::principal_id` returns one;
   `JobAdminRecord::principal_id` is `Option<PrincipalId>`.
+- **(next, ADR 0061 stage 5a)**: `autumn_billing::{CustomerId, SubscriptionId,
+  InvoiceId}` type billing's local ids (same shape). `BillingStore` lookups
+  take `&CustomerId` / `&SubscriptionId` / `&InvoiceId`;
+  `CustomerRequest::user_id` is a `UserId`. `Customer::user_id` stays `String`
+  (tenant-scoped identity).
 - Published 0.5.0: `autumn generate auth` session management (`{user}_sessions`
   table, `sessions()` / `revoke_session` / `revoke_other_sessions` /
   `revoke_all_sessions`, `/account/sessions` page, `[auth.sessions]` config).

@@ -139,13 +139,12 @@ pub fn plan_wizard(
 }
 
 fn validate_wizard_name(name: &str) -> Result<(), GenerateError> {
-    if name.is_empty() {
+    let Some(first) = name.chars().next() else {
         return Err(GenerateError::InvalidName(
             name.to_owned(),
             "name cannot be empty".into(),
         ));
-    }
-    let first = name.chars().next().unwrap();
+    };
     if !first.is_ascii_alphabetic() && first != '_' {
         return Err(GenerateError::InvalidName(
             name.to_owned(),

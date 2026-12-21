@@ -393,6 +393,38 @@ with `422` and the same repair JSON as a validation fault.
 `docs/guide/constela.md` gains "Rendering through autumn-view" and "Where
 Autumn diverges from upstream".
 
+### The action path of a screen
+
+Every page used to post to one route, `/_view/action`. A generated page posts
+to its own route, so its allowlist decodes its actions and not the app's
+whole action set. A native client therefore needs each screen's action path.
+
+The server names it in the `autumn-view-action` response header
+(`autumn_view::wire::ACTION_PATH_HEADER`) on a screen it answers as JSON:
+`autumn-view-action: /generated/action`. A screen without the header posts
+to `autumn_view::DEFAULT_ACTION_PATH`, `/_view/action`, which is also the
+HTML renderer's default. The path is per screen: the client reads it with
+each screen it opens, and an action goes to the path of the screen it was
+pressed on, even if another screen loads while it is in flight. An action's
+answer carries no header, because it patches the screen it came from.
+
+A header, not an envelope around the body, because the screen's JSON stays a
+bare `View`: a client that predates the header still decodes every screen,
+and a fixture file is the tree the server sends. The client treats the value
+as untrusted input. It accepts a path on the same origin of at most 256
+bytes of visible ASCII that its HTTP client sends unchanged (one leading `/`,
+not `//`, no `\`, no fragment), and a screen that names anything else, or
+names a path twice, fails to load rather than post to a route the server did
+not mean.
+
+The header routes the client; it does not guard the server.
+`/_view/action` decodes the app's whole action set, which holds the generated
+page's `task.toggle` and `task.clear-done`, so a client that posts a
+generated action there (one that predates the header, or one behind a proxy
+that drops it) still changes the list and gets the hand-written page's
+regions back. Only `/generated/action` enforces an allowlist: it refuses an
+action its page does not offer, such as `task.delete`.
+
 ### Consequences
 
 - The crate, and `examples/view-tasks/web`, turn on autumn-web's `constela`
@@ -405,9 +437,10 @@ Autumn diverges from upstream".
   way; the module is 1.6 % of the crate's lines). The `test-features`
   `constela` leg stays: it keeps the generated-UI corpus in a lane of its own
   if the workspace stops unifying the feature.
-- The example serves `/generated` and `/generated/action`. The GPUI client
-  still posts to `/_view/action`, so it needs a per-page action path before
-  it can open `/generated`; that is deferred.
+- The example serves `/generated` and `/generated/action`. Both JSON
+  screens name their action path in `autumn-view-action`, so the GPUI client
+  opens `/generated` and runs its actions. Its CI smoke run draws
+  `fixtures/generated.json` beside `fixtures/screen.json`.
 - Not done here: regions supplied by a document, offers that pin field values,
   running a document's steps on the lowered path, and portals as web-only
   markup for the app to place.

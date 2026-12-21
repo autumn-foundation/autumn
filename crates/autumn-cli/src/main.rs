@@ -2,6 +2,8 @@
 // the process. A module that still calls `process::exit` allows this lint at
 // its top, and a function that still does allows it on itself.
 #![deny(clippy::exit)]
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 use clap::Parser;
 
