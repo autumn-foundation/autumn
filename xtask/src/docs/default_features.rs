@@ -275,6 +275,11 @@ pub fn run(root: &Path, out: &mut impl Write) -> Result<bool> {
         "Checking autumn-web's default feature set where the docs state it..."
     )?;
     let report = check(root)?;
+    print_report(&report, out)
+}
+
+/// Print `report`. Returns whether it passed.
+fn print_report(report: &Report, out: &mut impl Write) -> Result<bool> {
     writeln!(
         out,
         "corpus: {} reader-facing markdown files",
@@ -409,8 +414,51 @@ mod tests {
     }
 
     #[test]
+    fn a_failing_report_names_each_defect() {
+        let r = run_on(
+            "Defaults: `maud`, `htmx`.\n\n<!-- default-features: autumn-web -->\nDefaults are `maud`, `flash`.\n",
+        );
+        let mut out = Vec::new();
+        assert!(!print_report(&r, &mut out).unwrap());
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("p.md:1: states the default features with no"),
+            "{text}"
+        );
+        assert!(
+            text.contains("p.md:4: default feature set differs"),
+            "{text}"
+        );
+        assert!(text.contains("    missing: db, htmx, postgres"), "{text}");
+        assert!(text.contains("    not default: flash"), "{text}");
+        assert!(text.contains("defects: 2"), "{text}");
+    }
+
+    #[test]
+    fn a_clean_report_passes() {
+        let mut out = Vec::new();
+        assert!(print_report(&Report::default(), &mut out).unwrap());
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("Default feature gate OK.")
+        );
+    }
+
+    #[test]
+    fn a_manifest_with_an_empty_default_list_is_refused() {
+        let dir = std::env::temp_dir().join(format!("df-gate-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("crates/autumn-web")).unwrap();
+        std::fs::write(dir.join(MANIFEST), "[features]\ndefault = []\n").unwrap();
+        let err = check(&dir).unwrap_err().to_string();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(err.contains("empty default feature list"), "{err}");
+    }
+
+    #[test]
     fn this_tree_passes() {
-        assert!(run(crate::repo_root(), &mut Vec::new()).unwrap());
+        let gate = crate::docs::gate("docs-default-features").unwrap();
+        assert!(gate.run(crate::repo_root(), &mut Vec::new()).unwrap());
     }
 
     #[test]
