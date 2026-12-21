@@ -919,6 +919,77 @@ mod docker_webhook_store {
         );
     }
 
+    /// A relay's batch log read is one `= ANY($1)` statement on Postgres, not
+    /// one read per id, and returns what one read per id returns: every
+    /// stored outcome (pending, 2xx, failed, DLQ), no missing id, a repeated
+    /// id once, the same through the chunk boundary, nothing for no ids.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_sql_webhook_store_reads_a_relays_logs_in_one_statement() {
+        use autumn_web::webhook_outbound::WebhookDeliveryId;
+        use diesel_async::AsyncPgConnection;
+        use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+        use diesel_async::pooled_connection::deadpool::Pool;
+
+        let db = autumn_web::test::TestDb::shared().await;
+        SqlOutboundWebhookStore::new(db.pool())
+            .ensure_schema()
+            .await
+            .unwrap();
+        // One connection, so its prepared statements show every read it ran.
+        let single = Pool::builder(AsyncDieselConnectionManager::<AsyncPgConnection>::new(
+            db.url(),
+        ))
+        .max_size(1)
+        .build()
+        .unwrap();
+        let store = SqlOutboundWebhookStore::new(single.clone());
+        let mut stored = Vec::new();
+        for (n, status) in [None, Some(200), Some(500), Some(503)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut log = prep_log(&format!("pg-batch-{n}"), status);
+            log.is_dlq = status == Some(503);
+            store.replace_delivery_log(log.clone()).await.unwrap();
+            stored.push(log);
+        }
+        let mut ids: Vec<WebhookDeliveryId> = stored.iter().map(|log| log.id.clone()).collect();
+        ids.push("pg-batch-missing".into());
+        ids.push(stored[1].id.clone());
+        // Past one chunk (10,000 ids): the last stored id is in the second.
+        ids.extend((0..10_000).map(|n| WebhookDeliveryId::new(format!("pg-batch-absent-{n}"))));
+        ids.push(stored[3].id.clone());
+
+        let logs = store.get_delivery_logs_by_id(&ids).await.unwrap();
+
+        assert_eq!(logs.len(), stored.len());
+        for log in &stored {
+            let single_read = SqlOutboundWebhookStore::new(db.pool())
+                .get_delivery_log(&log.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(logs.get(&log.id), Some(&single_read), "{}", log.id);
+        }
+        assert!(store.get_delivery_logs_by_id(&[]).await.unwrap().is_empty());
+        let prepared = prepared_statements(&single).await;
+        assert_eq!(
+            prepared
+                .iter()
+                .filter(|s| s.contains("FROM autumn_webhook_deliveries WHERE id = ANY($1)"))
+                .count(),
+            1,
+            "{prepared:#?}"
+        );
+        assert!(
+            !prepared
+                .iter()
+                .any(|s| s.contains("FROM autumn_webhook_deliveries WHERE id = $1")),
+            "no read per id: {prepared:#?}"
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires Docker (testcontainers)"]
     async fn pg_sql_webhook_store_round_trips_and_fails_after_50() {

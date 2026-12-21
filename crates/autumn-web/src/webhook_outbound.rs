@@ -171,6 +171,39 @@ pub trait OutboundWebhookHandler: Send + Sync + 'static {
         id: &WebhookDeliveryId,
     ) -> Pin<Box<dyn Future<Output = AutumnResult<Option<WebhookDeliveryLog>>> + Send>>;
 
+    /// Get the delivery logs with these ids, keyed by id. An id with no log
+    /// is not in the map.
+    ///
+    /// An outbox relay calls this once per message, with the delivery id of
+    /// each subscription, so a database store reads them in one round trip.
+    /// The default calls [`get_delivery_log`](Self::get_delivery_log) for each
+    /// id in order and stops at the first error, so a store that does not
+    /// override it behaves as before.
+    #[allow(
+        clippy::type_complexity,
+        reason = "the boxed-future shape every method of the trait spells out"
+    )]
+    fn get_delivery_logs_by_id<'a>(
+        &'a self,
+        ids: &'a [WebhookDeliveryId],
+    ) -> Pin<
+        Box<
+            dyn Future<Output = AutumnResult<HashMap<WebhookDeliveryId, WebhookDeliveryLog>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            let mut logs = HashMap::new();
+            for id in ids {
+                if let Some(log) = self.get_delivery_log(id).await? {
+                    logs.insert(id.clone(), log);
+                }
+            }
+            Ok(logs)
+        })
+    }
+
     /// Optional: Reset consecutive failures for a subscription.
     fn reset_subscription_failures(
         &self,
@@ -560,26 +593,42 @@ impl WebhookOutboundManager {
         })?;
 
         let mut errors = Vec::new();
-        let subs = self.handler.get_subscriptions(topic).await?;
-        for sub in subs {
-            if sub.status == WebhookSubscriptionStatus::Disabled {
-                continue;
-            }
+        let subs: Vec<WebhookSubscription> = self
+            .handler
+            .get_subscriptions(topic)
+            .await?
+            .into_iter()
+            .filter(|sub| sub.status != WebhookSubscriptionStatus::Disabled)
+            .collect();
 
-            // A relay re-send finds the log of its first send. If an attempt started, the job
-            // exists: skip. If not, the first send may have stopped before the enqueue: enqueue
-            // again. The copy has the same `webhook-id`, so the receiver can drop it.
+        // A relay re-send finds the logs of its first send, all read in one call. If an
+        // attempt started, the job exists: skip. If not, the first send may have stopped
+        // before the enqueue: enqueue again. The copy has the same `webhook-id`, so the
+        // receiver can drop it.
+        let relay_ids: Vec<WebhookDeliveryId> = message_id
+            .map(|message_id| {
+                subs.iter()
+                    .map(|sub| delivery_id_for_message(message_id, &sub.id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let stored = if relay_ids.is_empty() {
+            HashMap::new()
+        } else {
+            self.handler.get_delivery_logs_by_id(&relay_ids).await?
+        };
+
+        for (index, sub) in subs.into_iter().enumerate() {
             let mut existing = None;
-            let log_id = match message_id {
-                Some(message_id) => {
-                    let log_id = delivery_id_for_message(message_id, &sub.id);
-                    if let Some(log) = self.handler.get_delivery_log(&log_id).await? {
+            let log_id = match relay_ids.get(index) {
+                Some(log_id) => {
+                    if let Some(log) = stored.get(log_id) {
                         if log.response_status.is_some() || log.last_error.is_some() || log.is_dlq {
                             continue;
                         }
-                        existing = Some(log);
+                        existing = Some(log.clone());
                     }
-                    log_id
+                    log_id.clone()
                 }
                 None => WebhookDeliveryId::new(state.entropy().uuid_v4().to_string()),
             };
@@ -1593,6 +1642,200 @@ mod tests {
             ids[0],
             "a new message gets a new id"
         );
+    }
+
+    /// An in-memory store that counts how the logs are read.
+    #[derive(Default)]
+    struct LogReadCountingStore {
+        inner: InMemoryOutboundWebhookHandler,
+        single_reads: AtomicUsize,
+        batch_reads: std::sync::Mutex<Vec<Vec<WebhookDeliveryId>>>,
+    }
+
+    impl OutboundWebhookHandler for LogReadCountingStore {
+        fn get_subscriptions(
+            &self,
+            topic: &str,
+        ) -> Pin<Box<dyn Future<Output = AutumnResult<Vec<WebhookSubscription>>> + Send>> {
+            self.inner.get_subscriptions(topic)
+        }
+
+        fn log_delivery(
+            &self,
+            log: WebhookDeliveryLog,
+        ) -> Pin<Box<dyn Future<Output = AutumnResult<()>> + Send>> {
+            self.inner.log_delivery(log)
+        }
+
+        fn replace_delivery_log(
+            &self,
+            log: WebhookDeliveryLog,
+        ) -> Pin<Box<dyn Future<Output = AutumnResult<()>> + Send>> {
+            self.inner.replace_delivery_log(log)
+        }
+
+        fn get_subscription(
+            &self,
+            id: &WebhookSubscriptionId,
+        ) -> Pin<Box<dyn Future<Output = AutumnResult<Option<WebhookSubscription>>> + Send>>
+        {
+            <InMemoryOutboundWebhookHandler as OutboundWebhookHandler>::get_subscription(
+                &self.inner,
+                id,
+            )
+        }
+
+        fn get_delivery_log(
+            &self,
+            id: &WebhookDeliveryId,
+        ) -> Pin<Box<dyn Future<Output = AutumnResult<Option<WebhookDeliveryLog>>> + Send>>
+        {
+            self.single_reads.fetch_add(1, Ordering::SeqCst);
+            self.inner.get_delivery_log(id)
+        }
+
+        #[allow(
+            clippy::type_complexity,
+            reason = "the boxed-future shape every method of the trait spells out"
+        )]
+        fn get_delivery_logs_by_id<'a>(
+            &'a self,
+            ids: &'a [WebhookDeliveryId],
+        ) -> Pin<
+            Box<
+                dyn Future<Output = AutumnResult<HashMap<WebhookDeliveryId, WebhookDeliveryLog>>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            self.batch_reads.lock().unwrap().push(ids.to_vec());
+            self.inner.get_delivery_logs_by_id(ids)
+        }
+    }
+
+    /// A relay reads the logs of all the topic's subscriptions in one call,
+    /// not one call per subscription, and still skips a delivery that has a
+    /// result, enqueues a pending one again without a write, and writes a new
+    /// one. A dispatch with no outbox message reads no log.
+    #[cfg(feature = "db")]
+    #[tokio::test]
+    async fn outbox_relay_reads_the_logs_of_all_subscriptions_at_once() {
+        let state = AppState::for_test();
+        let store = Arc::new(LogReadCountingStore::default());
+        install_outbound_webhook_manager(&state, store.clone(), 1, DEFAULT_WEBHOOK_MAX_ATTEMPTS);
+        let delegated = Arc::new(std::sync::Mutex::new(Vec::<WebhookDeliveryId>::new()));
+        let delegate: WebhookDelegate = {
+            let delegated = delegated.clone();
+            Arc::new(move |_, _, log| {
+                delegated.lock().unwrap().push(log.id);
+                Box::pin(async { Ok(()) })
+            })
+        };
+        state.insert_extension(WebhookDelegateExt(delegate));
+        for (id, status) in [
+            ("sub_done", WebhookSubscriptionStatus::Active),
+            ("sub_pending", WebhookSubscriptionStatus::Active),
+            ("sub_new", WebhookSubscriptionStatus::Active),
+            ("sub_off", WebhookSubscriptionStatus::Disabled),
+        ] {
+            store
+                .inner
+                .create_subscription(sample_subscription(id, "http://mock-receiver/hook", status))
+                .await
+                .unwrap();
+        }
+        let message: crate::outbox::OutboxMessageId = "msg-batch".into();
+        let id_of = |sub: &str| delivery_id_for_message(&message, &sub.into());
+        let mut done = sample_log(id_of("sub_done").as_str(), "sub_done");
+        done.response_status = Some(200);
+        store.inner.replace_delivery_log(done).await.unwrap();
+        store
+            .inner
+            .replace_delivery_log(sample_log(id_of("sub_pending").as_str(), "sub_pending"))
+            .await
+            .unwrap();
+        let manager = state.extension::<WebhookOutboundManager>().unwrap();
+        let payload = serde_json::json!({ "order_id": "ord_1" });
+
+        manager
+            .dispatch_for_message(&state, &message, "orders.created", &payload)
+            .await
+            .unwrap();
+
+        let batches = store.batch_reads.lock().unwrap().clone();
+        assert_eq!(batches.len(), 1, "one read for the message: {batches:?}");
+        let mut asked = batches[0].clone();
+        asked.sort();
+        let mut expected = vec![id_of("sub_done"), id_of("sub_pending"), id_of("sub_new")];
+        expected.sort();
+        assert_eq!(
+            asked, expected,
+            "every active subscription, no disabled one"
+        );
+        assert_eq!(store.single_reads.load(Ordering::SeqCst), 0);
+
+        let mut sent = delegated.lock().unwrap().clone();
+        sent.sort();
+        let mut expected_sent = vec![id_of("sub_pending"), id_of("sub_new")];
+        expected_sent.sort();
+        assert_eq!(sent, expected_sent, "a delivery with a result is skipped");
+        let pending = store
+            .inner
+            .get_delivery_log(&id_of("sub_pending"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            pending.topic, "orders.created",
+            "the pending log is not rewritten"
+        );
+        assert!(
+            store
+                .inner
+                .get_delivery_log(&id_of("sub_new"))
+                .await
+                .unwrap()
+                .is_some(),
+            "a new delivery writes its log"
+        );
+
+        manager
+            .dispatch(&state, "orders.created", &payload)
+            .await
+            .unwrap();
+        assert_eq!(store.batch_reads.lock().unwrap().len(), 1);
+        assert_eq!(store.single_reads.load(Ordering::SeqCst), 0);
+    }
+
+    /// The trait's default batch read returns what one read per id returns:
+    /// present ids only, a repeated id once.
+    #[tokio::test]
+    async fn default_batch_log_read_matches_single_reads() {
+        let store = InMemoryOutboundWebhookHandler::new();
+        store
+            .replace_delivery_log(sample_log("log_a", "sub_a"))
+            .await
+            .unwrap();
+        store
+            .replace_delivery_log(sample_log("log_b", "sub_b"))
+            .await
+            .unwrap();
+        let ids: Vec<WebhookDeliveryId> = ["log_a", "log_missing", "log_b", "log_a"]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+
+        let logs = store.get_delivery_logs_by_id(&ids).await.unwrap();
+
+        assert_eq!(logs.len(), 2);
+        for id in &ids {
+            assert_eq!(
+                logs.get(id),
+                store.get_delivery_log(id).await.unwrap().as_ref(),
+                "{id}"
+            );
+        }
+        assert!(store.get_delivery_logs_by_id(&[]).await.unwrap().is_empty());
     }
 
     /// The test vector of the Standard Webhooks spec.

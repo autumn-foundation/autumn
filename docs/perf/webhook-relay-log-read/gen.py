@@ -6,7 +6,8 @@
 Writes <outdir>/subs.tsv (the subscription rows, for \\copy),
 <outdir>/workload.sql (PREPARE once, then EXECUTE in the order the store
 issues the statements) and <outdir>/relay_ids.txt (the delivery ids the
-first relay reads, for explain.sh).
+first relay reads, for explain.sh) and <outdir>/relay_ids_all.txt (each
+event's ids, one event per line, for equivalence.sh).
 
 Subscription shapes (the same seeds as docs/perf/webhook-dispatch-topic):
 * platform: 60 platform-wide topics. Each subscription picks 1 to ~8 of
@@ -158,6 +159,7 @@ def relay(msg, topic, state):
     return out, ids
 
 
+relay_lists = []
 for e, topic in enumerate(events):
     msg = "msg_" + uuid.UUID(int=random.Random(e * 7919 + n).getrandbits(128), version=4).hex
     state = {}
@@ -165,6 +167,7 @@ for e, topic in enumerate(events):
     lines += out
     if e == 0:
         (outdir / "relay_ids.txt").write_text("".join(lid + "\n" for lid, _ in ids))
+    relay_lists.append(",".join(lid for lid, _ in ids))
     if e % 50 == 7:
         lines += relay(msg, topic, state)[0]
     for lid, sid in ids:
@@ -177,6 +180,7 @@ for e, topic in enumerate(events):
         lines += relay(msg, topic, state)[0]
 lines.append("\\o")
 (outdir / "workload.sql").write_text("\n".join(lines) + "\n")
+(outdir / "relay_ids_all.txt").write_text("\n".join(relay_lists) + "\n")
 print(f"shape={shape} subscriptions={n} active={active} events={len(events)} relays={stats['relays']} "
       f"relay_log_reads={stats['log_reads']} deliveries={stats['deliveries']} batched={bool(batched)}",
       file=sys.stderr)

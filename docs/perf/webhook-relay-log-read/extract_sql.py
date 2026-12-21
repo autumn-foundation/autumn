@@ -49,8 +49,8 @@ dispatch = next(t for t in literals("fn get_subscriptions(&self, topic: &str)", 
                 if "$1" in t)
 log_by_id = literals("fn get_delivery_log(&self", "fn reset_subscription_failures(")[0]
 logs_by_ids = None
-if "fn get_delivery_logs_by_id(" in SRC:
-    logs_by_ids = next(t for t in literals("fn get_delivery_logs_by_id(", "fn reset_subscription_failures(")
+if "fn get_delivery_logs_by_id<" in SRC:
+    logs_by_ids = next(t for t in literals("fn get_delivery_logs_by_id<", "fn reset_subscription_failures(")
                        if "ANY($1)" in t)
 
 out = {
