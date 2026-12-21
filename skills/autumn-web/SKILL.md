@@ -284,6 +284,7 @@ autumn-web = { version = "0.12", features = [
 
 ## Feature flags
 
+<!-- default-features: autumn-web -->
 Defaults: `maud`, `htmx`, `tailwind`, `db`, `cache-moka`.
 
 | Feature | Purpose |

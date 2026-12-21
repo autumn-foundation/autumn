@@ -48,6 +48,7 @@ Enable the runtime by building the application with the `sqlite` cargo feature (
   compile none of them, turn default features off and do not enable
   `postgres`:
 
+  <!-- default-features: autumn-web -postgres +sqlite -->
   ```toml
   autumn-web = { version = "0.12", default-features = false, features = [
       "sqlite", "maud", "htmx", "tailwind", "cache-moka", "http-client", "reporting", "flash",

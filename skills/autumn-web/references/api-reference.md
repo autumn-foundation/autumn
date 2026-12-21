@@ -1729,6 +1729,7 @@ See `docs/guide/system-tests.md`.
 
 ## Cargo features
 
+<!-- default-features: autumn-web -->
 ```toml
 [features]
 default = ["maud", "htmx", "tailwind", "db", "cache-moka", "http-client", "reporting", "error-reporting", "plugin-conformance", "runtime-config", "axum-ws"]
