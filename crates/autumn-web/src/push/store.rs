@@ -82,6 +82,42 @@ impl From<String> for PushPrincipal {
     }
 }
 
+impl From<crate::auth::PrincipalId> for PushPrincipal {
+    fn from(value: crate::auth::PrincipalId) -> Self {
+        Self(value.into_string())
+    }
+}
+
+impl From<&crate::auth::PrincipalId> for PushPrincipal {
+    fn from(value: &crate::auth::PrincipalId) -> Self {
+        Self(value.as_str().to_owned())
+    }
+}
+
+impl From<crate::auth::UserId> for PushPrincipal {
+    fn from(value: crate::auth::UserId) -> Self {
+        Self(value.into_string())
+    }
+}
+
+impl From<PushPrincipal> for crate::auth::PrincipalId {
+    fn from(value: PushPrincipal) -> Self {
+        Self::new(value.0)
+    }
+}
+
+impl PartialEq<str> for PushPrincipal {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for PushPrincipal {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
 impl std::fmt::Display for PushPrincipal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -123,7 +159,7 @@ pub struct SubscriptionKeys {
 #[derive(Clone, PartialEq, Eq)]
 pub struct StoredSubscription {
     /// Who this subscription delivers to.
-    principal_id: String,
+    principal_id: PushPrincipal,
     /// The push service URL, normalized. Unique across the store: an endpoint
     /// identifies exactly one user agent installation.
     endpoint: String,
@@ -136,7 +172,7 @@ pub struct StoredSubscription {
 impl StoredSubscription {
     /// Who this subscription delivers to.
     #[must_use]
-    pub fn principal_id(&self) -> &str {
+    pub const fn principal_id(&self) -> &PushPrincipal {
         &self.principal_id
     }
 
@@ -251,7 +287,7 @@ impl BrowserSubscription {
         check_key_material(&p256dh, &auth)?;
 
         Ok(StoredSubscription {
-            principal_id: principal.0.clone(),
+            principal_id: principal.clone(),
             endpoint,
             p256dh,
             auth,
@@ -437,14 +473,17 @@ pub const MAX_SUBSCRIPTIONS_PER_PRINCIPAL: usize = 20;
 ///         self.upsert(subscription.endpoint(), &subscription).await
 ///     }
 ///
-///     async fn list_for(&self, principal_id: &str) -> Result<Vec<StoredSubscription>, PushError> {
+///     async fn list_for(
+///         &self,
+///         principal_id: &PushPrincipal,
+///     ) -> Result<Vec<StoredSubscription>, PushError> {
 ///         self.by_principal(principal_id).await
 ///     }
 ///
 ///     async fn remove(
 ///         &self,
 ///         endpoint: &str,
-///         principal_id: Option<&str>,
+///         principal_id: Option<&PushPrincipal>,
 ///     ) -> Result<u64, PushError> {
 ///         self.delete(endpoint, principal_id).await
 ///     }
@@ -477,7 +516,7 @@ pub trait PushSubscriptionStore: Send + Sync + 'static {
     /// more.
     fn list_for(
         &self,
-        principal_id: &str,
+        principal_id: &PushPrincipal,
     ) -> impl Future<Output = Result<Vec<StoredSubscription>, PushError>> + Send;
 
     /// Delete the row for `endpoint`, returning how many rows were deleted.
@@ -490,7 +529,7 @@ pub trait PushSubscriptionStore: Send + Sync + 'static {
     fn remove(
         &self,
         endpoint: &str,
-        principal_id: Option<&str>,
+        principal_id: Option<&PushPrincipal>,
     ) -> impl Future<Output = Result<u64, PushError>> + Send;
 }
 
@@ -503,8 +542,15 @@ type BoxedFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, PushError>> + Se
 
 pub(crate) trait BoxedPushSubscriptionStore: Send + Sync + 'static {
     fn boxed_save(&self, subscription: StoredSubscription) -> BoxedFuture<'_, ()>;
-    fn boxed_list_for(&self, principal_id: String) -> BoxedFuture<'_, Vec<StoredSubscription>>;
-    fn boxed_remove(&self, endpoint: String, principal_id: Option<String>) -> BoxedFuture<'_, u64>;
+    fn boxed_list_for(
+        &self,
+        principal_id: PushPrincipal,
+    ) -> BoxedFuture<'_, Vec<StoredSubscription>>;
+    fn boxed_remove(
+        &self,
+        endpoint: String,
+        principal_id: Option<PushPrincipal>,
+    ) -> BoxedFuture<'_, u64>;
 }
 
 impl<S: PushSubscriptionStore> BoxedPushSubscriptionStore for S {
@@ -512,13 +558,20 @@ impl<S: PushSubscriptionStore> BoxedPushSubscriptionStore for S {
         Box::pin(PushSubscriptionStore::save(self, subscription))
     }
 
-    fn boxed_list_for(&self, principal_id: String) -> BoxedFuture<'_, Vec<StoredSubscription>> {
+    fn boxed_list_for(
+        &self,
+        principal_id: PushPrincipal,
+    ) -> BoxedFuture<'_, Vec<StoredSubscription>> {
         Box::pin(async move { PushSubscriptionStore::list_for(self, &principal_id).await })
     }
 
-    fn boxed_remove(&self, endpoint: String, principal_id: Option<String>) -> BoxedFuture<'_, u64> {
+    fn boxed_remove(
+        &self,
+        endpoint: String,
+        principal_id: Option<PushPrincipal>,
+    ) -> BoxedFuture<'_, u64> {
         Box::pin(async move {
-            PushSubscriptionStore::remove(self, &endpoint, principal_id.as_deref()).await
+            PushSubscriptionStore::remove(self, &endpoint, principal_id.as_ref()).await
         })
     }
 }
@@ -593,19 +646,26 @@ impl PushSubscriptionStore for MemoryPushSubscriptionStore {
         Ok(())
     }
 
-    async fn list_for(&self, principal_id: &str) -> Result<Vec<StoredSubscription>, PushError> {
+    async fn list_for(
+        &self,
+        principal_id: &PushPrincipal,
+    ) -> Result<Vec<StoredSubscription>, PushError> {
         let tenant = crate::tenancy::current_tenant_id();
         let rows = self.lock()?;
         Ok(rows
             .iter()
-            .filter(|(t, row)| *t == tenant && row.principal_id == principal_id)
+            .filter(|(t, row)| *t == tenant && row.principal_id == *principal_id)
             // The bound that caps per-notification work; see `MAX_SUBSCRIPTIONS_PER_PRINCIPAL`.
             .take(MAX_SUBSCRIPTIONS_PER_PRINCIPAL)
             .map(|(_, row)| row.clone())
             .collect())
     }
 
-    async fn remove(&self, endpoint: &str, principal_id: Option<&str>) -> Result<u64, PushError> {
+    async fn remove(
+        &self,
+        endpoint: &str,
+        principal_id: Option<&PushPrincipal>,
+    ) -> Result<u64, PushError> {
         let tenant = crate::tenancy::current_tenant_id();
         let mut rows = self.lock()?;
         let before = rows.len();
@@ -613,7 +673,7 @@ impl PushSubscriptionStore for MemoryPushSubscriptionStore {
         // an unscoped one is the framework pruning a dead endpoint.
         rows.retain(|(t, row)| {
             row.endpoint != endpoint
-                || principal_id.is_some_and(|id| *t != tenant || row.principal_id != id)
+                || principal_id.is_some_and(|id| *t != tenant || row.principal_id != *id)
         });
         Ok((before - rows.len()) as u64)
     }
@@ -626,7 +686,10 @@ pub use self::db_store::DbPushSubscriptionStore;
 
 #[cfg(feature = "db")]
 mod db_store {
-    use super::{PUSH_SUBSCRIPTIONS_TABLE, PushError, PushSubscriptionStore, StoredSubscription};
+    use super::{
+        PUSH_SUBSCRIPTIONS_TABLE, PushError, PushPrincipal, PushSubscriptionStore,
+        StoredSubscription,
+    };
     use crate::db::{RuntimeConnection, SqlTimestamp};
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -711,7 +774,7 @@ mod db_store {
             Ok(Self {
                 p256dh,
                 auth,
-                principal_id: row.principal_id,
+                principal_id: PushPrincipal::from(row.principal_id),
                 endpoint: row.endpoint,
             })
         }
@@ -815,7 +878,7 @@ mod db_store {
 
             let mut conn = self.conn().await?;
             let tenant_id = crate::tenancy::current_tenant_id();
-            let principal_id = subscription.principal_id.clone();
+            let principal_id = subscription.principal_id.as_str().to_owned();
             let endpoint = subscription.endpoint.clone();
             let p256dh = subscription.p256dh_base64url();
             let auth = subscription.auth_base64url();
@@ -886,8 +949,12 @@ mod db_store {
             Ok(())
         }
 
-        async fn list_for(&self, principal_id: &str) -> Result<Vec<StoredSubscription>, PushError> {
+        async fn list_for(
+            &self,
+            principal_id: &PushPrincipal,
+        ) -> Result<Vec<StoredSubscription>, PushError> {
             use push_subscriptions::dsl;
+            let principal_id = principal_id.as_str();
             let mut conn = self.conn().await?;
             let page_size =
                 i64::try_from(super::MAX_SUBSCRIPTIONS_PER_PRINCIPAL).unwrap_or(i64::MAX);
@@ -915,11 +982,11 @@ mod db_store {
         async fn remove(
             &self,
             endpoint: &str,
-            principal_id: Option<&str>,
+            principal_id: Option<&PushPrincipal>,
         ) -> Result<u64, PushError> {
             use push_subscriptions::dsl;
             let mut conn = self.conn().await?;
-            let affected = match principal_id {
+            let affected = match principal_id.map(PushPrincipal::as_str) {
                 Some(id) => {
                     diesel::delete(
                         dsl::push_subscriptions
@@ -1130,6 +1197,23 @@ mod tests {
         assert_eq!(PushPrincipal::from(7_i64), PushPrincipal::from("7"));
     }
 
+    #[test]
+    fn principal_converts_to_and_from_the_typed_ids() {
+        use crate::auth::{PrincipalId, UserId};
+
+        let principal = PrincipalId::new("service:ci");
+        assert_eq!(PushPrincipal::from(&principal), "service:ci");
+        assert_eq!(
+            PushPrincipal::from(principal.clone()),
+            PushPrincipal::from("service:ci")
+        );
+        assert_eq!(
+            PushPrincipal::from(UserId::new("42")),
+            PushPrincipal::from(42_i64)
+        );
+        assert_eq!(PrincipalId::from(PushPrincipal::from(42_i64)), "42");
+    }
+
     // ── Decoding the browser payload ────────────────────────────────────────
 
     #[test]
@@ -1236,7 +1320,10 @@ mod tests {
         let store = MemoryPushSubscriptionStore::new();
         let subscription = stored(1_i64, "https://push.example.com/a");
         store.save(subscription.clone()).await.expect("save");
-        assert_eq!(store.list_for("1").await.expect("list"), vec![subscription]);
+        assert_eq!(
+            store.list_for(&"1".into()).await.expect("list"),
+            vec![subscription]
+        );
     }
 
     #[tokio::test]
@@ -1251,7 +1338,7 @@ mod tests {
             .await
             .expect("re-save");
         assert_eq!(
-            store.list_for("1").await.expect("list").len(),
+            store.list_for(&"1".into()).await.expect("list").len(),
             1,
             "re-subscribing the same endpoint must update, not duplicate"
         );
@@ -1271,10 +1358,10 @@ mod tests {
             .await
             .expect("re-save under a new principal");
         assert!(
-            store.list_for("1").await.expect("list").is_empty(),
+            store.list_for(&"1".into()).await.expect("list").is_empty(),
             "the previous owner must no longer receive on this endpoint"
         );
-        assert_eq!(store.list_for("2").await.expect("list").len(), 1);
+        assert_eq!(store.list_for(&"2".into()).await.expect("list").len(), 1);
     }
 
     #[tokio::test]
@@ -1288,7 +1375,7 @@ mod tests {
             .save(stored(2_i64, "https://push.example.com/b"))
             .await
             .expect("save");
-        let rows = store.list_for("1").await.expect("list");
+        let rows = store.list_for(&"1".into()).await.expect("list");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].endpoint(), "https://push.example.com/a");
     }
@@ -1296,7 +1383,13 @@ mod tests {
     #[tokio::test]
     async fn list_for_an_unknown_principal_is_empty_not_an_error() {
         let store = MemoryPushSubscriptionStore::new();
-        assert!(store.list_for("nobody").await.expect("list").is_empty());
+        assert!(
+            store
+                .list_for(&"nobody".into())
+                .await
+                .expect("list")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -1310,7 +1403,7 @@ mod tests {
             .save(stored(1_i64, "https://push.example.com/phone"))
             .await
             .expect("save");
-        assert_eq!(store.list_for("1").await.expect("list").len(), 2);
+        assert_eq!(store.list_for(&"1".into()).await.expect("list").len(), 2);
     }
 
     #[tokio::test]
@@ -1328,7 +1421,7 @@ mod tests {
                 .expect("remove"),
             1
         );
-        assert!(store.list_for("1").await.expect("list").is_empty());
+        assert!(store.list_for(&"1".into()).await.expect("list").is_empty());
     }
 
     #[tokio::test]
@@ -1340,13 +1433,13 @@ mod tests {
             .expect("save");
         assert_eq!(
             store
-                .remove("https://push.example.com/a", Some("2"))
+                .remove("https://push.example.com/a", Some(&"2".into()))
                 .await
                 .expect("remove"),
             0,
             "a different principal must not be able to delete this row"
         );
-        assert_eq!(store.list_for("1").await.expect("list").len(), 1);
+        assert_eq!(store.list_for(&"1".into()).await.expect("list").len(), 1);
     }
 
     #[tokio::test]
@@ -1477,11 +1570,11 @@ mod tests {
             "an endpoint URL alone must not transfer a subscription"
         );
         assert_eq!(
-            store.list_for("1").await.expect("list").len(),
+            store.list_for(&"1".into()).await.expect("list").len(),
             1,
             "the original owner keeps receiving"
         );
-        assert!(store.list_for("2").await.expect("list").is_empty());
+        assert!(store.list_for(&"2".into()).await.expect("list").is_empty());
     }
 
     #[tokio::test]
@@ -1502,7 +1595,7 @@ mod tests {
             matches!(store.save(hostile).await, Err(PushError::EndpointClaimed)),
             "both keys must match for a cross-principal move"
         );
-        let rows = store.list_for("1").await.expect("list");
+        let rows = store.list_for(&"1".into()).await.expect("list");
         assert_eq!(rows.len(), 1, "the original owner keeps the subscription");
         assert_eq!(
             rows[0].auth(),
@@ -1524,8 +1617,8 @@ mod tests {
             .save(stored(2_i64, "https://push.example.com/a"))
             .await
             .expect("a genuine re-subscribe is honored");
-        assert!(store.list_for("1").await.expect("list").is_empty());
-        assert_eq!(store.list_for("2").await.expect("list").len(), 1);
+        assert!(store.list_for(&"1".into()).await.expect("list").is_empty());
+        assert_eq!(store.list_for(&"2".into()).await.expect("list").len(), 1);
     }
 
     #[tokio::test]
@@ -1541,7 +1634,7 @@ mod tests {
             .save(rotated.decode(&1_i64.into()).expect("valid"))
             .await
             .expect("the owner may rotate its own keys");
-        assert_eq!(store.list_for("1").await.expect("list").len(), 1);
+        assert_eq!(store.list_for(&"1".into()).await.expect("list").len(), 1);
     }
 
     #[tokio::test]
@@ -1568,7 +1661,7 @@ mod tests {
             .await
             .expect("re-saving an existing endpoint is not capped");
         assert_eq!(
-            store.list_for("1").await.expect("list").len(),
+            store.list_for(&"1".into()).await.expect("list").len(),
             MAX_SUBSCRIPTIONS_PER_PRINCIPAL
         );
     }
@@ -1580,7 +1673,7 @@ mod tests {
         let store = MemoryPushSubscriptionStore::new();
         stuff_past_the_cap(&store);
         assert_eq!(
-            store.list_for("1").await.expect("list").len(),
+            store.list_for(&"1".into()).await.expect("list").len(),
             MAX_SUBSCRIPTIONS_PER_PRINCIPAL,
             "one notification must never fan out past the cap"
         );
@@ -1609,7 +1702,7 @@ mod tests {
             ),
             "a move into a full principal must not exceed the cap"
         );
-        assert_eq!(store.list_for("1").await.expect("list").len(), 1);
+        assert_eq!(store.list_for(&"1".into()).await.expect("list").len(), 1);
     }
 
     #[tokio::test]
@@ -1653,13 +1746,17 @@ mod tests {
         .await
         .expect("save");
 
-        let a = in_tenant("a", store.list_for("42")).await.expect("list");
-        let b = in_tenant("b", store.list_for("42")).await.expect("list");
+        let a = in_tenant("a", store.list_for(&"42".into()))
+            .await
+            .expect("list");
+        let b = in_tenant("b", store.list_for(&"42".into()))
+            .await
+            .expect("list");
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].endpoint(), "https://push.example.com/a");
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].endpoint(), "https://push.example.com/b");
-        assert!(store.list_for("42").await.expect("list").is_empty());
+        assert!(store.list_for(&"42".into()).await.expect("list").is_empty());
     }
 
     #[tokio::test]
@@ -1691,13 +1788,13 @@ mod tests {
             .expect("same device, same keys: the row moves");
 
         assert!(
-            in_tenant("a", store.list_for("42"))
+            in_tenant("a", store.list_for(&"42".into()))
                 .await
                 .expect("list")
                 .is_empty()
         );
         assert_eq!(
-            in_tenant("b", store.list_for("42"))
+            in_tenant("b", store.list_for(&"42".into()))
                 .await
                 .expect("list")
                 .len(),
@@ -1713,12 +1810,12 @@ mod tests {
             .await
             .expect("save");
 
-        let removed = in_tenant("b", store.remove(url, Some("42")))
+        let removed = in_tenant("b", store.remove(url, Some(&"42".into())))
             .await
             .expect("remove");
         assert_eq!(removed, 0);
         assert_eq!(
-            in_tenant("a", store.list_for("42"))
+            in_tenant("a", store.list_for(&"42".into()))
                 .await
                 .expect("list")
                 .len(),

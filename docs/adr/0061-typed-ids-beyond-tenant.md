@@ -38,6 +38,13 @@ Not typed:
 - **Notification recipients.** `recipient_id` is the app's `BIGINT` user
   key, not the session's user id. Typing it is a separate decision about
   numeric ids.
+- **Experiment and feature-flag subjects.** `assign(experiment, actor)`,
+  `Assignment::actor` and `FlagConfig::actor_allowlist` name whoever is
+  bucketed, often an anonymous visitor key, not a principal. The change-log
+  `actor` on those stores is a free label (`"cli"`, a username). A
+  `PrincipalId` there would claim more than the value holds.
+- **`PushPrincipal`.** Already a newtype. It converts from `PrincipalId`
+  and `UserId`, and into `PrincipalId`.
 - **`RequestId`, `EventId`, `ShardId`, `SlotId`, `CertId`, `OwnerId`,
   `PlanId`, `ProviderId`, `EdgeUserId`.** Already newtypes.
 
@@ -94,8 +101,9 @@ One PR per stage.
      `RateLimitPrincipal` and `AgentActor`. `audit_actor_id` keeps
      returning a `UserId`: it names a person, and it converts into a
      `PrincipalId` where an actor is wanted.
-   - 2c: the stores. Push subscriptions (`PushStore`), the job admin's
-     principal, and the experiment and feature-flag actor.
+   - 2c: the stores. `PushSubscriptionStore` takes `&PushPrincipal`
+     instead of `&str`, `StoredSubscription::principal_id` returns one, and
+     `JobAdminRecord::principal_id` is an `Option<PrincipalId>`.
 3. **`SessionId`.** `SessionStore` takes `&SessionId`, `Session::id`
    returns one, and its `Debug` is redacted. The edge's private
    `SessionId` becomes this type or a refinement of it.
