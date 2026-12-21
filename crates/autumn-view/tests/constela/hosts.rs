@@ -2,11 +2,11 @@
 
 use std::cell::RefCell;
 
+use autumn_view::constela::{ConfigError, HostError, Lowering, codes};
 use autumn_view::{
     Action, Key, Space, Variant, View, card, empty, heading, item, list, muted, row, stack,
     text as view_text,
 };
-use autumn_view_constela::{ConfigError, HostError, Lowering, codes};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -348,8 +348,8 @@ fn hosts_nest_and_buttons_inside_them_lower() {
 
 /// A page that offers `wipe` as a destructive clear with the app's label,
 /// and `toggle` with no look of its own.
-fn wipe_and_toggle() -> autumn_view_constela::Allowlist<Act> {
-    use autumn_view_constela::{Allowlist, Offer};
+fn wipe_and_toggle() -> autumn_view::constela::Allowlist<Act> {
+    use autumn_view::constela::{Allowlist, Offer};
     Allowlist::new()
         .offer(
             Offer::new("wipe", Act::CLEAR)

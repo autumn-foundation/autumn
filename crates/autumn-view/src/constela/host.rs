@@ -9,15 +9,15 @@
 //!
 //! The built-in vocabulary covers the layout autumn-view has (`stack`, `row`,
 //! `card`, `list`, `item`, `empty`). An app adds its own names with
-//! [`Lowering::host`](crate::Lowering::host): a closure that gets the lowered
+//! [`Lowering::host`](super::Lowering::host): a closure that gets the lowered
 //! children and the element's allowlisted actions, and returns a `View`.
 
 use std::fmt;
 
-use autumn_view::{ActionRef, Variant, View};
+use crate::{ActionRef, Variant, View};
 use autumn_web::constela::Element;
 
-use crate::error::ConfigError;
+use super::error::ConfigError;
 
 /// The attribute that names an element's host.
 pub const MARKER: &str = "data-view";

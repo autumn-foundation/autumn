@@ -2,7 +2,7 @@
 //! would mean more than markup.
 
 use autumn_view::View;
-use autumn_view_constela::{Lowering, codes};
+use autumn_view::constela::{Lowering, codes};
 use autumn_web::constela::RenderContext;
 use serde_json::{Value, json};
 

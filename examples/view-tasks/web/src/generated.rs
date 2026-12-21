@@ -3,7 +3,7 @@
 //!
 //! [`SOURCE`] stands in for a document a language model returned. The server
 //! never runs it. It evaluates it against state built from the app's own
-//! [`Tasks`], lowers the result with `autumn_view_constela`, and serves the
+//! [`Tasks`], lowers the result with `autumn_view::constela`, and serves the
 //! lowered `View` like any other screen: HTML to a browser, JSON to a native
 //! client, a headless `Screen` in tests.
 //!
@@ -16,8 +16,8 @@
 
 use std::sync::LazyLock;
 
+use autumn_view::constela::{Allowlist, ConfigError, LowerError, Lowering, Offer};
 use autumn_view::{Key, View, region};
-use autumn_view_constela::{Allowlist, ConfigError, LowerError, Lowering, Offer};
 use autumn_web::constela::{ConstelaError, Document, EvaluatedUi, Limits, RenderContext};
 use autumn_web::{AutumnError, AutumnResult};
 use serde_json::{Map, Value, json};
@@ -169,9 +169,9 @@ fn internal(err: impl std::fmt::Display) -> AutumnError {
 mod tests {
     use super::*;
     use autumn_view::Action;
+    use autumn_view::constela::{check, codes};
     use autumn_view::headless::Screen;
     use autumn_view::html::{HtmlOptions, render};
-    use autumn_view_constela::{check, codes};
     use autumn_web::reexports::http::StatusCode;
 
     fn seed_page(viewer: Viewer) -> View {

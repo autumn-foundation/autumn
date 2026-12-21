@@ -9,10 +9,10 @@
 
 use std::fmt;
 
-use autumn_view::KeyError;
+use crate::KeyError;
 use autumn_web::constela::{ConstelaError, Diagnostic};
 
-/// The diagnostic codes this crate reports. Stable: a generator's repair
+/// The diagnostic codes the lowering reports. Stable: a generator's repair
 /// prompt may match on them.
 pub mod codes {
     /// The binding's action is not on the page's allowlist.
@@ -46,7 +46,7 @@ pub mod codes {
     pub const WEB_ONLY: &str = "view.web_only";
     /// The document has a portal.
     pub const PORTAL: &str = "view.portal";
-    /// A node kind this crate does not know.
+    /// A node kind the lowering does not know.
     pub const UNSUPPORTED_NODE: &str = "view.unsupported_node";
     /// The tree nests too deep.
     pub const TOO_DEEP: &str = "view.too_deep";
@@ -62,9 +62,9 @@ pub mod codes {
 
 /// A document that cannot be lowered.
 ///
-/// It holds Constela [`Diagnostic`]s, never none. [`crate::lower`] reports
+/// It holds Constela [`Diagnostic`]s, never none. [`super::lower`] reports
 /// the first fault it meets, at a tree path such as
-/// `ui.body[0].children[2]`. [`crate::check`] reports every fault it finds,
+/// `ui.body[0].children[2]`. [`super::check`] reports every fault it finds,
 /// at JSON paths into the document such as
 /// `view.children[1].props.onClick.action`.
 ///
@@ -72,7 +72,7 @@ pub mod codes {
 /// maps that to `422` with the same repair JSON a validation fault gets.
 ///
 /// ```
-/// # use autumn_view_constela::LowerError;
+/// # use autumn_view::constela::LowerError;
 /// # use autumn_web::constela::ConstelaError;
 /// fn respond(err: LowerError) -> ConstelaError {
 ///     ConstelaError::from(err)

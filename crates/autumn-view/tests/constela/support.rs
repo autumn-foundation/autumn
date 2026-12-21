@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use autumn_view::constela::{Allowlist, LowerError, Lowering, Offer};
 use autumn_view::{Action, ActionError, ActionRef, View};
-use autumn_view_constela::{Allowlist, LowerError, Lowering, Offer};
 use autumn_web::constela::{Document, EvaluatedUi, Limits, RenderContext};
 use serde_json::{Value, json};
 

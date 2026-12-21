@@ -20,18 +20,18 @@
 
 use std::collections::BTreeSet;
 
-use autumn_view::{
+use crate::{
     Action, Item, Key, Level, Space, Tone, Variant, View, card, empty, heading, is_blank, item,
     link, list, row, stack,
 };
 use autumn_web::constela::tree::Node;
 use autumn_web::constela::{Element, EvaluatedUi};
 
-use crate::allow::bind;
-use crate::error::{LowerError, TreePath, codes, excerpt};
-use crate::host::{self, BUILTIN, Host, HostAction, MARKER, PROP_PREFIX, RESERVED};
-use crate::lowering::Lowering;
-use crate::raw;
+use super::allow::bind;
+use super::error::{LowerError, TreePath, codes, excerpt};
+use super::host::{self, BUILTIN, Host, HostAction, MARKER, PROP_PREFIX, RESERVED};
+use super::lowering::Lowering;
+use super::raw;
 
 /// The most levels a lowered tree may nest.
 ///
@@ -190,7 +190,7 @@ impl<A: Action> Walker<'_, '_, A> {
         match node {
             Node::Text(text) => {
                 if !is_blank(text) {
-                    out.push(autumn_view::text(&**text));
+                    out.push(crate::text(&**text));
                 }
             }
             Node::Element(element) => {

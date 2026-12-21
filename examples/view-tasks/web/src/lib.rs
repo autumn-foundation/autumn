@@ -36,10 +36,10 @@ pub mod generated;
 use std::sync::{Mutex, PoisonError};
 
 use autumn_ui::{Document, Unhashed};
+use autumn_view::constela::Refusal;
 use autumn_view::html::{self, FormError, HtmlOptions, VIEW_CSS, VIEW_CSS_PATH};
 use autumn_view::wire::{self, ACTION_PATH_HEADER, Limits, WireError};
 use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, View};
-use autumn_view_constela::Refusal;
 use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::body::Bytes;

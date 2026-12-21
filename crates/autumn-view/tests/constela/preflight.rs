@@ -1,6 +1,6 @@
 //! The static check: every fault, at JSON paths, before evaluation.
 
-use autumn_view_constela::{Lowering, check, codes};
+use autumn_view::constela::{Lowering, check, codes};
 use autumn_web::constela::MAX_DIAGNOSTICS;
 use serde_json::{Value, json};
 

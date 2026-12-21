@@ -10639,7 +10639,6 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-storage-s3",
     "autumn-ui",
     "autumn-view",
-    "autumn-view-constela",
 ];
 
 /// `true` when `source` has a `#![cfg_attr(not(test), deny(...))]` inner
@@ -10729,6 +10728,29 @@ fn gpui_client_workflow_builds_tests_and_draws_the_client() {
             "view-tasks-gpui.yml does not run on changes to {watched} for both triggers"
         );
     }
+    // The client builds autumn-view with `wire` only, so the Constela
+    // lowering and its tests may leave the filter. Nothing else may: an
+    // exclusion of autumn-view's manifest or core would let a change that
+    // breaks the client skip its build.
+    let mut excluded: Vec<&str> = body
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- \"!"))
+        .filter_map(|rest| rest.strip_suffix('"'))
+        .collect();
+    excluded.sort_unstable();
+    assert_eq!(
+        excluded,
+        [
+            "crates/autumn-view/src/constela/**",
+            "crates/autumn-view/src/constela/**",
+            "crates/autumn-view/tests/constela/**",
+            "crates/autumn-view/tests/constela/**",
+            "crates/autumn-view/tests/proptest-regressions/**",
+            "crates/autumn-view/tests/proptest-regressions/**",
+        ],
+        "view-tasks-gpui.yml may exclude only the Constela lowering and its tests, \
+         in both triggers"
+    );
     assert!(
         body.contains("working-directory: examples/view-tasks/gpui"),
         "view-tasks-gpui.yml must run its commands in the client's workspace"
