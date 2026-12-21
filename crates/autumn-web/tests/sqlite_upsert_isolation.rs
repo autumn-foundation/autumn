@@ -82,6 +82,7 @@ pub struct IsoNote {
     pub id: i64,
     pub content: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 
@@ -96,6 +97,7 @@ pub struct IsoLockNote {
     pub id: i64,
     pub content: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
     #[lock_version]
     pub lock_version: i64,
