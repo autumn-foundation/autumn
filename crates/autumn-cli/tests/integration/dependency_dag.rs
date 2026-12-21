@@ -46,14 +46,14 @@ fn package_of(key: &str, spec: &toml::Value, workspace_deps: &toml::Value) -> St
 /// Every package a manifest depends on, in any dependency table.
 fn dependencies(manifest: &toml::Value, workspace_deps: &toml::Value) -> BTreeSet<String> {
     const TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
-    let mut tables: Vec<&toml::Value> = TABLES.iter().filter_map(|t| manifest.get(*t)).collect();
-    if let Some(targets) = manifest.get("target").and_then(toml::Value::as_table) {
-        for target in targets.values() {
-            tables.extend(TABLES.iter().filter_map(|t| target.get(*t)));
-        }
-    }
-    tables
+    let targets = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
         .into_iter()
+        .flat_map(toml::map::Map::values);
+    std::iter::once(manifest)
+        .chain(targets)
+        .flat_map(|scope| TABLES.iter().filter_map(move |t| scope.get(*t)))
         .filter_map(toml::Value::as_table)
         .flat_map(|table| {
             table
