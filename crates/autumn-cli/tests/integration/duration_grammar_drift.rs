@@ -66,7 +66,11 @@ proptest! {
     fn the_runtime_and_expansion_parsers_agree_on_large_totals(
         parts in proptest::collection::vec((any::<u64>(), "[smhd]"), 1..4)
     ) {
-        let s: String = parts.iter().map(|(n, unit)| format!("{n}{unit}")).collect();
+        let mut s = String::new();
+        for (n, unit) in &parts {
+            s.push_str(&n.to_string());
+            s.push_str(unit);
+        }
         prop_assert_eq!(parse_duration_secs(&s).ok(), runtime_secs(&s), "{:?}", s);
     }
 }
