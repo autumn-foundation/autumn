@@ -43,6 +43,8 @@ use axum::response::IntoResponse as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(feature = "postgres")]
+use crate::db::cached_sql::cached;
 use crate::time::{ClockSource, SignedDuration, SystemClock, Timestamp};
 use crate::{AppState, AutumnError, AutumnResult};
 
@@ -1997,6 +1999,33 @@ const MAX_PG_TTL_SECS: i64 = 100 * 365 * 24 * 60 * 60;
 #[cfg(feature = "postgres")]
 const PG_REFRESH_SLACK_MAX_SECS: f64 = 60.0;
 
+// Every Postgres statement the store runs is one of these fixed texts, run
+// through `cached` so a connection prepares each once instead of on every
+// write and read. A tracked job reads and writes its record several times.
+
+/// A record and its write counter, if it has not expired.
+#[cfg(feature = "postgres")]
+const PG_READ_RECORD_SQL: &str = "SELECT record::TEXT AS record, version FROM autumn_job_tracking \
+     WHERE key = $1 AND expires_at > NOW()";
+
+/// A new pending record, replacing any record left under the same key.
+#[cfg(feature = "postgres")]
+const PG_CREATE_RECORD_SQL: &str = "INSERT INTO autumn_job_tracking (key, record, updated_at, expires_at) \
+     VALUES ($1, $2::JSONB, $3, NOW() + make_interval(secs => $4::FLOAT8)) \
+     ON CONFLICT (key) DO UPDATE SET \
+         record = EXCLUDED.record, \
+         updated_at = EXCLUDED.updated_at, \
+         expires_at = EXCLUDED.expires_at, \
+         version = autumn_job_tracking.version + 1";
+
+/// A retry's fresh pending record, written only if the write counter is
+/// still `$5`.
+#[cfg(feature = "postgres")]
+const PG_RESET_RECORD_SQL: &str = "UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = $3, \
+     expires_at = NOW() + make_interval(secs => $4::FLOAT8), \
+     version = version + 1 \
+     WHERE key = $1 AND version = $5";
+
 /// A settling write: the record is terminal, so it gets the full TTL from now.
 #[cfg(feature = "postgres")]
 const PG_SETTLE_RECORD_SQL: &str = "UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = $3, \
@@ -2130,16 +2159,16 @@ impl PgJobTrackingStore {
 
         let now = self.clock.now();
         let mut conn = self.conn().await?;
-        let row = diesel::sql_query(
-            "SELECT record::TEXT AS record, version FROM autumn_job_tracking WHERE key = $1 AND expires_at > NOW()",
-        )
-        .bind::<diesel::sql_types::Text, _>(key)
-        .get_result::<PgTrackingRow>(&mut *conn)
-        .await
-        .optional()
-        .map_err(|error| {
-            AutumnError::internal_server_error_msg(format!("job tracking select failed: {error}"))
-        })?;
+        let row =
+            cached(diesel::sql_query(PG_READ_RECORD_SQL).bind::<diesel::sql_types::Text, _>(key))
+                .get_result::<PgTrackingRow>(&mut *conn)
+                .await
+                .optional()
+                .map_err(|error| {
+                    AutumnError::internal_server_error_msg(format!(
+                        "job tracking select failed: {error}"
+                    ))
+                })?;
 
         let Some(row) = row else {
             return Ok(());
@@ -2159,22 +2188,26 @@ impl PgJobTrackingStore {
         })?;
 
         let written = if record.status.is_terminal() {
-            diesel::sql_query(PG_SETTLE_RECORD_SQL)
-                .bind::<diesel::sql_types::Text, _>(key)
-                .bind::<diesel::sql_types::Text, _>(&payload)
-                .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
-                .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
-                .execute(&mut *conn)
-                .await
+            cached(
+                diesel::sql_query(PG_SETTLE_RECORD_SQL)
+                    .bind::<diesel::sql_types::Text, _>(key)
+                    .bind::<diesel::sql_types::Text, _>(&payload)
+                    .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
+                    .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped()),
+            )
+            .execute(&mut *conn)
+            .await
         } else {
-            diesel::sql_query(PG_PROGRESS_RECORD_SQL)
-                .bind::<diesel::sql_types::Text, _>(key)
-                .bind::<diesel::sql_types::Text, _>(&payload)
-                .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
-                .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
-                .bind::<diesel::sql_types::Double, _>(self.refresh_slack_secs())
-                .execute(&mut *conn)
-                .await
+            cached(
+                diesel::sql_query(PG_PROGRESS_RECORD_SQL)
+                    .bind::<diesel::sql_types::Text, _>(key)
+                    .bind::<diesel::sql_types::Text, _>(&payload)
+                    .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
+                    .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
+                    .bind::<diesel::sql_types::Double, _>(self.refresh_slack_secs()),
+            )
+            .execute(&mut *conn)
+            .await
         };
         written.map_err(|error| {
             AutumnError::internal_server_error_msg(format!("job tracking update failed: {error}"))
@@ -2205,19 +2238,13 @@ impl JobTrackingStore for PgJobTrackingStore {
                 ))
             })?;
             let mut conn = self.conn().await?;
-            diesel::sql_query(
-                "INSERT INTO autumn_job_tracking (key, record, updated_at, expires_at) \
-                 VALUES ($1, $2::JSONB, $3, NOW() + make_interval(secs => $4::FLOAT8)) \
-                 ON CONFLICT (key) DO UPDATE SET \
-                     record = EXCLUDED.record, \
-                     updated_at = EXCLUDED.updated_at, \
-                     expires_at = EXCLUDED.expires_at, \
-                     version = autumn_job_tracking.version + 1",
+            cached(
+                diesel::sql_query(PG_CREATE_RECORD_SQL)
+                    .bind::<diesel::sql_types::Text, _>(key)
+                    .bind::<diesel::sql_types::Text, _>(&payload)
+                    .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
+                    .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped()),
             )
-            .bind::<diesel::sql_types::Text, _>(key)
-            .bind::<diesel::sql_types::Text, _>(&payload)
-            .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
-            .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
             .execute(&mut *conn)
             .await
             .map_err(|error| {
@@ -2263,17 +2290,14 @@ impl JobTrackingStore for PgJobTrackingStore {
             })?;
             let mut conn = self.conn().await?;
             // Compare-and-swap, so a retry that settles before this call returns is not clobbered.
-            diesel::sql_query(
-                "UPDATE autumn_job_tracking SET record = $2::JSONB, updated_at = $3, \
-                 expires_at = NOW() + make_interval(secs => $4::FLOAT8), \
-                 version = version + 1 \
-                 WHERE key = $1 AND version = $5",
+            cached(
+                diesel::sql_query(PG_RESET_RECORD_SQL)
+                    .bind::<diesel::sql_types::Text, _>(key)
+                    .bind::<diesel::sql_types::Text, _>(&payload)
+                    .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
+                    .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
+                    .bind::<diesel::sql_types::BigInt, _>(token_to_db(expected)),
             )
-            .bind::<diesel::sql_types::Text, _>(key)
-            .bind::<diesel::sql_types::Text, _>(&payload)
-            .bind::<diesel::sql_types::Timestamptz, _>(crate::db::SqlTimestamp(now))
-            .bind::<diesel::sql_types::BigInt, _>(self.ttl_secs_clamped())
-            .bind::<diesel::sql_types::BigInt, _>(token_to_db(expected))
             .execute(&mut *conn)
             .await
             .map_err(|error| {
@@ -2294,11 +2318,9 @@ impl JobTrackingStore for PgJobTrackingStore {
             use diesel_async::RunQueryDsl as _;
 
             let mut conn = self.conn().await?;
-            let row = diesel::sql_query(
-                "SELECT record::TEXT AS record, version FROM autumn_job_tracking \
-                 WHERE key = $1 AND expires_at > NOW()",
+            let row = cached(
+                diesel::sql_query(PG_READ_RECORD_SQL).bind::<diesel::sql_types::Text, _>(key),
             )
-            .bind::<diesel::sql_types::Text, _>(key)
             .get_result::<PgTrackingRow>(&mut *conn)
             .await
             .optional()

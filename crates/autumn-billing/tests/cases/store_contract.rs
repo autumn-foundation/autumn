@@ -15,7 +15,8 @@ use std::time::Duration;
 use autumn_billing::model::{DunningAttempt, DunningState, InvoiceStatus};
 use autumn_billing::store::{CustomerUpsert, EventClaim, InvoiceUpsert, SubscriptionUpsert};
 use autumn_billing::{
-    BillingStore, Currency, MemoryBillingStore, Money, PlanId, ProviderId, SubscriptionStatus,
+    BillingStore, Currency, CustomerId, InvoiceId, MemoryBillingStore, Money, PlanId, ProviderId,
+    SubscriptionId, SubscriptionStatus,
 };
 use autumn_web::time::Timestamp;
 
@@ -37,7 +38,12 @@ async fn seed_customer(store: &dyn BillingStore, prefix: &str, user: Option<&str
     if let Some(user) = user {
         upsert = upsert.with_user(user);
     }
-    store.upsert_customer(upsert).await.expect("customer").id
+    store
+        .upsert_customer(upsert)
+        .await
+        .expect("customer")
+        .id
+        .into_string()
 }
 
 fn sub_upsert(
@@ -211,7 +217,13 @@ pub async fn customer_upsert_keyed_by_provider_id(store: &dyn BillingStore) {
     );
     assert_eq!(again.created_at, at(0));
     assert_eq!(again.updated_at, at(5));
-    assert!(store.customer_by_id("cust-a-2").await.unwrap().is_none());
+    assert!(
+        store
+            .customer_by_id(&"cust-a-2".into())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// A user link is set once and never replaced; an email is replaced.
@@ -263,7 +275,7 @@ pub async fn customer_lookups(store: &dyn BillingStore) {
         .await
         .unwrap();
     assert_eq!(
-        store.customer_by_id("cust-c-1").await.unwrap(),
+        store.customer_by_id(&"cust-c-1".into()).await.unwrap(),
         Some(row.clone())
     );
     assert_eq!(
@@ -277,7 +289,10 @@ pub async fn customer_lookups(store: &dyn BillingStore) {
             .unwrap(),
         Some(row)
     );
-    assert_eq!(store.customer_by_id("cust-c-none").await.unwrap(), None);
+    assert_eq!(
+        store.customer_by_id(&"cust-c-none".into()).await.unwrap(),
+        None
+    );
     assert_eq!(store.customer_by_user("u-c-none").await.unwrap(), None);
     assert_eq!(
         store
@@ -339,7 +354,10 @@ pub async fn subscription_newer_wins_older_stale(store: &dyn BillingStore) {
     assert!(!late.is_applied());
     assert_eq!(late.into_inner(), newer, "stale returns the stored row");
     assert_eq!(
-        store.subscription_by_id("sub-a-sub-k-100").await.unwrap(),
+        store
+            .subscription_by_id(&"sub-a-sub-k-100".into())
+            .await
+            .unwrap(),
         Some(newer.clone())
     );
     assert_eq!(
@@ -351,7 +369,7 @@ pub async fn subscription_newer_wins_older_stale(store: &dyn BillingStore) {
     );
     assert!(
         store
-            .subscription_by_id("sub-a-sub-k-150")
+            .subscription_by_id(&"sub-a-sub-k-150".into())
             .await
             .unwrap()
             .is_none()
@@ -694,7 +712,10 @@ pub async fn subscriptions_for_customer_newest_first(store: &dyn BillingStore) {
         ))
         .await
         .unwrap();
-    let rows = store.subscriptions_for_customer(&customer).await.unwrap();
+    let rows = store
+        .subscriptions_for_customer(&customer.into())
+        .await
+        .unwrap();
     let ids: Vec<&str> = rows.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -706,7 +727,7 @@ pub async fn subscriptions_for_customer_newest_first(store: &dyn BillingStore) {
     );
     assert!(
         store
-            .subscriptions_for_customer("sub-d-nobody")
+            .subscriptions_for_customer(&"sub-d-nobody".into())
             .await
             .unwrap()
             .is_empty()
@@ -745,7 +766,7 @@ pub async fn subscription_set_status(store: &dyn BillingStore) {
     );
     assert!(
         store
-            .set_subscription_status("sub-e-missing", SubscriptionStatus::Unpaid, at(1))
+            .set_subscription_status(&"sub-e-missing".into(), SubscriptionStatus::Unpaid, at(1))
             .await
             .unwrap()
             .is_none()
@@ -758,13 +779,13 @@ pub async fn subscription_set_status(store: &dyn BillingStore) {
 pub async fn invoice_guarded_upsert_keeps_subscription_id(store: &dyn BillingStore) {
     let customer = seed_customer(store, "inv-a", None).await;
     let mut first = invoice_upsert("inv-a", &customer, "k", InvoiceStatus::Open, 100);
-    first.subscription_id = Some("inv-a-sub".to_owned());
+    first.subscription_id = Some("inv-a-sub".into());
     first.next_payment_attempt = Some(at(900));
     let first = store.upsert_invoice(first).await.unwrap();
     assert!(first.is_applied());
     let first = first.into_inner();
     assert_eq!(first.id, "inv-a-inv-k-100");
-    assert_eq!(first.subscription_id.as_deref(), Some("inv-a-sub"));
+    assert_eq!(first.subscription_id, Some("inv-a-sub".into()));
     assert_eq!(first.next_payment_attempt, Some(at(900)));
     assert_eq!(first.status, InvoiceStatus::Open);
     assert_eq!(first.attempt_count, 1);
@@ -778,8 +799,8 @@ pub async fn invoice_guarded_upsert_keeps_subscription_id(store: &dyn BillingSto
     let paid = paid.into_inner();
     assert_eq!(paid.id, first.id);
     assert_eq!(
-        paid.subscription_id.as_deref(),
-        Some("inv-a-sub"),
+        paid.subscription_id,
+        Some("inv-a-sub".into()),
         "None keeps the link"
     );
     assert_eq!(
@@ -852,7 +873,7 @@ pub async fn invoice_guarded_upsert_keeps_subscription_id(store: &dyn BillingSto
     );
     assert!(
         store
-            .invoice_by_id("inv-a-missing")
+            .invoice_by_id(&"inv-a-missing".into())
             .await
             .unwrap()
             .is_none()
@@ -867,7 +888,7 @@ pub async fn invoice_money_round_trip(store: &dyn BillingStore) {
     yen.amount_paid = Money::from_minor(500, Currency::JPY);
     store.upsert_invoice(yen).await.unwrap();
     let yen = store
-        .invoice_by_id("inv-b-inv-jpy-100")
+        .invoice_by_id(&"inv-b-inv-jpy-100".into())
         .await
         .unwrap()
         .unwrap();
@@ -880,7 +901,7 @@ pub async fn invoice_money_round_trip(store: &dyn BillingStore) {
     credit.amount_paid = Money::from_minor(0, Currency::EUR);
     store.upsert_invoice(credit).await.unwrap();
     let credit = store
-        .invoice_by_id("inv-b-inv-neg-100")
+        .invoice_by_id(&"inv-b-inv-neg-100".into())
         .await
         .unwrap()
         .unwrap();
@@ -897,23 +918,26 @@ pub async fn dunning_upsert_replaces(store: &dyn BillingStore) {
         .await
         .unwrap();
     let row = store
-        .dunning_by_invoice("dun-a-inv-k")
+        .dunning_by_invoice(&"dun-a-inv-k".into())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(row, dunning("dun-a", "k", 1, 10, DunningState::Pending));
 
     let mut replaced = dunning("dun-a", "k", 2, 40, DunningState::Pending);
-    replaced.subscription_id = Some("dun-a-sub".to_owned());
+    replaced.subscription_id = Some("dun-a-sub".into());
     replaced.updated_at = at(11);
     store.upsert_dunning(replaced.clone()).await.unwrap();
     assert_eq!(
-        store.dunning_by_invoice("dun-a-inv-k").await.unwrap(),
+        store
+            .dunning_by_invoice(&"dun-a-inv-k".into())
+            .await
+            .unwrap(),
         Some(replaced)
     );
     assert!(
         store
-            .dunning_by_invoice("dun-a-missing")
+            .dunning_by_invoice(&"dun-a-missing".into())
             .await
             .unwrap()
             .is_none()
@@ -928,26 +952,26 @@ pub async fn dunning_claim_is_compare_and_set(store: &dyn BillingStore) {
         .unwrap();
     assert!(
         !store
-            .claim_dunning_attempt("dun-b-inv-k", 2, at(1))
+            .claim_dunning_attempt(&"dun-b-inv-k".into(), 2, at(1))
             .await
             .unwrap(),
         "wrong attempt"
     );
     assert!(
         !store
-            .claim_dunning_attempt("dun-b-missing", 1, at(1))
+            .claim_dunning_attempt(&"dun-b-missing".into(), 1, at(1))
             .await
             .unwrap(),
         "no row"
     );
     assert!(
         store
-            .claim_dunning_attempt("dun-b-inv-k", 1, at(1))
+            .claim_dunning_attempt(&"dun-b-inv-k".into(), 1, at(1))
             .await
             .unwrap()
     );
     let row = store
-        .dunning_by_invoice("dun-b-inv-k")
+        .dunning_by_invoice(&"dun-b-inv-k".into())
         .await
         .unwrap()
         .unwrap();
@@ -955,7 +979,7 @@ pub async fn dunning_claim_is_compare_and_set(store: &dyn BillingStore) {
     assert_eq!(row.updated_at, at(1));
     assert!(
         !store
-            .claim_dunning_attempt("dun-b-inv-k", 1, at(2))
+            .claim_dunning_attempt(&"dun-b-inv-k".into(), 1, at(2))
             .await
             .unwrap(),
         "second claim loses"
@@ -967,7 +991,7 @@ pub async fn dunning_claim_is_compare_and_set(store: &dyn BillingStore) {
         .unwrap();
     assert!(
         !store
-            .claim_dunning_attempt("dun-b-inv-r", 1, at(1))
+            .claim_dunning_attempt(&"dun-b-inv-r".into(), 1, at(1))
             .await
             .unwrap(),
         "non-pending"
@@ -1017,8 +1041,8 @@ pub async fn open_dunning_ordered_and_filtered(store: &dyn BillingStore) {
         .await
         .unwrap()
         .into_iter()
-        .filter(|d| d.invoice_id.starts_with("dun-c-"))
-        .map(|d| d.invoice_id)
+        .filter(|d| d.invoice_id.as_str().starts_with("dun-c-"))
+        .map(|d| d.invoice_id.into_string())
         .collect();
     assert_eq!(open, ["dun-c-inv-early", "dun-c-inv-mid", "dun-c-inv-late"]);
 }
@@ -1070,26 +1094,26 @@ pub async fn open_dunning_for_subscription_is_scoped_and_filtered(store: &dyn Bi
         .unwrap();
 
     let open: Vec<String> = store
-        .open_dunning_for_subscription("sub-e-1")
+        .open_dunning_for_subscription(&"sub-e-1".into())
         .await
         .unwrap()
         .into_iter()
-        .map(|d| d.invoice_id)
+        .map(|d| d.invoice_id.into_string())
         .collect();
     assert_eq!(open, ["dun-e-inv-early", "dun-e-inv-mid", "dun-e-inv-late"]);
 
     let other: Vec<String> = store
-        .open_dunning_for_subscription("sub-e-2")
+        .open_dunning_for_subscription(&"sub-e-2".into())
         .await
         .unwrap()
         .into_iter()
-        .map(|d| d.invoice_id)
+        .map(|d| d.invoice_id.into_string())
         .collect();
     assert_eq!(other, ["dun-e-inv-other-sub"]);
 
     assert!(
         store
-            .open_dunning_for_subscription("sub-e-does-not-exist")
+            .open_dunning_for_subscription(&"sub-e-does-not-exist".into())
             .await
             .unwrap()
             .is_empty()
@@ -1154,30 +1178,30 @@ pub async fn link_subscription_adopts_pending_invoices_and_dunning(store: &dyn B
         .into_inner();
 
     store
-        .link_subscription(&sub, "adopt-sub", at(2000))
+        .link_subscription(&sub, &"adopt-sub".into(), at(2000))
         .await
         .unwrap();
 
     let by_id =
-        |id: String| async move { store.invoice_by_id(&id).await.unwrap().expect("invoice") };
+        |id: InvoiceId| async move { store.invoice_by_id(&id).await.unwrap().expect("invoice") };
     assert_eq!(
-        by_id(orphan.id.clone()).await.subscription_id.as_deref(),
-        Some("adopt-sub")
+        by_id(orphan.id.clone()).await.subscription_id,
+        Some("adopt-sub".into())
     );
     assert_eq!(by_id(other.id).await.subscription_id, None);
     assert_eq!(
-        by_id(linked.id).await.subscription_id.as_deref(),
-        Some("adopt-sub-first"),
+        by_id(linked.id).await.subscription_id,
+        Some("adopt-sub-first".into()),
         "an existing link is kept"
     );
     let row = store.dunning_by_invoice(&orphan.id).await.unwrap().unwrap();
-    assert_eq!(row.subscription_id.as_deref(), Some("adopt-sub"));
+    assert_eq!(row.subscription_id, Some("adopt-sub".into()));
     assert_eq!(row.updated_at, at(2000));
     let closed = store.dunning_by_invoice(&closed.id).await.unwrap().unwrap();
     assert_eq!(closed.subscription_id, None, "a settled row is left alone");
     // Idempotent.
     store
-        .link_subscription(&sub, "adopt-sub", at(3000))
+        .link_subscription(&sub, &"adopt-sub".into(), at(3000))
         .await
         .unwrap();
 }
@@ -1195,17 +1219,22 @@ pub async fn settle_dunning_keeps_a_concurrent_link(store: &dyn BillingStore) {
     assert_eq!(stale.subscription_id, None);
     assert!(
         store
-            .settle_dunning("settle-link-inv-k", 1, &[DunningState::Running], stale)
+            .settle_dunning(
+                &"settle-link-inv-k".into(),
+                1,
+                &[DunningState::Running],
+                stale
+            )
             .await
             .unwrap()
     );
     let row = store
-        .dunning_by_invoice("settle-link-inv-k")
+        .dunning_by_invoice(&"settle-link-inv-k".into())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(row.state, DunningState::Exhausted);
-    assert_eq!(row.subscription_id.as_deref(), Some("settle-link-sub"));
+    assert_eq!(row.subscription_id, Some("settle-link-sub".into()));
 }
 
 /// An invoice linked before its dunning row was opened still gets the row
@@ -1234,11 +1263,11 @@ pub async fn link_subscription_adopts_dunning_opened_after_the_link(store: &dyn 
         .await
         .unwrap();
     store
-        .link_subscription(&sub, "late-sub", at(2000))
+        .link_subscription(&sub, &"late-sub".into(), at(2000))
         .await
         .unwrap();
     let row = store.dunning_by_invoice(&late.id).await.unwrap().unwrap();
-    assert_eq!(row.subscription_id.as_deref(), Some("late-sub"));
+    assert_eq!(row.subscription_id, Some("late-sub".into()));
 }
 
 // ── Fix round 2 properties ──────────────────────────────────────────────
@@ -1269,7 +1298,13 @@ pub async fn customer_one_row_per_user(store: &dyn BillingStore) {
             .is_none(),
         "the orphan provider customer is not mirrored"
     );
-    assert!(store.customer_by_id("cust-d-2").await.unwrap().is_none());
+    assert!(
+        store
+            .customer_by_id(&"cust-d-2".into())
+            .await
+            .unwrap()
+            .is_none()
+    );
     // Linking an unlinked row to an already linked user keeps one row too.
     store
         .upsert_customer(CustomerUpsert::new(
@@ -1287,7 +1322,11 @@ pub async fn customer_one_row_per_user(store: &dyn BillingStore) {
         .await
         .unwrap();
     assert_eq!(third, first);
-    let unlinked = store.customer_by_id("cust-d-3").await.unwrap().unwrap();
+    let unlinked = store
+        .customer_by_id(&"cust-d-3".into())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(unlinked.user_id, None);
     assert_eq!(store.customer_by_user("u-d").await.unwrap(), Some(first));
 }
@@ -1306,7 +1345,11 @@ pub async fn customer_relink_overwrites_existing_link(store: &dyn BillingStore) 
     assert_eq!(customer.user_id.as_deref(), Some("legacy-7"));
 
     let relinked = store
-        .relink_customer("cust-relink-1", "tenant-scoped-7".to_string(), at(1))
+        .relink_customer(
+            &"cust-relink-1".into(),
+            "tenant-scoped-7".to_string(),
+            at(1),
+        )
         .await
         .unwrap()
         .expect("customer exists");
@@ -1324,7 +1367,7 @@ pub async fn customer_relink_overwrites_existing_link(store: &dyn BillingStore) 
 /// Relinking a customer that does not exist is `Ok(None)`, not an error.
 pub async fn customer_relink_missing_customer_is_none(store: &dyn BillingStore) {
     let result = store
-        .relink_customer("cust-relink-missing", "someone".to_string(), at(0))
+        .relink_customer(&"cust-relink-missing".into(), "someone".to_string(), at(0))
         .await
         .unwrap();
     assert_eq!(result, None);
@@ -1345,7 +1388,7 @@ pub async fn customer_relink_missing_customer_is_none_even_with_a_conflicting_ta
         .unwrap();
 
     let result = store
-        .relink_customer("cust-relink-missing-2", "taken".to_string(), at(1))
+        .relink_customer(&"cust-relink-missing-2".into(), "taken".to_string(), at(1))
         .await
         .unwrap();
     assert_eq!(
@@ -1378,7 +1421,11 @@ pub async fn customer_relink_conflicts_with_existing_target(store: &dyn BillingS
         .unwrap();
 
     let err = store
-        .relink_customer("cust-relink-2b", "already-claimed".to_string(), at(2))
+        .relink_customer(
+            &"cust-relink-2b".into(),
+            "already-claimed".to_string(),
+            at(2),
+        )
         .await
         .expect_err("target user_id is already linked to a different customer");
     assert!(
@@ -1387,7 +1434,7 @@ pub async fn customer_relink_conflicts_with_existing_target(store: &dyn BillingS
     );
     // Nothing changed.
     let unchanged = store
-        .customer_by_id("cust-relink-2b")
+        .customer_by_id(&"cust-relink-2b".into())
         .await
         .unwrap()
         .unwrap();
@@ -1485,7 +1532,10 @@ pub async fn subscription_missing_fields_keep_stored_values(store: &dyn BillingS
     assert_eq!(row.quantity, 4);
     assert_eq!(row.last_event_at, at(200));
     assert_eq!(
-        store.subscription_by_id("sub-g-sub-k-100").await.unwrap(),
+        store
+            .subscription_by_id(&"sub-g-sub-k-100".into())
+            .await
+            .unwrap(),
         Some(row)
     );
 }
@@ -1514,6 +1564,9 @@ pub async fn invoice_unchanged_redelivery(store: &dyn BillingStore) {
 
 /// `settle_dunning` writes only from one of `from` at the expected attempt.
 pub async fn settle_dunning_is_compare_and_set(store: &dyn BillingStore) {
+    let missing = InvoiceId::new("dun-d-missing");
+    let inv_k = InvoiceId::new("dun-d-inv-k");
+    let inv_n = InvoiceId::new("dun-d-inv-n");
     let open = dunning("dun-d", "k", 1, 10, DunningState::Pending);
     store.upsert_dunning(open.clone()).await.unwrap();
     let mut closed = open.clone();
@@ -1521,7 +1574,7 @@ pub async fn settle_dunning_is_compare_and_set(store: &dyn BillingStore) {
     closed.updated_at = at(5);
     assert!(
         !store
-            .settle_dunning("dun-d-inv-k", 1, &[DunningState::Running], closed.clone())
+            .settle_dunning(&inv_k, 1, &[DunningState::Running], closed.clone())
             .await
             .unwrap(),
         "wrong state"
@@ -1529,7 +1582,7 @@ pub async fn settle_dunning_is_compare_and_set(store: &dyn BillingStore) {
     assert!(
         !store
             .settle_dunning(
-                "dun-d-inv-k",
+                &inv_k,
                 2,
                 &[DunningState::Pending, DunningState::Running],
                 closed.clone()
@@ -1540,20 +1593,20 @@ pub async fn settle_dunning_is_compare_and_set(store: &dyn BillingStore) {
     );
     assert!(
         !store
-            .settle_dunning("dun-d-missing", 1, &[DunningState::Pending], closed.clone())
+            .settle_dunning(&missing, 1, &[DunningState::Pending], closed.clone())
             .await
             .unwrap(),
         "no row"
     );
     assert_eq!(
-        store.dunning_by_invoice("dun-d-inv-k").await.unwrap(),
+        store.dunning_by_invoice(&inv_k).await.unwrap(),
         Some(open),
         "a refused settle writes nothing"
     );
     assert!(
         store
             .settle_dunning(
-                "dun-d-inv-k",
+                &inv_k,
                 1,
                 &[DunningState::Pending, DunningState::Running],
                 closed.clone()
@@ -1562,7 +1615,7 @@ pub async fn settle_dunning_is_compare_and_set(store: &dyn BillingStore) {
             .unwrap()
     );
     assert_eq!(
-        store.dunning_by_invoice("dun-d-inv-k").await.unwrap(),
+        store.dunning_by_invoice(&inv_k).await.unwrap(),
         Some(closed.clone())
     );
     let mut recovered = closed;
@@ -1570,7 +1623,7 @@ pub async fn settle_dunning_is_compare_and_set(store: &dyn BillingStore) {
     assert!(
         !store
             .settle_dunning(
-                "dun-d-inv-k",
+                &inv_k,
                 1,
                 &[DunningState::Pending, DunningState::Running],
                 recovered
@@ -1585,14 +1638,11 @@ pub async fn settle_dunning_is_compare_and_set(store: &dyn BillingStore) {
     let next = dunning("dun-d", "n", 2, 40, DunningState::Pending);
     assert!(
         store
-            .settle_dunning("dun-d-inv-n", 1, &[DunningState::Running], next.clone())
+            .settle_dunning(&inv_n, 1, &[DunningState::Running], next.clone())
             .await
             .unwrap()
     );
-    assert_eq!(
-        store.dunning_by_invoice("dun-d-inv-n").await.unwrap(),
-        Some(next)
-    );
+    assert_eq!(store.dunning_by_invoice(&inv_n).await.unwrap(), Some(next));
 }
 
 /// `prune_events` deletes applied rows older than `before` and keeps
@@ -1784,7 +1834,7 @@ impl BillingStore for LegacyStoreWithoutRelink {
     }
     fn customer_by_id<'a>(
         &'a self,
-        _id: &'a str,
+        _id: &'a CustomerId,
     ) -> autumn_billing::store::StoreFuture<'a, Option<autumn_billing::Customer>> {
         unimplemented!()
     }
@@ -1812,7 +1862,7 @@ impl BillingStore for LegacyStoreWithoutRelink {
     }
     fn subscription_by_id<'a>(
         &'a self,
-        _id: &'a str,
+        _id: &'a SubscriptionId,
     ) -> autumn_billing::store::StoreFuture<'a, Option<autumn_billing::Subscription>> {
         unimplemented!()
     }
@@ -1824,13 +1874,13 @@ impl BillingStore for LegacyStoreWithoutRelink {
     }
     fn subscriptions_for_customer<'a>(
         &'a self,
-        _customer_id: &'a str,
+        _customer_id: &'a CustomerId,
     ) -> autumn_billing::store::StoreFuture<'a, Vec<autumn_billing::Subscription>> {
         unimplemented!()
     }
     fn set_subscription_status<'a>(
         &'a self,
-        _id: &'a str,
+        _id: &'a SubscriptionId,
         _status: SubscriptionStatus,
         _now: Timestamp,
     ) -> autumn_billing::store::StoreFuture<'a, Option<autumn_billing::Subscription>> {
@@ -1845,7 +1895,7 @@ impl BillingStore for LegacyStoreWithoutRelink {
     }
     fn invoice_by_id<'a>(
         &'a self,
-        _id: &'a str,
+        _id: &'a InvoiceId,
     ) -> autumn_billing::store::StoreFuture<'a, Option<autumn_billing::Invoice>> {
         unimplemented!()
     }
@@ -1863,13 +1913,13 @@ impl BillingStore for LegacyStoreWithoutRelink {
     }
     fn dunning_by_invoice<'a>(
         &'a self,
-        _invoice_id: &'a str,
+        _invoice_id: &'a InvoiceId,
     ) -> autumn_billing::store::StoreFuture<'a, Option<DunningAttempt>> {
         unimplemented!()
     }
     fn claim_dunning_attempt<'a>(
         &'a self,
-        _invoice_id: &'a str,
+        _invoice_id: &'a InvoiceId,
         _attempt: i64,
         _now: Timestamp,
     ) -> autumn_billing::store::StoreFuture<'a, bool> {
@@ -1880,13 +1930,13 @@ impl BillingStore for LegacyStoreWithoutRelink {
     }
     fn open_dunning_for_subscription<'a>(
         &'a self,
-        _subscription_id: &'a str,
+        _subscription_id: &'a SubscriptionId,
     ) -> autumn_billing::store::StoreFuture<'a, Vec<DunningAttempt>> {
         unimplemented!()
     }
     fn settle_dunning<'a>(
         &'a self,
-        _invoice_id: &'a str,
+        _invoice_id: &'a InvoiceId,
         _expected_attempt: i64,
         _from: &'a [DunningState],
         _row: DunningAttempt,
@@ -1907,7 +1957,7 @@ impl BillingStore for LegacyStoreWithoutRelink {
 async fn relink_customer_default_is_unsupported_for_a_store_that_predates_it() {
     let store = LegacyStoreWithoutRelink;
     let err = store
-        .relink_customer("any", "any".to_string(), at(0))
+        .relink_customer(&"any".into(), "any".to_string(), at(0))
         .await
         .expect_err("the default implementation must not silently succeed");
     assert!(
@@ -1922,7 +1972,7 @@ async fn relink_customer_default_is_unsupported_for_a_store_that_predates_it() {
 async fn link_subscription_default_is_a_no_op_for_a_store_that_predates_it() {
     let store = LegacyStoreWithoutRelink;
     store
-        .link_subscription(&ProviderId::new("sub"), "local", at(0))
+        .link_subscription(&ProviderId::new("sub"), &"local".into(), at(0))
         .await
         .expect("the default implementation succeeds");
 }

@@ -1,0 +1,37 @@
+shape=platform subscriptions=50000 active=47510 events=10 deliveries=120454
+ setseed 
+---------
+ 
+(1 row)
+
+dispatch statement: SELECT id, target_url, event_topics, secret, status, consecutive_failures FROM autumn_webhook_subscriptions WHERE CASE WHEN strpos(event_topics, E'\\u0000') > 0 THEN TRUE ELSE event_topics::jsonb @> jsonb_build_array($1::text) END AND status = 'active' ORDER BY id
+ statements | calls  | buffers | disk_reads | temp_blks | wal_bytes 
+------------+--------+---------+------------+-----------+-----------
+          6 | 722735 | 4356518 |         89 |      2616 | 249226211
+
+Top statements by buffers
+ calls  | buffers | pct_buffers | pct_calls | buf_per_call |  rows  | temp_w | wal_bytes |                                           query                                            
+--------+---------+-------------+-----------+--------------+--------+--------+-----------+--------------------------------------------------------------------------------------------
+ 240908 | 2406566 |        55.2 |      33.3 |         10.0 | 240908 |      0 | 233307789 | PREPARE upsert(text, text, text, text, text, integer, text, bigint, integer, integer, bool
+ 240908 |  967258 |        22.2 |      33.3 |          4.0 |    635 |      0 |   3391764 | PREPARE reactivate(text) AS UPDATE autumn_webhook_subscriptions SET consecutive_failures =
+ 120454 |  483906 |        11.1 |      16.7 |          4.0 | 120454 |      0 |         0 | PREPARE sub_by_id(text) AS SELECT id, target_url, event_topics, secret, status, consecutiv
+ 120454 |  481816 |        11.1 |      16.7 |          4.0 | 120454 |      0 |   5242290 | PREPARE log_by_id(text) AS SELECT id, subscription_id, topic, payload, request_headers, re
+     10 |   16972 |         0.4 |       0.0 |       1697.2 | 120454 |   2616 |   7284368 | PREPARE dispatch(text) AS SELECT id, target_url, event_topics, secret, status, consecutive
+      1 |       0 |         0.0 |       0.0 |          0.0 |      1 |      0 |         0 | SELECT pg_current_wal_lsn()
+
+ wal_lsn_delta 
+---------------
+     261349376
+
+           relname            | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_upd | n_tup_hot_upd 
+------------------------------+----------+--------------+----------+---------------+-----------+---------------
+ autumn_webhook_deliveries    |        0 |            0 |   361362 |        240908 |    120454 |             0
+ autumn_webhook_subscriptions |       20 |       500000 |   361362 |        361362 |       635 |           359
+
+              indexrelname               | idx_scan | idx_tup_read 
+-----------------------------------------+----------+--------------
+ autumn_webhook_deliveries_pkey          |   361362 |       240908
+ autumn_webhook_subscriptions_pkey       |   361362 |       362879
+ idx_autumn_webhook_deliveries_delivered |        0 |            0
+ idx_autumn_webhook_deliveries_dlq       |        0 |            0
+

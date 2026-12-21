@@ -1227,7 +1227,7 @@ fn render_cargo_toml(
             if i > 0 {
                 features_str.push_str(", ");
             }
-            write!(features_str, r#""{feature}""#).unwrap();
+            let _ = write!(features_str, r#""{feature}""#);
         }
         let feature_dep = format!(
             r#"autumn-web = {{ version = "{autumn_version}", features = [{features_str}] }}"#

@@ -799,12 +799,27 @@ name = "job_pg_drain"
 harness = false
 required-features = ["postgres"]
 
+# Tracked Postgres jobs (enqueue_tracked, two progress writes, a result) for
+# profilers. See the file header.
+[[bench]]
+name = "job_pg_tracked"
+harness = false
+required-features = ["postgres"]
+
 # Drains a backlog of jobs through the SQLite job runtime on a temporary file
 # database (enqueue, claim, ack per job). See the file header.
 [[bench]]
 name = "job_sqlite_drain"
 harness = false
 required-features = ["sqlite"]
+
+# Offline-first client session for profilers: SyncStore writes, then
+# SyncEngine push and pull against the sync router on loopback. No database
+# server needed. See the file header.
+[[bench]]
+name = "sync_offline_session"
+harness = false
+required-features = ["offline-sync"]
 
 [[bench]]
 name = "experiment_assign"

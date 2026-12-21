@@ -4,10 +4,10 @@ A native client for an Autumn app, drawn with [GPUI](https://crates.io/crates/gp
 It is the GPUI step of ADR 0060 (`docs/adr/0060-autumn-view-semantic-ui.md`).
 
 The client knows no app. It asks the server for a screen as JSON, draws the
-`autumn_view::View` that comes back, posts the action a button carries, and
-applies the `ActionOutcome`: it replaces the regions the server names, and
-follows a navigate effect. Colors and sizes come from autumn-ui's
-`tokens.css`, the file the web build reads.
+`autumn_view::View` that comes back, posts the action a button carries to the
+path that screen names, and applies the `ActionOutcome`: it replaces the
+regions the server names, and follows a navigate effect. Colors and sizes
+come from autumn-ui's `tokens.css`, the file the web build reads.
 
 It depends on `autumn-view` (feature `wire`) and `autumn-ui` (tokens only). It
 does not depend on autumn-web or on the view-tasks app.
@@ -36,6 +36,7 @@ repository root), then:
 
 ```sh
 cargo run -- --url http://127.0.0.1:3000/
+cargo run -- --url http://127.0.0.1:3000/generated   # the generated page
 cargo run -- --json-file screen.json     # no server; clicks are logged
 cargo run -- --dark                      # the dark side of the tokens
 ```
@@ -51,8 +52,25 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 
 | Step | Request | Answer |
 |---|---|---|
-| Open a screen | `GET <path>`, `Accept: application/json` | a `View` as JSON |
-| Press a button | `POST /_view/action`, JSON `{"name":…,"fields":[[k,v],…]}` | an `ActionOutcome` as JSON |
+| Open a screen | `GET <path>`, `Accept: application/json` | a `View` as JSON, and its action path in the `autumn-view-action` header |
+| Press a button | `POST <action path>`, JSON `{"name":…,"fields":[[k,v],…]}` | an `ActionOutcome` as JSON |
+
+The action path is per screen. `GET /` names `/_view/action`, and
+`GET /generated` names `/generated/action`. A screen whose reply has no
+`autumn-view-action` header posts to `/_view/action`
+(`autumn_view::DEFAULT_ACTION_PATH`), so a server that predates the header
+still works. An action goes to the path of the screen it was pressed on, even
+if another screen loads while it is in flight.
+
+The header value comes from the network. The client accepts it only as a
+path on the same app that its HTTP client sends unchanged: 1 to 256 bytes of
+visible ASCII that start with one `/` (not `//`) and hold no `\`, no `<`, `>`
+or `` ` `` (which the HTTP client refuses in a path) and no `#` (a fragment
+never reaches the server, so the action would go to a shorter path). Any
+other value fails the screen load with an error that names the value, and
+the header twice fails it with an error that says so. The client does not
+fall back to the default, which would post the screen's actions to a route
+the server did not name for them.
 
 Autumn's CSRF check is a double submit. The client keeps the cookies the
 server sets, sends them back on every request, and echoes the `autumn-csrf`
@@ -72,8 +90,11 @@ it in its place.
 
 `.github/workflows/view-tasks-gpui.yml` builds this workspace on the toolchain
 `rust-toolchain.toml` pins, runs fmt, clippy and the unit tests, and draws
-`fixtures/screen.json` under Xvfb with Mesa's software Vulkan driver. It runs
-when this directory, `crates/autumn-view` or `crates/autumn-ui` changes, and
-weekly. `fixtures/screen.json` is the seed screen the web server sends; the
-server's test `the_gpui_smoke_fixture_is_the_seed_screen` fails when it goes
-stale.
+`fixtures/screen.json` and `fixtures/generated.json` under Xvfb with Mesa's
+software Vulkan driver. It runs when this directory, `crates/autumn-view` or
+`crates/autumn-ui` changes, and weekly. `fixtures/screen.json` is the seed
+screen the web server sends for `GET /`, and `fixtures/generated.json` the one
+it sends for `GET /generated`. The server's tests
+`the_gpui_smoke_fixture_is_the_seed_screen` and
+`the_gpui_generated_fixture_is_the_seed_generated_screen` fail when either
+goes stale.

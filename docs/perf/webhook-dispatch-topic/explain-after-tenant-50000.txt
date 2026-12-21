@@ -1,0 +1,28 @@
+### topic: t17.order.created
+                                                                                                                              QUERY PLAN                                                                                                                               
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Gather Merge  (cost=4481.58..6089.51 rows=13982 width=234) (actual time=21.837..24.238 rows=1 loops=1)
+   Output: id, target_url, event_topics, secret, status, consecutive_failures
+   Workers Planned: 1
+   Workers Launched: 1
+   Buffers: shared hit=1747
+   ->  Sort  (cost=3481.57..3516.53 rows=13982 width=234) (actual time=20.361..20.362 rows=0 loops=2)
+         Output: id, target_url, event_topics, secret, status, consecutive_failures
+         Sort Key: autumn_webhook_subscriptions.id
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=1747
+         Worker 0:  actual time=19.046..19.047 rows=0 loops=1
+           Sort Method: quicksort  Memory: 25kB
+           Buffers: shared hit=821
+         ->  Parallel Seq Scan on public.autumn_webhook_subscriptions  (cost=0.00..2518.82 rows=13982 width=234) (actual time=11.196..20.330 rows=0 loops=2)
+               Output: id, target_url, event_topics, secret, status, consecutive_failures
+               Filter: ((autumn_webhook_subscriptions.status = 'active'::text) AND CASE WHEN (strpos(autumn_webhook_subscriptions.event_topics, '\u0000'::text) > 0) THEN true ELSE ((autumn_webhook_subscriptions.event_topics)::jsonb @> jsonb_build_array($1)) END)
+               Rows Removed by Filter: 25000
+               Buffers: shared hit=1710
+               Worker 0:  actual time=18.991..18.992 rows=0 loops=1
+                 Buffers: shared hit=784
+ Query Identifier: 700041450684336506
+ Planning Time: 0.012 ms
+ Execution Time: 24.332 ms
+(23 rows)
+

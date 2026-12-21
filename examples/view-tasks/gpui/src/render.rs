@@ -289,7 +289,7 @@ impl<'a, 'b> Painter<'a, 'b> {
             .active(|s| s.opacity(0.85))
             .focus_visible(move |s| s.border_color(rgb(ring)))
             .on_click(self.cx.listener(move |client, _: &ClickEvent, _, cx| {
-                client.run_action(action.clone(), cx);
+                client.run_action(&action, cx);
             }))
             .into_any_element()
     }

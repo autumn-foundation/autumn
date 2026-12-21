@@ -495,6 +495,20 @@ async fn write_log_on(
     .map_err(|error| db_error("log write", &error))
 }
 
+/// Every active subscription, in id order. `get_subscriptions` filters the
+/// topic in Rust.
+async fn load_active_subscriptions(
+    conn: &mut RuntimeConnection,
+) -> AutumnResult<Vec<SubscriptionRow>> {
+    cached(diesel::sql_query(format!(
+        "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
+         WHERE status = 'active' ORDER BY id"
+    )))
+    .load::<SubscriptionRow>(conn)
+    .await
+    .map_err(|error| db_error("subscription read", &error))
+}
+
 /// Write `log` and its failure-counter outcome in one transaction, so the
 /// two cannot disagree after a crash. Returns `true` when this log moved the
 /// subscription to `Failed`.
@@ -576,13 +590,34 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         let store = self.clone();
         let topic = topic.to_owned();
         Box::pin(async move {
-            let rows = cached(diesel::sql_query(format!(
-                "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
-                 WHERE status = 'active' ORDER BY id"
-            )))
-            .load::<SubscriptionRow>(&mut store.conn().await?)
-            .await
-            .map_err(|error| db_error("subscription read", &error))?;
+            let mut conn = store.conn().await?;
+            // On Postgres the topic is matched in SQL, so a dispatch reads the topic's
+            // subscriptions and not every active one. The Rust check below stays the
+            // authority; the SQL only narrows. A row whose JSON holds `\u0000` is
+            // returned for every topic, because Postgres `jsonb` cannot hold that
+            // character and the cast would fail the read. A topic with a NUL byte
+            // cannot be bound as Postgres text, so it reads every active row.
+            let rows = crate::backend_select! {
+                pg => {
+                    if topic.contains('\0') {
+                        load_active_subscriptions(&mut conn).await?
+                    } else {
+                        cached(
+                            diesel::sql_query(format!(
+                                "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
+                                 WHERE CASE WHEN strpos(event_topics, E'\\\\u0000') > 0 THEN TRUE \
+                                   ELSE event_topics::jsonb @> jsonb_build_array($1::text) END \
+                                 AND status = 'active' ORDER BY id"
+                            ))
+                            .bind::<Text, _>(&topic),
+                        )
+                        .load::<SubscriptionRow>(&mut conn)
+                        .await
+                        .map_err(|error| db_error("subscription read", &error))?
+                    }
+                },
+                sqlite => { load_active_subscriptions(&mut conn).await? },
+            };
             let mut subs = Vec::new();
             for row in rows {
                 let sub = row.into_subscription()?;

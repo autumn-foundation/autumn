@@ -83,6 +83,37 @@ pub use local::LocalBlobStore;
 #[cfg(feature = "variants")]
 pub use variant::{Transform, VariantBudget, VariantError, VariantHandle};
 
+/// The `Content-Type` to store or serve for a blob whose type came from a
+/// client or from storage.
+///
+/// Autumn reads a media type's essence as the text before the first `;`. A
+/// browser splits a `Content-Type` value on commas outside quoted strings and
+/// uses the last value that parses, so `image/png; x="\"; y="a,text/html;z="`
+/// is `image/png` to Autumn and `text/html` to Chromium. A value with a comma,
+/// or with a byte that is not printable ASCII, is cut to its essence, so both
+/// readers see one type. An essence that is not `type/subtype` made of token
+/// characters becomes `application/octet-stream`. Any other value is kept
+/// whole, parameters included.
+pub(crate) fn served_content_type(raw: &str) -> std::borrow::Cow<'_, str> {
+    const FALLBACK: &str = "application/octet-stream";
+    let is_token = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+    };
+    let essence = raw.split(';').next().unwrap_or_default().trim();
+    let well_formed = essence
+        .split_once('/')
+        .is_some_and(|(ty, sub)| is_token(ty) && is_token(sub));
+    if !well_formed {
+        return std::borrow::Cow::Borrowed(FALLBACK);
+    }
+    if raw.contains(',') || raw.bytes().any(|b| !(b == b' ' || b.is_ascii_graphic())) {
+        return std::borrow::Cow::Owned(essence.to_ascii_lowercase());
+    }
+    std::borrow::Cow::Borrowed(raw.trim())
+}
+
 /// Boxed future returned by [`BlobStore`] methods.
 ///
 /// Pinning the future as a trait object keeps [`BlobStore`] dyn-safe so
@@ -531,6 +562,55 @@ const WINDOWS_RESERVED_NAMES: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn served_content_type_keeps_plain_types_whole() {
+        for plain in [
+            "image/png",
+            "text/plain; charset=utf-8",
+            "text/plain; charset=\"utf-8\"",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ] {
+            assert_eq!(served_content_type(plain), plain);
+        }
+    }
+
+    #[test]
+    fn served_content_type_cuts_a_comma_or_odd_byte_to_the_essence() {
+        assert_eq!(
+            served_content_type(r#"image/png; x="\"; y="a,text/html;z=""#),
+            "image/png"
+        );
+        assert_eq!(
+            served_content_type("TEXT/Plain; a=1, text/html"),
+            "text/plain"
+        );
+        assert_eq!(
+            served_content_type("text/plain; x=\"\u{e9}\""),
+            "text/plain"
+        );
+        assert_eq!(served_content_type("text/plain;\tx=1"), "text/plain");
+    }
+
+    #[test]
+    fn served_content_type_refuses_a_malformed_essence() {
+        for bad in [
+            "",
+            "png",
+            "text/",
+            "/html",
+            "text/ht ml",
+            "text/html\"",
+            ", text/html",
+            "text/plain, text/html",
+        ] {
+            assert_eq!(
+                served_content_type(bad),
+                "application/octet-stream",
+                "{bad:?}"
+            );
+        }
+    }
 
     #[test]
     fn validate_key_accepts_typical_paths() {

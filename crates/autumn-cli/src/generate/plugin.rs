@@ -41,15 +41,13 @@ pub fn plan_plugin(
         clean_name = stripped;
     }
 
-    if clean_name.is_empty() {
+    let mut chars = clean_name.chars();
+    let Some(first) = chars.next() else {
         return Err(GenerateError::InvalidName(
             name.to_string(),
             "Name cannot be empty".to_string(),
         ));
-    }
-
-    let mut chars = clean_name.chars();
-    let first = chars.next().unwrap();
+    };
     if !first.is_ascii_alphabetic() && first != '_' {
         return Err(GenerateError::InvalidName(
             name.to_string(),

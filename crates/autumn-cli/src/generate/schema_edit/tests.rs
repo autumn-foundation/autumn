@@ -4015,6 +4015,9 @@ fn test_singularize_ves_plurals() {
     assert_eq!(singularize("hives"), "hive");
     assert_eq!(singularize("knives"), "knife");
     assert_eq!(singularize("wives"), "wife");
+    assert_eq!(singularize("archives"), "archive");
+    assert_eq!(singularize("midwives"), "midwife");
+    assert_eq!(singularize("penknives"), "penknife");
 }
 
 #[test]
