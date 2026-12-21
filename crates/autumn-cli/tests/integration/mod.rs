@@ -21,6 +21,7 @@ mod deploy;
 mod destroy_module_import_features;
 mod destroy_provenance;
 mod dump_mode_spawn_exit_status;
+mod duration_grammar_drift;
 mod edge;
 mod exit_contract_build;
 mod exit_contract_db;
