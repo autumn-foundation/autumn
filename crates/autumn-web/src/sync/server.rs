@@ -1209,10 +1209,167 @@ where
 /// rustls connector as the app's pool, because the workspace bundles
 /// libpq WITHOUT SSL support and a raw [`PgConnection`] cannot reach
 /// TLS-only servers at all.
+///
+/// A push or pull reuses a connection an earlier call left idle, so it does
+/// not pay for a new session (TCP connect, authentication) each time. The
+/// backend keeps at most [`SYNC_IDLE_CONNECTIONS`] idle; clones share them.
 #[cfg(feature = "postgres")]
 #[derive(Debug, Clone)]
 pub struct PgSyncBackend {
     database_url: String,
+    idle: Arc<SyncIdleConnections>,
+}
+
+/// Most connections a [`PgSyncBackend`] keeps open between calls. Each is an
+/// idle Postgres backend on this replica. Pushes run one at a time under
+/// the push advisory lock, so a few cover a replica's steady sync traffic;
+/// a burst past them opens new connections and closes the extras after.
+#[cfg(feature = "postgres")]
+const SYNC_IDLE_CONNECTIONS: usize = 4;
+
+/// The idle connections of a [`PgSyncBackend`].
+///
+/// A call takes one and gives it back only after it succeeds; after any
+/// error the connection is closed. Every take, use and close happens on the
+/// call's own fresh thread (see `with_pooled_sync_pg_connection!`), never
+/// inside a runtime.
+#[cfg(feature = "postgres")]
+#[derive(Default)]
+struct SyncIdleConnections {
+    conns: std::sync::Mutex<Vec<crate::db::MigrationConnection>>,
+}
+
+#[cfg(feature = "postgres")]
+impl std::fmt::Debug for SyncIdleConnections {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncIdleConnections")
+            .field("idle", &self.lock().len())
+            .finish()
+    }
+}
+
+#[cfg(feature = "postgres")]
+impl SyncIdleConnections {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<crate::db::MigrationConnection>> {
+        self.conns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Run `op` on an idle connection, or on a new one to `database_url`
+    /// when none is idle.
+    ///
+    /// A kept connection can have died while idle (server restart,
+    /// `idle_session_timeout`). When `op` fails on one because the
+    /// connection is gone, it runs once more on a new connection. Each
+    /// caller is a read, an idempotent sweep, or a push, which the dedup
+    /// records make safe to apply twice.
+    ///
+    /// Call this only from a thread that has never entered a runtime: the
+    /// rustls arm of a connection runs its own `block_on`.
+    fn run<T>(
+        &self,
+        database_url: &str,
+        mut op: impl FnMut(&mut crate::db::MigrationConnection) -> diesel::QueryResult<T>,
+    ) -> Result<T, SyncError> {
+        let kept = self.lock().pop();
+        if let Some(mut conn) = kept {
+            match op(&mut conn) {
+                Ok(value) => {
+                    self.give_back(conn);
+                    return Ok(value);
+                }
+                Err(e) if connection_lost(&e) => close_migration_connection(conn),
+                Err(e) => {
+                    close_migration_connection(conn);
+                    return Err(backend_err(e));
+                }
+            }
+        }
+        let mut conn =
+            crate::db::establish_migration_connection(database_url).map_err(backend_err)?;
+        match op(&mut conn) {
+            Ok(value) => {
+                self.give_back(conn);
+                Ok(value)
+            }
+            Err(e) => {
+                close_migration_connection(conn);
+                Err(backend_err(e))
+            }
+        }
+    }
+
+    /// Keep `conn` for the next call, or close it when
+    /// [`SYNC_IDLE_CONNECTIONS`] are already kept.
+    fn give_back(&self, conn: crate::db::MigrationConnection) {
+        let mut conns = self.lock();
+        if conns.len() < SYNC_IDLE_CONNECTIONS {
+            conns.push(conn);
+            return;
+        }
+        // Close outside the lock: a close can wait on the network.
+        drop(conns);
+        close_migration_connection(conn);
+    }
+}
+
+#[cfg(feature = "postgres")]
+impl Drop for SyncIdleConnections {
+    /// The last clone of a backend can drop inside a runtime, where the
+    /// runtime a rustls connection owns must not be dropped. The idle
+    /// connections close on a thread of their own instead.
+    fn drop(&mut self) {
+        let conns = std::mem::take(&mut *self.lock());
+        if conns.is_empty() {
+            return;
+        }
+        let (send, receive) = std::sync::mpsc::channel::<Vec<crate::db::MigrationConnection>>();
+        let spawned = std::thread::Builder::new()
+            .name("autumn-sync-close".into())
+            .spawn(move || {
+                for conn in receive.recv().unwrap_or_default() {
+                    close_migration_connection(conn);
+                }
+            });
+        match spawned {
+            Ok(_) => {
+                if let Err(std::sync::mpsc::SendError(conns)) = send.send(conns) {
+                    std::mem::forget(conns);
+                }
+            }
+            // Without a thread the connections cannot close safely here, so
+            // they are left to the process exit.
+            Err(_) => std::mem::forget(conns),
+        }
+    }
+}
+
+/// `true` when `error` says the connection itself is gone, so the statement
+/// never ran on a live session.
+#[cfg(feature = "postgres")]
+const fn connection_lost(error: &diesel::result::Error) -> bool {
+    matches!(
+        error,
+        diesel::result::Error::DatabaseError(
+            diesel::result::DatabaseErrorKind::ClosedConnection
+                | diesel::result::DatabaseErrorKind::UnableToSendCommand,
+            _,
+        )
+    )
+}
+
+/// Close `conn`. A rustls connection closes before the runtime that drives
+/// it. Call only off any runtime.
+#[cfg(feature = "postgres")]
+fn close_migration_connection(conn: crate::db::MigrationConnection) {
+    match conn {
+        crate::db::MigrationConnection::Native(native) => drop(native),
+        crate::db::MigrationConnection::Rustls { runtime, conn } => {
+            drop(conn);
+            drop(runtime);
+        }
+    }
 }
 
 std::thread_local! {
@@ -1313,6 +1470,41 @@ macro_rules! with_sync_pg_connection {
     };
 }
 
+/// Run `$body` on one of `$backend`'s idle connections, or on a new one,
+/// with `$conn` bound to a `&mut` sync diesel connection. `$body` returns a
+/// [`diesel::QueryResult`]: [`SyncIdleConnections::run`] reads its error to
+/// tell a dead kept connection from a failed statement.
+///
+/// Like `with_sync_pg_connection!`, the whole call runs on a freshly
+/// spawned [`std::thread::scope`] thread, so a rustls connection's own
+/// `block_on` never runs inside an ambient runtime. `$body` is expanded once
+/// per connection type and may run twice (see [`SyncIdleConnections::run`]).
+#[cfg(feature = "postgres")]
+macro_rules! with_pooled_sync_pg_connection {
+    ($backend:expr, |$conn:ident| $body:expr) => {{
+        let backend: &PgSyncBackend = $backend;
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    backend
+                        .idle
+                        .run(&backend.database_url, |connection| match connection {
+                            crate::db::MigrationConnection::Native(native) => {
+                                let $conn = native;
+                                $body
+                            }
+                            crate::db::MigrationConnection::Rustls { conn, .. } => {
+                                let $conn = conn;
+                                $body
+                            }
+                        })
+                })
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }};
+}
+
 #[cfg(feature = "postgres")]
 impl PgSyncBackend {
     /// A backend connecting to `database_url`. Call [`Self::ensure_schema`]
@@ -1321,6 +1513,7 @@ impl PgSyncBackend {
     pub fn new(database_url: impl Into<String>) -> Self {
         Self {
             database_url: database_url.into(),
+            idle: Arc::default(),
         }
     }
 
@@ -1419,7 +1612,7 @@ impl SyncBackend for PgSyncBackend {
     ) -> Result<PushResponse, SyncError> {
         validate_push(request)?;
         let set_local = sync_tx_set_local();
-        with_sync_pg_connection!(&self.database_url, |conn| {
+        with_pooled_sync_pg_connection!(self, |conn| {
             conn.transaction::<_, diesel::result::Error, _>(|conn| {
                 // The app's statement and idle-in-transaction timeouts (#3057).
                 if let Some(sql) = &set_local {
@@ -1566,7 +1759,6 @@ impl SyncBackend for PgSyncBackend {
 
                 Ok(PushResponse { outcomes })
             })
-            .map_err(backend_err)
         })
     }
 
@@ -1587,7 +1779,7 @@ impl SyncBackend for PgSyncBackend {
         // `SET TRANSACTION` as the first statement is equivalent to `BEGIN ... REPEATABLE READ`
         // and, unlike `build_transaction()`, works on both connection types the macro yields.
         let set_local = sync_tx_set_local();
-        with_sync_pg_connection!(&self.database_url, |conn| {
+        with_pooled_sync_pg_connection!(self, |conn| {
             conn.transaction::<_, diesel::result::Error, _>(|conn| {
                 sql_query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                     .execute(conn)?;
@@ -1622,12 +1814,11 @@ impl SyncBackend for PgSyncBackend {
                     tombstone_horizon: horizon,
                 })
             })
-            .map_err(backend_err)
         })
     }
 
     fn gc_tombstones(&self, up_to: Version) -> Result<u64, SyncError> {
-        with_sync_pg_connection!(&self.database_url, |conn| {
+        with_pooled_sync_pg_connection!(self, |conn| {
             conn.transaction::<_, diesel::result::Error, _>(|conn| {
                 // Take the push lock: an in-flight push may hold an uncommitted version below a
                 // tombstone this sweep drops, and a horizon covering it would let a client
@@ -1667,30 +1858,24 @@ impl SyncBackend for PgSyncBackend {
                 }
                 Ok(removed as u64)
             })
-            .map_err(backend_err)
         })
     }
 
     fn gc_applied(&self, older_than: Timestamp) -> Result<u64, SyncError> {
-        with_sync_pg_connection!(&self.database_url, |conn| {
+        with_pooled_sync_pg_connection!(self, |conn| {
             let removed = sql_query("DELETE FROM autumn_sync_applied WHERE applied_at < $1")
                 .bind::<Timestamptz, _>(SqlTimestamp::from(older_than))
-                .execute(conn)
-                .map_err(backend_err)?;
+                .execute(conn)?;
             Ok(removed as u64)
         })
     }
 
     fn tombstone_horizon(&self, scope: &str) -> Result<Version, SyncError> {
-        with_sync_pg_connection!(&self.database_url, |conn| {
-            pg_horizon(conn, scope).map_err(backend_err)
-        })
+        with_pooled_sync_pg_connection!(self, |conn| pg_horizon(conn, scope))
     }
 
     fn latest_version(&self) -> Result<Version, SyncError> {
-        with_sync_pg_connection!(&self.database_url, |conn| {
-            pg_latest_version(conn).map_err(backend_err)
-        })
+        with_pooled_sync_pg_connection!(self, |conn| pg_latest_version(conn))
     }
 }
 

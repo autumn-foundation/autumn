@@ -3,25 +3,25 @@ package = "autumn-web"
 bench = "sync_pg_session"
 mode = "marginal"
 date = "2026-12-21"
-commit = "97b973482f89"
+commit = "c5fefb724dbc"
 rustc = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 valgrind = "valgrind-3.22.0"
-source_sha256 = "4bd82245bb91ac340e55f07d218042459db9ee521d4270081bf7239a3e501f9c"
+source_sha256 = "562adcc7b532e30e588b72422ebf1789d0fcc062559b105046554dd247c3c014"
 build = "cargo build --release -p autumn-web --bench sync_pg_session --features offline-sync"
 callgrind = "valgrind --tool=callgrind --branch-sim=no --cache-sim=no --callgrind-out-file=callgrind-run.out \"$BIN\" --syncs 100  # and again with {n}=0, subtracted"
 dhat = "valgrind --tool=dhat --dhat-out-file=dhat-run.json \"$BIN\" --syncs 50  # and again with {n}=0, subtracted"
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 245791495
-alloc_bytes = 734581
-alloc_blocks = 13903
-peak_live_bytes = 654656
+instructions = 1554336
+alloc_bytes = 194253
+alloc_blocks = 1210
+peak_live_bytes = 666926
 callgrind_n = 100
 dhat_n = 50
-instructions_base = 2624835186
-instructions_run = 27203984664
-alloc_bytes_base = 8439881
-alloc_bytes_run = 45168936
-top_function = "SHA256_Transform"
-top_function_share = 93.5
+instructions_base = 263950798
+instructions_run = 419384401
+alloc_bytes_base = 3221132
+alloc_bytes_run = 12933772
+top_function = "_int_free"
+top_function_share = 4.9

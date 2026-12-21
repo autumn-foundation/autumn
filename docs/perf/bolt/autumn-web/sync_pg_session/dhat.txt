@@ -2,15 +2,15 @@
 # unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
 # tool: valgrind --tool=dhat, by first workspace frame
 
-bytes allocated: 734,581
-blocks allocated: 13,903
-peak live bytes (whole run): 654,656
+bytes allocated: 194,253
+blocks allocated: 1,210
+peak live bytes (whole run): 666,926
 
          bytes      blocks  site
 
-       540,165      12,690  autumn_web::db::establish_migration_connection
         40,960           5  <hyper::proto::h1::io::Buffered>::poll_read_from_io
-        12,288           6  pqResultAlloc
+        17,191         104  <autumn_web::sync::server::PgSyncBackend as autumn_web::sync::server::SyncBackend>::apply_push::{closure#0}::{closure#0}::{closure#0}
+        12,836          66  <autumn_web::sync::server::PgSyncBackend as autumn_web::sync::server::SyncBackend>::pull_since::{closure#0}::{closure#0}::{closure#0}
         11,938          49  <autumn_web::sync::engine::SyncEngine>::push_pending::{closure#0}
         11,392          86  <autumn_web::db::cached_sql::Cached>::execute_sync
          9,069         110  <autumn_web::db::cached_sql::Cached as diesel::query_dsl::RunQueryDsl>::get_result
@@ -20,11 +20,11 @@ peak live bytes (whole run): 654,656
          7,024           2  <hyper_util::client::legacy::client::Client as tower_service::Service>::call
          6,104          30  <autumn_web::sync::server::build_router::{closure#1} as axum::handler::Handler>::call::{closure#0}
          6,013          51  <autumn_web::db::cached_sql::Cached as diesel::connection::statement_cache::QueryFragmentForCachedStatement>::construct_sql
-         5,145          32  <diesel::connection::transaction_manager::AnsiTransactionManager as diesel::connection::transaction_manager::TransactionManager>::transaction
-         4,096           4  pqAddTuple
          3,520           4  <reqwest::async_impl::client::Client>::execute_request
          3,454          38  <autumn_web::sync::server::PgRowRecord as diesel::deserialize::FromSqlRow>::build_from_row
-         3,024          14  PQmakeEmptyPGresult
          2,478          36  autumn_web::sync::server::pg_insert_applied
          2,476          29  <http::extensions::Extensions>::insert
          2,076           6  <tokio::runtime::scheduler::current_thread::Context>::enter
+         1,848           8  <tower::util::map_future::MapFuture as tower_service::Service>::call
+         1,784          15  <autumn_web::sync::store::SyncStore>::pending_changes
+         1,768           9  <autumn_web::db::cached_sql::Cached as diesel::query_dsl::RunQueryDsl>::load
