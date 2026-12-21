@@ -987,6 +987,14 @@ macro_rules! __if_postgres {
 /// This module is semver-exempt. Do not use it directly.
 #[doc(hidden)]
 pub mod __private {
+    // The dependencies `__string_id!` names, so a crate that declares an id
+    // needs none of them itself.
+    #[cfg(feature = "db")]
+    pub use ::diesel;
+    pub use ::inventory;
+    pub use ::serde;
+    pub use ::serde_json;
+
     /// The current tenant as a `String`, for generated code that compares it
     /// with a `String` column.
     #[must_use]

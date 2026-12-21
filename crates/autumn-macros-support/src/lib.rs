@@ -16,6 +16,9 @@
 //! Users should not depend on this crate directly — use `autumn-web`
 //! instead, which re-exports everything.
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 #[cfg(any(test, feature = "analysers"))]
 mod agent_authority;
 pub mod cascade;

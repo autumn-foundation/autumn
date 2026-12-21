@@ -793,8 +793,9 @@ mod docker_webhook_store {
 
         let prepared = prepared_statements(&single).await;
         let checks: [StatementCheck; 8] = [
-            ("active subscriptions", |s| {
-                s.ends_with("WHERE status = 'active' ORDER BY id")
+            ("topic's active subscriptions", |s| {
+                s.contains("event_topics::jsonb @> jsonb_build_array($1::text)")
+                    && s.ends_with("AND status = 'active' ORDER BY id")
             }),
             ("subscription by id", |s| {
                 s.contains("FROM autumn_webhook_subscriptions WHERE id = $1")
@@ -824,6 +825,91 @@ mod docker_webhook_store {
             let count = prepared.iter().filter(|s| matches(s)).count();
             assert_eq!(count, 1, "{name} is prepared once and kept: {prepared:#?}");
         }
+    }
+
+    fn topic_sub(
+        id: &str,
+        topics: &[&str],
+        status: WebhookSubscriptionStatus,
+    ) -> WebhookSubscription {
+        WebhookSubscription {
+            id: id.to_owned(),
+            target_url: "https://receiver.example/hooks".to_owned(),
+            event_topics: topics.iter().map(|t| (*t).to_owned()).collect(),
+            secret: "whsec_test_secret_with_32_bytes_ok!!".to_owned(),
+            status,
+            consecutive_failures: 0,
+        }
+    }
+
+    fn ids(subs: &[WebhookSubscription]) -> Vec<&str> {
+        subs.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    /// The dispatch read matches the topic in SQL on Postgres. It must return
+    /// what reading every active row and matching in Rust returns: exact
+    /// matches only, active only, in id order, for JSON the store did not write
+    /// (escapes, spaces), and for the NUL character `jsonb` cannot hold.
+    #[tokio::test]
+    #[ignore = "requires Docker (testcontainers)"]
+    async fn pg_sql_webhook_store_reads_only_the_topics_subscriptions() {
+        use diesel_async::RunQueryDsl as _;
+
+        let pool = autumn_web::test::TestDb::shared().await.pool();
+        let store = SqlOutboundWebhookStore::new(pool.clone());
+        store.ensure_schema().await.unwrap();
+        let active = WebhookSubscriptionStatus::Active;
+        for sub in [
+            topic_sub("pg-topic-a", &["pg.topic.a", "pg.topic.b"], active),
+            topic_sub("pg-topic-b", &["pg.topic.b", "pg.topic.a "], active),
+            topic_sub("pg-topic-c", &["x\0y", "pg.topic.a"], active),
+            topic_sub(
+                "pg-topic-d",
+                &["pg.topic.a"],
+                WebhookSubscriptionStatus::Failed,
+            ),
+            topic_sub(
+                "pg-topic-e",
+                &["pg.topic.a"],
+                WebhookSubscriptionStatus::Disabled,
+            ),
+            topic_sub("pg-topic-f", &["PG.TOPIC.A", "pg.topic.%"], active),
+        ] {
+            store.create_subscription(sub).await.unwrap();
+        }
+        // Rows written outside the store: an escaped letter and free spacing.
+        let mut conn = pool.get().await.unwrap();
+        diesel::sql_query(
+            "INSERT INTO autumn_webhook_subscriptions VALUES \
+             ('pg-topic-g', 'https://receiver.example/hooks', '[\"pg.topic.\\u00e9\"]', 's', 'active', 0), \
+             ('pg-topic-h', 'https://receiver.example/hooks', '[ \"pg.topic.b\" ,  \"pg.topic.a\" ]', 's', 'active', 0) \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        let read = |topic: &'static str| {
+            let store = store.clone();
+            async move { store.get_subscriptions(topic).await.unwrap() }
+        };
+        assert_eq!(
+            ids(&read("pg.topic.a").await),
+            ["pg-topic-a", "pg-topic-c", "pg-topic-h"]
+        );
+        assert_eq!(
+            ids(&read("pg.topic.b").await),
+            ["pg-topic-a", "pg-topic-b", "pg-topic-h"]
+        );
+        assert_eq!(ids(&read("pg.topic.\u{e9}").await), ["pg-topic-g"]);
+        assert_eq!(ids(&read("pg.topic.%").await), ["pg-topic-f"]);
+        assert_eq!(ids(&read("x\0y").await), ["pg-topic-c"]);
+        assert!(read("pg.topic.none").await.is_empty());
+        assert_eq!(
+            read("pg.topic.a").await[0],
+            topic_sub("pg-topic-a", &["pg.topic.a", "pg.topic.b"], active)
+        );
     }
 
     #[tokio::test]

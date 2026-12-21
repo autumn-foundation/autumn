@@ -15,4 +15,5 @@ pub mod rate_limit_xff_bypass;
 pub mod session_exhaustion;
 pub mod session_fixation;
 pub mod step_up_return_to_redirect;
+pub mod upload_content_type_replay;
 pub mod ws_cross_site_hijack;

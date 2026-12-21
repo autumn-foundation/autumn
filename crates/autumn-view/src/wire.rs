@@ -3,12 +3,33 @@
 //! Every decoder bounds its input before and after parsing. A client trusts
 //! the server it talks to, and a server trusts no client, but a bound costs
 //! little and turns a bad peer into an error instead of a stalled process.
+//!
+//! A screen's JSON is the [`View`] alone. Where its buttons post travels
+//! beside it, in the [`ACTION_PATH_HEADER`] response header, so one app can
+//! serve screens whose actions go to different routes.
 
 use std::fmt;
 
 use crate::action::ActionRef;
 use crate::outcome::ActionOutcome;
 use crate::view::{View, ViewError};
+
+/// The response header that names where a screen's actions post.
+///
+/// A server that answers a screen request with a [`View`] as JSON may name
+/// the path its buttons post to in this header, as a path on the same
+/// origin: `autumn-view-action: /generated/action`. A client posts every
+/// action of that screen there, and nowhere else. A screen without the
+/// header posts to [`DEFAULT_ACTION_PATH`](crate::DEFAULT_ACTION_PATH).
+///
+/// The path is per screen: a client that opens another screen reads that
+/// screen's header, or falls back to the default when it has none. The
+/// screen's JSON is unchanged, so a client that predates the header still
+/// decodes it. A client treats the value as untrusted input: it accepts only
+/// a short path on the same origin that its HTTP stack sends unchanged (one
+/// leading `/`, visible ASCII, no `\`, no fragment) and refuses the screen
+/// otherwise, rather than post to a route the server did not mean.
+pub const ACTION_PATH_HEADER: &str = "autumn-view-action";
 
 /// The bounds a decoder applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,5 +356,24 @@ mod tests {
     fn depth_ignores_brackets_inside_strings() {
         assert_eq!(depth(r#"{"a":"[[[{{{\"]]]"}"#), 1);
         assert_eq!(depth("[[1],[2,[3]]]"), 3);
+    }
+
+    #[test]
+    fn the_action_path_header_is_a_lowercase_header_name() {
+        assert!(!ACTION_PATH_HEADER.is_empty());
+        assert!(
+            ACTION_PATH_HEADER
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'-'),
+            "{ACTION_PATH_HEADER}"
+        );
+        assert!(!ACTION_PATH_HEADER.starts_with("x-"));
+    }
+
+    #[test]
+    fn the_default_action_path_is_a_local_path() {
+        assert_eq!(crate::DEFAULT_ACTION_PATH, "/_view/action");
+        assert!(crate::DEFAULT_ACTION_PATH.starts_with('/'));
+        assert!(!crate::DEFAULT_ACTION_PATH.starts_with("//"));
     }
 }
