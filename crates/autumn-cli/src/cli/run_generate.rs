@@ -49,7 +49,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
                 id_type,
                 ..Default::default()
             };
-            let timestamp = generate::timestamp_now();
+            let timestamp = generate::migration_timestamp(&resolve_cwd()?);
             // `destroy model` skips the generation-only semantic checks: a model created
             // before those checks existed must stay removable, and a refusal would land
             // before `Plan::revert` ever sees `--force`.
@@ -79,7 +79,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
             dry_run,
             force,
         } => {
-            let timestamp = generate::timestamp_now();
+            let timestamp = generate::migration_timestamp(&resolve_cwd()?);
             let project_root = resolve_cwd()?;
             let plan = generate::migration::plan_migration_with_options(
                 &project_root,
@@ -156,7 +156,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
         GenerateCommands::Teams { dry_run, force } => {
             let plan = generate::teams::plan_teams(
                 &resolve_cwd()?,
-                &generate::timestamp_now(),
+                &generate::migration_timestamp(&resolve_cwd()?),
                 mode == ApplyMode::Destroy,
             );
             apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
@@ -322,7 +322,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
             force,
         } => {
             let oauth_options = generate::auth::AuthOAuthOptions { providers: oauth };
-            let timestamp = generate::timestamp_now();
+            let timestamp = generate::migration_timestamp(&resolve_cwd()?);
             // The shared-layout preflight is generate-only: on destroy it would fail
             // cleanup when `pub fn layout` is missing or renamed (#1353).
             let plan = match mode {
@@ -390,6 +390,9 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
                 generate::admin::plan_admin_with_options(&project_root, &name, &fields, &options)
             };
             apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
+            if mode == ApplyMode::Generate && !dry_run {
+                println!("{}", generate::admin::next_steps(&project_root, &name));
+            }
         }
         GenerateCommands::Wizard {
             name,
@@ -494,7 +497,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
             if !schema_org_map.is_empty() {
                 options.schema_org_map = schema_org_map;
             }
-            let timestamp = generate::timestamp_now();
+            let timestamp = generate::migration_timestamp(&resolve_cwd()?);
             // The shared-layout preflight is generate-only: on destroy it would fail
             // cleanup when `pub fn layout` is missing or renamed (#1834).
             let plan = match mode {

@@ -219,15 +219,41 @@ pub fn ensure_project_root(dir: &Path) -> Result<(), GenerateError> {
     }
 }
 
-/// Generate a 14-digit UTC timestamp prefix, matching Diesel's convention
-/// (`YYYYMMDDHHMMSS`).
-pub fn timestamp_now() -> String {
+/// The version for a new migration in `project_root`, in Diesel's 14-digit UTC
+/// form (`YYYYMMDDHHMMSS`): the current second, or the next one that no
+/// directory in `migrations/` uses.
+///
+/// Diesel keys a migration on the prefix of its directory name. Two generators
+/// that run in the same second would otherwise share a version, and
+/// `autumn migrate` would run them in name order or fail.
+pub fn migration_timestamp(project_root: &Path) -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    timestamp_from_unix(secs)
+    free_migration_timestamp(project_root, secs)
+}
+
+/// [`migration_timestamp`] with the clock as an argument.
+fn free_migration_timestamp(project_root: &Path, mut unix_secs: u64) -> String {
+    let taken: std::collections::HashSet<String> =
+        std::fs::read_dir(project_root.join("migrations"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                Some(name.to_str()?.split_once('_')?.0.to_owned())
+            })
+            .collect();
+    loop {
+        let timestamp = timestamp_from_unix(unix_secs);
+        if !taken.contains(&timestamp) {
+            return timestamp;
+        }
+        unix_secs += 1;
+    }
 }
 
 /// Convert a Unix timestamp (seconds) to a `YYYYMMDDHHMMSS` string.
@@ -866,9 +892,26 @@ mod tests {
 
     #[test]
     fn timestamp_format_is_14_digits() {
-        let ts = timestamp_now();
+        let ts = migration_timestamp(Path::new("no-such-project"));
         assert_eq!(ts.len(), 14);
         assert!(ts.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn a_migration_version_in_use_is_not_reused() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let now = 1_777_248_000;
+        // No `migrations/` directory: the clock decides.
+        assert_eq!(free_migration_timestamp(tmp.path(), now), "20260427000000");
+
+        for dir in ["20260427000000_create_users", "20260427000001_create_posts"] {
+            std::fs::create_dir_all(tmp.path().join("migrations").join(dir)).expect("mkdir");
+        }
+        assert_eq!(free_migration_timestamp(tmp.path(), now), "20260427000002");
+        // A counter-cache migration appends a digit, so it takes no second.
+        std::fs::create_dir_all(tmp.path().join("migrations/202604270000021_add_n_to_posts"))
+            .expect("mkdir");
+        assert_eq!(free_migration_timestamp(tmp.path(), now), "20260427000002");
     }
 
     #[test]

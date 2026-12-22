@@ -37,7 +37,9 @@ use super::schema_edit::{
     create_table_sql_with_metadata_and_id_for, drop_table_sql,
     ensure_dev_dependency_tokio_test_features, update_main_rs,
 };
-use super::{GenerateError, detect_backend, ensure_project_root, read_or_empty, timestamp_now};
+use super::{
+    GenerateError, detect_backend, ensure_project_root, migration_timestamp, read_or_empty,
+};
 
 /// Cargo dependencies the generated module and smoke test require: the
 /// notify body derives `Deserialize` and carries a `serde_json::Value`
@@ -91,9 +93,10 @@ pub fn plan_notifications(project_root: &Path) -> Result<Plan, GenerateError> {
     // `*_create_notifications` dir. A second `CREATE TABLE notifications` migration would fail
     // `autumn migrate` and make destroy's suffix match ambiguous.
     let migration_dir = existing_notifications_migration_dir(project_root).unwrap_or_else(|| {
-        project_root
-            .join("migrations")
-            .join(format!("{}_create_{NOTIFICATIONS_TABLE}", timestamp_now()))
+        project_root.join("migrations").join(format!(
+            "{}_create_{NOTIFICATIONS_TABLE}",
+            migration_timestamp(project_root)
+        ))
     });
     plan.create(migration_dir.join("up.sql"), migration_up_sql(backend));
     plan.create(
