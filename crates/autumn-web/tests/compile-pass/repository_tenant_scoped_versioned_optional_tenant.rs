@@ -16,6 +16,7 @@ use schema::scoped_audit_notes;
 pub struct ScopedAuditNote {
     #[id]
     pub id: i64,
+    #[allow(deprecated)]
     pub tenant_id: Option<String>,
     pub content: String,
 }

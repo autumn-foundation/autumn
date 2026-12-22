@@ -1,6 +1,7 @@
 //! The server end to end, in process: both representations of the screen, the
 //! action route over JSON and over htmx, and the CSRF check in front of it.
 
+use autumn_view::wire::ACTION_PATH_HEADER;
 use autumn_web::config::AutumnConfig;
 use autumn_web::test::{TestApp, TestClient, TestResponse};
 use serde_json::Value;
@@ -63,7 +64,8 @@ async fn get_root_as_json_is_the_view_tree() {
     response
         .assert_status(200)
         .assert_header_contains("content-type", "application/json")
-        .assert_header("vary", "Accept");
+        .assert_header("vary", "Accept")
+        .assert_header(ACTION_PATH_HEADER, "/_view/action");
     let view: Value = response.json();
     assert_eq!(view["kind"], "stack");
     let json = response.text();
@@ -120,6 +122,7 @@ async fn a_json_action_with_the_csrf_token_returns_an_outcome() {
         .send()
         .await;
     response.assert_status(200);
+    assert_eq!(response.header(ACTION_PATH_HEADER), None);
     let outcome: Value = response.json();
     assert_eq!(
         region_keys(&outcome),
@@ -251,7 +254,9 @@ async fn fixtures_render_and_unknown_ones_are_not_found() {
         .header("accept", "application/json")
         .send()
         .await;
-    response.assert_status(200);
+    response
+        .assert_status(200)
+        .assert_header(ACTION_PATH_HEADER, "/_view/action");
     assert!(
         !response.text().contains("task.delete"),
         "read-only has no actions"
@@ -378,6 +383,27 @@ async fn the_gpui_smoke_fixture_is_the_seed_screen() {
     );
 }
 
+/// The GPUI client's CI smoke run also draws `gpui/fixtures/generated.json`,
+/// the generated page a native client gets for the seed list.
+#[tokio::test]
+async fn the_gpui_generated_fixture_is_the_seed_generated_screen() {
+    let client = client();
+    let response = client
+        .get("/generated")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    response.assert_status(200);
+    let served: Value = response.json();
+    let fixture: Value = serde_json::from_str(include_str!("../../gpui/fixtures/generated.json"))
+        .expect("the fixture is JSON");
+    assert_eq!(
+        served, fixture,
+        "gpui/fixtures/generated.json is stale: write `GET /generated` \
+         (Accept: application/json) on a fresh server into it"
+    );
+}
+
 #[tokio::test]
 async fn generated_page_serves_html_and_json() {
     let client = client();
@@ -400,6 +426,8 @@ async fn generated_page_serves_html_and_json() {
             "/generated/action",
         )
         .assert_selector_count("#view-region-generated button", 5);
+    // An HTML page's buttons carry their own `hx-post`.
+    assert_eq!(response.header(ACTION_PATH_HEADER), None);
     let html = response.text();
     assert!(html.contains("Tasks (generated)"), "{html}");
     assert!(
@@ -415,7 +443,8 @@ async fn generated_page_serves_html_and_json() {
         .send()
         .await;
     json.assert_status(200)
-        .assert_header_contains("content-type", "application/json");
+        .assert_header_contains("content-type", "application/json")
+        .assert_header(ACTION_PATH_HEADER, "/generated/action");
     let text = json.text();
     let view = autumn_view::wire::decode_view(&text, &autumn_view::wire::Limits::default())
         .expect("the lowered tree decodes");
@@ -467,6 +496,8 @@ async fn generated_action_toggles_and_answers_the_regenerated_region() {
     response.assert_status(200);
     let outcome: Value = response.json();
     assert_eq!(region_keys(&outcome), ["generated"]);
+    // An outcome patches the screen it was posted from, so it names no path.
+    assert_eq!(response.header(ACTION_PATH_HEADER), None);
     autumn_view::wire::decode_outcome(&response.text(), &autumn_view::wire::Limits::default())
         .expect("the outcome decodes");
     let root = client

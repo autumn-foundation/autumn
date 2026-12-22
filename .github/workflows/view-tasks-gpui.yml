@@ -9,14 +9,20 @@ name: GPUI client
 #     workspace pin in .github/RUST_TOOLCHAIN, so the job installs that file's
 #     toolchain with rustup instead of `dtolnay/rust-toolchain`.
 #   * a smoke run: the client opens a window under Xvfb with Mesa's software
-#     Vulkan driver and draws `fixtures/screen.json`. The job fails when the
-#     client exits early or the screen stays blank, and keeps the screenshot as
-#     an artifact. `view-tasks-web`'s test
-#     `the_gpui_smoke_fixture_is_the_seed_screen` keeps that file equal to the
-#     screen the server really sends.
+#     Vulkan driver and draws each fixture: `fixtures/screen.json` (`GET /`)
+#     and `fixtures/generated.json` (`GET /generated`). The job fails when the
+#     client exits early or a screen stays blank, and keeps the screenshots as
+#     an artifact. `view-tasks-web`'s tests
+#     `the_gpui_smoke_fixture_is_the_seed_screen` and
+#     `the_gpui_generated_fixture_is_the_seed_generated_screen` keep those
+#     files equal to the screens the server really sends. They run in ci.yml,
+#     so a server change that makes a fixture stale fails there; this
+#     workflow's paths need not list the server.
 #
 # The path filter keeps the GPUI build (several minutes, 400+ crates) off PRs
-# that cannot change the client. A weekly run catches a runner image change.
+# that cannot change the client. That includes autumn-view's Constela lowering
+# and its tests: the client builds autumn-view with `wire` only, never
+# `constela`. A weekly run catches a runner image change.
 #
 # `repo_hygiene.rs` (`gpui_client_workflow_builds_tests_and_draws_the_client`)
 # checks the paths and the steps below. Update both together.
@@ -27,6 +33,9 @@ on:
     paths:
       - "examples/view-tasks/gpui/**"
       - "crates/autumn-view/**"
+      - "!crates/autumn-view/src/constela/**"
+      - "!crates/autumn-view/tests/constela/**"
+      - "!crates/autumn-view/tests/proptest-regressions/**"
       - "crates/autumn-ui/**"
       - ".github/workflows/view-tasks-gpui.yml"
   push:
@@ -34,6 +43,9 @@ on:
     paths:
       - "examples/view-tasks/gpui/**"
       - "crates/autumn-view/**"
+      - "!crates/autumn-view/src/constela/**"
+      - "!crates/autumn-view/tests/constela/**"
+      - "!crates/autumn-view/tests/proptest-regressions/**"
       - "crates/autumn-ui/**"
       - ".github/workflows/view-tasks-gpui.yml"
   schedule:
@@ -109,45 +121,50 @@ jobs:
       - name: Build the client
         run: cargo build --locked
 
-      # The client runs until it is stopped. It must still be running after
-      # the wait, and the screenshot must hold a drawn screen: a window that
-      # never painted is one flat color.
-      - name: Draw the fixture screen under Xvfb
+      # Each fixture in turn. The client runs until it is stopped. It must
+      # still be running after the wait, and the screenshot must hold a drawn
+      # screen: a window that never painted is one flat color.
+      - name: Draw the fixture screens under Xvfb
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
         run: |
           set -euo pipefail
-          shot="${RUNNER_TEMP}/gpui-smoke.png"
           unset WAYLAND_DISPLAY
-          xvfb-run -a -s "-screen 0 1280x900x24" bash -euo pipefail -c '
-            ./target/debug/view-tasks-gpui --json-file fixtures/screen.json \
-              > "$RUNNER_TEMP/gpui-smoke.log" 2>&1 &
-            pid=$!
-            sleep 20
-            if ! kill -0 "$pid" 2>/dev/null; then
+          for fixture in screen generated; do
+            shot="${RUNNER_TEMP}/gpui-${fixture}.png"
+            log="${RUNNER_TEMP}/gpui-${fixture}.log"
+            xvfb-run -a -s "-screen 0 1280x900x24" bash -euo pipefail -c '
+              ./target/debug/view-tasks-gpui --json-file "fixtures/$1.json" \
+                > "$2" 2>&1 &
+              pid=$!
+              sleep 20
+              if ! kill -0 "$pid" 2>/dev/null; then
+                wait "$pid" || true
+                cat "$2"
+                echo "::error::the GPUI client exited before the screenshot of $1"
+                exit 1
+              fi
+              import -window root "$3"
+              kill "$pid"
               wait "$pid" || true
-              cat "$RUNNER_TEMP/gpui-smoke.log"
-              echo "::error::the GPUI client exited before the screenshot"
+            ' _ "$fixture" "$log" "$shot"
+            cat "$log"
+            colors="$(convert "$shot" -format %k info:)"
+            echo "the screenshot of ${fixture} holds ${colors} colors"
+            if [ "$colors" -lt 50 ]; then
+              echo "::error::the GPUI window looks blank on ${fixture} (${colors} colors)"
               exit 1
             fi
-            import -window root "$1"
-            kill "$pid"
-            wait "$pid" || true
-          ' _ "$shot"
-          cat "${RUNNER_TEMP}/gpui-smoke.log"
-          colors="$(convert "$shot" -format %k info:)"
-          echo "the screenshot holds ${colors} colors"
-          if [ "$colors" -lt 50 ]; then
-            echo "::error::the GPUI window looks blank (${colors} colors)"
-            exit 1
-          fi
+          done
 
-      - name: Upload the smoke screenshot
+      - name: Upload the smoke screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: gpui-smoke
           path: |
-            ${{ runner.temp }}/gpui-smoke.png
-            ${{ runner.temp }}/gpui-smoke.log
+            ${{ runner.temp }}/gpui-screen.png
+            ${{ runner.temp }}/gpui-screen.log
+            ${{ runner.temp }}/gpui-generated.png
+            ${{ runner.temp }}/gpui-generated.log
           if-no-files-found: ignore

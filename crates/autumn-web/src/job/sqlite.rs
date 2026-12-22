@@ -62,12 +62,13 @@ use super::{
 use super::{
     EnqueueOutcome, JobAdminBackend, JobAdminBackendEntry, JobAdminFuture, JobAdminMemoryBackend,
     JobAdminPage, JobAdminQuery, JobAdminRecord, JobAdminSnapshot, JobAdminStartDecision,
-    JobAdminStatus, JobClient, JobInfo, JobUniquenessWindow, PgLifecycleRecord, QueueSchedule,
-    QueueSlots, ResolvedJobConstraints, build_per_job_settings, collect_declared_queues,
-    format_job_admin_time, install_job_client, is_final_attempt, job_admin_backend,
-    job_payload_identity, job_unique_key, normalize_queue_name, record_pg_cancel_after_ack,
-    record_pg_lifecycle_ack_result, run_claimed_job_handler, should_warn_pin_coverage,
-    sql_row_retry_delay_ms, validate_unique_job_names, warn_pinned_uncovered_queues,
+    JobAdminStatus, JobClient, JobId, JobInfo, JobUniquenessWindow, PgLifecycleRecord,
+    QueueSchedule, QueueSlots, ResolvedJobConstraints, build_per_job_settings,
+    collect_declared_queues, format_job_admin_time, install_job_client, is_final_attempt,
+    job_admin_backend, job_payload_identity, job_unique_key, normalize_queue_name,
+    record_pg_cancel_after_ack, record_pg_lifecycle_ack_result, run_claimed_job_handler,
+    should_warn_pin_coverage, sql_row_retry_delay_ms, validate_unique_job_names,
+    warn_pinned_uncovered_queues,
 };
 use crate::db::RuntimeConnection;
 use crate::db::cached_sql::cached;
@@ -194,7 +195,7 @@ impl SqliteJobRow {
         let payload = self.payload_value();
         let (principal_id, correlation_id) = job_payload_identity(&payload);
         JobAdminRecord {
-            id: self.id.clone(),
+            id: super::JobId::new(self.id.clone()),
             name: self.name.clone(),
             queue: normalize_queue_name(&self.queue),
             status,
@@ -2120,18 +2121,18 @@ impl JobAdminBackend for SqliteJobAdminBackend {
         Box::pin(async move { self.snapshot(&query).await })
     }
 
-    fn retry(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn retry(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.retry_failed(&id).await })
     }
 
-    fn discard(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn discard(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.discard_failed(&id).await })
     }
 
-    fn cancel(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn cancel(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.cancel_enqueued(&id).await })
     }
 }

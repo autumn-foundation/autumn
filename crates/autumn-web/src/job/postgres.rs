@@ -349,7 +349,7 @@ impl PgJobRow {
         let payload = serde_json::from_str::<Value>(&self.payload).unwrap_or(Value::Null);
         let (principal_id, correlation_id) = job_payload_identity(&payload);
         JobAdminRecord {
-            id: self.id.clone(),
+            id: super::JobId::new(self.id.clone()),
             name: self.name.clone(),
             queue: normalize_queue_name(&self.queue),
             status,

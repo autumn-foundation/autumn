@@ -10,6 +10,14 @@
 //! | `GET /generated` | the task list a model wrote as a Constela document, lowered to the same kind of tree, as HTML | the lowered tree as JSON |
 //! | `POST /generated/action` | the generated page's buttons; only the actions its allowlist offers | the same, as JSON |
 //!
+//! A JSON screen names the path its buttons post to in the
+//! [`ACTION_PATH_HEADER`] response header: `/_view/action` for `/` and the
+//! fixtures, `/generated/action` for `/generated`. A native client posts that
+//! screen's actions there. An action's answer carries no such header: it
+//! patches the screen it was posted from, whose path the client already has.
+//! An HTML page does not need it either, since its buttons carry their own
+//! `hx-post`.
+//!
 //! Both clients go through Autumn's CSRF check: the `autumn-csrf` cookie that
 //! any `GET` sets, echoed in the `X-CSRF-Token` header. [`CsrfOn`] turns the
 //! check on in every profile, so the example shows the flow a native client
@@ -28,10 +36,10 @@ pub mod generated;
 use std::sync::{Mutex, PoisonError};
 
 use autumn_ui::{Document, Unhashed};
+use autumn_view::constela::Refusal;
 use autumn_view::html::{self, FormError, HtmlOptions, VIEW_CSS, VIEW_CSS_PATH};
-use autumn_view::wire::{self, Limits, WireError};
+use autumn_view::wire::{self, ACTION_PATH_HEADER, Limits, WireError};
 use autumn_view::{Action, ActionError, ActionOutcome, ActionRef, View};
-use autumn_view_constela::Refusal;
 use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
 use autumn_web::prelude::*;
 use autumn_web::reexports::axum::body::Bytes;
@@ -391,17 +399,23 @@ pub fn decode_action(content_type: Option<&str>, body: &[u8]) -> Result<ActionRe
 }
 
 /// A screen as JSON or as a full page whose buttons post to `action_path`.
+/// The JSON names `action_path` in [`ACTION_PATH_HEADER`].
 fn screen(
     title: &str,
     view: &View,
     format: Format,
     csrf: Option<&CsrfToken>,
-    action_path: &str,
+    action_path: &'static str,
 ) -> AutumnResult<Response> {
     match format {
         Format::Json => {
             let json = wire::encode(view).map_err(internal)?;
-            Ok(respond("application/json", json))
+            let mut response = respond("application/json", json);
+            response.headers_mut().insert(
+                HeaderName::from_static(ACTION_PATH_HEADER),
+                HeaderValue::from_static(action_path),
+            );
+            Ok(response)
         }
         Format::Html => {
             let body = html::render(view, &options(action_path)).map_err(internal)?;

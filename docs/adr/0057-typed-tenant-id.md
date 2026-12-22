@@ -66,7 +66,7 @@ every public surface that names a tenant.
 ### Staging
 
 The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
-0.12.0. Stages 3 and 4 ship together in the next release.
+0.12.0. Stages 3 to 5 ship together in the next release.
 
 1. **The type and the request edge** (this ADR's PR). `TenantId`, the
    `Tenant` extractor (`Tenant(pub TenantId)`), `with_tenant(impl
@@ -93,7 +93,7 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
      `TenantCellRegistry` and the cost table. Their callers hold an
      `Arc<str>` (the tenant-cell handle, the bulkhead map) or a job row's
      string (job tenant lanes). A `&TenantId` key there would copy the id
-     on each call. A caller with a `TenantId` passes `as_str()`.
+     on each call. Stage 5 lets the lookups take a `TenantId` with no copy.
    - 3b: `#[model]` does not generate the `tenant_id` field. The app
      declares it. So every path that `#[model]` and `#[repository]`
      generate for a `tenant_scoped` repository accepts
@@ -117,6 +117,30 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
      `QuotaExceeded`. An empty id given to the log context reads as no
      tenant. A ledger revision keeps its stored value, `NULL` or `""`,
      because its hash tells the two apart.
+5. **The tidy-up.** Two parts, in one PR.
+   - A `#[model]` with `tenant_id: String` or `tenant_id: Option<String>`
+     gets a deprecation warning at the field type. `TenantId` becomes the
+     only form in a later release. `#[allow(deprecated)]` on the struct or
+     on the field turns the warning off. Autumn's own tests that cover the
+     `String` path carry that allow until the path goes.
+   - The keyed limiters take a `TenantId`. `TenantBulkhead::try_acquire` and
+     `in_flight`, `TenantCellRegistry::get`, `get_or_create` and `evict`,
+     `TenantCellHandle::new` and `CostAccountant::tenant` take
+     `impl AsRef<str>`. A caller passes `&tenant_id` or a `&str`, and the
+     lookup borrows it. No call copies the id.
+     The map keys do not change type:
+     - The bulkhead keys an `Arc<str>` that each permit shares. A permit
+       for a tenant already in flight copies nothing. A `TenantId` key
+       would copy the id into every permit.
+     - The cell registry keys a `String`. The tenant-cell handle holds an
+       `Arc<str>`, so the body clones it on each frame with no copy. A
+       `TenantId` key gives the same cost and no new safety, because no
+       key leaves the registry.
+     - The cost table key is not a tenant id. It is a tenant id, or one of
+       the reserved keys `UNATTRIBUTED_TENANT` and `OVERFLOW_TENANT`, so
+       it stays a `String`.
+     - Job tenant lanes read the tenant from a job row as a `&str`. They
+       keep `Option<&str>`.
 
 ### Compatibility shims
 
@@ -127,14 +151,15 @@ The change lands in stages. Each stage is one PR. Stages 1 and 2 shipped in
   is `t.as_str()` or `t.into_string()`.
 - No `#[deprecated]` aliases: a `type TenantId = String` alias cannot become
   a newtype later without a second break, and the extractor's field type
-  cannot be deprecated.
+  cannot be deprecated. The one deprecation is on a model's `String`
+  `tenant_id` field (stage 5).
 
 ## Consequences
 
 - An app that reads `Tenant(t)` as a `String` gets a compile error, and the
   migration guide gives the one-line fix.
-- A model chooses its field type. `tenant_id: TenantId` is the default in
-  the templates. `tenant_id: String` keeps compiling.
+- A model declares `tenant_id: TenantId`. `tenant_id: String` compiles
+  with a deprecation warning, until a later release removes it.
 - The pattern sets the house rule for the next ids (user, job, plugin): a
   non-validating newtype at the edge, a validating refinement where a use
   needs one.

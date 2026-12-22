@@ -99,6 +99,9 @@ Custom backends provide the same read and operate surface:
 - `discard(id)` removes a failed job from active operator attention.
 - `cancel(id)` cancels an enqueued job that has not started.
 
+Each of the three takes a `&JobId`, the id a snapshot record carries in
+`JobAdminRecord::id`.
+
 ## Refresh cost
 
 The counter fragment at `/admin/jobs/counters` refreshes with htmx at most every

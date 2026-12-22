@@ -29,6 +29,8 @@ cargo run -p view-tasks-web
 
 # The native client, against that server
 cargo run --manifest-path examples/view-tasks/gpui/Cargo.toml -- --url http://127.0.0.1:3000/
+# ... or on the generated page
+cargo run --manifest-path examples/view-tasks/gpui/Cargo.toml -- --url http://127.0.0.1:3000/generated
 
 # The tests: headless screens, then the server in process
 cargo test -p view-tasks
@@ -47,10 +49,10 @@ shared list, not the one its label names.
 
 | Route | Browser | Native client (`Accept: application/json`) |
 |---|---|---|
-| `GET /` | the page, as HTML | the `View` tree, as JSON |
-| `GET /fixtures/{name}` | a named state, as HTML | the same, as JSON; `404` for an unknown name |
+| `GET /` | the page, as HTML | the `View` tree, as JSON, with `autumn-view-action: /_view/action` |
+| `GET /fixtures/{name}` | a named state, as HTML | the same, as JSON, with `autumn-view-action: /_view/action`; `404` for an unknown name |
 | `POST /_view/action` | htmx posts a form; the answer is out-of-band fragments, one per replaced region | post an `ActionRef` as JSON; the answer is an `ActionOutcome` as JSON |
-| `GET /generated` | the task list as a model wrote it: a Constela document, lowered to a `View`, as HTML | the lowered `View`, as JSON |
+| `GET /generated` | the task list as a model wrote it: a Constela document, lowered to a `View`, as HTML | the lowered `View`, as JSON, with `autumn-view-action: /generated/action` |
 | `POST /generated/action` | the generated page's buttons; the answer replaces the `generated` region | the same, as JSON |
 | `GET /static/css/autumn-view.css` | the layout rules the markup uses | - |
 | `GET /static/css/view-tasks.css` | the page frame: background, text color, font and column, from the same tokens the native client reads | - |
@@ -67,8 +69,8 @@ JSON nor a form is `415`, and one over 16 KiB is `413`.
 `/generated` shows the same task list from a Constela document
 (`web/src/generated.json`), the kind of JSON a language model returns. The
 server evaluates it against state built from the store and lowers it with
-`autumn-view-constela` (ADR 0060 phase 2), so the browser, the headless tests
-and a native client all get an ordinary `View`:
+autumn-view's `constela` feature (ADR 0060 phase 2), so the browser, the
+headless tests and a native client all get an ordinary `View`:
 
 - `data-view` attributes in the document name the layout: a `card`, a `list`
   of `item`s, `row`s, and `task-summary`, a host the app registers to show its
@@ -82,8 +84,30 @@ and a native client all get an ordinary `View`:
   still answer: a read-only viewer is `403`, an unknown task `404`.
 - The lowering refuses web-only markup, so the whole page is portable.
 
-The generated page's buttons post to `/generated/action`. The GPUI client
-still posts to `/_view/action`, so it does not open `/generated` yet.
+The generated page's buttons post to `/generated/action`. Its JSON names that
+path in the `autumn-view-action` response header, so the GPUI client posts
+its actions there too.
+
+The allowlist holds on `/generated/action` only. `/_view/action` decodes the
+app's whole action set, which includes `task.toggle` and `task.clear-done`,
+so a generated action posted there still runs and answers with the
+hand-written page's regions. The header tells a client where to post; it is
+not a check on the server.
+
+## The action path header
+
+A JSON screen names the route its buttons post to in the
+`autumn-view-action` response header (`autumn_view::wire::ACTION_PATH_HEADER`).
+A native client posts that screen's actions there. A screen without the
+header posts to `/_view/action`. An action's answer carries no header: it
+patches the screen it was posted from. HTML pages do not need it, because
+each button carries its own `hx-post`.
+
+```sh
+curl -s -D - -o /dev/null -H 'Accept: application/json' http://127.0.0.1:3000/generated \
+  | grep -i autumn-view-action
+# autumn-view-action: /generated/action
+```
 
 ## The CSRF flow
 

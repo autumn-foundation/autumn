@@ -67,7 +67,8 @@ pub async fn check_role(
 /// [current actor]: autumn_web::current::Current
 pub async fn publish_current_actor(auth_session_key: String, req: Request, next: Next) -> Response {
     if let Some(session) = req.extensions().get::<Session>().cloned()
-        && let Some(user_id) = session.get(&auth_session_key).await
+        && let Some(user_id) =
+            autumn_web::auth::UserId::from_session(&session, &auth_session_key).await
     {
         if autumn_web::current::Current::actor().is_none() {
             autumn_web::current::Current::set_actor(

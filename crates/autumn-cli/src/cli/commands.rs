@@ -1007,6 +1007,11 @@ pub enum Commands {
         online: bool,
     },
 
+    /// Internal: load the config as the app does and print the outcome as
+    /// JSON. `autumn doctor` starts it.
+    #[command(hide = true)]
+    ConfigLoad,
+
     /// Inspect the project's Fluent i18n translations.
     I18n {
         #[command(subcommand)]

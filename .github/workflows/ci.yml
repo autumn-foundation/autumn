@@ -1444,34 +1444,35 @@ jobs:
       - name: Run markdown-gated tests (user-content sanitizer)
         if: matrix.lane == 'markdown'
         # `markdown` is not a default feature, so the `test` job's `cargo test
-        # --workspace` compiles neither the stored-XSS regression corpus
+        # --workspace` does not compile the stored-XSS regression corpus
         # (`crates/autumn-web/tests/integration/rich_text.rs`, gated on
-        # `markdown` + `maud`) nor the `markdown::user_content` doctests. That
-        # corpus IS the safety guarantee for user-submitted rich text
-        # (issue #1255), so it has to run in a lane that blocks merge.
+        # `markdown` + `maud`). That corpus IS the safety
+        # guarantee for user-submitted rich text (issue #1255), so it has to
+        # run in a lane that blocks merge. The lane also runs the
+        # autumn-rich-text crate's own tests, where the sanitizer lives.
         run: cargo xtask feature-lane markdown
       - name: Run constela-gated tests (generated-UI allowlist)
         if: matrix.lane == 'constela'
-        # `constela` is not a default feature of autumn-web. The `test` job's
-        # `cargo test --workspace` compiles it today only because
-        # `autumn-view-constela` and `examples/view-tasks/web` turn it on and
-        # the workspace unifies features. This lane keeps the module's
-        # in-module suites and `crates/autumn-web/tests/integration/constela.rs`
-        # (gated on `constela`) in a lane of their own if that unification ever
-        # goes away. That integration module IS the safety claim for the
-        # generated-UI path: an adversarial corpus of script-bearing tags,
-        # `on*` handlers, obfuscated `javascript:` spellings, attribute-quote
+        # The Constela engine is the autumn-constela crate; autumn-web
+        # re-exports it behind its non-default `constela` feature. The `test`
+        # job's `cargo test --workspace` unifies autumn-constela's `markdown`
+        # feature on (autumn-view's tests and autumn-web's `markdown` turn it
+        # on), so it never runs the build without it. This lane runs
+        # autumn-constela's suites alone, with `markdown` off and then on: the
+        # in-module tests, the `constela_memory` binary (a counting global
+        # allocator; a hostile document uses bounded peak memory, #2626), and
+        # `crates/autumn-constela/tests/corpus.rs`. That corpus IS the safety
+        # claim for the generated-UI path: script-bearing tags, `on*`
+        # handlers, obfuscated `javascript:` spellings, attribute-quote
         # breakouts and runtime-assembled URLs, each asserted to be refused at
-        # validation or at render. A regression there is stored XSS in an app serving
-        # model-generated UI, so it has to run in a lane that blocks merge.
+        # validation or at render. A regression there is stored XSS in an app
+        # serving model-generated UI, so it has to run in a lane that blocks
+        # merge. Without `markdown` a `markdown` node fails validation with
+        # `constela.feature_required`; with it the sanitizing render path runs.
         #
-        # The second invocation adds `markdown`, which is what makes the
-        # `markdown` node kind reachable: without it that node fails validation
-        # with `constela.feature_required` and the sanitizing render path is
-        # never exercised.
-        #
-        # `constela_memory` is its own binary (a counting global allocator).
-        # It checks that a hostile document uses bounded peak memory (#2626).
+        # It then runs autumn-web's side, with `constela` and then
+        # `constela,markdown`: the `autumn_web::constela` re-export, the `422`
+        # a `ConstelaError` becomes, and `markdown` forwarding to the engine.
         run: cargo xtask feature-lane constela
       - name: Run inbound-mail-gated tests (untrusted MIME parsing)
         if: matrix.lane == 'inbound-mail'
@@ -1881,6 +1882,12 @@ jobs:
       # preinstalled toolchains so it doesn't exhaust the runner disk.
       - name: Free disk space
         run: cargo xtask runner free-disk
+      # The instrumented link of the autumn-web lib tests and of
+      # `integration_tests` can pass the runner's 16 GiB. The kernel then
+      # stops the runner agent, and the lane ends with "The runner has
+      # received a shutdown signal" about 20 minutes in. The disk has room.
+      - name: Add swap
+        run: cargo xtask runner swap
       - uses: ./.github/actions/kache
         with:
           # One entry per lane: each builds a different feature set, and the

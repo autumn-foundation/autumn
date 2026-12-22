@@ -337,13 +337,17 @@ mod tests {
         "crates/autumn-ui",
         // The devtools protocol core for autumn-web; it registers no plugin.
         "crates/autumn-devtools-core",
+        // The Constela engine autumn-web re-exports as `autumn_web::constela`;
+        // it registers no plugin.
+        "crates/autumn-constela",
+        // The user-content Markdown sanitizer autumn-web re-exports at
+        // `autumn_web::markdown`; it registers no plugin.
+        "crates/autumn-rich-text",
         "crates/autumn-plugin-reference",
-        // The semantic UI tree of ADR 0060; `publish = false`, and it
-        // registers no plugin.
+        // The semantic UI tree of ADR 0060, with the Constela lowering behind
+        // its `constela` feature; `publish = false`, and it registers no
+        // plugin.
         "crates/autumn-view",
-        // Lowers Constela to autumn-view (ADR 0060 phase 2); `publish = false`,
-        // and it registers no plugin.
-        "crates/autumn-view-constela",
         // The maintainer task runner (`cargo xtask`); `publish = false`.
         "xtask",
     ];
@@ -362,6 +366,8 @@ mod tests {
         "crates/autumn-sketch",
         "crates/autumn-ui",
         "crates/autumn-devtools-core",
+        "crates/autumn-constela",
+        "crates/autumn-rich-text",
     ];
 
     /// The exclusion list above is the one way a genuinely installable

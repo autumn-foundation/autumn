@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::time::Timestamp;
 use crate::{AppState, AutumnError, AutumnResult};
 
+use super::JobId;
 use super::enqueue::global_job_client;
 use super::execution::EnqueueOutcome;
 #[cfg(feature = "redis")]
@@ -98,7 +99,7 @@ impl JobAdminStatus {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct JobAdminRecord {
     /// Stable runtime id for this job attempt.
-    pub id: String,
+    pub id: JobId,
     /// Job kind/name from `#[job(name = "...")]`.
     pub name: String,
     /// Named queue the job is routed to (from `#[job(queue = "...")]`).
@@ -254,13 +255,13 @@ pub trait JobAdminBackend: Send + Sync + 'static {
     fn snapshot(&self, query: JobAdminQuery) -> JobAdminFuture<'_, JobAdminSnapshot>;
 
     /// Retry a failed job using its original payload.
-    fn retry(&self, id: &str) -> JobAdminFuture<'_, ()>;
+    fn retry(&self, id: &JobId) -> JobAdminFuture<'_, ()>;
 
     /// Discard a failed job so it no longer appears in the failed list.
-    fn discard(&self, id: &str) -> JobAdminFuture<'_, ()>;
+    fn discard(&self, id: &JobId) -> JobAdminFuture<'_, ()>;
 
     /// Cancel an enqueued job that has not started.
-    fn cancel(&self, id: &str) -> JobAdminFuture<'_, ()>;
+    fn cancel(&self, id: &JobId) -> JobAdminFuture<'_, ()>;
 }
 
 /// Typed [`AppState`] extension carrying a job-admin backend.
@@ -312,7 +313,7 @@ impl JobAdminStoredRecord {
 
     fn to_public(&self) -> JobAdminRecord {
         JobAdminRecord {
-            id: self.id.clone(),
+            id: JobId::new(self.id.clone()),
             name: self.name.clone(),
             queue: self.queue.clone(),
             status: self.status,
@@ -978,8 +979,8 @@ impl JobAdminBackend for JobAdminMemoryBackend {
         Box::pin(async move { Ok(self.snapshot_sync(&query)) })
     }
 
-    fn retry(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn retry(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move {
             self.ensure_retryable(&id)?;
             let client = global_job_client().ok_or_else(|| {
@@ -1023,13 +1024,13 @@ impl JobAdminBackend for JobAdminMemoryBackend {
         })
     }
 
-    fn discard(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn discard(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.discard_failed(&id) })
     }
 
-    fn cancel(&self, id: &str) -> JobAdminFuture<'_, ()> {
-        let id = id.to_owned();
+    fn cancel(&self, id: &JobId) -> JobAdminFuture<'_, ()> {
+        let id = id.as_str().to_owned();
         Box::pin(async move { self.cancel_enqueued(&id) })
     }
 }

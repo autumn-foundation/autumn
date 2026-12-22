@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 /// (at most `max_nodes × STRUCT_PER_NODE + 4 × max_output_bytes`, about
 /// 30 MiB at the default limits; the largest real one measured peaks at about
 /// 25 MiB with its output), its output, buffer growth slack, and escape
-/// copies. Same as `crates/autumn-web/tests/constela_memory.rs`, which
+/// copies. Same as `crates/autumn-constela/tests/constela_memory.rs`, which
 /// explains the tree's share.
 const FIXED: u64 = 40 * 1024 * 1024;
 

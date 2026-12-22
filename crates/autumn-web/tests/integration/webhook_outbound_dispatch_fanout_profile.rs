@@ -91,8 +91,8 @@
 use autumn_web::config::JobConfig;
 use autumn_web::job::{self, JobInfo};
 use autumn_web::webhook_outbound::{
-    OutboundWebhookHandler, WebhookDeliveryLog, WebhookOutboundManager, WebhookSubscription,
-    WebhookSubscriptionStatus,
+    OutboundWebhookHandler, WebhookDeliveryId, WebhookDeliveryLog, WebhookOutboundManager,
+    WebhookSubscription, WebhookSubscriptionId, WebhookSubscriptionStatus,
 };
 use autumn_web::{AppState, AutumnResult};
 use diesel::connection::SimpleConnection;
@@ -121,8 +121,8 @@ use testcontainers_modules::postgres::Postgres;
 /// actually under test.
 #[derive(Default)]
 struct AllStatusHandler {
-    subscriptions: RwLock<HashMap<String, WebhookSubscription>>,
-    logs: RwLock<HashMap<String, WebhookDeliveryLog>>,
+    subscriptions: RwLock<HashMap<WebhookSubscriptionId, WebhookSubscription>>,
+    logs: RwLock<HashMap<WebhookDeliveryId, WebhookDeliveryLog>>,
 }
 
 impl AllStatusHandler {
@@ -176,7 +176,7 @@ impl OutboundWebhookHandler for AllStatusHandler {
 
     fn get_subscription(
         &self,
-        id: &str,
+        id: &WebhookSubscriptionId,
     ) -> Pin<Box<dyn Future<Output = AutumnResult<Option<WebhookSubscription>>> + Send>> {
         let sub = self
             .subscriptions
@@ -189,7 +189,7 @@ impl OutboundWebhookHandler for AllStatusHandler {
 
     fn get_delivery_log(
         &self,
-        id: &str,
+        id: &WebhookDeliveryId,
     ) -> Pin<Box<dyn Future<Output = AutumnResult<Option<WebhookDeliveryLog>>> + Send>> {
         let log = self
             .logs
@@ -312,7 +312,7 @@ fn explain(conn: &mut PgConnection, label: &str, sql: &str) {
 
 fn subscription(id: &str, topic: &str, status: WebhookSubscriptionStatus) -> WebhookSubscription {
     WebhookSubscription {
-        id: id.to_owned(),
+        id: id.into(),
         target_url: format!("https://consumer-{id}.example.com/webhooks"),
         event_topics: vec![topic.to_owned()],
         secret: "whsec_ledger_fixture_signing_secret_32_bytes!".to_owned(),

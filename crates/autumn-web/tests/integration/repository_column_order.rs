@@ -39,6 +39,7 @@ pub struct CoProject {
     #[id]
     pub id: i64,
     pub name: String,
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

@@ -200,6 +200,7 @@ code that **compiles, boots, and serves**. The tests that prove this live in
 | `generated_sqlite_scaffold_smoke_tests_pass` | `generate.rs` | SQLite-configured HTML and `--api` scaffolds → `cargo test --tests`. The generated smoke tests run on the SQLite `TestDb` (#2555) |
 | `generated_scaffold_config_cargo_checks` | `generate.rs` | config-driven scaffold → `cargo check --tests` |
 | `generated_scaffold_serves_posts_index_and_json_api` | `generate.rs` | scaffold + Postgres migrations + live HTTP |
+| `getting_started_guide_reaches_the_first_query` | `generate.rs` | `docs/guide/getting-started.md` from "Add a database" to the first query, commands and fences pasted verbatim + Postgres + live HTTP |
 | `generated_constrained_scaffold_enforces_validation_end_to_end` | `generate.rs` | scaffold DSL `{…}` constraints + Postgres + live HTTP: rendered HTML5 attributes, 422 + inline errors, nothing stored (#1388) |
 | `console_bare_playground_target_compiles_untouched` | `integration/console.rs` | `autumn console` first-run scaffold → `cargo check --bin playground` |
 | `console_playground_target_compiles_with_a_repository_round_trip` | `integration/console.rs` | playground + `repo.find_all()` → `cargo check --bin playground` |
@@ -276,6 +277,7 @@ cargo test -p autumn-cli --test e2e    generated_project_compiles_runs_and_serve
 cargo test -p autumn-cli --test generate generated_scaffold_cargo_checks             -- --ignored --exact
 cargo test -p autumn-cli --test generate generated_scaffold_config_cargo_checks      -- --ignored --exact
 cargo test -p autumn-cli --test generate generated_scaffold_serves_posts_index_and_json_api -- --ignored --exact
+cargo test -p autumn-cli --test generate getting_started_guide_reaches_the_first_query -- --ignored --exact
 cargo test -p autumn-cli --test generate generated_constrained_scaffold_enforces_validation_end_to_end -- --ignored --exact
 cargo test -p autumn-cli --test cli_tests integration::scaffold_validation::constrained_scaffold_cargo_checks -- --ignored --exact
 ```
@@ -318,7 +320,7 @@ a panic there would take down the very request they exist to record), and the
 sandboxed-plugin runtime (`crates/autumn-web/src/plugin_sandbox/host.rs`, `wire.rs`,
 `plugin.rs`: they run an artifact the operator explicitly did not audit, and the
 lane's whole promise is that nothing a hostile guest does can abort the host
-process), and the generated-UI pipeline (`crates/autumn-web/src/constela/*`: it parses,
+process), and the generated-UI pipeline (`crates/autumn-constela/src/*`: it parses,
 validates, evaluates and renders a document a language model wrote, so every
 panic in it is reachable by whoever can shape that model's prompt — an
 out-of-range index there is a 500 on demand, not an injection, but just as much
@@ -441,10 +443,12 @@ green:
 - **reverse manifest**: every marker-carrying `*.rs` under the scan roots is listed
   in `REQUEST_PATH_MODULES` (a module gated in-file but missing from the manifest
   is unchecked — this is how `nested_form.rs` drifted out). The scan roots are
-  `crates/autumn-web/src`, `crates/autumn-search/src`, and the four sibling framework crates
-  (`autumn-admin-plugin`, `autumn-media-plugin`, `autumn-storage-s3`,
-  `autumn-cache-redis`); `autumn-cli` and `autumn-macros` are exempt and not
-  scanned;
+  the `src` of `autumn-web`, `autumn-search`, and the sibling framework crates
+  `autumn-sketch`, `autumn-ui`, `autumn-devtools-core`, `autumn-admin-plugin`,
+  `autumn-media-plugin`, `autumn-storage-s3`, `autumn-cache-redis`,
+  `autumn-billing`, `autumn-view`, `autumn-constela` and `autumn-rich-text`
+  (`SCAN_DIRS` in the script); `autumn-cli`
+  and `autumn-macros` are exempt and not scanned;
 - the manifest never shrinks below `MODULE_COUNT_FLOOR`;
 - **feature reachability**: a module gated behind a non-default Cargo feature must
   have that feature enabled by an **enforcing** `ci.yml` clippy lane — one that is

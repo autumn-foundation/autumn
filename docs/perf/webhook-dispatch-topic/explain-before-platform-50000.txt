@@ -1,0 +1,26 @@
+### topic: order.created
+                                                                                     QUERY PLAN                                                                                      
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using autumn_webhook_subscriptions_pkey on public.autumn_webhook_subscriptions  (cost=0.41..9512.60 rows=47894 width=227) (actual time=0.030..35.012 rows=47510 loops=1)
+   Output: id, target_url, event_topics, secret, status, consecutive_failures
+   Filter: (autumn_webhook_subscriptions.status = 'active'::text)
+   Rows Removed by Filter: 2490
+   Buffers: shared hit=50501
+ Query Identifier: -4734383708739956964
+ Planning Time: 0.008 ms
+ Execution Time: 36.891 ms
+(8 rows)
+
+### topic: payout.failed
+                                                                                     QUERY PLAN                                                                                      
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using autumn_webhook_subscriptions_pkey on public.autumn_webhook_subscriptions  (cost=0.41..9512.60 rows=47894 width=227) (actual time=0.029..31.042 rows=47510 loops=1)
+   Output: id, target_url, event_topics, secret, status, consecutive_failures
+   Filter: (autumn_webhook_subscriptions.status = 'active'::text)
+   Rows Removed by Filter: 2490
+   Buffers: shared hit=50501
+ Query Identifier: -4734383708739956964
+ Planning Time: 0.007 ms
+ Execution Time: 32.874 ms
+(8 rows)
+

@@ -14,7 +14,8 @@ use diesel_async::pooled_connection::deadpool::Pool;
 use diesel_async::{RunQueryDsl as _, SimpleAsyncConnection as _};
 
 use super::{
-    OutboundWebhookHandler, WebhookDeliveryLog, WebhookSubscription, WebhookSubscriptionStatus,
+    OutboundWebhookHandler, WebhookDeliveryId, WebhookDeliveryLog, WebhookSubscription,
+    WebhookSubscriptionId, WebhookSubscriptionStatus,
 };
 use crate::db::RuntimeConnection;
 use crate::db::cached_sql::cached;
@@ -22,6 +23,12 @@ use crate::{AutumnError, AutumnResult};
 
 /// The newest DLQ logs that `get_dlq_logs` reads.
 const DLQ_READ_LIMIT: usize = 1_000;
+
+/// Ids per statement in `get_delivery_logs_by_id` on Postgres. A relay asks
+/// for one id per subscription of the topic; the chunk only bounds the array
+/// of a very wide fan-out.
+#[cfg(not(feature = "sqlite"))]
+const LOG_READ_CHUNK: usize = 10_000;
 
 /// Consecutive failures that move an active subscription to `Failed`.
 /// The in-memory store uses the same limit.
@@ -191,7 +198,7 @@ impl SubscriptionRow {
                 .map_err(|error| db_error("event_topics", &error))?,
             status: parse_status(&self.status)?,
             consecutive_failures: u32::try_from(self.consecutive_failures).unwrap_or(0),
-            id: self.id,
+            id: self.id.into(),
             target_url: self.target_url,
             secret: self.secret,
         })
@@ -240,8 +247,8 @@ impl LogRow {
             attempt: u32::try_from(self.attempt).unwrap_or(0),
             max_attempts: u32::try_from(self.max_attempts).unwrap_or(0),
             timestamp: Timestamp::from_millisecond(self.logged_at).unwrap_or(Timestamp::MIN),
-            id: self.id,
-            subscription_id: self.subscription_id,
+            id: self.id.into(),
+            subscription_id: self.subscription_id.into(),
             topic: self.topic,
             payload: self.payload,
             response_body: self.response_body,
@@ -440,7 +447,11 @@ impl SqlOutboundWebhookStore {
     }
 
     /// Run `query`, one of the subscription `UPDATE` constants, for `id`.
-    async fn update_subscription(&self, query: &'static str, id: &str) -> AutumnResult<()> {
+    async fn update_subscription(
+        &self,
+        query: &'static str,
+        id: &WebhookSubscriptionId,
+    ) -> AutumnResult<()> {
         cached(diesel::sql_query(sql(query)).bind::<Text, _>(id))
             .execute(&mut self.conn().await?)
             .await
@@ -448,7 +459,10 @@ impl SqlOutboundWebhookStore {
         Ok(())
     }
 
-    async fn subscription(&self, id: &str) -> AutumnResult<Option<WebhookSubscription>> {
+    async fn subscription(
+        &self,
+        id: &WebhookSubscriptionId,
+    ) -> AutumnResult<Option<WebhookSubscription>> {
         cached(
             diesel::sql_query(sql(&format!(
                 "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions WHERE id = $1"
@@ -493,6 +507,20 @@ async fn write_log_on(
     .execute(conn)
     .await
     .map_err(|error| db_error("log write", &error))
+}
+
+/// Every active subscription, in id order. `get_subscriptions` filters the
+/// topic in Rust.
+async fn load_active_subscriptions(
+    conn: &mut RuntimeConnection,
+) -> AutumnResult<Vec<SubscriptionRow>> {
+    cached(diesel::sql_query(format!(
+        "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
+         WHERE status = 'active' ORDER BY id"
+    )))
+    .load::<SubscriptionRow>(conn)
+    .await
+    .map_err(|error| db_error("subscription read", &error))
 }
 
 /// Write `log` and its failure-counter outcome in one transaction, so the
@@ -576,13 +604,34 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         let store = self.clone();
         let topic = topic.to_owned();
         Box::pin(async move {
-            let rows = cached(diesel::sql_query(format!(
-                "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
-                 WHERE status = 'active' ORDER BY id"
-            )))
-            .load::<SubscriptionRow>(&mut store.conn().await?)
-            .await
-            .map_err(|error| db_error("subscription read", &error))?;
+            let mut conn = store.conn().await?;
+            // On Postgres the topic is matched in SQL, so a dispatch reads the topic's
+            // subscriptions and not every active one. The Rust check below stays the
+            // authority; the SQL only narrows. A row whose JSON holds `\u0000` is
+            // returned for every topic, because Postgres `jsonb` cannot hold that
+            // character and the cast would fail the read. A topic with a NUL byte
+            // cannot be bound as Postgres text, so it reads every active row.
+            let rows = crate::backend_select! {
+                pg => {
+                    if topic.contains('\0') {
+                        load_active_subscriptions(&mut conn).await?
+                    } else {
+                        cached(
+                            diesel::sql_query(format!(
+                                "SELECT {SUBSCRIPTION_COLUMNS} FROM autumn_webhook_subscriptions \
+                                 WHERE CASE WHEN strpos(event_topics, E'\\\\u0000') > 0 THEN TRUE \
+                                   ELSE event_topics::jsonb @> jsonb_build_array($1::text) END \
+                                 AND status = 'active' ORDER BY id"
+                            ))
+                            .bind::<Text, _>(&topic),
+                        )
+                        .load::<SubscriptionRow>(&mut conn)
+                        .await
+                        .map_err(|error| db_error("subscription read", &error))?
+                    }
+                },
+                sqlite => { load_active_subscriptions(&mut conn).await? },
+            };
             let mut subs = Vec::new();
             for row in rows {
                 let sub = row.into_subscription()?;
@@ -613,7 +662,10 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         Box::pin(async move { store.write_log(&log).await })
     }
 
-    fn get_subscription(&self, id: &str) -> StoreFuture<Option<WebhookSubscription>> {
+    fn get_subscription(
+        &self,
+        id: &WebhookSubscriptionId,
+    ) -> StoreFuture<Option<WebhookSubscription>> {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move { store.subscription(&id).await })
@@ -634,7 +686,7 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         })
     }
 
-    fn get_delivery_log(&self, id: &str) -> StoreFuture<Option<WebhookDeliveryLog>> {
+    fn get_delivery_log(&self, id: &WebhookDeliveryId) -> StoreFuture<Option<WebhookDeliveryLog>> {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move {
@@ -653,13 +705,68 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
         })
     }
 
-    fn reset_subscription_failures(&self, id: &str) -> StoreFuture<()> {
+    #[allow(
+        clippy::type_complexity,
+        reason = "the boxed-future shape every method of the trait spells out"
+    )]
+    fn get_delivery_logs_by_id<'a>(
+        &'a self,
+        ids: &'a [WebhookDeliveryId],
+    ) -> Pin<
+        Box<
+            dyn Future<Output = AutumnResult<HashMap<WebhookDeliveryId, WebhookDeliveryLog>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            let mut logs = HashMap::new();
+            if ids.is_empty() {
+                return Ok(logs);
+            }
+            // Postgres reads the logs in one `= ANY($1)` statement per chunk.
+            // SQLite reads them one by one: it has no array bind, and an
+            // in-process read costs no round trip.
+            crate::backend_select! {
+                pg => {
+                    let mut conn = self.conn().await?;
+                    for chunk in ids.chunks(LOG_READ_CHUNK) {
+                        let keys: Vec<&str> = chunk.iter().map(WebhookDeliveryId::as_str).collect();
+                        let rows = cached(
+                            diesel::sql_query(format!(
+                                "SELECT {LOG_COLUMNS} FROM autumn_webhook_deliveries \
+                                 WHERE id = ANY($1)"
+                            ))
+                            .bind::<diesel::sql_types::Array<Text>, _>(keys),
+                        )
+                        .load::<LogRow>(&mut conn)
+                        .await
+                        .map_err(|error| db_error("log read", &error))?;
+                        for row in rows {
+                            let log = row.into_log()?;
+                            logs.insert(log.id.clone(), log);
+                        }
+                    }
+                },
+                sqlite => {
+                    for id in ids {
+                        if let Some(log) = self.get_delivery_log(id).await? {
+                            logs.insert(id.clone(), log);
+                        }
+                    }
+                },
+            }
+            Ok(logs)
+        })
+    }
+
+    fn reset_subscription_failures(&self, id: &WebhookSubscriptionId) -> StoreFuture<()> {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move { store.update_subscription(RESET_FAILURES_SQL, &id).await })
     }
 
-    fn reactivate_failed_subscription(&self, id: &str) -> StoreFuture<()> {
+    fn reactivate_failed_subscription(&self, id: &WebhookSubscriptionId) -> StoreFuture<()> {
         let store = self.clone();
         let id = id.to_owned();
         Box::pin(async move { store.update_subscription(REACTIVATE_SQL, &id).await })
@@ -672,8 +779,8 @@ mod tests {
 
     fn log(status: Option<u16>, error: Option<&str>) -> WebhookDeliveryLog {
         WebhookDeliveryLog {
-            id: "l".to_owned(),
-            subscription_id: "s".to_owned(),
+            id: "l".into(),
+            subscription_id: "s".into(),
             topic: "t".to_owned(),
             payload: "{}".to_owned(),
             request_headers: HashMap::new(),

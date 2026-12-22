@@ -129,7 +129,7 @@ async fn whoami(State(state): State<AppState>, session: Session) -> String {
     let user = session.get("user_id").await.unwrap_or_default();
     let impersonator = impersonation::impersonator_id(&state, &session)
         .await
-        .unwrap_or_else(|| "-".to_owned());
+        .map_or_else(|| "-".to_owned(), autumn_web::auth::UserId::into_string);
     let actor = Current::actor().unwrap_or_else(|| "-".to_owned());
     format!("user={user};impersonator={impersonator};actor={actor}")
 }

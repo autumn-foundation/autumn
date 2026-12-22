@@ -9,7 +9,8 @@ use syn::parse::Parser as _;
 use syn::{ItemFn, LitStr};
 
 struct ScheduledAttrs {
-    every: Option<String>,
+    /// `every = "5m"`: the literal as written, and its whole seconds.
+    every: Option<(String, u64)>,
     cron: Option<String>,
     name: Option<String>,
     tz: Option<String>,
@@ -31,7 +32,9 @@ fn parse_scheduled_args(attr: TokenStream) -> syn::Result<ScheduledAttrs> {
     syn::meta::parser(|meta| {
         if meta.path.is_ident("every") {
             let value: LitStr = meta.value()?.parse()?;
-            result.every = Some(value.value());
+            let secs = autumn_macros_support::duration::parse_duration_secs(&value.value())
+                .map_err(|msg| syn::Error::new_spanned(&value, msg))?;
+            result.every = Some((value.value(), secs));
             Ok(())
         } else if meta.path.is_ident("cron") {
             let value: LitStr = meta.value()?.parse()?;
@@ -101,13 +104,13 @@ pub fn scheduled_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     let companion_name = format_ident!("__autumn_task_info_{fn_name}");
 
     // Build the schedule expression
-    let schedule_expr = if let Some(every) = &attrs.every {
-        // Validate the duration at compile time
-        let every_str = every.clone();
+    // `every` was checked when the attribute was parsed, so a typo such as
+    // `"1 hour"` is a compile error, not a panic when the app registers its
+    // tasks.
+    let schedule_expr = if let Some((_, every_secs)) = &attrs.every {
         quote! {
             ::autumn_web::task::Schedule::FixedDelay(
-                ::autumn_web::task::parse_duration(#every_str)
-                    .expect(concat!("invalid duration in #[scheduled(every = \"", #every_str, "\")]"))
+                ::std::time::Duration::from_secs(#every_secs)
             )
         }
     } else if let Some(cron) = &attrs.cron {
@@ -148,13 +151,16 @@ pub fn scheduled_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
     // or the cron expression), not the parsed `Schedule`: the graph reports the
     // declaration, and a parsed value would need the runtime type to render.
     // A cron with a timezone reads `<cron> (<tz>)`. A fixed delay has no zone.
-    let graph_schedule = attrs.every.clone().unwrap_or_else(|| {
-        let cron = attrs.cron.clone().unwrap_or_default();
-        match attrs.tz.as_deref() {
-            Some(tz) => format!("{cron} ({tz})"),
-            None => cron,
-        }
-    });
+    let graph_schedule = attrs.every.as_ref().map_or_else(
+        || {
+            let cron = attrs.cron.clone().unwrap_or_default();
+            match attrs.tz.as_deref() {
+                Some(tz) => format!("{cron} ({tz})"),
+                None => cron,
+            }
+        },
+        |(every, _)| every.clone(),
+    );
     let graph_descriptor = crate::graph::emit_job_descriptor(
         &input_fn,
         &quote! { #task_name_str },
@@ -238,5 +244,24 @@ mod tests {
     fn graph_schedule_ignores_tz_for_a_fixed_delay() {
         let out = graph_schedule_of(quote! { every = "15m", tz = "UTC" });
         assert!(out.contains(r#"schedule : "15m""#), "{out}");
+    }
+
+    #[test]
+    fn every_is_resolved_to_seconds_at_expansion() {
+        let out = graph_schedule_of(quote! { every = "1h 30m" });
+        assert!(
+            out.contains("FixedDelay (:: std :: time :: Duration :: from_secs (5400u64))"),
+            "{out}"
+        );
+        assert!(!out.contains("parse_duration"), "{out}");
+    }
+
+    #[test]
+    fn a_malformed_every_is_a_compile_error() {
+        for every in ["1 hour", "5", "0s", "5x", ""] {
+            let out = graph_schedule_of(quote! { every = #every });
+            assert!(out.contains("compile_error"), "{every:?}: {out}");
+            assert!(out.contains("invalid duration"), "{every:?}: {out}");
+        }
     }
 }

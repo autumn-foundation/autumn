@@ -35,7 +35,8 @@ use crate::event::{
     BillingEvent, BillingEventKind, CheckoutSnapshot, InvoiceSnapshot, SubscriptionSnapshot,
 };
 use crate::model::{
-    Customer, DunningAttempt, DunningState, Invoice, Subscription, SubscriptionStatus,
+    Customer, DunningAttempt, DunningState, Invoice, Subscription, SubscriptionId,
+    SubscriptionStatus,
 };
 use crate::notify;
 use crate::store::{
@@ -189,7 +190,7 @@ impl Ctx<'_> {
     /// a user, and never by email.
     async fn checkout(&self, snapshot: &CheckoutSnapshot) -> Result<(), BillingError> {
         let store = self.service.store();
-        let own_row = match snapshot.local_customer_ref.as_deref() {
+        let own_row = match snapshot.local_customer_ref.as_ref() {
             Some(local_id) => store
                 .customer_by_id(local_id)
                 .await?
@@ -203,7 +204,7 @@ impl Ctx<'_> {
                 "🍂 Autumn Billing: checkout completed for a known customer"
             ),
             (None, Some(reference)) => tracing::warn!(
-                reference,
+                reference = %reference,
                 provider_customer_id = %snapshot.provider_customer_id,
                 "🍂 Autumn Billing: checkout reference does not match a local customer; not linked"
             ),
@@ -353,7 +354,10 @@ impl Ctx<'_> {
 
     /// Cancel every open dunning row of `subscription_id`. Compare-and-set,
     /// so a retry that settles the row at the same time is not overwritten.
-    async fn close_dunning_for(&self, subscription_id: &str) -> Result<(), BillingError> {
+    async fn close_dunning_for(
+        &self,
+        subscription_id: &SubscriptionId,
+    ) -> Result<(), BillingError> {
         let store = self.service.store();
         for row in store.open_dunning_for_subscription(subscription_id).await? {
             let mut closed = row.clone();
@@ -506,7 +510,7 @@ impl Ctx<'_> {
         {
             tracing::info!(
                 invoice_id = %invoice.id,
-                subscription_id,
+                subscription_id = %subscription_id,
                 status = subscription.status.as_str(),
                 "🍂 Autumn Billing: subscription ended; dunning not opened"
             );

@@ -24,8 +24,8 @@ use super::{
 };
 use crate::error::BillingError;
 use crate::model::{
-    Customer, DunningAttempt, DunningState, Invoice, InvoiceStatus, ProviderId, Subscription,
-    SubscriptionStatus,
+    Customer, CustomerId, DunningAttempt, DunningState, Invoice, InvoiceId, InvoiceStatus,
+    ProviderId, Subscription, SubscriptionId, SubscriptionStatus,
 };
 use crate::money::{Currency, Money, MoneyError};
 use crate::plan::PlanId;
@@ -212,7 +212,7 @@ fn bad_stored(kind: &str, value: &str) -> BillingError {
 impl CustomerRow {
     fn into_model(self) -> Customer {
         Customer {
-            id: self.id,
+            id: self.id.into(),
             user_id: self.user_id,
             provider: self.provider,
             provider_customer_id: ProviderId::new(self.provider_customer_id),
@@ -227,7 +227,7 @@ impl SubscriptionRow {
     fn from_upsert(id: String, created_at: Timestamp, upsert: SubscriptionUpsert) -> Self {
         Self {
             id,
-            customer_id: upsert.customer_id,
+            customer_id: upsert.customer_id.into(),
             provider_subscription_id: upsert.provider_subscription_id.as_str().to_owned(),
             provider_price_id: upsert.provider_price_id.map(|p| p.as_str().to_owned()),
             plan_id: upsert.plan_id.map(|p| p.as_str().to_owned()),
@@ -245,8 +245,8 @@ impl SubscriptionRow {
         let status = SubscriptionStatus::parse(&self.status)
             .ok_or_else(|| bad_stored("subscription status", &self.status))?;
         Ok(Subscription {
-            id: self.id,
-            customer_id: self.customer_id,
+            id: self.id.into(),
+            customer_id: self.customer_id.into(),
             provider_subscription_id: ProviderId::new(self.provider_subscription_id),
             provider_price_id: self.provider_price_id.map(ProviderId::new),
             plan_id: self.plan_id.map(PlanId::new),
@@ -277,7 +277,7 @@ impl InvoiceRow {
         }
         Ok(Self {
             id,
-            customer_id: upsert.customer_id,
+            customer_id: upsert.customer_id.into(),
             subscription_id,
             provider_invoice_id: upsert.provider_invoice_id.as_str().to_owned(),
             status: upsert.status.as_str().to_owned(),
@@ -298,9 +298,9 @@ impl InvoiceRow {
             .ok_or_else(|| bad_stored("invoice status", &self.status))?;
         let currency = Currency::new(&self.currency)?;
         Ok(Invoice {
-            id: self.id,
-            customer_id: self.customer_id,
-            subscription_id: self.subscription_id,
+            id: self.id.into(),
+            customer_id: self.customer_id.into(),
+            subscription_id: self.subscription_id.map(Into::into),
             provider_subscription_id: self.provider_subscription_id.map(ProviderId::new),
             provider_invoice_id: ProviderId::new(self.provider_invoice_id),
             status,
@@ -318,9 +318,9 @@ impl InvoiceRow {
 impl DunningRow {
     fn from_model(attempt: DunningAttempt) -> Self {
         Self {
-            invoice_id: attempt.invoice_id,
-            customer_id: attempt.customer_id,
-            subscription_id: attempt.subscription_id,
+            invoice_id: attempt.invoice_id.into(),
+            customer_id: attempt.customer_id.into(),
+            subscription_id: attempt.subscription_id.map(Into::into),
             attempt: attempt.attempt,
             next_attempt_at: to_naive(attempt.next_attempt_at),
             state: attempt.state.as_str().to_owned(),
@@ -332,9 +332,9 @@ impl DunningRow {
         let state = DunningState::parse(&self.state)
             .ok_or_else(|| bad_stored("dunning state", &self.state))?;
         Ok(DunningAttempt {
-            invoice_id: self.invoice_id,
-            customer_id: self.customer_id,
-            subscription_id: self.subscription_id,
+            invoice_id: self.invoice_id.into(),
+            customer_id: self.customer_id.into(),
+            subscription_id: self.subscription_id.map(Into::into),
             attempt: self.attempt,
             next_attempt_at: to_utc(self.next_attempt_at),
             state,
@@ -457,8 +457,11 @@ impl DbBillingStore {
                         .await
                         .optional()?;
                     let Some(current) = existing else {
-                        let row =
-                            SubscriptionRow::from_upsert(upsert.new_id.clone(), upsert.now, upsert);
+                        let row = SubscriptionRow::from_upsert(
+                            upsert.new_id.as_str().to_owned(),
+                            upsert.now,
+                            upsert,
+                        );
                         diesel::insert_into(billing_subscriptions::table)
                             .values(&row)
                             .execute(conn)
@@ -633,7 +636,7 @@ impl BillingStore for DbBillingStore {
                         .optional()?;
                     let Some(current) = existing else {
                         let row = CustomerRow {
-                            id: upsert.new_id,
+                            id: upsert.new_id.into(),
                             user_id: upsert.user_id,
                             provider: upsert.provider,
                             provider_customer_id: upsert.provider_customer_id.as_str().to_owned(),
@@ -732,7 +735,7 @@ impl BillingStore for DbBillingStore {
         })
     }
 
-    fn customer_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Customer>> {
+    fn customer_by_id<'a>(&'a self, id: &'a CustomerId) -> StoreFuture<'a, Option<Customer>> {
         Box::pin(async move {
             let mut conn = self.conn().await?;
             let row: Option<CustomerRow> = billing_customers::table
@@ -780,7 +783,7 @@ impl BillingStore for DbBillingStore {
 
     fn relink_customer<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a CustomerId,
         user_id: String,
         now: Timestamp,
     ) -> StoreFuture<'a, Option<Customer>> {
@@ -845,7 +848,10 @@ impl BillingStore for DbBillingStore {
         })
     }
 
-    fn subscription_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Subscription>> {
+    fn subscription_by_id<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+    ) -> StoreFuture<'a, Option<Subscription>> {
         Box::pin(async move {
             let mut conn = self.conn().await?;
             let row: Option<SubscriptionRow> = billing_subscriptions::table
@@ -881,7 +887,7 @@ impl BillingStore for DbBillingStore {
 
     fn subscriptions_for_customer<'a>(
         &'a self,
-        customer_id: &'a str,
+        customer_id: &'a CustomerId,
     ) -> StoreFuture<'a, Vec<Subscription>> {
         Box::pin(async move {
             let mut conn = self.conn().await?;
@@ -901,7 +907,7 @@ impl BillingStore for DbBillingStore {
 
     fn set_subscription_status<'a>(
         &'a self,
-        id: &'a str,
+        id: &'a SubscriptionId,
         status: SubscriptionStatus,
         now: Timestamp,
     ) -> StoreFuture<'a, Option<Subscription>> {
@@ -945,9 +951,12 @@ impl BillingStore for DbBillingStore {
                         .optional()?;
                     let Some(current) = existing else {
                         let row = InvoiceRow::from_upsert(
-                            upsert.new_id.clone(),
+                            upsert.new_id.as_str().to_owned(),
                             upsert.now,
-                            upsert.subscription_id.clone(),
+                            upsert
+                                .subscription_id
+                                .as_ref()
+                                .map(|id| id.as_str().to_owned()),
                             upsert
                                 .provider_subscription_id
                                 .as_ref()
@@ -974,8 +983,10 @@ impl BillingStore for DbBillingStore {
                         Guard::Stale | Guard::Tie => return Ok(Write::Stale(current)),
                     }
                     // `None` keeps the stored link.
-                    let subscription_id =
-                        upsert.subscription_id.clone().or(current.subscription_id);
+                    let subscription_id = upsert
+                        .subscription_id
+                        .clone()
+                        .or_else(|| current.subscription_id.map(SubscriptionId::from));
                     let provider_subscription_id = upsert
                         .provider_subscription_id
                         .as_ref()
@@ -984,7 +995,7 @@ impl BillingStore for DbBillingStore {
                     let row = InvoiceRow::from_upsert(
                         current.id.clone(),
                         to_utc(current.created_at),
-                        subscription_id,
+                        subscription_id.map(SubscriptionId::into_string),
                         provider_subscription_id,
                         upsert,
                     )?;
@@ -1003,7 +1014,7 @@ impl BillingStore for DbBillingStore {
     fn link_subscription<'a>(
         &'a self,
         provider_subscription_id: &'a ProviderId,
-        subscription_id: &'a str,
+        subscription_id: &'a SubscriptionId,
         now: Timestamp,
     ) -> StoreFuture<'a, ()> {
         Box::pin(async move {
@@ -1059,7 +1070,7 @@ impl BillingStore for DbBillingStore {
         })
     }
 
-    fn invoice_by_id<'a>(&'a self, id: &'a str) -> StoreFuture<'a, Option<Invoice>> {
+    fn invoice_by_id<'a>(&'a self, id: &'a InvoiceId) -> StoreFuture<'a, Option<Invoice>> {
         Box::pin(async move {
             let mut conn = self.conn().await?;
             let row: Option<InvoiceRow> = billing_invoices::table
@@ -1115,7 +1126,7 @@ impl BillingStore for DbBillingStore {
 
     fn dunning_by_invoice<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
     ) -> StoreFuture<'a, Option<DunningAttempt>> {
         Box::pin(async move {
             let mut conn = self.conn().await?;
@@ -1132,7 +1143,7 @@ impl BillingStore for DbBillingStore {
 
     fn claim_dunning_attempt<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
         attempt: i64,
         now: Timestamp,
     ) -> StoreFuture<'a, bool> {
@@ -1182,7 +1193,7 @@ impl BillingStore for DbBillingStore {
 
     fn open_dunning_for_subscription<'a>(
         &'a self,
-        subscription_id: &'a str,
+        subscription_id: &'a SubscriptionId,
     ) -> StoreFuture<'a, Vec<DunningAttempt>> {
         Box::pin(async move {
             let mut conn = self.conn().await?;
@@ -1206,7 +1217,7 @@ impl BillingStore for DbBillingStore {
 
     fn settle_dunning<'a>(
         &'a self,
-        invoice_id: &'a str,
+        invoice_id: &'a InvoiceId,
         expected_attempt: i64,
         from: &'a [DunningState],
         row: DunningAttempt,

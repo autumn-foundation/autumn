@@ -64,7 +64,8 @@ use autumn_web::prelude::*;
 use autumn_web::test::TestApp;
 use autumn_web::webhook_outbound::{
     OutboundWebhookPlugin, SqlOutboundWebhookStore, WebhookDelegate, WebhookDelegateExt,
-    WebhookOutboundManager, WebhookSubscription, WebhookSubscriptionStatus, deliver_webhook_job,
+    WebhookDeliveryId, WebhookOutboundManager, WebhookSubscription, WebhookSubscriptionStatus,
+    deliver_webhook_job,
 };
 use diesel_async::SimpleAsyncConnection as _;
 use serde::Serialize;
@@ -85,7 +86,7 @@ struct OrderEvent {
 /// delivery job of each delivery the dispatch hands off.
 async fn dispatch_and_deliver(
     state: &AppState,
-    handed_off: &Mutex<Vec<String>>,
+    handed_off: &Mutex<Vec<WebhookDeliveryId>>,
     from: u64,
     count: u64,
 ) -> usize {
@@ -156,7 +157,7 @@ fn main() {
             let target_url = format!("{RECEIVER}/hooks/{n}");
             store
                 .create_subscription(WebhookSubscription {
-                    id: format!("sub_{n}"),
+                    id: format!("sub_{n}").into(),
                     target_url,
                     event_topics: vec![(*topic).to_owned()],
                     secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw".to_owned(),

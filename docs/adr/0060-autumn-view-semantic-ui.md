@@ -211,6 +211,8 @@ flowchart TD
    not output. Step 1 keeps the tree under its own meter,
    `max_nodes × STRUCT_PER_NODE + 4 × max_output_bytes`, which no document
    inside the node and markup limits can reach (ADR 0025, amendment).
+   (Amendment 3 moves both suites to `crates/autumn-constela/tests/corpus.rs`
+   and `crates/autumn-constela/tests/constela_memory.rs`.)
 2. Add host-component resolution behind an explicit registry the app opts
    into.
 3. Lower Constela to autumn-view. A generic `element` subtree becomes a `Raw`
@@ -223,7 +225,8 @@ flowchart TD
 5. Document the divergence from upstream in `docs/guide/constela.md`.
 
 Steps 2 to 5 are built as amendment 1 below describes. It changes where step
-2's registry lives.
+2's registry lives. Amendment 2 folds the lowering into autumn-view's
+`constela` feature.
 
 ## How to prove it
 
@@ -270,15 +273,16 @@ Stop, or narrow the scope, if any of these holds:
 
 1. Is the native client a product commitment or an exploration? As an
    exploration, phase 1 stops after the headless renderer, and Tauri covers
-   desktop through the HTML backend.
+   desktop through the HTML backend. (Answered in amendment 3.)
 2. Must model-written UI render natively or be tested headlessly? If not,
    phase 2 does not happen.
 3. How does a native client authenticate an action: the session cookie and
-   a CSRF token, as the web does, or a bearer token?
+   a CSRF token, as the web does, or a bearer token? (Answered in
+   amendment 3.)
 4. Is autumn-view opt-in for views with more than one target, or the
-   long-term home of every view?
+   long-term home of every view? (Answered in amendment 3.)
 5. Does the web path move to out-of-band swaps now, or keep its `hx-target`
-   wiring until a screen needs two regions?
+   wiring until a screen needs two regions? (Answered in amendment 3.)
 
 ## Amendment 1 (2026-12-20): phase 2, steps 2 to 5
 
@@ -299,7 +303,9 @@ from `autumn_view_constela::` to `autumn_view::constela::`.
 That fold-in is a package cycle if autumn-web ever depends on autumn-view.
 So phase 1 step 8, the typed action route, does not go into autumn-web. It
 goes into autumn-view (behind a feature) or into a crate of its own. If it
-must live in autumn-web, this crate stays separate for good.
+must live in autumn-web, this crate stays separate for good. (Amendment 3
+moves the engine into autumn-constela, so the cycle no longer arises; step 8
+may live in autumn-web behind an optional feature.)
 
 ### Step 2: the registry lives in the lowering
 
@@ -393,6 +399,38 @@ with `422` and the same repair JSON as a validation fault.
 `docs/guide/constela.md` gains "Rendering through autumn-view" and "Where
 Autumn diverges from upstream".
 
+### The action path of a screen
+
+Every page used to post to one route, `/_view/action`. A generated page posts
+to its own route, so its allowlist decodes its actions and not the app's
+whole action set. A native client therefore needs each screen's action path.
+
+The server names it in the `autumn-view-action` response header
+(`autumn_view::wire::ACTION_PATH_HEADER`) on a screen it answers as JSON:
+`autumn-view-action: /generated/action`. A screen without the header posts
+to `autumn_view::DEFAULT_ACTION_PATH`, `/_view/action`, which is also the
+HTML renderer's default. The path is per screen: the client reads it with
+each screen it opens, and an action goes to the path of the screen it was
+pressed on, even if another screen loads while it is in flight. An action's
+answer carries no header, because it patches the screen it came from.
+
+A header, not an envelope around the body, because the screen's JSON stays a
+bare `View`: a client that predates the header still decodes every screen,
+and a fixture file is the tree the server sends. The client treats the value
+as untrusted input. It accepts a path on the same origin of at most 256
+bytes of visible ASCII that its HTTP client sends unchanged (one leading `/`,
+not `//`, no `\`, no fragment), and a screen that names anything else, or
+names a path twice, fails to load rather than post to a route the server did
+not mean.
+
+The header routes the client; it does not guard the server.
+`/_view/action` decodes the app's whole action set, which holds the generated
+page's `task.toggle` and `task.clear-done`, so a client that posts a
+generated action there (one that predates the header, or one behind a proxy
+that drops it) still changes the list and gets the hand-written page's
+regions back. Only `/generated/action` enforces an allowlist: it refuses an
+action its page does not offer, such as `task.delete`.
+
 ### Consequences
 
 - The crate, and `examples/view-tasks/web`, turn on autumn-web's `constela`
@@ -405,9 +443,134 @@ Autumn diverges from upstream".
   way; the module is 1.6 % of the crate's lines). The `test-features`
   `constela` leg stays: it keeps the generated-UI corpus in a lane of its own
   if the workspace stops unifying the feature.
-- The example serves `/generated` and `/generated/action`. The GPUI client
-  still posts to `/_view/action`, so it needs a per-page action path before
-  it can open `/generated`; that is deferred.
+- The example serves `/generated` and `/generated/action`. Both JSON
+  screens name their action path in `autumn-view-action`, so the GPUI client
+  opens `/generated` and runs its actions. Its CI smoke run draws
+  `fixtures/generated.json` beside `fixtures/screen.json`.
 - Not done here: regions supplied by a document, offers that pin field values,
   running a document's steps on the lowered path, and portals as web-only
   markup for the app to place.
+
+## Amendment 2 (2026-12-21): the lowering folds into autumn-view
+
+Status stays Proposed. Amendment 1 said the lowering would become an
+autumn-view feature once the ADR is accepted. The maintainers folded it in
+now, before acceptance. The crate was never published, so no user changes a
+dependency; amendment 1 above still describes the code as it was when it was
+written.
+
+- `crates/autumn-view-constela` is gone. Its code is
+  `crates/autumn-view/src/constela/`, behind
+  `constela = ["wire", "dep:autumn-web", "dep:thiserror"]`. Amendment 1 wrote
+  `["dep:autumn-web"]`; the lowering also counts the view's wire encoding and
+  builds its errors with thiserror, so the feature turns on `wire` and
+  thiserror too. It never needs `html`. autumn-web stays
+  `default-features = false, features = ["constela"]`.
+- Paths change from `autumn_view_constela::` to `autumn_view::constela::`.
+  The items and their behaviour are the same.
+- The request-path panic gate moves from the crate root to
+  `src/constela/mod.rs` and covers every submodule. autumn-view as a whole
+  denies `clippy::unwrap_used` outside tests.
+- autumn-web still never names autumn-view, so the feature is not a package
+  cycle. Phase 1 step 8 stays out of autumn-web for the same reason as
+  before. (Amendment 3 removes that reason.)
+- autumn-view gains its first dev-dependencies, for the moved tests: proptest,
+  and autumn-web with `constela` and `markdown`. They build only for
+  autumn-view's own tests, never for a crate that depends on it and never
+  into the GPUI client's lockfile, which is unchanged. They do make every
+  `cargo test -p autumn-view` build autumn-web: from an empty target
+  directory it took 70 s and 263 units, against 4 s for the std-only core
+  before; with autumn-web built, a rerun after an edit to autumn-view takes
+  about 1 s, as before. The workspace's `cargo test --workspace` builds
+  autumn-web anyway, so CI pays nothing more. autumn-web built with only
+  `constela` and `markdown` is not warning-clean, so `cargo test -p
+  autumn-view` prints autumn-web's warnings, and `cargo clippy -p autumn-view
+  --all-targets -- -D warnings` fails inside autumn-web, with or without
+  features, though it passed for the core before. The workspace clippy turns
+  on autumn-web's default features and is clean. To lint the crate alone, add
+  `--features autumn-web/default` (with `constela` or `--all-features`), or
+  lint the core with `--lib`. A `-p autumn-view` lane in CI would need the
+  same, so there is none. (Amendment 3 removes the autumn-web dev-dependency;
+  these build and lint facts no longer hold.)
+- `tests/boundary.rs` holds both boundary suites. It pins the dependency and
+  dev-dependency lists, the feature, autumn-web never naming autumn-view,
+  `View::Raw` being built in one place, the panic gate, no manifest naming
+  the old package, and a workspace member turning the feature on. The last
+  rule matters because the workspace clippy compiles the module's panic gate
+  only while some member enables the feature (`examples/view-tasks/web` does).
+
+## Amendment 3 (2026-12-21): the Constela engine is its own crate
+
+Status stays Proposed. Amendment 2 left autumn-view's `constela` feature
+depending on autumn-web, the framework, for one module of it. The graph had
+no cycle, but it was upside down: a low-level crate depended on the
+framework, so the framework could never use it, and phase 1 step 8 could not
+go in autumn-web. The maintainers' rule is that every dependency in the
+workspace forms a DAG, dev-dependencies included.
+
+### The layering
+
+- The Constela engine moves from `crates/autumn-web/src/constela/` to a new
+  published crate, `crates/autumn-constela`. The module tree, every item and
+  its behaviour are unchanged. autumn-web's `constela` feature turns it on
+  and re-exports it as `autumn_web::constela`, so every app, guide and
+  example keeps its paths. `ConstelaError` still answers `422` through
+  autumn-web's `AutumnError`.
+- The user-content Markdown sanitizer, which both autumn-web's `markdown`
+  feature and Constela's `markdown` node kind use, moves the same way into
+  `crates/autumn-rich-text`, re-exported at `autumn_web::markdown`. There is
+  still one sanitizer. autumn-constela's own `markdown` feature turns the
+  node kind on, and autumn-web's `markdown` feature forwards to it.
+- autumn-view's `constela` feature depends on autumn-constela. autumn-view
+  names autumn-web in no dependency table, normal, dev or build.
+- The graph is now `autumn-rich-text` ← `autumn-constela` ← `autumn-web`,
+  with `autumn-constela` ← `autumn-view` beside it. autumn-constela names
+  neither autumn-web nor autumn-view.
+
+### The rule, and the gates that hold it
+
+- autumn-view and autumn-constela never depend on autumn-web, in any
+  dependency table. autumn-constela never depends on autumn-view.
+- autumn-web may depend on autumn-view only as an optional `[dependencies]`
+  entry behind a non-default feature, never in a dev or build table, and its
+  `default` features never reach it. It does not depend on autumn-view today.
+- `crates/autumn-view/tests/boundary.rs`, `crates/autumn-constela/tests/boundary.rs`
+  and `crates/autumn-rich-text/tests/boundary.rs` hold each crate's edges.
+- `crates/autumn-cli/tests/integration/dependency_dag.rs` reads every
+  workspace member's manifest and fails on any cycle through normal, dev,
+  build or target dependencies.
+
+### Decisions on the open questions
+
+- autumn-view is opt-in, always, even if this ADR is accepted. autumn-web is
+  web-first and never requires autumn-view; it may depend on it only behind
+  an optional, non-default feature. None is added here. (Question 4.)
+- The native client is an exploration. The GPUI client stays an example
+  outside the workspace, with no product commitment. (Question 1.)
+- A native client authenticates an action with a bearer token. The web keeps
+  the session cookie and the CSRF layer. (Question 3.)
+- The web path keeps its `hx-target` wiring until a screen needs two
+  regions. (Question 5.)
+- Question 2 stays open.
+
+### Phase 1 step 8
+
+The typed action route can now live in autumn-web, behind an optional,
+non-default feature that depends on autumn-view. It answers htmx fragments or
+serialized region trees by `Accept`, and authenticates a native client with
+a bearer token. This records where step 8 would live; whether it is built
+is not decided here.
+
+### Consequences
+
+- A cold `cargo test -p autumn-view --no-run` builds 104 packages in about
+  15 s (17 s with `constela`) on a 4-core machine, against 263 packages and
+  75 s when autumn-view's dev-dependency was autumn-web, measured the same
+  way. `cargo clippy -p autumn-view --all-targets --all-features -- -D
+  warnings` passes on its own; it no longer needs `autumn-web/default`.
+- The workspace's `cargo test --workspace` unifies autumn-constela's
+  `markdown` feature on. The `test-features` `constela` leg runs
+  autumn-constela's suites alone, with `markdown` off and on, then
+  autumn-web's side.
+- autumn-web's `markdown` feature no longer names `ammonia`; it reaches it
+  through autumn-rich-text. The two new crates publish before autumn-web.

@@ -1113,7 +1113,7 @@ impl ImpersonationPolicy for SupportDesk {
         _ctx: &'a PolicyContext,
         target: &'a ImpersonationTarget,
     ) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { lookup_role(target.user_id()).await })
+        Box::pin(async move { lookup_role(target.user_id().as_str()).await })
     }
 }
 ```

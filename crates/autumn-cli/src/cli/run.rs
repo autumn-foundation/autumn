@@ -26,7 +26,7 @@ use super::plugin_args::{PluginSubcommands, run_plugin_index};
 use super::project_args::{AssetsCommands, ConfigCommands, CredentialsCommands};
 use super::run_generate::run_generate_command;
 use super::run_helpers::{
-    ApplyMode, db_retention_mode, or_exit, resolve_scaffold_plugins, run_deploy_command,
+    ApplyMode, db_retention_mode, or_fail, resolve_scaffold_plugins, run_deploy_command,
     run_deprecations_check, run_graph, run_plugin_check_command, run_release_command,
     run_replay_command, run_routes_command, run_task_command, wire_scaffold_plugins_into,
 };
@@ -117,11 +117,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             // database target is resolved.
             match &action {
                 Some(MigrateCommands::New { name }) => {
-                    migrate::versions::run_new(name);
+                    migrate::versions::run_new(name)?;
                     return Ok(());
                 }
                 Some(MigrateCommands::CheckCollisions) => {
-                    migrate::versions::run_check_collisions();
+                    migrate::versions::run_check_collisions()?;
                     return Ok(());
                 }
                 _ => {}
@@ -132,7 +132,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 (None, true) => migrate::MigrateTarget::ControlOnly,
                 (None, false) => migrate::MigrateTarget::All,
             };
-            migrate::run(&action, with_maintenance, &target, profile.as_deref(), wait);
+            migrate::run(&action, with_maintenance, &target, profile.as_deref(), wait)?;
         }
         Commands::Db(cmd) => match cmd {
             DbCommands::Pull {
@@ -383,11 +383,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             url,
             interval,
             iroh,
-        } => monitor::run(&or_exit(iroh::local_url(&url, &iroh)), interval),
+        } => monitor::run(&or_fail(iroh::local_url(&url, &iroh))?, interval),
         Commands::Export { url, output, iroh } => {
-            export::run(&or_exit(iroh::local_url(&url, &iroh)), &url, &output);
+            export::run(&or_fail(iroh::local_url(&url, &iroh))?, &url, &output);
         }
-        Commands::Iroh(command) => or_exit(iroh::run(command)),
+        Commands::Iroh(command) => or_fail(iroh::run(command))?,
         Commands::Data(DataCommands::Export {
             model,
             url,
@@ -454,7 +454,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 // Every `--with` name is resolved and version-checked before the scaffold
                 // writes a byte, so a typo or an incompatible plugin never leaves a
                 // half-built project behind.
-                let plugins = resolve_scaffold_plugins(&with, None);
+                let plugins = resolve_scaffold_plugins(&with, None)?;
                 starters::run(
                     &name,
                     &starter,
@@ -462,7 +462,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     yes,
                     generate::Flags::default(),
                 );
-                wire_scaffold_plugins_into(&name, &plugins);
+                wire_scaffold_plugins_into(&name, &plugins)?;
             } else {
                 let opts = new::GenerateOptions {
                     with_i18n,
@@ -477,9 +477,9 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 // contradictory request must fail first.
                 new::check_with_plugins(opts, with.len())
                     .map_err(|err| exit::Exit::failure(format!("Error: {err}")))?;
-                let plugins = resolve_scaffold_plugins(&with, Some(plugin::first_party_version()));
+                let plugins = resolve_scaffold_plugins(&with, Some(plugin::first_party_version()))?;
                 new::run(&name, opts);
-                wire_scaffold_plugins_into(&name, &plugins);
+                wire_scaffold_plugins_into(&name, &plugins)?;
             }
         }
 
@@ -589,7 +589,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 base_domain: base_domain.as_deref(),
                 identity,
                 session_cookie: session_cookie.as_deref(),
-            }),
+            })?,
             EdgeCommands::Ttfb {
                 edge: edge_url,
                 origin,
@@ -675,7 +675,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             dry_run,
             model: model.as_deref(),
         }),
-        Commands::Setup { force } => setup::run(force),
+        Commands::Setup { force } => setup::run(force)?,
         Commands::Sbom {
             manifest_path,
             output,
@@ -698,7 +698,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             no_default_features,
             filter_platform,
             expect_version,
-        }),
+        })?,
         Commands::Assets { action } => match action {
             AssetsCommands::Add { spec, url } => assets::run_add(&spec, url.as_deref()),
             AssetsCommands::List => assets::run_list(),
@@ -714,11 +714,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             mcp_path,
             ttl,
             profile,
-        }) => aeo::dns(base_url, mcp_path.as_deref(), ttl, profile.as_deref()),
+        }) => aeo::dns(base_url, mcp_path.as_deref(), ttl, profile.as_deref())?,
         Commands::SchemaOrg(sub) => match sub {
             SchemaOrgSubcommands::List { format } => schema_org::run_list(format),
             SchemaOrgSubcommands::Show { name, all, format } => {
-                schema_org::run_show(&name, all, format);
+                schema_org::run_show(&name, all, format)?;
             }
             SchemaOrgSubcommands::Audit {
                 targets,
@@ -951,8 +951,8 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 user_only,
             )?,
         },
-        Commands::Release(cmd) => run_release_command(cmd),
-        Commands::Deploy(cmd) => run_deploy_command(&cmd),
+        Commands::Release(cmd) => run_release_command(cmd)?,
+        Commands::Deploy(cmd) => run_deploy_command(&cmd)?,
         Commands::Token(cmd) => match cmd {
             TokenCommands::Issue {
                 principal_id,
@@ -975,7 +975,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             if let Some(sub) = subcommand {
                 match sub {
                     CheckSubcommands::Deprecations { package, bin } => {
-                        run_deprecations_check(package.as_deref(), bin.as_deref());
+                        run_deprecations_check(package.as_deref(), bin.as_deref())?;
                     }
                     CheckSubcommands::Patch { path } => {
                         return exit::Exit::check(patch_check::run(std::path::Path::new(&path)));
@@ -1051,6 +1051,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 online,
             });
         }
+        Commands::ConfigLoad => doctor::run_config_load(),
         Commands::I18n { action } => match action {
             I18nSubcommands::Check { format, strict } => {
                 let format = match format.as_str() {
@@ -1062,7 +1063,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         )).with_code(2));
                     }
                 };
-                i18n::run(i18n::I18nCheckOptions { format, strict });
+                i18n::run(i18n::I18nCheckOptions { format, strict })?;
             }
         },
         Commands::A11y { action } => match action {
@@ -1242,10 +1243,10 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 &sensitive_route,
                 &format,
                 (deny_experimental, no_routes),
-            );
+            )?;
         }
-        Commands::Generate(cmd) => run_generate_command(cmd, ApplyMode::Generate),
-        Commands::Destroy(cmd) => run_generate_command(cmd, ApplyMode::Destroy),
+        Commands::Generate(cmd) => run_generate_command(cmd, ApplyMode::Generate)?,
+        Commands::Destroy(cmd) => run_generate_command(cmd, ApplyMode::Destroy)?,
         Commands::Credentials(cmd) => match cmd {
             CredentialsCommands::Edit { env } => {
                 if let Err(e) = credentials::run_edit(&credentials::EditOptions { env }) {

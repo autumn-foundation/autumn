@@ -1,0 +1,13 @@
+### topic: t17.order.created
+                                                                                     QUERY PLAN                                                                                      
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using autumn_webhook_subscriptions_pkey on public.autumn_webhook_subscriptions  (cost=0.41..9683.41 rows=47468 width=235) (actual time=0.027..33.765 rows=47491 loops=1)
+   Output: id, target_url, event_topics, secret, status, consecutive_failures
+   Filter: (autumn_webhook_subscriptions.status = 'active'::text)
+   Rows Removed by Filter: 2509
+   Buffers: shared hit=50512
+ Query Identifier: -2946171383345462341
+ Planning Time: 0.008 ms
+ Execution Time: 35.457 ms
+(8 rows)
+

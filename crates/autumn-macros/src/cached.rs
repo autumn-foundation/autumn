@@ -41,7 +41,8 @@ use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, ItemFn, LitInt, LitStr, Token};
 
 pub struct CachedAttrs {
-    ttl: Option<String>,
+    /// `ttl = "5m"` in whole seconds, checked when the attribute is parsed.
+    ttl: Option<u64>,
     max: Option<usize>,
     result: bool,
     /// `key(tenant_id, page)` — build the cache key from these parameters only.
@@ -103,7 +104,9 @@ pub fn parse_cached_args(attr: TokenStream) -> syn::Result<CachedAttrs> {
     syn::meta::parser(|meta| {
         if meta.path.is_ident("ttl") {
             let value: LitStr = meta.value()?.parse()?;
-            result.ttl = Some(value.value());
+            let secs = autumn_macros_support::duration::parse_duration_secs(&value.value())
+                .map_err(|msg| syn::Error::new_spanned(&value, msg))?;
+            result.ttl = Some(secs);
             Ok(())
         } else if meta.path.is_ident("max") {
             result.max = Some(parse_max_value(&meta)?);
@@ -578,15 +581,7 @@ fn generate_cache_body(
 ) -> TokenStream {
     let ttl_expr = attrs.ttl.as_ref().map_or_else(
         || quote! { None },
-        |ttl| {
-            let ttl_str = ttl.clone();
-            quote! {
-                Some(
-                    ::autumn_web::task::parse_duration(#ttl_str)
-                        .expect(concat!("invalid duration in #[cached(ttl = \"", #ttl_str, "\")]"))
-                )
-            }
-        },
+        |ttl_secs| quote! { Some(::std::time::Duration::from_secs(#ttl_secs)) },
     );
 
     let max_expr = attrs.max.map_or_else(
@@ -810,7 +805,7 @@ mod tests {
     fn parse_ttl_only() {
         let tokens: TokenStream = quote! { ttl = "5m" };
         let attrs = parse_cached_args(tokens).unwrap();
-        assert_eq!(attrs.ttl.as_deref(), Some("5m"));
+        assert_eq!(attrs.ttl, Some(300));
         assert!(attrs.max.is_none());
         assert!(!attrs.result);
     }
@@ -819,9 +814,36 @@ mod tests {
     fn parse_all_attrs() {
         let tokens: TokenStream = quote! { ttl = "1h", max = 100, result };
         let attrs = parse_cached_args(tokens).unwrap();
-        assert_eq!(attrs.ttl.as_deref(), Some("1h"));
+        assert_eq!(attrs.ttl, Some(3_600));
         assert_eq!(attrs.max, Some(100));
         assert!(attrs.result);
+    }
+
+    #[test]
+    fn a_malformed_ttl_is_rejected_when_the_attribute_is_parsed() {
+        for ttl in ["1 hour", "5", "0s", "5x", ""] {
+            let err = parse_cached_args(quote! { ttl = #ttl })
+                .err()
+                .unwrap_or_else(|| panic!("{ttl:?} must be rejected"));
+            assert!(
+                err.to_string().contains("invalid duration"),
+                "{ttl:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn ttl_is_resolved_to_seconds_at_expansion() {
+        let out = cached_macro(
+            quote! { ttl = "2m" },
+            quote! { fn answer(n: u32) -> u32 { n } },
+        )
+        .to_string();
+        assert!(
+            out.contains("Some (:: std :: time :: Duration :: from_secs (120u64))"),
+            "{out}"
+        );
+        assert!(!out.contains("parse_duration"), "{out}");
     }
 
     #[test]
@@ -1204,7 +1226,7 @@ mod tests {
         let tokens: TokenStream = quote! { ttl = "5m", reads(crate::models::Post) };
         let attrs = parse_cached_args(tokens).unwrap();
         assert_eq!(attrs.reads.len(), 1);
-        assert_eq!(attrs.ttl.as_deref(), Some("5m"));
+        assert_eq!(attrs.ttl, Some(300));
     }
 
     #[test]

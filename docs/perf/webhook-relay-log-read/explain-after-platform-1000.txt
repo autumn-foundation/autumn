@@ -1,0 +1,50 @@
+shape=platform N=1000 first relay ids=186
+PREPARE log_by_id(text) AS SELECT id, subscription_id, topic, payload, request_headers, response_status, response_body, elapsed_ms, attempt, max_attempts, is_dlq, last_error, logged_at FROM autumn_webhook_deliveries WHERE id = $1;
+PREPARE
+SET plan_cache_mode = force_generic_plan;
+SET
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS) EXECUTE log_by_id('6b1790cf-59ec-47f9-9524-dd9f4a0bce41');
+                                                                            QUERY PLAN                                                                             
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using autumn_webhook_deliveries_pkey on public.autumn_webhook_deliveries  (cost=0.42..8.44 rows=1 width=915) (actual time=0.227..0.227 rows=0 loops=1)
+   Output: id, subscription_id, topic, payload, request_headers, response_status, response_body, elapsed_ms, attempt, max_attempts, is_dlq, last_error, logged_at
+   Index Cond: (autumn_webhook_deliveries.id = $1)
+   Buffers: shared read=3
+ Settings: plan_cache_mode = 'force_generic_plan'
+ Query Identifier: 636216280529963522
+ Planning:
+   Buffers: shared hit=169
+ Planning Time: 0.759 ms
+ Execution Time: 0.271 ms
+(10 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS) EXECUTE log_by_id('564bda18-9274-e172-4ee4-7023485049ed');
+                                                                            QUERY PLAN                                                                             
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using autumn_webhook_deliveries_pkey on public.autumn_webhook_deliveries  (cost=0.42..8.44 rows=1 width=915) (actual time=0.136..0.137 rows=1 loops=1)
+   Output: id, subscription_id, topic, payload, request_headers, response_status, response_body, elapsed_ms, attempt, max_attempts, is_dlq, last_error, logged_at
+   Index Cond: (autumn_webhook_deliveries.id = $1)
+   Buffers: shared hit=1 read=3
+ Settings: plan_cache_mode = 'force_generic_plan'
+ Query Identifier: 636216280529963522
+ Planning Time: 0.007 ms
+ Execution Time: 0.146 ms
+(8 rows)
+
+PREPARE logs_by_ids(text[]) AS SELECT id, subscription_id, topic, payload, request_headers, response_status, response_body, elapsed_ms, attempt, max_attempts, is_dlq, last_error, logged_at FROM autumn_webhook_deliveries WHERE id = ANY($1);
+PREPARE
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS) EXECUTE logs_by_ids(ARRAY[<186 ids>]::text[]);
+                                                                              QUERY PLAN                                                                               
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using autumn_webhook_deliveries_pkey on public.autumn_webhook_deliveries  (cost=0.42..84.42 rows=10 width=915) (actual time=17.266..17.267 rows=0 loops=1)
+   Output: id, subscription_id, topic, payload, request_headers, response_status, response_body, elapsed_ms, attempt, max_attempts, is_dlq, last_error, logged_at
+   Index Cond: (autumn_webhook_deliveries.id = ANY ($1))
+   Buffers: shared hit=304 read=257
+ Settings: plan_cache_mode = 'force_generic_plan'
+ Query Identifier: 8910206992221792097
+ Planning:
+   Buffers: shared hit=55 read=1
+ Planning Time: 0.567 ms
+ Execution Time: 17.312 ms
+(10 rows)
+
