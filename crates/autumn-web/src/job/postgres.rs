@@ -402,9 +402,7 @@ pub fn stale_requeue_cap_ms(state: &AppState) -> i64 {
     let cap = state
         .extension::<JobMaxBackoff>()
         .map_or(crate::backoff::DEFAULT_JOB_MAX_BACKOFF_MS, |cap| cap.0);
-    i64::try_from(cap)
-        .unwrap_or(i64::MAX)
-        .min(PG_MAX_RELATIVE_DELAY_MS)
+    pg_interval_ms(cap)
 }
 
 /// [`job_retry_delay_ms`] for a durable SQL row, whose columns are signed.
@@ -471,6 +469,16 @@ pub(super) enum PgDueAt {
 /// both limits for as long as this code exists.
 #[cfg(feature = "db")]
 pub(super) const PG_MAX_RELATIVE_DELAY_MS: i64 = i64::MAX / 1_000_000;
+
+/// A millisecond count that Postgres can multiply into an interval and add to
+/// or subtract from `NOW()`. A larger count becomes
+/// [`PG_MAX_RELATIVE_DELAY_MS`], which is forever in practice.
+#[cfg(feature = "db")]
+pub(super) fn pg_interval_ms(ms: u64) -> i64 {
+    i64::try_from(ms)
+        .unwrap_or(i64::MAX)
+        .min(PG_MAX_RELATIVE_DELAY_MS)
+}
 
 /// Resolves the [`PgDueAt`] a Postgres enqueue should use.
 ///
@@ -556,7 +564,7 @@ pub(super) async fn pg_insert_job(
         AutumnError::internal_server_error_msg(format!("serialize job payload: {e}"))
     })?;
     let unique_ttl_ms = match constraints.unique_window {
-        Some(JobUniquenessWindow::TtlMs(ms)) => Some(i64::try_from(ms).unwrap_or(i64::MAX)),
+        Some(JobUniquenessWindow::TtlMs(ms)) => Some(pg_interval_ms(ms)),
         _ => None,
     };
     let has_unique_key = constraints.unique_key.is_some();

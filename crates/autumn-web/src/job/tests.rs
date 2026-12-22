@@ -98,6 +98,8 @@ use super::postgres::record_pg_row_cancel_after_ack;
 use super::postgres::record_pg_row_lifecycle_ack_result;
 #[cfg(feature = "db")]
 use super::postgres::sql_row_retry_delay_ms;
+#[cfg(all(feature = "postgres", not(feature = "sqlite")))]
+use super::postgres::{PG_MAX_RELATIVE_DELAY_MS, pg_interval_ms};
 use super::queues::DEFAULT_QUEUE;
 #[cfg(feature = "redis")]
 use super::queues::QueueLimits;
@@ -122,13 +124,14 @@ use super::redis_records::claim_redis_record;
 #[cfg(feature = "redis")]
 use super::redis_records::{
     REDIS_CONCURRENCY_REQUEUE_DELAY_MS, REDIS_DEFERRED_SCORE_BASE,
-    REDIS_DELAYED_PROMOTION_MAX_INTERVAL_MS, REDIS_UNIQUE_LOCK_TTL_BACKSTOP_MS, RedisClient,
-    RedisFailureAction, RedisJobRecord, RedisMaintenanceThrottle, RedisStaleRecovery,
-    RedisWorkerConfig, encode_redis_record, now_unix_ms, prepare_redis_failure_action,
-    prepare_redis_panic_dead_letter, recover_stale_redis_record, redis_concurrency_counter_key,
-    redis_queue_key, redis_record_key, redis_release_unique_on_settle, redis_requeue_unique_action,
-    redis_retry_promotion_interval_ms, redis_running_lock_ttl_ms, redis_unique_lock_key,
-    redis_unique_lock_ttl_ms, redis_worker_idle_sleep,
+    REDIS_DELAYED_PROMOTION_MAX_INTERVAL_MS, REDIS_MAX_UNIQUE_WINDOW_MS,
+    REDIS_UNIQUE_LOCK_TTL_BACKSTOP_MS, RedisClient, RedisFailureAction, RedisJobRecord,
+    RedisMaintenanceThrottle, RedisStaleRecovery, RedisWorkerConfig, encode_redis_record,
+    now_unix_ms, prepare_redis_failure_action, prepare_redis_panic_dead_letter,
+    recover_stale_redis_record, redis_concurrency_counter_key, redis_queue_key, redis_record_key,
+    redis_release_unique_on_settle, redis_requeue_unique_action, redis_retry_promotion_interval_ms,
+    redis_running_lock_ttl_ms, redis_unique_lock_key, redis_unique_lock_ttl_ms,
+    redis_worker_idle_sleep,
 };
 #[cfg(feature = "redis")]
 use super::redis_worker::{
@@ -3705,6 +3708,11 @@ fn redis_unique_lock_ttl_uses_window_ttl_or_crash_backstop() {
         5_000
     );
     assert_eq!(
+        redis_unique_lock_ttl_ms(Some(JobUniquenessWindow::TtlMs(u64::MAX))),
+        REDIS_MAX_UNIQUE_WINDOW_MS,
+        "capped so SET PX accepts it"
+    );
+    assert_eq!(
         redis_unique_lock_ttl_ms(Some(JobUniquenessWindow::Running)),
         REDIS_UNIQUE_LOCK_TTL_BACKSTOP_MS
     );
@@ -6726,6 +6734,14 @@ mod pg {
             pg_due_from(Some(Duration::from_secs(u64::MAX)), None),
             PgDueAt::Absolute(Timestamp::MAX)
         );
+    }
+
+    #[test]
+    fn pg_interval_ms_caps_a_count_postgres_cannot_store() {
+        assert_eq!(pg_interval_ms(60_000), 60_000);
+        for huge in [213_000_000_000_000, u64::MAX] {
+            assert_eq!(pg_interval_ms(huge), PG_MAX_RELATIVE_DELAY_MS);
+        }
     }
 
     /// A sub-millisecond remainder must round up, never down: truncating
