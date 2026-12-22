@@ -2066,6 +2066,12 @@ jobs:
         # with nothing run — and it is the only place the SQLite arms execute.
         run: cargo xtask sqlite admin-plugin
 
+      - name: Run the billing mirror suite under sqlite
+        # Issue #4144. The store contract and its concurrency properties, which
+        # `Test (Docker)` runs on Postgres, on a SQLite file. The pass count is
+        # checked, because `-- --ignored` exits 0 when no test matches.
+        run: cargo xtask sqlite billing
+
       - name: Run the autumn-cli declarative-schema suite under sqlite
         # Issue #1975. The SQLite arm of `autumn schema` (`schema pull`
         # introspection, `schema migrate`, the recreate emitter) compiles only

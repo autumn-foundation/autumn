@@ -81,6 +81,22 @@ async fn concurrent_ties_are_reported_once_on_postgres() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker (testcontainers)"]
+async fn concurrent_writes_to_distinct_rows_succeed_on_postgres() {
+    let (pool, _container) = setup().await;
+    let store = std::sync::Arc::new(DbBillingStore::new(pool));
+    store_contract::concurrent_writes_to_distinct_rows_succeed(store).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker (testcontainers)"]
+async fn concurrent_customers_of_one_user_converge_on_postgres() {
+    let (pool, _container) = setup().await;
+    let store = std::sync::Arc::new(DbBillingStore::new(pool));
+    store_contract::concurrent_customers_of_one_user_converge(store).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker (testcontainers)"]
 async fn migrations_are_idempotent_and_revertible() {
     let (url, _container) = start_postgres().await;
     migrate(&url).await;

@@ -2,8 +2,8 @@
 //!
 //! Every property is one `pub async fn` over `&dyn BillingStore`, so the
 //! same suite runs against `MemoryBillingStore` here and against
-//! `DbBillingStore` in `tests/mirror_db.rs` (which includes this file by
-//! path). Each property uses its own id prefix, so the whole suite can run
+//! `DbBillingStore` in `tests/mirror_db.rs` (Postgres) and
+//! `tests/mirror_sqlite.rs` (`SQLite`), which include this file by path. Each property uses its own id prefix, so the whole suite can run
 //! on one shared store through [`run_contract`].
 //!
 //! Ids are fixed strings: the store never mints ids.
@@ -15,8 +15,8 @@ use std::time::Duration;
 use autumn_billing::model::{DunningAttempt, DunningState, InvoiceStatus};
 use autumn_billing::store::{CustomerUpsert, EventClaim, InvoiceUpsert, SubscriptionUpsert};
 use autumn_billing::{
-    BillingStore, Currency, CustomerId, InvoiceId, MemoryBillingStore, Money, PlanId, ProviderId,
-    SubscriptionId, SubscriptionStatus,
+    BillingError, BillingStore, Currency, CustomerId, InvoiceId, MemoryBillingStore, Money, PlanId,
+    ProviderId, SubscriptionId, SubscriptionStatus,
 };
 use autumn_web::time::Timestamp;
 
@@ -535,8 +535,8 @@ pub async fn subscription_tie_check_reports_a_same_instant_tie(store: &dyn Billi
 
 /// Concurrent same-instant writers with different statuses. Exactly one write
 /// is applied and the others return `Tie`. No call returns an error. The
-/// memory store is mutex-atomic, so it checks the contract only. The Postgres
-/// run checks the race.
+/// memory store is mutex-atomic, so it checks the contract only. The database
+/// runs check the race.
 pub async fn subscription_concurrent_ties_are_reported_once(
     store: std::sync::Arc<dyn BillingStore>,
 ) {
@@ -579,6 +579,139 @@ pub async fn subscription_concurrent_ties_are_reported_once(
             let ties = writes.iter().filter(|w| w.is_tie()).count();
             assert_eq!((applied, ties), (1, 3), "round {round} run {n}: {writes:?}");
         }
+    }
+}
+
+/// Writers in one burst of the concurrency properties. More than a small
+/// pool holds, so writers also queue for a connection.
+const BURST: usize = 8;
+
+/// Run `write(n)` for each `n` of one burst at once. Every call must succeed.
+async fn burst<F, T>(what: &str, write: impl Fn(usize) -> F) -> Vec<T>
+where
+    F: Future<Output = Result<T, BillingError>> + Send + 'static,
+    T: Send + 'static,
+{
+    let tasks: Vec<_> = (0..BURST).map(|n| tokio::spawn(write(n))).collect();
+    let mut done = Vec::new();
+    let mut errors = Vec::new();
+    for task in tasks {
+        match task.await.unwrap() {
+            Ok(value) => done.push(value),
+            Err(err) => errors.push(err.to_string()),
+        }
+    }
+    assert!(errors.is_empty(), "{what}: {errors:?}");
+    done
+}
+
+/// Concurrent writes to different rows all succeed. No two calls of a burst
+/// touch the same row, so a failure is a lock error of the store.
+pub async fn concurrent_writes_to_distinct_rows_succeed(store: std::sync::Arc<dyn BillingStore>) {
+    // Each round is a new race, on new rows.
+    for round in 0..5 {
+        let prefix = move |n: usize| format!("burst-{round}-{n}");
+        let cust = move |n: usize| format!("{}-cust", prefix(n));
+
+        let s = store.clone();
+        burst("upsert_customer", move |n| {
+            let s = s.clone();
+            async move {
+                let provider_id = format!("cus_{}", prefix(n));
+                s.upsert_customer(CustomerUpsert::new(cust(n), "stripe", provider_id, at(0)))
+                    .await
+            }
+        })
+        .await;
+
+        let s = store.clone();
+        burst("relink_customer", move |n| {
+            let s = s.clone();
+            async move {
+                s.relink_customer(&cust(n).into(), format!("user-{}", prefix(n)), at(1))
+                    .await
+            }
+        })
+        .await;
+
+        let s = store.clone();
+        burst("upsert_invoice", move |n| {
+            let s = s.clone();
+            async move {
+                let mut invoice =
+                    invoice_upsert(&prefix(n), &cust(n), "k", InvoiceStatus::Open, 100);
+                invoice.provider_subscription_id = Some(format!("sub_{}_k", prefix(n)).into());
+                s.upsert_invoice(invoice).await
+            }
+        })
+        .await;
+
+        let s = store.clone();
+        burst("upsert_subscription", move |n| {
+            let s = s.clone();
+            async move {
+                let active = SubscriptionStatus::Active;
+                s.upsert_subscription(sub_upsert(&prefix(n), &cust(n), "k", active, 100))
+                    .await
+            }
+        })
+        .await;
+
+        let s = store.clone();
+        burst("link_subscription", move |n| {
+            let s = s.clone();
+            async move {
+                let provider_id = ProviderId::new(format!("sub_{}_k", prefix(n)));
+                let id = format!("{}-sub-k-100", prefix(n)).into();
+                s.link_subscription(&provider_id, &id, at(101)).await
+            }
+        })
+        .await;
+
+        let s = store.clone();
+        burst("upsert_dunning", move |n| {
+            let s = s.clone();
+            async move {
+                let row = dunning(&prefix(n), "k-100", 1, 200, DunningState::Exhausted);
+                s.upsert_dunning(row).await
+            }
+        })
+        .await;
+
+        for n in 0..BURST {
+            let invoice = store
+                .invoice_by_id(&format!("{}-inv-k-100", prefix(n)).into())
+                .await
+                .unwrap()
+                .expect("invoice is stored");
+            assert_eq!(
+                invoice.subscription_id,
+                Some(format!("{}-sub-k-100", prefix(n)).into())
+            );
+        }
+    }
+}
+
+/// Concurrent checkouts of one user, each with a new provider customer. One
+/// row is stored and every call returns it.
+pub async fn concurrent_customers_of_one_user_converge(store: std::sync::Arc<dyn BillingStore>) {
+    for round in 0..5 {
+        let s = store.clone();
+        let customers = burst("upsert_customer", move |n| {
+            let s = s.clone();
+            async move {
+                let id = format!("one-user-{round}-{n}");
+                let provider_id = format!("cus_{id}");
+                let upsert = CustomerUpsert::new(id, "stripe", provider_id, at(0))
+                    .with_user(format!("one-user-{round}"));
+                s.upsert_customer(upsert).await
+            }
+        })
+        .await;
+        assert!(
+            customers.iter().all(|c| c.id == customers[0].id),
+            "{customers:?}"
+        );
     }
 }
 
@@ -1783,6 +1916,18 @@ mod memory {
     async fn concurrent_ties_are_reported_once() {
         let store = std::sync::Arc::new(MemoryBillingStore::new());
         super::subscription_concurrent_ties_are_reported_once(store).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn concurrent_writes_to_distinct_rows_succeed() {
+        let store = std::sync::Arc::new(MemoryBillingStore::new());
+        super::concurrent_writes_to_distinct_rows_succeed(store).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn concurrent_customers_of_one_user_converge() {
+        let store = std::sync::Arc::new(MemoryBillingStore::new());
+        super::concurrent_customers_of_one_user_converge(store).await;
     }
 
     #[tokio::test]

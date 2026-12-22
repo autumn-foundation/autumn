@@ -270,6 +270,10 @@ const SANDBOX_SQLITE: &[Run] = &[
     exit(
         "cargo llvm-cov --no-report -p autumn-admin-plugin --features autumn-web/sqlite --test custom_admin_model -- --ignored",
     ),
+    // Issue #4144: the billing mirror on SQLite. No Docker.
+    exit(
+        "cargo llvm-cov --no-report -p autumn-billing --features autumn-web/sqlite --test mirror_sqlite -- --ignored",
+    ),
     // The `jwt` and `push` feature-off code: the boot checks and the
     // fail-closed jwt tenancy arm. autumn-cli builds autumn-web without
     // `jwt`, so the `db-ignored` lane instruments that code but runs none
