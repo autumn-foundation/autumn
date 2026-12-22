@@ -707,11 +707,14 @@ pub fn run(opts: &VerdictOptions<'_>) -> i32 {
             "autumn canary verdict --by-route: {worst} (significance {} overall)",
             report.significance
         );
-        crate::canary::run_rollback(&crate::canary::RollbackOptions {
-            reason: Some(&reason),
-            requested_by: Some("autumn canary verdict"),
-            flag_file: opts.flag_file,
-        });
+        return crate::canary::rollback_or_report(
+            &crate::canary::RollbackOptions {
+                reason: Some(&reason),
+                requested_by: Some("autumn canary verdict"),
+                flag_file: opts.flag_file,
+            },
+            super::EXIT_SLOWER,
+        );
     }
     super::EXIT_SLOWER
 }
