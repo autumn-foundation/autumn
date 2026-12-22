@@ -50,6 +50,11 @@ the web stack, such as a native client or a background tool, depends on
 - `render_user_content_html_bounded(source, max_html_bytes)` returns
   `HtmlTooLarge` when the HTML before sanitizing exceeds `max_html_bytes`. Use
   it when you have your own size budget.
+- `render_user_content_html_metered(source, max_html_bytes, max_nodes)` also
+  bounds the memory the render uses while it works. Dense markup, such as
+  `*a* *a* *a*`, makes the parser and the sanitizer hold a node for each byte
+  or two, at about 200 bytes for each node. A byte limit does not bound that.
+  Past `max_nodes` it returns `UserContentError::TooManyNodes`.
 
 ```rust
 use autumn_web::markdown::render_user_content;

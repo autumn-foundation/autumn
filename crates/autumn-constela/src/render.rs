@@ -64,6 +64,9 @@ pub struct RenderLimits {
     /// Maximum view-tree nesting, counting component expansions. Default 128.
     pub max_depth: usize,
     /// Maximum number of nodes rendered in total. Default 50 000.
+    ///
+    /// Also the most Markdown nodes one `markdown` node may make, when it is
+    /// over 50 000. A lower value does not lower that limit.
     pub max_nodes: usize,
     /// Maximum iterations of a single `each`. Default 5 000.
     pub max_each_items: usize,
@@ -103,6 +106,16 @@ impl Default for RenderLimits {
 /// comparison of two large values is one node, so the node count alone does
 /// not bound the work. A dispatch uses the default.
 const FUEL_PER_NODE: u64 = 320;
+
+/// The Markdown nodes that one `markdown` node may always make: the default
+/// [`RenderLimits::max_nodes`].
+///
+/// The parser and the sanitizer each hold a tree of these while the node
+/// renders, about 200 bytes for each, and no byte limit bounds that. A higher
+/// `max_nodes` raises the limit. A lower one does not reduce it, because it
+/// counts view nodes, and an ordinary text can have more Markdown nodes than a
+/// small view has nodes.
+const MARKDOWN_NODES: usize = 50_000;
 
 /// The fuel that `limits` allow. `u64::MAX` turns metering off.
 pub fn fuel_for(limits: &RenderLimits) -> u64 {
@@ -572,7 +585,8 @@ impl<'a> Evaluator<'a> {
         // otherwise build the whole HTML string first.
         self.output.check(source.len(), path)?;
         self.budget.burn_scan(source.len(), path)?;
-        let rendered = render_markdown(&source, self.output.remaining(), path)?;
+        let max_nodes = self.ctx.limits.max_nodes.max(MARKDOWN_NODES);
+        let rendered = render_markdown(&source, self.output.remaining(), max_nodes, path)?;
         self.spend(rendered.len(), path)?;
         if !rendered.is_empty() {
             self.tree
@@ -1242,10 +1256,16 @@ fn element_bytes(element: &Element) -> usize {
 /// allowlist Autumn's user-submitted rich text goes through.
 ///
 /// `max_html` bounds the intermediate HTML. A small source cannot build a
-/// large string before the output meter sees it.
+/// large string before the output meter sees it. `max_nodes` bounds the trees
+/// that the parser and the sanitizer build.
 #[cfg(feature = "markdown")]
-fn render_markdown(source: &str, max_html: usize, path: Path<'_>) -> Result<String, ConstelaError> {
-    autumn_rich_text::render_user_content_html_bounded(source, max_html).map_err(|err| {
+fn render_markdown(
+    source: &str,
+    max_html: usize,
+    max_nodes: usize,
+    path: Path<'_>,
+) -> Result<String, ConstelaError> {
+    autumn_rich_text::render_user_content_html_metered(source, max_html, max_nodes).map_err(|err| {
         ConstelaError::Render(Diagnostic::new(
             path.to_string(),
             codes::RENDER_LIMIT,
@@ -1265,9 +1285,10 @@ fn render_markdown(source: &str, max_html: usize, path: Path<'_>) -> Result<Stri
 const fn render_markdown(
     source: &str,
     max_html: usize,
+    max_nodes: usize,
     path: Path<'_>,
 ) -> Result<String, ConstelaError> {
-    let _ = (source, max_html, path);
+    let _ = (source, max_html, max_nodes, path);
     Ok(String::new())
 }
 
@@ -1423,6 +1444,30 @@ mod tests {
             let err = render_fuel(&source, 0, 100).expect_err("1 024 units of scan");
             assert!(err.diagnostics()[0].message.contains("fuel"), "{kind}");
         }
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn a_markdown_node_has_a_node_limit_that_max_nodes_only_raises() {
+        let source = format!(
+            r#"{{"version":"1.0","view":{{"kind":"markdown","content":{{"expr":"lit","value":"{}"}}}}}}"#,
+            "*a* ".repeat(20_000)
+        );
+        let small = r#"{"version":"1.0","view":{"kind":"markdown",
+          "content":{"expr":"lit","value":"- *a*\n- *b*\n"}}}"#;
+        let render = |source: &str, max_nodes| {
+            let document =
+                crate::Document::parse(source, &crate::Limits::default()).expect("valid");
+            let mut ctx = RenderContext::default();
+            ctx.limits.max_nodes = max_nodes;
+            document.render(&ctx)
+        };
+        let err = render(&source, 50_000).expect_err("about 80 000 nodes");
+        assert_eq!(err.diagnostics()[0].code, codes::RENDER_LIMIT);
+        assert_eq!(err.diagnostics()[0].path, "view");
+        assert!(err.diagnostics()[0].message.contains("50000 nodes"));
+        assert!(render(&source, 100_000).is_ok());
+        assert!(render(small, 1).is_ok());
     }
 
     #[test]
