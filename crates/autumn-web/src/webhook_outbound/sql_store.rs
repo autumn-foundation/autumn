@@ -24,6 +24,12 @@ use crate::{AutumnError, AutumnResult};
 /// The newest DLQ logs that `get_dlq_logs` reads.
 const DLQ_READ_LIMIT: usize = 1_000;
 
+/// Ids per statement in `get_delivery_logs_by_id` on Postgres. A relay asks
+/// for one id per subscription of the topic; the chunk only bounds the array
+/// of a very wide fan-out.
+#[cfg(not(feature = "sqlite"))]
+const LOG_READ_CHUNK: usize = 10_000;
+
 /// Consecutive failures that move an active subscription to `Failed`.
 /// The in-memory store uses the same limit.
 const FAILURE_LIMIT: i32 = 50;
@@ -696,6 +702,61 @@ impl OutboundWebhookHandler for SqlOutboundWebhookStore {
             .map_err(|error| db_error("log read", &error))?
             .map(LogRow::into_log)
             .transpose()
+        })
+    }
+
+    #[allow(
+        clippy::type_complexity,
+        reason = "the boxed-future shape every method of the trait spells out"
+    )]
+    fn get_delivery_logs_by_id<'a>(
+        &'a self,
+        ids: &'a [WebhookDeliveryId],
+    ) -> Pin<
+        Box<
+            dyn Future<Output = AutumnResult<HashMap<WebhookDeliveryId, WebhookDeliveryLog>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            let mut logs = HashMap::new();
+            if ids.is_empty() {
+                return Ok(logs);
+            }
+            // Postgres reads the logs in one `= ANY($1)` statement per chunk.
+            // SQLite reads them one by one: it has no array bind, and an
+            // in-process read costs no round trip.
+            crate::backend_select! {
+                pg => {
+                    let mut conn = self.conn().await?;
+                    for chunk in ids.chunks(LOG_READ_CHUNK) {
+                        let keys: Vec<&str> = chunk.iter().map(WebhookDeliveryId::as_str).collect();
+                        let rows = cached(
+                            diesel::sql_query(format!(
+                                "SELECT {LOG_COLUMNS} FROM autumn_webhook_deliveries \
+                                 WHERE id = ANY($1)"
+                            ))
+                            .bind::<diesel::sql_types::Array<Text>, _>(keys),
+                        )
+                        .load::<LogRow>(&mut conn)
+                        .await
+                        .map_err(|error| db_error("log read", &error))?;
+                        for row in rows {
+                            let log = row.into_log()?;
+                            logs.insert(log.id.clone(), log);
+                        }
+                    }
+                },
+                sqlite => {
+                    for id in ids {
+                        if let Some(log) = self.get_delivery_log(id).await? {
+                            logs.insert(id.clone(), log);
+                        }
+                    }
+                },
+            }
+            Ok(logs)
         })
     }
 
