@@ -48,7 +48,7 @@ use crate::backend::{
 };
 use crate::error::{SearchError, SearchResult};
 use crate::source::DocumentSource;
-use crate::text::query_tokens;
+use crate::text::{query_tokens, spaced_words};
 
 type RuntimePool = Pool<autumn_web::RuntimeConnection>;
 
@@ -554,6 +554,9 @@ impl PostgresSearchStore {
                 // the validated definition rather than from the document: a
                 // hand-built document, or a third-party `DocumentSource`, can carry
                 // any `char`. A field the index does not declare is skipped.
+                //
+                // The value goes in as `spaced_words`, as the query text does in
+                // `keyword_search`: the two must be split the same way to match.
                 let mut vector_sql = String::new();
                 for field in &document.document.fields {
                     let Some(weight) = definition.weight_of(field.name) else {
@@ -572,7 +575,7 @@ impl PostgresSearchStore {
                         vector_sql,
                         "setweight(to_tsvector($2::text::regconfig, {field_value_param}), '{weight}')"
                     );
-                    binds.push(Bound::Text(field.value.clone()));
+                    binds.push(Bound::Text(spaced_words(&field.value)));
                     next_param = next_param.saturating_add(1);
                 }
                 if vector_sql.is_empty() {
@@ -1467,7 +1470,7 @@ impl SearchBackend for PostgresSearchStore {
             let head = [
                 Bound::Text(definition.name.to_owned()),
                 Bound::Text(definition.language.to_owned()),
-                Bound::Text(query.text.clone()),
+                Bound::Text(spaced_words(&query.text)),
             ];
 
             // `plainto_tsquery` (not `websearch_to_tsquery`): the documented
