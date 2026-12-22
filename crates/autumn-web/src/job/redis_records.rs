@@ -224,11 +224,20 @@ pub(super) fn redis_concurrency_counter_key(
     format!("{concurrency_prefix}{name}:{}", scope.unwrap_or(""))
 }
 
-/// Lock TTL for a unique job record: the window TTL itself, or the crash
-/// backstop for the pending/running windows.
+/// Largest `unique_for_ms` lock TTL: 292 years, which is forever in practice.
+/// Redis adds the TTL to its clock and rejects a sum above `i64::MAX`.
+#[cfg(feature = "redis")]
+pub(super) const REDIS_MAX_UNIQUE_WINDOW_MS: u64 = 292 * 365 * 86_400_000;
+
+/// Lock TTL for a unique job record: the window TTL itself, up to
+/// [`REDIS_MAX_UNIQUE_WINDOW_MS`], or the crash backstop for the
+/// pending/running windows.
 #[cfg(feature = "redis")]
 pub(super) const fn redis_unique_lock_ttl_ms(window: Option<JobUniquenessWindow>) -> u64 {
     match window {
+        Some(JobUniquenessWindow::TtlMs(ms)) if ms > REDIS_MAX_UNIQUE_WINDOW_MS => {
+            REDIS_MAX_UNIQUE_WINDOW_MS
+        }
         Some(JobUniquenessWindow::TtlMs(ms)) => ms,
         _ => REDIS_UNIQUE_LOCK_TTL_BACKSTOP_MS,
     }

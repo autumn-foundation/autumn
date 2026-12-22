@@ -1082,7 +1082,7 @@ Attributes:
 | `unique_by = "a, b"` | Dedupe on the listed args fields (implies `unique`). |
 | `unique_window = "running"` | Default: key held while the job is pending **or** running; released when it settles. |
 | `unique_window = "pending"` | Key released when execution starts, so a new instance may queue while one runs. |
-| `unique_for_ms = N` | TTL window: key held for `N` ms from enqueue (and while in flight on Postgres), even past completion. Mutually exclusive with `unique_window`. |
+| `unique_for_ms = N` | TTL window: key held for `N` ms from enqueue (and while in flight on Postgres), even past completion. A very large `N`, such as `u64::MAX`, holds the key for about 292 years on Postgres and Redis. Mutually exclusive with `unique_window`. |
 | `concurrency = N` | At most `N` simultaneously-executing jobs of this type. |
 | `concurrency_key = "field"` | Scope the limit per distinct value of this args field. |
 
