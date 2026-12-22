@@ -592,6 +592,16 @@ so a document inside the node and markup limits is inside the tree's: no
 document that rendered before the tree existed fails because of it, under
 any `RenderLimits`. The proof is on `TreeBytes` in `constela::budget`.
 
+One `markdown` node may make at most 50 000 Markdown nodes, or `max_nodes` if
+that is higher. The Markdown parser and the sanitizer each hold a tree while
+they work, at about 200 bytes for each node, and dense markup such as
+`*a* *a*` makes a node for each byte or two. The limit keeps each tree near
+10 MiB. The count is an estimate made before the parse: about two nodes for
+each line and for each byte of markup. That is enough for about 700 KB of
+prose, or a table of 3 000 rows and three columns. Past it, the render fails
+with `constela.render_limit`. Split the text over more `markdown` nodes, or
+raise `max_nodes`. A lower `max_nodes` does not lower this limit.
+
 Two more bounds apply at validation. A portal `target` is at most 256 bytes. A
 failed validation reports at most 256 faults (`MAX_DIAGNOSTICS`), and then one
 `constela.limit` diagnostic. Fix these and validate again to see the rest.
