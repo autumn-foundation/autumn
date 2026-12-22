@@ -1,12 +1,13 @@
 //! Fixtures and helpers that the test modules share.
 
+use autumn_web::migrate::{EmbeddedMigrations, embed_migrations};
+
 pub use autumn_web::config::AutumnConfig;
 
 pub use autumn_web::test::{IsolatedDb, TestApp, TestClient, TestDb, TestResponse};
 
-/// The real migration, so the test schema can never drift from the shipped one.
-pub const MIGRATION_SQL: &str =
-    include_str!("../../migrations/20260908005714_create_content_schema/up.sql");
+/// The real migrations, so the test schema can never drift from the shipped one.
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 
 /// The application's real route table — the same one `main` mounts.
 pub fn app_routes() -> Vec<autumn_web::Route> {
@@ -90,40 +91,10 @@ pub fn route_sources() -> &'static [(&'static str, &'static str)] {
     ]
 }
 
-/// Split the migration into individual statements.
-///
-/// `TestDb::execute_sql` prepares what it is given, and Postgres refuses
-/// multiple commands in one prepared statement — passing the whole file makes
-/// every Docker test in the suite fail with "cannot insert multiple commands
-/// into a prepared statement". `examples/teams` shipped exactly that bug for
-/// months; this is the fix, applied up front.
-pub fn migration_statements() -> Vec<String> {
-    // Comments are stripped BEFORE splitting, not after. A prose comment in the
-    // migration contains a semicolon ("…no application code; `#[searchable]`…"),
-    // and splitting first turns the rest of that sentence into a statement of
-    // its own — which fails with `syntax error at or near "\`#"`. This ordering
-    // is the whole subtlety in this function.
-    //
-    // It still assumes no statement contains a semicolon inside a string
-    // literal or a `$$`-quoted body; this migration has neither, and a
-    // migration that grows one needs a real parser rather than a patch here.
-    let without_comments: String = MIGRATION_SQL
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("--"))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    without_comments
-        .split(';')
-        .map(|statement| statement.trim().to_owned())
-        .filter(|statement| !statement.is_empty())
-        .collect()
-}
-
 /// Apply one statement, returning the error instead of panicking.
 ///
 /// `IsolatedDb::execute_sql` panics on failure, which is the right default but
-/// makes the version probe below impossible.
+/// not for a test that checks the error.
 pub async fn try_execute(db: &IsolatedDb, sql: &str) -> Result<(), String> {
     use diesel_async::RunQueryDsl;
     let mut conn = db.pool().get().await.expect("pool connection");
@@ -153,38 +124,13 @@ pub fn test_db() -> std::sync::Arc<IsolatedDb> {
         .expect("make a client (`db_client` or `csrf_client`) before you use the database")
 }
 
-/// A new empty database with the migration applied. It becomes [`test_db`].
+/// A new empty database with every migration applied. It becomes [`test_db`].
 ///
 /// Each test gets its own database, so no test sees rows, sequences or
 /// functions from another, and no table list has to be kept to empty them.
 /// The database of the test before is dropped here.
 async fn fresh_database() -> std::sync::Arc<IsolatedDb> {
-    let db = std::sync::Arc::new(TestDb::isolated(&[]).await);
-    for statement in migration_statements() {
-        // `GENERATED ALWAYS AS (…) STORED` needs PostgreSQL 12, and
-        // `TestDb` pins `postgres:11-alpine` (testcontainers-modules'
-        // default tag). The migration is NOT wrong — `docker-compose.yml`
-        // runs Postgres 16, and the framework's own `#[searchable]`
-        // generator emits this exact construct (see
-        // `examples/wiki/migrations/…_add_search_to_pages`). So the
-        // fallback belongs here, in the harness, rather than degrading
-        // the shipped migration to suit an EOL server. It is also why the
-        // database is not `TestDb::isolated(&MIGRATIONS)`: that runs the
-        // migration as written, and Postgres 11 refuses it.
-        //
-        // The fallback produces the *same column with the same
-        // contents* via a trigger, so `search()` is genuinely exercised
-        // rather than skipped — the FTS test would otherwise be the one
-        // test that never ran.
-        if let Err(error) = try_execute(&db, &statement).await {
-            let is_generated_column = statement.contains("GENERATED ALWAYS AS");
-            assert!(
-                is_generated_column,
-                "migration statement failed: {error}\nSQL: {statement}"
-            );
-            apply_search_vector_fallback(&db).await;
-        }
-    }
+    let db = std::sync::Arc::new(TestDb::isolated(&MIGRATIONS).await);
     let previous = CURRENT_DB
         .lock()
         .expect("the test database slot")
@@ -193,30 +139,6 @@ async fn fresh_database() -> std::sync::Arc<IsolatedDb> {
     // for `DROP DATABASE`.
     drop(previous);
     db
-}
-
-/// Recreate the `search_vector` column with a trigger, for servers older than
-/// PostgreSQL 12. See the call site for why this lives in the test harness.
-pub async fn apply_search_vector_fallback(db: &IsolatedDb) {
-    db.execute_sql("ALTER TABLE posts ADD COLUMN search_vector tsvector")
-        .await;
-    db.execute_sql(
-        "CREATE FUNCTION posts_search_vector_refresh() RETURNS trigger AS $$
-         BEGIN
-             NEW.search_vector :=
-                 setweight(to_tsvector('english'::regconfig, coalesce(NEW.title, '')), 'A') ||
-                 setweight(to_tsvector('english'::regconfig, coalesce(NEW.excerpt, '')), 'B') ||
-                 setweight(to_tsvector('english'::regconfig, coalesce(NEW.body, '')), 'C');
-             RETURN NEW;
-         END
-         $$ LANGUAGE plpgsql",
-    )
-    .await;
-    db.execute_sql(
-        "CREATE TRIGGER posts_search_vector_trigger BEFORE INSERT OR UPDATE ON posts
-         FOR EACH ROW EXECUTE PROCEDURE posts_search_vector_refresh()",
-    )
-    .await;
 }
 
 /// A CSRF-disabled client on a new migrated database.

@@ -4769,6 +4769,9 @@ fn establish_on_pool_runtime(
 /// [`TestDb::isolated`] gives each test a database of its own in that
 /// container. Use it by default. With it, parallel tests do not share rows.
 ///
+/// The container runs Postgres 16 (`postgres:16-alpine`), the version that
+/// the CI and compose files of a generated app use.
+///
 /// Requires the `test-support` feature (and `db`):
 ///
 /// ```toml
@@ -4815,6 +4818,14 @@ struct TemplateState {
     ready: std::collections::HashSet<String>,
 }
 
+/// The Postgres image tag of [`TestDb`].
+///
+/// The same major version as the CI and compose files that `autumn new`
+/// writes. The testcontainers default is Postgres 11, which refuses the
+/// stored generated column of a searchable model.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+const TEST_POSTGRES_TAG: &str = "16-alpine";
+
 #[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
 impl TestDb {
     /// Start a new Postgres testcontainer and create a connection pool.
@@ -4822,10 +4833,12 @@ impl TestDb {
     /// For most test suites, use [`TestDb::isolated`]. It reuses one
     /// container and gives each test a database of its own.
     pub async fn new() -> Self {
+        use testcontainers::ImageExt as _;
         use testcontainers::runners::AsyncRunner;
         use testcontainers_modules::postgres::Postgres;
 
         let container = Postgres::default()
+            .with_tag(TEST_POSTGRES_TAG)
             .start()
             .await
             .expect("failed to start Postgres testcontainer (is Docker running?)");
@@ -4979,11 +4992,13 @@ impl TestDb {
             // session stays on the template while it is copied.
             let renamed = renamed_versions(sets);
             for set in sets {
-                crate::migrate::run_pending(
+                if let Err(e) = crate::migrate::run_pending(
                     &url,
                     crate::migrate::DisambiguatedMigrations::new(*set, &renamed),
-                )
-                .unwrap_or_else(|e| panic!("failed to migrate the test template: {e}"));
+                ) {
+                    let version = server_version(&self.pool).await;
+                    panic!("failed to migrate the test template on Postgres {version}: {e}");
+                }
             }
             // No new session (autovacuum included) can then block a copy.
             self.execute_sql(&format!(
@@ -5120,28 +5135,37 @@ async fn drop_stale_databases(admin: &Pool<AsyncPgConnection>) {
     }
 }
 
-/// Drop the database `name`, and end every session on it first.
+/// The version of the server, for example `16.4`.
 ///
-/// The image is Postgres 11, which has no `DROP DATABASE … WITH (FORCE)`.
+/// It goes in a panic message, so a failed query gives a placeholder.
+#[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
+async fn server_version(admin: &Pool<AsyncPgConnection>) -> String {
+    #[derive(diesel::QueryableByName)]
+    struct Version {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        version: String,
+    }
+
+    let Ok(mut conn) = admin.get().await else {
+        return "(unknown version)".to_owned();
+    };
+    diesel::sql_query("SELECT current_setting('server_version') AS version")
+        .get_result::<Version>(&mut *conn)
+        .await
+        .map_or_else(|_| "(unknown version)".to_owned(), |row| row.version)
+}
+
+/// Drop the database `name`. `FORCE` ends every session on it first.
+///
 /// Errors are ignored: the next run drops what is left.
 #[cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
 async fn drop_database(admin: &Pool<AsyncPgConnection>, name: &str) {
     let ident = quote_ident(name);
-    let literal = name.replace('\'', "''");
     let _ = try_execute_on(
         admin,
-        &format!("ALTER DATABASE {ident} ALLOW_CONNECTIONS false"),
+        &format!("DROP DATABASE IF EXISTS {ident} WITH (FORCE)"),
     )
     .await;
-    let _ = try_execute_on(
-        admin,
-        &format!(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
-             WHERE datname = '{literal}' AND pid <> pg_backend_pid()"
-        ),
-    )
-    .await;
-    let _ = try_execute_on(admin, &format!("DROP DATABASE IF EXISTS {ident}")).await;
 }
 
 /// The new versions for migrations whose version another set also uses.
