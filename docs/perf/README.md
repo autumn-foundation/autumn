@@ -110,6 +110,16 @@ instrumentation before `main`. For each statement it records:
   `DROP` statements and replays them into a new in-memory database.
 * **Calls**: how often each site ran each statement.
 
+The capture also works in an app. Add the `ledger-capture` feature to the
+app's `autumn-web` dependency and run its tests with
+`AUTUMN_LEDGER_CAPTURE_DIR` set. The call site is then the innermost `src/`
+frame of the app's own Cargo workspace. Frames of Autumn and other
+dependencies do not count. A statement that no app code called, such as a
+poll of the job queue, is not recorded. The app is found from
+`AUTUMN_MANIFEST_DIR`, else `CARGO_MANIFEST_DIR`, else the current directory.
+The app's build needs line tables, which the default `dev` and `test`
+profiles have. The catalog and the gate below are for this repository only.
+
 Transaction control and `SET` are not queries. DDL is captured but not
 gated: the migration gates cover it.
 
