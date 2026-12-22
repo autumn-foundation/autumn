@@ -811,6 +811,11 @@ replays exactly. A request that reads N distinct keys costs N + 1 runs, and
 more than 32 keys falls through. `preload` reads known keys before the first
 run. A failed read is a miss.
 
+**The gateway's own errors** (`400`, `501`, and `502` when a URL origin does
+not answer) are the autumn-ui error page when the request's `Accept` names
+`text/html`, and plain text otherwise, as on `autumn edge serve`. The page has
+its CSS inline and loads no asset. A function origin makes its own errors.
+
 What the Fetch API makes different from the Rust gateway:
 
 - **No instruction budget.** JavaScript cannot meter a WebAssembly call. The
