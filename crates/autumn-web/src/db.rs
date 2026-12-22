@@ -2417,9 +2417,9 @@ fn sqlite_target_label(target: &str) -> String {
     if target.starts_with("file:") {
         return crate::db_url::redact_target(target);
     }
-    let label = crate::db_url::redact_target(&format!("sqlite:{target}"));
+    let label = crate::db_url::redact_target(&format!("sqlite://{target}"));
     label
-        .strip_prefix("sqlite:")
+        .strip_prefix("sqlite://")
         .map_or_else(|| label.clone(), str::to_owned)
 }
 
@@ -2443,11 +2443,8 @@ fn open_sqlite(target: &str) -> diesel::ConnectionResult<diesel::SqliteConnectio
 /// `mode=ro`, `immutable`).
 #[cfg(feature = "sqlite")]
 fn create_sqlite_directory(target: &str) -> diesel::ConnectionResult<()> {
-    let file = if target.starts_with("file:") {
-        crate::replication::database_target(target)
-    } else {
-        crate::replication::database_target(&format!("sqlite:{target}"))
-    };
+    // `sqlite://`, not `sqlite:`: a target `//x` must keep both slashes.
+    let file = crate::replication::database_target(&format!("sqlite://{target}"));
     let Some(file) = file.filter(|file| file.creates_file() && !sqlite_target_is_read_only(target))
     else {
         return Ok(());
@@ -7115,6 +7112,19 @@ mod tests {
             .await
             .expect("a file: URI");
         assert!(uri.is_file());
+    }
+
+    // `sqlite:////x/app.db` normalizes to `//x/app.db`, an absolute path.
+    #[cfg(all(feature = "sqlite", unix))]
+    #[test]
+    fn sqlite_double_slash_path_keeps_its_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("data/app.db");
+        let target = normalize_sqlite_target(&format!("sqlite:///{}", path.display()));
+        assert!(target.starts_with("//"), "{target}");
+        assert_eq!(sqlite_target_label(&target), target);
+        create_sqlite_directory(&target).expect("the directory is created");
+        assert!(path.parent().unwrap().is_dir());
     }
 
     #[cfg(feature = "sqlite")]
