@@ -2,7 +2,7 @@
 
 use autumn_view::constela::{Allowlist, ConfigError, Lowering, Offer, Refusal, codes};
 use autumn_view::{Action, ActionError, ActionRef, Variant, View};
-use autumn_web::reexports::http::StatusCode;
+use http::StatusCode;
 use serde_json::json;
 
 use crate::support::{Act, allow, button, document, evaluate, lit, lower, lowered, refused};
@@ -227,12 +227,10 @@ fn decode_refuses_an_unoffered_action_as_not_offered() {
 #[test]
 fn a_lowering_fault_converts_to_a_422_constela_error() {
     let err = lower(button("X", "remove", None)).expect_err("not offered");
-    let constela = autumn_web::constela::ConstelaError::from(err.clone());
+    let constela = autumn_constela::ConstelaError::from(err.clone());
     assert_eq!(constela.http_status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(constela.to_json(), err.to_json());
     assert_eq!(constela.diagnostics(), err.diagnostics());
-    let autumn = autumn_web::AutumnError::from(constela);
-    assert_eq!(autumn.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[test]

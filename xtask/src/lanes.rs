@@ -38,17 +38,16 @@ pub const CLIPPY_WORKSPACE: &str = "cargo clippy -j 2 --workspace --all-targets 
 ///
 /// The workspace run compiles these modules out, so their
 /// `#![cfg_attr(not(test), deny(clippy::…))]` panic-gate and determinism-gate
-/// blocks never fire there. `constela` is the exception today: the workspace
-/// unifies it on through autumn-view's `constela` feature, which
-/// `examples/view-tasks/web` turns on, and it stays here so its gate holds if
-/// that ever changes. Every gated module's feature must be in this list or
-/// another enforcing lane; the two gate scripts check that.
+/// blocks never fire there. Every gated module's feature must be in this list
+/// or another enforcing lane; the two gate scripts check that.
 ///
 /// - `ws`, `mail`, `offline-sync`, `redis`, `storage`: the original gated
 ///   request-path modules (channels, mail, sync, `session_redis`, uploads).
 /// - `inbound-mail`, `inbound-mailgun`, `inbound-ses`: `inbound_mail` parses
 ///   untrusted RFC 5322 / MIME bodies from an unauthenticated webhook.
-/// - `constela`: parses and renders a document a language model wrote.
+/// - `constela`: autumn-web's re-export of the autumn-constela crate and its
+///   `422` mapping. The engine itself, and its panic gate, is a workspace
+///   member that the workspace clippy always compiles.
 /// - `collab` (#1806): `collab/resolver.rs` needs `collab` and
 ///   `offline-sync`; no other lane has both.
 /// - `tls`, `acme` (#1797, #1608): each owns a `now_unix` that reads wall time

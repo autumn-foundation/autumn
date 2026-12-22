@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::{Action, Key, KeyError, View};
-use autumn_web::constela::EvaluatedUi;
+use autumn_constela::EvaluatedUi;
 
 use super::allow::Allowlist;
 use super::error::{ConfigError, LowerError};

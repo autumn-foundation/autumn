@@ -1,7 +1,12 @@
 //! Parse, validate and render [Constela] documents — the constrained JSON UI
 //! language — so an Autumn app can serve an interface a language model wrote.
 //!
-//! Enable with the Cargo feature `constela`.
+//! autumn-web re-exports this crate as `autumn_web::constela` behind its
+//! `constela` feature; from autumn-web, write `autumn_web::constela` where
+//! these examples write `autumn_constela`. A crate that needs Constela without
+//! the web stack (a native client, a headless tool) depends on this crate
+//! directly. The `markdown` node kind needs this crate's `markdown` feature,
+//! which autumn-web's `markdown` feature turns on.
 //!
 //! # The problem this solves
 //!
@@ -15,8 +20,8 @@
 //! Constela takes the other route: the model does not emit code, it emits a
 //! *description* in a JSON language with no escape hatch. There is no
 //! expression form that calls a function, no attribute that holds script, no
-//! way to spell `eval`. What a document can express is exactly what this module
-//! can check, and this module checks all of it before anything renders.
+//! way to spell `eval`. What a document can express is exactly what this crate
+//! can check, and this crate checks all of it before anything renders.
 //!
 //! # Pipeline
 //!
@@ -37,7 +42,7 @@
 //! # Quick start
 //!
 //! ```
-//! use autumn_web::constela::{Document, Limits, RenderContext};
+//! use autumn_constela::{Document, Limits, RenderContext};
 //!
 //! let source = r#"{
 //!   "version": "1.0",
@@ -57,7 +62,7 @@
 //!
 //! let ui = document.render(&ctx)?;
 //! assert_eq!(ui.body.0, r#"<p class="greeting">Hello, Autumn!</p>"#);
-//! # Ok::<(), autumn_web::constela::ConstelaError>(())
+//! # Ok::<(), autumn_constela::ConstelaError>(())
 //! ```
 //!
 //! # Safety
@@ -76,7 +81,7 @@
 //!
 //! # Interactivity
 //!
-//! Autumn ships **no Constela client runtime**, and this module does not
+//! Autumn ships **no Constela client runtime**, and this crate does not
 //! generate JavaScript. What it does instead fits the framework it is in:
 //!
 //! - The view renders on the server, with expressions evaluated against state
@@ -137,6 +142,7 @@
         clippy::arithmetic_side_effects,
     )
 )]
+#![forbid(unsafe_code)]
 
 pub mod ast;
 mod budget;
@@ -252,7 +258,7 @@ impl Document {
     /// not a browser can read it. See [`tree`].
     ///
     /// ```
-    /// # use autumn_web::constela::{Document, Limits, RenderContext, tree::Node};
+    /// # use autumn_constela::{Document, Limits, RenderContext, tree::Node};
     /// let document = Document::parse(r#"{
     ///   "version": "1.0",
     ///   "actions": [{ "name": "save", "steps": [] }],
@@ -268,7 +274,7 @@ impl Document {
     ///     ui.to_rendered().body.0,
     ///     r#"<button data-constela-on-click="save">Save</button>"#
     /// );
-    /// # Ok::<(), autumn_web::constela::ConstelaError>(())
+    /// # Ok::<(), autumn_constela::ConstelaError>(())
     /// ```
     ///
     /// # Errors
@@ -295,7 +301,7 @@ impl Document {
     /// [`policy`] allowlist rejects.
     ///
     /// ```
-    /// # use autumn_web::constela::{Document, Limits};
+    /// # use autumn_constela::{Document, Limits};
     /// let document = Document::parse(r#"{
     ///   "version": "1.0",
     ///   "state": { "count": { "type": "number", "initial": 0 } },
@@ -308,7 +314,7 @@ impl Document {
     /// let outcome = document.dispatch("increment", &mut state, &Default::default())?;
     /// assert!(outcome.is_pure());
     /// assert_eq!(state["count"], 1);
-    /// # Ok::<(), autumn_web::constela::ConstelaError>(())
+    /// # Ok::<(), autumn_constela::ConstelaError>(())
     /// ```
     pub fn dispatch(
         &self,

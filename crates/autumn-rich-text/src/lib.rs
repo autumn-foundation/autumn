@@ -1,14 +1,21 @@
-//! Safe rendering of **user-submitted** Markdown (issue #1255).
+//! Safe rendering of **user-submitted** Markdown and HTML (issue #1255).
 //!
-//! The rest of this module ([`render`](super::render), [`MarkdownRegistry`](super::MarkdownRegistry))
-//! is built for *trusted, build-time, file-based* content: pages you authored
-//! and committed to the repository. This file is the other half — the path for
-//! text a request body carried in, where the author is an attacker until proven
-//! otherwise.
+//! Autumn has two Markdown paths. autumn-web's `markdown::render` and
+//! `markdown::MarkdownRegistry` are built for *trusted, build-time,
+//! file-based* content: pages you authored and committed to the repository.
+//! This crate is the other half — the path for text a request body carried
+//! in, where the author is an attacker until proven otherwise.
+//!
+//! autumn-web re-exports every item here at `autumn_web::markdown` (its
+//! `markdown` feature), and adds `markdown::render_user_content`, which wraps
+//! [`render_user_content_html`] in a `maud::Markup`. autumn-constela renders
+//! its `markdown` node kind through [`render_user_content_html_bounded`]. A
+//! crate that needs the sanitizer without the web stack depends on this one.
 //!
 //! # The guarantee
 //!
-//! [`render_user_content`] renders Markdown under two independent controls:
+//! [`render_user_content_html`] renders Markdown under two independent
+//! controls:
 //!
 //! 1. **Raw-HTML passthrough is disabled.** Every `Html`/`InlineHtml` event
 //!    pulldown-cmark produces is rewritten to a `Text` event, so raw markup in
@@ -24,7 +31,8 @@
 //!
 //! Either control alone blocks the canonical payloads; both are applied so a
 //! bypass of one is not a bypass of the feature. The regression corpus that
-//! locks this down lives in `tests/integration/rich_text.rs`.
+//! locks this down through autumn-web's public path lives in
+//! `crates/autumn-web/tests/integration/rich_text.rs`.
 //!
 //! # What the allowlist deliberately excludes
 //!
@@ -33,7 +41,8 @@
 //!   third-party host.
 //! - **`id`/`name` attributes** — user-controlled ids enable DOM clobbering
 //!   (a heading called `Login` shadowing `document.getElementById("login")`), so
-//!   unlike [`render`](super::render) this path injects no heading anchors.
+//!   unlike autumn-web's `markdown::render` this path injects no heading
+//!   anchors.
 //! - **`style` attributes**, except the `text-align` rule pulldown-cmark itself
 //!   emits for aligned table cells.
 //! - **`class` attributes**, except the `language-*` hint on fenced code blocks.
@@ -41,11 +50,13 @@
 //!   `<input>`, `<svg>`, `<math>`, `<base>`, `<link>`, `<meta>`** and every
 //!   event-handler (`on*`) attribute.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 use std::sync::LazyLock;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
-/// The HTML tags [`render_user_content`] may emit — formatting, links, lists,
+/// The HTML tags [`render_user_content_html`] may emit — formatting, links, lists,
 /// code, and tables, per issue #1255. Anything else in the rendered output is
 /// removed by the sanitizer.
 ///
@@ -85,19 +96,19 @@ const ALLOWED_TEXT_ALIGN: &[&str] = &["left", "right", "center"];
 
 /// Render user-submitted Markdown to sanitized HTML.
 ///
-/// See the [`markdown` module documentation](crate::markdown) for the exact
-/// guarantee and allowlist.
+/// See the [crate documentation](crate) for the exact guarantee and
+/// allowlist.
 ///
 /// The render reads at most 1,048,576 parser events. Later content is dropped.
 /// For a size limit that returns an error, use
 /// [`render_user_content_html_bounded`].
-/// Prefer `render_user_content` (the `maud` feature) when you are emitting into
-/// a Maud template.
+/// From autumn-web, prefer `markdown::render_user_content` (its `maud`
+/// feature) when you are emitting into a Maud template.
 ///
 /// # Example
 ///
 /// ```
-/// use autumn_web::markdown::render_user_content_html;
+/// use autumn_rich_text::render_user_content_html;
 ///
 /// let html = render_user_content_html("Hello **world** [x](javascript:alert(1))");
 /// assert!(html.contains("<strong>world</strong>"));
@@ -127,7 +138,7 @@ pub fn render_user_content_html(source: &str) -> String {
 /// # Example
 ///
 /// ```
-/// use autumn_web::markdown::render_user_content_html_bounded;
+/// use autumn_rich_text::render_user_content_html_bounded;
 ///
 /// assert!(render_user_content_html_bounded("hi", 1024).is_ok());
 /// assert!(render_user_content_html_bounded("hi", 4).is_err());
@@ -185,31 +196,6 @@ impl std::fmt::Write for BoundedWriter {
     }
 }
 
-/// Render user-submitted Markdown to sanitized [`maud::Markup`].
-///
-/// This is the helper a handler or template calls; the returned `Markup` is
-/// already escaped-safe, so it can be interpolated directly:
-///
-/// ```rust,ignore
-/// html! {
-///     article class="post-body" { (render_user_content(&post.body)) }
-/// }
-/// ```
-///
-/// # Example
-///
-/// ```
-/// use autumn_web::markdown::render_user_content;
-///
-/// let markup = render_user_content("[x](javascript:alert(1))");
-/// assert!(!markup.into_string().contains("javascript:"));
-/// ```
-#[cfg(feature = "maud")]
-#[must_use]
-pub fn render_user_content(source: &str) -> maud::Markup {
-    maud::PreEscaped(render_user_content_html(source))
-}
-
 /// Run an HTML string through the same allowlist [`render_user_content_html`]
 /// uses.
 ///
@@ -221,7 +207,7 @@ pub fn render_user_content(source: &str) -> maud::Markup {
 /// # Example
 ///
 /// ```
-/// use autumn_web::markdown::sanitize_user_html;
+/// use autumn_rich_text::sanitize_user_html;
 ///
 /// let clean = sanitize_user_html("<p onclick=\"alert(1)\">hi</p><script>alert(1)</script>");
 /// assert_eq!(clean, "<p>hi</p>");
@@ -293,9 +279,9 @@ fn build_sanitizer() -> ammonia::Builder<'static> {
     builder
 }
 
-/// The deepest block nesting (blockquotes, lists, tables) [`render_user_content`]
-/// will emit. Anything past this is flattened: the container tags are dropped
-/// and their content kept.
+/// The deepest block nesting (blockquotes, lists, tables)
+/// [`render_user_content_html`] will emit. Anything past this is flattened:
+/// the container tags are dropped and their content kept.
 ///
 /// This is a **denial-of-service bound**, not a style rule. The HTML sanitizer
 /// walks its open-elements stack once per block start tag, so emitting `n`

@@ -174,7 +174,7 @@ impl ConstelaError {
     /// generator as the repair prompt.
     ///
     /// ```
-    /// # use autumn_web::constela::{parse, Limits};
+    /// # use autumn_constela::{parse, Limits};
     /// let err = parse(r#"{"version":"1.0","view":{"kind":"element","tag":"script"}}"#, &Limits::default())
     ///     .expect_err("script is not on the tag allowlist");
     /// let report = err.to_json();
@@ -227,10 +227,9 @@ impl ConstelaError {
     ///
     /// A Constela document is a *body* that parsed as JSON but does not
     /// describe a renderable UI — the textbook 422, and the same status
-    /// Autumn's own validation failures use. Consulted by
-    /// [`AutumnError`](crate::error::AutumnError)'s blanket `From` impl, so
-    /// `?` on a `ConstelaError` in a handler produces a 422 rather than the
-    /// default 500.
+    /// Autumn's own validation failures use. autumn-web's `AutumnError`
+    /// blanket `From` impl consults it, so `?` on a `ConstelaError` in a
+    /// handler produces a 422 rather than the default 500.
     #[must_use]
     pub const fn http_status(&self) -> http::StatusCode {
         http::StatusCode::UNPROCESSABLE_ENTITY

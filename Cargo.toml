@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/autumn-web", "crates/autumn-macros", "crates/autumn-macros-model", "crates/autumn-macros-repository", "crates/autumn-macros-support", "crates/autumn-cli", "crates/autumn-schema-core", "crates/autumn-sketch", "crates/autumn-ui", "crates/autumn-view", "crates/autumn-admin-plugin", "crates/autumn-media-plugin", "crates/autumn-storage-s3", "crates/autumn-cache-redis", "crates/autumn-search", "crates/autumn-edge", "crates/autumn-plugin-reference", "crates/autumn-billing", "crates/autumn-devtools-core", "examples/hello", "examples/edge-greeting", "examples/hot-upgrade", "examples/flock", "examples/todo-app", "examples/todo-app-ui", "examples/view-tasks/app", "examples/view-tasks/web", "examples/collab-notes", "examples/blog", "examples/cms", "examples/bookmarks", "examples/bookmarks-distributed", "examples/bookmarks-sharded", "examples/wiki", "examples/reddit-clone", "examples/saas", "examples/teams", "examples/media-room", "examples/invoice", "examples/react-graphql", "examples/escape-hatches", "examples/mesh-catalog", "examples/mesh-storefront", "benchmarks/runtime/gate", "example-e2e", "verification/models", "xtask"]
+members = ["crates/autumn-web", "crates/autumn-macros", "crates/autumn-macros-model", "crates/autumn-macros-repository", "crates/autumn-macros-support", "crates/autumn-cli", "crates/autumn-schema-core", "crates/autumn-sketch", "crates/autumn-ui", "crates/autumn-rich-text", "crates/autumn-constela", "crates/autumn-view", "crates/autumn-admin-plugin", "crates/autumn-media-plugin", "crates/autumn-storage-s3", "crates/autumn-cache-redis", "crates/autumn-search", "crates/autumn-edge", "crates/autumn-plugin-reference", "crates/autumn-billing", "crates/autumn-devtools-core", "examples/hello", "examples/edge-greeting", "examples/hot-upgrade", "examples/flock", "examples/todo-app", "examples/todo-app-ui", "examples/view-tasks/app", "examples/view-tasks/web", "examples/collab-notes", "examples/blog", "examples/cms", "examples/bookmarks", "examples/bookmarks-distributed", "examples/bookmarks-sharded", "examples/wiki", "examples/reddit-clone", "examples/saas", "examples/teams", "examples/media-room", "examples/invoice", "examples/react-graphql", "examples/escape-hatches", "examples/mesh-catalog", "examples/mesh-storefront", "benchmarks/runtime/gate", "example-e2e", "verification/models", "xtask"]
 # The cargo-fuzz crate builds only under nightly with sanitizers and pulls
 # `autumn` in as a path dependency. Excluding it keeps `cargo build/test
 # --workspace` (and the publish gate) untouched; `fuzz/Cargo.toml` is also its
@@ -154,8 +154,9 @@ time = { version = ">=0.3, <0.3.56" }
 csv = "1.3"
 rust_decimal = "1"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-# HTML allowlist sanitizer for user-submitted rich text (issue #1255). Pulled in
-# by autumn-web's `markdown` feature; see `crates/autumn-web/src/markdown/user_content.rs`.
+# HTML allowlist sanitizer for user-submitted rich text (issue #1255). Used only
+# by `crates/autumn-rich-text/src/lib.rs`, which autumn-web's and
+# autumn-constela's `markdown` features pull in.
 ammonia = "4.2.5"
 # Interactive console prompt (issue #2148). Pulled in only by autumn-web's
 # `repl` feature; see `crates/autumn-web/src/repl.rs`.

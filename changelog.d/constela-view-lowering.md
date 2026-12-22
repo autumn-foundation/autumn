@@ -16,7 +16,7 @@
   lowered tree fits the wire's depth, node and byte limits with room for the
   app's page. `check` reports the static lowering faults at JSON paths for a
   repair prompt, and a `LowerError` answers `422` through `ConstelaError`.
-  The feature turns on `wire` and autumn-web's `constela` module, not
-  `html`. `examples/view-tasks` serves a generated task list at
+  The feature turns on `wire` and the autumn-constela crate, not `html`, and
+  never autumn-web. `examples/view-tasks` serves a generated task list at
   `/generated`. autumn-view is unpublished, so the Claude plugin has no
   entry for it yet [no-plugin].

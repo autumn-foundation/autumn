@@ -758,6 +758,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "autumn-constela"
+version = "0.12.0"
+dependencies = [
+ "allocation-counter",
+ "autumn-rich-text",
+ "http",
+ "maud",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "autumn-devtools-core"
 version = "0.12.0"
 dependencies = [
@@ -885,6 +898,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "autumn-rich-text"
+version = "0.12.0"
+dependencies = [
+ "ammonia",
+ "pulldown-cmark",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "autumn-schema-core"
 version = "0.12.0"
 dependencies = [
@@ -946,8 +968,9 @@ dependencies = [
 name = "autumn-view"
 version = "0.12.0"
 dependencies = [
+ "autumn-constela",
  "autumn-ui",
- "autumn-web",
+ "http",
  "maud",
  "proptest",
  "serde",
@@ -961,12 +984,13 @@ version = "0.12.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "allocation-counter",
- "ammonia",
+ "autumn-constela",
  "autumn-devtools-core",
  "autumn-edge",
  "autumn-macros",
  "autumn-macros-model",
  "autumn-macros-repository",
+ "autumn-rich-text",
  "autumn-schema-core",
  "autumn-ui",
  "axum",

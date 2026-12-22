@@ -4,9 +4,10 @@
 //!
 //! A Constela document reaching this module was written by a language model,
 //! usually from a prompt a user typed. That makes it exactly as trustworthy as
-//! the request body in `markdown::render_user_content` — the author is an
-//! attacker until proven otherwise — and this module is the counterpart of that
-//! path's allowlist, applied to a UI tree instead of prose.
+//! the request body in `autumn_rich_text::render_user_content_html` — the
+//! author is an attacker until proven otherwise — and this module is the
+//! counterpart of that path's allowlist, applied to a UI tree instead of
+//! prose.
 //!
 //! # The guarantee
 //!
@@ -36,8 +37,8 @@
 //!    fixed set rather than document text at all. There is no other path from
 //!    a document to raw HTML: the one node that produces markup from text,
 //!    [`Node::Markdown`](super::ast::Node::Markdown), routes through
-//!    `markdown::render_user_content`'s sanitizer. The enumeration of
-//!    every write is in the header of `src/constela/tree.rs`.
+//!    `autumn_rich_text::render_user_content_html`'s sanitizer. The
+//!    enumeration of every write is in the header of `src/tree.rs`.
 //!
 //! Controls 1–3 are checked during validation and are therefore visible to the
 //! author as diagnostics; control 4 is structural and cannot be switched off.
@@ -45,7 +46,7 @@
 //! # Why the lists are fixed
 //!
 //! There is no per-document or per-app configuration here, for the same reason
-//! `markdown::RICH_TEXT_ALLOWED_TAGS` has
+//! `autumn_rich_text::RICH_TEXT_ALLOWED_TAGS` has
 //! none: a guarantee that varies per call site is a guarantee nobody can state.
 //! One list, one behaviour, reasoned about once.
 
@@ -302,7 +303,7 @@ pub fn is_id_ref_attr(attr: &str) -> bool {
 /// so both must be rejected.
 ///
 /// ```
-/// # use autumn_web::constela::policy::is_allowed_url;
+/// # use autumn_constela::policy::is_allowed_url;
 /// assert!(is_allowed_url("/dashboard"));
 /// assert!(is_allowed_url("https://example.com"));
 /// assert!(!is_allowed_url("javascript:alert(1)"));

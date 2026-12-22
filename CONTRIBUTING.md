@@ -318,7 +318,7 @@ a panic there would take down the very request they exist to record), and the
 sandboxed-plugin runtime (`crates/autumn-web/src/plugin_sandbox/host.rs`, `wire.rs`,
 `plugin.rs`: they run an artifact the operator explicitly did not audit, and the
 lane's whole promise is that nothing a hostile guest does can abort the host
-process), and the generated-UI pipeline (`crates/autumn-web/src/constela/*`: it parses,
+process), and the generated-UI pipeline (`crates/autumn-constela/src/*`: it parses,
 validates, evaluates and renders a document a language model wrote, so every
 panic in it is reachable by whoever can shape that model's prompt — an
 out-of-range index there is a 500 on demand, not an injection, but just as much
@@ -444,7 +444,8 @@ green:
   the `src` of `autumn-web`, `autumn-search`, and the sibling framework crates
   `autumn-sketch`, `autumn-ui`, `autumn-devtools-core`, `autumn-admin-plugin`,
   `autumn-media-plugin`, `autumn-storage-s3`, `autumn-cache-redis`,
-  `autumn-billing` and `autumn-view` (`SCAN_DIRS` in the script); `autumn-cli`
+  `autumn-billing`, `autumn-view`, `autumn-constela` and `autumn-rich-text`
+  (`SCAN_DIRS` in the script); `autumn-cli`
   and `autumn-macros` are exempt and not scanned;
 - the manifest never shrinks below `MODULE_COUNT_FLOOR`;
 - **feature reachability**: a module gated behind a non-default Cargo feature must

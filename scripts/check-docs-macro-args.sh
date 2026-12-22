@@ -855,6 +855,8 @@ RUSTDOC_CRATES = (
     "crates/autumn-devtools-core",
     "crates/autumn-admin-plugin",
     "crates/autumn-media-plugin",
+    "crates/autumn-constela",
+    "crates/autumn-rich-text",
 )
 
 BLOCKQUOTE = re.compile(r"^[ \t]*(?:>[ \t]?)+")

@@ -30,7 +30,8 @@
 //!   or are the renderer's own `data-constela-*` names,
 //! - and the one node that is markup rather than text, [`Node::Markup`], holds
 //!   the output of the allowlist sanitizer behind
-//!   `markdown::render_user_content` (the `markdown` feature), the same one
+//!   `autumn_rich_text::render_user_content_html` (the `markdown` feature),
+//!   the same one
 //!   Autumn's user-submitted rich text goes through.
 //!
 //! The fields of every tree type are private, and only evaluation builds an

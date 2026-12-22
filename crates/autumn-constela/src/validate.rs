@@ -794,7 +794,7 @@ impl<'a> Validator<'a> {
                 self.error(
                     path,
                     codes::FEATURE_REQUIRED,
-                    "a `markdown` node needs autumn-web's `markdown` Cargo feature, which this build does not have",
+                    "a `markdown` node needs the `markdown` Cargo feature (autumn-web's, or autumn-constela's), which this build does not have",
                 );
                 self.check_expr(content, path.key("content"), scope);
             }
@@ -1372,7 +1372,7 @@ fn collect_island_ids<'a>(node: &'a Node, path: Path<'_>, out: &mut Vec<(&'a str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constela::parse::{Limits, parse_program};
+    use crate::parse::{Limits, parse_program};
 
     fn diagnostics(source: &str) -> Vec<Diagnostic> {
         let program = parse_program(source, &Limits::default()).expect("parses");

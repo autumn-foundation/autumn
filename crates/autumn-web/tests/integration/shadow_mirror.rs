@@ -221,8 +221,17 @@ async fn a_seeded_regression_is_flagged_and_clean_routes_stay_clean() {
 
     // One record, not five: the same divergence collapses by fingerprint.
     let handle = app.state().shadow().expect("mirror handle");
-    settle("the divergence record to land", || {
-        !handle.registry.recent().is_empty()
+    // `record_comparison` bumps the `diverged` counter before it takes the
+    // records lock, so the counters can reach ten while the last divergences
+    // are still on their way into the record. Wait for all five occurrences.
+    settle("all five divergences to reach the records", || {
+        handle
+            .registry
+            .recent()
+            .iter()
+            .map(|record| record.occurrences)
+            .sum::<u64>()
+            >= 5
     })
     .await;
     let records = handle.registry.recent();

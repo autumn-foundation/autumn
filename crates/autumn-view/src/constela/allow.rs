@@ -28,8 +28,8 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use crate::{Action, ActionError, ActionRef, Variant};
-use autumn_web::constela::EventBinding;
-use autumn_web::reexports::http::StatusCode;
+use autumn_constela::EventBinding;
+use http::StatusCode;
 
 use super::error::{ConfigError, codes, excerpt};
 use super::payload;

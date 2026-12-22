@@ -1,0 +1,24 @@
+[package]
+name = "autumn-rich-text"
+description = "The allowlist renderer and sanitizer Autumn runs on user-submitted Markdown and HTML, so rich text cannot carry stored XSS"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://github.com/autumn-foundation/autumn"
+readme = "README.md"
+keywords = ["markdown", "sanitize", "xss", "html", "rich-text"]
+categories = ["web-programming", "text-processing"]
+
+# The one user-content sanitizer. autumn-web re-exports it at
+# `autumn_web::markdown` (its `markdown` feature), and autumn-constela renders
+# its `markdown` node kind through it. It depends on no autumn-* crate:
+# `tests/boundary.rs` holds the manifest to that.
+[dependencies]
+ammonia = { workspace = true }
+pulldown-cmark = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

@@ -139,8 +139,18 @@ pub mod collab;
 pub mod confidential;
 pub mod config;
 pub mod consent;
+/// Constela, the constrained JSON UI language a language model can write
+/// without a code path, re-exported from the `autumn-constela` crate.
+///
+/// The engine is its own crate so a crate that needs it without the web
+/// stack (autumn-view, a native client, a tool) depends on it alone. Here it
+/// is the same module it always was: every `autumn_web::constela::…` path
+/// names the same item, and `?` on a
+/// [`ConstelaError`](autumn_constela::ConstelaError) in a handler answers
+/// `422`. The `markdown` feature turns on its `markdown` node kind.
 #[cfg(feature = "constela")]
-pub mod constela;
+#[doc(inline)]
+pub use autumn_constela as constela;
 pub mod cost;
 pub mod credentials;
 pub mod current;

@@ -15,7 +15,7 @@
 use std::fmt;
 
 use crate::{ActionRef, Variant, View};
-use autumn_web::constela::Element;
+use autumn_constela::Element;
 
 use super::error::ConfigError;
 

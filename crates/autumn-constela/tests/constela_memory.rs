@@ -10,7 +10,7 @@
 //! Own binary: `allocation-counter` installs a global allocator. See
 //! CLAUDE.md, "Isolated Integration Tests". Counting is per thread.
 
-use autumn_web::constela::{Document, Limits, RenderContext};
+use autumn_constela::{Document, Limits, RenderContext};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 ///
 /// The evaluated tree is at most `max_nodes × STRUCT_PER_NODE + 4 ×
 /// max_output_bytes`, 31 577 216 bytes at the default limits (see
-/// `TreeBytes` in `src/constela/budget.rs`), and it is written into the
+/// `TreeBytes` in `src/budget.rs`), and it is written into the
 /// output while it is alive. A real document stays well under that bound:
 /// the structure term is largest for portals with long targets, which the
 /// allocation budget stops long before the node limit, and a binding keeps

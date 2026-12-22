@@ -988,9 +988,8 @@ mod tests {
                 "actions":[{{"name":"go","steps":[{steps}]}}],
                 "view":{{"kind":"element","tag":"div"}}}}"#
         );
-        let document =
-            crate::constela::Document::parse(&source, &crate::constela::Limits::default())
-                .unwrap_or_else(|err| panic!("valid document: {err}"));
+        let document = crate::Document::parse(&source, &crate::Limits::default())
+            .unwrap_or_else(|err| panic!("valid document: {err}"));
         let mut values = document.initial_state();
         for (key, value) in initial {
             values.insert((*key).to_string(), value.clone());
