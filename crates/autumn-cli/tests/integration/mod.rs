@@ -30,6 +30,7 @@ mod exit_contract_db;
 mod exit_contract_dispatch;
 mod exit_contract_fleet;
 mod exit_contract_migrate;
+mod exit_contract_misc;
 mod exit_contract_openapi;
 mod exit_contract_routes_audit;
 mod exit_contract_schema;

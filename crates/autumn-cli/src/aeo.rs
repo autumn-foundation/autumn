@@ -5,14 +5,15 @@
 //! from `autumn.toml` (with the profile overlay) when `--base-url` is not
 //! given. See `docs/guide/aeo.md`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use autumn_web::aeo::dns_aid::{DnsAidInput, records, valid_mcp_path};
 
 /// Run `autumn aeo dns` and print the zone lines.
-pub fn dns(base_url: Option<String>, mcp_path: Option<&str>, ttl: u32, profile: Option<&str>) {
+pub fn dns(
+    base_url: Option<String>,
+    mcp_path: Option<&str>,
+    ttl: u32,
+    profile: Option<&str>,
+) -> Result<(), crate::exit::Exit> {
     let base_url = base_url.or_else(|| {
         let profile = crate::migrate::effective_profile(profile);
         configured_base_url(
@@ -20,13 +21,10 @@ pub fn dns(base_url: Option<String>, mcp_path: Option<&str>, ttl: u32, profile: 
                 .as_ref(),
         )
     });
-    match render(base_url.as_deref(), mcp_path, ttl) {
-        Ok(zone) => print!("{zone}"),
-        Err(err) => {
-            eprintln!("error: {err}");
-            std::process::exit(1);
-        }
-    }
+    let zone = render(base_url.as_deref(), mcp_path, ttl)
+        .map_err(|err| crate::exit::Exit::failure(format!("error: {err}")))?;
+    print!("{zone}");
+    Ok(())
 }
 
 /// `[seo] base_url` from a parsed `autumn.toml`.
