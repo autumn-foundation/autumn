@@ -130,7 +130,10 @@ async fn whoami(State(state): State<AppState>, session: Session) -> String {
     let impersonator = impersonation::impersonator_id(&state, &session)
         .await
         .map_or_else(|| "-".to_owned(), autumn_web::auth::UserId::into_string);
-    let actor = Current::actor().unwrap_or_else(|| "-".to_owned());
+    let actor = Current::actor().map_or_else(
+        || "-".to_owned(),
+        autumn_web::auth::PrincipalId::into_string,
+    );
     format!("user={user};impersonator={impersonator};actor={actor}")
 }
 
@@ -558,7 +561,10 @@ async fn a_custom_policy_decides_the_target_and_its_role() {
 /// middleware layer rather than by `#[secured]` — a different resolution seam.
 #[autumn_web::get("/middleware-guarded")]
 async fn middleware_guarded() -> String {
-    Current::actor().unwrap_or_else(|| "-".to_owned())
+    Current::actor().map_or_else(
+        || "-".to_owned(),
+        autumn_web::auth::PrincipalId::into_string,
+    )
 }
 
 /// Reports the ambient actor from a route whose only auth touchpoint is a
@@ -567,7 +573,10 @@ async fn middleware_guarded() -> String {
 #[autumn_web::get("/policy-guarded")]
 async fn policy_guarded(State(state): State<AppState>, session: Session) -> String {
     let _ctx = PolicyContext::from_request(&state, &session).await;
-    Current::actor().unwrap_or_else(|| "-".to_owned())
+    Current::actor().map_or_else(
+        || "-".to_owned(),
+        autumn_web::auth::PrincipalId::into_string,
+    )
 }
 
 #[tokio::test]
@@ -725,7 +734,10 @@ async fn begin_in_actor_scope(
 ) -> AutumnResult<String> {
     autumn_web::current::with_actor("outer-principal", async {
         impersonation::begin_impersonation(&state, &session, form.user_id).await?;
-        Ok(Current::actor().unwrap_or_else(|| "-".to_owned()))
+        Ok(Current::actor().map_or_else(
+            || "-".to_owned(),
+            autumn_web::auth::PrincipalId::into_string,
+        ))
     })
     .await
 }
@@ -1366,7 +1378,7 @@ async fn rebind_does_not_revive_a_retired_record() {
 async fn throttle_principal(
     axum::Extension(principal): axum::Extension<autumn_web::security::RateLimitPrincipal>,
 ) -> String {
-    principal.0
+    principal.0.into_string()
 }
 
 #[tokio::test]

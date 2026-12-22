@@ -2997,7 +2997,9 @@ fn hooked_repository_versioned_save_many_writes_history_before_extending_results
         "hooked versioned save_many must record history for each inserted record before moving chunk results: {section}"
     );
     assert!(
-        section.contains("ctx . actor . as_deref ()"),
+        section.contains(
+            "ctx . actor . as_ref () . map (:: autumn_web :: auth :: PrincipalId :: as_str)"
+        ),
         "hooked versioned save_many history should use the per-record MutationContext: {section}"
     );
 }
@@ -3010,11 +3012,11 @@ fn versioned_history_actor_is_borrowed_not_reallocated() {
     for (args, actor_source) in [
         (
             quote! { Post, versioned = true },
-            "let __vh_actor_scoped : :: core :: option :: Option < :: std :: string :: String > = :: autumn_web :: current :: Current :: actor () ;",
+            "let __vh_actor_scoped : :: core :: option :: Option < :: autumn_web :: auth :: PrincipalId > = :: autumn_web :: current :: Current :: actor () ;",
         ),
         (
             quote! { Post, hooks = PostHooks, versioned = true },
-            "let __vh_actor : & str = ctx . actor . as_deref ()",
+            "let __vh_actor : & str = ctx . actor . as_ref () . map (:: autumn_web :: auth :: PrincipalId :: as_str)",
         ),
     ] {
         let generated = repository_macro(args, quote! { pub trait PostRepository {} }).to_string();

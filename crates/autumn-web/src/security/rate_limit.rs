@@ -130,14 +130,14 @@ fn decimal_header_value(n: u64) -> HeaderValue {
 ///
 /// ```rust,ignore
 /// // In auth middleware:
-/// req.extensions_mut().insert(RateLimitPrincipal(user_id.to_string()));
+/// req.extensions_mut().insert(RateLimitPrincipal(user_id.to_string().into()));
 /// ```
 ///
 /// When `key_strategy = "authenticated_principal"` and this extension is absent,
 /// the limiter falls back to IP-based keying so unauthenticated callers are
 /// never silently unbounded.
 #[derive(Clone, Debug)]
-pub struct RateLimitPrincipal(pub String);
+pub struct RateLimitPrincipal(pub crate::auth::PrincipalId);
 
 /// Per-path rate limit override.
 ///
@@ -2817,7 +2817,7 @@ mod tests {
         let limiter = Limiter::from_config(&config);
         let mut req: Request<()> = Request::builder().body(()).unwrap();
         req.extensions_mut()
-            .insert(RateLimitPrincipal("user-99".to_owned()));
+            .insert(RateLimitPrincipal("user-99".into()));
         let key = limiter.extract_key(&req).unwrap();
         assert_eq!(key, "principal:user-99");
     }
@@ -3499,7 +3499,7 @@ mod tests {
                 .body(Body::empty())
                 .unwrap();
             req.extensions_mut()
-                .insert(RateLimitPrincipal(principal.to_owned()));
+                .insert(RateLimitPrincipal(principal.into()));
             req
         };
 
@@ -4278,7 +4278,7 @@ mod tests {
     ) -> Option<String> {
         let headers = header_lines(lines);
         let peer: Option<SocketAddr> = peer.map(|addr| addr.parse().unwrap());
-        let principal = principal.map(|id| RateLimitPrincipal(id.to_owned()));
+        let principal = principal.map(|id| RateLimitPrincipal(id.into()));
         let key = extract_throttle_key(limiter, &headers, peer, principal.as_ref());
         assert_eq!(
             key,
@@ -4432,7 +4432,7 @@ mod tests {
         // (peer reads, principal reads) for one key extraction.
         let reads = |strategy: KeyStrategy, headers: &HeaderMap, principal: Option<&str>| {
             let limiter = limiter_keyed_by(strategy, false);
-            let principal = principal.map(|id| RateLimitPrincipal(id.to_owned()));
+            let principal = principal.map(|id| RateLimitPrincipal(id.into()));
             let peer_reads = Cell::new(0_u32);
             let principal_reads = Cell::new(0_u32);
             let _ = limiter.extract_key_parts(
@@ -4630,7 +4630,7 @@ mod tests {
         for (path, principal, limit, shared) in cases {
             let mut req = Request::builder().uri(path).body(()).unwrap();
             req.extensions_mut()
-                .insert(RateLimitPrincipal(principal.to_owned()));
+                .insert(RateLimitPrincipal(principal.into()));
             let response = drive(&mut service, req).await;
             assert_eq!(response.status(), StatusCode::OK, "{path} as {principal}");
             let value = response.headers().get(X_RATELIMIT_LIMIT).unwrap();
@@ -4908,7 +4908,7 @@ mod tests {
                     headers.append(*name, HeaderValue::from_bytes(value).unwrap());
                 }
                 let peer: Option<SocketAddr> = peer.map(|addr| addr.parse().unwrap());
-                let principal = principal.map(RateLimitPrincipal);
+                let principal = principal.map(|id| RateLimitPrincipal(id.into()));
 
                 prop_assert_eq!(
                     extract_throttle_key(&limiter, &headers, peer, principal.as_ref()),

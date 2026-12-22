@@ -44,7 +44,7 @@ pub struct AuditEvent {
     #[serde(with = "crate::time::compat::serde_autosi")]
     pub timestamp: Timestamp,
     /// Actor identifier (user ID, service account ID, or API key ID).
-    pub actor_id: String,
+    pub actor_id: crate::auth::PrincipalId,
     /// Canonical action name (for example, `"user.role.update"`).
     pub action: String,
     /// Target resource identifier affected by the action.
@@ -72,7 +72,7 @@ impl AuditEvent {
     /// Create a new audit event with the current UTC timestamp.
     #[must_use]
     pub fn new(
-        actor_id: impl Into<String>,
+        actor_id: impl Into<crate::auth::PrincipalId>,
         action: impl Into<String>,
         target_resource_id: impl Into<String>,
         ip_address: Option<IpAddr>,

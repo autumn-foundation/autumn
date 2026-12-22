@@ -1484,7 +1484,7 @@ async fn config_set(
 /// principal some other way still gets a name rather than a blank.
 async fn config_actor(session: &autumn_web::session::Session, auth_session_key: &str) -> String {
     if let Some(actor) = autumn_web::current::Current::actor() {
-        return actor;
+        return actor.into_string();
     }
     session
         .get(auth_session_key)

@@ -343,7 +343,10 @@ async fn job_admin_backend_lists_and_operates_failed_jobs() {
 
     assert_eq!(snapshot.enqueued.records[0].id, enqueued_id);
     assert_eq!(
-        snapshot.enqueued.records[0].principal_id.as_deref(),
+        snapshot.enqueued.records[0]
+            .principal_id
+            .as_ref()
+            .map(crate::auth::PrincipalId::as_str),
         Some("42")
     );
     assert_eq!(
@@ -5281,7 +5284,10 @@ async fn local_job_without_interceptor_delivers_the_whole_payload() {
         .find(|record| record.name == "payload_recording")
         .expect("admin record for the job");
     assert_eq!(
-        record.principal_id.as_deref(),
+        record
+            .principal_id
+            .as_ref()
+            .map(crate::auth::PrincipalId::as_str),
         Some("u-7"),
         "admin record keeps the payload too"
     );
@@ -5537,16 +5543,25 @@ fn job_payload_identity_prefers_principal_id_over_principal_and_user_id() {
         "principal": "pid-2",
         "user_id": 3
     }));
-    assert_eq!(principal.as_deref(), Some("pid-1"));
+    assert_eq!(
+        principal.as_ref().map(crate::auth::PrincipalId::as_str),
+        Some("pid-1")
+    );
 }
 
 #[test]
 fn job_payload_identity_falls_back_to_principal_then_user_id() {
     let (p1, _) = job_payload_identity(&serde_json::json!({"principal": "p-abc"}));
-    assert_eq!(p1.as_deref(), Some("p-abc"));
+    assert_eq!(
+        p1.as_ref().map(crate::auth::PrincipalId::as_str),
+        Some("p-abc")
+    );
 
     let (p2, _) = job_payload_identity(&serde_json::json!({"user_id": 42}));
-    assert_eq!(p2.as_deref(), Some("42"));
+    assert_eq!(
+        p2.as_ref().map(crate::auth::PrincipalId::as_str),
+        Some("42")
+    );
 }
 
 #[test]
@@ -5572,20 +5587,29 @@ fn job_payload_identity_ignores_empty_string_values() {
         "correlation_id": "",
         "request_id": "req-fallback"
     }));
-    assert_eq!(principal.as_deref(), Some("99"));
+    assert_eq!(
+        principal.as_ref().map(crate::auth::PrincipalId::as_str),
+        Some("99")
+    );
     assert_eq!(correlation.as_deref(), Some("req-fallback"));
 }
 
 #[test]
 fn job_payload_identity_stringifies_numeric_values() {
     let (principal, _) = job_payload_identity(&serde_json::json!({"user_id": 123}));
-    assert_eq!(principal.as_deref(), Some("123"));
+    assert_eq!(
+        principal.as_ref().map(crate::auth::PrincipalId::as_str),
+        Some("123")
+    );
 }
 
 #[test]
 fn job_payload_identity_stringifies_boolean_values() {
     let (principal, _) = job_payload_identity(&serde_json::json!({"user_id": true}));
-    assert_eq!(principal.as_deref(), Some("true"));
+    assert_eq!(
+        principal.as_ref().map(crate::auth::PrincipalId::as_str),
+        Some("true")
+    );
 }
 
 #[test]
@@ -6367,7 +6391,10 @@ fn job_unique_key_and_identity_use_inner_args_for_tracked_payloads() {
     );
 
     let (principal, _) = job_payload_identity(&wrapped);
-    assert_eq!(principal.as_deref(), Some("user:7"));
+    assert_eq!(
+        principal.as_ref().map(crate::auth::PrincipalId::as_str),
+        Some("user:7")
+    );
 }
 
 #[test]
@@ -6407,7 +6434,10 @@ fn job_unique_key_and_identity_strip_the_version_envelope() {
     );
 
     let (principal, _) = job_payload_identity(&versioned);
-    assert_eq!(principal.as_deref(), Some("user:7"));
+    assert_eq!(
+        principal.as_ref().map(crate::auth::PrincipalId::as_str),
+        Some("user:7")
+    );
 
     // Composition: a tracked + versioned payload strips both envelopes.
     let tracked_versioned = crate::job_tracking::wrap_tracked_payload("h", &versioned);

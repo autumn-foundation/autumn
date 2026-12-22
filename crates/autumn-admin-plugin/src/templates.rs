@@ -946,7 +946,7 @@ fn job_row(
             td { (optional_text(record.started_at.as_deref())) }
             td { (optional_text(record.finished_at.as_deref())) }
             td { (record.attempt) "/" (record.max_attempts) }
-            td { (optional_text(record.principal_id.as_deref())) }
+            td { (optional_text(record.principal_id.as_ref().map(autumn_web::auth::PrincipalId::as_str))) }
             td { (optional_text(record.correlation_id.as_deref())) }
             td { (job_error(record)) }
             td { (job_actions(record, csrf_token, csrf_form_field, prefix)) }
@@ -3353,7 +3353,7 @@ mod tests {
                     attempt: 1,
                     max_attempts: 5,
                     last_error: None,
-                    principal_id: Some("42".to_owned()),
+                    principal_id: Some("42".into()),
                     correlation_id: Some("req-123".to_owned()),
                     blocked_on_concurrency: false,
                 }],
@@ -3437,7 +3437,7 @@ mod tests {
                     attempt: 5,
                     max_attempts: 5,
                     last_error: Some("smtp refused recipient".repeat(6)),
-                    principal_id: Some("7".to_owned()),
+                    principal_id: Some("7".into()),
                     correlation_id: None,
                     blocked_on_concurrency: false,
                 }],

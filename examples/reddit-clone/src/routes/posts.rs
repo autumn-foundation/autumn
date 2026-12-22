@@ -1632,7 +1632,8 @@ pub async fn delete_post(
     // it when `#[secured]` resolved the session — so we never re-extract the
     // session just to answer "who deleted this post?". Best-effort: an audit
     // sink hiccup must not fail the delete the user already performed.
-    let actor = autumn_web::current::Current::actor().unwrap_or_else(|| "unknown".to_string());
+    let actor = autumn_web::current::Current::actor()
+        .unwrap_or_else(|| autumn_web::auth::PrincipalId::new("unknown"));
     let _ = autumn_web::audit::write_from_state(
         &state,
         AuditEvent::new(

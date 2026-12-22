@@ -1557,7 +1557,8 @@ Current::set_actor(format!("user:{user_id}")); // ambient, task-local, request-s
 
 For jobs and the scheduler (no request scope), set a process-wide default with
 `Current::set_default_actor(...)`, or run a bounded scope via
-`autumn_web::current::with_actor(actor, async { ... })`. Unset → `actor` is
+`autumn_web::current::with_actor(actor, async { ... })`. `Current::actor()`
+returns an `Option<PrincipalId>` (next, ADR 0061). Unset → `actor` is
 recorded as `"system"` — the `_autumn_version_history.actor` column is `NOT NULL
 DEFAULT 'system'` and the generated code falls back to `VersionEntry::SYSTEM_ACTOR`
 (#1383). See `docs/guide/version-history.md`.
@@ -1919,8 +1920,10 @@ encryption (RFC 8291) are the framework's.
   several checked addresses, use `RequestBuilder::pin_to_addrs`. Do not loop
   over `pin_to`: a loop can send a `POST` body twice.
 - **`PushPrincipal` accepts both id shapes** — `i64` (as the notification feed
-  uses) and `&str`/`String` (as auth tokens carry) — so composing with #1148
-  needs no conversion.
+  uses) and `&str`/`String` (as auth tokens carry), plus `PrincipalId` and
+  `UserId` (next, ADR 0061) — so composing with #1148 needs no conversion. A
+  custom `PushSubscriptionStore` takes `&PushPrincipal` in `list_for` and
+  `remove` (next).
 - **Storage resolution** mirrors the feed's: `with_push_subscription_store(...)`
   → `DbPushSubscriptionStore` (the generated `push_subscriptions` table) →
   `MemoryPushSubscriptionStore`. `endpoint` is UNIQUE and the identity: a

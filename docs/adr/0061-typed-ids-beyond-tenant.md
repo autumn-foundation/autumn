@@ -38,6 +38,13 @@ Not typed:
 - **Notification recipients.** `recipient_id` is the app's `BIGINT` user
   key, not the session's user id. Typing it is a separate decision about
   numeric ids.
+- **Experiment and feature-flag subjects.** `assign(experiment, actor)`,
+  `Assignment::actor` and `FlagConfig::actor_allowlist` name whoever is
+  bucketed, often an anonymous visitor key, not a principal. The change-log
+  `actor` on those stores is a free label (`"cli"`, a username). A
+  `PrincipalId` there would claim more than the value holds.
+- **`PushPrincipal`.** Already a newtype. It converts from `PrincipalId`
+  and `UserId`, and into `PrincipalId`.
 - **`RequestId`, `EventId`, `ShardId`, `SlotId`, `CertId`, `OwnerId`,
   `PlanId`, `ProviderId`, `EdgeUserId`.** Already newtypes.
 
@@ -83,16 +90,20 @@ One PR per stage.
    (`ImpersonationTarget`, `ImpersonationState`, `impersonator_id`,
    `audit_actor_id`), the log context (`set_user_id`,
    `LogFields::user_id`) and `ExportManifest::user_id`.
-2. **`PrincipalId`.** Two PRs.
+2. **`PrincipalId`.** Three PRs.
    - 2a: API tokens. `ApiTokenStore` takes and returns `PrincipalId`
      (`issue`, `verify`, `list`), and so do `VerifiedToken`,
      `TokenMetadata`, `IssueTokenSpec`, the `ApiToken` extractor,
      `issue_api_token` and `list_api_tokens`. The seeding builders
      (`with_token`, `from_env`) take `impl Into<PrincipalId>`.
-   - 2b: the actor. `Current::actor` and `with_actor`,
-     `AuditEvent::actor_id`, `RateLimitPrincipal`, push subscriptions, the
-     job admin's principal, and the experiment and feature-flag actor.
-     `audit_actor_id` returns a `PrincipalId`.
+   - 2b: the actor. `Current::actor`, `set_actor`, `with_actor` and the
+     default actor, `MutationContext::actor`, `AuditEvent::actor_id`,
+     `RateLimitPrincipal` and `AgentActor`. `audit_actor_id` keeps
+     returning a `UserId`: it names a person, and it converts into a
+     `PrincipalId` where an actor is wanted.
+   - 2c: the stores. `PushSubscriptionStore` takes `&PushPrincipal`
+     instead of `&str`, `StoredSubscription::principal_id` returns one, and
+     `JobAdminRecord::principal_id` is an `Option<PrincipalId>`.
 3. **`SessionId`.** `SessionStore` takes `&SessionId`, `Session::id`
    returns one, and its `Debug` is redacted. The edge's private
    `SessionId` becomes this type or a refinement of it.

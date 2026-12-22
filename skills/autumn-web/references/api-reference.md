@@ -1440,6 +1440,12 @@ to a downloadable PDF `IntoResponse` built on `Download`.
 - **(next, ADR 0061)**: `autumn_web::auth::PrincipalId` (a user, service or
   system; `From<UserId>`). `ApiTokenStore::{issue, verify, list}`,
   `IssueTokenSpec`, `VerifiedToken`, `TokenMetadata` and `ApiToken` hold it.
+- **(next, ADR 0061)**: the actor is a `PrincipalId`: `Current::actor`,
+  `Current::{default_actor, set_default_actor}`, `MutationContext::actor`,
+  `AuditEvent::actor_id`, `RateLimitPrincipal` and `AgentActor`.
+- **(next, ADR 0061)**: `PushSubscriptionStore::{list_for, remove}` take
+  `&PushPrincipal`; `StoredSubscription::principal_id` returns one;
+  `JobAdminRecord::principal_id` is `Option<PrincipalId>`.
 - **(next, ADR 0061 stage 5a)**: `autumn_billing::{CustomerId, SubscriptionId,
   InvoiceId}` type billing's local ids (same shape). `BillingStore` lookups
   take `&CustomerId` / `&SubscriptionId` / `&InvoiceId`;

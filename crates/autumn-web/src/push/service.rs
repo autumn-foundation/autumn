@@ -278,7 +278,7 @@ impl WebPush {
         let principal = principal.into();
         let removed = self
             .store
-            .boxed_remove(endpoint.to_owned(), Some(principal.as_str().to_owned()))
+            .boxed_remove(endpoint.to_owned(), Some(principal))
             .await?;
         Ok(removed > 0)
     }
@@ -314,10 +314,7 @@ impl WebPush {
         self.validate_subject()?;
         let payload = Self::encode(message)?;
 
-        let subscriptions = self
-            .store
-            .boxed_list_for(principal.as_str().to_owned())
-            .await?;
+        let subscriptions = self.store.boxed_list_for(principal.clone()).await?;
 
         if subscriptions.is_empty() {
             // Usually benign, but it is also the only symptom of a principal mismatch (subscribed
@@ -1641,14 +1638,14 @@ mod tests {
         }
         async fn list_for(
             &self,
-            _principal_id: &str,
+            _principal_id: &PushPrincipal,
         ) -> Result<Vec<StoredSubscription>, PushError> {
             Err(PushError::Store("list exploded".to_owned()))
         }
         async fn remove(
             &self,
             _endpoint: &str,
-            _principal_id: Option<&str>,
+            _principal_id: Option<&PushPrincipal>,
         ) -> Result<u64, PushError> {
             Err(PushError::Store("remove exploded".to_owned()))
         }
@@ -1663,13 +1660,16 @@ mod tests {
         async fn save(&self, subscription: StoredSubscription) -> Result<(), PushError> {
             self.0.save(subscription).await
         }
-        async fn list_for(&self, principal_id: &str) -> Result<Vec<StoredSubscription>, PushError> {
+        async fn list_for(
+            &self,
+            principal_id: &PushPrincipal,
+        ) -> Result<Vec<StoredSubscription>, PushError> {
             self.0.list_for(principal_id).await
         }
         async fn remove(
             &self,
             _endpoint: &str,
-            _principal_id: Option<&str>,
+            _principal_id: Option<&PushPrincipal>,
         ) -> Result<u64, PushError> {
             Err(PushError::Store("remove exploded".to_owned()))
         }

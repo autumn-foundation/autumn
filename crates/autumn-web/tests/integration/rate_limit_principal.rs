@@ -146,7 +146,7 @@ async fn principal_strategy_keys_on_principal_extension() {
             .body(Body::empty())
             .expect("request builds");
         req.extensions_mut()
-            .insert(RateLimitPrincipal(principal.to_owned()));
+            .insert(RateLimitPrincipal(principal.into()));
         req
     };
 
@@ -425,7 +425,7 @@ async fn tier_assignment_hook_selects_correct_limits() {
             .body(Body::empty())
             .expect("request builds");
         req.extensions_mut()
-            .insert(RateLimitPrincipal("pro_user123".to_owned()));
+            .insert(RateLimitPrincipal("pro_user123".into()));
         let r = app.clone().oneshot(req).await.unwrap();
         assert_eq!(
             r.status(),
@@ -441,7 +441,7 @@ async fn tier_assignment_hook_selects_correct_limits() {
         .body(Body::empty())
         .expect("request builds");
     req.extensions_mut()
-        .insert(RateLimitPrincipal("pro_user123".to_owned()));
+        .insert(RateLimitPrincipal("pro_user123".into()));
     let r = app.clone().oneshot(req).await.unwrap();
     assert_eq!(
         r.status(),
@@ -456,7 +456,7 @@ async fn tier_assignment_hook_selects_correct_limits() {
         .body(Body::empty())
         .expect("request builds");
     req.extensions_mut()
-        .insert(RateLimitPrincipal("free_user456".to_owned()));
+        .insert(RateLimitPrincipal("free_user456".into()));
     let r = app.clone().oneshot(req).await.unwrap();
     assert_eq!(
         r.status(),
@@ -470,7 +470,7 @@ async fn tier_assignment_hook_selects_correct_limits() {
         .body(Body::empty())
         .expect("request builds");
     req.extensions_mut()
-        .insert(RateLimitPrincipal("free_user456".to_owned()));
+        .insert(RateLimitPrincipal("free_user456".into()));
     let r = app.clone().oneshot(req).await.unwrap();
     assert_eq!(
         r.status(),
