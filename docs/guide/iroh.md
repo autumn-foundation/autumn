@@ -216,6 +216,10 @@ async fn order_count(state: &AppState) -> Result<String, autumn_web::http::Clien
   breaker apply as on HTTPS. Retry budgets and the breaker are keyed on the
   endpoint id. A request that failed after it was sent is retried only when
   its method is idempotent.
+- A peer that stops without a close (a crash, a lost host) acknowledges
+  nothing. After 5 seconds without an acknowledgement, the client closes the
+  connection and the requests on it fail. The next attempt dials the peer
+  again. A slow answer does not count: the peer still acknowledges.
 - The client sends the endpoint id as the authority, so a `Host` header is
   dropped. A `3xx` comes back as it is: the client does not follow
   redirects on iroh. `pin_to`, `get_ssrf_safe` and `follow_redirects` fail
