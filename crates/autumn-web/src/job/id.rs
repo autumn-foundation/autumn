@@ -73,4 +73,14 @@ mod tests {
         assert_eq!(JobId::from("job-7"), "job-7");
         assert_eq!("job-7", JobId::from("job-7"));
     }
+
+    #[test]
+    fn worker_id_reads_back_its_text() {
+        let id = WorkerId::new(String::from("4242:abc"));
+        assert_eq!(id.as_str(), "4242:abc");
+        assert_eq!(id, WorkerId::from("4242:abc"));
+        assert_ne!(id, WorkerId::from("4242:abd"));
+        assert_eq!(id.to_string(), "4242:abc");
+        assert_eq!(format!("{id:?}"), "WorkerId(\"4242:abc\")");
+    }
 }
