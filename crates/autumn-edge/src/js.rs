@@ -182,6 +182,37 @@ mod tests {
         );
     }
 
+    /// Set `UPDATE_GOLDEN=1` to copy the CSS into the JS host again.
+    #[cfg(feature = "ui")]
+    #[test]
+    fn the_error_page_css_matches() {
+        use crate::ui::error_page::ERROR_PAGE_CSS;
+
+        const START: &str = "const ERROR_PAGE_CSS = `";
+
+        // A template literal needs an escape for each of these.
+        assert!(
+            !ERROR_PAGE_CSS.contains(['`', '\\']) && !ERROR_PAGE_CSS.contains("${"),
+            "the error page CSS has a character that a template literal changes"
+        );
+        let host = HOST.replace("\r\n", "\n");
+        let (before, rest) = host.split_once(START).expect("the JS host has the CSS");
+        let (css, after) = rest.split_once('`').expect("the CSS literal ends");
+        if css == ERROR_PAGE_CSS {
+            return;
+        }
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/js/autumn-edge-host.mjs");
+            let updated = format!("{before}{START}{ERROR_PAGE_CSS}`{after}");
+            std::fs::write(path, updated).expect("write the JS host");
+            return;
+        }
+        panic!(
+            "the JS host's error page CSS is not `autumn_ui::error_page::ERROR_PAGE_CSS`. Run \
+             `UPDATE_GOLDEN=1 cargo test -p autumn-edge --features ui --lib js::`"
+        );
+    }
+
     #[cfg(feature = "host")]
     #[test]
     fn the_hop_by_hop_list_and_budgets_match() {

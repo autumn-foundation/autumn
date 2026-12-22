@@ -431,6 +431,70 @@ test("an unreachable URL origin is a 502", async () => {
   assert.equal(response.status, 502);
 });
 
+/// An unreachable URL origin behind a capsule that declines.
+const deadOrigin = () =>
+  createEdgeGateway({
+    capsule: respond([declined("unknown_route")]),
+    origin: "http://127.0.0.1:9",
+  });
+
+test("a browser gets the styled page for a 502", async () => {
+  for (const accept of [
+    "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+    "application/json, TEXT/HTML ; q=0.5",
+  ]) {
+    for (const method of ["GET", "POST"]) {
+      const response = await deadOrigin().fetch(
+        new Request("https://edge.test/x", { method, headers: { accept } }),
+      );
+      assert.equal(response.status, 502, accept);
+      assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8", accept);
+      const page = await response.text();
+      assert.ok(page.startsWith("<!DOCTYPE html>"), page);
+      assert.match(page, /<h1>Bad Gateway<\/h1>/);
+      assert.match(page, /the origin did not answer/);
+      assert.match(page, /--bg:/);
+      // The origin is down, so the page can load nothing from it.
+      assert.doesNotMatch(page, /<link|<script| src=/);
+    }
+  }
+});
+
+test("a client that does not name html gets plain text for a 502", async () => {
+  for (const accept of [null, "*/*", "application/json", "text/html;q=0", "text/html; Q=0.0"]) {
+    const response = await deadOrigin().fetch(
+      new Request("https://edge.test/x", { headers: accept === null ? {} : { accept } }),
+    );
+    assert.equal(response.status, 502, accept);
+    assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8", accept);
+    assert.equal(await response.text(), "bad gateway\n");
+  }
+});
+
+test("a refused path and an upgrade get the styled page too", async () => {
+  const headers = { accept: "text/html" };
+  // `Request` resolves `\` and dot segments in an https URL, so the refused
+  // path needs a URL scheme that keeps them.
+  const refused = await deadOrigin().handle({
+    url: "edge://edge.test/a\\b",
+    method: "GET",
+    headers: new Headers(headers),
+  });
+  assert.equal(refused.lane, "refused");
+  assert.equal(refused.response.status, 400);
+  assert.match(await refused.response.text(), /<h1>Bad Request<\/h1>/);
+
+  const upgrade = await deadOrigin().fetch(
+    new Request("https://edge.test/ws", {
+      headers: { ...headers, connection: "Upgrade", upgrade: "websocket" },
+    }),
+  );
+  assert.equal(upgrade.status, 501);
+  const page = await upgrade.text();
+  assert.match(page, /<h1>Not Implemented<\/h1>/);
+  assert.match(page, /cannot forward an upgrade/);
+});
+
 test("onLane sees every answer, and a throwing hook changes nothing", async () => {
   const lanes = [];
   const gateway = createEdgeGateway({

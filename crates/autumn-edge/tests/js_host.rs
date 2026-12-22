@@ -868,3 +868,48 @@ fn the_js_gateway_suite_passes() {
         "the JS gateway suite ran no tests:\n{stdout}"
     );
 }
+
+/// The page of the JS gateway is the page the Rust node gives, byte for byte.
+#[cfg(feature = "ui")]
+#[test]
+fn the_js_gateway_error_page_is_the_autumn_ui_page() {
+    const SCRIPT: &str = r#"
+import { pathToFileURL } from "node:url";
+const [host, capsules] = process.argv.slice(2);
+const { createEdgeGateway } = await import(pathToFileURL(host));
+const { respond } = await import(pathToFileURL(capsules));
+const frame = JSON.stringify({ op: "fallthrough", reason: "unknown_route", detail: "" });
+const gateway = createEdgeGateway({
+  capsule: respond([frame + "\n"]),
+  origin: "http://127.0.0.1:9",
+});
+const response = await gateway.fetch(
+  new Request("https://edge.test/x", { headers: { accept: "text/html" } }),
+);
+process.stdout.write(await response.text());
+"#;
+
+    let Some(node) = node() else {
+        return;
+    };
+    let dir = scratch();
+    let script = dir.join("error-page.mjs");
+    std::fs::write(&script, SCRIPT).expect("write the script");
+    let output = Command::new(node)
+        .arg(&script)
+        .arg(js_dir().join("autumn-edge-host.mjs"))
+        .arg(js_dir().join("test").join("capsules.mjs"))
+        .output()
+        .expect("run node");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "the script failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("the page is UTF-8"),
+        autumn_edge::ui::error_page::error_page(502, "Bad Gateway", "the origin did not answer")
+            .into_string()
+    );
+}
