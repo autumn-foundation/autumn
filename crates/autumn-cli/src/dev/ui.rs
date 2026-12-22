@@ -264,7 +264,7 @@ pub(super) struct UiPreview {
     app_dir: PathBuf,
     reload_state: Option<PathBuf>,
     child: Option<Child>,
-    /// The features of the last build that passed. `None` before one.
+    /// The features of the last build. `None` when it failed or there is none.
     built_features: Option<Vec<String>>,
 }
 
@@ -318,7 +318,7 @@ impl UiPreview {
     }
 
     /// Whether `plan` needs a build: a Rust change, or a config change when
-    /// the last good build did not use the current `ui_features`.
+    /// the last build failed or did not use the current `ui_features`.
     fn needs_build(&self, plan: ChangePlan) -> bool {
         plan.build
             || (plan.restart
@@ -354,7 +354,12 @@ impl UiPreview {
                 self.built_features = Some(features);
                 Ok(())
             }
-            (false, diagnostics) => Err(diagnostics),
+            (false, diagnostics) => {
+                // The next config save must build, also when it restores the
+                // features of the last good build. Only a build clears the error.
+                self.built_features = None;
+                Err(diagnostics)
+            }
         }
     }
 
@@ -639,8 +644,9 @@ content_security_policy = "default-src 'self'"
         preview.built_features = Some(names(&["preview"]));
         assert!(!preview.needs_build(config), "the same feature");
 
-        preview.built_features = None;
-        assert!(preview.needs_build(config), "no good build yet");
+        // The workspace has no `shop-ui` package, so this build fails.
+        assert!(preview.build().is_err());
+        assert!(preview.needs_build(config), "the last build failed");
     }
 
     #[test]
