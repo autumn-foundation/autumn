@@ -1,0 +1,22 @@
+# Bolt profile: autumn-cli/canary_verdict
+# unit: per iteration (N-iteration run minus zero-iteration run, divided by N)
+# tool: valgrind --tool=dhat, by first workspace frame
+
+bytes allocated: 14,914
+blocks allocated: 167
+peak live bytes (whole run): 1,413,336
+
+         bytes      blocks  site
+
+         5,350          58  autumn::canary_verdict::status_code
+         3,464          39  autumn::logs_triage::parse_event
+         3,108          31  autumn::canary_verdict::read_file
+         2,837          31  autumn::canary_verdict::latency_ms
+            76           6  autumn::logs_triage::plain
+            66           2  autumn::logs_triage::json_request_id
+             5           0  <autumn::logs_triage::Requests>::add
+             3           0  <autumn::logs_triage::Requests>::merge
+             2           0  <autumn::logs_triage::Triager>::push
+             2           0  <autumn::logs_triage::Times>::add
+             1           0  <autumn_sketch::quantiles::DdSketch>::observe
+             1           0  <autumn::logs_triage::Times>::merge

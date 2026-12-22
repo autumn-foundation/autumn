@@ -47,6 +47,11 @@ Cargo discovers without a `[[bench]]` entry counts too.
 3. Run `scripts/bolt-profile.sh <package>/<bench>` and commit the directory
    it writes.
 
+A CLI workload runs the real binary: the bench writes its input, then replaces
+itself with the binary (`exec`). Set `follow_exec = true` in its entry, so
+valgrind follows it there. `crates/autumn-cli/benches/canary_verdict.rs` is the
+example.
+
 An entry may carry `exempt = "<reason>"` instead of a profile.
 `request_pipeline` is the one exempt workload: AGENTS.md records that it is
 exhausted (#2830).
