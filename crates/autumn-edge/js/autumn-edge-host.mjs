@@ -1399,7 +1399,7 @@ function errorPage(status, reason, message) {
 }
 
 /// A copy of `autumn_ui::error_page::ERROR_PAGE_CSS`. Do not edit it here: a
-/// test in `src/js.rs` compares the two and can write this copy.
+/// test in `tests/js_host.rs` compares the two and can write this copy.
 const ERROR_PAGE_CSS = `/* Autumn design tokens v2 (#3396).
    Colors: light-dark(<light>, <dark>). The OS selects the scheme.
    data-theme="light|dark" overrides it on any element. */
