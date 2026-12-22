@@ -13,12 +13,23 @@
 //! records:
 //!
 //! * the normalized text and its fingerprint (see [`normalize`]),
-//! * the production call site: the innermost stack frame in a workspace
-//!   `src/` file that is not test code (see [`Site`]),
+//! * the production call site: the innermost stack frame in a `src/` file of
+//!   the captured project that is not test code (see [`Site`]),
 //! * how many times the statement ran from that site.
 //!
-//! A statement with no production frame is a test fixture. It is not
-//! recorded. Transaction control and `SET` are not recorded either.
+//! A statement with no production frame is not recorded. Transaction control
+//! and `SET` are not recorded either.
+//!
+//! # Which project
+//!
+//! In Autumn's own workspace, the captured project is that workspace, so a
+//! statement the framework issues has a site in the framework. In an app, it
+//! is the app's Cargo workspace. `AUTUMN_MANIFEST_DIR` finds it, else
+//! `CARGO_MANIFEST_DIR`, else the current directory. A statement the
+//! framework issues for the app then has its site at the app's call. One that
+//! no app code called, such as a poll of the job queue, has no site.
+//!
+//! # Plans
 //!
 //! For a Postgres statement, the capture also opens a side connection to the
 //! same database and runs `EXPLAIN (GENERIC_PLAN, COSTS OFF)` twice: once as
@@ -50,16 +61,13 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use diesel::connection::{Instrumentation, InstrumentationEvent};
 
 /// The environment variable that turns the capture on.
 pub const CAPTURE_DIR_ENV: &str = "AUTUMN_LEDGER_CAPTURE_DIR";
-
-/// The workspace root, from this crate's manifest directory.
-const WORKSPACE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// How often the capture retries the plan of one fingerprint.
 ///
@@ -71,7 +79,8 @@ const PLAN_ATTEMPTS: u32 = 3;
 /// A production call site.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Site {
-    /// The path of the source file, relative to the workspace root.
+    /// The path of the source file, relative to the root of the captured
+    /// project, with `/` separators.
     pub file: String,
     /// The function, without its hash suffix and closure markers. Line
     /// tables give a closure no path, so this can be a bare name or empty.
@@ -83,6 +92,8 @@ pub struct Site {
 
 struct State {
     out: File,
+    /// The spellings of the captured project's root (see [`root_spellings`]).
+    roots: Vec<PathBuf>,
     /// Sites of each fingerprint that are already written.
     seen: HashSet<(String, Site)>,
     /// Plan attempts per fingerprint, and whether one succeeded.
@@ -177,6 +188,79 @@ impl Drop for CallerReset {
     }
 }
 
+/// The directory of the running app's package.
+fn app_dir() -> PathBuf {
+    use crate::config::Env as _;
+    ["AUTUMN_MANIFEST_DIR", "CARGO_MANIFEST_DIR"]
+        .into_iter()
+        .find_map(|key| crate::config::OsEnv.var(key).ok())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
+}
+
+/// The root of the project whose statements are recorded.
+///
+/// `framework` is this crate's manifest directory. When the app is a package
+/// in the framework's own checkout, the root is that checkout. For any other
+/// app, it is the app's Cargo workspace, or its package when it has none.
+fn captured_root(framework: &Path, app: &Path) -> PathBuf {
+    // `<checkout>/crates/autumn-web`. A copy from a registry or from
+    // `cargo vendor` has no `crates` parent, and is never the project.
+    if let Some(crates) = framework.parent()
+        && crates.ends_with("crates")
+        && let Some(checkout) = crates.parent()
+        && root_spellings(checkout.to_path_buf())
+            .iter()
+            .any(|root| app.starts_with(root))
+    {
+        return checkout.to_path_buf();
+    }
+    app.ancestors()
+        .find(|dir| is_workspace_root(dir))
+        .unwrap_or(app)
+        .to_path_buf()
+}
+
+/// Whether the `Cargo.toml` in `dir` has a `[workspace]` table.
+fn is_workspace_root(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .is_some_and(|manifest| manifest.contains_key("workspace"))
+}
+
+/// A root as given, and in canonical form when that differs.
+///
+/// Debug info can hold either spelling when the path goes through a symlink.
+/// On Windows it never holds the canonical `\\?\` form.
+fn root_spellings(root: PathBuf) -> Vec<PathBuf> {
+    let canonical = std::fs::canonicalize(&root).ok();
+    let mut roots = vec![root];
+    roots.extend(canonical.filter(|c| *c != roots[0]));
+    roots
+}
+
+/// The path of a source file relative to the captured project, or `None` for
+/// a file outside it.
+fn project_file(roots: &[PathBuf], file: &Path) -> Option<String> {
+    let (root, rel) = roots
+        .iter()
+        .find_map(|root| Some((root, file.strip_prefix(root).ok()?)))?;
+    // A `CARGO_HOME` or a `vendor` directory can be inside the project. Cargo
+    // marks each package it unpacks there with one of these files.
+    let unpacked = file
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir != root)
+        .any(|dir| dir.join(".cargo-ok").exists() || dir.join(".cargo-checksum.json").exists());
+    if unpacked {
+        return None;
+    }
+    let parts: Vec<_> = rel.iter().map(|part| part.to_string_lossy()).collect();
+    Some(parts.join("/"))
+}
+
 fn state() -> Option<&'static Mutex<State>> {
     STATE
         .get_or_init(|| {
@@ -190,6 +274,10 @@ fn state() -> Option<&'static Mutex<State>> {
                 .ok()?;
             Some(Mutex::new(State {
                 out,
+                roots: root_spellings(captured_root(
+                    Path::new(env!("CARGO_MANIFEST_DIR")),
+                    &app_dir(),
+                )),
                 seen: HashSet::new(),
                 plans: HashMap::new(),
                 stacks: HashMap::new(),
@@ -342,10 +430,10 @@ fn record(sql: &str, url: Option<&str>, schema: &[String]) {
     #[cfg(feature = "sqlite")]
     CALLER.with(|c| ips.extend_from_slice(&c.borrow()));
     let Ok(mut s) = state.lock() else { return };
-    let site = s
-        .stacks
+    let State { stacks, roots, .. } = &mut *s;
+    let site = stacks
         .entry(ips.clone())
-        .or_insert_with(|| resolve_site(&ips))
+        .or_insert_with(|| resolve_site(roots, &ips))
         .clone();
     let Some(site) = site else { return };
     let fp = fingerprint(&normalized);
@@ -403,20 +491,19 @@ fn backend(url: Option<&str>) -> &'static str {
 ///
 /// One instruction pointer can resolve to several frames when calls were
 /// inlined. Each one counts, innermost first.
-fn resolve_site(ips: &[usize]) -> Option<Site> {
-    let root = std::fs::canonicalize(WORKSPACE_ROOT).ok()?;
+fn resolve_site(roots: &[PathBuf], ips: &[usize]) -> Option<Site> {
     let mut frames: Vec<(String, String, u32)> = Vec::new();
     for &ip in ips {
         backtrace::resolve(ip as *mut std::ffi::c_void, |symbol| {
             let (Some(file), Some(name)) = (symbol.filename(), symbol.name()) else {
                 return;
             };
-            let Ok(rel) = file.strip_prefix(&root) else {
+            let Some(rel) = project_file(roots, file) else {
                 return;
             };
             // `{:#}` drops the crate hashes of v0 mangling.
             frames.push((
-                rel.to_string_lossy().into_owned(),
+                rel,
                 clean_symbol(&format!("{name:#}")),
                 symbol.lineno().unwrap_or(0),
             ));
@@ -426,7 +513,7 @@ fn resolve_site(ips: &[usize]) -> Option<Site> {
         .iter()
         .enumerate()
         .find(|(_, (file, function, _))| !is_capture_plumbing(file, function))?;
-    // The innermost workspace frame decides. Test code means a fixture.
+    // The innermost frame of the project decides. Test code means a fixture.
     if is_test_code(file, function) {
         return None;
     }
@@ -1663,6 +1750,111 @@ mod tests {
             assert!(plannable("UPDATE t SET b = ? WHERE id = ?"));
             assert!(!plannable("PRAGMA foreign_keys = ON"));
             assert!(!plannable("CREATE TABLE t (id INTEGER)"));
+        }
+    }
+
+    /// Creates each file under `root` with its contents.
+    fn write_tree(root: &Path, files: &[(&str, &str)]) {
+        for (file, text) in files {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            std::fs::write(path, text).expect("write");
+        }
+    }
+
+    #[test]
+    fn an_app_of_a_registry_framework_is_its_own_project() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = tmp.path().join("shop");
+        write_tree(&app, &[("Cargo.toml", "[package]\nname = \"shop\"")]);
+        let index = tmp.path().join("cargo/registry/src/index");
+        let root = captured_root(&index.join("autumn-web-0.12.0"), &app);
+        assert_eq!(root, app);
+
+        let roots = root_spellings(root);
+        assert_eq!(
+            project_file(&roots, &app.join("src/orders.rs")).as_deref(),
+            Some("src/orders.rs")
+        );
+        for dependency in ["diesel-2.3.0/src/lib.rs", "autumn-web-0.12.0/src/db.rs"] {
+            assert_eq!(project_file(&roots, &index.join(dependency)), None);
+        }
+    }
+
+    #[test]
+    fn a_member_of_an_app_workspace_captures_the_whole_workspace() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_tree(
+            tmp.path(),
+            &[
+                ("Cargo.toml", "[workspace]\nmembers = [\"web\"]"),
+                ("web/Cargo.toml", "[package]\nname = \"web\""),
+            ],
+        );
+        let framework = Path::new("/cargo/git/checkouts/autumn-1/abc/crates/autumn-web");
+        let root = captured_root(framework, &tmp.path().join("web"));
+        assert_eq!(root, tmp.path());
+        assert_eq!(
+            project_file(&root_spellings(root), &tmp.path().join("store/src/lib.rs")).as_deref(),
+            Some("store/src/lib.rs")
+        );
+    }
+
+    #[test]
+    fn a_package_in_the_framework_checkout_captures_the_checkout() {
+        let framework = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let checkout = framework.ancestors().nth(2).expect("checkout");
+        for package in ["crates/autumn-web", "examples/reddit-clone", "fuzz"] {
+            let root = captured_root(framework, &checkout.join(package));
+            assert_eq!(root, checkout, "{package}");
+            assert_eq!(
+                project_file(&root_spellings(root), &framework.join("src/job.rs")).as_deref(),
+                Some("crates/autumn-web/src/job.rs"),
+                "{package}"
+            );
+        }
+    }
+
+    #[test]
+    fn packages_cargo_unpacked_inside_the_project_are_not_project_files() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_tree(
+            tmp.path(),
+            &[
+                ("Cargo.toml", "[package]\nname = \"shop\""),
+                ("vendor/diesel/.cargo-checksum.json", "{}"),
+                (".cargo/registry/src/index/diesel-2.3.0/.cargo-ok", ""),
+            ],
+        );
+        let root = captured_root(&tmp.path().join("vendor/autumn-web"), tmp.path());
+        assert_eq!(root, tmp.path());
+        let roots = root_spellings(root);
+        for dependency in [
+            "vendor/diesel/src/lib.rs",
+            ".cargo/registry/src/index/diesel-2.3.0/src/lib.rs",
+        ] {
+            assert_eq!(project_file(&roots, &tmp.path().join(dependency)), None);
+        }
+        assert_eq!(
+            project_file(&roots, &tmp.path().join("vendor/ours/src/lib.rs")).as_deref(),
+            Some("vendor/ours/src/lib.rs")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_behind_a_symlink_matches_both_spellings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let real = tmp.path().join("real");
+        write_tree(&real, &[("Cargo.toml", "[package]\nname = \"shop\"")]);
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+        let roots = root_spellings(link.clone());
+        for dir in [link, real.canonicalize().expect("canonical")] {
+            assert_eq!(
+                project_file(&roots, &dir.join("src/main.rs")).as_deref(),
+                Some("src/main.rs")
+            );
         }
     }
 
