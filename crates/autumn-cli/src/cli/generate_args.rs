@@ -359,6 +359,7 @@ pub enum GenerateCommands {
     ///
     ///   autumn generate auth User
     ///   autumn generate auth User --oauth github,google
+    ///   autumn generate auth User --roles
     #[command(verbatim_doc_comment)]
     Auth {
         /// Model name (`PascalCase` or `snake_case`, e.g. `User`).
@@ -390,6 +391,13 @@ pub enum GenerateCommands {
         /// `--passkeys`, and `--totp`.
         #[arg(long = "magic-link")]
         magic_link: bool,
+        /// Scaffold account roles (off by default). Adds a nullable `role`
+        /// column that each sign-in copies to `session["role"]`, the key that
+        /// `#[secured("admin")]` and `autumn-admin-plugin` read. No form sets
+        /// it. Composable with `--oauth`, `--passkeys`, `--totp` and
+        /// `--magic-link`.
+        #[arg(long)]
+        roles: bool,
         /// Print the file plan and exit without writing anything.
         #[arg(long)]
         dry_run: bool,

@@ -326,8 +326,8 @@ pub fn next_steps(project_root: &Path, name: &str) -> String {
         ));
     }
     steps.push(format!(
-        "Sign in with a session that has role = \"admin\". `autumn generate auth` does not\n     \
-             set a role. To add one, see\n     {ADMIN_GUIDE}"
+        "Sign in with a session that has role = \"admin\". `autumn generate auth User --roles`\n     \
+             gives accounts a role. To make the first admin, see\n     {ADMIN_GUIDE}"
     ));
 
     let mut out = String::from("\nNext steps:\n");

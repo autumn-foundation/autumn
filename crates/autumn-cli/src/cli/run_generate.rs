@@ -318,6 +318,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
             totp,
             passkeys,
             magic_link,
+            roles,
             dry_run,
             force,
         } => {
@@ -335,6 +336,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
                         totp,
                         passkeys,
                         magic_link,
+                        roles,
                     },
                 ),
                 ApplyMode::Destroy => generate::auth::plan_auth_full_for_revert(
@@ -346,6 +348,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<()
                         totp,
                         passkeys,
                         magic_link,
+                        roles,
                     },
                 ),
             };

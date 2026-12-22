@@ -839,6 +839,7 @@ mod tests {
                         totp: true,
                         passkeys: true,
                         magic_link: true,
+                        roles: true,
                     },
                 )
             }),

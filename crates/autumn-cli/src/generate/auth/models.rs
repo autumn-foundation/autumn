@@ -113,8 +113,12 @@ pub(super) fn render_migration_up(
     features: super::AuthFeatures,
 ) -> String {
     let super::AuthFeatures {
-        totp, magic_link, ..
+        totp,
+        magic_link,
+        roles,
+        ..
     } = features;
+    let role_column = if roles { "    role TEXT NULL,\n" } else { "" };
     let d = AuthDdl::for_backend(backend);
     // TOTP columns are inserted after password_digest so the column order
     // matches the generated model struct and `schema.rs` block.
@@ -147,6 +151,7 @@ pub(super) fn render_migration_up(
          \x20   export_requested_at {ts} NULL,\n\
          \x20   delete_requested_at {ts} NULL,\n\
          \x20   delete_scheduled_at {ts} NULL,\n\
+         {role_column}\
          \x20   created_at {created_at}\n\
          );\n",
         pk = d.pk,
@@ -265,12 +270,23 @@ pub(super) fn render_migration_down(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn render_model_file(
     pascal_name: &str,
     _snake_name: &str,
     table: &str,
-    totp: bool,
+    features: super::AuthFeatures,
 ) -> String {
+    let super::AuthFeatures { totp, roles, .. } = features;
+    let (role_field, role_test_field) = if roles {
+        (
+            "    // No form sets this: `#[default]` keeps it out of the insert type.\n    \
+             #[default]\n    pub role: Option<String>,\n",
+            "            role: None,\n",
+        )
+    } else {
+        ("", "")
+    };
     // TOTP fields follow the migration/schema order (after password_digest).
     // `totp_secret_encrypted` is AES-GCM ciphertext and `totp_last_used_step` is the replay guard.
     // All three are `#[default]`, so `NewUser` omits them and signup gets the DB defaults.
@@ -334,7 +350,7 @@ pub struct {pascal_name} {{
     pub delete_requested_at: Option<autumn_web::time::civil::DateTime>,
     #[default]
     pub delete_scheduled_at: Option<autumn_web::time::civil::DateTime>,
-    #[default]
+{role_field}    #[default]
     pub created_at: autumn_web::time::civil::DateTime,
 }}
 
@@ -361,7 +377,7 @@ mod secret_column_tests {{
             export_requested_at: None,
             delete_requested_at: None,
             delete_scheduled_at: None,
-            created_at: autumn_web::time::civil::DateTime::constant(2026, 1, 1, 0, 0, 0, 0),
+{role_test_field}            created_at: autumn_web::time::civil::DateTime::constant(2026, 1, 1, 0, 0, 0, 0),
         }}
     }}
 
