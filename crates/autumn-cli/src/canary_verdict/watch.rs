@@ -42,7 +42,8 @@ use std::path::Path;
 
 use autumn_sketch::quantiles::DdSketch;
 
-use super::{EXIT_SLOWER, errors, is_pretty_continuation, latency_ms, status_code};
+use super::{EXIT_SLOWER, errors};
+use crate::log_line::LogLine;
 
 /// The higher rates the mixture bets on, as multiples of stable's rate.
 const RATIOS: [f64; 10] = [1.25, 1.5, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0, 100.0, 1000.0];
@@ -141,13 +142,8 @@ fn requests(
             Ok(line) => line,
             Err(e) => return Some(Err(e)),
         };
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || is_pretty_continuation(trimmed) {
-            return None;
-        }
-        Some(Ok(latency_ms(trimmed)
-            .filter(|ms| ms.is_finite() && *ms >= 0.0)
-            .map(|ms| (ms, status_code(trimmed)))))
+        let line = LogLine::parse(&line).filter(|line| !line.is_comment())?;
+        Some(Ok(line.request_ms().map(|ms| (ms, line.status()))))
     })
 }
 

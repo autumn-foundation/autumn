@@ -3,7 +3,7 @@ package = "autumn-cli"
 bench = "canary_verdict"
 mode = "marginal"
 date = "2026-12-22"
-commit = "991c0ec04b7a"
+commit = "a1fb489742c8"
 rustc = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 valgrind = "valgrind-3.22.0"
 source_sha256 = "4b41e9c0529d1a57ab8800c0db64c30739394fda10dc9d4c54dc5fc7b40562cb"
@@ -13,15 +13,15 @@ dhat = "valgrind --tool=dhat --trace-children=yes --dhat-out-file=dhat-run.json 
 
 [totals]
 unit = "per iteration (N-iteration run minus zero-iteration run, divided by N)"
-instructions = 105331
-alloc_bytes = 14914
-alloc_blocks = 167
+instructions = 24629
+alloc_bytes = 3278
+alloc_blocks = 32
 peak_live_bytes = 1413336
 callgrind_n = 20000
 dhat_n = 4000
-instructions_base = 217074163
-instructions_run = 2323698218
-alloc_bytes_base = 31797726
-alloc_bytes_run = 91453508
-top_function = "_int_free"
-top_function_share = 10.4
+instructions_base = 54784512
+instructions_run = 547370680
+alloc_bytes_base = 8546192
+alloc_bytes_run = 21657840
+top_function = "<serde_json::read::SliceRead>::skip_to_escape"
+top_function_share = 8.7

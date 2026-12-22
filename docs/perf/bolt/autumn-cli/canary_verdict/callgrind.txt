@@ -4,35 +4,35 @@
 
               Ir   share  function
 
-          10,939   10.4%  _int_free
-          10,306    9.8%  <serde_json::read::SliceRead>::skip_to_escape
-           8,192    7.8%  <alloc::collections::btree::map::BTreeMap>::insert
-           7,046    6.7%  malloc
-           6,323    6.0%  <serde_json::value::Value as serde_core::de::Deserialize>::deserialize'2
-           6,096    5.8%  <serde_json::read::StrRead as serde_json::read::Read>::parse_str
-           4,991    4.7%  free
-           4,185    4.0%  <alloc::collections::btree::map::IntoIter>::dying_next
-           3,904    3.7%  <alloc::collections::btree::node::Handle>::insert_recursing
-           3,847    3.7%  __memcmp_avx2_movbe
-           3,382    3.2%  __memcpy_avx_unaligned_erms
-           3,337    3.2%  _int_malloc
-           3,295    3.1%  core::ptr::drop_glue'2
-           3,263    3.1%  <serde_json::de::MapAccess as serde_core::de::MapAccess>::next_key_seed
-           3,263    3.1%  <serde_json::de::MapAccess as serde_core::de::MapAccess>::next_key_seed::has_next_key
-           2,979    2.8%  <<serde_json::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor as serde_core::de::Visitor>::visit_map'2
-           1,869    1.8%  <str as serde_json::value::index::Index>::index_into
-           1,648    1.6%  <<serde_json::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor as serde_core::de::Visitor>::visit_map
-           1,449    1.4%  __rustc::__rdl_alloc
-           1,422    1.4%  core::slice::memchr::memchr_aligned
-             904    0.9%  core::ptr::drop_glue
-             903    0.9%  <serde_json::value::de::KeyClassifier as serde_core::de::DeserializeSeed>::deserialize
-             864    0.8%  <serde_json::de::Deserializer>::parse_number
-             533    0.5%  <alloc::raw_vec::RawVecInner>::finish_grow
-             516    0.5%  <serde_json::de::Deserializer>::parse_integer
-             498    0.5%  core::fmt::write
-             486    0.5%  autumn::logs_triage::parse_event
-             483    0.5%  <alloc::string::String as core::fmt::Write>::write_str
-             408    0.4%  <autumn_sketch::quantiles::DdSketch>::observe
-             390    0.4%  <jiff::fmt::temporal::DateTimeParser>::parse_timestamp
+           2,139    8.7%  <serde_json::read::SliceRead>::skip_to_escape
+           2,044    8.3%  _int_free
+           1,702    6.9%  <alloc::collections::btree::map::BTreeMap>::insert
+           1,475    6.0%  __memcmp_avx2_movbe
+           1,464    5.9%  <str as serde_json::value::index::Index>::index_into
+           1,392    5.7%  malloc
+           1,311    5.3%  <serde_json::value::Value as serde_core::de::Deserialize>::deserialize'2
+           1,268    5.1%  <serde_json::read::StrRead as serde_json::read::Read>::parse_str
+             987    4.0%  free
+             894    3.6%  <serde_json::de::MapAccess as serde_core::de::MapAccess>::next_key_seed
+             871    3.5%  <alloc::collections::btree::map::IntoIter>::dying_next
+             814    3.3%  <alloc::collections::btree::node::Handle>::insert_recursing
+             695    2.8%  core::ptr::drop_glue'2
+             679    2.8%  <serde_json::de::MapAccess as serde_core::de::MapAccess>::next_key_seed::has_next_key
+             659    2.7%  __memcpy_avx_unaligned_erms
+             599    2.4%  <<serde_json::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor as serde_core::de::Visitor>::visit_map'2
+             497    2.0%  core::slice::memchr::memchr_aligned
+             470    1.9%  _int_malloc
+             408    1.7%  <autumn_sketch::quantiles::DdSketch>::observe
+             390    1.6%  <jiff::fmt::temporal::DateTimeParser>::parse_timestamp
+             340    1.4%  <<serde_json::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor as serde_core::de::Visitor>::visit_map
+             287    1.2%  __rustc::__rdl_alloc
+             279    1.1%  <core::hash::sip::Hasher as core::hash::Hasher>::write
+             242    1.0%  core::str::converts::from_utf8
+             229    0.9%  jiff::fmt::util::parse_temporal_fraction::imp
+             207    0.8%  core::ptr::drop_glue
+             201    0.8%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one
+             176    0.7%  <serde_json::de::Deserializer>::parse_number
+             151    0.6%  <autumn::logs_triage::Triager>::push_line
+             145    0.6%  autumn::canary_verdict::read_file
 
-         105,331  100.0%  TOTAL
+          24,629  100.0%  TOTAL

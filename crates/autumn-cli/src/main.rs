@@ -59,6 +59,7 @@ mod i18n;
 mod iroh;
 mod jobs;
 mod lifecycle;
+mod log_line;
 mod logs_triage;
 mod maintenance;
 mod migrate;

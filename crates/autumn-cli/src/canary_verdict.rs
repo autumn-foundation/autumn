@@ -41,6 +41,7 @@
 //! is slower, fails more or logs a family more often than chance allows at
 //! the chosen significance, `1` an input could not be read.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::{self, Write as _};
 use std::io::BufRead;
@@ -49,6 +50,7 @@ use std::path::Path;
 use autumn_sketch::drift::{self, Drift};
 use autumn_sketch::quantiles::DdSketch;
 
+use crate::log_line::LogLine;
 use crate::logs_triage::{self, TriageConfig, Triager};
 
 pub mod errors;
@@ -265,7 +267,8 @@ pub struct SampleReader {
 
 /// One access-log record.
 struct AccessRecord {
-    request_id: Option<String>,
+    /// Its request id, as [`logs_triage::request_key`] keys it.
+    request_key: Option<u64>,
 }
 
 /// The target Autumn's access log writes under.
@@ -301,52 +304,58 @@ impl SampleReader {
     }
 
     /// The line as an access-log record, when it is one.
-    fn access_record(trimmed: &str) -> Option<AccessRecord> {
-        status_code(trimmed)?;
-        let (target, request) = if trimmed.starts_with('{') {
-            let value = serde_json::from_str::<serde_json::Value>(trimmed).ok();
-            let target = value
-                .as_ref()
-                .and_then(|value| value.get("target")?.as_str().map(str::to_owned));
-            (
-                target,
-                value.as_ref().and_then(logs_triage::json_request_id),
-            )
-        } else {
-            logs_triage::parse_event(trimmed)
-                .map_or((None, None), |event| (Some(event.target), event.request))
+    fn access_record(line: &LogLine<'_>) -> Option<AccessRecord> {
+        line.status()?;
+        let (target, request_key) = match line {
+            LogLine::Json(value) => {
+                let value = value.as_ref()?;
+                (
+                    value
+                        .get("target")
+                        .and_then(serde_json::Value::as_str)
+                        .map(Cow::Borrowed),
+                    logs_triage::json_request_id(value).map(logs_triage::request_key),
+                )
+            }
+            LogLine::Text { plain, .. } => {
+                logs_triage::parse_text(plain).map_or((None, None), |event| {
+                    let request = event.request.as_deref().map(logs_triage::request_key);
+                    (Some(Cow::Owned(event.target)), request)
+                })
+            }
         };
         target
             .is_none_or(|target| target.is_empty() || target == ACCESS_LOG_TARGET)
-            .then_some(AccessRecord {
-                request_id: request,
-            })
+            .then_some(AccessRecord { request_key })
     }
 
     /// Takes the next line of the log.
+    #[cfg(test)]
     pub fn push(&mut self, line: &str) {
+        self.push_line(LogLine::parse(line).as_ref());
+    }
+
+    /// Takes the next line of the log, or `None` for a line to skip.
+    pub fn push_line(&mut self, line: Option<&LogLine<'_>>) {
         let samples = &mut self.samples;
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || is_pretty_continuation(trimmed) {
+        let Some(line) = line.filter(|line| !line.is_comment()) else {
             return;
-        }
-        let latency = latency_ms(trimmed);
+        };
+        let latency = line.latency_ms();
         let request = if self.access_log_only && latency.is_some() {
-            let Some(record) = Self::access_record(trimmed) else {
+            let Some(record) = Self::access_record(line) else {
                 samples.unreadable = samples.unreadable.saturating_add(1);
                 return;
             };
-            record.request_id
+            record.request_key
         } else {
             None
         };
         match latency {
             Some(ms) if ms.is_finite() && ms >= 0.0 => {
-                if let Some(id) = request {
-                    samples.request_ids.insert(logs_triage::request_key(&id));
-                }
+                samples.request_ids.extend(request);
                 samples.sketch.observe(ms);
-                let status = status_code(trimmed);
+                let status = line.status();
                 if let Some(status) = status {
                     samples.with_status = samples.with_status.saturating_add(1);
                     if errors::is_server_error(status) {
@@ -366,99 +375,6 @@ impl SampleReader {
     pub fn finish(self) -> Samples {
         self.samples
     }
-}
-
-/// The HTTP status on one access-log line: a JSON `status` (number or
-/// string, top level or under `fields`), or a text `status=` / `status: `.
-pub fn status_code(line: &str) -> Option<u16> {
-    if line.starts_with('{') {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        let status = value
-            .get("status")
-            .or_else(|| value.get("fields")?.get("status"))?;
-        let status = status.as_u64().or_else(|| status.as_str()?.parse().ok())?;
-        return u16::try_from(status).ok();
-    }
-    let plain = if line.contains('\u{1b}') {
-        std::borrow::Cow::Owned(strip_ansi(line))
-    } else {
-        std::borrow::Cow::Borrowed(line)
-    };
-    routes::text_field(&plain, "status")?.parse().ok()
-}
-
-/// The `at <file>:<line>` and `in <span>` lines the pretty format writes
-/// under each event: part of the event above, not a line of their own.
-pub fn is_pretty_continuation(line: &str) -> bool {
-    let plain = if line.contains('\u{1b}') {
-        std::borrow::Cow::Owned(strip_ansi(line))
-    } else {
-        std::borrow::Cow::Borrowed(line)
-    };
-    plain.starts_with("at ") || plain.starts_with("in ")
-}
-
-/// The latency in milliseconds on one non-blank line, if it holds one.
-pub fn latency_ms(line: &str) -> Option<f64> {
-    if let Ok(ms) = line.parse::<f64>() {
-        return Some(ms);
-    }
-    if line.starts_with('{') {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        return value
-            .get("duration_ms")
-            .or_else(|| value.get("fields")?.get("duration_ms"))
-            .and_then(serde_json::Value::as_f64);
-    }
-    if line.contains('\u{1b}') {
-        return pair_value(&strip_ansi(line));
-    }
-    pair_value(line)
-}
-
-/// The number after a `duration_ms` key that starts a word: `duration_ms=12.5`
-/// (the compact and full text formats) or `duration_ms: 12.5` (the pretty
-/// format).
-fn pair_value(line: &str) -> Option<f64> {
-    const KEY: &str = "duration_ms";
-    let mut from = 0;
-    while let Some(at) = line.get(from..)?.find(KEY) {
-        let start = from + at;
-        let starts_word = line[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '.'));
-        let after = &line[start + KEY.len()..];
-        let rest = after.strip_prefix('=').or_else(|| after.strip_prefix(": "));
-        if starts_word && let Some(rest) = rest {
-            let end = rest
-                .find(|c: char| c.is_whitespace() || c == ',' || c == '}')
-                .unwrap_or(rest.len());
-            return rest[..end].trim_matches('"').parse().ok();
-        }
-        from = start + KEY.len();
-    }
-    None
-}
-
-/// `line` without its ANSI escape sequences (`ESC [ … letter`).
-pub fn strip_ansi(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            if chars.next() == Some('[') {
-                for c in chars.by_ref() {
-                    if c.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// Compares two sets of samples.
@@ -791,9 +707,10 @@ pub fn read_log(
     let mut triager = triage.map(Triager::new);
     for line in reader.lines() {
         let line = line?;
-        samples.push(&line);
+        let line = LogLine::parse(&line);
+        samples.push_line(line.as_ref());
         if let Some(triager) = &mut triager {
-            triager.push(&line);
+            triager.push_line(line.as_ref());
         }
     }
     Ok((samples.finish(), triager))
@@ -895,6 +812,14 @@ fn rollback_reason(verdict: &Verdict) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn latency_ms(line: &str) -> Option<f64> {
+        LogLine::parse(line)?.latency_ms()
+    }
+
+    fn status_code(line: &str) -> Option<u16> {
+        LogLine::parse(line)?.status()
+    }
 
     fn samples(text: &str) -> Samples {
         read_samples(text.as_bytes(), 0.01).unwrap()
