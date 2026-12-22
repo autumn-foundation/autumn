@@ -43,6 +43,7 @@ mod cache_stampede;
 mod cached_impl_scope;
 #[cfg(all(feature = "db", feature = "cache-moka"))]
 mod cached_tenant_scope;
+mod canary_rollback_cohort;
 mod chaos_cache_jitter_proptest;
 #[cfg(feature = "ws")]
 mod chaos_channels;

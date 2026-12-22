@@ -14,7 +14,8 @@
 //!
 //! The flag file lives inside the replica's working directory, so a controller
 //! targets a specific canary container (e.g. `fly ssh console --machine <id>`
-//! or `kubectl exec <canary-pod>`).
+//! or `kubectl exec <canary-pod>`). Only a replica in the canary cohort obeys
+//! it: `AUTUMN_CANARY=true`, or `AUTUMN_DEPLOY_VERSION=canary`.
 
 // This module still calls `process::exit`. Return errors to `main` instead,
 // then remove this line.
@@ -58,6 +59,8 @@ pub fn run_rollback(opts: &RollbackOptions<'_>) {
             eprintln!("   The canary replica will flip /ready to 503, drain, and exit");
             eprintln!("   within ~500 ms. Reset platform traffic weight to 0% for the");
             eprintln!("   canary, then redeploy stable.");
+            eprintln!("   Only a replica with AUTUMN_CANARY=true or");
+            eprintln!("   AUTUMN_DEPLOY_VERSION=canary obeys the flag.");
         }
         Err(e) => {
             eprintln!("\u{274C} Failed to write canary rollback flag: {e}");

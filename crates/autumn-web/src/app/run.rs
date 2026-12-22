@@ -797,19 +797,26 @@ impl AppBuilder {
                 "canary: replica labelled as canary cohort"
             );
         }
-        state.insert_extension(canary_state);
+        state.insert_extension(canary_state.clone());
 
         // A rollback flag at startup means a controller already retired this
-        // replica. Report draining at once so a supervisor restart cannot return
+        // canary replica. Report draining at once so a supervisor restart cannot return
         // it to the canary cohort; `canary_rollback_signal` drives the exit.
         if crate::canary::CanaryState::rollback_flag_present(std::path::Path::new(
             crate::canary::CANARY_ROLLBACK_FLAG_FILE,
         )) {
-            tracing::warn!(
-                "canary: rollback flag present at startup; /ready will report draining until \
-                 the flag is cleared (`autumn canary promote`)"
-            );
-            state.begin_shutdown();
+            if canary_state.is_canary() {
+                tracing::warn!(
+                    "canary: rollback flag present at startup; /ready will report draining \
+                     until the flag is cleared (`autumn canary promote`)"
+                );
+                state.begin_shutdown();
+            } else {
+                tracing::info!(
+                    version = canary_state.version(),
+                    "canary: ignoring the rollback flag; this replica is not in the canary cohort"
+                );
+            }
         }
 
         // This interceptor wiring is identical in `run()`, `run_build_mode()` and
@@ -2304,7 +2311,7 @@ impl AppBuilder {
         let shutdown_task = tokio::spawn(async move {
             // Phase 1: an OS signal, or an upgrade successor already serving on
             // this socket (#1674).
-            let cause = shutdown_signal(upgrade_cutover_wait).await;
+            let cause = shutdown_signal(upgrade_cutover_wait, canary_state).await;
             let upgrade_cutover = matches!(cause, DrainCause::UpgradeCutover);
 
             if upgrade_cutover {
