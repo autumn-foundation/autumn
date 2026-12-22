@@ -4,6 +4,11 @@
 //! preview serves the same bytes at the same paths, so a page that works in
 //! the preview loads the same htmx in production.
 //!
+//! autumn-web serves htmx, the SSE extension, idiomorph and the htmx CSRF
+//! helper only with its `htmx` feature, which is on by default. A build with
+//! `default-features = false` adds `"htmx"`, or those paths return 404. The
+//! theme and CSRF fill scripts need no feature.
+//!
 //! Each file lives in `vendor/` and has LF line ends on every OS
 //! (`.gitattributes`). See `vendor/README.md` to update one.
 
