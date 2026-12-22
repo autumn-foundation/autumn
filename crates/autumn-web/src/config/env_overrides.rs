@@ -57,7 +57,7 @@ pub fn apply_deploy_env_overrides(deploy: &mut Option<DeployConfig>, env: &dyn E
     parse_env_option_string(env, "AUTUMN_DEPLOY__HOST", &mut deploy.host);
     // Replaces the whole TOML list. Blank segments are dropped, so `AUTUMN_DEPLOY__HOSTS=` means
     // unset and a stray comma is tolerated; duplicates are rejected by the CLI.
-    parse_env_csv_non_empty(env, "AUTUMN_DEPLOY__HOSTS", &mut deploy.hosts);
+    parse_env_csv(env, "AUTUMN_DEPLOY__HOSTS", &mut deploy.hosts);
     // Env retargeting a single host as a fleet (or back) is an override, not a conflict. With
     // both env spellings set the order is ambiguous, so both survive and
     // `DeployConfig::validate` rejects them.
@@ -255,29 +255,14 @@ pub(super) fn parse_env_option_bool(env: &dyn Env, key: &str, target: &mut Optio
     }
 }
 
+/// CSV env override for a list key. A blank segment is not a list entry.
+///
+/// * `KEY=` clears the list. A CI or compose template writes that for a value
+///   that is not filled in yet.
+/// * A trailing or doubled comma is ignored.
+///
+/// Use [`parse_env_csv_allow_list`] for a key whose empty list allows everything.
 pub(super) fn parse_env_csv(env: &dyn Env, key: &str, target: &mut Vec<String>) {
-    if let Ok(val) = env.var(key) {
-        *target = val.split(',').map(|s| s.trim().to_owned()).collect();
-    }
-}
-
-/// CSV env override that drops blank segments (issue #1621).
-///
-/// Same shape as [`parse_env_csv`], but an empty/whitespace-only segment is not a
-/// list entry. Two consequences, both deliberate:
-///
-/// * `KEY=` (or `KEY="   "`) means **unset**, i.e. the list is cleared rather than
-///   set to a one-element vector holding a blank string. That is the shape a CI or
-///   compose env template produces for a not-yet-filled-in value, and it matches
-///   [`parse_env_option_string`]'s empty-is-unset rule for the sibling scalar keys
-///   (and `crate::maintenance::flag_file_path_from`'s blank-is-unset rule).
-/// * A trailing or doubled comma — routine in generated env lists — is tolerated
-///   instead of surfacing downstream as a blank entry.
-///
-/// Used only for `AUTUMN_DEPLOY__HOSTS`, whose downstream consumer turns a blank
-/// entry into a hard refusal of every `autumn deploy` subcommand; the other CSV
-/// overrides keep [`parse_env_csv`]'s long-standing behaviour.
-pub(super) fn parse_env_csv_non_empty(env: &dyn Env, key: &str, target: &mut Vec<String>) {
     if let Ok(val) = env.var(key) {
         *target = val
             .split(',')
@@ -285,5 +270,23 @@ pub(super) fn parse_env_csv_non_empty(env: &dyn Env, key: &str, target: &mut Vec
             .filter(|entry| !entry.is_empty())
             .map(ToOwned::to_owned)
             .collect();
+    }
+}
+
+/// [`parse_env_csv`] for an allow-list whose empty value means "allow all".
+///
+/// A value with no entries must not turn the check off, so it becomes one blank
+/// entry. That entry matches nothing, and the list allows nothing.
+pub(super) fn parse_env_csv_allow_list(env: &dyn Env, key: &str, target: &mut Vec<String>) {
+    if env.var(key).is_err() {
+        return;
+    }
+    parse_env_csv(env, key, target);
+    if target.is_empty() {
+        eprintln!(
+            "Warning: {key} is set but has no entries, so it allows nothing. \
+             Unset it to use the configured list"
+        );
+        target.push(String::new());
     }
 }
