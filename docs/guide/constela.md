@@ -394,6 +394,7 @@ at `/generated/action`.
 | `h1`, `h2`, `h3` | text only, plain | `Heading` |
 | `p` | text only, plain | `Text`, toned by `data-view-tone` (`default`, `muted`) |
 | `a` | text only, `href` a path on this app, plain | `Link` |
+| `h1` to `h3`, `p`, `a` | as above, but the text is blank | dropped |
 | `button` | one click binding, text only, plain | `Button`, through the allowlist |
 | `div` | plain | its children: one as itself, several in a `Stack` |
 | island | | its children, in place |
@@ -406,6 +407,12 @@ HTML, so the element lowers whole to `Raw`. A `section`, a table, a form
 control and `h4` to `h6` lower to `Raw` too. Call
 `Lowering::require_portable` to refuse `Raw` instead, so the page draws on
 every renderer.
+
+Text is *blank* when it is empty or holds only whitespace and zero-width
+characters. A blank value in the data, such as a note with no text, removes
+its paragraph, heading or link from the lowered view. It does not refuse the
+page. A button is different: a button with no text is refused, because its
+text is its accessible name.
 
 `Raw` is scanned before it is built, and refused when it holds something that
 would mean more than markup:
