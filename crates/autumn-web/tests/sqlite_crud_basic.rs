@@ -197,3 +197,75 @@ async fn generated_crud_compiles_and_runs_on_sqlite() {
     );
     assert_eq!(repo.count().await.expect("count after delete"), 2);
 }
+
+mod position_schema {
+    autumn_web::reexports::diesel::table! {
+        position_items (id) {
+            id -> Int8,
+            list_id -> Int8,
+            rank -> Int8,
+        }
+    }
+}
+
+use position_schema::position_items;
+
+#[autumn_web::model]
+pub struct PositionItem {
+    #[id]
+    pub id: i64,
+    pub list_id: i64,
+    #[position]
+    pub rank: i64,
+}
+
+#[autumn_web::repository(PositionItem, position(column = "rank", scope = "list_id"))]
+pub trait PositionItemRepository {}
+
+/// The `position(...)` move methods run on `SQLite`: each keeps its list
+/// contiguous and leaves the other list alone.
+#[tokio::test]
+async fn sqlite_position_moves() {
+    use diesel::{ExpressionMethods as _, QueryDsl as _};
+
+    let config = DatabaseConfig {
+        url: Some("sqlite://file:position_moves?mode=memory&cache=shared".to_string()),
+        primary_pool_size: Some(1),
+        ..Default::default()
+    };
+    let pool: SqlitePool = create_pool(&config).expect("pool").expect("a url is set");
+    let mut conn = pool.get().await.expect("checkout");
+    for sql in [
+        "CREATE TABLE position_items (id INTEGER PRIMARY KEY, list_id BIGINT NOT NULL, \
+         rank BIGINT NOT NULL DEFAULT 0)",
+        "INSERT INTO position_items VALUES (1, 1, 0), (2, 1, 1), (3, 1, 2), (4, 1, 3), (5, 2, 0)",
+    ] {
+        diesel::sql_query(sql).execute(&mut *conn).await.expect(sql);
+    }
+    drop(conn);
+    let repo = PgPositionItemRepository::with_pool_untracked(pool.clone());
+    let order = async || -> Vec<i64> {
+        let mut conn = pool.get().await.expect("checkout");
+        position_items::table
+            .filter(position_items::list_id.eq(1))
+            .order(position_items::rank.asc())
+            .select(position_items::id)
+            .load(&mut *conn)
+            .await
+            .expect("order")
+    };
+
+    repo.move_to(1, 99).await.expect("move_to clamps");
+    assert_eq!(order().await, vec![2, 3, 4, 1]);
+    repo.move_up(1).await.expect("move_up");
+    assert_eq!(order().await, vec![2, 3, 1, 4]);
+    repo.move_down(2).await.expect("move_down");
+    assert_eq!(order().await, vec![3, 2, 1, 4]);
+    repo.move_before(4, 3).await.expect("move_before");
+    assert_eq!(order().await, vec![4, 3, 2, 1]);
+    repo.move_after(4, 2).await.expect("move_after");
+    assert_eq!(order().await, vec![3, 2, 4, 1]);
+    assert!(repo.move_before(1, 5).await.is_err(), "another list");
+    assert!(repo.move_up(77).await.is_err(), "no such row");
+    assert_eq!(order().await, vec![3, 2, 4, 1]);
+}

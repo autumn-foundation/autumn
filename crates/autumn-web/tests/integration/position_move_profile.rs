@@ -21,6 +21,8 @@
 
 #![cfg(all(feature = "db", feature = "test-support", not(feature = "sqlite")))]
 
+use std::fmt::Write as _;
+
 use autumn_web::Patch;
 use autumn_web::reexports::diesel::{self, QueryableByName, prelude::*, sql_types};
 use autumn_web::reexports::diesel_async::pooled_connection::AsyncDieselConnectionManager;
@@ -289,6 +291,91 @@ async fn position_move_profile() {
             scaling(&repo, &pool, &mut conn).await;
         }
     }
+}
+
+/// Random lists and moves, for a build before and a build after a change to
+/// the move methods: both must print the same hash. A third of the lists are
+/// contiguous, a third have gaps and a third have duplicates. Moves name rows
+/// that are missing or in another list too, and every error text is hashed.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers) or POSITION_PROFILE_DATABASE_URL"]
+async fn position_move_equivalence() {
+    let Ok(url) = std::env::var("POSITION_PROFILE_DATABASE_URL") else {
+        println!("POSITION_PROFILE_DATABASE_URL is not set: nothing to compare");
+        return;
+    };
+    let pool: Pool = DeadPool::builder(AsyncDieselConnectionManager::new(&url))
+        .max_size(1)
+        .build()
+        .expect("pool");
+    let repo = PgPmCardRepository::with_pool_untracked(pool.clone());
+    for statement in split_statements(&FIXTURE.replace("{CARDS}", "400")) {
+        let mut conn = pool.get().await.expect("checkout");
+        conn.batch_execute(&statement).await.expect("fixture");
+    }
+    let mut rng = Rng(7);
+    let mut log = String::new();
+    let (mut moves, mut errors) = (0, 0);
+    for list in 0..600_u64 {
+        let board = 1_000 + i64::try_from(list).expect("fits");
+        let len = rng.below(12);
+        let mut conn = pool.get().await.expect("checkout");
+        conn.batch_execute(&format!(
+            "INSERT INTO pm_boards (id, name) VALUES ({board}, 'list')"
+        ))
+        .await
+        .expect("board");
+        for n in 0..len {
+            let rank = match list % 3 {
+                0 => n,
+                1 => n * 2 + rng.below(2),
+                _ => rng.below(len),
+            };
+            conn.batch_execute(&format!(
+                "INSERT INTO pm_cards (id, title, board_id) VALUES ({board} * 100 + {n}, 'c', {board}); \
+                 UPDATE pm_cards SET rank = {rank} WHERE id = {board} * 100 + {n}"
+            ))
+            .await
+            .expect("card");
+        }
+        drop(conn);
+        for _ in 0..12 {
+            // One past the end is a missing row; -100 is the list before.
+            let id = board * 100 + i64::try_from(rng.below(len + 1)).expect("fits");
+            let mut other = board * 100 + i64::try_from(rng.below(len + 1)).expect("fits");
+            if rng.below(10) == 0 {
+                other -= 100;
+            }
+            let target = i64::try_from(rng.below(len + 6)).expect("fits") - 3;
+            let result = match rng.below(5) {
+                0 => repo.move_to(id, target).await,
+                1 => repo.move_up(id).await,
+                2 => repo.move_down(id).await,
+                3 => repo.move_before(id, other).await,
+                _ => repo.move_after(id, other).await,
+            };
+            moves += 1;
+            if let Err(error) = result {
+                errors += 1;
+                log.push_str(&error.to_string());
+            }
+            let mut conn = pool.get().await.expect("checkout");
+            let rows: Vec<(i64, i64)> = pm_cards::table
+                .filter(pm_cards::board_id.eq_any([board - 1, board]))
+                .select((pm_cards::id, pm_cards::rank))
+                .order(pm_cards::id.asc())
+                .load(&mut conn)
+                .await
+                .expect("state");
+            writeln!(log, "{rows:?}").expect("write to a String");
+        }
+    }
+    let mut conn = pool.get().await.expect("checkout");
+    let hash = lines(&mut conn, &format!("SELECT md5($x${log}$x$) AS line")).await;
+    println!(
+        "moves={moves} errors={errors} md5 of every state and error={}",
+        hash[0]
+    );
 }
 
 /// Split at each `;` that ends a line, outside a `$$` body.

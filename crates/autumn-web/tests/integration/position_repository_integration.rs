@@ -343,6 +343,236 @@ async fn concurrent_moves_never_produce_duplicate_or_gapped_positions() {
     );
 }
 
+/// Write `ranks` to the rows of `ids`, in order, past the repository.
+async fn set_ranks(pool: &Pool, ids: &[i64], ranks: &[i64]) {
+    let mut conn = pool.get().await.expect("checkout connection");
+    for (&id, &rank) in ids.iter().zip(ranks) {
+        diesel::update(position_tasks::table.find(id))
+            .set(position_tasks::rank.eq(rank))
+            .execute(&mut conn)
+            .await
+            .expect("set rank");
+    }
+}
+
+/// A move locks the rows it changes and no other row of the list, so a
+/// transaction that holds another card does not hold the move back.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_move_does_not_wait_for_a_row_it_does_not_change() {
+    let db = TestDb::shared().await;
+    setup_table(db).await;
+    let repo = PgPositionTaskRepository::with_pool_untracked(db.pool());
+    let board_id = 1010;
+    let ids = seed(&db.pool(), board_id, 6).await;
+
+    let mut holder = db.pool().get().await.expect("checkout connection");
+    diesel::sql_query("BEGIN")
+        .execute(&mut holder)
+        .await
+        .expect("begin");
+    diesel::sql_query(format!(
+        "SELECT id FROM position_tasks WHERE id = {} FOR UPDATE",
+        ids[5]
+    ))
+    .execute(&mut holder)
+    .await
+    .expect("hold the last row");
+
+    let moved = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        repo.move_down(ids[0]).await?;
+        repo.move_to(ids[0], 3).await?;
+        repo.move_before(ids[0], ids[2]).await
+    })
+    .await;
+    diesel::sql_query("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .expect("rollback");
+    moved
+        .expect("the moves must not wait for the last row's lock")
+        .expect("the moves succeed");
+    assert_eq!(
+        ordered_titles(&db.pool(), board_id).await,
+        vec!["task-1", "task-0", "task-2", "task-3", "task-4", "task-5"]
+    );
+}
+
+/// This table has no position triggers, so a delete does not take the list's
+/// advisory lock. A move that waits on such a delete must see that the row is
+/// gone and leave the other rows alone.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_move_of_a_row_deleted_meanwhile_is_not_found_and_shifts_nothing() {
+    let db = TestDb::shared().await;
+    setup_table(db).await;
+    let board_id = 1011;
+    let ids = seed(&db.pool(), board_id, 4).await;
+
+    let mut deleter = db.pool().get().await.expect("checkout connection");
+    diesel::sql_query("BEGIN")
+        .execute(&mut deleter)
+        .await
+        .expect("begin");
+    diesel::delete(position_tasks::table.find(ids[1]))
+        .execute(&mut deleter)
+        .await
+        .expect("delete");
+    let repo = PgPositionTaskRepository::with_pool_untracked(db.pool());
+    let id = ids[1];
+    let mover = tokio::spawn(async move { repo.move_to(id, 3).await });
+    // Commit once the move waits on the deleted row.
+    let mut watcher = db.pool().get().await.expect("checkout connection");
+    let waiting = "SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'transactionid'";
+    for _ in 0..200 {
+        let blocked = diesel::sql_query(waiting)
+            .execute(&mut watcher)
+            .await
+            .expect("poll locks");
+        if blocked > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    diesel::sql_query("COMMIT")
+        .execute(&mut deleter)
+        .await
+        .expect("commit");
+
+    let error = mover
+        .await
+        .expect("task panicked")
+        .expect_err("the row is gone");
+    assert!(error.to_string().contains("not found"), "{error}");
+    assert_eq!(
+        ranks_by_id(&db.pool(), board_id).await,
+        vec![(ids[0], 0), (ids[2], 2), (ids[3], 3)],
+        "a move that finds no row must not shift the others"
+    );
+}
+
+/// Rows written past the triggers can leave gaps and duplicates. A move keeps
+/// its meaning there: the target is clamped to the row count, and a second
+/// row at the moved row's position does not move with it.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_move_in_a_list_with_gaps_and_duplicates_changes_only_its_range() {
+    let db = TestDb::shared().await;
+    setup_table(db).await;
+    let repo = PgPositionTaskRepository::with_pool_untracked(db.pool());
+    let board_id = 1012;
+    let ids = seed(&db.pool(), board_id, 5).await;
+    let ranks = async || -> Vec<i64> {
+        let rows = ranks_by_id(&db.pool(), board_id).await;
+        rows.into_iter().map(|(_, rank)| rank).collect()
+    };
+
+    // A duplicate of the moved row's position, and a gap at 3.
+    set_ranks(&db.pool(), &ids, &[1, 1, 2, 4, 9]).await;
+    repo.move_to(ids[0], 4).await.expect("move toward the end");
+    assert_eq!(ranks().await, vec![4, 1, 1, 3, 9]);
+
+    set_ranks(&db.pool(), &ids, &[0, 2, 2, 5, 9]).await;
+    repo.move_to(ids[2], 0)
+        .await
+        .expect("move toward the start");
+    assert_eq!(ranks().await, vec![1, 2, 0, 5, 9]);
+
+    // Five rows, so the last index is 4, whatever the largest position is.
+    set_ranks(&db.pool(), &ids, &[0, 2, 3, 5, 9]).await;
+    repo.move_to(ids[4], i64::MAX).await.expect("clamped");
+    assert_eq!(ranks().await, vec![0, 2, 3, 6, 4]);
+}
+
+// ── A position over the whole table, on a soft-delete model ────────────────
+
+mod soft_schema {
+    autumn_web::reexports::diesel::table! {
+        position_soft_tasks (id) {
+            id -> Int8,
+            title -> Text,
+            rank -> Int8,
+            deleted_at -> Nullable<Timestamp>,
+        }
+    }
+}
+
+use soft_schema::position_soft_tasks;
+
+#[autumn_web::model(table = "position_soft_tasks")]
+pub struct PositionSoftTask {
+    #[id]
+    pub id: i64,
+    pub title: String,
+    #[position]
+    pub rank: i64,
+    pub deleted_at: Option<autumn_web::time::civil::DateTime>,
+}
+
+#[autumn_web::repository(
+    PositionSoftTask,
+    table = "position_soft_tasks",
+    soft_delete,
+    position(column = "rank")
+)]
+pub trait PositionSoftTaskRepository {}
+
+/// An unscoped list counts, locks and shifts live rows only. A soft-deleted
+/// row keeps its old position and cannot be moved or named as a neighbor.
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn moves_on_an_unscoped_soft_delete_list_skip_deleted_rows() {
+    let db = TestDb::shared().await;
+    // The only test that uses this table.
+    db.execute_sql("DROP TABLE IF EXISTS position_soft_tasks")
+        .await;
+    db.execute_sql(
+        "CREATE TABLE position_soft_tasks (
+            id BIGSERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            rank BIGINT NOT NULL,
+            deleted_at TIMESTAMP NULL
+        )",
+    )
+    .await;
+    // Two deleted rows hold positions the live rows took since.
+    db.execute_sql(
+        "INSERT INTO position_soft_tasks (id, title, rank, deleted_at) VALUES \
+         (1, 'a', 0, NULL), (2, 'gone-1', 1, NOW()), (3, 'b', 1, NULL), \
+         (4, 'gone-2', 2, NOW()), (5, 'c', 2, NULL), (6, 'd', 3, NULL)",
+    )
+    .await;
+    let repo = PgPositionSoftTaskRepository::with_pool_untracked(db.pool());
+    let ranks = async || -> Vec<(i64, i64)> {
+        let mut conn = db.pool().get().await.expect("checkout connection");
+        position_soft_tasks::table
+            .select((position_soft_tasks::id, position_soft_tasks::rank))
+            .order(position_soft_tasks::id.asc())
+            .load(&mut conn)
+            .await
+            .expect("load ranks")
+    };
+
+    // Four live rows, so the end of the list is 3.
+    repo.move_to(1, 99).await.expect("to the end");
+    assert_eq!(
+        ranks().await,
+        vec![(1, 3), (2, 1), (3, 0), (4, 2), (5, 1), (6, 2)]
+    );
+    repo.move_before(6, 3).await.expect("before b");
+    assert_eq!(
+        ranks().await,
+        vec![(1, 3), (2, 1), (3, 1), (4, 2), (5, 2), (6, 0)]
+    );
+    repo.move_down(1).await.expect("already last");
+    let before = ranks().await;
+    let gone = repo.move_up(2).await.expect_err("a deleted row");
+    assert!(gone.to_string().contains("not found"), "{gone}");
+    let neighbor = repo.move_after(1, 4).await.expect_err("deleted neighbor");
+    assert!(neighbor.to_string().contains("scope"), "{neighbor}");
+    assert_eq!(ranks().await, before, "a refused move changes nothing");
+}
+
 // ── Insert-assign trigger concurrency (a separate, trigger-backed table) ───
 //
 // The tests above seed rows with an explicit `rank` (bypassing the insert

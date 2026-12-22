@@ -1521,12 +1521,12 @@ autumn generate scaffold Todo title:String rank:position
   is on by default. A build with `default-features = false` lists it, or
   the key is a compile error.
 
-  `move_to` locks every row in the list (ordered by `id` — a fixed lock
-  order, so two concurrent moves on the same list serialize against each
-  other's first lock rather than deadlock), re-derives the row's current
-  position under that lock (a prior mover may have shifted it), clamps the
-  target, then shifts only the rows strictly between the old and new
-  position before setting this row's — never a full-table rewrite. This is
+  `move_to` takes the list's advisory lock — the same lock the triggers
+  take, so moves, inserts and deletes on one list run one at a time — then
+  reads the row's current position (a prior mover may have shifted it) and
+  clamps the target. It locks and rewrites only the rows from the old to the
+  new position: a one-step move in a list of 10,000 rows changes two. The
+  other rows stay free for other writers. This is
   what makes the ordering safe under concurrent reorders: two browser tabs
   dragging different rows at once still leave a valid, gapless `0..len-1`
   permutation.
