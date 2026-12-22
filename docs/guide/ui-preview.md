@@ -51,7 +51,8 @@ URL to its mock route, then checks what a page needs under the default
 policy:
 
 - No `style` attribute, no inline `<script>` and no `on*` handler: the
-  default CSP blocks them.
+  default CSP blocks them. A JSON `<script>`, such as the
+  `application/ld+json` block `JsonLd` renders, is data and passes.
 - Each `/static/` and `/__autumn/` file that a page links exists.
 - Each htmx URL has a mock route for its method.
 - Each class has a rule in a linked stylesheet. This rule runs only when every

@@ -144,13 +144,16 @@ pub fn check_widget_class_names(pack: &WidgetPack) -> CheckResult {
 ///
 /// No inline `<script>` or `<style>`, no `on*` or
 /// `hx-on*` handler, no `style` attribute and no `javascript:` URL in the
-/// story markup.
+/// story markup. A JSON `<script>`, such as JSON-LD, is data and passes.
 #[must_use]
 pub fn check_widget_markup_csp(pack: &WidgetPack) -> CheckResult {
     let mut problems = Vec::new();
     for (slug, html) in rendered_stories(pack) {
         for tag in tags(&html) {
-            if tag.name == "script" && !tag.attrs.iter().any(|(name, _)| name == "src") {
+            if tag.name == "script"
+                && !tag.attrs.iter().any(|(name, _)| name == "src")
+                && !autumn_ui::check::is_json_script(&tag.attrs)
+            {
                 problems.push(format!("story `{slug}`: inline <script> element"));
             }
             if tag.name == "style" {
@@ -963,6 +966,26 @@ mod tests {
             "G",
             "Cext x",
             external_script,
+            "",
+        )]));
+        assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
+    }
+
+    fn json_script() -> maud::Markup {
+        maud::PreEscaped(
+            "<div class=\"autumn-cjson-x\">\
+             <script type=\"application/ld+json\">{\"@type\":\"Article\"}</script>\
+             <script type=\"application/json\">{\"a\":1}</script></div>"
+                .to_owned(),
+        )
+    }
+
+    #[test]
+    fn a_json_script_is_not_an_inline_script() {
+        let check = check_widget_markup_csp(&WidgetPack::new("cjson").extend([Story::new(
+            "G",
+            "Cjson x",
+            json_script,
             "",
         )]));
         assert_eq!(check.status, CheckStatus::Pass, "{check:?}");
