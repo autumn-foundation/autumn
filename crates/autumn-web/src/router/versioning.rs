@@ -47,28 +47,20 @@ pub(super) async fn api_versioning_middleware(
             return next.run(request).await;
         }
         if meta.secured {
-            let session = request.extensions().get::<crate::session::Session>();
-            let mut auth_failed = false;
-            let mut auth_error = None;
-            if let Some(session) = session {
-                if let Err(err) = crate::auth::__check_secured_with_key(
+            let auth_error = match request.extensions().get::<crate::session::Session>() {
+                Some(session) => crate::auth::__check_secured_with_key(
                     session,
                     state.auth_session_key(),
                     meta.required_roles,
                 )
                 .await
-                {
-                    auth_failed = true;
-                    auth_error = Some(err);
-                }
-            } else {
-                auth_failed = true;
-                auth_error = Some(crate::error::AutumnError::unauthorized_msg(
+                .err(),
+                None => Some(crate::error::AutumnError::unauthorized_msg(
                     "authentication required",
-                ));
-            }
-            if auth_failed {
-                return auth_error.unwrap().into_response();
+                )),
+            };
+            if let Some(err) = auth_error {
+                return err.into_response();
             }
         }
 

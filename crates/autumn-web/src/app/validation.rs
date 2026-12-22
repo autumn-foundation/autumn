@@ -386,7 +386,10 @@ pub(super) fn format_missing_policy_listing(missing: &[(String, String)]) -> Str
             s.push('\n');
         }
         first = false;
-        write!(s, "  - #[repository({name}, api = \"{path}\", policy = ...)]: call `.policy::<{name}, _>(...)` on the app builder").unwrap();
+        let _ = write!(
+            s,
+            "  - #[repository({name}, api = \"{path}\", policy = ...)]: call `.policy::<{name}, _>(...)` on the app builder"
+        );
     }
     s
 }
@@ -402,7 +405,10 @@ pub(super) fn format_missing_scope_listing(missing: &[(String, String)]) -> Stri
             s.push('\n');
         }
         first = false;
-        write!(s, "  - #[repository({name}, api = \"{path}\", scope = ...)]: call `.scope::<{name}, _>(...)` on the app builder").unwrap();
+        let _ = write!(
+            s,
+            "  - #[repository({name}, api = \"{path}\", scope = ...)]: call `.scope::<{name}, _>(...)` on the app builder"
+        );
     }
     s
 }

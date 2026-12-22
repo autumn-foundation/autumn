@@ -1772,7 +1772,7 @@ pub(super) fn format_unguarded_repository_listing(offenders: &[(String, String)]
             s.push('\n');
         }
         first = false;
-        write!(s, "  - #[repository({name}, api = \"{path}\")]").unwrap();
+        let _ = write!(s, "  - #[repository({name}, api = \"{path}\")]");
     }
     s
 }

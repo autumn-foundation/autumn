@@ -327,7 +327,7 @@ impl Feed {
             &self.self_link,
             "\" rel=\"self\" type=\"application/rss+xml\"/>\n",
         );
-        writeln!(s, "    <lastBuildDate>{}</lastBuildDate>", rfc2822(updated)).unwrap();
+        let _ = writeln!(s, "    <lastBuildDate>{}</lastBuildDate>", rfc2822(updated));
         for e in &self.entries {
             s.push_str("    <item>\n");
             push_escaped(&mut s, "      <title>", &e.title, "</title>\n");
@@ -343,7 +343,7 @@ impl Feed {
                 push_escaped(&mut s, "      <description>", body, "</description>\n");
             }
             if let Some(published) = e.published.or(e.updated) {
-                writeln!(s, "      <pubDate>{}</pubDate>", rfc2822(published)).unwrap();
+                let _ = writeln!(s, "      <pubDate>{}</pubDate>", rfc2822(published));
             }
             s.push_str("    </item>\n");
         }
