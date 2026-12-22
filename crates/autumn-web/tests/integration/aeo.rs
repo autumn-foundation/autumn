@@ -1313,14 +1313,18 @@ mod commerce {
             .post("/settle")
             .respond_with(200, json!({ "success": true }));
         let c = app.build();
-        let required = decode_header(
-            c.get("/api/slow")
-                .send()
-                .await
-                .header("payment-required")
-                .unwrap(),
-        )
-        .unwrap();
+        // The first request of a fresh process pays the app's one-time
+        // warm-up, which can pass the 50 ms timeout and answer 503. Ask
+        // again until the unpaid request reaches the 402.
+        let mut probe = c.get("/api/slow").send().await;
+        for _ in 0..20 {
+            if probe.status == 402 {
+                break;
+            }
+            probe = c.get("/api/slow").send().await;
+        }
+        assert_eq!(probe.status, 402, "the unpaid request asks for payment");
+        let required = decode_header(probe.header("payment-required").unwrap()).unwrap();
         let payment = signature(&required["accepts"][0]);
         for _ in 0..2 {
             let res = c
