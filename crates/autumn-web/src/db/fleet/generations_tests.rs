@@ -1079,12 +1079,78 @@ async fn close_unshipped(host: &Host, refusing: &Refusing, key: &FleetDbKey, val
     refusing.set(false);
 }
 
-/// One loop pass, on a blocking thread.
-async fn tick(host: &Host) {
+/// One `tick_all`, on a blocking thread.
+pub(super) async fn tick(host: &Host) {
     let replication = Arc::clone(&host.replication);
     crate::time::spawn_blocking(move || replication.tick_all())
         .await
         .unwrap();
+}
+
+/// One pass of the replication loop, on a blocking thread.
+async fn loop_pass(host: &Host) {
+    let replication = Arc::clone(&host.replication);
+    crate::time::spawn_blocking(move || replication.loop_pass())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn tick_all_ships_an_open_database() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = host(tmp.path(), "vol-a", false);
+    let key = acme(&a.fleet);
+    write(&a, &key, "a1").await;
+    tick(&a).await;
+    assert_eq!(complete(&a, &key).len(), 1);
+    tick(&a).await;
+    assert_eq!(complete(&a, &key).len(), 1, "no change ships nothing");
+    write(&a, &key, "a2").await;
+    tick(&a).await;
+    assert_eq!(complete(&a, &key).len(), 2);
+    a.fleet.close_all().await;
+}
+
+#[tokio::test]
+async fn tick_all_ships_from_a_thread_with_no_runtime() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = host(tmp.path(), "vol-a", false);
+    let key = acme(&a.fleet);
+    write(&a, &key, "a1").await;
+    let (done, wait) = tokio::sync::oneshot::channel();
+    let replication = Arc::clone(&a.replication);
+    std::thread::spawn(move || {
+        replication.tick_all();
+        let _ = done.send(());
+    });
+    wait.await.unwrap();
+    assert_eq!(complete(&a, &key).len(), 1);
+    a.fleet.close_all().await;
+}
+
+#[tokio::test]
+async fn tick_all_ships_no_open_database_after_the_shutdown_cutoff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = host(tmp.path(), "vol-a", false);
+    let key = acme(&a.fleet);
+    write(&a, &key, "a1").await;
+    a.replication.set_shutdown_deadline_in(Duration::ZERO);
+    tick(&a).await;
+    assert!(complete(&a, &key).is_empty());
+    a.fleet.close_all().await;
+}
+
+/// The loop runs each `sync_interval`. A ship on each pass would copy a
+/// changed file every second, whatever `every` is.
+#[tokio::test]
+async fn a_loop_pass_leaves_an_open_database_to_its_ship_timer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = host(tmp.path(), "vol-a", false);
+    let key = acme(&a.fleet);
+    write(&a, &key, "a1").await;
+    loop_pass(&a).await;
+    assert!(complete(&a, &key).is_empty());
+    a.fleet.close_all().await;
 }
 
 /// The shutdown flush, on a blocking thread.
@@ -1334,7 +1400,7 @@ async fn a_retry_waits_while_the_database_is_open_and_its_ship_drops_the_record(
     let key = acme(&a.fleet);
     close_unshipped(&a, &refusing, &key, "a1").await;
     write(&a, &key, "a2").await;
-    tick(&a).await;
+    loop_pass(&a).await;
     assert_eq!(
         a.replication.unshipped_generations(),
         1,

@@ -138,11 +138,13 @@ impl<E: FleetEngine> DatabaseFleet<E> {
                     replication.now(),
                 );
                 let every = mode.every().unwrap_or(Duration::from_secs(1));
-                self.add_lifecycle(Arc::new(super::generations::GenerationShipper::new(
+                let shipper = super::generations::GenerationShipper::new(
                     self,
                     Arc::clone(&replication),
                     every,
-                )));
+                );
+                replication.set_ship_open(shipper.ship_open());
+                self.add_lifecycle(Arc::new(shipper));
             }
             ShipMode::Rebuild => {}
         }
