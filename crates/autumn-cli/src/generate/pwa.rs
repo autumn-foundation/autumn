@@ -24,7 +24,7 @@ use super::schema_edit::{
     create_table_sql_with_metadata_and_id_for, drop_table_sql, update_main_rs,
 };
 use super::system_test::patch_cargo_toml as patch_system_test_cargo_toml;
-use super::{GenerateError, detect_backend, ensure_project_root, timestamp_now};
+use super::{GenerateError, detect_backend, ensure_project_root, migration_timestamp};
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -85,7 +85,7 @@ fn plan_pwa_shared(project_root: &Path) -> Plan {
     let migration_dir = existing_push_migration_dir(project_root).unwrap_or_else(|| {
         project_root.join("migrations").join(format!(
             "{}_create_{PUSH_SUBSCRIPTIONS_TABLE}",
-            timestamp_now()
+            migration_timestamp(project_root)
         ))
     });
     plan.create(

@@ -29,7 +29,7 @@ use super::naming::{pascal, snake};
 use super::schema_edit::{
     add_mail_preview_to_app, add_mod_declaration, ensure_autumn_web_feature, update_main_rs,
 };
-use super::{GenerateError, ensure_project_root, read_or_empty, timestamp_now};
+use super::{GenerateError, ensure_project_root, migration_timestamp, read_or_empty};
 
 /// Compute the file actions for `autumn generate mailer`.
 ///
@@ -236,7 +236,10 @@ fn plan_unsubscribe_migration(
 ) {
     let migrations_dir = project_root.join("migrations");
     let dir = existing_mail_unsubscribes_dir(&migrations_dir).unwrap_or_else(|| {
-        migrations_dir.join(format!("{}_create_mail_unsubscribes", timestamp_now()))
+        migrations_dir.join(format!(
+            "{}_create_mail_unsubscribes",
+            migration_timestamp(project_root)
+        ))
     });
     plan.create_if_absent(
         dir.join("up.sql"),

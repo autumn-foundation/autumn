@@ -32,7 +32,8 @@ on:
       - "crates/autumn-cli/Cargo.toml"
       - "crates/autumn-cli/tests/e2e.rs"
       - "crates/autumn-cli/tests/generate.rs"
-      # generate.rs runs this guide's commands and code.
+      # generate.rs runs these guides' commands and code.
+      - "docs/guide/admin.md"
       - "docs/guide/getting-started.md"
       - "crates/autumn-cli/tests/integration/console.rs"
       - "crates/autumn-cli/tests/integration/scaffold_validation.rs"
@@ -125,7 +126,8 @@ on:
       - "crates/autumn-cli/Cargo.toml"
       - "crates/autumn-cli/tests/e2e.rs"
       - "crates/autumn-cli/tests/generate.rs"
-      # generate.rs runs this guide's commands and code.
+      # generate.rs runs these guides' commands and code.
+      - "docs/guide/admin.md"
       - "docs/guide/getting-started.md"
       - "crates/autumn-cli/tests/integration/console.rs"
       - "crates/autumn-cli/tests/integration/scaffold_validation.rs"
@@ -616,6 +618,7 @@ jobs:
   # Runs:
   #   generated_scaffold_serves_posts_index_and_json_api  (generate.rs)
   #   getting_started_guide_reaches_the_first_query (generate.rs)
+  #   admin_guide_reaches_the_admin_page (generate.rs, #4162)
   #   generated_constrained_scaffold_enforces_validation_end_to_end (generate.rs, #1388)
   #
   # Scaffolds a Post resource, runs Diesel migrations against a Postgres
@@ -684,6 +687,12 @@ jobs:
       # fresh `autumn new` app and a real Postgres.
       - name: getting_started_guide_reaches_the_first_query
         run: cargo xtask conformance run --test generate getting_started_guide_reaches_the_first_query -- --ignored --exact
+      # ── The admin guide, from `autumn new` to /admin/posts (#4162) ──────
+      #
+      # The guide's own commands and edits, then 401 signed out, 403 for a
+      # member and 200 for an admin.
+      - name: admin_guide_reaches_the_admin_page
+        run: cargo xtask conformance run --test generate admin_guide_reaches_the_admin_page -- --ignored --exact
       # ── DSL `{…}` validation constraints (#1388) ────────────────────────
       #
       # The ONLY runtime proof of that feature's headline acceptance
