@@ -1052,9 +1052,15 @@ mod tests {
         // A corrupt manifest (e.g. from a merge conflict) must NOT silently
         // become an empty manifest — otherwise a subsequent save would wipe
         // every other pinned asset.
-        let tmp = tempfile::NamedTempFile::new().unwrap();
-        fs::write(tmp.path(), b"{ this is not valid json <<<<<<< HEAD").unwrap();
-        let err = load_manifest(tmp.path()).unwrap_err();
+        //
+        // Use a directory, not a `NamedTempFile` in the shared temp root. Two
+        // test processes can pick the same random name. On Windows a file that
+        // meets a directory of that name gets "access denied", and `tempfile`
+        // does not retry that.
+        let tmp_dir = tempfile::TempDir::new().unwrap();
+        let path = tmp_dir.path().join(".autumn-assets.json");
+        fs::write(&path, b"{ this is not valid json <<<<<<< HEAD").unwrap();
+        let err = load_manifest(&path).unwrap_err();
         assert!(
             matches!(err, AssetsError::Parse(_)),
             "expected Parse error for corrupt manifest, got: {err:?}"
