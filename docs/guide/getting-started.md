@@ -695,8 +695,30 @@ Apply it:
 autumn migrate
 ```
 
-`autumn migrate` applies every pending migration to the primary database and
-regenerates `src/schema.rs` with Diesel's table macro.
+`autumn migrate` applies every pending migration to the primary database.
+
+### 5. Describe the table to Diesel
+
+Diesel checks your queries at compile time against `src/schema.rs`. A new app
+does not have that file, and `autumn migrate` does not write it. The
+generators do (`autumn generate model` adds the table for you). When you write
+the migration by hand, write the matching table by hand too.
+
+Create `src/schema.rs`:
+
+```rust
+diesel::table! {
+    todos (id) {
+        id -> Int8,
+        title -> Text,
+        completed -> Bool,
+        created_at -> Timestamp,
+    }
+}
+```
+
+Each later migration that adds, removes or changes a column needs the same
+change here.
 
 > **Tip — reset the dev database.** While iterating on a schema, `autumn db
 > reset` drops, recreates, migrates, and (when `src/bin/seed.rs` exists) seeds
@@ -740,16 +762,22 @@ you:
 ```rust
 use crate::schema::todos;
 
-// Equivalent to the manual derives above (Queryable, Selectable, Insertable,
-// Serialize, Deserialize) plus #[diesel(table_name = todos)].
+// Replaces everything in the file above: the derives, the
+// #[diesel(table_name = todos)] attributes and the `NewTodo` struct.
 #[autumn_web::model(table = "todos")]
 pub struct Todo {
     pub id: i64,
     pub title: String,
+    // The database fills in a `#[default]` column, so `NewTodo` leaves it out.
+    #[default]
     pub completed: bool,
+    #[default]
     pub created_at: autumn_web::time::civil::DateTime,
 }
 ```
+
+Use one version or the other. The macro generates `NewTodo` too, so the
+queries below work with both.
 
 Omit `table = "..."` and the table name is inferred from the struct name:
 `BlogPost` becomes `blog_posts`, `User` becomes `users`.
@@ -765,10 +793,10 @@ your code referred to Diesel's traits:
 
 ```toml
 [dependencies]
-autumn-web = "0.12"
 diesel = { version = "2", features = ["postgres"] }
 diesel-async = { version = "0.10", features = ["postgres"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1" # only the `#[model]` version needs it
 ```
 
 Dates and times come from `autumn_web::time`, which re-exports `jiff`, so

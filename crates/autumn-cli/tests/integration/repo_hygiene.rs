@@ -1624,6 +1624,7 @@ fn generator_conformance_ci_gate_is_configured() {
         .join(" ");
     for test_name in [
         "generated_scaffold_serves_posts_index_and_json_api",
+        "getting_started_guide_reaches_the_first_query",
         "generated_constrained_scaffold_enforces_validation_end_to_end",
         "integration::scaffold_validation::constrained_scaffold_cargo_checks",
     ] {

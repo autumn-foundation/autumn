@@ -200,6 +200,7 @@ code that **compiles, boots, and serves**. The tests that prove this live in
 | `generated_sqlite_scaffold_smoke_tests_pass` | `generate.rs` | SQLite-configured HTML and `--api` scaffolds → `cargo test --tests`. The generated smoke tests run on the SQLite `TestDb` (#2555) |
 | `generated_scaffold_config_cargo_checks` | `generate.rs` | config-driven scaffold → `cargo check --tests` |
 | `generated_scaffold_serves_posts_index_and_json_api` | `generate.rs` | scaffold + Postgres migrations + live HTTP |
+| `getting_started_guide_reaches_the_first_query` | `generate.rs` | `docs/guide/getting-started.md` from "Add a database" to the first query, commands and fences pasted verbatim + Postgres + live HTTP |
 | `generated_constrained_scaffold_enforces_validation_end_to_end` | `generate.rs` | scaffold DSL `{…}` constraints + Postgres + live HTTP: rendered HTML5 attributes, 422 + inline errors, nothing stored (#1388) |
 | `console_bare_playground_target_compiles_untouched` | `integration/console.rs` | `autumn console` first-run scaffold → `cargo check --bin playground` |
 | `console_playground_target_compiles_with_a_repository_round_trip` | `integration/console.rs` | playground + `repo.find_all()` → `cargo check --bin playground` |
@@ -276,6 +277,7 @@ cargo test -p autumn-cli --test e2e    generated_project_compiles_runs_and_serve
 cargo test -p autumn-cli --test generate generated_scaffold_cargo_checks             -- --ignored --exact
 cargo test -p autumn-cli --test generate generated_scaffold_config_cargo_checks      -- --ignored --exact
 cargo test -p autumn-cli --test generate generated_scaffold_serves_posts_index_and_json_api -- --ignored --exact
+cargo test -p autumn-cli --test generate getting_started_guide_reaches_the_first_query -- --ignored --exact
 cargo test -p autumn-cli --test generate generated_constrained_scaffold_enforces_validation_end_to_end -- --ignored --exact
 cargo test -p autumn-cli --test cli_tests integration::scaffold_validation::constrained_scaffold_cargo_checks -- --ignored --exact
 ```
