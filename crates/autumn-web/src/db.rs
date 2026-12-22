@@ -3082,31 +3082,39 @@ pub fn is_retryable_txn_error(err: &AutumnError) -> bool {
     raw_error_has_retryable_sqlstate(err)
 }
 
-/// Whether `err` is a statement that waited longer than `lock_timeout` for a
-/// lock (`55P03`).
+/// The row-lock read of a bounded position move failed, and the wait limit can
+/// be the cause. The move starts again on this error, so no caller sees it.
+#[derive(Debug, thiserror::Error)]
+#[error("the position move did not get its row locks: {0}")]
+struct PositionRowLockWait(#[source] diesel::result::Error);
+
+/// Convert an error of the row-lock read of a position move.
 ///
-/// The same rule as [`is_retryable_txn_error`]: the SQLSTATE, or an exact
-/// match of Postgres's own message.
+/// `bounded` is true when the read ran with a `lock_timeout`. A lock timeout
+/// (`55P03`) arrives as `Unknown`, and diesel-async does not expose its
+/// SQLSTATE. Its message depends on the server's `lc_messages`, so the text is
+/// not a safe test. Every `Unknown` error of the bounded read counts as a
+/// possible lock timeout, except a statement timeout. An error with another
+/// cause shows again on the attempt without a limit, and goes to the caller.
 #[doc(hidden)]
 #[must_use]
-pub fn is_lock_timeout_error(err: &AutumnError) -> bool {
-    let Some(diesel_err) = err.downcast_chain_ref::<diesel::result::Error>() else {
-        return false;
-    };
-    #[cfg(feature = "postgres")]
-    if source_chain_has_sqlstate(diesel_err, |state| {
-        *state == tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE
-    }) {
-        return true;
+pub fn position_row_lock_error(err: diesel::result::Error, bounded: bool) -> AutumnError {
+    let unknown = matches!(
+        err,
+        diesel::result::Error::DatabaseError(diesel::result::DatabaseErrorKind::Unknown, _)
+    );
+    if bounded && unknown && !is_query_canceled(&err) {
+        AutumnError::from(PositionRowLockWait(err))
+    } else {
+        AutumnError::from(err)
     }
-    matches!(
-        diesel_err,
-        diesel::result::Error::DatabaseError(diesel::result::DatabaseErrorKind::Unknown, info)
-            if info
-                .message()
-                .trim()
-                .eq_ignore_ascii_case("canceling statement due to lock timeout")
-    )
+}
+
+/// Whether a position move must start again after a bounded row-lock read.
+#[doc(hidden)]
+#[must_use]
+pub fn is_position_row_lock_wait(err: &AutumnError) -> bool {
+    err.downcast_chain_ref::<PositionRowLockWait>().is_some()
 }
 
 /// Whether a Postgres `40001` or `40P01` SQLSTATE is in `err`'s source chain.
@@ -8580,21 +8588,27 @@ mod tests {
     }
 
     #[test]
-    fn only_the_lock_timeout_message_is_a_lock_timeout() {
-        let error = |message| -> AutumnError {
-            AutumnError::internal_server_error(diesel_db_error(
-                diesel::result::DatabaseErrorKind::Unknown,
-                message,
+    fn a_bounded_position_lock_wait_is_found_in_any_server_language() {
+        let wait = |message, bounded| {
+            is_position_row_lock_wait(&position_row_lock_error(
+                diesel_db_error(diesel::result::DatabaseErrorKind::Unknown, message),
+                bounded,
             ))
         };
-        assert!(is_lock_timeout_error(&error(
-            "canceling statement due to lock timeout"
-        )));
-        assert!(!is_lock_timeout_error(&error(
-            "canceling statement due to statement timeout"
-        )));
-        assert!(!is_lock_timeout_error(&error(
-            "order 7 failed: canceling statement due to lock timeout"
+        assert!(wait("canceling statement due to lock timeout", true));
+        assert!(wait(
+            "storniere Anfrage wegen Zeitüberschreitung einer Sperre",
+            true
+        ));
+        // Without a limit, the caller gets the error.
+        assert!(!wait("canceling statement due to lock timeout", false));
+        assert!(!wait("canceling statement due to statement timeout", true));
+        assert!(!is_position_row_lock_wait(&position_row_lock_error(
+            diesel_db_error(
+                diesel::result::DatabaseErrorKind::SerializationFailure,
+                "could not serialize access",
+            ),
+            true,
         )));
     }
 

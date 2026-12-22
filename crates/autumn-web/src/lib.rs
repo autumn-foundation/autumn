@@ -1024,13 +1024,15 @@ pub mod __private {
     )]
     pub const fn string_tenant_id_field() {}
     #[cfg(feature = "db")]
-    pub use crate::db::is_lock_timeout_error;
+    pub use crate::db::is_position_row_lock_wait;
     #[cfg(feature = "db")]
     pub use crate::db::is_retryable_txn_error;
     #[cfg(feature = "db")]
     pub use crate::db::maybe_immediate_transaction;
     #[cfg(feature = "db")]
     pub use crate::db::note_route_statement_timeout;
+    #[cfg(feature = "db")]
+    pub use crate::db::position_row_lock_error;
     #[cfg(feature = "db")]
     pub use crate::db::scoped_immediate_transaction;
     #[cfg(feature = "db")]

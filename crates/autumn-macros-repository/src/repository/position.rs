@@ -110,7 +110,9 @@ pub(super) fn position_impl_methods(config: &RepoConfig, table_ident: &syn::Iden
             )
             .load(conn)
             .await
-            .map_err(::autumn_web::AutumnError::from)?;
+            .map_err(|__autumn_err| {
+                ::autumn_web::__private::position_row_lock_error(__autumn_err, __autumn_bounded)
+            })?;
             if __autumn_bounded {
                 ::autumn_web::__private::position_unbound_row_lock_wait(conn)
                     .await
@@ -208,7 +210,7 @@ pub(super) fn position_impl_methods(config: &RepoConfig, table_ident: &syn::Iden
                     ::core::result::Result::Ok(()) => return ::core::result::Result::Ok(()),
                     ::core::result::Result::Err(__autumn_move_err) => {
                         if __autumn_bounded
-                            && ::autumn_web::__private::is_lock_timeout_error(&__autumn_move_err)
+                            && ::autumn_web::__private::is_position_row_lock_wait(&__autumn_move_err)
                         {
                             __autumn_waits += 1;
                             continue;
