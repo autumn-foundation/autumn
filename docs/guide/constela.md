@@ -21,6 +21,11 @@ renders.
 cargo add autumn-web --features constela
 ```
 
+The engine is its own published crate, `autumn-constela`, and autumn-web
+re-exports it as `autumn_web::constela`, so an app names only autumn-web. A
+crate that needs Constela without the web stack (a native client, a headless
+tool) depends on `autumn-constela` directly.
+
 ## The shortest possible example
 
 ```rust
@@ -113,14 +118,15 @@ otherwise. Four **independent** controls are applied, all of them:
    fixed strings from a fixed set. There is no
    other path from a document to the page: the one node that yields markup
    rather than text, `markdown`, is rendered through
-   `markdown::render_user_content` — the same allowlist sanitizer the
-   user-submitted rich-text path uses.
+   autumn-rich-text's `render_user_content_html_bounded` (re-exported as
+   `autumn_web::markdown::render_user_content_html_bounded`) — the same
+   allowlist sanitizer the user-submitted rich-text path uses.
 
 The lists are fixed, with no per-app configuration, for the same reason
 `RICH_TEXT_ALLOWED_TAGS` has none: a guarantee that varies per call site is a
 guarantee nobody can state. They live in `autumn_web::constela::policy`, and
 the adversarial corpus that locks them down is
-`crates/autumn-web/tests/integration/constela.rs`.
+`crates/autumn-constela/tests/corpus.rs`.
 
 ### A panic is a vulnerability here, so it is a build failure
 
@@ -340,12 +346,15 @@ action to whoever performs them.
 
 ## Rendering through autumn-view
 
-**Experimental** (ADR 0060, amendment 1). `Document::render` writes HTML. An
-app that draws the same screen in a native client, or tests it without a
-browser, renders through [autumn-view](../adr/0060-autumn-view-semantic-ui.md)
-instead: the unpublished `autumn-view-constela` crate lowers an
-`EvaluatedUi` to an `autumn_view::View`, which renders as HTML through
+**Experimental** (ADR 0060, amendments 1 to 3). `Document::render` writes
+HTML. An app that draws the same screen in a native client, or tests it
+without a browser, renders through [autumn-view](../adr/0060-autumn-view-semantic-ui.md)
+instead: the `constela` feature of the unpublished autumn-view crate lowers
+an `EvaluatedUi` to an `autumn_view::View`, which renders as HTML through
 autumn-ui, as a headless test `Screen`, and as JSON for a native client.
+The feature turns on `wire` and the autumn-constela crate, never autumn-web
+and not the `html` renderer. An app that renders the view as HTML turns `html` on too,
+as `examples/view-tasks/web` does (`features = ["html", "wire", "constela"]`).
 
 ```text
  JSON ─parse─▶ Document ─evaluate─▶ EvaluatedUi ─lower─▶ View ─▶ HTML, Screen, JSON
@@ -355,7 +364,7 @@ autumn-ui, as a headless test `Screen`, and as JSON for a native client.
 
 ```rust
 use autumn_view::{Key, Variant, region};
-use autumn_view_constela::{Allowlist, Lowering, Offer};
+use autumn_view::constela::{Allowlist, Lowering, Offer};
 use autumn_web::constela::{ConstelaError, RenderContext};
 
 // Once, at startup: what a generated page may ask the app to do.
@@ -489,7 +498,7 @@ path: the offered app action runs instead, through the app's handler.
 ### Diagnostics
 
 A `LowerError` holds Constela diagnostics, with codes in the `view.*`
-namespace (`autumn_view_constela::codes`). `lower` reports the first fault, at
+namespace (`autumn_view::constela::codes`). `lower` reports the first fault, at
 a tree path such as `ui.body[0].children[2]`. `check(&document, &lowering)`
 reads the parsed document, every branch of every `if` and the body of every
 `each`, and reports at JSON paths such as
@@ -630,9 +639,10 @@ a browser, and it is worth knowing which:
 - `portal` content is **not** spliced into the body. It names a destination in
   the host page, which only your layout knows how to reach, so it comes back on
   `RenderedUi::portals` for you to place — or drop.
-- `markdown` requires the `markdown` feature. Without it, a document containing
-  one fails validation with `constela.feature_required` rather than silently
-  rendering nothing.
+- `markdown` requires autumn-web's `markdown` feature (autumn-constela's own
+  `markdown` feature, in a build without autumn-web). Without it, a document
+  containing one fails validation with `constela.feature_required` rather than
+  silently rendering nothing.
 - `code` renders an escaped `<pre><code class="language-…">`. There is no
   server-side syntax highlighting; the language hint is reduced to characters
   that are safe in a class name and emitted for a highlighter of your choosing
@@ -715,7 +725,9 @@ lowered path renders through autumn-view. Every difference, in one place:
 - [Rich text](rich-text.md) — the other untrusted-content path, and the
   allowlist this one is modelled on.
 - `autumn_web::constela::policy` — the tag, attribute and URL allowlists.
-- `crates/autumn-web/tests/integration/constela.rs` — the adversarial corpus.
-- [ADR 0060](../adr/0060-autumn-view-semantic-ui.md) — autumn-view, and
+- `crates/autumn-constela/tests/corpus.rs` — the adversarial corpus.
+- [ADR 0060](../adr/0060-autumn-view-semantic-ui.md) — autumn-view;
   amendment 1, the lowering this guide's "Rendering through autumn-view"
-  section describes.
+  section describes; amendment 2, which folds it into autumn-view's
+  `constela` feature; and amendment 3, which moves the engine into the
+  autumn-constela crate so autumn-view never depends on autumn-web.

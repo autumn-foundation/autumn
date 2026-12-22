@@ -117,11 +117,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             // database target is resolved.
             match &action {
                 Some(MigrateCommands::New { name }) => {
-                    migrate::versions::run_new(name);
+                    migrate::versions::run_new(name)?;
                     return Ok(());
                 }
                 Some(MigrateCommands::CheckCollisions) => {
-                    migrate::versions::run_check_collisions();
+                    migrate::versions::run_check_collisions()?;
                     return Ok(());
                 }
                 _ => {}
@@ -132,7 +132,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 (None, true) => migrate::MigrateTarget::ControlOnly,
                 (None, false) => migrate::MigrateTarget::All,
             };
-            migrate::run(&action, with_maintenance, &target, profile.as_deref(), wait);
+            migrate::run(&action, with_maintenance, &target, profile.as_deref(), wait)?;
         }
         Commands::Db(cmd) => match cmd {
             DbCommands::Pull {
@@ -589,7 +589,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 base_domain: base_domain.as_deref(),
                 identity,
                 session_cookie: session_cookie.as_deref(),
-            }),
+            })?,
             EdgeCommands::Ttfb {
                 edge: edge_url,
                 origin,
@@ -675,7 +675,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             dry_run,
             model: model.as_deref(),
         }),
-        Commands::Setup { force } => setup::run(force),
+        Commands::Setup { force } => setup::run(force)?,
         Commands::Sbom {
             manifest_path,
             output,
@@ -698,7 +698,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             no_default_features,
             filter_platform,
             expect_version,
-        }),
+        })?,
         Commands::Assets { action } => match action {
             AssetsCommands::Add { spec, url } => assets::run_add(&spec, url.as_deref()),
             AssetsCommands::List => assets::run_list(),
@@ -714,11 +714,11 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             mcp_path,
             ttl,
             profile,
-        }) => aeo::dns(base_url, mcp_path.as_deref(), ttl, profile.as_deref()),
+        }) => aeo::dns(base_url, mcp_path.as_deref(), ttl, profile.as_deref())?,
         Commands::SchemaOrg(sub) => match sub {
             SchemaOrgSubcommands::List { format } => schema_org::run_list(format),
             SchemaOrgSubcommands::Show { name, all, format } => {
-                schema_org::run_show(&name, all, format);
+                schema_org::run_show(&name, all, format)?;
             }
             SchemaOrgSubcommands::Audit {
                 targets,
@@ -1051,6 +1051,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 online,
             });
         }
+        Commands::ConfigLoad => doctor::run_config_load(),
         Commands::I18n { action } => match action {
             I18nSubcommands::Check { format, strict } => {
                 let format = match format.as_str() {
@@ -1062,7 +1063,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                         )).with_code(2));
                     }
                 };
-                i18n::run(i18n::I18nCheckOptions { format, strict });
+                i18n::run(i18n::I18nCheckOptions { format, strict })?;
             }
         },
         Commands::A11y { action } => match action {

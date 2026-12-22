@@ -306,15 +306,15 @@ async fn setup_token_pool() -> (
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn db_api_token_store_issue_and_verify() {
-    use autumn_web::auth::{ApiTokenStore as _, DbApiTokenStore};
+    use autumn_web::auth::{ApiTokenStore as _, DbApiTokenStore, PrincipalId};
     let (pool, _c) = setup_token_pool().await;
     let store = DbApiTokenStore::new(pool);
 
-    let token = store.issue("user:42").await.unwrap();
+    let token = store.issue(&PrincipalId::new("user:42")).await.unwrap();
     assert!(!token.is_empty(), "issued token must be non-empty");
 
     let principal = store.verify(&token).await.unwrap();
-    assert_eq!(principal, Some("user:42".to_owned()));
+    assert_eq!(principal, Some(PrincipalId::new("user:42")));
 
     let unknown = store.verify("not_a_real_token").await.unwrap();
     assert_eq!(unknown, None, "unknown token must return None");
@@ -323,11 +323,11 @@ async fn db_api_token_store_issue_and_verify() {
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn db_api_token_store_revoke_invalidates_token() {
-    use autumn_web::auth::{ApiTokenStore as _, DbApiTokenStore};
+    use autumn_web::auth::{ApiTokenStore as _, DbApiTokenStore, PrincipalId};
     let (pool, _c) = setup_token_pool().await;
     let store = DbApiTokenStore::new(pool);
 
-    let token = store.issue("user:7").await.unwrap();
+    let token = store.issue(&PrincipalId::new("user:7")).await.unwrap();
     assert!(store.verify(&token).await.unwrap().is_some());
 
     store.revoke(&token).await.unwrap();
@@ -337,21 +337,30 @@ async fn db_api_token_store_revoke_invalidates_token() {
 #[tokio::test]
 #[ignore = "requires Docker (testcontainers)"]
 async fn db_api_token_store_two_tokens_same_principal() {
-    use autumn_web::auth::{ApiTokenStore as _, DbApiTokenStore};
+    use autumn_web::auth::{ApiTokenStore as _, DbApiTokenStore, PrincipalId};
     let (pool, _c) = setup_token_pool().await;
     let store = DbApiTokenStore::new(pool);
 
-    let t1 = store.issue("user:1").await.unwrap();
-    let t2 = store.issue("user:1").await.unwrap();
+    let t1 = store.issue(&PrincipalId::new("user:1")).await.unwrap();
+    let t2 = store.issue(&PrincipalId::new("user:1")).await.unwrap();
     assert_ne!(t1, t2, "each issued token must be unique");
 
-    assert_eq!(store.verify(&t1).await.unwrap(), Some("user:1".to_owned()));
-    assert_eq!(store.verify(&t2).await.unwrap(), Some("user:1".to_owned()));
+    assert_eq!(
+        store.verify(&t1).await.unwrap(),
+        Some(PrincipalId::new("user:1"))
+    );
+    assert_eq!(
+        store.verify(&t2).await.unwrap(),
+        Some(PrincipalId::new("user:1"))
+    );
 
     // Revoking t1 must not affect t2.
     store.revoke(&t1).await.unwrap();
     assert_eq!(store.verify(&t1).await.unwrap(), None);
-    assert_eq!(store.verify(&t2).await.unwrap(), Some("user:1".to_owned()));
+    assert_eq!(
+        store.verify(&t2).await.unwrap(),
+        Some(PrincipalId::new("user:1"))
+    );
 }
 
 // ── PostgresIsrCoordinator tests ─────────────────────────────────────────────

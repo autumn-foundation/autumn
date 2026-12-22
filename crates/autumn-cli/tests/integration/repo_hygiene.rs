@@ -1624,6 +1624,7 @@ fn generator_conformance_ci_gate_is_configured() {
         .join(" ");
     for test_name in [
         "generated_scaffold_serves_posts_index_and_json_api",
+        "getting_started_guide_reaches_the_first_query",
         "generated_constrained_scaffold_enforces_validation_end_to_end",
         "integration::scaffold_validation::constrained_scaffold_cargo_checks",
     ] {
@@ -10627,19 +10628,20 @@ const UNWRAP_FREE_CRATES: &[&str] = &[
     "autumn-billing",
     "autumn-cache-redis",
     "autumn-cli",
+    "autumn-constela",
     "autumn-devtools-core",
     "autumn-edge",
     "autumn-macros",
     "autumn-macros-repository",
     "autumn-macros-support",
     "autumn-media-plugin",
+    "autumn-rich-text",
     "autumn-schema-core",
     "autumn-search",
     "autumn-sketch",
     "autumn-storage-s3",
     "autumn-ui",
     "autumn-view",
-    "autumn-view-constela",
 ];
 
 /// `true` when `source` has a `#![cfg_attr(not(test), deny(...))]` inner
@@ -10729,6 +10731,29 @@ fn gpui_client_workflow_builds_tests_and_draws_the_client() {
             "view-tasks-gpui.yml does not run on changes to {watched} for both triggers"
         );
     }
+    // The client builds autumn-view with `wire` only, so the Constela
+    // lowering and its tests may leave the filter. Nothing else may: an
+    // exclusion of autumn-view's manifest or core would let a change that
+    // breaks the client skip its build.
+    let mut excluded: Vec<&str> = body
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- \"!"))
+        .filter_map(|rest| rest.strip_suffix('"'))
+        .collect();
+    excluded.sort_unstable();
+    assert_eq!(
+        excluded,
+        [
+            "crates/autumn-view/src/constela/**",
+            "crates/autumn-view/src/constela/**",
+            "crates/autumn-view/tests/constela/**",
+            "crates/autumn-view/tests/constela/**",
+            "crates/autumn-view/tests/proptest-regressions/**",
+            "crates/autumn-view/tests/proptest-regressions/**",
+        ],
+        "view-tasks-gpui.yml may exclude only the Constela lowering and its tests, \
+         in both triggers"
+    );
     assert!(
         body.contains("working-directory: examples/view-tasks/gpui"),
         "view-tasks-gpui.yml must run its commands in the client's workspace"

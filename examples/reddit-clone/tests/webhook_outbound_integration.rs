@@ -71,7 +71,7 @@ async fn test_reddit_registration_triggers_outbound_webhook() {
 
     // Create a subscription targeting the mock receiver
     let sub = WebhookSubscription {
-        id: "sub_reddit_signup".to_owned(),
+        id: "sub_reddit_signup".into(),
         target_url: "http://mock-receiver/webhooks/signups".to_owned(),
         event_topics: vec!["user.created".to_owned()],
         secret: "reddit_clone_webhook_secret_key_32_bytes!!".to_owned(),

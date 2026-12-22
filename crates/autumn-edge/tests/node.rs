@@ -309,14 +309,8 @@ async fn the_node_does_not_follow_an_origin_redirect() {
 
 #[tokio::test]
 async fn an_unreachable_origin_is_a_502() {
-    // Bind, then drop: nothing listens on this port.
-    let closed = {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        listener.local_addr().expect("address")
-    };
-    let edge = node(declining_guest(), &format!("http://{closed}")).await;
+    let closed = ClosedPort::new();
+    let edge = node(declining_guest(), &closed.url()).await;
 
     let response = client()
         .get(format!("{edge}/x"))
@@ -327,17 +321,53 @@ async fn an_unreachable_origin_is_a_502() {
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
 }
 
-async fn closed_origin() -> String {
-    // Bind, then drop: nothing listens on this port.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    format!("http://{}", listener.local_addr().expect("address"))
+/// A loopback port that refuses connections for as long as this value lives.
+///
+/// The socket is bound but never listens, so a connect to it is refused, and
+/// the port stays taken. A listener that is bound and then dropped frees its
+/// port instead: the kernel can give it to a listener another test binds at
+/// the same moment, and that test's server then answers this test's request.
+struct ClosedPort {
+    socket: tokio::net::TcpSocket,
+}
+
+impl ClosedPort {
+    fn new() -> Self {
+        let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+        socket
+            .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .expect("bind");
+        Self { socket }
+    }
+
+    fn address(&self) -> SocketAddr {
+        self.socket.local_addr().expect("address")
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}", self.address())
+    }
+}
+
+#[tokio::test]
+async fn a_closed_port_refuses_and_stays_taken() {
+    let closed = ClosedPort::new();
+
+    let connect = tokio::net::TcpStream::connect(closed.address()).await;
+    assert!(connect.is_err(), "nothing accepts on a closed port");
+
+    let rebind = tokio::net::TcpListener::bind(closed.address()).await;
+    assert_eq!(
+        rebind.map(|_| ()).map_err(|error| error.kind()),
+        Err(std::io::ErrorKind::AddrInUse),
+        "no other listener can take the port while the test holds it"
+    );
 }
 
 #[tokio::test]
 async fn a_browser_gets_an_autumn_ui_page_for_a_502() {
-    let edge = node(declining_guest(), &closed_origin().await).await;
+    let closed = ClosedPort::new();
+    let edge = node(declining_guest(), &closed.url()).await;
 
     let response = client()
         .get(format!("{edge}/x"))
@@ -360,7 +390,8 @@ async fn a_browser_gets_an_autumn_ui_page_for_a_502() {
 
 #[tokio::test]
 async fn a_client_that_does_not_name_html_gets_plain_text_for_a_502() {
-    let edge = node(declining_guest(), &closed_origin().await).await;
+    let closed = ClosedPort::new();
+    let edge = node(declining_guest(), &closed.url()).await;
 
     for accept in [None, Some("application/json"), Some("text/html;q=0")] {
         let mut request = client().get(format!("{edge}/x"));
@@ -461,14 +492,9 @@ async fn a_nonce_csp_is_not_copied() {
 
 #[tokio::test]
 async fn an_unreachable_origin_fails_the_security_header_probe() {
-    let closed = {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        listener.local_addr().expect("address")
-    };
+    let closed = ClosedPort::new();
     assert!(matches!(
-        origin_static_headers(&format!("http://{closed}"), "/").await,
+        origin_static_headers(&closed.url(), "/").await,
         Err(NodeError::Request(_))
     ));
 }

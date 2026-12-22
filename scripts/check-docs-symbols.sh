@@ -242,6 +242,10 @@ CRATES = {
     'autumn_media_plugin': 'crates/autumn-media-plugin/src',
     'autumn_schema_core': 'crates/autumn-schema-core/src',
     'autumn_devtools_core': 'crates/autumn-devtools-core/src',
+    # Re-exported as `autumn_web::constela` and inside `autumn_web::markdown`;
+    # readers reach both through autumn-web, but each is a publishable library.
+    'autumn_constela': 'crates/autumn-constela/src',
+    'autumn_rich_text': 'crates/autumn-rich-text/src',
 }
 # NOT modelled: `autumn_plugin_reference`. It was listed here at first, which
 # was inconsistent with this gate's own rule — the crate is `publish = false`,

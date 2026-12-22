@@ -1432,11 +1432,18 @@ to a downloadable PDF `IntoResponse` built on `Download`.
 - **(next, ADR 0061)**: `autumn_web::job::JobId`.
   `JobAdminBackend::{retry, discard, cancel}` take `&JobId`;
   `JobAdminRecord::id` is one.
+- **(next, ADR 0061)**: `autumn_web::auth::PrincipalId` (a user, service or
+  system; `From<UserId>`). `ApiTokenStore::{issue, verify, list}`,
+  `IssueTokenSpec`, `VerifiedToken`, `TokenMetadata` and `ApiToken` hold it.
 - **(next, ADR 0061 stage 5a)**: `autumn_billing::{CustomerId, SubscriptionId,
   InvoiceId}` type billing's local ids (same shape). `BillingStore` lookups
   take `&CustomerId` / `&SubscriptionId` / `&InvoiceId`;
   `CustomerRequest::user_id` is a `UserId`. `Customer::user_id` stays `String`
   (tenant-scoped identity).
+- **(next, ADR 0061 stage 5b)**: `autumn_web::outbox::OutboxMessageId`
+  (`OutboxMessage::id`, `current_message_id()`, `Inbox::seen(conn, &id)`) and
+  `autumn_web::webhook_outbound::{WebhookSubscriptionId, WebhookDeliveryId}`
+  (subscription / delivery-log ids; `OutboundWebhookHandler` lookups take them).
 - Published 0.5.0: `autumn generate auth` session management (`{user}_sessions`
   table, `sessions()` / `revoke_session` / `revoke_other_sessions` /
   `revoke_all_sessions`, `/account/sessions` page, `[auth.sessions]` config).
@@ -1732,65 +1739,23 @@ See `docs/guide/system-tests.md`.
 
 ## Cargo features
 
-```toml
-[features]
-default = ["maud", "htmx", "tailwind", "db", "cache-moka", "http-client", "reporting", "error-reporting", "plugin-conformance", "runtime-config", "axum-ws"]
-axum-ws = ["axum/ws"]            # axum's WebSocket extractor (in `default`)
-ws = ["axum-ws", "dep:tokio-stream"]
-plugin-conformance = []          # `plugin_conformance` harness (in `default`)
-runtime-config = []              # `runtime_config` store (in `default`)
-flash = []
-cache-moka = ["dep:moka"]
-maud = ["dep:maud"]
-htmx = []
-multipart = ["axum/multipart"]
-tailwind = []
-oauth2 = ["http-client"]
-http-client = ["dep:reqwest"]
-openapi = ["dep:serde-saphyr"]
-mcp = ["openapi"]
-markdown = ["dep:pulldown-cmark"]
-constela = ["maud"]
-db = [
-    "dep:deadpool",
-    "dep:diesel",
-    "dep:diesel-async",
-    "dep:diesel_migrations",
-    "dep:libsqlite3-sys",
-    "dep:pq-sys",
-    "dep:scoped-futures",
-    "dep:tokio-postgres",
-    "diesel/postgres",
-]
-test-support = ["dep:testcontainers", "dep:testcontainers-modules"]
-telemetry-otlp = [
-    "dep:opentelemetry",
-    "dep:opentelemetry_sdk",
-    "dep:opentelemetry-otlp",
-    "dep:tracing-opentelemetry",
-]
-redis = ["dep:redis", "dep:rustls"]
-i18n = []
-storage = ["diesel?/serde_json"]
-mail = ["dep:lettre", "maud"]
-seed = ["db"]
-system-info = []
-error-reporting = []            # panic catch + ErrorReporter (in `default`; 0.11.0)
-reporting = ["error-reporting"]  # adds failure capture and `autumn replay` (in `default`)
-webauthn = ["dep:webauthn-rs"]
-csv = ["dep:csv"]
-system-tests = ["dep:chromiumoxide"]
-```
-
-`storage-s3` is not an `autumn-web` feature. Use `autumn-storage-s3 = "0.12"`.
+The default set and what each optional feature adds are in `SKILL.md`,
+"Feature flags". Every feature, with the dependencies it turns on, is the
+`[features]` table of autumn-web's `Cargo.toml`
+(<https://docs.rs/crate/autumn-web/latest/features>).
 
 ## Generated UI (`autumn_web::constela`, feature `constela`)
 
 Parse, validate and server-render [Constela](https://github.com/yuuichieguchi/constela)
 documents — the constrained JSON UI language — so an app can serve an interface
-a language model generated. Implies `maud`; adds no new dependencies. The
-`markdown` node kind additionally needs the `markdown` feature (without it a
-document containing one fails validation with `constela.feature_required`).
+a language model generated. Implies `maud`. The engine is the published
+`autumn-constela` crate, re-exported here, so every `autumn_web::constela::…`
+path below is unchanged; a crate that needs Constela without the web stack
+depends on `autumn-constela` directly. The `markdown` node kind additionally
+needs the `markdown` feature (without it a document containing one fails
+validation with `constela.feature_required`); it renders through the
+user-content sanitizer, which is the `autumn-rich-text` crate re-exported at
+`autumn_web::markdown`.
 
 | Item | Signature / shape |
 |---|---|
@@ -1877,8 +1842,8 @@ futures = "0.3"
 indexmap = "2"
 moka = { version = "0.12", features = ["sync"] }
 jiff = { version = "1.0.0", default-features = false, features = ["std", "serde", "tz-system", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
-testcontainers = "0.27"
-testcontainers-modules = { version = "0.15", features = ["postgres", "redis", "minio"] }
+testcontainers = "0.29.2"
+testcontainers-modules = { version = "0.16", features = ["postgres", "redis", "minio"] }
 time = { version = ">=0.3, <0.4" }
 ```
 

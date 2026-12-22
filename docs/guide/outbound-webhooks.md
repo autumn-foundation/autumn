@@ -29,7 +29,7 @@ A subscription is registered for a set of event topics and points to a target de
 use autumn_web::webhook_outbound::{WebhookSubscription, WebhookSubscriptionStatus};
 
 let subscription = WebhookSubscription {
-    id: "sub_123".to_owned(),
+    id: "sub_123".into(),
     target_url: "https://api.consumer.com/webhooks/receiver".to_owned(),
     event_topics: vec!["order.created".to_owned(), "order.fulfilled".to_owned()],
     secret: "whsec_stripe_style_signing_secret_key_32_bytes!!".to_owned(),
@@ -37,6 +37,10 @@ let subscription = WebhookSubscription {
     consecutive_failures: 0,
 };
 ```
+
+A subscription id is a `WebhookSubscriptionId` and a delivery log id is a
+`WebhookDeliveryId`. The handler methods that look one up take it by
+reference, so a subscription id cannot be passed where a log id belongs.
 
 ### Subscription Statuses
 * **`Active`**: The subscription is operational; events will be dispatched immediately.

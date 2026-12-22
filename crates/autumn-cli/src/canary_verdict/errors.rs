@@ -113,8 +113,10 @@ pub const fn is_server_error(status: u16) -> bool {
     status >= 500 && status < 600
 }
 
+/// `errors` out of `requests`, `0` when there were none.
 #[allow(clippy::cast_precision_loss)]
-fn rate(errors: u64, requests: u64) -> f64 {
+#[must_use]
+pub fn rate(errors: u64, requests: u64) -> f64 {
     if requests == 0 {
         0.0
     } else {

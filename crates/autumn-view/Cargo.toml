@@ -24,12 +24,40 @@ default = []
 html = ["dep:autumn-ui", "dep:maud"]
 # serde for every type, and bounded decoders for what crosses the network.
 wire = ["dep:serde", "dep:serde_json"]
+# Lower an evaluated Constela document (the autumn-constela crate) to a view,
+# so UI a language model wrote reaches every renderer. It builds a view and
+# counts its wire encoding, so it needs `wire` and never `html`. `http` is the
+# crate `ConstelaError::http_status` returns a type from, already built
+# through autumn-constela.
+constela = ["wire", "dep:autumn-constela", "dep:http", "dep:thiserror"]
 
 [dependencies]
+# The evaluated tree and the policy. autumn-constela names neither autumn-web
+# nor autumn-view, and autumn-view names autumn-web in no dependency table:
+# `tests/boundary.rs` holds both, so autumn-web may one day depend on
+# autumn-view behind an optional feature without closing a cycle.
+autumn-constela = { path = "../autumn-constela", optional = true }
 autumn-ui = { path = "../autumn-ui", default-features = false, features = ["maud"], optional = true }
+http = { workspace = true, optional = true }
 maud = { version = "0.27", optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+
+# Built for this crate's own tests only: never for a crate that depends on
+# autumn-view, and never into a native client's lockfile. `tests/boundary.rs`
+# pins the list, because every entry builds with each `cargo test -p
+# autumn-view`, with or without features.
+[dev-dependencies]
+# `markdown` makes the `markdown` node kind reachable in the constela tests,
+# through the real sanitizer.
+autumn-constela = { path = "../autumn-constela", features = ["markdown"] }
+proptest = "1.4"
+
+[[test]]
+name = "constela"
+path = "tests/constela/main.rs"
+required-features = ["constela"]
 
 [lints]
 workspace = true

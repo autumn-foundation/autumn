@@ -80,6 +80,7 @@ pub struct VhTenantNote {
     pub id: i64,
     pub content: String,
     #[default]
+    #[allow(deprecated)]
     pub tenant_id: String,
 }
 

@@ -139,8 +139,18 @@ pub mod collab;
 pub mod confidential;
 pub mod config;
 pub mod consent;
+/// Constela, the constrained JSON UI language a language model can write
+/// without a code path, re-exported from the `autumn-constela` crate.
+///
+/// The engine is its own crate so a crate that needs it without the web
+/// stack (autumn-view, a native client, a tool) depends on it alone. Here it
+/// is the same module it always was: every `autumn_web::constela::…` path
+/// names the same item, and `?` on a
+/// [`ConstelaError`](autumn_constela::ConstelaError) in a handler answers
+/// `422`. The `markdown` feature turns on its `markdown` node kind.
 #[cfg(feature = "constela")]
-pub mod constela;
+#[doc(inline)]
+pub use autumn_constela as constela;
 pub mod cost;
 pub mod credentials;
 pub mod current;
@@ -1001,6 +1011,15 @@ pub mod __private {
     pub fn current_tenant_string() -> Option<String> {
         crate::tenancy::TenantId::current().map(crate::tenancy::TenantId::into_string)
     }
+
+    /// `#[model]` calls this for a `tenant_id: String` or
+    /// `tenant_id: Option<String>` field, so the build warns at the field.
+    #[deprecated(
+        since = "0.13.0",
+        note = "declare `tenant_id: autumn_web::tenancy::TenantId` (or \
+                `Option<TenantId>`); a `String` tenant_id goes away in a later release"
+    )]
+    pub const fn string_tenant_id_field() {}
     #[cfg(feature = "db")]
     pub use crate::db::is_retryable_txn_error;
     #[cfg(feature = "db")]

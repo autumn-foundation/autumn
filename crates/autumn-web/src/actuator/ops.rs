@@ -595,7 +595,7 @@ pub async fn capsules_import_endpoint<S: ProvideActuatorState + Send + Sync + 's
 /// Request body for `POST <actuator-prefix>/webhooks/replay`.
 #[derive(Deserialize)]
 pub struct ReplayRequest {
-    pub(super) log_id: String,
+    pub(super) log_id: crate::webhook_outbound::WebhookDeliveryId,
 }
 
 #[cfg(feature = "http-client")]
@@ -693,7 +693,9 @@ pub async fn webhooks_replay_endpoint<S: ProvideActuatorState + Send + Sync + 's
         }))).into_response();
     }
 
-    if let Some(response) = blocked_webhook_replay_response(&manager, &log, &body.log_id).await {
+    if let Some(response) =
+        blocked_webhook_replay_response(&manager, &log, body.log_id.as_str()).await
+    {
         return response;
     }
 
@@ -713,7 +715,7 @@ pub async fn webhooks_replay_endpoint<S: ProvideActuatorState + Send + Sync + 's
     }
 
     // Enqueue only once the log state is reset in the store.
-    if let Err(message) = enqueue_webhook_replay_job(&body.log_id).await {
+    if let Err(message) = enqueue_webhook_replay_job(body.log_id.as_str()).await {
         if let Err(rollback_error) = manager.store().replace_delivery_log(original_log).await {
             tracing::error!(
                 log_id = %body.log_id,

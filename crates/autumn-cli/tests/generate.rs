@@ -1526,6 +1526,187 @@ async fn generated_scaffold_serves_posts_index_and_json_api() {
     );
 }
 
+/// The body of the first ```` ```<lang> ```` fence after `anchor` in `guide`.
+///
+/// Info-string attributes after the language (`rust,no_run`) are ignored.
+fn guide_fence_after<'a>(guide: &'a str, anchor: &str, lang: &str) -> &'a str {
+    let start = guide
+        .find(anchor)
+        .unwrap_or_else(|| panic!("the guide no longer contains `{anchor}`"));
+    let mut rest = &guide[start..];
+    while let Some(open) = rest.find("\n```") {
+        let info = &rest[open + 4..];
+        let (info, body) = info.split_once('\n').expect("a fence has an info line");
+        let end = body
+            .find("\n```")
+            .map(|at| at + 1)
+            .or_else(|| body.starts_with("```").then_some(0))
+            .expect("a fence is closed");
+        if info.split(',').next() == Some(lang) {
+            return &body[..end];
+        }
+        rest = &body[end + 3..];
+    }
+    panic!("the guide has no ```{lang} fence after `{anchor}`");
+}
+
+/// Paste the hand-built Todo code of the getting-started guide into a fresh
+/// app's `src/main.rs` and `Cargo.toml`, as the guide says to.
+fn apply_getting_started_wiring(project: &Path, guide: &str) {
+    // "Add these alongside the dependencies `autumn new` already wrote": each
+    // line goes in as it stands, so a line the template already has fails the
+    // build with cargo's `duplicate key`.
+    let cargo_path = project.join("Cargo.toml");
+    let cargo = fs::read_to_string(&cargo_path).unwrap();
+    let dependencies: String =
+        guide_fence_after(guide, "Writing Diesel code by hand means", "toml")
+            .lines()
+            .filter(|line| !line.starts_with('['))
+            .fold(String::new(), |all, line| all + line + "\n");
+    fs::write(
+        &cargo_path,
+        cargo.replacen(
+            "[dependencies]\n",
+            &format!("[dependencies]\n{dependencies}"),
+            1,
+        ),
+    )
+    .unwrap();
+
+    let main_path = project.join("src/main.rs");
+    let main = fs::read_to_string(&main_path).unwrap();
+    let modules = guide_fence_after(guide, "Declare the modules in `main.rs`", "rust");
+    // The handlers fence starts with the prelude import, which the template's
+    // main.rs has too.
+    let prelude = "use autumn_web::prelude::*;\n";
+    let handlers = guide_fence_after(guide, "## Query the database", "rust");
+    assert!(
+        handlers.starts_with(prelude) && main.contains(prelude),
+        "the handlers fence and the template both import the prelude"
+    );
+    let registration = guide_fence_after(guide, "Register the handlers and try it", "rust");
+    let routes = registration
+        .split_once("routes![")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .expect("the guide registers the handlers with routes![…]")
+        .0;
+    let main =
+        main.replacen(prelude, handlers, 1)
+            .replacen("routes![", &format!("routes![{routes}, "), 1);
+    fs::write(&main_path, format!("{modules}{main}")).unwrap();
+}
+
+/// Slow clean-room walk of the getting-started guide, from "Add a database"
+/// to the first query: scaffold a fresh app, run the guide's
+/// `autumn generate migration`, paste each fence into the file the guide
+/// names, migrate a real Postgres, boot the app, and send the guide's own
+/// `curl` request. Then swap in the guide's `#[model]` version of `Todo`,
+/// which it calls equivalent, and do the same again.
+///
+/// Every command and every line of code comes from
+/// `docs/guide/getting-started.md`. When this fails, fix the guide or the
+/// framework, never this test.
+///
+/// Ignored by default; requires Docker and `diesel` CLI on PATH. Run with:
+/// `cargo test -p autumn-cli --test generate getting_started_guide_reaches_the_first_query -- --ignored --exact`
+#[tokio::test]
+#[ignore = "slow: starts Postgres, runs diesel migrations, builds and boots the guide's app"]
+async fn getting_started_guide_reaches_the_first_query() {
+    let guide_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/getting-started.md");
+    let guide = fs::read_to_string(&guide_path).expect("read docs/guide/getting-started.md");
+
+    let (_tmp, project) = fresh_project("getting-started");
+    patch_generated_cargo_toml(&project);
+
+    // Write a migration.
+    let step = "### 4. Write a migration";
+    let command = guide_fence_after(&guide, step, "bash").trim();
+    let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+    run_autumn(&project, &args);
+    let migration = fs::read_dir(project.join("migrations"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .ends_with("_create_todos")
+        })
+        .expect("the guide's command creates a create_todos migration")
+        .path();
+    fs::write(
+        migration.join("up.sql"),
+        guide_fence_after(&guide, step, "sql"),
+    )
+    .unwrap();
+    fs::write(
+        migration.join("down.sql"),
+        guide_fence_after(&guide, "And `down.sql`", "sql"),
+    )
+    .unwrap();
+
+    // Describe the table to Diesel. Written only if the guide says to write
+    // it, so a guide that expects a command to do it is held to that.
+    if guide.contains("Create `src/schema.rs`") {
+        fs::write(
+            project.join("src/schema.rs"),
+            guide_fence_after(&guide, "Create `src/schema.rs`", "rust"),
+        )
+        .unwrap();
+    }
+
+    // Define a model, then query it.
+    let models_path = project.join("src/models.rs");
+    let by_hand = guide_fence_after(&guide, "Create `src/models.rs`", "rust");
+    let with_macro = guide_fence_after(&guide, "`#[model]` attribute macro derives", "rust");
+    assert!(
+        by_hand.contains("pub struct NewTodo") && with_macro.contains("autumn_web::model"),
+        "the guide shows the derives first, then the macro"
+    );
+    apply_getting_started_wiring(&project, &guide);
+
+    let request = guide_fence_after(&guide, "Register the handlers and try it", "bash");
+    let body = request
+        .split_once("-d '")
+        .and_then(|(_, rest)| rest.split_once('\''))
+        .expect("the guide's curl sends a JSON body with -d '…'")
+        .0;
+
+    let (_postgres, database_url) = start_postgres().await;
+    let client = reqwest::Client::new();
+    for (stored, (version, model)) in [("derives", by_hand), ("#[model]", with_macro)]
+        .into_iter()
+        .enumerate()
+    {
+        fs::write(&models_path, model).unwrap();
+        let (_server, base) = migrate_build_and_boot(&project, &database_url, &client).await;
+
+        let created = client
+            .post(format!("{base}/api/todos"))
+            .header("Content-Type", "application/json")
+            .body(body.to_owned())
+            .send()
+            .await
+            .expect("POST /api/todos failed");
+        let status = created.status();
+        let text = created.text().await.expect("POST /api/todos body");
+        assert_eq!(status, 200, "{version}: POST /api/todos: {text}");
+
+        let listed = client
+            .get(format!("{base}/todos"))
+            .send()
+            .await
+            .expect("GET /todos failed");
+        assert_eq!(listed.status(), 200, "{version}: GET /todos status");
+        let text = listed.text().await.expect("GET /todos body");
+        let todos: Vec<serde_json::Value> =
+            serde_json::from_str(&text).expect("GET /todos returns a JSON array");
+        assert_eq!(todos.len(), stored + 1, "{version}: {text}");
+        assert_eq!(todos[0]["title"], "Write Autumn guide", "{version}: {text}");
+    }
+}
+
 /// Give a freshly generated app a test-only session sign-in route.
 ///
 /// A scaffold's `new`/`edit` forms and every mutating route are `#[secured]`,

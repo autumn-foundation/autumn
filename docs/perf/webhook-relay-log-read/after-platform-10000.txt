@@ -1,0 +1,34 @@
+shape=platform subscriptions=10000 active=9530 events=20 relays=22 relay_log_reads=48257 deliveries=43149 batched=True
+ statements | calls  | buffers | disk_reads | temp_blks | wal_bytes 
+------------+--------+---------+------------+-----------+-----------
+          7 | 258939 | 1626488 |       7993 |       558 | 144572511
+
+Statements by buffers (BEGIN/COMMIT counted in calls only)
+ calls | buffers | pct_buffers | pct_calls | buf_per_call | rows  | temp_w | wal_bytes |                                           query                                            
+-------+---------+-------------+-----------+--------------+-------+--------+-----------+--------------------------------------------------------------------------------------------
+ 86298 |  910273 |        56.0 |      20.0 |         10.5 | 86298 |      0 | 140715835 | PREPARE upsert(text, text, text, text, text, integer, text, bigint, integer, integer, bool
+ 86298 |  259750 |        16.0 |      20.0 |          3.0 |   174 |      0 |    748665 | PREPARE reactivate(text) AS UPDATE autumn_webhook_subscriptions SET consecutive_failures =
+ 43149 |  172596 |        10.6 |      10.0 |          4.0 | 43149 |      0 |   1547551 | PREPARE log_by_id(text) AS SELECT id, subscription_id, topic, payload, request_headers, re
+    22 |  146503 |         9.0 |       0.0 |       6659.2 |  5108 |    558 |     30324 | PREPARE logs_by_ids(text[]) AS SELECT id, subscription_id, topic, payload, request_headers
+ 43149 |  129971 |         8.0 |      10.0 |          3.0 | 43149 |      0 |         0 | PREPARE sub_by_id(text) AS SELECT id, target_url, event_topics, secret, status, consecutiv
+    22 |    7395 |         0.5 |       0.0 |        336.1 | 48257 |      0 |   1530136 | PREPARE dispatch(text) AS SELECT id, target_url, event_topics, secret, status, consecutive
+ 86298 |       0 |         0.0 |      20.0 |          0.0 |     0 |      0 |         0 | BEGIN
+ 86298 |       0 |         0.0 |      20.0 |          0.0 |     0 |      0 |         0 | COMMIT
+     1 |       0 |         0.0 |       0.0 |          0.0 |     1 |      0 |         0 | SELECT pg_current_wal_lsn()
+
+ wal_lsn_delta 
+---------------
+     149131992
+
+           relname            | seq_scan | seq_tup_read | idx_scan | idx_tup_fetch | n_tup_ins | n_tup_upd | n_tup_hot_upd 
+------------------------------+----------+--------------+----------+---------------+-----------+-----------+---------------
+ autumn_webhook_deliveries    |        0 |            0 |   177704 |         91406 |     43149 |     43149 |             0
+ autumn_webhook_subscriptions |       22 |       220000 |   129447 |        129447 |         0 |       174 |           114
+
+              indexrelname               | idx_scan | idx_tup_read | idx_tup_fetch 
+-----------------------------------------+----------+--------------+---------------
+ autumn_webhook_deliveries_pkey          |   177704 |        95501 |         87299
+ autumn_webhook_subscriptions_pkey       |   129447 |       129839 |        129447
+ idx_autumn_webhook_deliveries_delivered |        0 |            0 |             0
+ idx_autumn_webhook_deliveries_dlq       |        0 |            0 |             0
+

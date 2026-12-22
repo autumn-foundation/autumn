@@ -410,6 +410,8 @@ It is **not yet globally applied to every tracing/log event payload**.
 By default, the scrubber filters keys such as:
 
 - `password`, `password_confirmation`
+- `current_password`, `new_password`, `new_password_confirmation` (the
+  account forms `autumn generate auth` writes)
 - `token`, `access_token`, `refresh_token`
 - `secret`, `authorization`
 - `api_key`

@@ -101,8 +101,12 @@ runs:
       shell: bash
       env:
         BUCKET: ${{ env.AUTUMN_KACHE_S3_BUCKET }}
+        ENDPOINT: ${{ env.AUTUMN_KACHE_S3_ENDPOINT }}
+        REGION: ${{ env.AUTUMN_KACHE_S3_REGION }}
         READ_KEY: ${{ env.AUTUMN_KACHE_S3_READ_ACCESS_KEY_ID }}
+        READ_SECRET: ${{ env.AUTUMN_KACHE_S3_READ_SECRET_ACCESS_KEY }}
         WRITE_KEY: ${{ env.AUTUMN_KACHE_S3_WRITE_ACCESS_KEY_ID }}
+        WRITE_SECRET: ${{ env.AUTUMN_KACHE_S3_WRITE_SECRET_ACCESS_KEY }}
         PROTECTED: ${{ github.ref_protected }}
         SAVE: ${{ inputs.save }}
         S3_ALLOWED: ${{ inputs.s3 }}
@@ -120,6 +124,13 @@ runs:
           echo "write=$write" >> "$GITHUB_OUTPUT"
           echo "save=$write" >> "$GITHUB_OUTPUT"
           echo "kache: S3 remote, writes $write (protected ref: $PROTECTED)"
+          # kache takes a rejected key for a cold store and passes the job, so
+          # check the key it will use and say so on the run when it fails.
+          if [ "$write" = true ]; then
+            PROBE_KEY=$WRITE_KEY PROBE_SECRET=$WRITE_SECRET bash "$GITHUB_ACTION_PATH/probe-s3.sh"
+          else
+            PROBE_KEY=$READ_KEY PROBE_SECRET=$READ_SECRET bash "$GITHUB_ACTION_PATH/probe-s3.sh"
+          fi
         else
           # Keys with no bucket is a setup error, not a fork PR. Say so in the
           # run's annotations, or the fallback looks like a working cache.

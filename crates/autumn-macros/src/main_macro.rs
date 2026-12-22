@@ -87,53 +87,6 @@ const SUPPORTED_ARGS: &[&str] = &[
     "configure",
 ];
 
-/// Parse a duration string like `"30s"`, `"2m"`, `"1h"` into whole seconds.
-///
-/// Deliberately the same shape accepted by `#[throttle(per = "1m")]` so an
-/// app only has to learn one duration spelling. Sub-second keep-alives are
-/// not expressible, which is fine: tokio's default is 10 seconds and the knob
-/// exists to lengthen it.
-fn parse_keep_alive(s: &str) -> Result<u64, String> {
-    let mut total_secs: u64 = 0;
-    let mut current = String::new();
-    let mut saw_unit = false;
-    for ch in s.chars() {
-        if ch.is_ascii_digit() {
-            current.push(ch);
-        } else if ch.is_ascii_alphabetic() {
-            let num: u64 = current
-                .parse()
-                .map_err(|_| format!("invalid duration: '{s}' (expected e.g. \"30s\")"))?;
-            current.clear();
-            saw_unit = true;
-            let scale = match ch {
-                's' => 1,
-                'm' => 60,
-                'h' => 3600,
-                'd' => 86400,
-                _ => return Err(format!("invalid duration: '{s}' (unit must be s/m/h/d)")),
-            };
-            total_secs = num
-                .checked_mul(scale)
-                .and_then(|scaled| total_secs.checked_add(scaled))
-                .ok_or_else(|| format!("invalid duration: '{s}' (overflow)"))?;
-        } else if ch != ' ' {
-            return Err(format!("invalid duration: '{s}'"));
-        }
-    }
-    if !current.is_empty() {
-        return Err(format!(
-            "invalid duration: '{s}' (trailing number without unit)"
-        ));
-    }
-    if !saw_unit || total_secs == 0 {
-        return Err(format!(
-            "invalid duration: '{s}' (must be greater than zero)"
-        ));
-    }
-    Ok(total_secs)
-}
-
 /// Reject a literal `0` for a knob tokio would panic on at startup.
 ///
 /// Only literals are checked — a computed expression is the user's to get
@@ -224,8 +177,8 @@ fn parse_main_args(attr: TokenStream) -> syn::Result<MainArgs> {
             let lit: LitStr = meta.value()?.parse().map_err(|_| {
                 meta.error("`thread_keep_alive` expects a duration string literal, e.g. \"30s\"")
             })?;
-            let secs =
-                parse_keep_alive(&lit.value()).map_err(|msg| syn::Error::new_spanned(&lit, msg))?;
+            let secs = autumn_macros_support::duration::parse_duration_secs(&lit.value())
+                .map_err(|msg| syn::Error::new_spanned(&lit, msg))?;
             args.thread_keep_alive = Some((secs, lit));
             Ok(())
         } else if meta.path.is_ident("configure") {
@@ -565,6 +518,72 @@ mod tests {
         ] {
             let generated = expand(attr);
             assert!(generated.contains("invalid duration"), "{generated}");
+        }
+    }
+
+    /// Duration strings every compile-time duration parser accepts, with the
+    /// whole seconds each one means. `#[throttle(per)]` and
+    /// `#[autumn_web::main(thread_keep_alive)]` are pinned against the same
+    /// table, so the two attributes cannot drift apart on one spelling.
+    const ACCEPTED_DURATIONS: &[(&str, u64)] = &[
+        ("1s", 1),
+        ("30s", 30),
+        ("1m", 60),
+        ("1h", 3_600),
+        ("1d", 86_400),
+        ("1h 30m", 5_400),
+        ("1h30m", 5_400),
+        ("2m 2m", 240),
+        (" 5s ", 5),
+        ("05s", 5),
+        ("0s 5s", 5),
+        ("18446744073709551615s", u64::MAX),
+    ];
+
+    /// Duration strings every compile-time duration parser rejects: empty,
+    /// zero, a bare number, an unknown or upper-case unit, a word, a fraction,
+    /// a sign, a tab, a non-ASCII digit, and three overflows.
+    const REJECTED_DURATIONS: &[&str] = &[
+        "",
+        " ",
+        "0s",
+        "5",
+        "5x",
+        "1S",
+        "1 hour",
+        "s",
+        "1.5h",
+        "-1s",
+        "1\ts",
+        "\u{661}s",
+        "18446744073709551616s",
+        "18446744073709551615s1s",
+        "307445734561825861m",
+    ];
+
+    #[test]
+    fn keep_alive_accepts_the_shared_duration_grammar() {
+        for (keep_alive, secs) in ACCEPTED_DURATIONS {
+            let generated = expand(quote! { thread_keep_alive = #keep_alive });
+            assert!(
+                !generated.contains("compile_error"),
+                "{keep_alive:?}: {generated}"
+            );
+            assert!(
+                generated.contains(&format!("from_secs ({secs}u64)")),
+                "{keep_alive:?} must mean {secs}s: {generated}"
+            );
+        }
+    }
+
+    #[test]
+    fn keep_alive_rejects_what_the_shared_duration_grammar_rejects() {
+        for keep_alive in REJECTED_DURATIONS {
+            let generated = expand(quote! { thread_keep_alive = #keep_alive });
+            assert!(
+                generated.contains("compile_error"),
+                "{keep_alive:?}: {generated}"
+            );
         }
     }
 }

@@ -23,6 +23,7 @@
 mod agent_authority;
 pub mod cascade;
 pub mod crate_path;
+pub mod duration;
 pub mod graph;
 pub mod naming;
 #[doc(hidden)]
