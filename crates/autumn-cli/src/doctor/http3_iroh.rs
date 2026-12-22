@@ -492,7 +492,15 @@ pub(super) fn iroh_relay_mode(
     env: &dyn autumn_web::config::Env,
     iroh: Option<&toml::Table>,
 ) -> String {
-    use autumn_web::config::{AutumnConfig, IrohConfig};
+    use autumn_web::config::{AutumnConfig, IrohConfig, read_iroh_relay};
+    // The override below only warns on a value it cannot read. The loader
+    // refuses it, unless it is blank.
+    if env
+        .var("AUTUMN_IROH__RELAY")
+        .is_ok_and(|value| !value.trim().is_empty() && read_iroh_relay(&value).is_err())
+    {
+        return "invalid".to_owned();
+    }
     let mut keys = toml::Table::new();
     for key in ["relay", "relay_urls", "allow_http_relay"] {
         if let Some(value) = iroh.and_then(|t| t.get(key)) {

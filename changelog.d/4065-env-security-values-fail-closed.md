@@ -7,4 +7,4 @@
   underscores) left the listener on `hybrid`. This covers the `server.tls`,
   `security`, `auth`, `session`, `cors`, `bot_protection`, `tenancy`, `cluster`
   and `iroh` sections, `actuator.sensitive` and `mail.smtp.tls`. Other sections
-  keep the warning, and so does a blank value. (#4065)
+  keep the warning, and so does a blank value. (#4065, #4075)
