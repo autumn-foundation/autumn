@@ -1429,6 +1429,9 @@ to a downloadable PDF `IntoResponse` built on `Download`.
   `PolicyContext::user_id`, `ImpersonationState`, `ImpersonationTarget::user_id`,
   `impersonator_id`, `audit_actor_id`, `LogFields::user_id` and
   `ExportManifest::user_id` hold it. `UserId::from_session(&session, key)`.
+- **(next, ADR 0061)**: `autumn_web::job::JobId`.
+  `JobAdminBackend::{retry, discard, cancel}` take `&JobId`;
+  `JobAdminRecord::id` is one.
 - **(next, ADR 0061)**: `autumn_web::auth::PrincipalId` (a user, service or
   system; `From<UserId>`). `ApiTokenStore::{issue, verify, list}`,
   `IssueTokenSpec`, `VerifiedToken`, `TokenMetadata` and `ApiToken` hold it.

@@ -71,6 +71,8 @@ pub(crate) mod sqlite;
 mod tenant_lanes;
 
 mod admin;
+mod id;
+pub use id::JobId;
 mod capsule;
 mod client;
 mod enqueue;
