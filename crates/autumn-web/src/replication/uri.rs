@@ -13,6 +13,9 @@ pub struct DatabaseTarget {
     options: Vec<String>,
     /// The last `mode` was `ro`.
     read_only: bool,
+    /// `sqlite3_open` creates a missing file: no `mode`, or the last is `rwc`.
+    #[cfg_attr(not(feature = "sqlite"), allow(dead_code))]
+    creates_file: bool,
 }
 
 impl DatabaseTarget {
@@ -26,6 +29,12 @@ impl DatabaseTarget {
     #[must_use]
     pub fn into_path(self) -> PathBuf {
         self.path
+    }
+
+    /// Whether opening this target creates a missing file.
+    #[cfg(feature = "sqlite")]
+    pub(crate) const fn creates_file(&self) -> bool {
+        self.creates_file
     }
 
     /// A URI that opens this file with its own options and never creates it.
@@ -78,6 +87,7 @@ pub fn database_target(url: &str) -> Option<DatabaseTarget> {
             ))?,
             options: Vec::new(),
             read_only: false,
+            creates_file: true,
         });
     };
     // A fragment ends the URI. The query holds options, not path.
@@ -119,6 +129,7 @@ pub fn database_target(url: &str) -> Option<DatabaseTarget> {
         path: decoded_path(native_from_uri_path(decoded, cfg!(windows)))?,
         options,
         read_only: mode == b"ro",
+        creates_file: mode.is_empty() || mode == b"rwc",
     })
 }
 

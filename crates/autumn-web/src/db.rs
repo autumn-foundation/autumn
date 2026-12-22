@@ -2410,6 +2410,59 @@ pub(crate) fn build_sqlite_pool_with(
         .build()?)
 }
 
+/// The text that names a normalized `SQLite` target in an error, with its
+/// credentials masked.
+#[cfg(feature = "sqlite")]
+fn sqlite_target_label(target: &str) -> String {
+    if target.starts_with("file:") {
+        return crate::db_url::redact_target(target);
+    }
+    let label = crate::db_url::redact_target(&format!("sqlite:{target}"));
+    label
+        .strip_prefix("sqlite:")
+        .map_or_else(|| label.clone(), str::to_owned)
+}
+
+/// Open a normalized `SQLite` target. An error names the target.
+#[cfg(feature = "sqlite")]
+fn open_sqlite(target: &str) -> diesel::ConnectionResult<diesel::SqliteConnection> {
+    use diesel::Connection as _;
+
+    diesel::SqliteConnection::establish(target).map_err(|error| match error {
+        diesel::ConnectionError::BadConnection(message) => diesel::ConnectionError::BadConnection(
+            format!("{message} (database: {})", sqlite_target_label(target)),
+        ),
+        other => other,
+    })
+}
+
+/// Create the directory of a normalized `SQLite` target (issue #4081).
+///
+/// `SQLite` creates a missing database file but not its directory. Does nothing
+/// for an in-memory target, or for one that must not create the file (`mode=rw`,
+/// `mode=ro`, `immutable`).
+#[cfg(feature = "sqlite")]
+fn create_sqlite_directory(target: &str) -> diesel::ConnectionResult<()> {
+    let file = if target.starts_with("file:") {
+        crate::replication::database_target(target)
+    } else {
+        crate::replication::database_target(&format!("sqlite:{target}"))
+    };
+    let Some(file) = file.filter(|file| file.creates_file() && !sqlite_target_is_read_only(target))
+    else {
+        return Ok(());
+    };
+    let Some(directory) = file.path().parent() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(directory).map_err(|error| {
+        diesel::ConnectionError::BadConnection(format!(
+            "cannot create the directory of the SQLite database: {error} (database: {})",
+            sqlite_target_label(target)
+        ))
+    })
+}
+
 /// Open one pool connection and set it up. Blocking: it runs on the blocking
 /// thread that `build_sqlite_pool_with` starts for each new connection.
 ///
@@ -2420,9 +2473,13 @@ fn sqlite_connection_setup(
     checkpoint_owner: SqliteCheckpointOwner,
     tuning: SqliteTuning,
 ) -> diesel::ConnectionResult<diesel::SqliteConnection> {
-    use diesel::connection::{Connection as _, SimpleConnection as _};
+    use diesel::connection::SimpleConnection as _;
 
-    let mut conn = diesel::SqliteConnection::establish(url)?;
+    // A fleet creates its own directories, so a missing one there is an error.
+    if checkpoint_owner == SqliteCheckpointOwner::ProcessLatch {
+        create_sqlite_directory(url)?;
+    }
+    let mut conn = open_sqlite(url)?;
     let access = if sqlite_target_is_read_only(url) {
         SqliteAccess::ReadOnly
     } else {
@@ -7033,6 +7090,115 @@ mod tests {
         got.expect("the connection opens");
     }
 
+    /// One connection from a control-database pool over `url`, as an error text.
+    #[cfg(feature = "sqlite")]
+    async fn sqlite_control_checkout(url: &str) -> Result<(), String> {
+        let pool = build_sqlite_pool(url, 1, 5, SqliteTuning::OFF).expect("the pool builds");
+        pool.get().await.map(drop).map_err(|e| e.to_string())
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_control_pool_creates_the_database_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = tmp.path().join("plain/nested/app.db");
+        sqlite_control_checkout(&format!("sqlite://{}", plain.display()))
+            .await
+            .expect("a plain path");
+        assert!(plain.is_file());
+
+        // The directory name is percent-decoded, as `SQLite` decodes it.
+        let uri = tmp.path().join("a dir/app.db");
+        let target = crate::replication::file_uri(&uri).unwrap();
+        assert!(target.contains("%20"), "{target}");
+        sqlite_control_checkout(&format!("{target}?mode=rwc"))
+            .await
+            .expect("a file: URI");
+        assert!(uri.is_file());
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_control_pool_build_does_not_touch_the_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("data");
+        let url = format!("sqlite://{}", dir.join("app.db").display());
+        let _pool = build_sqlite_pool(&url, 1, 5, SqliteTuning::OFF).expect("the pool builds");
+        assert!(!dir.exists());
+    }
+
+    // `mode=rw`, `mode=ro` and `immutable` ask for an existing file.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_no_create_target_leaves_the_directory_missing_and_names_the_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("missing/app.db");
+        let uri = crate::replication::file_uri(&path).unwrap();
+        for query in ["mode=rw", "mode=ro", "mode=rwc&mode=rw", "immutable=1"] {
+            let error = sqlite_control_checkout(&format!("{uri}?{query}"))
+                .await
+                .expect_err("the file does not exist");
+            assert!(error.contains("missing/app.db"), "{query}: {error}");
+            assert!(!path.parent().unwrap().exists(), "{query}");
+        }
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_directory_that_cannot_be_created_names_the_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("blocker"), b"").unwrap();
+        let path = tmp.path().join("blocker").join("app.db");
+        let url = format!("sqlite://{}", path.display());
+        let shown = path.display().to_string();
+
+        let error = sqlite_control_checkout(&url).await.expect_err("a file");
+        assert!(error.contains(&shown), "{error}");
+        let error = crate::migrate::run_pending_sqlite(&url, crate::migrate::FRAMEWORK_MIGRATIONS)
+            .expect_err("a file")
+            .to_string();
+        assert!(error.contains(&shown), "{error}");
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_fleet_pool_does_not_create_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("tenant");
+        let url = format!("sqlite://{}", dir.join("app.db").display());
+        let owner = SqliteCheckpointOwner::Fleet(false);
+        let pool = build_sqlite_pool_with(&url, 1, 5, owner, SqliteTuning::OFF).unwrap();
+        assert!(pool.get().await.is_err());
+        assert!(!dir.exists());
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn sqlite_migrations_create_the_database_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("data/nested/app.db");
+        let url = format!("sqlite://{}", path.display());
+        crate::migrate::run_pending_sqlite(&url, crate::migrate::FRAMEWORK_MIGRATIONS)
+            .expect("migrations run");
+        assert!(path.is_file());
+
+        let path = tmp.path().join("report/app.db");
+        let url = format!("sqlite://{}", path.display());
+        let pending =
+            crate::migrate::pending_migrations_sqlite(&url, crate::migrate::FRAMEWORK_MIGRATIONS)
+                .expect("status reads");
+        assert!(!pending.is_empty());
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn sqlite_open_error_masks_credentials() {
+        let shown = sqlite_target_label("user:hunter2@host/app.db");
+        assert_eq!(shown, "****@host/app.db");
+        let shown = sqlite_target_label("file:app.db?mode=ro&password=hunter2");
+        assert!(!shown.contains("hunter2"), "{shown}");
+    }
+
     /// Read `mmap_size` and `cache_size` from one pooled connection.
     #[cfg(feature = "sqlite")]
     async fn pooled_tuning(pool: &Pool<RuntimeConnection>) -> (i64, i64) {
@@ -9428,12 +9594,27 @@ pub(crate) fn establish_migration_connection(
 pub(crate) fn establish_sqlite_migration_connection(
     database_url: &str,
 ) -> Result<diesel::SqliteConnection, diesel::ConnectionError> {
-    use diesel::Connection as _;
     use diesel::connection::SimpleConnection as _;
-    let mut conn = diesel::SqliteConnection::establish(&normalize_sqlite_target(database_url))?;
+    let mut conn = open_sqlite(&normalize_sqlite_target(database_url))?;
     conn.batch_execute("PRAGMA busy_timeout = 5000;")
         .map_err(diesel::ConnectionError::CouldntSetupConfiguration)?;
     Ok(conn)
+}
+
+/// [`establish_sqlite_migration_connection`] for the control database: it also
+/// creates the missing directory of the database file.
+///
+/// # Errors
+///
+/// The errors of [`establish_sqlite_migration_connection`], and
+/// [`diesel::ConnectionError::BadConnection`] when the directory cannot be
+/// created.
+#[cfg(feature = "sqlite")]
+pub(crate) fn establish_sqlite_control_migration_connection(
+    database_url: &str,
+) -> Result<diesel::SqliteConnection, diesel::ConnectionError> {
+    create_sqlite_directory(&normalize_sqlite_target(database_url))?;
+    establish_sqlite_migration_connection(database_url)
 }
 
 #[cfg(all(test, feature = "postgres"))]
