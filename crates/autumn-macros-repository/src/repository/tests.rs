@@ -3780,6 +3780,59 @@ fn repository_macro_position_accepts_a_repository_attribute_dependent() {
     assert!(generated.contains("PgNoteRepository"));
 }
 
+/// The expansion of `move_to` for the repository `attr` declares.
+#[cfg(feature = "position")]
+fn position_move_to_body(attr: proc_macro2::TokenStream) -> String {
+    let config = parse_repo_args(attr).unwrap();
+    let methods =
+        super::position::position_impl_methods(&config, &format_ident!("cards")).to_string();
+    let start = methods.find("fn move_to").expect("move_to is generated");
+    let end = methods.find("fn move_up").expect("move_up is generated");
+    methods[start..end].to_owned()
+}
+
+#[cfg(feature = "position")]
+#[test]
+fn position_move_filters_every_statement_by_scope_and_live_rows() {
+    let body = position_move_to_body(quote! {
+        Card, soft_delete, position(column = "rank", scope = "board_id")
+    });
+    // The read of the moved row, the row lock and the UPDATE.
+    let scope = quote! { .filter(cards::board_id.eq(__autumn_scope)) }.to_string();
+    let live = quote! { .filter(cards::deleted_at.is_null()) }.to_string();
+    assert_eq!(body.matches(&scope).count(), 3, "{body}");
+    assert!(body.matches(&live).count() >= 3, "{body}");
+    // The length of the list counts the same rows, through the alias.
+    let length = quote! {
+        __autumn_list
+            .filter(__autumn_list.field(cards::board_id).eq(__autumn_scope))
+            .filter(__autumn_list.field(cards::deleted_at).is_null())
+            .select(::autumn_web::reexports::diesel::dsl::count_star())
+    }
+    .to_string();
+    assert!(body.contains(&length), "{body}");
+}
+
+#[cfg(feature = "position")]
+#[test]
+fn position_move_locks_only_the_moved_range_and_updates_once() {
+    let body = position_move_to_body(quote! { Card, position });
+    let lock = quote! {
+        ::autumn_web::maybe_for_update!(
+            cards::table
+                .filter(cards::position.ge(__autumn_first))
+                .filter(cards::position.le(__autumn_last))
+                .select(cards::id)
+                .order(cards::id.asc())
+        )
+    }
+    .to_string();
+    assert!(body.contains(&lock), "{body}");
+    assert_eq!(body.matches("diesel :: update (").count(), 1, "{body}");
+    assert!(!body.contains("__autumn_scope"), "{body}");
+    assert!(!body.contains("deleted_at"), "{body}");
+}
+
 #[cfg(feature = "position")]
 #[test]
 fn repository_macro_dependent_destroy_positioned_skips_fast_path() {
