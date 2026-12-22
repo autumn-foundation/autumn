@@ -773,11 +773,14 @@ pub fn run(opts: &VerdictOptions<'_>) -> i32 {
     if opts.rollback {
         eprintln!();
         let reason = rollback_reason(&verdict);
-        crate::canary::run_rollback(&crate::canary::RollbackOptions {
-            reason: Some(&reason),
-            requested_by: Some("autumn canary verdict"),
-            flag_file: opts.flag_file,
-        });
+        return crate::canary::rollback_or_report(
+            &crate::canary::RollbackOptions {
+                reason: Some(&reason),
+                requested_by: Some("autumn canary verdict"),
+                flag_file: opts.flag_file,
+            },
+            EXIT_SLOWER,
+        );
     }
     EXIT_SLOWER
 }

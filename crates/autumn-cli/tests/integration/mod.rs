@@ -33,6 +33,7 @@ mod exit_contract_helpers;
 mod exit_contract_migrate;
 mod exit_contract_misc;
 mod exit_contract_openapi;
+mod exit_contract_ops;
 mod exit_contract_routes_audit;
 mod exit_contract_schema;
 mod exit_contract_task_routes;

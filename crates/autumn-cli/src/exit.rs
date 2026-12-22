@@ -75,16 +75,22 @@ impl Exit {
         self.message.as_deref()
     }
 
+    /// Print the message on stderr and return the code. Use it in a command
+    /// that ends with a code of its own, to report a failure it called into.
+    pub fn report(self) -> i32 {
+        if let Some(message) = self.message() {
+            eprintln!("{message}");
+        }
+        self.code
+    }
+
     /// Print the message and end the process.
     ///
     /// `main` calls this. Until a caller returns `Result`, it calls this
     /// through [`OrExit::or_exit`].
     #[allow(clippy::exit)]
     pub fn terminate(self) -> ! {
-        if let Some(message) = self.message() {
-            eprintln!("{message}");
-        }
-        std::process::exit(self.code)
+        std::process::exit(self.report())
     }
 }
 

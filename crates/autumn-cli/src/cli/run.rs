@@ -288,10 +288,10 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     readonly,
                     bypass_header: parsed_bypass,
                     flag_file: None,
-                });
+                })?;
             }
             MaintenanceCommands::Off => {
-                maintenance::run_off(None);
+                maintenance::run_off(None)?;
             }
         },
         Commands::Canary(cmd) => match cmd {
@@ -300,10 +300,10 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                     reason: reason.as_deref(),
                     requested_by: by.as_deref(),
                     flag_file: None,
-                });
+                })?;
             }
-            CanaryCommands::Promote => canary::run_promote(None),
-            CanaryCommands::Status => canary::run_status(None),
+            CanaryCommands::Promote => canary::run_promote(None)?,
+            CanaryCommands::Status => canary::run_status(None)?,
             CanaryCommands::Verdict {
                 baseline,
                 candidate,
@@ -385,7 +385,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             iroh,
         } => monitor::run(&or_fail(iroh::local_url(&url, &iroh))?, interval),
         Commands::Export { url, output, iroh } => {
-            export::run(&or_fail(iroh::local_url(&url, &iroh))?, &url, &output);
+            export::run(&or_fail(iroh::local_url(&url, &iroh))?, &url, &output)?;
         }
         Commands::Iroh(command) => or_fail(iroh::run(command))?,
         Commands::Data(DataCommands::Export {
@@ -490,7 +490,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
             payload,
             event,
         }) => webhook::run_sim(&provider, &url, &secret, &payload, event.as_deref()),
-        Commands::Alert(AlertCommands::Test { channel }) => alert::run_test(channel.as_deref()),
+        Commands::Alert(AlertCommands::Test { channel }) => alert::run_test(channel.as_deref())?,
         Commands::Slo(SloCommands::Generate(args)) => slo::run_generate(&slo::GenerateArgs {
             out_dir: args.out_dir,
             app: args.app,
@@ -1254,7 +1254,7 @@ pub fn run_command(command: Commands) -> Result<(), exit::Exit> {
                 }
             }
             CredentialsCommands::Show { env, reveal } => {
-                credentials::run_show(&credentials::ShowOptions { env, reveal });
+                credentials::run_show(&credentials::ShowOptions { env, reveal })?;
             }
         },
         Commands::Config(cmd) => match cmd {

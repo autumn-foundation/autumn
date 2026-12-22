@@ -695,11 +695,14 @@ fn watch(opts: &WatchOptions<'_>) -> Result<i32, WatchError> {
     if opts.rollback {
         eprintln!();
         let reason = watch.rollback_reason(alarm);
-        crate::canary::run_rollback(&crate::canary::RollbackOptions {
-            reason: Some(&reason),
-            requested_by: Some("autumn canary watch"),
-            flag_file: opts.flag_file,
-        });
+        return Ok(crate::canary::rollback_or_report(
+            &crate::canary::RollbackOptions {
+                reason: Some(&reason),
+                requested_by: Some("autumn canary watch"),
+                flag_file: opts.flag_file,
+            },
+            EXIT_SLOWER,
+        ));
     }
     Ok(EXIT_SLOWER)
 }
