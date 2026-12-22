@@ -163,7 +163,7 @@ fn a_tree_at_the_byte_bound_decodes_wrapped_and_one_byte_more_is_refused() {
         let (document, ctx) = showing(shown);
         lowering.lower(&document.evaluate(&ctx).expect("evaluates"))
     };
-    // A blank paragraph is markup, so measure the envelope around one byte.
+    // A blank paragraph is dropped, so measure the envelope around one byte.
     let envelope = encode(&lower("x").expect("lowers")).expect("encodes").len() - 1;
     let at = "x".repeat(MAX_VIEW_BYTES - envelope);
     let lowered = lower(&at).expect("lowers at the bound");

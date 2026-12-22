@@ -398,10 +398,88 @@ fn an_attribute_with_meaning_makes_a_paragraph_raw() {
     assert_eq!(view, view_text("Hi"));
 }
 
+/// Lower `view` against `note`, on a page that must draw on every renderer.
+fn portable_with_note(view: Value, note: &Value) -> Result<View, String> {
+    let state = json!({ "note": { "type": "string", "initial": "" } });
+    let document = crate::support::document_with(view, state, &[])?;
+    let mut ctx = autumn_constela::RenderContext {
+        state: document.initial_state(),
+        ..autumn_constela::RenderContext::default()
+    };
+    ctx.state.insert("note".into(), note.clone());
+    let ui = document.evaluate(&ctx).map_err(|err| err.to_string())?;
+    let actions = allow();
+    Lowering::new(&actions)
+        .require_portable()
+        .lower(&ui)
+        .map_err(|err| err.code().to_owned())
+}
+
+fn note() -> Value {
+    json!({ "kind": "text", "value": { "expr": "state", "name": "note" } })
+}
+
 #[test]
-fn a_blank_heading_is_markup_not_a_heading_without_a_name() {
-    for tag in ["h1", "h2", "h3"] {
-        let view = lowered(el(tag, json!({}), vec![text(" \n")]));
-        assert!(is_raw(&view), "{tag}: {view:?}");
+fn a_blank_value_drops_its_text_element_and_keeps_the_portable_page() {
+    for (tag, props) in [
+        ("p", json!({})),
+        ("p", json!({ "class": "c", "data-view-tone": "muted" })),
+        ("h1", json!({})),
+        ("h2", json!({})),
+        ("h3", json!({})),
+        ("a", json!({ "href": "/tasks" })),
+    ] {
+        for blank in [json!(""), json!(" \n"), json!("\u{200B}"), Value::Null] {
+            let page = el(
+                "div",
+                json!({}),
+                vec![el(tag, props.clone(), vec![note()]), text("after")],
+            );
+            assert_eq!(
+                portable_with_note(page, &blank),
+                Ok(view_text("after")),
+                "<{tag}> {props} with {blank}"
+            );
+        }
+    }
+    // The whole page may be the blank element.
+    assert_eq!(
+        portable_with_note(el("p", json!({}), vec![note()]), &json!("")),
+        Ok(stack(Space::Md, []))
+    );
+}
+
+#[test]
+fn a_text_element_without_children_is_dropped() {
+    for tag in ["p", "h1", "h2", "h3"] {
+        let view = lowered(el(
+            "div",
+            json!({}),
+            vec![el(tag, json!({}), vec![]), text("x")],
+        ));
+        assert_eq!(view, view_text("x"), "{tag}");
+    }
+}
+
+#[test]
+fn a_blank_value_does_not_hide_a_fault_of_the_document() {
+    for (tag, props, code) in [
+        ("p", json!({ "data-view-tone": "loud" }), codes::HOST_PROP),
+        (
+            "a",
+            json!({ "href": "https://example.com/" }),
+            codes::WEB_ONLY,
+        ),
+        ("a", json!({}), codes::WEB_ONLY),
+        ("a", json!({ "href": "#view-region-x" }), codes::WEB_ONLY),
+        ("p", json!({ "aria-label": "Note" }), codes::WEB_ONLY),
+    ] {
+        for value in ["shown", ""] {
+            assert_eq!(
+                portable_with_note(el(tag, props.clone(), vec![note()]), &json!(value)),
+                Err(code.to_owned()),
+                "<{tag}> {props} with {value:?}"
+            );
+        }
     }
 }
