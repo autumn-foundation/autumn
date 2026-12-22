@@ -32,6 +32,7 @@ tracing = { workspace = true }
 [dev-dependencies]
 diesel = { workspace = true }
 diesel-async = { workspace = true }
+tempfile = "3"
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
 tokio-util = { workspace = true }
@@ -47,6 +48,11 @@ path = "tests/integration.rs"
 [[test]]
 name = "mirror_db"
 path = "tests/mirror_db.rs"
+
+# Runs only with `--features autumn-web/sqlite` (`cargo xtask sqlite billing`).
+[[test]]
+name = "mirror_sqlite"
+path = "tests/mirror_sqlite.rs"
 
 [[test]]
 name = "dunning_close_scan_profile"

@@ -1,9 +1,5 @@
 //! CLI implementation for `autumn credentials edit` and `autumn credentials show`.
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +7,8 @@ use autumn_web::credentials::{
     CredentialsError, MasterKey, credentials_path, decrypt, encrypt, load_credentials,
     resolve_master_key,
 };
+
+use crate::exit::Exit;
 
 pub struct EditOptions {
     pub env: String,
@@ -139,17 +137,14 @@ fn edit_credentials(env: &str, base_dir: &Path) -> Result<(), CredentialsError> 
 }
 
 /// Run `autumn credentials show [--env <env>] [--reveal]`.
-pub fn run_show(opts: &ShowOptions) {
-    let base_dir = std::env::current_dir().unwrap_or_else(|e| {
-        eprintln!("autumn credentials: cannot determine current directory: {e}");
-        std::process::exit(1);
-    });
-
-    let result = show_credentials(&opts.env, opts.reveal, &base_dir);
-    if let Err(e) = result {
-        eprintln!("autumn credentials show: {e}");
-        std::process::exit(1);
-    }
+pub fn run_show(opts: &ShowOptions) -> Result<(), Exit> {
+    let base_dir = std::env::current_dir().map_err(|e| {
+        Exit::failure(format!(
+            "autumn credentials: cannot determine current directory: {e}"
+        ))
+    })?;
+    show_credentials(&opts.env, opts.reveal, &base_dir)
+        .map_err(|e| Exit::failure(format!("autumn credentials show: {e}")))
 }
 
 fn show_credentials(env: &str, reveal: bool, base_dir: &Path) -> Result<(), CredentialsError> {

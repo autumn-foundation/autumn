@@ -1474,6 +1474,10 @@ A generation of `Generations` mode is these objects:
 - **Operators.** `DatabaseFleet::ship_now(key)` ships an open database now.
   `DatabaseFleet::restore_latest(key)` restores from the newest replica, in
   every mode. Within the retention, it undoes a delete.
+- **Tests.** `FleetReplication::tick_all()` ships each open database once,
+  in every mode, with no wait for `every`. It blocks: call it from
+  `spawn_blocking`. The replication loop does not ship an open database in
+  `Generations` or `Log` mode. The timer of the database does.
 
 `plugin_conformance::fleet` checks the engine side. `fleet-fenced-ship`,
 `fleet-unchanged-files` and `fleet-log-replay` need a fixture that installs

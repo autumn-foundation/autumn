@@ -143,18 +143,18 @@ runs:
           echo "kache: S3 off for this job, or no S3 remote or read key; using the GitHub Actions cache"
         fi
     # A GitHub-hosted Linux runner has ext4, with no reflink. There kache
-    # copies each restored artifact into target/ unless shared hardlink
-    # restores are on, so a warm build keeps every artifact twice: once in the
-    # store and once in target/. On 2026-12-13 one `Build tests
-    # (ubuntu-latest)` restored 46.2 GiB, 43.4 GiB of it by copy, and ran the
-    # 116 GiB runner out of disk. kache allows shared hardlinks for a target
-    # tree that is used once, which a fresh GitHub-hosted checkout is. A
-    # self-hosted slot keeps its work dir between jobs, so it keeps copies.
-    # kache v2.0.0 ignored KACHE_SHARED_HARDLINK_RESTORES (still 94% copies),
-    # so the version below must be one that reads it.
-    # The recovery floor lets kache evict store entries that target/ does not
-    # hold when free disk falls below it. kache turns recovery off in CI by
-    # default.
+    # hardlinks only immutable Rust outputs (.rlib, proc macros, build-script
+    # binaries) into target/, and only into one target tree unless shared
+    # hardlink restores are on. It copies executables, .rmeta, C objects and
+    # blobs fetched without an execute bit, so a warm build still keeps most
+    # restored bytes twice. On 2026-12-13 one `Build tests (ubuntu-latest)`
+    # restored 46.2 GiB, 43.4 GiB of it by copy, and ran the 116 GiB runner out
+    # of disk. Shared hardlinks are safe for a target tree that is used once,
+    # which a fresh GitHub-hosted checkout is. A self-hosted slot keeps its
+    # work dir between jobs, so it keeps copies.
+    # The recovery floor does most of the work: kache evicts store entries
+    # that target/ does not hold when free disk falls below it. kache turns
+    # recovery off in CI by default.
     - if: runner.os == 'Linux' && runner.environment == 'github-hosted'
       shell: bash
       run: |
@@ -167,7 +167,7 @@ runs:
     - if: runner.os != 'macOS'
       uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029
       with:
-        # v2.5.1 or later: KACHE_SHARED_HARDLINK_RESTORES needs it.
+        # v2.0.0 ignored KACHE_SHARED_HARDLINK_RESTORES.
         version: v2.5.1
         cache-key-prefix: ${{ steps.key.outputs.prefix }}
         save-cache: ${{ steps.backend.outputs.save }}

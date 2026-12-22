@@ -235,7 +235,9 @@ faster than that. See [SLOs as Code](slo.md#canary-analysis).
 With Argo Rollouts, the chart sets `AUTUMN_DEPLOY_VERSION` to the
 `rollouts-pod-template-hash` label. The `version` metric label then tells the
 canary pods from the stable pods. Promotion does not change the label. A later
-analysis cannot mix old and new pods.
+analysis cannot mix old and new pods. These pods are not in Autumn's canary
+cohort, so they ignore `autumn canary rollback`. Use
+`kubectl argo rollouts abort` to roll back.
 
 ---
 

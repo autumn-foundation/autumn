@@ -574,6 +574,8 @@ pub struct GenerationSlot {
     /// `ShipMode::Log`: the base of this open and the end of its last
     /// record. `None` until the first base ships.
     log: Mutex<Option<LogTail>>,
+    /// The runtime of the open. A `tick_all` on a plain thread ships on it.
+    runtime: tokio::runtime::Handle,
 }
 
 /// The base of an open in `ShipMode::Log`, and the end of its last record.
@@ -602,15 +604,20 @@ impl LogTail {
 
 impl GenerationSlot {
     /// The slot of a database that opened at `now` under `epoch` (0 without
-    /// ownership).
-    pub fn new(now: Timestamp, epoch: u64) -> Self {
+    /// ownership) on `runtime`.
+    pub fn new(now: Timestamp, epoch: u64, runtime: tokio::runtime::Handle) -> Self {
         Self {
             turn: tokio::sync::Mutex::new(()),
             upload: Mutex::new(()),
             track: Mutex::new(GenerationTrack::new(now)),
             epoch,
             log: Mutex::new(None),
+            runtime,
         }
+    }
+
+    pub const fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime
     }
 
     /// The base of this open and the end of its last record, in
@@ -1769,6 +1776,24 @@ impl<E: FleetEngine> GenerationShipper<E> {
 }
 
 impl<E: FleetEngine> GenerationShipper<E> {
+    /// The ship of an open database for `FleetReplication::tick_all`.
+    pub fn ship_open(&self) -> crate::db::fleet_replication::ShipOpen {
+        let (fleet, replication) = (self.fleet.clone(), Arc::downgrade(&self.replication));
+        Box::new(move |key, runtime| {
+            let (Some(inner), Some(replication)) = (fleet.upgrade(), replication.upgrade()) else {
+                return;
+            };
+            let fleet = DatabaseFleet { inner };
+            // Still opening, or closed since the lookup: its close ships it.
+            let Some(db) = fleet.get_open(key) else {
+                return;
+            };
+            if let Err(error) = runtime.block_on(fleet.ship_generation(&replication, db)) {
+                tracing::warn!(database = %key, %error, "fleet generation ship failed; the next interval tries again");
+            }
+        })
+    }
+
     /// Keep the closed `db` as unshipped work. The record holds its key,
     /// path and epoch, and its closed handle: `snapshot` then copies the
     /// files at the path.
@@ -1823,7 +1848,10 @@ impl<E: FleetEngine> FleetLifecycle<E> for GenerationShipper<E> {
     fn on_open(&self, db: &FleetDatabase<E>) -> Result<(), String> {
         // The slot lives until `on_close`: the last ship needs it.
         let epoch = db.epoch().map_or(0, crate::lock::FencingToken::get);
-        let slot = self.replication.open_generation_slot(db.key(), epoch);
+        let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
+        let slot = self
+            .replication
+            .open_generation_slot(db.key(), epoch, runtime.clone());
         let target = ShipTarget::of(db, slot);
         let (fleet, replication, every) = (
             self.fleet.clone(),
@@ -1832,7 +1860,6 @@ impl<E: FleetEngine> FleetLifecycle<E> for GenerationShipper<E> {
         );
         let stop = CancellationToken::new();
         let stopped = stop.clone();
-        let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
         // The first ship is at a random time in [0, every) after the open.
         // This spreads the ships of databases that open at the same time.
         let start =

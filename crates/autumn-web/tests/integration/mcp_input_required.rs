@@ -244,6 +244,81 @@ async fn state_for_other_arguments_is_refused() {
     assert_state_refused(&resp);
 }
 
+/// A client cannot skip round one and send its own answers.
+#[tokio::test]
+async fn answers_without_a_state_are_refused() {
+    let client = app();
+    let answers = json!({ "connect": { "action": "accept" } });
+    for extra in [
+        json!({ "inputResponses": answers }),
+        json!({ "inputResponses": answers, "requestState": null }),
+    ] {
+        let resp = call(
+            &client,
+            "Bearer alice",
+            &url_capable(),
+            extra,
+            json!({"body": {"repo": "acme/app"}}),
+        )
+        .await;
+        assert_state_refused(&resp);
+    }
+}
+
+/// The legacy protocol has no input round, so its answers have no state.
+#[tokio::test]
+async fn legacy_answers_without_a_state_are_refused() {
+    let client = app();
+    let resp = client
+        .post("/mcp")
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-06-18")
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {
+                "name": "list_issues",
+                "arguments": { "body": { "repo": "acme/app" } },
+                "inputResponses": { "connect": { "action": "accept" } },
+            },
+        }))
+        .send()
+        .await;
+    assert_state_refused(&resp);
+}
+
+/// An empty answer map answers nothing, so the call is a first round.
+#[tokio::test]
+async fn empty_answers_without_a_state_start_round_one() {
+    let client = app();
+    let resp = call(
+        &client,
+        "Bearer alice",
+        &url_capable(),
+        json!({ "inputResponses": {} }),
+        json!({"body": {"repo": "acme/app"}}),
+    )
+    .await;
+    let out = resp.json::<Value>();
+    assert_eq!(out["result"]["resultType"], "input_required", "{out}");
+}
+
+/// A retry with a state and no answers still reaches the handler.
+#[tokio::test]
+async fn state_without_answers_asks_again() {
+    let client = app();
+    let first = first_round(&client).await;
+    let resp = call(
+        &client,
+        "Bearer alice",
+        &url_capable(),
+        json!({ "requestState": first["result"]["requestState"].clone() }),
+        json!({"body": {"repo": "acme/app"}}),
+    )
+    .await;
+    let out = resp.json::<Value>();
+    assert_eq!(out["result"]["resultType"], "input_required", "{out}");
+}
+
 #[tokio::test]
 async fn non_object_input_responses_are_invalid() {
     let client = app();

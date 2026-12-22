@@ -52,6 +52,8 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+mod nodes;
+
 use std::sync::LazyLock;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -147,22 +149,91 @@ pub fn render_user_content_html_bounded(
     source: &str,
     max_html_bytes: usize,
 ) -> Result<String, HtmlTooLarge> {
+    let mut writer = BoundedWriter::new(source, max_html_bytes, usize::MAX);
+    // The node limit cannot be exceeded, so a failure is the byte limit.
+    write_safe_html(source, &mut writer).map_err(|_| HtmlTooLarge {
+        limit: max_html_bytes,
+    })?;
+    Ok(sanitize_user_html(&writer.buf))
+}
+
+/// Like [`render_user_content_html_bounded`], but also bounds the memory the
+/// render uses while it works.
+///
+/// The Markdown parser and the sanitizer each build a tree. Dense markup, such
+/// as `*a* *a* *a*`, makes a node for each byte or two, and a tree is then
+/// many times the size of the HTML. `max_nodes` bounds each tree. Each node
+/// costs about 200 bytes, and the trees are not alive at the same time.
+///
+/// The parser's nodes are estimated from the source before it is parsed. The
+/// estimate is made to be high, not exact: it is about two nodes for each line
+/// and for each byte of markup. The sanitizer's nodes are
+/// counted while the HTML is written.
+///
+/// # Errors
+///
+/// [`UserContentError::TooManyNodes`] when a tree would go over `max_nodes`.
+/// [`UserContentError::HtmlTooLarge`] when the intermediate HTML would exceed
+/// `max_html_bytes`.
+///
+/// # Example
+///
+/// ```
+/// use autumn_rich_text::{UserContentError, render_user_content_html_metered};
+///
+/// assert!(render_user_content_html_metered("hi *there*", 1024, 100).is_ok());
+///
+/// let dense = "*a* ".repeat(100);
+/// let err = render_user_content_html_metered(&dense, 1 << 20, 100).unwrap_err();
+/// assert_eq!(err, UserContentError::TooManyNodes { limit: 100 });
+/// ```
+pub fn render_user_content_html_metered(
+    source: &str,
+    max_html_bytes: usize,
+    max_nodes: usize,
+) -> Result<String, UserContentError> {
+    let too_many = UserContentError::TooManyNodes { limit: max_nodes };
+    if nodes::parser_nodes(source) > max_nodes {
+        return Err(too_many);
+    }
+    let mut writer = BoundedWriter::new(source, max_html_bytes, max_nodes);
+    if write_safe_html(source, &mut writer).is_err() {
+        return Err(if writer.nodes.count() > max_nodes {
+            too_many
+        } else {
+            HtmlTooLarge {
+                limit: max_html_bytes,
+            }
+            .into()
+        });
+    }
+    Ok(sanitize_user_html(&writer.buf))
+}
+
+/// Parse `source` and write its HTML, without the sanitizer. The parser's
+/// tree is freed on return, before the sanitizer builds its own.
+fn write_safe_html(source: &str, writer: &mut BoundedWriter) -> std::fmt::Result {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_STRIKETHROUGH);
 
     let events = Parser::new_ext(source, opts);
-    let safe = SafeEvents::new(events);
+    pulldown_cmark::html::write_html_fmt(writer, SafeEvents::new(events))
+}
 
-    let mut writer = BoundedWriter {
-        buf: String::with_capacity((source.len() + source.len() / 2).min(max_html_bytes)),
-        limit: max_html_bytes,
-    };
-    pulldown_cmark::html::write_html_fmt(&mut writer, safe).map_err(|_| HtmlTooLarge {
-        limit: max_html_bytes,
-    })?;
-
-    Ok(sanitize_user_html(&writer.buf))
+/// Why [`render_user_content_html_metered`] stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum UserContentError {
+    /// The intermediate HTML exceeded the byte limit.
+    #[error(transparent)]
+    HtmlTooLarge(#[from] HtmlTooLarge),
+    /// The parser or the sanitizer would hold more nodes than the limit.
+    #[error("markdown makes more than {limit} nodes; use less markup or split the text")]
+    TooManyNodes {
+        /// The limit, in nodes.
+        limit: usize,
+    },
 }
 
 /// The intermediate HTML of a render exceeded the caller's limit.
@@ -180,15 +251,34 @@ impl HtmlTooLarge {
     }
 }
 
-/// A `String` writer that fails once it would hold more than `limit` bytes.
+/// A `String` writer that fails once it would hold more than `limit` bytes, or
+/// HTML of more than `max_nodes` nodes.
 struct BoundedWriter {
     buf: String,
     limit: usize,
+    nodes: nodes::DomNodes,
+    max_nodes: usize,
+}
+
+impl BoundedWriter {
+    /// A writer with room for the HTML of ordinary Markdown.
+    fn new(source: &str, limit: usize, max_nodes: usize) -> Self {
+        Self {
+            buf: String::with_capacity((source.len() + source.len() / 2).min(limit)),
+            limit,
+            nodes: nodes::DomNodes::default(),
+            max_nodes,
+        }
+    }
 }
 
 impl std::fmt::Write for BoundedWriter {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         if s.len() > self.limit - self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.nodes.read(s);
+        if self.nodes.count() > self.max_nodes {
             return Err(std::fmt::Error);
         }
         self.buf.push_str(s);
@@ -562,12 +652,36 @@ mod tests {
     }
 
     #[test]
+    fn metered_render_equals_the_bounded_render_within_its_limits() {
+        let source = "# hi\n\n- **there** [x](/y)\n- `z`\n\n|a|b|\n|-|-|\n|1|2|\n";
+        assert_eq!(
+            render_user_content_html_metered(source, 4096, 1000).unwrap(),
+            render_user_content_html_bounded(source, 4096).unwrap()
+        );
+    }
+
+    #[test]
+    fn metered_render_names_the_limit_it_reached() {
+        assert_eq!(
+            render_user_content_html_metered("a", 8, 1000).unwrap_err(),
+            UserContentError::HtmlTooLarge(HtmlTooLarge { limit: 8 })
+        );
+        // Refused on the estimate, before the parse.
+        assert_eq!(
+            render_user_content_html_metered(&"*a* ".repeat(50), 1 << 20, 100).unwrap_err(),
+            UserContentError::TooManyNodes { limit: 100 }
+        );
+        // Few parser nodes, but a sanitizer node for each NUL.
+        assert_eq!(
+            render_user_content_html_metered(&"a\0".repeat(200), 1 << 20, 100).unwrap_err(),
+            UserContentError::TooManyNodes { limit: 100 }
+        );
+    }
+
+    #[test]
     fn bounded_writer_stops_at_the_limit() {
         use std::fmt::Write;
-        let mut writer = BoundedWriter {
-            buf: String::new(),
-            limit: 5,
-        };
+        let mut writer = BoundedWriter::new("", 5, usize::MAX);
         assert!(writer.write_str("abc").is_ok());
         assert!(writer.write_str("defg").is_err());
         // A refused write leaves the buffer as it was.

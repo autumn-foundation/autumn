@@ -270,6 +270,10 @@ const SANDBOX_SQLITE: &[Run] = &[
     exit(
         "cargo llvm-cov --no-report -p autumn-admin-plugin --features autumn-web/sqlite --test custom_admin_model -- --ignored",
     ),
+    // Issue #4144: the billing mirror on SQLite. No Docker.
+    exit(
+        "cargo llvm-cov --no-report -p autumn-billing --features autumn-web/sqlite --test mirror_sqlite -- --ignored",
+    ),
     // The `jwt` and `push` feature-off code: the boot checks and the
     // fail-closed jwt tenancy arm. autumn-cli builds autumn-web without
     // `jwt`, so the `db-ignored` lane instruments that code but runs none
@@ -513,9 +517,10 @@ const DB_IGNORED: &[Run] = &[
     ),
     // Same gap for the typed command errors: `exit::`, the commands that
     // return them (`task::`, `graph::`, `openapi::`, `build::`,
-    // `routes_audit::`, `db backup`) and `main`'s exit point. Check the count.
+    // `routes_audit::`, `db backup`, `canary`, `maintenance`) and `main`'s
+    // exit point. Check the count.
     ran(
-        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: openapi::tests:: build::tests:: routes_audit::tests:: db::backup::tests::a_backup_error_ db::backup::tests::a_dotenv_error_ tests::routes_with_an_unknown_format",
+        "cargo llvm-cov --no-report -p autumn-cli --bin autumn -- exit:: task::tests:: graph::tests:: openapi::tests:: build::tests:: routes_audit::tests:: db::backup::tests::a_backup_error_ db::backup::tests::a_dotenv_error_ tests::routes_with_an_unknown_format canary::tests:: maintenance::tests::",
         "cli exit",
     ),
     // The `exit_contract_` tests run the real binary for each failure a

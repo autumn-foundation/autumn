@@ -337,7 +337,7 @@ impl Plugin for SecondCompanionPlugin {
 pub mod providers {
     use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader};
     use autumn_web::config::{LogConfig, TelemetryConfig};
-    use autumn_web::session::{SessionStore, SessionStoreError};
+    use autumn_web::session::{SessionId, SessionStore, SessionStoreError};
     use autumn_web::telemetry::{TelemetryGuard, TelemetryInitError, TelemetryProvider};
     use std::collections::HashMap;
 
@@ -373,20 +373,20 @@ pub mod providers {
     impl SessionStore for ReferenceSessionStore {
         async fn load(
             &self,
-            _id: &str,
+            _id: &SessionId,
         ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
             Ok(None)
         }
 
         async fn save(
             &self,
-            _id: &str,
+            _id: &SessionId,
             _data: HashMap<String, String>,
         ) -> Result<(), SessionStoreError> {
             Ok(())
         }
 
-        async fn destroy(&self, _id: &str) -> Result<(), SessionStoreError> {
+        async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
             Ok(())
         }
     }

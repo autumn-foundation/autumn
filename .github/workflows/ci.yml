@@ -1762,7 +1762,7 @@ jobs:
           # a profile in docs/perf/ledger/queries/. Binaries built without the
           # feature ignore it.
           AUTUMN_LEDGER_CAPTURE_DIR: ${{ runner.temp }}/ledger-capture
-          AUTUMN_LEDGER_PLAN_URL: postgres://postgres@127.0.0.1:55432/postgres
+          AUTUMN_LEDGER_PLAN_URL: postgres://postgres@127.0.0.1:15432/postgres
         # The suites and their pass-count checks are in
         # xtask/src/docker_sweep.rs.
         run: cargo xtask docker-sweep
@@ -2065,6 +2065,12 @@ jobs:
         # test matches. Drop the `#[ignore]` and this step would report green
         # with nothing run — and it is the only place the SQLite arms execute.
         run: cargo xtask sqlite admin-plugin
+
+      - name: Run the billing mirror suite under sqlite
+        # Issue #4144. The store contract and its concurrency properties, which
+        # `Test (Docker)` runs on Postgres, on a SQLite file. The pass count is
+        # checked, because `-- --ignored` exits 0 when no test matches.
+        run: cargo xtask sqlite billing
 
       - name: Run the autumn-cli declarative-schema suite under sqlite
         # Issue #1975. The SQLite arm of `autumn schema` (`schema pull`

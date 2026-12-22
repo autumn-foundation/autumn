@@ -239,11 +239,11 @@ impl ShardJobWorkers {
                 (self.visibility_timeout_ms, self.serialize_claims);
             let shard = self.shard.clone();
             tokio::spawn(async move {
-                let worker_id = format!(
+                let worker_id = super::WorkerId::new(format!(
                     "{}:{shard}:{}",
                     std::process::id(),
                     state.entropy().uuid_v4()
-                );
+                ));
                 pg_worker_loop(
                     pool,
                     worker_id,
@@ -440,7 +440,11 @@ pub(super) fn start_postgres_runtime(
         let schedule = schedule.clone();
         let slots = Arc::clone(&slots);
         tokio::spawn(async move {
-            let worker_id = format!("{}:{}", std::process::id(), state.entropy().uuid_v4());
+            let worker_id = super::WorkerId::new(format!(
+                "{}:{}",
+                std::process::id(),
+                state.entropy().uuid_v4()
+            ));
             pg_worker_loop(
                 pool,
                 worker_id,

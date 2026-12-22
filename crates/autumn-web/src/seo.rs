@@ -141,8 +141,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
-use axum::http::Response;
 use axum::routing::get;
 
 #[cfg(feature = "maud")]
@@ -990,12 +988,6 @@ where
 }
 
 /// Build a SEO router with a pre-populated list of sitemap entries.
-///
-/// # Panics
-///
-/// This function will not panic in practice. The `Response::builder()` calls
-/// inside the route handlers use hard-coded, well-formed `Content-Type` header
-/// values that can never produce an error.
 pub fn build_seo_router_with_entries<S>(
     profile: &str,
     base_url: Option<&str>,
@@ -1016,11 +1008,6 @@ where
 ///
 /// Use this when you need full control over how the bodies are generated
 /// (e.g. to honour `[seo.robots] sitemap_url` or `allow_all` overrides).
-///
-/// # Panics
-///
-/// In practice this function cannot panic. The hard-coded `Content-Type`
-/// header values are always valid.
 pub fn build_seo_router_from_bodies<S>(robots_body: String, sitemap_body: String) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -1031,10 +1018,13 @@ where
             get(move || {
                 let body = robots_body.clone();
                 async move {
-                    Response::builder()
-                        .header("Content-Type", "text/plain; charset=utf-8")
-                        .body(Body::from(body))
-                        .unwrap()
+                    (
+                        [(
+                            axum::http::header::CONTENT_TYPE,
+                            "text/plain; charset=utf-8",
+                        )],
+                        body,
+                    )
                 }
             }),
         )
@@ -1043,10 +1033,13 @@ where
             get(move || {
                 let body = sitemap_body.clone();
                 async move {
-                    Response::builder()
-                        .header("Content-Type", "application/xml; charset=utf-8")
-                        .body(Body::from(body))
-                        .unwrap()
+                    (
+                        [(
+                            axum::http::header::CONTENT_TYPE,
+                            "application/xml; charset=utf-8",
+                        )],
+                        body,
+                    )
                 }
             }),
         )

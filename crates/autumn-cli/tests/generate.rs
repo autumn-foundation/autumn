@@ -1707,6 +1707,253 @@ async fn getting_started_guide_reaches_the_first_query() {
     }
 }
 
+/// Replace `from` with `to` in `path`. `from` must occur exactly `times` times.
+fn replace_in_file(path: &Path, from: &str, to: &str, times: usize) {
+    let source = fs::read_to_string(path).unwrap();
+    assert_eq!(
+        source.matches(from).count(),
+        times,
+        "`{from}` in {}",
+        path.display()
+    );
+    fs::write(path, source.replace(from, to)).unwrap();
+}
+
+/// Run each `autumn` line of a guide's bash fence in `dir`.
+fn run_guide_autumn_commands(dir: &Path, fence: &str) {
+    for line in fence.lines().filter(|line| line.starts_with("autumn ")) {
+        let args: Vec<&str> = line
+            .split_whitespace()
+            .skip(1)
+            .map(|arg| arg.trim_matches('\''))
+            .collect();
+        // The plugin catalogue is in the binary, so the walk needs no network.
+        let offline = args.starts_with(&["plugin", "add"]).then_some("--offline");
+        run_autumn(dir, &[args, offline.into_iter().collect()].concat());
+    }
+}
+
+/// Make the edits of the admin guide's steps 2 and 3 in a fresh app.
+fn apply_admin_guide_edits(project: &Path, guide: &str) {
+    let rust = |anchor: &str| guide_fence_after(guide, anchor, "rust");
+    let main_path = project.join("src/main.rs");
+    let main = fs::read_to_string(&main_path).unwrap();
+    let module = rust("declare the\nmodule at the top");
+    fs::write(&main_path, format!("{module}{main}")).unwrap();
+    replace_in_file(
+        &main_path,
+        ".plugin(autumn_admin_plugin::AdminPlugin::new())\n",
+        rust("change the mount to register the adapter"),
+        1,
+    );
+
+    // The end of the `users` table: its last column is `created_at`.
+    let schema_path = project.join("src/schema.rs");
+    let schema = fs::read_to_string(&schema_path).unwrap();
+    let (before, users) = schema
+        .split_once("    users (id) {\n")
+        .expect("users table");
+    let users = users.replacen(
+        "        created_at -> Timestamp,\n",
+        &format!(
+            "        created_at -> Timestamp,\n{}",
+            rust("end of the `users` table")
+        ),
+        1,
+    );
+    fs::write(&schema_path, format!("{before}    users (id) {{\n{users}")).unwrap();
+
+    let model_path = project.join("src/models/user.rs");
+    let created_at = "    pub created_at: autumn_web::time::civil::DateTime,\n";
+    let field = rust("Add the field at the end of `User`");
+    replace_in_file(&model_path, created_at, &format!("{created_at}{field}"), 1);
+    let created_at = "            created_at: autumn_web::";
+    let value = rust("Add the field there too");
+    replace_in_file(&model_path, created_at, &format!("{value}{created_at}"), 1);
+
+    let auth_path = project.join("src/routes/auth.rs");
+    let sign_in = "session.insert(state.auth_session_key(), user.id.to_string()).await;\n";
+    let set_role = rust("**each** `session.insert(state.auth_session_key(), …)` line");
+    replace_in_file(&auth_path, sign_in, &format!("{sign_in}{set_role}"), 3);
+    let restore = "session.insert(auth_session_key, user_id.to_string()).await;\n";
+    let drop_role = rust("A \"remember me\" cookie also restores a sign-in");
+    replace_in_file(&auth_path, restore, &format!("{drop_role}{restore}"), 1);
+}
+
+/// One browser on the admin guide's app.
+struct AdminGuideBrowser {
+    client: reqwest::Client,
+    base: String,
+    mail_dir: std::path::PathBuf,
+}
+
+impl AdminGuideBrowser {
+    async fn post(&self, path: &str, form: &[(&str, &str)]) {
+        let response = self
+            .client
+            .post(format!("{}{path}", self.base))
+            .form(form)
+            .send()
+            .await
+            .expect("POST");
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        assert!(status.is_success(), "POST {path}: {status}\n{text}");
+    }
+
+    async fn admin_posts(&self) -> (u16, String) {
+        let response = self
+            .client
+            .get(format!("{}/admin/posts", self.base))
+            .send()
+            .await
+            .expect("GET /admin/posts");
+        let status = response.status().as_u16();
+        (status, response.text().await.expect("body"))
+    }
+
+    /// The token after `marker` in the one mail that has it. Removes the mail.
+    fn take_mailed_token(&self, marker: &str) -> String {
+        for entry in fs::read_dir(&self.mail_dir).expect("mail dir").flatten() {
+            let mail = fs::read_to_string(entry.path()).unwrap();
+            if let Some((_, rest)) = mail.split_once(marker) {
+                fs::remove_file(entry.path()).unwrap();
+                return rest
+                    .chars()
+                    .take_while(char::is_ascii_alphanumeric)
+                    .collect();
+            }
+        }
+        panic!("no mail with `{marker}` in {}", self.mail_dir.display());
+    }
+
+    async fn sign_up_and_confirm(&self, email: &str) {
+        self.post("/signup", &[("email", email), ("password", GUIDE_PASSWORD)])
+            .await;
+        let token = self.take_mailed_token("/auth/confirm/");
+        let confirmed = self
+            .client
+            .get(format!("{}/auth/confirm/{token}", self.base))
+            .send()
+            .await
+            .expect("GET /auth/confirm");
+        assert_eq!(confirmed.status(), 200, "confirm {email}");
+    }
+
+    async fn sign_in(&self, email: &str) {
+        self.post("/login", &[("email", email), ("password", GUIDE_PASSWORD)])
+            .await;
+    }
+}
+
+const GUIDE_PASSWORD: &str = "maple-harbor-quartz-91";
+
+/// Slow clean-room walk of the admin guide, "From `autumn new` to a working
+/// admin page" (issue #4162): run its commands, make its edits, migrate a real
+/// Postgres, boot the app, and check who can open `/admin/posts`.
+///
+/// Every command and every line of code comes from `docs/guide/admin.md`.
+/// When this fails, fix the guide or the framework, never this test.
+///
+/// Ignored by default; requires Docker and `diesel` CLI on PATH. Run with:
+/// `cargo test -p autumn-cli --test generate admin_guide_reaches_the_admin_page -- --ignored --exact`
+#[tokio::test]
+#[ignore = "slow: starts Postgres, runs diesel migrations, builds and boots the guide's app"]
+async fn admin_guide_reaches_the_admin_page() {
+    let guide_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/admin.md");
+    let guide = fs::read_to_string(&guide_path).expect("read docs/guide/admin.md");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let generate = guide_fence_after(&guide, "### 1. Generate the model", "bash");
+    let (create, generate) = generate
+        .split_once("cd my-app\n")
+        .expect("the guide enters the new app");
+    run_guide_autumn_commands(tmp.path(), create);
+    let project = tmp.path().join("my-app");
+    patch_generated_cargo_toml_for_plugins(&project);
+    run_guide_autumn_commands(&project, generate);
+    for step in ["### 2. Mount the panel", "### 3. Give accounts a role"] {
+        run_guide_autumn_commands(&project, guide_fence_after(&guide, step, "bash"));
+    }
+    apply_admin_guide_edits(&project, &guide);
+
+    // In development the mail goes to the terminal. Files are easier to read.
+    let autumn_toml = project.join("autumn.toml");
+    let config = fs::read_to_string(&autumn_toml).unwrap();
+    fs::write(
+        &autumn_toml,
+        format!("{config}\n[mail]\ntransport = \"file\"\n"),
+    )
+    .unwrap();
+
+    // The generated test modules compile too, with the edited `User` literal.
+    let check = Command::new("cargo")
+        .args(["check", "--tests"])
+        .current_dir(&project)
+        .output()
+        .expect("cargo check");
+    assert!(
+        check.status.success(),
+        "the guide's app does not compile:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let (_postgres, database_url) = start_postgres().await;
+    let client = reqwest::Client::builder()
+        .cookie_store(true)
+        .build()
+        .unwrap();
+    let (_server, base) = migrate_build_and_boot(&project, &database_url, &client).await;
+    let browser = AdminGuideBrowser {
+        client,
+        base,
+        mail_dir: project.join("target/mail"),
+    };
+
+    let promote = guide_fence_after(&guide, "make the account an admin", "sql");
+    let admin = promote
+        .split_once("email = '")
+        .and_then(|(_, rest)| rest.split_once('\''))
+        .expect("the guide's UPDATE names an email")
+        .0;
+    let member = "member@example.com";
+
+    assert_eq!(browser.admin_posts().await.0, 401, "not signed in");
+    browser.sign_up_and_confirm(admin).await;
+    assert_eq!(browser.admin_posts().await.0, 403, "signed in, no role");
+
+    {
+        use diesel::{Connection as _, connection::SimpleConnection as _};
+        diesel::PgConnection::establish(&database_url)
+            .expect("connect")
+            .batch_execute(promote)
+            .expect("the guide's UPDATE");
+    }
+    browser.sign_in(admin).await;
+    let (status, html) = browser.admin_posts().await;
+    assert_eq!(status, 200, "signed in as an admin:\n{html}");
+    assert!(html.contains("Post"), "the post list:\n{html}");
+
+    // Each way to sign in replaces the role of the account that used the
+    // browser before: email confirmation, login, then password reset.
+    browser.sign_up_and_confirm(member).await;
+    assert_eq!(browser.admin_posts().await.0, 403, "member confirmed");
+    browser.sign_in(admin).await;
+    browser.sign_in(member).await;
+    assert_eq!(browser.admin_posts().await.0, 403, "member signed in");
+    browser.sign_in(admin).await;
+    assert_eq!(browser.admin_posts().await.0, 200, "admin signed in again");
+    browser.post("/forgot-password", &[("email", member)]).await;
+    let token = browser.take_mailed_token("/reset-password?token=");
+    browser
+        .post(
+            "/reset-password",
+            &[("token", &token), ("password", "river-lantern-cobalt-47")],
+        )
+        .await;
+    assert_eq!(browser.admin_posts().await.0, 403, "member reset password");
+}
+
 /// Give a freshly generated app a test-only session sign-in route.
 ///
 /// A scaffold's `new`/`edit` forms and every mutating route are `#[secured]`,

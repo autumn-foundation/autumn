@@ -3774,7 +3774,9 @@ AUTUMN_DEPLOY_VERSION=canary   # explicit label (any string)
 AUTUMN_CANARY=true             # resolves to version="canary"
 ```
 
-Stable replicas leave both unset → `version="stable"`.
+Stable replicas leave both unset → `version="stable"`. Only a replica whose
+label is `canary`, or with `AUTUMN_CANARY=true`, obeys the rollback flag. With
+a custom label on a canary, set both.
 
 **Prometheus metrics** are tagged with the `version` label so a controller can
 compare cohorts:

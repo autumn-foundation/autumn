@@ -564,7 +564,7 @@ pub async fn rebind(state: &AppState, session: &Session) -> bool {
     let impersonated = session.get(IMPERSONATED_SESSION_KEY).await;
     let effective = session.get(state.auth_session_key()).await;
     let still_live = bound.is_some()
-        && bound == previous_id
+        && bound.as_deref() == previous_id.as_ref().map(crate::session::SessionId::as_str)
         && session.contains_key(IMPERSONATOR_SESSION_KEY).await
         && impersonated.is_some()
         && impersonated == effective;

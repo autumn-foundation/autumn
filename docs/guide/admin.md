@@ -7,21 +7,19 @@ fully-wired `AdminModel` without hand-writing the adapter.
 
 ## From `autumn new` to a working admin page
 
+You need Postgres and the `diesel` CLI. [Getting started](./getting-started.md#prerequisites)
+shows how to install both.
+
+### 1. Generate the model and its admin adapter
+
 ```bash
-# 1. Create the project
 autumn new my-app
 cd my-app
-
-# 2. Generate the model + migration + repository
 autumn generate scaffold Post title:String body:Text published:bool
-
-# 3. Generate the admin adapter for the same model
 autumn generate admin Post title:String body:Text published:bool
-
-# 4. Register the plugin and the generated adapter in src/main.rs
 ```
 
-After step 3 you have:
+The last command writes:
 
 ```
 src/admin/post.rs        # AdminModel implementation for Post
@@ -29,38 +27,119 @@ src/admin/mod.rs         # pub mod post;
 tests/post_admin.rs      # smoke tests (anonymous reject + admin list + create)
 ```
 
-### Wire up the plugin in `src/main.rs`
+### 2. Mount the panel and register the adapter
 
-Add `autumn-admin-plugin` to `Cargo.toml`:
+```bash
+autumn plugin add autumn-admin-plugin
+```
+
+This command adds the dependency to `Cargo.toml` and mounts the plugin in
+`src/main.rs`. It does not register your model. In `src/main.rs`, declare the
+module at the top of the file:
+
+```rust,ignore
+mod admin;
+```
+
+Then change the mount to register the adapter:
+
+```rust,ignore
+.plugin(autumn_admin_plugin::AdminPlugin::new().register(admin::post::PostAdmin))
+```
+
+### 3. Give accounts a role
+
+The panel opens only for a signed-in session that has `role = "admin"`.
+`autumn generate auth` makes the accounts, but it does not write a role. Add
+the role yourself:
+
+```bash
+autumn generate auth User
+autumn generate migration AddRoleToUsers 'role:Option<String>'
+```
+
+Add the column at the end of the `users` table in `src/schema.rs`:
+
+```rust,ignore
+role -> Nullable<Text>,
+```
+
+Add the field at the end of `User` in `src/models/user.rs`. `#[default]` keeps
+it out of `NewUser`, so a sign-up form cannot set it:
+
+```rust,ignore
+#[default]
+pub role: Option<String>,
+```
+
+The test module in that file builds a `User` by hand. Add the field there too:
+
+```rust,ignore
+role: None,
+```
+
+In `src/routes/auth.rs`, put the role in the session. Add this line after
+**each** `session.insert(state.auth_session_key(), …)` line. There are three:
+login, password reset and email confirmation.
+
+```rust,ignore
+session.insert("role", user.role.as_deref().unwrap_or_default()).await;
+```
+
+A sign-in keeps the data that is already in the session. If you miss one of
+the three, an account can get the role of the account that used the browser
+before it.
+
+A "remember me" cookie also restores a sign-in. Remove the role there, before
+the `session.insert(auth_session_key, …)` line in `establish_remember_login`.
+An admin who comes back with that cookie must then sign in again to open the
+panel:
+
+```rust,ignore
+session.remove("role").await;
+```
+
+If you generate auth with `--totp`, `--passkeys`, `--magic-link` or `--oauth`,
+more places sign a user in. Search `src/routes/` for `auth_session_key()` and
+set the role at each `insert`. At each `remove`, remove the role.
+
+### 4. Create the first admin
+
+Point `autumn.toml` at your database:
 
 ```toml
-[dependencies]
-autumn-admin-plugin = { workspace = true }
+[database]
+primary_url = "postgres://localhost/my_app"
 ```
 
-Then register the plugin and your new adapter:
-
-```rust
-mod admin;
-
-use autumn_admin_plugin::AdminPlugin;
-use admin::post::PostAdmin;
-
-#[autumn_web::main]
-async fn main() {
-    autumn_web::app()
-        .plugin(
-            AdminPlugin::new()
-                .require_role("admin")
-                .register(PostAdmin),
-        )
-        .routes(routes![...])
-        .run()
-        .await;
-}
+```bash
+createdb my_app
+autumn migrate
+autumn dev
 ```
 
-Visit `http://localhost:3000/admin/posts` after running `autumn migrate && autumn dev`.
+Sign up at `http://localhost:3000/signup`. In development the confirmation
+mail goes to the terminal. Open the link in it to confirm the account. Then
+make the account an admin:
+
+```sql
+UPDATE users SET role = 'admin' WHERE email = 'you@example.com';
+```
+
+Sign out and sign in again at `http://localhost:3000/login`, because the
+session gets the role at sign-in. Then open
+`http://localhost:3000/admin/posts`.
+
+| Visitor | Answer from `/admin/posts` |
+|---|---|
+| Not signed in | `401` |
+| Signed in, no role | `403` |
+| Signed in as an admin | `200`, the post list |
+
+The panel reads the role from the session, not from the `users` table. If you
+take the role away from an account, its open sessions keep the role until they
+end or the account signs in again. To delete the row in `user_sessions` is not
+enough, because the panel does not read that table.
 
 ## What the generator produces
 
@@ -144,12 +223,15 @@ To add custom search logic (compound queries, JSONB containment, etc.) edit
 The admin plugin enforces its own auth gate on **every route under `/admin`**:
 
 ```rust
-AdminPlugin::new().require_role("admin")   // session must have role = "admin"
+AdminPlugin::new()   // the session must have role = "admin"
 ```
 
+For another role, pass an owned string:
+`AdminPlugin::new().require_role("staff".to_owned())`.
+
 No route in `src/admin/` bypasses this check — the generated adapter only
-handles the database work, not authentication. Anonymous requests are
-redirected to the login page (or return 401) before any adapter method runs.
+handles the database work, not authentication. Anonymous requests get `401`
+before any adapter method runs.
 
 CSRF tokens are injected by the plugin into every state-changing form
 (`POST /admin/{slug}`, `POST /admin/{slug}/{id}`, `DELETE /admin/{slug}/{id}`)

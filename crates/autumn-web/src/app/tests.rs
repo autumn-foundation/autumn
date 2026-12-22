@@ -1024,7 +1024,10 @@ async fn canary_rollback_signal_resolves_when_flag_newly_written() {
 
     let signalled = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        canary_rollback_signal(&path),
+        canary_rollback_signal(
+            &crate::canary::CanaryState::new(crate::canary::CANARY),
+            &path,
+        ),
     )
     .await;
     assert!(signalled.is_ok(), "rollback signal should resolve");
@@ -1045,13 +1048,36 @@ async fn canary_rollback_signal_resolves_immediately_when_flag_present_at_boot()
 
     let signalled = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        canary_rollback_signal(&path),
+        canary_rollback_signal(
+            &crate::canary::CanaryState::new(crate::canary::CANARY),
+            &path,
+        ),
     )
     .await;
     assert!(
         signalled.is_ok(),
         "a flag present at boot must trigger rollback (sticky across restarts)"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn canary_rollback_signal_never_resolves_outside_the_canary_cohort() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let path = tmp.path().join("canary-rollback.json");
+    crate::canary::CanaryState::write_rollback_flag(
+        &path,
+        &crate::canary::RollbackSignal::default(),
+    )
+    .unwrap();
+
+    for label in [crate::canary::STABLE, "v2"] {
+        let signalled = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            canary_rollback_signal(&crate::canary::CanaryState::new(label), &path),
+        )
+        .await;
+        assert!(signalled.is_err(), "a {label} replica must ignore the flag");
+    }
 }
 
 // Postgres only: SQLite refuses a distinct `replica_url` at config validation and at

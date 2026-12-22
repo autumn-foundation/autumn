@@ -105,7 +105,7 @@ async fn seed_session(store: &MemoryStore, sid: &str, user_id: &str, role: Optio
     if let Some(role) = role {
         data.insert("role".to_owned(), role.to_owned());
     }
-    store.save(sid, data).await.unwrap();
+    store.save(&sid.into(), data).await.unwrap();
 }
 
 async fn put_with_session(
@@ -459,7 +459,10 @@ async fn idempotent_authorize_session_rotation_replays_final_cookie_for_old_cook
         "authorized session-rotating retries must not re-enter the handler"
     );
 
-    store.destroy(&new_session_id).await.unwrap();
+    store
+        .destroy(&new_session_id.as_str().into())
+        .await
+        .unwrap();
     let accepted_cookie_retry = client
         .post("/notes-attr-rotate/1")
         .header("Cookie", &new_cookie)
@@ -496,7 +499,10 @@ async fn idempotent_authorize_same_session_mutation_denial_does_not_replay_cache
     assert!(first.header("set-cookie").is_some());
 
     store
-        .save("sess-authorize-touch", std::collections::HashMap::new())
+        .save(
+            &"sess-authorize-touch".into(),
+            std::collections::HashMap::new(),
+        )
         .await
         .unwrap();
     let retry = client

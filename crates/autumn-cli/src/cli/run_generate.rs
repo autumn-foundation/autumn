@@ -1,6 +1,6 @@
 //! Runs `autumn generate`.
 
-use crate::generate;
+use crate::{exit, generate};
 
 use super::generate_args::GenerateCommands;
 use super::run_helpers::{ApplyMode, apply_plan, resolve_cwd, run_plan};
@@ -11,8 +11,7 @@ use super::run_helpers::{ApplyMode, apply_plan, resolve_cwd, run_plan};
               plan-then-apply dispatch — splitting the match itself would not make any \
               single arm clearer"
 )]
-#[allow(clippy::exit)]
-pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
+pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) -> Result<(), exit::Exit> {
     match cmd {
         GenerateCommands::Model {
             name,
@@ -26,37 +25,31 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             // Precedence: CLI --id > [generate] id in autumn.generate.toml > BigSerial.
             // A valid --id wins outright, so a stale or invalid project default cannot
             // block it.
-            let id_type = id.as_deref().map_or_else(
-                || {
-                    let auto_cfg = std::env::current_dir()
-                        .unwrap_or_default()
-                        .join(generate::config::GENERATE_CONFIG_FILENAME);
-                    if auto_cfg.exists() {
-                        generate::config::read_generate_defaults(&auto_cfg).unwrap_or_else(|e| {
-                            eprintln!(
-                                "Error reading {}: {e}",
-                                generate::config::GENERATE_CONFIG_FILENAME
-                            );
-                            std::process::exit(1);
-                        })
-                    } else {
-                        generate::dsl::IdType::default()
-                    }
-                },
-                |s| {
-                    generate::dsl::IdType::parse(s).unwrap_or_else(|e| {
-                        eprintln!("Error: {e}");
-                        std::process::exit(1);
-                    })
-                },
-            );
+            let id_type = if let Some(s) = id.as_deref() {
+                generate::dsl::IdType::parse(s)
+                    .map_err(|e| exit::Exit::failure(format!("Error: {e}")))?
+            } else {
+                let auto_cfg = std::env::current_dir()
+                    .unwrap_or_default()
+                    .join(generate::config::GENERATE_CONFIG_FILENAME);
+                if auto_cfg.exists() {
+                    generate::config::read_generate_defaults(&auto_cfg).map_err(|e| {
+                        exit::Exit::failure(format!(
+                            "Error reading {}: {e}",
+                            generate::config::GENERATE_CONFIG_FILENAME
+                        ))
+                    })?
+                } else {
+                    generate::dsl::IdType::default()
+                }
+            };
             let options = generate::model::ModelOptions {
                 uniques: unique,
                 soft_delete,
                 id_type,
                 ..Default::default()
             };
-            let timestamp = generate::timestamp_now();
+            let timestamp = generate::migration_timestamp(&resolve_cwd()?);
             // `destroy model` skips the generation-only semantic checks: a model created
             // before those checks existed must stay removable, and a refusal would land
             // before `Plan::revert` ever sees `--force`.
@@ -77,7 +70,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                     &options,
                 ),
             };
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Migration {
             name,
@@ -86,8 +79,8 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            let timestamp = generate::timestamp_now();
-            let project_root = resolve_cwd();
+            let timestamp = generate::migration_timestamp(&resolve_cwd()?);
+            let project_root = resolve_cwd()?;
             let plan = generate::migration::plan_migration_with_options(
                 &project_root,
                 &name,
@@ -108,23 +101,23 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             } else {
                 plan
             };
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Ui {
             name,
             dry_run,
             force,
         } => {
-            let plan = generate::ui::plan_ui(&resolve_cwd(), &name);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::ui::plan_ui(&resolve_cwd()?, &name);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Task {
             name,
             dry_run,
             force,
         } => {
-            let plan = generate::task::plan_task(&resolve_cwd(), &name);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::task::plan_task(&resolve_cwd()?, &name);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Job {
             name,
@@ -132,8 +125,8 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            let plan = generate::job::plan_job(&resolve_cwd(), &name, &fields);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::job::plan_job(&resolve_cwd()?, &name, &fields);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Mailer {
             name,
@@ -144,12 +137,12 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
         } => {
             // Generate and destroy compute the same plan; destroy reverts it.
             let plan = generate::mailer::plan_mailer(
-                &resolve_cwd(),
+                &resolve_cwd()?,
                 &name,
                 list_unsubscribe.as_deref(),
                 no_layout,
             );
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Policy {
             name,
@@ -157,16 +150,16 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             force,
         } => {
             let plan =
-                generate::policy::plan_policy(&resolve_cwd(), &name, mode == ApplyMode::Destroy);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+                generate::policy::plan_policy(&resolve_cwd()?, &name, mode == ApplyMode::Destroy);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Teams { dry_run, force } => {
             let plan = generate::teams::plan_teams(
-                &resolve_cwd(),
-                &generate::timestamp_now(),
+                &resolve_cwd()?,
+                &generate::migration_timestamp(&resolve_cwd()?),
                 mode == ApplyMode::Destroy,
             );
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Channel {
             name,
@@ -180,20 +173,20 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             } else {
                 generate::channel::Transport::Sse
             };
-            let plan = generate::channel::plan_channel(&resolve_cwd(), &name, transport);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::channel::plan_channel(&resolve_cwd()?, &name, transport);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Notifications { dry_run, force } => {
-            let plan = generate::notifications::plan_notifications(&resolve_cwd());
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::notifications::plan_notifications(&resolve_cwd()?);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::InboundMail {
             name,
             dry_run,
             force,
         } => {
-            let plan = generate::inbound_mail::plan_inbound_mail(&resolve_cwd(), &name);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::inbound_mail::plan_inbound_mail(&resolve_cwd()?, &name);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Webhook {
             provider,
@@ -204,7 +197,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             force,
         } => {
             let options = generate::webhook::WebhookOptions { path, secret_env };
-            let project_root = resolve_cwd();
+            let project_root = resolve_cwd()?;
             // `destroy` recovers a `--path`/`--secret-env` it was not given from the
             // endpoint block `generate` recorded, so the user need not repeat flags (#1366).
             let plan = match mode {
@@ -218,7 +211,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                     &options,
                 ),
             };
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
             // Only a real generate run has next steps; `apply_plan` already exited on
             // failure.
             if mode == ApplyMode::Generate
@@ -233,18 +226,18 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            let plan = generate::system_test::plan_system_test(&resolve_cwd(), &name);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::system_test::plan_system_test(&resolve_cwd()?, &name);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Pwa { dry_run, force } => {
-            let project_root = resolve_cwd();
+            let project_root = resolve_cwd()?;
             // `plan_pwa` validates the `layout()` arity in `src/main.rs`. Destroy does not
             // need it, and it would block cleanup once `main.rs` no longer matches (#1048).
             let plan = match mode {
                 ApplyMode::Generate => generate::pwa::plan_pwa(&project_root),
                 ApplyMode::Destroy => generate::pwa::plan_pwa_destroy_fallback(&project_root),
             };
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Tauri {
             dry_run,
@@ -252,7 +245,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             remote_url,
         } => {
             let flags = generate::Flags { dry_run, force };
-            let project_root = resolve_cwd();
+            let project_root = resolve_cwd()?;
             // Generating one Tauri mode over the other's files is rejected even with
             // --force (#1506): the other mode's leftovers break the new build (stale
             // capability files fail tauri-build on desktop; stale per-OS overlays run the
@@ -285,10 +278,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                         }
                     }
                 }
-                Err(e) => {
-                    eprintln!("Error: {e}");
-                    std::process::exit(1);
-                }
+                Err(e) => return Err(exit::Exit::failure(format!("Error: {e}"))),
             }
         }
         GenerateCommands::TauriMobile {
@@ -298,7 +288,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
         } => {
             let flags = generate::Flags { dry_run, force };
             let opts = generate::tauri_mobile::TauriMobileOptions { offline_sync };
-            let project_root = resolve_cwd();
+            let project_root = resolve_cwd()?;
             // As in the `tauri` arm: generating the mobile shell over a desktop-sidecar or
             // thin-client src-tauri/ is rejected even with --force, since the leftovers
             // break the mobile build. Destroy is exempt.
@@ -319,10 +309,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                         );
                     }
                 }
-                Err(e) => {
-                    eprintln!("Error: {e}");
-                    std::process::exit(1);
-                }
+                Err(e) => return Err(exit::Exit::failure(format!("Error: {e}"))),
             }
         }
         GenerateCommands::Auth {
@@ -335,12 +322,12 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             force,
         } => {
             let oauth_options = generate::auth::AuthOAuthOptions { providers: oauth };
-            let timestamp = generate::timestamp_now();
+            let timestamp = generate::migration_timestamp(&resolve_cwd()?);
             // The shared-layout preflight is generate-only: on destroy it would fail
             // cleanup when `pub fn layout` is missing or renamed (#1353).
             let plan = match mode {
                 ApplyMode::Generate => generate::auth::plan_auth_full_ex(
-                    &resolve_cwd(),
+                    &resolve_cwd()?,
                     &name,
                     &timestamp,
                     &oauth_options,
@@ -351,7 +338,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                     },
                 ),
                 ApplyMode::Destroy => generate::auth::plan_auth_full_for_revert(
-                    &resolve_cwd(),
+                    &resolve_cwd()?,
                     &name,
                     &timestamp,
                     &oauth_options,
@@ -362,7 +349,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                     },
                 ),
             };
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Admin {
             name,
@@ -375,10 +362,8 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            let select_specs = generate::admin::parse_select_specs(&select).unwrap_or_else(|e| {
-                eprintln!("autumn generate admin: {e}");
-                std::process::exit(1);
-            });
+            let select_specs = generate::admin::parse_select_specs(&select)
+                .map_err(|e| exit::Exit::failure(format!("autumn generate admin: {e}")))?;
             let options = generate::admin::AdminOptions {
                 hidden,
                 readonly,
@@ -389,7 +374,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                 // Encrypted-column flags are auto-detected from the model source.
                 ..Default::default()
             };
-            let project_root = resolve_cwd();
+            let project_root = resolve_cwd()?;
             // `plan_admin_with_options` reads `src/models/<name>.rs`, which fails once the
             // model is gone (`destroy model Post`, then `destroy admin Post`). Destroy falls
             // back to a model-independent plan so `src/admin/post.rs` is not stranded (#1048).
@@ -404,7 +389,10 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             } else {
                 generate::admin::plan_admin_with_options(&project_root, &name, &fields, &options)
             };
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
+            if mode == ApplyMode::Generate && !dry_run {
+                println!("{}", generate::admin::next_steps(&project_root, &name));
+            }
         }
         GenerateCommands::Wizard {
             name,
@@ -412,8 +400,8 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            let plan = generate::wizard::plan_wizard(&resolve_cwd(), &name, &steps);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::wizard::plan_wizard(&resolve_cwd()?, &name, &steps);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Controller {
             name,
@@ -422,8 +410,8 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            let plan = generate::controller::plan_controller(&resolve_cwd(), &name, &actions, api);
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            let plan = generate::controller::plan_controller(&resolve_cwd()?, &name, &actions, api);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Scaffold {
             name,
@@ -461,32 +449,20 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             // defaults, so a checked-in [scaffold.X] recipe cannot silently change a CLI
             // scaffold.
             let cli_has_fields = !fields.is_empty();
-            let exit_on_err = |result| match result {
-                Ok(e) => e,
-                Err(e) => {
-                    eprintln!("Error: {e}");
-                    std::process::exit(1);
+            let config_entry = if let Some(path) = config.as_deref() {
+                generate::config::read_explicit_scaffold_config(path, &name, cli_has_fields)
+                    .map_err(|e| exit::Exit::failure(format!("Error: {e}")))?
+            } else {
+                let auto = std::env::current_dir()
+                    .unwrap_or_default()
+                    .join(generate::config::GENERATE_CONFIG_FILENAME);
+                if auto.exists() {
+                    generate::config::read_generate_defaults_entry(&auto)
+                        .map_err(|e| exit::Exit::failure(format!("Error: {e}")))?
+                } else {
+                    generate::config::ScaffoldConfigEntry::default()
                 }
             };
-            let config_entry = config.as_deref().map_or_else(
-                || {
-                    let auto = std::env::current_dir()
-                        .unwrap_or_default()
-                        .join(generate::config::GENERATE_CONFIG_FILENAME);
-                    if auto.exists() {
-                        exit_on_err(generate::config::read_generate_defaults_entry(&auto))
-                    } else {
-                        generate::config::ScaffoldConfigEntry::default()
-                    }
-                },
-                |path| {
-                    exit_on_err(generate::config::read_explicit_scaffold_config(
-                        path,
-                        &name,
-                        cli_has_fields,
-                    ))
-                },
-            );
             let (fields, mut options) = match generate::config::merge_config_with_cli(
                 config_entry,
                 &generate::config::ScaffoldCli {
@@ -512,10 +488,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                 },
             ) {
                 Ok(result) => result,
-                Err(e) => {
-                    eprintln!("Error: {e}");
-                    std::process::exit(1);
-                }
+                Err(e) => return Err(exit::Exit::failure(format!("Error: {e}"))),
             };
             // `--schema-org` and `--schema-org-map` from the CLI win over the TOML entry.
             if schema_org.is_some() {
@@ -524,26 +497,26 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             if !schema_org_map.is_empty() {
                 options.schema_org_map = schema_org_map;
             }
-            let timestamp = generate::timestamp_now();
+            let timestamp = generate::migration_timestamp(&resolve_cwd()?);
             // The shared-layout preflight is generate-only: on destroy it would fail
             // cleanup when `pub fn layout` is missing or renamed (#1834).
             let plan = match mode {
                 ApplyMode::Generate => generate::scaffold::plan_scaffold_with_options(
-                    &resolve_cwd(),
+                    &resolve_cwd()?,
                     &name,
                     &fields,
                     &timestamp,
                     &options,
                 ),
                 ApplyMode::Destroy => generate::scaffold::plan_scaffold_with_options_for_revert(
-                    &resolve_cwd(),
+                    &resolve_cwd()?,
                     &name,
                     &fields,
                     &timestamp,
                     &options,
                 ),
             };
-            apply_plan(plan, generate::Flags { dry_run, force }, mode);
+            apply_plan(plan, generate::Flags { dry_run, force }, mode)?;
         }
         GenerateCommands::Plugin {
             name,
@@ -551,7 +524,7 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
             dry_run,
             force,
         } => {
-            let cwd = resolve_cwd();
+            let cwd = resolve_cwd()?;
             let flags = generate::Flags { dry_run, force };
             // `plan_plugin` refuses a non-empty target directory without `--force`, but on
             // destroy that directory holds the files being removed. Force only the plan;
@@ -606,17 +579,12 @@ pub fn run_generate_command(cmd: GenerateCommands, mode: ApplyMode) {
                                 );
                             }
                         }
-                        Err(e) => {
-                            eprintln!("Error: {e}");
-                            std::process::exit(1);
-                        }
+                        Err(e) => return Err(exit::Exit::failure(format!("Error: {e}"))),
                     }
                 }
-                Err(e) => {
-                    eprintln!("Error: {e}");
-                    std::process::exit(1);
-                }
+                Err(e) => return Err(exit::Exit::failure(format!("Error: {e}"))),
             }
         }
     }
+    Ok(())
 }

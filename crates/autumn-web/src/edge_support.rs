@@ -68,10 +68,9 @@ use crate::cache::Cache;
 
 pub use autumn_edge::{EdgeIdentity, EdgeRole, EdgeUserId};
 
-/// Opaque, validated identifier used while consulting an authoritative store.
-/// It deliberately has no public accessor and is never part of [`EdgeIdentity`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SessionId(String);
+/// The session id read from the cookie while consulting the store. It is
+/// never part of [`EdgeIdentity`].
+pub use crate::session::SessionId;
 
 /// Host-only authentication contract for the Autumn edge integration.
 ///
@@ -225,8 +224,8 @@ where
             let Some(raw_id) = raw_id else {
                 return Ok(None);
             };
-            let id = SessionId(raw_id);
-            let Some(session) = self.store.load(&id.0).await? else {
+            let id = SessionId::from(raw_id);
+            let Some(session) = self.store.load(&id).await? else {
                 return Ok(None);
             };
             Ok(self.projector.project(&session))
@@ -379,7 +378,10 @@ mod tests {
         let mut data = HashMap::new();
         data.insert("account_id".into(), "user-7".into());
         data.insert("backend_token".into(), "must-not-cross".into());
-        store.save("sid-secret", data).await.expect("memory save");
+        store
+            .save(&"sid-secret".into(), data)
+            .await
+            .expect("memory save");
         let keys = Arc::new(crate::security::config::ResolvedSigningKeys::new(
             b"current-secret".to_vec(),
             Vec::new(),
@@ -439,7 +441,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "plain-id",
+                &"plain-id".into(),
                 HashMap::from([("user_id".into(), "alice".into())]),
             )
             .await

@@ -254,9 +254,9 @@ async fn rebind_tracked_session_on_rotation(
     }})?;
     // The row sits under any earlier id of this request: a flow may have moved
     // it by hand after a first rotation.
-    let earlier: Vec<String> = rotation.earlier_ids.iter().map(|id| sha256_hex(id)).collect();
+    let earlier: Vec<String> = rotation.earlier_ids.iter().map(|id| sha256_hex(id.as_str())).collect();
     diesel::update({sess_table}::table.filter({sess_table}::token_digest.eq_any(earlier)))
-    .set({sess_table}::token_digest.eq(sha256_hex(&rotation.new_id)))
+    .set({sess_table}::token_digest.eq(sha256_hex(rotation.new_id.as_str())))
     .execute(&mut *db)
     .await
     .map_err(|e| {{
@@ -610,7 +610,7 @@ pub async fn remember_me(
 /// SHA-256 digest of the current opaque session id. Only the digest is ever
 /// stored server-side, so a database leak cannot be replayed as a cookie.
 pub async fn session_token_digest(session: &Session) -> String {{
-    sha256_hex(&session.id().await)
+    sha256_hex(session.id().await.as_str())
 }}
 
 /// Build the tracked-session row for the current session id and device.

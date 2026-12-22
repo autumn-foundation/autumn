@@ -4,19 +4,24 @@
 //! Postgres-only SQL, so the Postgres and `SQLite` lanes both compile. The
 //! matching migration is `migrations/20260910203829_billing_mirror`.
 //!
-//! Every guarded upsert runs select-then-write inside one transaction. The
+//! Every guarded upsert runs select-then-write inside one
+//! `scoped_immediate_transaction`. On `SQLite` it takes the write lock before
+//! the read, so concurrent writers queue on `busy_timeout`. A deferred
+//! transaction fails there at once: its snapshot is stale when it upgrades
+//! from read to write (#4144). On Postgres it is a plain transaction. The
 //! ledger claim and the dunning claim are single conditional statements, so
 //! two processes never both win.
 
 use std::time::Duration;
 
 use autumn_web::RuntimeConnection;
-use autumn_web::db::SqlDateTime;
+use autumn_web::db::{SqlDateTime, scoped_immediate_transaction};
+use autumn_web::reexports::scoped_futures::ScopedFutureExt as _;
 use autumn_web::time::{SignedDuration, Timestamp, tz};
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
+use diesel_async::RunQueryDsl;
 use diesel_async::pooled_connection::deadpool::Pool;
-use diesel_async::{AsyncConnection, RunQueryDsl};
 
 use super::{
     BillingStore, CustomerUpsert, EventClaim, Guard, InvoiceUpsert, StoreFuture,
@@ -346,7 +351,7 @@ impl DunningRow {
 // ── Errors ──────────────────────────────────────────────────────────────
 
 /// Error inside a transaction closure: diesel's own, or a billing error
-/// raised while decoding a row. `AsyncConnection::transaction` needs
+/// raised while decoding a row. `scoped_immediate_transaction` needs
 /// `From<diesel::result::Error>`, which [`BillingError`] does not implement.
 #[derive(Debug)]
 enum TxError {
@@ -421,6 +426,23 @@ impl DbBillingStore {
     }
 }
 
+impl DbBillingStore {
+    /// The row that made a customer insert or link fail its unique key: the
+    /// user's row, else the row of the provider customer.
+    async fn mirrored_customer(
+        &self,
+        user_id: Option<&str>,
+        provider_customer_id: &ProviderId,
+    ) -> Result<Option<Customer>, BillingError> {
+        if let Some(user_id) = user_id
+            && let Some(row) = self.customer_by_user(user_id).await?
+        {
+            return Ok(Some(row));
+        }
+        self.customer_by_provider_id(provider_customer_id).await
+    }
+}
+
 /// The cutoff before which a `processing` claim counts as abandoned.
 fn stale_cutoff(now: Timestamp, stale_after: Duration) -> Option<SqlDateTime> {
     SignedDuration::try_from(stale_after)
@@ -444,9 +466,10 @@ impl DbBillingStore {
         upsert: SubscriptionUpsert,
     ) -> Result<Option<Write<SubscriptionRow>>, BillingError> {
         let mut conn = self.conn().await?;
-        let result = conn
-            .transaction(
-                async move |conn| -> Result<Option<Write<SubscriptionRow>>, TxError> {
+        let result = scoped_immediate_transaction::<Option<Write<SubscriptionRow>>, TxError, _>(
+            &mut conn,
+            move |conn| {
+                async move {
                     let existing: Option<SubscriptionRow> = billing_subscriptions::table
                         .filter(
                             billing_subscriptions::provider_subscription_id
@@ -497,9 +520,11 @@ impl DbBillingStore {
                     .execute(conn)
                     .await?;
                     Ok((changed == 1).then_some(Write::Applied(row)))
-                },
-            )
-            .await;
+                }
+                .scope_boxed()
+            },
+        )
+        .await;
         match result {
             // The insert lost the unique key to a concurrent writer.
             Err(TxError::Db(err)) if is_unique_violation(&err) => Ok(None),
@@ -623,87 +648,93 @@ impl BillingStore for DbBillingStore {
             let mut conn = self.conn().await?;
             let user_id = upsert.user_id.clone();
             let provider_customer_id = upsert.provider_customer_id.clone();
-            let result: Result<CustomerRow, TxError> = conn
-                .transaction(async move |conn| -> Result<CustomerRow, TxError> {
-                    let existing: Option<CustomerRow> = billing_customers::table
-                        .filter(
-                            billing_customers::provider_customer_id
-                                .eq(upsert.provider_customer_id.as_str()),
-                        )
-                        .select(CustomerRow::as_select())
-                        .first(conn)
-                        .await
-                        .optional()?;
-                    let Some(current) = existing else {
-                        let row = CustomerRow {
-                            id: upsert.new_id.into(),
-                            user_id: upsert.user_id,
-                            provider: upsert.provider,
-                            provider_customer_id: upsert.provider_customer_id.as_str().to_owned(),
-                            email: upsert.email,
-                            created_at: to_naive(upsert.now),
-                            updated_at: to_naive(upsert.now),
+            let result =
+                scoped_immediate_transaction::<CustomerRow, TxError, _>(&mut conn, move |conn| {
+                    async move {
+                        let existing: Option<CustomerRow> = billing_customers::table
+                            .filter(
+                                billing_customers::provider_customer_id
+                                    .eq(upsert.provider_customer_id.as_str()),
+                            )
+                            .select(CustomerRow::as_select())
+                            .first(conn)
+                            .await
+                            .optional()?;
+                        let Some(current) = existing else {
+                            let row = CustomerRow {
+                                id: upsert.new_id.into(),
+                                user_id: upsert.user_id,
+                                provider: upsert.provider,
+                                provider_customer_id: upsert
+                                    .provider_customer_id
+                                    .as_str()
+                                    .to_owned(),
+                                email: upsert.email,
+                                created_at: to_naive(upsert.now),
+                                updated_at: to_naive(upsert.now),
+                            };
+                            diesel::insert_into(billing_customers::table)
+                                .values(&row)
+                                .execute(conn)
+                                .await?;
+                            return Ok(row);
                         };
-                        diesel::insert_into(billing_customers::table)
-                            .values(&row)
-                            .execute(conn)
-                            .await?;
-                        return Ok(row);
-                    };
-                    // A link is set once; an email is replaced. Two scoped
-                    // UPDATEs, never a whole-row `.set(&current)`: `current`
-                    // is a snapshot read a moment earlier, and every billing
-                    // webhook reaches this upsert (even with nothing of its
-                    // own to change) — writing `current.user_id` back
-                    // unconditionally would silently undo a concurrent
-                    // `BillingStore::relink_customer` landing between this
-                    // read and this write, reverting an operator's migration
-                    // mid-flight. The `user_id IS NULL` filter is evaluated
-                    // by the database against the row's current state at
-                    // UPDATE time, not this snapshot, so it can only ever
-                    // link a row that is still actually unlinked; the email/
-                    // timestamp update never touches the `user_id` column at
-                    // all, so it can never be the write that reverts a
-                    // relink either.
-                    if let Some(new_user_id) = &upsert.user_id {
-                        diesel::update(
-                            billing_customers::table
-                                .filter(billing_customers::id.eq(&current.id))
-                                .filter(billing_customers::user_id.is_null()),
-                        )
-                        .set(billing_customers::user_id.eq(new_user_id))
-                        .execute(conn)
-                        .await?;
-                    }
-                    match &upsert.email {
-                        Some(email) => {
+                        // A link is set once; an email is replaced. Two scoped
+                        // UPDATEs, never a whole-row `.set(&current)`: `current`
+                        // is a snapshot read a moment earlier, and every billing
+                        // webhook reaches this upsert (even with nothing of its
+                        // own to change) — writing `current.user_id` back
+                        // unconditionally would silently undo a concurrent
+                        // `BillingStore::relink_customer` landing between this
+                        // read and this write, reverting an operator's migration
+                        // mid-flight. The `user_id IS NULL` filter is evaluated
+                        // by the database against the row's current state at
+                        // UPDATE time, not this snapshot, so it can only ever
+                        // link a row that is still actually unlinked; the email/
+                        // timestamp update never touches the `user_id` column at
+                        // all, so it can never be the write that reverts a
+                        // relink either.
+                        if let Some(new_user_id) = &upsert.user_id {
                             diesel::update(
                                 billing_customers::table
-                                    .filter(billing_customers::id.eq(&current.id)),
+                                    .filter(billing_customers::id.eq(&current.id))
+                                    .filter(billing_customers::user_id.is_null()),
                             )
-                            .set((
-                                billing_customers::email.eq(email),
-                                billing_customers::updated_at.eq(to_naive(upsert.now)),
-                            ))
+                            .set(billing_customers::user_id.eq(new_user_id))
                             .execute(conn)
                             .await?;
                         }
-                        None => {
-                            diesel::update(
-                                billing_customers::table
-                                    .filter(billing_customers::id.eq(&current.id)),
-                            )
-                            .set(billing_customers::updated_at.eq(to_naive(upsert.now)))
-                            .execute(conn)
-                            .await?;
+                        match &upsert.email {
+                            Some(email) => {
+                                diesel::update(
+                                    billing_customers::table
+                                        .filter(billing_customers::id.eq(&current.id)),
+                                )
+                                .set((
+                                    billing_customers::email.eq(email),
+                                    billing_customers::updated_at.eq(to_naive(upsert.now)),
+                                ))
+                                .execute(conn)
+                                .await?;
+                            }
+                            None => {
+                                diesel::update(
+                                    billing_customers::table
+                                        .filter(billing_customers::id.eq(&current.id)),
+                                )
+                                .set(billing_customers::updated_at.eq(to_naive(upsert.now)))
+                                .execute(conn)
+                                .await?;
+                            }
                         }
+                        let final_row: CustomerRow = billing_customers::table
+                            .filter(billing_customers::id.eq(&current.id))
+                            .select(CustomerRow::as_select())
+                            .first(conn)
+                            .await?;
+                        Ok(final_row)
                     }
-                    let final_row: CustomerRow = billing_customers::table
-                        .filter(billing_customers::id.eq(&current.id))
-                        .select(CustomerRow::as_select())
-                        .first(conn)
-                        .await?;
-                    Ok(final_row)
+                    .scope_boxed()
                 })
                 .await;
             match result {
@@ -712,14 +743,13 @@ impl BillingStore for DbBillingStore {
                 // on `user_id`) or mirrored the same provider customer. That
                 // row is the customer; the extra provider customer is an orphan.
                 Err(TxError::Db(err)) if is_unique_violation(&err) => {
-                    let linked = match &user_id {
-                        Some(user_id) => self.customer_by_user(user_id).await?,
-                        None => None,
-                    };
-                    let row = match linked {
-                        Some(row) => Some(row),
-                        None => self.customer_by_provider_id(&provider_customer_id).await?,
-                    };
+                    // The lookup takes its own connection. Callers that each
+                    // held one here could empty the pool and wait for each
+                    // other.
+                    drop(conn);
+                    let row = self
+                        .mirrored_customer(user_id.as_deref(), &provider_customer_id)
+                        .await?;
                     let Some(row) = row else {
                         return Err(db_err("upsert_customer", &err));
                     };
@@ -789,39 +819,44 @@ impl BillingStore for DbBillingStore {
     ) -> StoreFuture<'a, Option<Customer>> {
         Box::pin(async move {
             let mut conn = self.conn().await?;
-            let result: Result<Option<CustomerRow>, TxError> = conn
-                .transaction(async move |conn| -> Result<Option<CustomerRow>, TxError> {
-                    let existing: Option<CustomerRow> = billing_customers::table
-                        .find(id)
-                        .select(CustomerRow::as_select())
-                        .first(conn)
-                        .await
-                        .optional()?;
-                    let Some(current) = existing else {
-                        return Ok(None);
-                    };
-                    // Column-scoped, symmetric to `upsert_customer`'s fix
-                    // above: a whole-row `.set(&current)` here would write
-                    // back this snapshot's `email` too, silently erasing a
-                    // concurrent webhook's `upsert_customer` email refresh
-                    // landing in the window between this read and this
-                    // write. Touch only the two columns this operation
-                    // actually intends to change.
-                    diesel::update(billing_customers::table.find(&current.id))
-                        .set((
-                            billing_customers::user_id.eq(&user_id),
-                            billing_customers::updated_at.eq(to_naive(now)),
-                        ))
-                        .execute(conn)
-                        .await?;
-                    let final_row: CustomerRow = billing_customers::table
-                        .find(&current.id)
-                        .select(CustomerRow::as_select())
-                        .first(conn)
-                        .await?;
-                    Ok(Some(final_row))
-                })
-                .await;
+            let result = scoped_immediate_transaction::<Option<CustomerRow>, TxError, _>(
+                &mut conn,
+                move |conn| {
+                    async move {
+                        let existing: Option<CustomerRow> = billing_customers::table
+                            .find(id)
+                            .select(CustomerRow::as_select())
+                            .first(conn)
+                            .await
+                            .optional()?;
+                        let Some(current) = existing else {
+                            return Ok(None);
+                        };
+                        // Column-scoped, symmetric to `upsert_customer`'s fix
+                        // above: a whole-row `.set(&current)` here would write
+                        // back this snapshot's `email` too, silently erasing a
+                        // concurrent webhook's `upsert_customer` email refresh
+                        // landing in the window between this read and this
+                        // write. Touch only the two columns this operation
+                        // actually intends to change.
+                        diesel::update(billing_customers::table.find(&current.id))
+                            .set((
+                                billing_customers::user_id.eq(&user_id),
+                                billing_customers::updated_at.eq(to_naive(now)),
+                            ))
+                            .execute(conn)
+                            .await?;
+                        let final_row: CustomerRow = billing_customers::table
+                            .find(&current.id)
+                            .select(CustomerRow::as_select())
+                            .first(conn)
+                            .await?;
+                        Ok(Some(final_row))
+                    }
+                    .scope_boxed()
+                },
+            )
+            .await;
             match result {
                 Ok(row) => Ok(row.map(CustomerRow::into_model)),
                 Err(TxError::Db(err)) if is_unique_violation(&err) => {
@@ -938,75 +973,80 @@ impl BillingStore for DbBillingStore {
     fn upsert_invoice(&self, upsert: InvoiceUpsert) -> StoreFuture<'_, Write<Invoice>> {
         Box::pin(async move {
             let mut conn = self.conn().await?;
-            let write: Write<InvoiceRow> = conn
-                .transaction(async move |conn| -> Result<Write<InvoiceRow>, TxError> {
-                    let existing: Option<InvoiceRow> = billing_invoices::table
-                        .filter(
-                            billing_invoices::provider_invoice_id
-                                .eq(upsert.provider_invoice_id.as_str()),
-                        )
-                        .select(InvoiceRow::as_select())
-                        .first(conn)
-                        .await
-                        .optional()?;
-                    let Some(current) = existing else {
+            let write = scoped_immediate_transaction::<Write<InvoiceRow>, TxError, _>(
+                &mut conn,
+                move |conn| {
+                    async move {
+                        let existing: Option<InvoiceRow> = billing_invoices::table
+                            .filter(
+                                billing_invoices::provider_invoice_id
+                                    .eq(upsert.provider_invoice_id.as_str()),
+                            )
+                            .select(InvoiceRow::as_select())
+                            .first(conn)
+                            .await
+                            .optional()?;
+                        let Some(current) = existing else {
+                            let row = InvoiceRow::from_upsert(
+                                upsert.new_id.as_str().to_owned(),
+                                upsert.now,
+                                upsert
+                                    .subscription_id
+                                    .as_ref()
+                                    .map(|id| id.as_str().to_owned()),
+                                upsert
+                                    .provider_subscription_id
+                                    .as_ref()
+                                    .map(|id| id.as_str().to_owned()),
+                                upsert,
+                            )?;
+                            diesel::insert_into(billing_invoices::table)
+                                .values(&row)
+                                .execute(conn)
+                                .await?;
+                            return Ok(Write::Applied(row));
+                        };
+                        let current_status = InvoiceStatus::parse(&current.status)
+                            .ok_or_else(|| bad_stored("invoice status", &current.status))?;
+                        match guard(
+                            to_utc(current.last_event_at),
+                            current_status.rank(),
+                            false,
+                            upsert.occurred_at,
+                            upsert.status.rank(),
+                        ) {
+                            Guard::Apply => {}
+                            Guard::Unchanged => return Ok(Write::Unchanged(current)),
+                            Guard::Stale | Guard::Tie => return Ok(Write::Stale(current)),
+                        }
+                        // `None` keeps the stored link.
+                        let subscription_id = upsert
+                            .subscription_id
+                            .clone()
+                            .or_else(|| current.subscription_id.map(SubscriptionId::from));
+                        let provider_subscription_id = upsert
+                            .provider_subscription_id
+                            .as_ref()
+                            .map(|id| id.as_str().to_owned())
+                            .or(current.provider_subscription_id);
                         let row = InvoiceRow::from_upsert(
-                            upsert.new_id.as_str().to_owned(),
-                            upsert.now,
-                            upsert
-                                .subscription_id
-                                .as_ref()
-                                .map(|id| id.as_str().to_owned()),
-                            upsert
-                                .provider_subscription_id
-                                .as_ref()
-                                .map(|id| id.as_str().to_owned()),
+                            current.id.clone(),
+                            to_utc(current.created_at),
+                            subscription_id.map(SubscriptionId::into_string),
+                            provider_subscription_id,
                             upsert,
                         )?;
-                        diesel::insert_into(billing_invoices::table)
-                            .values(&row)
+                        diesel::update(billing_invoices::table.find(&row.id))
+                            .set(&row)
                             .execute(conn)
                             .await?;
-                        return Ok(Write::Applied(row));
-                    };
-                    let current_status = InvoiceStatus::parse(&current.status)
-                        .ok_or_else(|| bad_stored("invoice status", &current.status))?;
-                    match guard(
-                        to_utc(current.last_event_at),
-                        current_status.rank(),
-                        false,
-                        upsert.occurred_at,
-                        upsert.status.rank(),
-                    ) {
-                        Guard::Apply => {}
-                        Guard::Unchanged => return Ok(Write::Unchanged(current)),
-                        Guard::Stale | Guard::Tie => return Ok(Write::Stale(current)),
+                        Ok(Write::Applied(row))
                     }
-                    // `None` keeps the stored link.
-                    let subscription_id = upsert
-                        .subscription_id
-                        .clone()
-                        .or_else(|| current.subscription_id.map(SubscriptionId::from));
-                    let provider_subscription_id = upsert
-                        .provider_subscription_id
-                        .as_ref()
-                        .map(|id| id.as_str().to_owned())
-                        .or(current.provider_subscription_id);
-                    let row = InvoiceRow::from_upsert(
-                        current.id.clone(),
-                        to_utc(current.created_at),
-                        subscription_id.map(SubscriptionId::into_string),
-                        provider_subscription_id,
-                        upsert,
-                    )?;
-                    diesel::update(billing_invoices::table.find(&row.id))
-                        .set(&row)
-                        .execute(conn)
-                        .await?;
-                    Ok(Write::Applied(row))
-                })
-                .await
-                .map_err(|err| err.into_billing("upsert_invoice"))?;
+                    .scope_boxed()
+                },
+            )
+            .await
+            .map_err(|err| err.into_billing("upsert_invoice"))?;
             write.try_map(InvoiceRow::into_model)
         })
     }
@@ -1020,50 +1060,54 @@ impl BillingStore for DbBillingStore {
         Box::pin(async move {
             let mut conn = self.conn().await?;
             let now = to_naive(now);
-            conn.transaction(async move |conn| -> Result<(), TxError> {
-                // Invoices already linked here are candidates too: their
-                // dunning row may have been opened after the link.
-                let candidates = billing_invoices::table
-                    .filter(
-                        billing_invoices::subscription_id
-                            .is_null()
-                            .or(billing_invoices::subscription_id.eq(subscription_id)),
+            scoped_immediate_transaction::<(), TxError, _>(&mut conn, move |conn| {
+                async move {
+                    // Invoices already linked here are candidates too: their
+                    // dunning row may have been opened after the link.
+                    let candidates = billing_invoices::table
+                        .filter(
+                            billing_invoices::subscription_id
+                                .is_null()
+                                .or(billing_invoices::subscription_id.eq(subscription_id)),
+                        )
+                        .filter(
+                            billing_invoices::provider_subscription_id
+                                .eq(provider_subscription_id.as_str()),
+                        );
+                    let ids: Vec<String> =
+                        candidates.select(billing_invoices::id).load(conn).await?;
+                    if ids.is_empty() {
+                        return Ok(());
+                    }
+                    diesel::update(
+                        billing_invoices::table
+                            .filter(billing_invoices::id.eq_any(&ids))
+                            .filter(billing_invoices::subscription_id.is_null()),
                     )
-                    .filter(
-                        billing_invoices::provider_subscription_id
-                            .eq(provider_subscription_id.as_str()),
-                    );
-                let ids: Vec<String> = candidates.select(billing_invoices::id).load(conn).await?;
-                if ids.is_empty() {
-                    return Ok(());
+                    .set((
+                        billing_invoices::subscription_id.eq(subscription_id),
+                        billing_invoices::updated_at.eq(now),
+                    ))
+                    .execute(conn)
+                    .await?;
+                    diesel::update(
+                        billing_dunning::table
+                            .filter(billing_dunning::invoice_id.eq_any(&ids))
+                            .filter(billing_dunning::subscription_id.is_null())
+                            .filter(billing_dunning::state.eq_any([
+                                DunningState::Pending.as_str(),
+                                DunningState::Running.as_str(),
+                            ])),
+                    )
+                    .set((
+                        billing_dunning::subscription_id.eq(subscription_id),
+                        billing_dunning::updated_at.eq(now),
+                    ))
+                    .execute(conn)
+                    .await?;
+                    Ok(())
                 }
-                diesel::update(
-                    billing_invoices::table
-                        .filter(billing_invoices::id.eq_any(&ids))
-                        .filter(billing_invoices::subscription_id.is_null()),
-                )
-                .set((
-                    billing_invoices::subscription_id.eq(subscription_id),
-                    billing_invoices::updated_at.eq(now),
-                ))
-                .execute(conn)
-                .await?;
-                diesel::update(
-                    billing_dunning::table
-                        .filter(billing_dunning::invoice_id.eq_any(&ids))
-                        .filter(billing_dunning::subscription_id.is_null())
-                        .filter(billing_dunning::state.eq_any([
-                            DunningState::Pending.as_str(),
-                            DunningState::Running.as_str(),
-                        ])),
-                )
-                .set((
-                    billing_dunning::subscription_id.eq(subscription_id),
-                    billing_dunning::updated_at.eq(now),
-                ))
-                .execute(conn)
-                .await?;
-                Ok(())
+                .scope_boxed()
             })
             .await
             .map_err(|err| err.into_billing("link_subscription"))
@@ -1105,18 +1149,21 @@ impl BillingStore for DbBillingStore {
         Box::pin(async move {
             let mut conn = self.conn().await?;
             let row = DunningRow::from_model(attempt);
-            conn.transaction(async move |conn| -> Result<(), TxError> {
-                let updated = diesel::update(billing_dunning::table.find(&row.invoice_id))
-                    .set(&row)
-                    .execute(conn)
-                    .await?;
-                if updated == 0 {
-                    diesel::insert_into(billing_dunning::table)
-                        .values(&row)
+            scoped_immediate_transaction::<(), TxError, _>(&mut conn, move |conn| {
+                async move {
+                    let updated = diesel::update(billing_dunning::table.find(&row.invoice_id))
+                        .set(&row)
                         .execute(conn)
                         .await?;
+                    if updated == 0 {
+                        diesel::insert_into(billing_dunning::table)
+                            .values(&row)
+                            .execute(conn)
+                            .await?;
+                    }
+                    Ok(())
                 }
-                Ok(())
+                .scope_boxed()
             })
             .await
             .map_err(|err| err.into_billing("upsert_dunning"))?;

@@ -143,7 +143,7 @@ cargo test -p {{project_name}}                                        # structur
 cargo test -p {{project_name}} -- --include-ignored --test-threads=1   # full flow (needs Docker)
 ```
 
-Each Docker test gets a new empty database with the migration applied
+Each Docker test gets a new empty database with every migration applied
 (`TestDb::isolated`). `--test-threads=1` is still not optional: the cached
 reads and the `bootstrap()` registrations are process-global.
 

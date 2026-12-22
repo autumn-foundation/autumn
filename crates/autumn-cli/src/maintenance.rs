@@ -14,11 +14,9 @@
 //! autumn maintenance off
 //! ```
 
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::path::{Path, PathBuf};
+
+use crate::exit::Exit;
 
 use autumn_web::maintenance::{MAINTENANCE_FLAG_FILE, MaintenanceConfig, MaintenanceState};
 
@@ -33,7 +31,7 @@ pub struct MaintenanceOnOptions<'a> {
 }
 
 /// Enable maintenance mode: write the flag file and print confirmation.
-pub fn run_on(opts: &MaintenanceOnOptions<'_>) {
+pub fn run_on(opts: &MaintenanceOnOptions<'_>) -> Result<(), Exit> {
     let path = resolved_flag_path(opts.flag_file);
 
     let config = MaintenanceConfig {
@@ -66,14 +64,16 @@ pub fn run_on(opts: &MaintenanceOnOptions<'_>) {
             eprintln!("   Run `autumn maintenance off` to re-open the door.");
         }
         Err(e) => {
-            eprintln!("\u{274C} Failed to write maintenance flag: {e}");
-            std::process::exit(1);
+            return Err(Exit::failure(format!(
+                "\u{274C} Failed to write maintenance flag: {e}"
+            )));
         }
     }
+    Ok(())
 }
 
 /// Disable maintenance mode: delete the flag file and print confirmation.
-pub fn run_off(flag_file: Option<&Path>) {
+pub fn run_off(flag_file: Option<&Path>) -> Result<(), Exit> {
     let path = resolved_flag_path(flag_file);
 
     match MaintenanceState::remove_flag_file(&path) {
@@ -85,10 +85,12 @@ pub fn run_off(flag_file: Option<&Path>) {
             eprintln!("\u{26A0}\u{FE0F}  Maintenance mode was not active (flag file not found).");
         }
         Err(e) => {
-            eprintln!("\u{274C} Failed to remove maintenance flag: {e}");
-            std::process::exit(1);
+            return Err(Exit::failure(format!(
+                "\u{274C} Failed to remove maintenance flag: {e}"
+            )));
         }
     }
+    Ok(())
 }
 
 /// Read and return the current maintenance config, if any.
@@ -151,7 +153,8 @@ mod tests {
             readonly: false,
             bypass_header: None,
             flag_file: Some(&path),
-        });
+        })
+        .expect("the flag file is writable");
 
         assert!(path.exists(), "flag file should be created");
         let config = MaintenanceState::load_from_file(&path).unwrap().unwrap();
@@ -169,7 +172,8 @@ mod tests {
             readonly: true,
             bypass_header: Some(("X-Bypass", "tok")),
             flag_file: Some(&path),
-        });
+        })
+        .expect("the flag file is writable");
 
         let config = MaintenanceState::load_from_file(&path).unwrap().unwrap();
         assert_eq!(config.message.as_deref(), Some("deploying"));
@@ -190,7 +194,7 @@ mod tests {
         let path = tmp.path().join("maintenance.json");
         std::fs::write(&path, "{}").unwrap();
 
-        run_off(Some(&path));
+        run_off(Some(&path)).expect("the flag file is writable");
 
         assert!(!path.exists(), "flag file should be removed");
     }
@@ -199,7 +203,7 @@ mod tests {
     fn run_off_no_op_when_not_active() {
         let tmp = tempfile::TempDir::new().unwrap();
         let path = tmp.path().join("maintenance.json");
-        run_off(Some(&path));
+        run_off(Some(&path)).expect("the flag file is writable");
     }
 
     #[test]
@@ -220,5 +224,36 @@ mod tests {
         MaintenanceState::save_to_file(&path, &config).unwrap();
         let found = check_status(Some(&path)).unwrap();
         assert_eq!(found.message.as_deref(), Some("on"));
+    }
+
+    #[test]
+    fn on_and_off_fail_with_exit_1_when_the_flag_path_is_blocked() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        // A directory where the flag file should be: every platform refuses
+        // to write or remove it as a file.
+        let path = tmp.path().join("maintenance.json");
+        std::fs::create_dir(&path).unwrap();
+
+        let on = run_on(&MaintenanceOnOptions {
+            message: None,
+            allow_ips: &[],
+            readonly: false,
+            bypass_header: None,
+            flag_file: Some(&path),
+        })
+        .expect_err("a directory is not a file");
+        assert_eq!(on.code(), 1);
+        assert!(
+            on.to_string()
+                .starts_with("\u{274C} Failed to write maintenance flag: "),
+            "{on}"
+        );
+
+        let off = run_off(Some(&path)).expect_err("a directory is not a file");
+        assert!(
+            off.to_string()
+                .starts_with("\u{274C} Failed to remove maintenance flag: "),
+            "{off}"
+        );
     }
 }

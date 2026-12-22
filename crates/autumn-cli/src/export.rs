@@ -1,7 +1,3 @@
-// This module still calls `process::exit`. Return errors to `main` instead,
-// then remove this line.
-#![allow(clippy::exit)]
-
 use std::fs::File;
 use std::io::Write;
 use std::time::Duration;
@@ -9,13 +5,12 @@ use std::time::Duration;
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 
+use crate::exit::Exit;
+
 /// Export from `url`. `label` is the URL to show and record: the
 /// `iroh://` URL when `url` is a local gateway to it.
-pub fn run(url: &str, label: &str, output: &str) {
-    if let Err(e) = run_labeled(url, label, output) {
-        eprintln!("{e}");
-        std::process::exit(1);
-    }
+pub fn run(url: &str, label: &str, output: &str) -> Result<(), Exit> {
+    run_labeled(url, label, output).map_err(Exit::failure)
 }
 
 #[cfg(test)]

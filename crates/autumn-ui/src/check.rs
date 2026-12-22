@@ -5,7 +5,8 @@
 //! route, and fail on:
 //!
 //! - an inline `style` attribute or `<style>` element,
-//! - an inline `<script>` or an `on*` handler attribute,
+//! - an inline `<script>` or an `on*` handler attribute (a JSON `<script>`,
+//!   such as JSON-LD, is data and passes),
 //! - a class that no linked stylesheet has a rule for,
 //! - a `/static/` URL that names no file,
 //! - an `hx-*` URL that no mock route answers.
@@ -62,7 +63,7 @@ pub enum Problem {
     Catalogue(String),
     /// A `style` attribute or a `<style>` element.
     InlineStyle(Source),
-    /// A `<script>` with no `src`.
+    /// A `<script>` with no `src` that does not hold JSON.
     InlineScript(Source),
     /// An `on*` attribute, such as `onclick`.
     InlineHandler(Source, String),
@@ -268,7 +269,10 @@ fn scan(html: &str) -> Scan {
             rest = &rest[end..];
             if name == "style" {
                 found.inline_styles += 1;
-            } else if !attributes.iter().any(|(n, _)| n == "src") && !body.trim().is_empty() {
+            } else if !attributes.iter().any(|(n, _)| n == "src")
+                && !is_json_script(&attributes)
+                && !body.trim().is_empty()
+            {
                 found.inline_scripts += 1;
             }
         }
@@ -319,6 +323,24 @@ impl Scan {
             self.stylesheets.push(strip_query(href).to_owned());
         }
     }
+}
+
+/// Whether a `<script>` with these attributes holds JSON, such as JSON-LD.
+/// The browser does not run it, so `script-src` does not apply to it. An
+/// import map or a speculation rule set is JSON too, but its type is not a
+/// JSON type and the policy does apply.
+///
+/// Attribute names are lowercase. autumn-web's widget checks use this too.
+#[doc(hidden)]
+#[must_use]
+pub fn is_json_script(attributes: &[(String, String)]) -> bool {
+    let Some((_, value)) = attributes.iter().find(|(name, _)| name == "type") else {
+        return false;
+    };
+    let mime = value.split(';').next().unwrap_or_default();
+    let mime = mime.trim().to_ascii_lowercase();
+    matches!(mime.as_str(), "application/json" | "text/json")
+        || (mime.contains('/') && mime.ends_with("+json"))
 }
 
 /// Whether the framework or the app serves `url`, so a file must exist.
@@ -667,6 +689,56 @@ mod tests {
             ])
         );
         assert_eq!(found.hx, [(Method::Post, "/todos/1/toggle?x=1".to_owned())]);
+    }
+
+    #[test]
+    fn scan_does_not_count_json_as_an_inline_script() {
+        for tag in [
+            r#"type="application/ld+json""#,
+            r#"type="application/json""#,
+            r#"type="text/json""#,
+            r#"type=" Application/LD+JSON ""#,
+            r#"type="application/ld+json; charset=utf-8""#,
+            r#"id="data" type="application/ld+json""#,
+        ] {
+            let found = scan(&format!(r#"<script {tag}>{{"name":"<b>x"}}</script>"#));
+            assert_eq!(found, Scan::default(), "{tag}");
+        }
+    }
+
+    #[test]
+    fn scan_counts_each_script_the_policy_refuses() {
+        for tag in [
+            "",
+            r#"type="""#,
+            r#"type="module""#,
+            r#"type="text/javascript""#,
+            r#"type="application/javascript""#,
+            r#"type="importmap""#,
+            r#"type="speculationrules""#,
+            r#"data-type="application/ld+json""#,
+        ] {
+            let found = scan(&format!("<script {tag}>{{}}</script>"));
+            assert_eq!(found.inline_scripts, 1, "{tag}");
+        }
+    }
+
+    fn structured_data(_: &dyn AssetUrls) -> Markup {
+        html! {
+            script type="application/ld+json" {
+                (maud::PreEscaped(r#"{"@context":"https://schema.org","@type":"Article"}"#))
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_with_json_ld_passes() {
+        let catalogue = Catalogue::new().shell(shell).fixture(Fixture::fragment(
+            "article",
+            "Article",
+            structured_data,
+        ));
+        assert_eq!(catalogue_with(&catalogue, &fetch), Ok(()));
     }
 
     #[test]

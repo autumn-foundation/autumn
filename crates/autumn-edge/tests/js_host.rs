@@ -868,3 +868,80 @@ fn the_js_gateway_suite_passes() {
         "the JS gateway suite ran no tests:\n{stdout}"
     );
 }
+
+/// Set `UPDATE_GOLDEN=1` to copy the CSS into the JS host again.
+#[cfg(feature = "ui")]
+#[test]
+fn the_error_page_css_matches() {
+    use autumn_edge::js::HOST;
+    use autumn_edge::ui::error_page::ERROR_PAGE_CSS;
+
+    const START: &str = "const ERROR_PAGE_CSS = `";
+
+    // A template literal needs an escape for each of these.
+    assert!(
+        !ERROR_PAGE_CSS.contains(['`', '\\']) && !ERROR_PAGE_CSS.contains("${"),
+        "the error page CSS has a character that a template literal changes"
+    );
+    let host = HOST.replace("\r\n", "\n");
+    let (before, rest) = host.split_once(START).expect("the JS host has the CSS");
+    let (css, after) = rest.split_once('`').expect("the CSS literal ends");
+    if css == ERROR_PAGE_CSS {
+        return;
+    }
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/js/autumn-edge-host.mjs");
+        let updated = format!("{before}{START}{ERROR_PAGE_CSS}`{after}");
+        std::fs::write(path, updated).expect("write the JS host");
+        return;
+    }
+    panic!(
+        "the JS host's error page CSS is not `autumn_ui::error_page::ERROR_PAGE_CSS`. Run \
+         `UPDATE_GOLDEN=1 cargo test -p autumn-edge --features host,ui --test js_host`"
+    );
+}
+
+/// The page of the JS gateway is the page the Rust node gives, byte for byte.
+#[cfg(feature = "ui")]
+#[test]
+fn the_js_gateway_error_page_is_the_autumn_ui_page() {
+    const SCRIPT: &str = r#"
+import { pathToFileURL } from "node:url";
+const [host, capsules] = process.argv.slice(2);
+const { createEdgeGateway } = await import(pathToFileURL(host));
+const { respond } = await import(pathToFileURL(capsules));
+const frame = JSON.stringify({ op: "fallthrough", reason: "unknown_route", detail: "" });
+const gateway = createEdgeGateway({
+  capsule: respond([frame + "\n"]),
+  origin: "http://127.0.0.1:9",
+});
+const response = await gateway.fetch(
+  new Request("https://edge.test/x", { headers: { accept: "text/html" } }),
+);
+process.stdout.write(await response.text());
+"#;
+
+    let Some(node) = node() else {
+        return;
+    };
+    let dir = scratch();
+    let script = dir.join("error-page.mjs");
+    std::fs::write(&script, SCRIPT).expect("write the script");
+    let output = Command::new(node)
+        .arg(&script)
+        .arg(js_dir().join("autumn-edge-host.mjs"))
+        .arg(js_dir().join("test").join("capsules.mjs"))
+        .output()
+        .expect("run node");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "the script failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("the page is UTF-8"),
+        autumn_edge::ui::error_page::error_page(502, "Bad Gateway", "the origin did not answer")
+            .into_string()
+    );
+}

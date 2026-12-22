@@ -51,7 +51,8 @@ URL to its mock route, then checks what a page needs under the default
 policy:
 
 - No `style` attribute, no inline `<script>` and no `on*` handler: the
-  default CSP blocks them.
+  default CSP blocks them. A JSON `<script>`, such as the
+  `application/ld+json` block `JsonLd` renders, is data and passes.
 - Each `/static/` and `/__autumn/` file that a page links exists.
 - Each htmx URL has a mock route for its method.
 - Each class has a rule in a linked stylesheet. This rule runs only when every
@@ -214,6 +215,11 @@ in `examples/todo-app`.
 | `/static/_plugins/{namespace}/...` | The directory given to `plugin_assets`, where autumn-web mounts that plugin's bundle. |
 | `/__autumn/live-reload`, `/__autumn/live-reload.js` | Live reload, the same client `autumn dev` uses. |
 | Any other request | The first mock route that matches the method and path, else 404. |
+
+The preview always serves the htmx scripts. autumn-web serves `htmx.min.js`,
+`sse.js`, `idiomorph.min.js` and `autumn-htmx-csrf.js` only with its `htmx`
+feature, which is on by default. An app with `default-features = false` adds
+`"htmx"`, or a page that works in the preview gets `404` for them in the app.
 
 A path segment of `..`, `.`, or one with `\` is refused, and a symlink out of
 a served directory is not followed.

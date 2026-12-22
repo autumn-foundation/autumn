@@ -140,7 +140,7 @@ async fn whoami(State(state): State<AppState>, session: Session) -> String {
 #[autumn_web::get("/session-id")]
 async fn session_id(session: Session) -> String {
     session.touch().await;
-    session.id().await
+    session.id().await.into_string()
 }
 
 fn routes() -> Vec<autumn_web::Route> {
@@ -1201,7 +1201,7 @@ fn rotation_app(rotations: &Rotations) -> TestClientAlias {
                     rotations
                         .lock()
                         .expect("rotation lock")
-                        .push((rotation.old_id, rotation.new_id));
+                        .push((rotation.old_id.into_string(), rotation.new_id.into_string()));
                     Ok(())
                 }
             });

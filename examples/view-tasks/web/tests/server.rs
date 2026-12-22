@@ -457,6 +457,36 @@ async fn generated_page_serves_html_and_json() {
 }
 
 #[tokio::test]
+async fn a_blank_title_does_not_take_the_generated_page_down() {
+    for title in ["", " "] {
+        let client = TestApp::new()
+            .state_initializer(move |state| {
+                state.insert_extension(view_tasks_web::Store::new(view_tasks::Tasks::with([
+                    ("Write", false),
+                    (title, false),
+                ])));
+            })
+            .routes(view_tasks_web::routes())
+            .build();
+        let response = client
+            .get("/generated")
+            .header("accept", "application/json")
+            .send()
+            .await;
+        response.assert_status(200);
+        let text = response.text();
+        let view = autumn_view::wire::decode_view(&text, &autumn_view::wire::Limits::default())
+            .expect("the lowered tree decodes");
+        assert!(view.is_portable(), "{text}");
+        assert!(text.contains("Write"), "the other task stays: {text}");
+        assert!(
+            text.contains(r#""fields":[["id","2"]]"#),
+            "the blank task keeps its button: {text}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn generated_action_toggles_and_answers_the_regenerated_region() {
     let client = client();
     let token = token(&client).await;

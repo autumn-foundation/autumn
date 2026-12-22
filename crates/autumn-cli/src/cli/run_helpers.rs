@@ -1,6 +1,5 @@
 //! Helpers that `run_command` calls for single commands.
 
-use crate::exit::OrExit as _;
 use crate::{
     boundaries, db, deploy, exit, generate, graph, maintenance, plugin, plugin_check, release,
     replay, routes, task,
@@ -95,18 +94,15 @@ pub fn run_task_command(
 /// before the write, and the compatibility answer comes from
 /// `plugin::wire_scaffold_plugins` reading the starter's real manifest
 /// afterwards.
-#[allow(clippy::exit)]
 pub fn resolve_scaffold_plugins(
     names: &[String],
     scaffold_autumn_web: Option<&str>,
-) -> Vec<plugin::ScaffoldPlugin> {
+) -> Result<Vec<plugin::ScaffoldPlugin>, exit::Exit> {
     if names.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let loaded = plugin::load_index().unwrap_or_else(|err| {
-        eprintln!("autumn new: {err}");
-        std::process::exit(1);
-    });
+    let loaded =
+        plugin::load_index().map_err(|err| exit::Exit::failure(format!("autumn new: {err}")))?;
     // The trust review runs before any file is written and before a refusal, so
     // a refused listing still shows its facts (#1625).
     let mut shown: Vec<String> = Vec::new();
@@ -121,38 +117,31 @@ pub fn resolve_scaffold_plugins(
             shown.push(listed_name);
         }
     }
-    match plugin::preflight_scaffold_plugins(
+    plugin::preflight_scaffold_plugins(
         names,
         &loaded.index,
         scaffold_autumn_web,
         plugin::registry::latest_version,
-    ) {
-        Ok(plugins) => plugins,
-        Err(err) => {
-            eprintln!("autumn new: {err}");
-            std::process::exit(1);
-        }
-    }
+    )
+    .map_err(|err| exit::Exit::failure(format!("autumn new: {err}")))
 }
 
 /// Wire the preflighted plugins into the project `autumn new` just created.
-#[allow(clippy::exit)]
-pub fn wire_scaffold_plugins_into(project_name: &str, plugins: &[plugin::ScaffoldPlugin]) {
+pub fn wire_scaffold_plugins_into(
+    project_name: &str,
+    plugins: &[plugin::ScaffoldPlugin],
+) -> Result<(), exit::Exit> {
     if plugins.is_empty() {
-        return;
+        return Ok(());
     }
     // Built the same way the scaffolders build it (`new::run` joins onto
     // `current_dir`), rather than leaning on the process CWD staying put.
     let root = std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .join(project_name);
-    let code = plugin::wire_scaffold_plugins(&root, plugins);
-    if code != 0 {
-        std::process::exit(code);
-    }
+    exit::Exit::check(plugin::wire_scaffold_plugins(&root, plugins))
 }
 
-#[allow(clippy::exit)]
 pub fn run_plugin_check_command(
     package: Option<&str>,
     bin: Option<&str>,
@@ -161,11 +150,10 @@ pub fn run_plugin_check_command(
     sensitive_route_args: &[String],
     format: &str,
     (deny_experimental, no_routes): (bool, bool),
-) {
-    let fmt = format.parse().unwrap_or_else(|e| {
-        eprintln!("autumn plugin-check: {e}");
-        std::process::exit(1);
-    });
+) -> Result<(), exit::Exit> {
+    let fmt = format
+        .parse()
+        .map_err(|e| exit::Exit::failure(format!("autumn plugin-check: {e}")))?;
 
     let mut sensitive_routes: Vec<plugin_check::SensitiveRoute> = Vec::new();
     for arg in sensitive_route_args {
@@ -175,10 +163,9 @@ pub fn run_plugin_check_command(
                 auth_mechanism: desc.to_owned(),
             });
         } else {
-            eprintln!(
+            return Err(exit::Exit::failure(format!(
                 "autumn plugin-check: invalid --sensitive-route '{arg}'; expected PATH:DESCRIPTION"
-            );
-            std::process::exit(1);
+            )));
         }
     }
 
@@ -195,12 +182,12 @@ pub fn run_plugin_check_command(
         deny_experimental,
         no_routes,
     });
+    Ok(())
 }
 
-#[allow(clippy::exit)]
-pub fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) {
-    routes::compile_binary(package, bin).or_exit();
-    let binary = routes::find_binary(package, bin).or_exit();
+pub fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) -> Result<(), exit::Exit> {
+    routes::compile_binary(package, bin)?;
+    let binary = routes::find_binary(package, bin)?;
 
     let mut command = std::process::Command::new(&binary);
     command.env(routes::DUMP_ENV, "1");
@@ -209,25 +196,23 @@ pub fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())
         .output()
-        .unwrap_or_else(|e| {
-            eprintln!("\u{2717} Failed to run {}: {e}", binary.display());
-            std::process::exit(1);
-        });
+        .map_err(|e| {
+            exit::Exit::failure(format!("\u{2717} Failed to run {}: {e}", binary.display()))
+        })?;
 
     if !output.status.success() {
-        eprintln!(
+        return Err(exit::Exit::child(output.status).with_message(format!(
             "\u{2717} Binary exited with status {} while dumping routes",
             output.status
-        );
-        std::process::exit(output.status.code().unwrap_or(1));
+        )));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let routes: Vec<routes::RouteInfo> = serde_json::from_str(&stdout).unwrap_or_else(|e| {
-        eprintln!("\u{2717} Failed to parse route listing JSON: {e}");
-        eprintln!("Raw output: {stdout}");
-        std::process::exit(1);
-    });
+    let routes: Vec<routes::RouteInfo> = serde_json::from_str(&stdout).map_err(|e| {
+        exit::Exit::failure(format!(
+            "\u{2717} Failed to parse route listing JSON: {e}\nRaw output: {stdout}"
+        ))
+    })?;
 
     let mut sunsetted_routes = Vec::new();
     let mut opted_out_routes = Vec::new();
@@ -276,9 +261,10 @@ pub fn run_deprecations_check(package: Option<&str>, bin: Option<&str>) {
     }
 
     if failed {
-        std::process::exit(1);
+        return Err(exit::Exit::silent(1));
     }
     println!("\u{2705} No past-sunset routes detected.");
+    Ok(())
 }
 
 pub fn run_routes_command(
@@ -306,8 +292,7 @@ pub fn run_routes_command(
     Ok(())
 }
 
-#[allow(clippy::exit)]
-pub fn run_release_command(cmd: ReleaseCommands) {
+pub fn run_release_command(cmd: ReleaseCommands) -> Result<(), exit::Exit> {
     match cmd {
         ReleaseCommands::Init {
             force,
@@ -315,12 +300,12 @@ pub fn run_release_command(cmd: ReleaseCommands) {
             split_workers,
             roles,
         } => {
-            let t = target.as_deref().map_or(release::Target::Default, |s| {
-                s.parse().unwrap_or_else(|e| {
-                    eprintln!("autumn release init: {e}");
-                    std::process::exit(1);
-                })
-            });
+            let t = target
+                .as_deref()
+                .map(str::parse)
+                .transpose()
+                .map_err(|e| exit::Exit::failure(format!("autumn release init: {e}")))?
+                .unwrap_or(release::Target::Default);
             release::run(release::ReleaseAction::Init {
                 force,
                 target: t,
@@ -329,6 +314,7 @@ pub fn run_release_command(cmd: ReleaseCommands) {
             });
         }
     }
+    Ok(())
 }
 
 /// Map a `deploy` subcommand onto the (action, options) pair `deploy::run` takes.
@@ -337,8 +323,7 @@ pub fn run_release_command(cmd: ReleaseCommands) {
 /// beside it in [`deploy::DeployOptions`] (issue #1621, §3.1), so adding a flag
 /// never ripples through the action enum or its call sites. Every construction here
 /// spreads `..Default::default()` for the same reason.
-#[allow(clippy::exit)]
-pub fn run_deploy_command(cmd: &DeployCommands) {
+pub fn run_deploy_command(cmd: &DeployCommands) -> Result<(), exit::Exit> {
     let (action, options) = match cmd {
         DeployCommands::Check => (
             deploy::DeployAction::Check,
@@ -383,15 +368,12 @@ pub fn run_deploy_command(cmd: &DeployCommands) {
                 // Same parse (and same failure behavior) as the local
                 // `autumn maintenance on`, so the two surfaces reject a malformed
                 // NAME:VALUE identically.
-                let parsed_bypass = bypass_header.as_deref().map(|s| {
-                    maintenance::parse_bypass_header(s).map_or_else(
-                        |e| {
-                            eprintln!("autumn deploy maintenance on: {e}");
-                            std::process::exit(1);
-                        },
-                        |(name, value)| (name.to_owned(), value.to_owned()),
-                    )
-                });
+                let parsed_bypass = bypass_header
+                    .as_deref()
+                    .map(maintenance::parse_bypass_header)
+                    .transpose()
+                    .map_err(|e| exit::Exit::failure(format!("autumn deploy maintenance on: {e}")))?
+                    .map(|(name, value)| (name.to_owned(), value.to_owned()));
                 (
                     deploy::DeployAction::MaintenanceOn,
                     deploy::DeployOptions {
@@ -411,10 +393,7 @@ pub fn run_deploy_command(cmd: &DeployCommands) {
             ),
         },
     };
-    if let Err(e) = deploy::run(action, &options) {
-        eprintln!("autumn deploy: {e}");
-        std::process::exit(1);
-    }
+    deploy::run(action, &options).map_err(|e| exit::Exit::failure(format!("autumn deploy: {e}")))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -431,29 +410,21 @@ pub enum ApplyMode {
     Destroy,
 }
 
-/// Resolve the current working directory, or print an error and exit(1).
-#[allow(clippy::exit)]
-pub fn resolve_cwd() -> std::path::PathBuf {
-    std::env::current_dir().unwrap_or_else(|e| {
-        eprintln!("Error: cannot determine current directory: {e}");
-        std::process::exit(1);
-    })
+/// The current working directory, or the failure that says it is unknown.
+pub fn resolve_cwd() -> Result<std::path::PathBuf, exit::Exit> {
+    std::env::current_dir()
+        .map_err(|e| exit::Exit::failure(format!("Error: cannot determine current directory: {e}")))
 }
 
-/// Execute or revert `plan` depending on `mode`, printing `Error: ...` and
-/// exiting non-zero on failure — the shared tail every `generate`/`destroy`
-/// subcommand arm ends with.
-#[allow(clippy::exit)]
+/// Execute or revert `plan` depending on `mode`. A failure exits 1 with
+/// `Error: ...`. Every `generate`/`destroy` subcommand arm ends with this.
 pub fn apply_plan(
     plan: Result<generate::emit::Plan, generate::GenerateError>,
     flags: generate::Flags,
     mode: ApplyMode,
-) {
-    let result = plan.and_then(|p| run_plan(p, flags, mode));
-    if let Err(e) = result {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    }
+) -> Result<(), exit::Exit> {
+    plan.and_then(|p| run_plan(p, flags, mode))
+        .map_err(|e| exit::Exit::failure(format!("Error: {e}")))
 }
 
 /// Execute or revert `plan`, as the sole resource of this invocation.
@@ -517,11 +488,7 @@ pub fn run_graph(command: GraphSubcommands) -> Result<(), graph::GraphError> {
     })
 }
 
-/// The value of `result`, or print its error and exit with status 1.
-#[allow(clippy::exit)]
-pub fn or_exit<T>(result: Result<T, String>) -> T {
-    result.unwrap_or_else(|err| {
-        eprintln!("error: {err}");
-        std::process::exit(1);
-    })
+/// The value of `result`, or a failure that prints `error: <err>` and exits 1.
+pub fn or_fail<T>(result: Result<T, String>) -> Result<T, exit::Exit> {
+    result.map_err(|err| exit::Exit::failure(format!("error: {err}")))
 }

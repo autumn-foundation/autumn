@@ -245,12 +245,12 @@ async fn test_api_versioning_auth_preservation() {
     let mut admin_data = std::collections::HashMap::new();
     admin_data.insert("user_id".to_owned(), "1".to_owned());
     admin_data.insert("role".to_owned(), "admin".to_owned());
-    store.save("sess-admin", admin_data).await.unwrap();
+    store.save(&"sess-admin".into(), admin_data).await.unwrap();
 
     let mut user_data = std::collections::HashMap::new();
     user_data.insert("user_id".to_owned(), "2".to_owned());
     user_data.insert("role".to_owned(), "user".to_owned());
-    store.save("sess-user", user_data).await.unwrap();
+    store.save(&"sess-user".into(), user_data).await.unwrap();
 
     let client = TestApp::new()
         .routes(routes![

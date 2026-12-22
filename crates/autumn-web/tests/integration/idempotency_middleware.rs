@@ -13,7 +13,7 @@ use autumn_web::idempotency::{
     IdempotencyStore, IdempotencyStoreError, MemoryIdempotencyStore,
 };
 use autumn_web::session::{
-    MemoryStore, Session, SessionConfig, SessionLayer, SessionStore, SessionStoreError,
+    MemoryStore, Session, SessionConfig, SessionId, SessionLayer, SessionStore, SessionStoreError,
 };
 use autumn_web::test::TestApp;
 use autumn_web::{AppState, Route, RouteIdempotency, get, post, put, routes};
@@ -471,19 +471,22 @@ async fn session_save_failure_handler(session: Session) -> &'static str {
 struct FailingSaveSessionStore;
 
 impl SessionStore for FailingSaveSessionStore {
-    async fn load(&self, _id: &str) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+    async fn load(
+        &self,
+        _id: &SessionId,
+    ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
         Ok(None)
     }
 
     async fn save(
         &self,
-        _id: &str,
+        _id: &SessionId,
         _data: HashMap<String, String>,
     ) -> Result<(), SessionStoreError> {
         Err(SessionStoreError::backend("save", "boom"))
     }
 
-    async fn destroy(&self, _id: &str) -> Result<(), SessionStoreError> {
+    async fn destroy(&self, _id: &SessionId) -> Result<(), SessionStoreError> {
         Ok(())
     }
 }
@@ -514,21 +517,31 @@ impl BlockingSaveSessionStore {
 }
 
 impl SessionStore for BlockingSaveSessionStore {
-    async fn load(&self, id: &str) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
-        Ok(self.sessions.read().await.get(id).cloned())
+    async fn load(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<HashMap<String, String>>, SessionStoreError> {
+        Ok(self.sessions.read().await.get(id.as_str()).cloned())
     }
 
-    async fn save(&self, id: &str, data: HashMap<String, String>) -> Result<(), SessionStoreError> {
+    async fn save(
+        &self,
+        id: &SessionId,
+        data: HashMap<String, String>,
+    ) -> Result<(), SessionStoreError> {
         if self.block_next_save.swap(false, Ordering::SeqCst) {
             self.release_save.notified().await;
         }
-        self.sessions.write().await.insert(id.to_owned(), data);
+        self.sessions
+            .write()
+            .await
+            .insert(id.as_str().to_owned(), data);
         Ok(())
     }
 
-    async fn destroy(&self, id: &str) -> Result<(), SessionStoreError> {
-        self.sessions.write().await.remove(id);
-        if id == self.old_session_id {
+    async fn destroy(&self, id: &SessionId) -> Result<(), SessionStoreError> {
+        self.sessions.write().await.remove(id.as_str());
+        if *id == self.old_session_id {
             self.old_destroyed.notify_waiters();
         }
         Ok(())
@@ -906,7 +919,10 @@ async fn test_session_rotation_replays_for_old_and_new_cookie_scopes() {
     let session_store = MemoryStore::new();
     let mut existing = HashMap::new();
     existing.insert("guest".to_owned(), "1".to_owned());
-    session_store.save("guest-session", existing).await.unwrap();
+    session_store
+        .save(&"guest-session".into(), existing)
+        .await
+        .unwrap();
 
     let idempotency_store: Arc<dyn IdempotencyStore> =
         Arc::new(MemoryIdempotencyStore::new(Duration::from_secs(60)));
@@ -1003,7 +1019,7 @@ async fn test_stale_cookie_replay_prefers_old_session_record_over_anonymous_prim
     let mut existing = HashMap::new();
     existing.insert("marker".to_owned(), "old-session".to_owned());
     session_store
-        .save("preferred-old-session", existing)
+        .save(&"preferred-old-session".into(), existing)
         .await
         .unwrap();
 
@@ -1162,7 +1178,7 @@ async fn test_secured_session_rotation_replays_final_cookie_for_old_cookie_scope
     let mut existing = HashMap::new();
     existing.insert("user_id".to_owned(), "42".to_owned());
     session_store
-        .save("secured-guest-session", existing)
+        .save(&"secured-guest-session".into(), existing)
         .await
         .unwrap();
 
@@ -1218,7 +1234,10 @@ async fn test_secured_session_rotation_replays_final_cookie_for_old_cookie_scope
         "secured session-rotating retries must not re-enter the handler"
     );
 
-    session_store.destroy(&new_session_id).await.unwrap();
+    session_store
+        .destroy(&new_session_id.as_str().into())
+        .await
+        .unwrap();
     let accepted_cookie_retry = client
         .post("/secured-session-rotation")
         .header("cookie", &new_cookie)
@@ -1242,7 +1261,7 @@ async fn test_secured_same_session_mutation_denial_does_not_replay_cached_succes
     let mut existing = HashMap::new();
     existing.insert("user_id".to_owned(), "42".to_owned());
     session_store
-        .save("secured-touch-session", existing)
+        .save(&"secured-touch-session".into(), existing)
         .await
         .unwrap();
 
@@ -1265,7 +1284,7 @@ async fn test_secured_same_session_mutation_denial_does_not_replay_cached_succes
     assert!(first.header("set-cookie").is_some());
 
     session_store
-        .save("secured-touch-session", HashMap::new())
+        .save(&"secured-touch-session".into(), HashMap::new())
         .await
         .unwrap();
     let retry = client
@@ -1354,7 +1373,7 @@ async fn test_session_rotation_alias_write_failure_leaves_old_cookie_replay_cach
     let mut existing = HashMap::new();
     existing.insert("guest".to_owned(), "1".to_owned());
     session_store
-        .save("guest-session-alias-fail", existing)
+        .save(&"guest-session-alias-fail".into(), existing)
         .await
         .unwrap();
 

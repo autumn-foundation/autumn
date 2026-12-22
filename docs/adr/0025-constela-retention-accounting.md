@@ -105,6 +105,28 @@ We compared these options:
 - A `markdown` node is checked on its source length. The shared sanitizer is
   quadratic on deep nesting. Issue #3446 tracks it.
 
+## Amendment: Markdown nodes
+
+A `markdown` node was checked on bytes only (issue #4129). The Markdown parser
+and the sanitizer each build a tree, and dense markup makes a node for each
+byte or two. The parser then used up to 144 bytes, and the sanitizer up to
+210 bytes, for each byte of source: 1.5 MB of `*a* ` peaked over 200 MiB.
+
+- **Both trees have a node limit**, 50 000 or `max_nodes` if that is higher.
+  `autumn_rich_text::render_user_content_html_metered` applies it. The trees
+  are not alive at the same time, and each stays near 10 MiB at the default.
+- **The parser's nodes are estimated from the source**, because the parser
+  builds its tree before it gives the first event. The estimate knows which
+  bytes start a node, and the cells that the parser adds to short table rows.
+  `constela_memory.rs` checks it with dense and random Markdown. A new
+  version of the parser can need a change to the estimate.
+- **The sanitizer's nodes are counted** as the HTML is written.
+
+We did not limit the source bytes of a node instead. A limit low enough for
+dense markup (64 KiB) would refuse ordinary long text. We did not narrow the
+memory claim to documents without `markdown`, because a `markdown` node is
+the easiest way for a hostile document to use memory.
+
 ## Amendment: the evaluated tree
 
 ADR 0060, phase 2, step 1 splits a render in two. `Document::evaluate`

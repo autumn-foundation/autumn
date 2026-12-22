@@ -3814,7 +3814,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([("user_id".into(), "42".into())]),
             )
             .await
@@ -3863,7 +3863,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([
                     ("uid".into(), "42".into()),
                     ("account_id".into(), "42".into()),
@@ -3915,7 +3915,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([
                     ("user_id".into(), "42".into()),
                     ("role".into(), "viewer".into()),
@@ -3963,7 +3963,7 @@ mod tests {
         let store = MemoryStore::new();
         store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([
                     ("user_id".into(), "42".into()),
                     ("role".into(), "editor".into()),
@@ -4010,7 +4010,10 @@ mod tests {
         let store = MemoryStore::new();
         let mut session_data = std::collections::HashMap::new();
         session_data.insert("user_id".into(), "42".into());
-        store.save("valid-session", session_data).await.unwrap();
+        store
+            .save(&"valid-session".into(), session_data)
+            .await
+            .unwrap();
 
         let state = test_app_state("user_id");
 
@@ -4058,7 +4061,10 @@ mod tests {
         let store = MemoryStore::new();
         let mut session_data = std::collections::HashMap::new();
         session_data.insert("user_id".into(), "42".into());
-        store.save("valid-session", session_data).await.unwrap();
+        store
+            .save(&"valid-session".into(), session_data)
+            .await
+            .unwrap();
 
         let state = test_app_state("user_id");
 
@@ -4102,10 +4108,10 @@ mod tests {
         let session_store = MemoryStore::new();
         let mut data_a = std::collections::HashMap::new();
         data_a.insert("user_id".into(), "user-1".into());
-        session_store.save("sess-a", data_a).await.unwrap();
+        session_store.save(&"sess-a".into(), data_a).await.unwrap();
         let mut data_b = std::collections::HashMap::new();
         data_b.insert("user_id".into(), "user-2".into());
-        session_store.save("sess-b", data_b).await.unwrap();
+        session_store.save(&"sess-b".into(), data_b).await.unwrap();
 
         let rl_config = RateLimitConfig {
             enabled: true,
@@ -5289,7 +5295,7 @@ mod api_token_tests {
         let session_store = MemoryStore::new();
         session_store
             .save(
-                "sess1",
+                &"sess1".into(),
                 std::collections::HashMap::from([("user_id".into(), "session_user".into())]),
             )
             .await

@@ -63,6 +63,9 @@
 //! [Maud]: https://maud.lambda.xyz
 //! [Diesel]: https://diesel.rs
 
+// Production code in this crate has no `unwrap()`. Keep it at zero.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 // Lets `::autumn_web::` paths emitted by proc macros resolve inside this crate.
 #[allow(unused_extern_crates)]
 extern crate self as autumn_web;

@@ -1658,7 +1658,7 @@ impl axum::extract::FromRequestParts<crate::AppState> for Experiments {
                 if let Some(existing) = session.get(ANON_KEY).await {
                     Some(existing)
                 } else {
-                    let id = session.id().await;
+                    let id = session.id().await.into_string();
                     session.insert(ANON_KEY, &id).await;
                     Some(id)
                 }

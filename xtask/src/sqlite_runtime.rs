@@ -31,6 +31,13 @@ pub const SUITES: &[(&str, &[Run])] = &[
         )],
     ),
     (
+        "billing",
+        &[ran(
+            "cargo test -p autumn-billing --features autumn-web/sqlite --test mirror_sqlite -- --ignored",
+            "the billing mirror sqlite tests (the #[ignore] or the target name changed)",
+        )],
+    ),
+    (
         "cli-schema",
         &[
             ran(

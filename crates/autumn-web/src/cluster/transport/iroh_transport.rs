@@ -28,7 +28,7 @@ use super::{
     DEFAULT_INBOUND_IDLE_TIMEOUT, DIAL_TIMEOUT, FAREWELL_LANE_CAPACITY, InFlightFrame,
     IncomingFrames, MAX_INBOUND_CONNECTIONS, MAX_UNAUTHENTICATED_FRAMES, PEER_QUEUE_CAPACITY,
     PeerAddr, PeerLanes, PeerTransport, RECONNECT_BACKOFF_MAX, RECONNECT_BACKOFF_MIN, TransportIo,
-    WRITE_TIMEOUT, claim_inbound_slot, retire_writers,
+    WRITE_TIMEOUT, WriterLanes, claim_inbound_slot, retire_writers,
 };
 use crate::cluster::wire::{LENGTH_PREFIX_BYTES, MAX_FRAME_BYTES};
 use crate::config::parse_iroh_peer;
@@ -228,7 +228,7 @@ pub struct IrohPeerTransport {
     budget: Arc<Budget>,
     live_inbound: Arc<AtomicUsize>,
     framing_rejections: Arc<AtomicU64>,
-    dropped: AtomicU64,
+    dropped: Arc<AtomicU64>,
     in_flight: Arc<AtomicUsize>,
     idle_timeout: Duration,
 }
@@ -292,7 +292,7 @@ impl IrohPeerTransport {
             budget: Arc::new(Budget::default()),
             live_inbound: Arc::new(AtomicUsize::new(0)),
             framing_rejections: Arc::new(AtomicU64::new(0)),
-            dropped: AtomicU64::new(0),
+            dropped: Arc::new(AtomicU64::new(0)),
             in_flight: Arc::new(AtomicUsize::new(0)),
             idle_timeout: DEFAULT_INBOUND_IDLE_TIMEOUT,
         }
@@ -365,8 +365,11 @@ impl IrohPeerTransport {
                 entropy,
                 in_flight: Arc::clone(&self.in_flight),
             },
-            queue,
-            departure,
+            WriterLanes {
+                queue,
+                departure,
+                dropped: Arc::clone(&self.dropped),
+            },
         ));
         let lanes = PeerLanes { pushes, farewell };
         peers.insert(to.to_owned(), lanes.clone());
@@ -748,11 +751,7 @@ impl Writer {
 /// The same order and the same drop rules as the TCP writer: a frame that
 /// cannot be written is dropped, and the next push carries the document
 /// again.
-async fn iroh_writer(
-    writer: Writer,
-    mut queue: mpsc::Receiver<Vec<u8>>,
-    mut departure: mpsc::Receiver<Vec<u8>>,
-) {
+async fn iroh_writer(writer: Writer, mut lanes: WriterLanes) {
     let Some(peer) = IrohPeerTransport::peer_id(&writer.to).map(ToOwned::to_owned) else {
         tracing::debug!(peer = %writer.to, "cluster: not an iroh peer address; no writer");
         return;
@@ -764,12 +763,12 @@ async fn iroh_writer(
     loop {
         let queued = tokio::select! {
             biased;
-            Some(frame) = departure.recv() => Some(frame),
-            frame = queue.recv() => frame,
+            Some(frame) = lanes.departure.recv() => Some(frame),
+            frame = lanes.queue.recv() => frame,
             () = writer.shutdown.cancelled() => None,
         };
         let Some(mut frame) = queued else { return };
-        let _held = InFlightFrame::claim(&writer.in_flight);
+        let held = InFlightFrame::claim(&writer.in_flight, &lanes.dropped);
 
         if let Some(previous) = last.take() {
             if refused_by_peer(&previous) {
@@ -784,8 +783,9 @@ async fn iroh_writer(
                 // during the wait are old. Send only the newest. A backlog
                 // would go out before the next refusal arrives, and reset
                 // the wait.
-                while let Ok(newer) = queue.try_recv() {
+                while let Ok(newer) = lanes.queue.try_recv() {
                     frame = newer;
+                    lanes.dropped.fetch_add(1, Ordering::Relaxed);
                 }
             } else if previous.stats().frame_rx.stream > 0 {
                 // The peer sent frames on the connection, so it admitted this
@@ -799,6 +799,8 @@ async fn iroh_writer(
             if writer.shutdown.is_cancelled() {
                 return;
             }
+            // Released before the wait, so the drop is counted when it happens.
+            drop(held);
             tokio::select! {
                 () = tokio::time::sleep(crate::cluster::jittered(backoff, writer.entropy.as_ref())) => {}
                 () = writer.shutdown.cancelled() => return,
@@ -808,6 +810,7 @@ async fn iroh_writer(
         };
         if writer.write(&tracked.conn, &frame).await {
             tracked.writes.fetch_add(1, Ordering::Relaxed);
+            held.delivered();
         } else {
             writer.readers.connections.forget(&peer, &tracked.conn);
         }
@@ -1297,6 +1300,36 @@ mod tests {
         token.cancel();
         a.close().await;
         x.close().await;
+    }
+
+    /// A frame that the writer drops is counted: after a failed dial, and for
+    /// an address that is not an iroh peer (#4069).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn frames_the_writer_drops_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = iroh_node(dir.path(), "peer").await;
+        let undialable = format!("{}@{UNREACHABLE}", peer.id());
+        let node = iroh_node(dir.path(), "a").await;
+        let transport = IrohPeerTransport::new(node.clone(), None);
+        let token = CancellationToken::new();
+        let entropy: Arc<dyn Entropy> = Arc::new(crate::entropy::SeededEntropy::new(7));
+        transport.start(&token, &entropy);
+
+        transport.send("not-an-iroh-peer", vec![0_u8; 8]);
+        assert!(
+            wait_for(|| transport.dropped_frames() == 1).await,
+            "no writer runs for this address: {}",
+            transport.dropped_frames()
+        );
+        transport.send(&undialable, vec![0_u8; 8]);
+        assert!(
+            wait_for(|| transport.dropped_frames() == 2).await,
+            "the dial failed: {}",
+            transport.dropped_frames()
+        );
+        token.cancel();
+        node.close().await;
+        peer.close().await;
     }
 
     /// A node that a peer refuses waits longer between dials. Without the
