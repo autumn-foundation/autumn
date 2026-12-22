@@ -291,6 +291,12 @@ AUTUMN_CANARY=true
 Stable replicas leave both unset and report `version="stable"`. Autumn resolves
 the label once at startup and logs it when the replica is the canary.
 
+A replica is in the canary cohort when its label is `canary` or
+`AUTUMN_CANARY` is true. Only these replicas obey the
+[rollback flag](#5-roll-back-cleanly). To use your own label on a canary, such
+as `AUTUMN_DEPLOY_VERSION=v2`, also set `AUTUMN_CANARY=true`. The metrics keep
+your label.
+
 ### 2. Compare cohorts via metrics
 
 Every metric family on the `/actuator/prometheus` endpoint is tagged with the
@@ -757,7 +763,9 @@ autumn canary promote   # clears the rollback flag (promotion of traffic is a pl
 `autumn canary rollback` writes `tmp/autumn-canary-rollback.json`; the file-flag
 protocol mirrors [maintenance mode](#how-it-works) so a controller that cannot
 run the CLI can write the JSON directly. Because the flag lives in the replica's
-working directory, target the specific canary container.
+working directory, target the specific canary container. A replica outside the
+[canary cohort](#1-label-the-replica) ignores the flag, so a stable replica in
+the same directory keeps serving.
 
 The flag is **sticky across restarts**: if a supervisor restarts the replica
 while the flag is still present, it flips `/ready` to draining at startup and
