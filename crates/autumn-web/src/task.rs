@@ -156,6 +156,11 @@ impl std::fmt::Display for Schedule {
 /// # Errors
 ///
 /// Returns `None` if the string contains invalid syntax.
+//
+// `autumn_macros_support::duration::parse_duration_secs` is a copy of this
+// grammar that the macros run at expansion (`#[scheduled(every)]`,
+// `#[cached(ttl)]`, `#[throttle(per)]`). Change both: `autumn-cli`'s
+// `duration_grammar_drift` test fails if they accept different strings.
 #[must_use]
 pub fn parse_duration(s: &str) -> Option<Duration> {
     let mut total_secs = 0u64;
