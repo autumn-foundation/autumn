@@ -2873,13 +2873,18 @@ impl RetryInput {
     }
 
     /// Open the sealed state, if any, and build the extractor value for the
-    /// handler. A refused state stops the call before the handler runs.
+    /// handler. A refused state stops the call before the handler runs, and
+    /// so do answers with no state: each `InputRequiredResult` has a state,
+    /// so such a client skipped the first round.
     fn into_input(
         self,
         keys: &crate::security::config::ResolvedSigningKeys,
         binding: &input::Binding<'_>,
         now_secs: i64,
     ) -> Result<McpInput, input::StateError> {
+        if self.request_state.is_none() && !self.responses.is_empty() {
+            return Err(input::StateError::Missing);
+        }
         let state = self
             .request_state
             .as_deref()
