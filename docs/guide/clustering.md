@@ -369,12 +369,12 @@ alert on:
 | Metric | Kind | Notes |
 | --- | --- | --- |
 | `autumn_cluster_members` | gauge | Size of the local view. |
-| `autumn_cluster_pushes_sent_total` | counter | State pushes written. |
+| `autumn_cluster_pushes_sent_total` | counter | State pushes handed to the transport. This counts frames queued, not frames delivered: a push to a peer that nobody can dial counts here, and then in `frames_dropped_total`. |
 | `autumn_cluster_pushes_unsendable_total` | counter | Outbound messages that could not be signed or framed, so the transport never saw them. Anything above zero is almost always a document past the 64 KiB frame cap — see [State growth](#failure-semantics). |
 | `autumn_cluster_pushes_received_total` | counter | State pushes accepted from peers after verification. A `leave` is verified and applied without being counted here. |
 | `autumn_cluster_merges_applied_total` | counter | Merges that changed local state. |
 | `autumn_cluster_frames_rejected_total` | counter | Labelled `reason` — see the receive path below. Every label is published from boot, zeroes included, and `reason="oversize"` covers the connection-fatal step-1 rejections too. |
-| `autumn_cluster_frames_dropped_total` | counter | Outbound frames swallowed by a full or closed peer queue. Anti-entropy re-sends the state, so drops are lossy only to latency — with one exception, the departure, which travels on a lane of its own and is warned about when it cannot be handed over ([Leave is advisory](#failure-semantics)). |
+| `autumn_cluster_frames_dropped_total` | counter | Outbound frames the transport could not deliver: the peer queue was full, the dial failed, or the write failed. It grows for as long as a peer is unreachable. Each push round updates it. Anti-entropy re-sends the state, so drops are lossy only to latency — with one exception, the departure, which travels on a lane of its own and is warned about when it cannot be handed over ([Leave is advisory](#failure-semantics)). |
 
 A steady `frames_rejected_total{reason="mac"}` means somebody is talking to
 your port with the wrong secret. Any `pushes_unsendable_total` at all means

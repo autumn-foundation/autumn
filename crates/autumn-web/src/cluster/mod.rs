@@ -170,7 +170,8 @@ pub(crate) struct ClusterMetrics {
     rejected_by_reason: [AtomicU64; REJECT_REASONS.len()],
     /// Remote documents successfully merged into the local one.
     pub(crate) merges_applied: AtomicU64,
-    /// State pushes handed to the transport.
+    /// State pushes handed to the transport. Queued, not delivered: a push the
+    /// transport loses later also counts in `frames_dropped`.
     pub(crate) pushes_sent: AtomicU64,
     /// Outbound messages that could not be signed or framed at all, so the
     /// transport never saw them.
@@ -192,9 +193,10 @@ pub(crate) struct ClusterMetrics {
     pub(crate) unsendable_warned_at_ms: AtomicU64,
     /// State pushes accepted from peers.
     pub(crate) pushes_received: AtomicU64,
-    /// Frames the transport could not queue (a peer's bounded writer queue was
-    /// full, or that peer has no writer). Never an error: anti-entropy re-sends
-    /// the whole document on the next interval.
+    /// Frames the transport could not deliver, mirrored from
+    /// [`PeerTransport::dropped_frames`](transport::PeerTransport::dropped_frames).
+    /// Never an error: anti-entropy re-sends the whole document on the next
+    /// interval.
     pub(crate) frames_dropped: AtomicU64,
     /// Inbound frames the transport's *framing* layer refused (a zero or
     /// oversize length prefix), mirrored from
@@ -555,7 +557,9 @@ impl crate::actuator::MetricsSource for ClusterMetricsSource {
             },
             MetricFamily {
                 name: "autumn_cluster_pushes_sent_total".to_owned(),
-                help: "State pushes handed to the cluster transport.".to_owned(),
+                help: "State pushes handed to the cluster transport (queued, not \
+                       necessarily delivered)."
+                    .to_owned(),
                 kind: MetricKind::Counter,
                 samples: unlabelled(metrics.pushes_sent.load(Ordering::Relaxed)),
             },
@@ -581,7 +585,9 @@ impl crate::actuator::MetricsSource for ClusterMetricsSource {
             },
             MetricFamily {
                 name: "autumn_cluster_frames_dropped_total".to_owned(),
-                help: "Frames the transport could not queue for a peer.".to_owned(),
+                help: "Outbound frames the transport could not deliver: a full peer \
+                       queue, a failed dial or a failed write."
+                    .to_owned(),
                 kind: MetricKind::Counter,
                 samples: unlabelled(metrics.frames_dropped.load(Ordering::Relaxed)),
             },
