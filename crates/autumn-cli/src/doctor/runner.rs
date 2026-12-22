@@ -225,7 +225,15 @@ pub fn run(opts: DoctorOptions) {
             if let Some(base) = base {
                 let files = find_all_profile_files().into_iter().map(|(name, _)| name);
                 let declared = declared_profiles(&base, files);
-                let active = active_profile(&declared, &db_canonical, &db_selected);
+                // As the loader: with no profile selected, a release build runs
+                // as prod.
+                let release = std::env::var("AUTUMN_IS_DEBUG").is_ok_and(|value| value == "0");
+                let canonical = if db_selected.is_empty() && release {
+                    "prod"
+                } else {
+                    db_canonical.as_str()
+                };
+                let active = active_profile(&declared, canonical, &db_selected);
                 tasks.push(Box::new(move || check_config_values(&active, declared)));
             }
         }

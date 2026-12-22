@@ -95,6 +95,20 @@ fn a_good_file_does_not_hide_a_bad_one_for_the_same_profile() {
     }
 }
 
+/// Without `AUTUMN_ENV`, `AUTUMN_IS_DEBUG=0` selects `prod`. The dev profile
+/// is then another profile, and its files still count.
+#[test]
+fn a_release_build_marker_selects_prod() {
+    let dir = project(&[("autumn.toml", "[profile.dev.server]\nport = \"http\"\n")]);
+    let (status, detail, _) = config_values(dir.path(), &[("AUTUMN_IS_DEBUG", "0")]);
+    assert_eq!(status, "fail", "{detail}");
+    assert!(detail.contains("profile dev"), "{detail}");
+
+    let dir = project(&[("autumn.toml", "")]);
+    let (_, detail, _) = config_values(dir.path(), &[("AUTUMN_IS_DEBUG", "0")]);
+    assert_eq!(detail, "boot accepts the values (prod)");
+}
+
 #[test]
 fn a_semantic_error_counts_for_the_active_profile_only() {
     // Read under dev, then under the profile that sets it.
