@@ -341,15 +341,29 @@ pub fn asset_url(path: &str) -> String {
 ///
 /// autumn-ui markup names each file by its served path
 /// (`"/static/css/app.css"`). This gives the URL [`asset_url`] gives for it:
-/// content-hashed where the file has a fingerprint. A path outside
-/// `/static/` comes back as it is.
+///
+/// - A framework script or a plugin bundle file gets its content-hashed URL
+///   in every build profile.
+/// - An app file gets its content-hashed URL when the build reads a manifest:
+///   a release build, or a build with an embedded `static/` tree. In any other
+///   debug build it keeps its bare path, so an edit shows at once.
+/// - A path outside `/static/` comes back as it is.
 ///
 /// ```rust
 /// use autumn_ui::AssetUrls as _;
 /// use autumn_web::assets::Fingerprinted;
 ///
 /// assert_eq!(Fingerprinted.url("/_autumn/ui/x"), "/_autumn/ui/x");
-/// assert!(Fingerprinted.url("/static/css/app.css").starts_with("/static/css/app."));
+///
+/// // An app file that no manifest lists keeps its bare path.
+/// assert_eq!(Fingerprinted.url("/static/css/app.css"), "/static/css/app.css");
+///
+/// // A framework script is hashed in every build profile.
+/// # #[cfg(feature = "htmx")]
+/// assert_ne!(
+///     Fingerprinted.url(autumn_web::htmx::HTMX_JS_PATH),
+///     autumn_web::htmx::HTMX_JS_PATH,
+/// );
 /// ```
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Fingerprinted;
@@ -1299,6 +1313,12 @@ mod fingerprinted_tests {
     #[test]
     fn a_debug_build_without_embedded_assets_reads_no_app_manifest() {
         #[cfg(all(debug_assertions, not(feature = "embed-assets")))]
-        assert!(app_manifest_paths().is_empty());
+        {
+            assert!(app_manifest_paths().is_empty());
+            assert_eq!(
+                Fingerprinted.url("/static/css/app.css"),
+                "/static/css/app.css"
+            );
+        }
     }
 }
