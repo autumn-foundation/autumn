@@ -175,3 +175,64 @@ fn alert_test_that_cannot_deliver_exits_1() {
         describe(&output)
     );
 }
+
+#[test]
+fn alert_test_with_no_channel_configured_exits_0() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = autumn_in(dir.path(), &["alert", "test"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("No outbound alert delivery channels are configured."),
+        "{}",
+        describe(&output)
+    );
+}
+
+/// A local HTTP server that answers each request with `200 OK`, on a
+/// background thread, for as long as the test runs.
+fn accepting_server() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("local addr");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let mut request = Vec::new();
+                let mut buf = [0_u8; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            });
+        }
+    });
+    format!("http://{address}")
+}
+
+#[test]
+fn alert_test_that_delivers_exits_0() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let url = format!("{}/hook", accepting_server());
+    let output = autumn_in(
+        dir.path(),
+        &["alert", "test"],
+        &[
+            ("AUTUMN_ALERTS__WEBHOOK_URL", &url),
+            ("AUTUMN_ALERTS__WEBHOOK_SECRET", "test-secret"),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("webhook: delivered"),
+        "{}",
+        describe(&output)
+    );
+}
