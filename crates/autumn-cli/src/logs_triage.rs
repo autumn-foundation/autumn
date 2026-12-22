@@ -54,7 +54,7 @@ use std::fmt::Write as _;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-use crate::canary_verdict::{is_pretty_continuation, strip_ansi};
+use crate::log_line::LogLine;
 
 mod site;
 
@@ -417,21 +417,38 @@ pub struct TriageOptions {
 }
 
 /// The event on one line, if it holds one.
-#[must_use]
+#[cfg(test)]
 pub fn parse_event(line: &str) -> Option<Event> {
-    let trimmed = line.trim();
-    if trimmed.starts_with('{') {
-        return parse_json(trimmed);
-    }
-    if trimmed.contains('\u{1b}') {
-        return parse_text(&strip_ansi(trimmed));
-    }
-    parse_text(trimmed)
+    parse_line(&LogLine::parse(line)?)
 }
 
-fn parse_json(line: &str) -> Option<Event> {
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    let level = Level::parse(value.get("level")?.as_str()?.trim())?;
+/// The event on one line, if it holds one.
+fn parse_line(line: &LogLine<'_>) -> Option<Event> {
+    match line {
+        LogLine::Json(value) => parse_json(value.as_ref()?),
+        LogLine::Text { plain, .. } => parse_text(plain),
+    }
+}
+
+/// The level and timestamp of the event on one line: `None` exactly when
+/// [`parse_line`] finds no event, without the cost of the event's text.
+fn level_and_time<'a>(line: &'a LogLine<'_>) -> Option<(Level, Option<&'a str>)> {
+    match line {
+        LogLine::Json(value) => {
+            let value = value.as_ref()?;
+            let timestamp = value.get("timestamp").and_then(serde_json::Value::as_str);
+            Some((json_level(value)?, timestamp))
+        }
+        LogLine::Text { plain, .. } => text_head(plain).map(|(time, level, _)| (level, time)),
+    }
+}
+
+fn json_level(value: &serde_json::Value) -> Option<Level> {
+    Level::parse(value.get("level")?.as_str()?.trim())
+}
+
+fn parse_json(value: &serde_json::Value) -> Option<Event> {
+    let level = json_level(value)?;
     let field = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
     let mut text = String::new();
     let mut site = None;
@@ -458,7 +475,7 @@ fn parse_json(line: &str) -> Option<Event> {
         timestamp: field("timestamp").map(str::to_owned),
         text,
         site,
-        request: json_request_id(&value),
+        request: json_request_id(value).map(str::to_owned),
     })
 }
 
@@ -469,24 +486,30 @@ fn plain(value: &serde_json::Value) -> String {
         .map_or_else(|| value.to_string(), str::to_owned)
 }
 
-fn parse_text(line: &str) -> Option<Event> {
-    let line = line.trim_start();
+/// The timestamp, the level and the rest of a text event's line.
+fn text_head(line: &str) -> Option<(Option<&str>, Level, &str)> {
     let (first, rest) = split_word(line);
-    let (timestamp, level, rest) = match Level::parse(first) {
-        Some(level) => (None, level, rest),
-        None if first.starts_with(|c: char| c.is_ascii_digit()) => {
-            let (second, rest) = split_word(rest);
-            (Some(first.to_owned()), Level::parse(second)?, rest)
-        }
-        None => return None,
-    };
+    if let Some(level) = Level::parse(first) {
+        return Some((None, level, rest));
+    }
+    if !first.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let (second, rest) = split_word(rest);
+    Some((Some(first), Level::parse(second)?, rest))
+}
+
+/// The event on one text line without ANSI colours, if it holds one.
+#[must_use]
+pub fn parse_text(line: &str) -> Option<Event> {
+    let (timestamp, level, rest) = text_head(line)?;
     let items = prefix_items(rest);
     let (target, end) = choose_target(&items);
     let (text, site) = cut_backtrace(rest[end..].trim());
     Some(Event {
         level,
         target,
-        timestamp,
+        timestamp: timestamp.map(str::to_owned),
         text,
         site,
         request: text_request_id(line),
@@ -496,13 +519,10 @@ fn parse_text(line: &str) -> Option<Event> {
 /// The `request_id` of a JSON event: in its current span, in any span of
 /// its chain, or among its fields.
 #[must_use]
-pub fn json_request_id(value: &serde_json::Value) -> Option<String> {
-    let id = |object: &serde_json::Value| {
-        object
-            .get("request_id")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-    };
+pub fn json_request_id(value: &serde_json::Value) -> Option<&str> {
+    fn id(object: &serde_json::Value) -> Option<&str> {
+        object.get("request_id")?.as_str()
+    }
     value
         .get("span")
         .and_then(id)
@@ -748,25 +768,31 @@ impl Triager {
 
     /// Takes the next line of the log.
     pub fn push(&mut self, line: &str) {
+        self.push_line(LogLine::parse(line).as_ref());
+    }
+
+    /// Takes the next line of the log, or `None` for a line to skip.
+    pub fn push_line(&mut self, line: Option<&LogLine<'_>>) {
         self.lines += 1;
-        let trimmed = line.trim();
-        if trimmed.is_empty() || is_pretty_continuation(trimmed) {
-            return;
-        }
-        let Some(event) = parse_event(trimmed) else {
+        let Some((line, (level, timestamp))) =
+            line.and_then(|line| Some((line, level_and_time(line)?)))
+        else {
             return;
         };
         let time = if self.config.by_request {
-            event.timestamp.as_deref().and_then(epoch_minute)
+            timestamp.and_then(epoch_minute)
         } else {
             None
         };
         if let Some(time) = time {
             self.span = Some(Window::widen(self.span, time));
         }
-        if event.level < self.config.min_level {
+        if level < self.config.min_level {
             return;
         }
+        let Some(event) = parse_line(line) else {
+            return;
+        };
         self.events += 1;
         let seen = Seen {
             line: self.lines,

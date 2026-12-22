@@ -32,7 +32,7 @@ use std::path::Path;
 use autumn_web::slo::{BURN_WINDOWS, BurnWindow, PPM, Slo, format_decimal};
 
 use super::check::{self, Scope};
-use crate::canary_verdict::{is_pretty_continuation, strip_ansi};
+use crate::log_line::LogLine;
 
 /// The exit code for a log on which a page alert would have fired.
 pub const EXIT_PAGED: i32 = 2;
@@ -55,22 +55,6 @@ pub fn window_minutes(duration: &str) -> Option<i64> {
         _ => return None,
     };
     number.checked_mul(scale)
-}
-
-/// The time of one log line, from the `timestamp` field of a JSON event or
-/// the leading timestamp of a text event.
-#[must_use]
-pub fn timestamp(line: &str) -> Option<jiff::Timestamp> {
-    if line.starts_with('{') {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        return value.get("timestamp")?.as_str()?.parse().ok();
-    }
-    let plain = if line.contains('\u{1b}') {
-        std::borrow::Cow::Owned(strip_ansi(line))
-    } else {
-        std::borrow::Cow::Borrowed(line)
-    };
-    plain.split_whitespace().next()?.parse().ok()
 }
 
 /// A stretch of minutes in which one alert fired.
@@ -159,15 +143,14 @@ pub fn replay(slos: &[Slo], reader: impl BufRead) -> Result<Replay, ReplayError>
     let (mut requests, mut untimed, mut skipped) = (0u64, 0u64, 0u64);
     for line in reader.lines() {
         let line = line?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || is_pretty_continuation(trimmed) {
+        let Some(line) = LogLine::parse(&line).filter(|line| !line.is_comment()) else {
             continue;
-        }
-        let Some(request) = check::parse_request(trimmed) else {
+        };
+        let Some(request) = check::request(&line) else {
             skipped = skipped.saturating_add(1);
             continue;
         };
-        let Some(at) = timestamp(trimmed) else {
+        let Some(at) = line.timestamp() else {
             untimed = untimed.saturating_add(1);
             continue;
         };

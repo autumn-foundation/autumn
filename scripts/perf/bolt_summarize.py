@@ -42,7 +42,7 @@ ANNOTATE_LINE = re.compile(r"^\s*([\d,]+)\s+\(\s*[\d.]+%\)\s+(.*)$")
 def read_callgrind(path: Path) -> tuple[int, dict[str, int]]:
     """Return (total Ir, self Ir by function) from a callgrind out file."""
     out = subprocess.run(
-        ["callgrind_annotate", "--inclusive=no", "--threshold=100", str(path)],
+        ["callgrind_annotate", "--auto=no", "--inclusive=no", "--threshold=100", str(path)],
         check=True,
         capture_output=True,
         text=True,
