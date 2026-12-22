@@ -4510,6 +4510,83 @@ fn parse_env_csv_works() {
     assert_eq!(target, vec!["a", "b", "c"]);
 }
 
+/// Read one list key after `value` overrides a list that holds `from-toml`.
+fn csv_override(
+    key: &str,
+    value: &str,
+    list: fn(&mut AutumnConfig) -> &mut Vec<String>,
+) -> Vec<String> {
+    let mut config = AutumnConfig::default();
+    *list(&mut config) = vec!["from-toml".to_owned()];
+    config.apply_env_overrides_with_env(&MockEnv::new().with(key, value));
+    std::mem::take(list(&mut config))
+}
+
+type ListKey = (&'static str, fn(&mut AutumnConfig) -> &mut Vec<String>);
+
+#[test]
+fn a_blank_csv_override_clears_the_list() {
+    let keys: [ListKey; 8] = [
+        ("AUTUMN_CLUSTER__SEED_PEERS", |c| &mut c.cluster.seed_peers),
+        ("AUTUMN_TENANCY__PUBLIC_PATHS", |c| {
+            &mut c.tenancy.public_paths
+        }),
+        ("AUTUMN_DEV__DEVTOOLS_ALLOWED_HOSTS", |c| {
+            &mut c.dev.devtools_allowed_hosts
+        }),
+        ("AUTUMN_LOG__ACCESS_LOG_EXCLUDE", |c| {
+            &mut c.log.access_log_exclude
+        }),
+        ("AUTUMN_CORS__ALLOWED_ORIGINS", |c| {
+            &mut c.cors.allowed_origins
+        }),
+        ("AUTUMN_CORS__ALLOWED_METHODS", |c| {
+            &mut c.cors.allowed_methods
+        }),
+        ("AUTUMN_CORS__ALLOWED_HEADERS", |c| {
+            &mut c.cors.allowed_headers
+        }),
+        ("AUTUMN_SECURITY__TRUSTED_HOSTS__HOSTS", |c| {
+            &mut c.security.trusted_hosts.hosts
+        }),
+    ];
+    for (key, list) in keys {
+        for blank in ["", "   ", ","] {
+            assert!(
+                csv_override(key, blank, list).is_empty(),
+                "{key}={blank:?} must clear the list"
+            );
+        }
+        assert_eq!(csv_override(key, "a,, b,", list), ["a", "b"], "{key}");
+    }
+}
+
+/// An empty list allows everything for these keys, so an unfilled template slot
+/// must not produce one.
+#[test]
+fn a_blank_csv_override_does_not_open_an_allow_list() {
+    let keys: [ListKey; 4] = [
+        ("AUTUMN_DEV__DEVTOOLS_EXTENSION_IDS", |c| {
+            &mut c.dev.devtools_extension_ids
+        }),
+        ("AUTUMN_SECURITY__UPLOAD__ALLOWED_MIME_TYPES", |c| {
+            &mut c.security.upload.allowed_mime_types
+        }),
+        ("AUTUMN_SECURITY__TRUSTED_PROXIES__RANGES", |c| {
+            &mut c.security.trusted_proxies.ranges
+        }),
+        ("AUTUMN_SECURITY__RATE_LIMIT__TRUSTED_PROXIES", |c| {
+            &mut c.security.rate_limit.trusted_proxies
+        }),
+    ];
+    for (key, list) in keys {
+        for blank in ["", "   ", ","] {
+            assert_eq!(csv_override(key, blank, list), [""], "{key}={blank:?}");
+        }
+        assert_eq!(csv_override(key, "a,, b,", list), ["a", "b"], "{key}");
+    }
+}
+
 #[test]
 fn env_override_tenancy_quota_bytes() {
     // Unset: default stays 0 (unlimited).
