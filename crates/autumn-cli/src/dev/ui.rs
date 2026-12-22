@@ -458,7 +458,7 @@ pub(super) fn start(
         Err(diagnostics) => {
             eprintln!("\u{2717} Initial UI build failed. Fix errors and save to retry.\n");
             if let Some(state) = reload_state.as_mut() {
-                report(state.signal_build_error(&diagnostics, false));
+                report(state.signal_ui_build_error(diagnostics, false));
             }
         }
     }
@@ -480,13 +480,13 @@ pub(super) fn execute_only(
         match ui.rebuild() {
             Ok(()) => {
                 if let Some(state) = reload_state.as_mut() {
-                    report(state.signal_build_success(ReloadKind::Full));
+                    report(state.signal_ui_build_success());
                 }
             }
             Err(diagnostics) => {
                 eprintln!("  \u{2717} UI build failed. Waiting for changes...\n");
                 if let Some(state) = reload_state.as_mut() {
-                    report(state.signal_build_error(&diagnostics, ui.is_running()));
+                    report(state.signal_ui_build_error(diagnostics, ui.is_running()));
                 }
             }
         }
@@ -509,28 +509,41 @@ pub(super) fn execute_only(
 }
 
 /// Apply the preview's half of `plan` when the app runs too, before the
-/// app's half. The app's half signals the page. Returns the compiler errors
-/// of a failed preview build, for the overlay.
+/// app's half. The app's half signals the page. Returns the result of the
+/// preview build, or `None` when `plan` needs none.
 pub(super) fn execute_alongside(
     plan: ChangePlan,
     ui: &mut UiPreview,
-) -> Option<Vec<BuildDiagnostic>> {
+) -> Option<Result<(), Vec<BuildDiagnostic>>> {
     if ui.needs_build(plan) {
         // The app's build script does not watch the UI crate, so a new class
         // in its markup needs Tailwind here.
         ui.tailwind_build();
-        return match ui.rebuild() {
-            Ok(()) => None,
-            Err(diagnostics) => {
-                eprintln!("  \u{2717} UI build failed.");
-                Some(diagnostics)
-            }
-        };
+        let result = ui.rebuild();
+        if result.is_err() {
+            eprintln!("  \u{2717} UI build failed.");
+        }
+        return Some(result);
     }
     if plan.restart {
         ui.restart();
     }
     None
+}
+
+/// Show the preview build's `result` in the overlay, after the app's half of
+/// the plan. A green build signals only when it clears an error, because the
+/// app's half already reloaded the page.
+pub(super) fn report_alongside(
+    result: Result<(), Vec<BuildDiagnostic>>,
+    running: bool,
+    state: &mut DevReloadState,
+) {
+    match result {
+        Err(diagnostics) => report(state.signal_ui_build_error(diagnostics, running)),
+        Ok(()) if state.ui_build_error.is_some() => report(state.signal_ui_build_success()),
+        Ok(()) => {}
+    }
 }
 
 #[cfg(test)]
@@ -778,6 +791,7 @@ content_security_policy = "default-src 'self'"
             path: dir.join("reload.json"),
             version: 0,
             active_build_error: None,
+            ui_build_error: None,
         }
     }
 
@@ -886,5 +900,48 @@ content_security_policy = "default-src 'self'"
         assert!(execute_alongside(plan, &mut preview).is_none());
         assert!(preview.is_running());
         assert!(execute_alongside(ChangePlan::default(), &mut preview).is_none());
+    }
+
+    #[test]
+    fn alongside_a_green_ui_build_clears_only_the_ui_errors() {
+        let error = |message: &str| BuildDiagnostic {
+            code: None,
+            message: message.to_owned(),
+            file: String::new(),
+            line: 0,
+            column: 0,
+            rendered: String::new(),
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut state = reload_state_in(tmp.path());
+        let messages = |state: &DevReloadState| -> Vec<String> {
+            let text = std::fs::read_to_string(&state.path).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+            json["build_error"]["diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|d| d["message"].as_str().unwrap().to_owned())
+                .collect()
+        };
+
+        state.signal_build_error(&[error("app")], true).unwrap();
+        report_alongside(Err(vec![error("ui")]), true, &mut state);
+        assert_eq!(messages(&state), ["app", "ui"]);
+
+        // A config save restarts the app, then the preview builds.
+        state.signal(ReloadKind::Full).unwrap();
+        report_alongside(Ok(()), true, &mut state);
+        assert_eq!(messages(&state), ["app"], "the app is still broken");
+
+        report_alongside(Err(vec![error("ui")]), true, &mut state);
+        state.signal_build_success(ReloadKind::Full).unwrap();
+        assert_eq!(messages(&state), ["ui"], "the UI crate is still broken");
+
+        report_alongside(Ok(()), true, &mut state);
+        assert!(messages(&state).is_empty());
+        let version = state.version;
+        report_alongside(Ok(()), true, &mut state);
+        assert_eq!(state.version, version, "no second reload");
     }
 }
