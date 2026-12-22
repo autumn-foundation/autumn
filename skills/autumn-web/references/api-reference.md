@@ -1794,6 +1794,11 @@ Work is bounded too: 320 fuel units per allowed node, spent on nodes, expression
 The evaluated tree keeps at most `max_nodes` × 296 bytes (64-bit) plus four
 bytes per byte of `max_output_bytes`; a document within the node and markup
 limits never reaches that bound.
+One `markdown` node may make at most 50 000 Markdown nodes, or `max_nodes` if
+that is higher (about two for each line and each byte of markup), else
+`constela.render_limit`. Outside Constela,
+`markdown::render_user_content_html_metered(source, max_html_bytes, max_nodes)`
+applies the same kind of limit and returns `UserContentError`.
 `max_output_bytes` spans the body and every portal together and also caps what
 one expression may *build* (`concat`/`array`/`obj`/`+` assemble a value inside
 the evaluator before any of it is emitted); `max_depth` caps the shape of state
