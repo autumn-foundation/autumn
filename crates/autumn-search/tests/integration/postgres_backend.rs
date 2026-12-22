@@ -19,7 +19,8 @@ use std::sync::Arc;
 
 use autumn_search::{
     BackfillOptions, DocumentSource as _, HashingEmbedder, IndexedDocument, KeywordQuery,
-    PostgresSearchStore, ReindexArgs, SearchBackend as _, SearchClient, SearchFilter, VectorQuery,
+    MemorySearchBackend, PostgresSearchStore, ReindexArgs, SearchBackend as _, SearchClient,
+    SearchFilter, VectorQuery,
 };
 use autumn_web::pagination::PageRequest;
 use autumn_web::search::{IndexDefinition, SearchDocument, SearchIndexed as _};
@@ -467,6 +468,79 @@ async fn a_hostile_query_can_neither_error_nor_widen_the_result_set() {
 
     // The source table must still be there.
     assert_eq!(fixture.search("rust").await, vec![1, 2]);
+}
+
+/// Emails, host names, paths, URLs and versions are one token each to
+/// Postgres' default parser. A word inside one must still be found, as it is
+/// in memory (#4054).
+#[tokio::test]
+#[ignore = "requires Docker (testcontainers)"]
+async fn a_word_inside_an_email_path_url_or_version_matches_as_it_does_in_memory() {
+    let fixture = Fixture::start().await;
+    // `simple` has no stemming or stop words, so both backends compare words.
+    let mut definition = Fixture::definition();
+    definition.language = "simple";
+    let memory = MemorySearchBackend::new();
+
+    let documents: Vec<IndexedDocument> = [
+        "support@example.com",
+        "Edit Cargo.toml then run node.js",
+        "/usr/local/bin/report.pdf",
+        "https://autumn.dev/guide/search?q=rust",
+        "Upgrade v1.4.2 on 10.0.0.1",
+        "a well-known snake_case name, <b>bold</b> &amp; -5",
+        "commit 3e8f2a",
+    ]
+    .into_iter()
+    .zip(1_i64..)
+    .map(|(body, id)| doc(&article(id, "Page", body)))
+    .collect();
+    let backends: [&dyn autumn_search::SearchBackend; 2] = [&memory, fixture.store.as_ref()];
+    for backend in backends {
+        backend.ensure_index(&definition).await.expect("ensure");
+        backend.index(&definition, &documents).await.expect("index");
+    }
+
+    for (text, expected) in [
+        ("support", vec![1]),
+        ("example.com", vec![1]),
+        ("support@example.com", vec![1]),
+        ("com.example", vec![1]),
+        ("cargo", vec![2]),
+        ("CARGO.TOML", vec![2]),
+        ("node", vec![2]),
+        ("local", vec![3]),
+        ("report", vec![3]),
+        ("/usr/local", vec![3]),
+        ("https", vec![4]),
+        ("autumn", vec![4]),
+        ("guide", vec![4]),
+        ("https://autumn.dev/guide", vec![4]),
+        ("v1", vec![5]),
+        ("4", vec![5]),
+        ("10", vec![5]),
+        ("v1.4.2", vec![5]),
+        ("well-known", vec![6]),
+        ("known", vec![6]),
+        ("snake", vec![6]),
+        ("<b>", vec![6]),
+        ("amp", vec![6]),
+        ("5", vec![6]),
+        ("3e8f2a", vec![7]),
+        ("support cargo", vec![]),
+    ] {
+        let query = KeywordQuery::new(text, PageRequest::default());
+        for backend in backends {
+            let page = backend
+                .keyword_search(&definition, &query)
+                .await
+                .expect("keyword search");
+            let mut ids: Vec<i64> = page.content.iter().map(|hit| hit.id).collect();
+            ids.sort_unstable();
+            assert_eq!(ids, expected, "query {text:?} on {}", backend.name());
+            assert_eq!(page.total_elements, expected.len() as u64, "{text:?}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -294,6 +294,9 @@ Query text is a **bag of words**, not a query language:
 - every token must be present for a document to match (AND);
 - operator-looking input (`OR`, `field:`, `*`, quotes) is never interpreted as
   syntax;
+- a word is a run of letters and digits, in documents and in queries. Every
+  other character separates words. So `support` finds `support@example.com`,
+  `cargo` finds `Cargo.toml`, and `v1.4.2` is the three words `v1`, `4`, `2`;
 - a blank or punctuation-only query returns an **empty page having issued no
   query** — never a full scan.
 
@@ -301,6 +304,11 @@ That keeps results consistent across engines and makes a hostile query string
 structurally incapable of widening the result set. The Postgres backend
 implements it with `plainto_tsquery`, which is parameterized and cannot be
 injected into.
+
+Stemming and stop words are not part of the contract. They come from the
+index's `language`, and only Postgres applies it: under `english`, `framework`
+finds `frameworks` and `the` finds nothing. `MemorySearchBackend` compares whole
+words in every language. Test those cases against Postgres.
 
 > This is deliberately narrower than `#[repository(searchable)]`'s `search()`,
 > which uses `websearch_to_tsquery` and *does* honour `OR` / quoted phrases /

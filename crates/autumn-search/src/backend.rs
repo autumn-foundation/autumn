@@ -233,7 +233,9 @@ impl SearchFilter {
 /// **Query semantics (the cross-backend contract).** `text` is a bag of words,
 /// not a query language: every token must be present for a document to match,
 /// and operator-looking input (`OR`, `field:`, `*`, quotes) is never
-/// interpreted as syntax. That keeps results consistent across engines and
+/// interpreted as syntax. A word is a run of alphanumeric characters
+/// ([`tokenize`](crate::tokenize)), in documents and in queries, so `support`
+/// finds `support@example.com`. That keeps results consistent across engines and
 /// makes a hostile query string structurally incapable of widening the result
 /// set. The Postgres backend implements this with `plainto_tsquery`, which is
 /// parameterized and cannot be injected into.
